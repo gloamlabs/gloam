@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**A clearer answer when no one note covers a payment.** `gloam_execute_private_pay` still pays from one note (an x402 or MPP payment is one transfer, and notes never merge). When no single note covers the amount but the notes in that vault do together, the error now says what they hold together and why they can't be combined for it, instead of saying that one note falls short (`planMultiNotePayment`, from `@gloamtrade/sdk`).
+
 ## 0.16.1 (13 December 2026)
 
 **Private swaps on BNB Chain.** `gloam_swap_quote`, `gloam_execute_private_swap` and `gloam_finish_swap` work on BNB Chain mainnet through its post-quantum swap router (`GloamVaultSwapV4c`, `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, deployed 11 December 2026, owned by the Gloam Owner Safe; internal review only): USDT, USDC and BNB, any one for another, on Uniswap v4. BDX is not swappable. The network text lists BNB Chain among the swap networks.

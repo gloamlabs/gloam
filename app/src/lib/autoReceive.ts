@@ -40,7 +40,7 @@ import { dataKeyLocked, getAllNotes } from "./noteVault";
 import { isNativeAsset, saveLocalNote, shieldPoolAbi, type LocalNote } from "./shield";
 import { displayAmount } from "./amountShort";
 import { syncShieldTree } from "./treeSync";
-import type { GloamNetwork, NetworkKey } from "./networks";
+import { getNetwork, isNetworkKey, type GloamNetwork, type NetworkKey } from "./networks";
 
 /** Fired on window with the payments that just landed, so the page can say so. */
 export const PAYMENTS_RECEIVED_EVENT = "gloam:payments-received";
@@ -55,7 +55,67 @@ export type ReceivedPayment = {
   amountWei: string;
   /** The note it was saved as (receivedNoteId), so the page can say once it is secured. */
   noteId?: string;
+  /**
+   * Part of one payment sent from several of the payer's balances (lib/multiNotePay):
+   * the payment's id, how many parts it has, and which of them this entry holds, each
+   * with its amount. Parts of one payment are shown as one (groupReceivedParts), their
+   * amounts added up.
+   */
+  part?: { id: string; count: number; indexes: number[]; amounts: Record<number, string> };
+  /** Every note this entry stands for, when it holds several parts. */
+  noteIds?: string[];
 };
+
+/** The notes an entry stands for. */
+export function receivedNoteIds(p: ReceivedPayment): string[] {
+  return p.noteIds ?? (p.noteId ? [p.noteId] : []);
+}
+
+/**
+ * Parts of one payment (the same id, network and asset) as one entry, at the first
+ * one's place: the amounts added up, the notes and parts listed. A part listed twice
+ * counts once. Everything else stays as it is.
+ */
+export function groupReceivedParts(list: readonly ReceivedPayment[]): ReceivedPayment[] {
+  const out: ReceivedPayment[] = [];
+  const at = new Map<string, number>();
+  for (const p of list) {
+    if (!p.part) {
+      out.push(p);
+      continue;
+    }
+    const key = `${p.networkKey}:${p.asset.toLowerCase()}:${p.part.id}`;
+    const i = at.get(key);
+    if (i === undefined) {
+      at.set(key, out.length);
+      out.push(p);
+      continue;
+    }
+    const was = out[i]!;
+    const amounts = { ...p.part.amounts, ...was.part!.amounts };
+    const indexes = Object.keys(amounts)
+      .map(Number)
+      .sort((a, b) => a - b);
+    if (indexes.length === was.part!.indexes.length) continue;
+    let total = 0n;
+    try {
+      for (const x of indexes) total += BigInt(amounts[x]!);
+    } catch {
+      continue;
+    }
+    const amountWei = total.toString();
+    const net = isNetworkKey(p.networkKey) ? getNetwork(p.networkKey) : null;
+    out[i] = {
+      ...was,
+      amountWei,
+      label: net ? receivedLabel(net, amountWei, p.asset) : was.label,
+      note: was.note ?? p.note,
+      noteIds: [...new Set([...receivedNoteIds(was), ...receivedNoteIds(p)])],
+      part: { ...was.part!, indexes, amounts },
+    };
+  }
+  return out;
+}
 
 /** Blocks read again each time, in case the last ones were reorganised away. */
 const REORG_BLOCKS = 64n;
@@ -158,7 +218,7 @@ export async function receiveWaitingPayments(
         .filter((n) => n.chainId === net.chainId && n.pool.toLowerCase() === pool.toLowerCase())
         .map((n) => n.commitment.toLowerCase())
     );
-    const found: { local: Omit<LocalNote, "id" | "leafIndex" | "unfunded">; label: string; note?: string }[] = [];
+    const found: { local: Omit<LocalNote, "id" | "leafIndex" | "unfunded">; label: string; note?: string; part?: ReceivedPayment["part"] }[] = [];
     const movedBack: MovedBackPayment[] = [];
     // The hash is loaded up front, so a failure to load it fails this pass (the cursor
     // stays) instead of reading every message below as a broken code and moving on.
@@ -205,6 +265,9 @@ export async function receiveWaitingPayments(
       found.push({
         label: receivedLabel(net, pack.amountWei, pack.asset),
         note: pack.note,
+        ...(pack.part
+          ? { part: { id: pack.part.id, count: pack.part.count, indexes: [pack.part.index], amounts: { [pack.part.index]: pack.amountWei } } }
+          : {}),
         local: {
           chainId: net.chainId,
           pool,
@@ -249,15 +312,19 @@ export async function receiveWaitingPayments(
     // read up to here: the next pass starts from this block (unless a reset came meanwhile)
     if (receiveCursorEpoch() === epoch) writeCursor(key, head);
 
-    const landed: ReceivedPayment[] = fresh.map((f) => ({
-      label: f.label,
-      note: f.note,
-      network: net.label,
-      networkKey: net.key,
-      asset: f.local.asset,
-      amountWei: f.local.amountWei,
-      noteId: receivedNoteId(f.local.commitment),
-    }));
+    // the parts of a payment from several balances, as one
+    const landed: ReceivedPayment[] = groupReceivedParts(
+      fresh.map((f) => ({
+        label: f.label,
+        note: f.note,
+        network: net.label,
+        networkKey: net.key,
+        asset: f.local.asset,
+        amountWei: f.local.amountWei,
+        noteId: receivedNoteId(f.local.commitment),
+        ...(f.part ? { part: f.part } : {}),
+      }))
+    );
     if (landed.length) window.dispatchEvent(new CustomEvent<ReceivedPayment[]>(PAYMENTS_RECEIVED_EVENT, { detail: landed }));
     announceMovedBack(movedBack);
     return landed;

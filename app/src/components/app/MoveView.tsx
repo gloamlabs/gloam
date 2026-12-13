@@ -192,6 +192,15 @@ import { GLOAM_NAMES_ADDRESS, nameStillPays } from "@/lib/gloamNames";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
 import { FitText } from "@/components/ui/FitText";
+import {
+  appMultiPayDeps,
+  multiPayDone,
+  planPayment,
+  runMultiNotePayment,
+  startMultiPayRun,
+  type MultiPayRun,
+} from "@/lib/multiNotePay";
+import { MultiNotePlanCard, MultiNoteProgress, multiNoteShortLine } from "./MultiNotePay";
 
 /** How securing a claim ended (lib/claimSweep), or "error" when it threw. */
 type SweepStatus = SweepResult["status"] | "error";
@@ -499,6 +508,12 @@ export function MoveView() {
   const [relayStatus, setRelayStatus] = useState<RelayNetworkStatus | null>(null);
   const gasHigh = Boolean(relayStatus?.gasHigh);
   const [relayHash, setRelayHash] = useState<Hex | undefined>(undefined);
+  /**
+   * A payment from more than one balance (lib/multiNotePay): its parts and how each went. It
+   * stands in for Pay's review and button until it is closed, so a second tap can't send it again.
+   */
+  const [multiRun, setMultiRun] = useState<MultiPayRun | null>(null);
+  const [multiRunning, setMultiRunning] = useState(false);
 
   // Drop the nudge's suggestion from the URL once read (it is already in the
   // form), so a refresh or a tab switch does not fill it in again.
@@ -1103,7 +1118,8 @@ export function MoveView() {
   // A payment or cash out from its start until its result closes: proving, in the wallet, on its
   // way, confirming, the heads-up after it, and the success dialog. The balance it spends stays
   // picked the whole time, even after the list drops it (spent, its change not landed yet).
-  const inFlow = busy || isPending || confirming || (showSuccess && Boolean(txHash));
+  // A payment from several balances holds it until its progress card is closed.
+  const inFlow = busy || isPending || confirming || (showSuccess && Boolean(txHash)) || multiRun != null;
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the flow is over: the next one holds its own balance
     if (!inFlow) setFlowNote(null);
@@ -1133,6 +1149,13 @@ export function MoveView() {
     !heldNote &&
     String(selected!.asset).toLowerCase() !== request!.asset!.address.toLowerCase();
   const sendTypedWei = sendAmount.trim() && selected ? parseAssetAmount(sendAmount.trim(), selected.asset) : null;
+  // More than the balance picked holds: the same asset's balances together, as several private
+  // payments (lib/multiNotePay), or why not. Same asset only: nothing is converted.
+  const multiPlan =
+    mode === "send" && selected && sendTypedWei != null && sendTypedWei > BigInt(selected.amountWei)
+      ? planPayment(notes, network, selected.asset, sendTypedWei)
+      : null;
+  const multiParts = multiPlan?.kind === "multi" ? multiPlan.parts.length : 0;
 
   const cashOutAsset = selected?.asset as `0x${string}` | undefined;
   const { deposited: poolForCashOut } = usePoolDeposited(
@@ -1952,6 +1975,33 @@ export function MoveView() {
       .finally(refreshNotes);
   }
 
+  /**
+   * The Gloam address a direct payment is sealed to, checked now: a mistyped one is caught
+   * before anything is proven or sent, and a name is read again right before sealing (it pays
+   * whoever holds it now, not when it was typed). Throws the reason in plain words.
+   */
+  async function directTagNow(): Promise<string> {
+    if (!isValidReceiveTag(payTag)) {
+      throw new Error(
+        payRecipient.kind === "name"
+          ? nameLookup.status === "blocked"
+            ? `@${payRecipient.name} can't be paid on Gloam. Paste their Gloam address instead.`
+            : `No one has @${payRecipient.name} yet. Check the spelling, or paste their Gloam address.`
+          : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
+      );
+    }
+    if (payRecipient.kind !== "name") return payTag;
+    // a gloamr2 address stays sealed twice: a dropped GloamNamesPQ read is "failed", never gloamr1
+    const fresh = await lookupGloamName(payRecipient.name, { strictPostQuantum: isPostQuantumAddress(payTag) });
+    if (fresh === "failed") throw new Error(`Could not check @${payRecipient.name} just now. Try again in a moment.`);
+    const still = fresh ? nameStillPays(payTag, fresh) : null;
+    if (!still) {
+      setNameRefresh((n) => n + 1);
+      throw new Error(`@${payRecipient.name} just changed. Check who it pays, then try again.`);
+    }
+    return still;
+  }
+
   async function onPrivateSend() {
     // Whatever an earlier send kept is that send's, landed or not: a failure here must not drop it.
     keptBeforeSend.current = null;
@@ -1988,29 +2038,7 @@ export function MoveView() {
       if (amountPay > BigInt(selected.amountWei)) {
         throw new Error("That is more than this balance holds.");
       }
-      // a mistyped Gloam address is caught before anything is proven or sent
-      if (payStyle === "direct" && !isValidReceiveTag(payTag)) {
-        throw new Error(
-          payRecipient.kind === "name"
-            ? nameLookup.status === "blocked"
-              ? `@${payRecipient.name} can't be paid on Gloam. Paste their Gloam address instead.`
-              : `No one has @${payRecipient.name} yet. Check the spelling, or paste their Gloam address.`
-            : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
-        );
-      }
-      // a name is read again right before sealing: it pays whoever holds it now, not when it was typed
-      let sealTag = payTag;
-      if (payStyle === "direct" && payRecipient.kind === "name") {
-        // a gloamr2 address stays sealed twice: a dropped GloamNamesPQ read is "failed", never gloamr1
-        const fresh = await lookupGloamName(payRecipient.name, { strictPostQuantum: isPostQuantumAddress(payTag) });
-        if (fresh === "failed") throw new Error(`Could not check @${payRecipient.name} just now. Try again in a moment.`);
-        const still = fresh ? nameStillPays(payTag, fresh) : null;
-        if (!still) {
-          setNameRefresh((n) => n + 1);
-          throw new Error(`@${payRecipient.name} just changed. Check who it pays, then try again.`);
-        }
-        sealTag = still;
-      }
+      const sealTag = payStyle === "direct" ? await directTagNow() : payTag;
 
       // From a partner's link: its fee first, as its own private payment; the payment then spends the rest.
       // One already sent for this flow from this browser is never sent again.
@@ -2268,6 +2296,118 @@ export function MoveView() {
     }
   }
 
+  /**
+   * Pay from more than one balance (lib/multiNotePay): the same checks as one payment, then
+   * each part through the Gloam relay, one after another, each from its own balance.
+   */
+  async function onMultiNoteSend() {
+    const plan = multiPlan;
+    if (plan?.kind !== "multi" || !selected || !address || !network.pool || !poseidonMode) return;
+    const wrongNetwork = noteNetworkProblem(selected, network);
+    if (wrongNetwork || multiBlocker) {
+      setError(wrongNetwork ?? multiBlocker);
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    let run: MultiPayRun;
+    try {
+      const tag = await directTagNow();
+      run = startMultiPayRun(plan, {
+        net: network,
+        asset: selected.asset,
+        tag,
+        toLabel:
+          payRecipient.kind === "name"
+            ? `@${payRecipient.name}`
+            : (contacts.find((c) => c.tag === tag)?.label ?? shortTag(tag, 8, 10)),
+        note: cleanPaymentNote(payNote) || undefined,
+        partnerCode: payLinkCode() ?? undefined,
+      });
+    } catch (e) {
+      setBusy(false);
+      setError(walletErrorForPeople(e, "The payment didn't go through. Try again."));
+      return;
+    }
+    await sendMultiRun(run, true);
+  }
+
+  /** Sends what is left of `run` (all of it the first time) and keeps its progress on screen. */
+  async function sendMultiRun(run: MultiPayRun, first = false) {
+    // the run's own network: a part's balance and its proof are of that vault only
+    if (!address || !network.pool || run.chainId !== network.chainId || run.pool.toLowerCase() !== network.pool.toLowerCase()) {
+      setBusy(false);
+      setError("This payment is on another network. Switch back to finish it.");
+      return;
+    }
+    setError(null);
+    setShareBlob(null);
+    setFlowNote(selected);
+    setBusy(true);
+    setMultiRunning(true);
+    setMultiRun(run);
+    const owner = address as Address;
+    try {
+      const end = await runMultiNotePayment(
+        run,
+        appMultiPayDeps(network, {
+          owner,
+          noteById: (id) => loadLocalNotes(owner, network).find((n) => n.id === id) ?? null,
+          pathFor: notePath,
+          onUpdate: setMultiRun,
+          onStatus: setStatus,
+        })
+      );
+      setMultiRun(end);
+      if (first) {
+        void import("@/lib/track").then(({ track }) => {
+          track("private_send_submit", { relay: true, parts: end.parts.length });
+        });
+      }
+      if (multiPayDone(end)) {
+        // all of it landed: the amount goes, so another tap can't pay it again
+        setSendAmount("");
+        markPrivatePaid(network.chainId);
+        countSendAfterClaim();
+        countPerson("send", owner, network.testnet);
+        if (request) countPerson("request", owner, network.testnet);
+        void import("@/lib/track").then(({ track }) => {
+          if (request) track("payment_request_paid", { chainId: network.chainId });
+          if (end.note) track("private_note_added", { chainId: network.chainId });
+          track("private_pay_success");
+        });
+        void import("@/lib/onboarding").then(({ markOnboardingStep }) => {
+          markOnboardingStep("move");
+          markOnboardingStep("shield");
+        });
+      }
+    } finally {
+      setMultiRunning(false);
+      setBusy(false);
+      setStatus(null);
+      refreshNotes();
+      void refreshTree();
+    }
+  }
+
+  /** Closes a payment from several balances. The amount goes too, so it is never paid again by a stray tap. */
+  function closeMultiRun() {
+    const run = multiRun;
+    setMultiRun(null);
+    setSendAmount("");
+    // back on a balance of the same asset, if one is left
+    const same = run ? notes.filter((n) => n.asset.toLowerCase() === run.asset.toLowerCase()) : [];
+    const largest = same.sort((a, b) => (BigInt(a.amountWei) > BigInt(b.amountWei) ? -1 : 1))[0];
+    if (largest) setSelectedId(largest.id);
+  }
+
+  /** A part's balance is gone: the rest as a new payment, to review and send again. */
+  function payRestOfMultiRun(rest: bigint) {
+    const run = multiRun;
+    closeMultiRun();
+    if (run) setSendAmount(formatUnits(rest, assetDecimals(run.asset)));
+  }
+
   async function scanInbox() {
     // Payments to the signed-in account's own Gloam address: read only once its account is
     // bound, so a signed-out page never lists anyone's payments.
@@ -2319,7 +2459,8 @@ export function MoveView() {
           hits.push({
             memo: m,
             ticket: m.ticket,
-            label: formatAssetLabel(pack.amountWei, pack.asset),
+            // a part of a payment from several of the payer's balances says which (lib/multiNotePay)
+            label: `${formatAssetLabel(pack.amountWei, pack.asset)}${pack.part ? `, part ${pack.part.index} of ${pack.part.count}` : ""}`,
             note: pack.note,
           });
         } catch {
@@ -2791,13 +2932,39 @@ export function MoveView() {
     }
     const need = request.amount ? parseAssetAmount(request.amount, asset.address) : null;
     if (need && BigInt(selected.amountWei) < need) {
+      // several balances together can pay it (lib/multiNotePay): Pay says how, under the amount
+      const plan = planPayment(notes, network, selected.asset, need);
+      if (plan.kind === "multi" || plan.kind === "single") return null;
       return {
-        text: `Each payment comes from one balance, and your largest ${asset.symbol} balance is ${formatAssetLabel(selected.amountWei, selected.asset)}. Add more to pay it in full.`,
+        text:
+          plan.kind === "short"
+            ? `Your ${asset.symbol} balances hold ${formatAssetLabel(plan.available.toString(), selected.asset)} in all. Add more to pay it in full.`
+            : `This needs more of your ${asset.symbol} balances than one payment can use. Add more to pay it in full.`,
         addHref: "/app/vault?tab=shield",
       };
     }
     return null;
   })();
+
+  /** Why a payment from several balances can't go here (lib/multiNotePay), in plain words, or null. */
+  const multiBlocker = ((): string | null => {
+    if (multiPlan?.kind !== "multi") return null;
+    if (payStyle === "bearer") {
+      return `A claim link comes from one balance, and your largest is ${formatAssetLabel(multiPlan.parts[0]!.noteAmount.toString(), multiPlan.parts[0]!.note.asset)}. Pay their Gloam address to use more than one.`;
+    }
+    const fee = sendLinkFee(sendTypedWei);
+    if (fee && !fee.paid) return "This link's partner fee needs one balance that covers the payment and the fee.";
+    if (!memoLive) return "Paying from more than one balance needs this network's payment messages, which it doesn't have yet.";
+    if (!relayAvailable) return "Paying from more than one balance goes through the Gloam relay, which is off right now.";
+    if (!relayOn) return "Paying from more than one balance goes through the Gloam relay. Turn on Hide my wallet below.";
+    if (gasHigh) return gasHighMessage(network.label);
+    return null;
+  })();
+
+  /** Under the amount: why these balances can't pay it, or (a claim link) why not from several. */
+  const multiLine = selected
+    ? (multiNoteShortLine(multiPlan, selected.asset) ?? (payStyle === "bearer" && multiPlan?.kind === "multi" ? multiBlocker : null))
+    : null;
 
   function selectMode(id: Mode) {
     setMode(id);
@@ -3413,7 +3580,21 @@ export function MoveView() {
                         </p>
                       );
                     })()}
+                    {selected && !multiRun && !payToWallet && multiLine && (
+                      <p role="alert" className="tnum mt-2 text-[13px] leading-relaxed text-warn">
+                        {multiLine}
+                      </p>
+                    )}
                   </div>
+
+                  {multiPlan && !multiRun && !payToWallet && !(payStyle === "bearer" && multiPlan.kind === "multi") && (
+                    <MultiNotePlanCard
+                      plan={multiPlan}
+                      blocker={multiBlocker}
+                      onUseBalance={setSelectedId}
+                      disabled={working}
+                    />
+                  )}
 
                   <PayNoteField
                     value={payNote}
@@ -3439,9 +3620,20 @@ export function MoveView() {
                     disabled={working}
                   />
 
+                  {multiRun && (
+                    <MultiNoteProgress
+                      run={multiRun}
+                      running={multiRunning}
+                      explorerTx={(h) => network.explorerTx(h)}
+                      onRetry={() => void sendMultiRun(multiRun)}
+                      onPayRest={payRestOfMultiRun}
+                      onDone={closeMultiRun}
+                    />
+                  )}
+
                   {!connectedOk ? (
                     connectPrompt("pay privately")
-                  ) : (
+                  ) : multiRun && !multiRunning ? null : (
                     <button
                       type="button"
                       disabled={
@@ -3455,7 +3647,9 @@ export function MoveView() {
                         payToWallet ||
                         requestAssetMismatch ||
                         (payStyle !== "bearer" && !recipientTag.trim()) ||
-                        (payStyle === "direct" && payRecipient.kind === "name" && nameLookup.status !== "found")
+                        (payStyle === "direct" && payRecipient.kind === "name" && nameLookup.status !== "found") ||
+                        // more than this balance: only as several payments, and only when nothing stands in the way
+                        (multiPlan != null && (multiPlan.kind !== "multi" || Boolean(multiBlocker)))
                       }
                       onClick={() => {
                         // a request that changed after it was read: this tap confirms it, the next one sends
@@ -3464,7 +3658,8 @@ export function MoveView() {
                           return;
                         }
                         if (recipientTag.trim()) setPayStyle("direct");
-                        void onPrivateSend();
+                        if (multiParts > 0) void onMultiNoteSend();
+                        else void onPrivateSend();
                       }}
                       className="btn btn-ink btn-lg btn-block"
                     >
@@ -3474,7 +3669,8 @@ export function MoveView() {
                         `You have no private ${request?.asset?.symbol ?? "balance for this"}`
                       ) : working &&
                       (busyAction === "send" ||
-                        busyAction === "memo") ? (
+                        busyAction === "memo" ||
+                        multiRunning) ? (
                         <>
                           <Spinner />
                           <span className="truncate">{status || "Working…"}</span>
@@ -3486,13 +3682,15 @@ export function MoveView() {
                       ) : !recipientTag.trim() ? (
                         // greyed out for one reason only: say it, as Solana's Pay does
                         "Enter who to pay"
+                      ) : multiParts > 0 ? (
+                        `Send privately as ${multiParts} payments`
                       ) : (
                         "Send privately"
                       )}
                     </button>
                   )}
                   {/* Before the tap: what stays hidden and who makes the proof, in one quiet line (what shows of the wallet is the Hide my wallet card's line) */}
-                  {connectedOk && !payToWallet && (
+                  {connectedOk && !payToWallet && !(multiRun && !multiRunning) && (
                     <p className="-mt-1 text-center text-[12.5px] text-mute">
                       {payStyle === "bearer" && !recipientTag.trim() ? PAY_PRIVATE_LINE.bearer : PAY_PRIVATE_LINE.direct}
                     </p>

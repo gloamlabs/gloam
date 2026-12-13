@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Paying from more than one note.** A private payment spends one note, so a payment larger than any one note goes as several private payments to the same payee, one per note. `planMultiNotePayment(notes, { asset, amount })` picks the notes: the fewest that cover the amount (the largest ones), each paid whole but the last, which pays the rest and keeps the change. It says `single` (with the smallest note that covers it) when one note is enough, `short` (and by how much) when the notes together hold less, and `too_many` past `MULTI_NOTE_MAX_PARTS` (5) notes. Notes of other assets are left out: nothing is converted. Payments sent together can be linked by their timing on chain; the amounts and the payee stay hidden.
+
+- A note package can say which part of such a payment it is: `NotePackage.part` (`{ id, index, count }`), written as `pt` (`"1a2b3c4d.1.2"`) after the other keys. A package without it keeps its bytes, and a reader that doesn't know `pt` skips it. New exports: `PaymentPart`, `paymentPartText`, `readPaymentPart`, `newPaymentPartId`, `PAYMENT_PART_MAX`.
+
 ## 0.15.1 (13 December 2026)
 
 **Private swaps on BNB Chain.** BNB Chain's post-quantum swap router is deployed (`GloamVaultSwapV4c` at `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, block 138800078, 11 December 2026), owned by the Gloam Owner Safe and bound to BNB Chain's post-quantum vault, and switched on in `VAULT_SWAP_PQ_LIVE` on 12 December 2026 (0.15.0 had it off). `quoteSwap`, `buildSwapIntent` and `sendSwap` swap there: USDT, USDC and BNB, any one for another, over five hookless Uniswap v4 pools (`BNB_SWAP_POOLS`), USDC through USDT. USDT and USDC have 18 decimals there; the peg check compares raw amounts, and both sides of a pair match. BNB Chain's quotes are held to the 2% impact and dollar-peg stops and a 10-minute deadline, as on Base and Ethereum. BDX is not swappable. BNB Chain had no swap router before (none on its old vault); this one has had internal review only.
