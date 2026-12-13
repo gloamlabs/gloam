@@ -3868,7 +3868,7 @@ export function MoveView() {
                         <button
                           type="button"
                           onClick={() => setSelectedId(cashOutCover.id)}
-                          className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-surface focus-visible:ring-2 focus-visible:ring-foreground/50"
+                          className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-panel focus-visible:ring-2 focus-visible:ring-foreground/50"
                         >
                           Use your {formatAssetLabel(cashOutCover.amountWei, cashOutCover.asset)} balance
                         </button>

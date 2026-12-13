@@ -763,15 +763,12 @@ export function PortfolioView() {
             </FitText>
           )}
         </div>
-        <p className="mt-2 flex min-h-10 flex-wrap items-center gap-x-2 text-[13.5px] text-mute" aria-live="polite">
+        <p className="mt-2 flex min-h-10 flex-wrap items-center gap-x-4 text-[13.5px] text-mute" aria-live="polite">
           {!isConnected ? (
             <span>{SIGN_IN_WORDS} to see your balance.</span>
           ) : (
             <>
               <span>{amountsHidden ? "Hidden on this screen" : coverageText}</span>
-              <span aria-hidden className="text-faint">
-                ·
-              </span>
               <button
                 type="button"
                 onClick={() => openBreakdown()}
