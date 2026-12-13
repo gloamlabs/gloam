@@ -40,12 +40,12 @@ import {
   type LocalNote,
 } from "@/lib/shield";
 import {
-  NATIVE_ETH_TOKEN,
   addableTokensFor,
   isAddableToken,
   isDollarStable,
   isNativeAddable,
   knownTokens,
+  nativeTokenFor,
   type OnchainToken,
 } from "@/lib/tokens";
 import {
@@ -137,7 +137,8 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 
 /** The token record for an asset on this chain (logo id, name). */
 function tokenFor(chainId: number, asset: string): OnchainToken | undefined {
-  if (same(asset, NATIVE_ETH_TOKEN.address)) return NATIVE_ETH_TOKEN;
+  // The chain's own coin: BNB on BNB Chain, HYPE on Elysium, ETH elsewhere.
+  if (same(asset, ZERO)) return nativeTokenFor(chainId);
   return knownTokens(chainId).find((t) => same(t.address, asset));
 }
 
@@ -201,7 +202,11 @@ function useUsdMarks(
           ? 1
           : t.id === "weth" || t.id === "eth"
             ? (marketData?.ethUsd ?? null)
-            : (serverMarks.get(key) ?? null);
+            : t.id === "bnb"
+              ? (marketData?.bnbUsd ?? null)
+              : t.id === "hype"
+                ? (marketData?.hypeUsd ?? null)
+                : (serverMarks.get(key) ?? null);
     });
     stocks.forEach((a, i) => {
       const t = tokenFor(chainId, a);
@@ -1227,7 +1232,7 @@ function routeLine(chainId: number, assetIn: Address, assetOut: Address, plan: S
   const r = swapRouterFor(chainId, plan.router);
   const path = r ? routeCurrencies(r, assetIn, assetOut, plan.route) : null;
   if (!path) return `On ${venue}`;
-  const name = (a: string) => (same(a, ZERO) ? "ETH" : (tokenFor(chainId, a)?.symbol ?? assetLabel(a)));
+  const name = (a: string) => tokenFor(chainId, a)?.symbol ?? assetLabel(a);
   const names = path.map((a, i) => name(i === 0 ? assetIn : i === path.length - 1 ? assetOut : a));
   return `${names.join(" → ")} on ${venue}`;
 }
