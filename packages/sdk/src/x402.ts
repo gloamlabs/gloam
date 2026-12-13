@@ -39,18 +39,21 @@ import { fromB64, toB64 } from "./b64.js";
 import { fieldToHex } from "./poseidon.js";
 import { NATIVE_ASSET, RH_TESTNET_CHAIN_ID, poolForChainId } from "./constants.js";
 import {
+  assertPayableReceiveTag,
   assertReceiveTag,
   decodeNotePackage,
   encodeNotePackage,
-  isReceiveTag,
+  isPayableReceiveTag,
   isSealedTicket,
   notePackageToExport,
   NOTE_PACKAGE_PREFIX,
   noteFieldProblem,
   openSealedTicket,
+  resolveReceiveTag,
   sealToReceiveTag,
   type ReceiveKey,
   type ReceiveKeyJwk,
+  type ResolveReceiveTagOptions,
 } from "./receiveTag.js";
 
 export const GLOAM_X402_SCHEME = "gloam-private" as const;
@@ -94,7 +97,7 @@ export interface GloamPaymentRequirements {
   asset: Address;
   /** Human label for the asset, e.g. "USD" or "ETH". */
   assetSymbol: string;
-  /** The payee's receive tag (gloamr2.… or gloamr1.…). The payment note is sealed to it. */
+  /** The payee's receive tag (gloamr2.…, its short form gloamr3.…, or gloamr1.…). The payment note is sealed to it. */
   payTo: string;
   /** The resource being paid for (URL or MCP tool id). */
   resource: string;
@@ -110,7 +113,11 @@ export interface BuildRequirementsParams {
   amountWei: bigint;
   asset?: Address;
   assetSymbol?: string;
-  /** Your receive tag (gloamr2.… or gloamr1.…), from generateReceiveKey() or the Gloam app. Required. */
+  /**
+   * Your receive tag (gloamr2.… or gloamr1.…), from generateReceiveKey() or the
+   * Gloam app, or the short form of a gloamr2 tag (gloamr3.…) once its keys are
+   * written (shortReceiveTagStageCall). Required.
+   */
   payTo: string;
   resource: string;
   description?: string;
@@ -124,7 +131,7 @@ export function buildGloamPaymentRequirements(
   params: BuildRequirementsParams
 ): GloamPaymentRequirements {
   if (params.amountWei <= 0n) throw new Error("amountWei must be positive");
-  assertReceiveTag(params.payTo, "payTo");
+  assertPayableReceiveTag(params.payTo, "payTo");
   const asset = params.asset ?? NATIVE_ASSET;
   const network = params.network ?? RH_TESTNET_CHAIN_ID;
   return {
@@ -338,6 +345,8 @@ export interface BuildPaymentParams {
    * is not a receive tag is refused.
    */
   legacyUnsealed?: boolean;
+  /** How a short payTo (gloamr3.…) is read: a client on its chain, or RPCs. Default: Base's public RPCs. */
+  resolve?: ResolveReceiveTagOptions;
 }
 
 export interface BuiltPayment {
@@ -371,12 +380,15 @@ export async function buildGloamPayment(
   if (req.scheme !== GLOAM_X402_SCHEME) {
     throw new Error(`Unsupported scheme "${req.scheme}"`);
   }
-  const sealed = isReceiveTag(req.payTo);
+  const sealed = isPayableReceiveTag(req.payTo);
   if (!sealed && !params.legacyUnsealed) assertReceiveTag(req.payTo, "requirements.payTo");
   const amountPayWei = BigInt(req.maxAmountRequired);
   if (params.senderNoteAmountWei < amountPayWei) {
     throw new Error("Sender note does not cover the required amount");
   }
+  // A short payTo (gloamr3.…) is read and checked now, before anything is proved;
+  // the binding below still names payTo as the requirements give it.
+  const sealTo = sealed ? await resolveReceiveTag(req.payTo, { ...params.resolve, what: "requirements.payTo" }) : null;
 
   const intent = await buildPrivateSendIntent({
     secretHex: params.senderSecretHex,
@@ -410,7 +422,7 @@ export async function buildGloamPayment(
           commitment: intent.paymentNote.commitment,
           chainId: req.network,
         }),
-        req.payTo
+        sealTo!
       )
     : encodePaymentNote(intent.paymentNote);
 

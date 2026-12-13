@@ -363,6 +363,15 @@ await test("the MCP step: hidden arguments, the usual answer for a wrong key, th
     env.HUNT_PRIZE_LINK = bad;
     assert.equal(hunt.huntPrizeLink(), null, bad);
   }
+  // a Starknet claim link (a one-time account, gloam.trade/c#sn=<base58>) is a prize too; base58 has no 0, O, I or l
+  for (const sn of ["https://www.gloam.trade/c#sn=3vQB7B6MrGQZaxCuFg4oh9z4bWkQ5uXGy2rPq", "https://www.gloam.trade/c#sol=4Yj7pK2mNq8rT3wXz9LbCdEfGhJkMnPqRs"]) {
+    env.HUNT_PRIZE_LINK = sn;
+    assert.equal(hunt.huntPrizeLink(), sn, sn);
+  }
+  for (const bad of ["https://www.gloam.trade/c#sn=0OIl0OIl0OIl0OIl0OIl0OIl", "https://www.gloam.trade/c#sn=short", "https://www.gloam.trade/c#zz=3vQB7B6MrGQZaxCuFg4oh9z4bWkQ5u"]) {
+    env.HUNT_PRIZE_LINK = bad;
+    assert.equal(hunt.huntPrizeLink(), null, bad);
+  }
   env.HUNT_PRIZE_LINK = prize.link;
   assert.equal(hunt.huntPrizeLink(), prize.link);
 

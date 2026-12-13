@@ -11,7 +11,7 @@
 import { getAddress, isAddress, type Address } from "viem";
 import { toCoinType } from "viem/ens";
 import { ensNormalizeLoaded, loadEnsNormalize } from "./ensNormalize";
-import { classicAddress, isReceiveTag } from "./receiveTag";
+import { classicAddress, isReceiveTag, shortAddressOf } from "./receiveTag";
 import { nameFromPayInput } from "./gloamNames";
 
 export type PayRecipient =
@@ -103,6 +103,8 @@ export function isOwnGloamAddress(payTag: string, ownTag: string | null | undefi
   const own = (ownTag ?? "").trim();
   if (to === "" || own === "") return false;
   if (to === own) return true;
+  // Its short form (gloamr3), worked out from the address itself: no read.
+  if (to === shortAddressOf(own)) return true;
   // The same key in its other form: an @name gives the gloamr1 form of a gloamr2 address.
   const a = classicAddress(to);
   return a !== null && a === classicAddress(own);

@@ -71,7 +71,7 @@ import type { PoseidonMerklePath } from "./merkle.js";
 import { fieldToHex } from "./poseidon.js";
 import { RECEIPT_PUBLIC_SIGNALS, buildReceiptWitness, proofContext, readReceiptSignals } from "./proofs.js";
 import type { Prover } from "./prove.js";
-import { assertReceiveTag, encodeNotePackage, sealToReceiveTag } from "./receiveTag.js";
+import { encodeNotePackage, resolveReceiveTag, sealToReceiveTag, type ResolveReceiveTagOptions } from "./receiveTag.js";
 import { networkVaults, pqVaultFor } from "./pq.js";
 import { POOL_TRANSFER_ABI } from "./sweep.js";
 import { VAULT_MOVE_ROUTER_ABI } from "./vaultMove.js";
@@ -204,8 +204,10 @@ export interface PaymentReceiptPlan {
 }
 
 export interface PrivatePaymentWithReceiptParams {
-  /** The payee's receive tag (gloamr2.… or gloamr1.…). The payment note is sealed to it. */
+  /** The payee's receive tag (gloamr2.…, its short form gloamr3.…, or gloamr1.…). The payment note is sealed to it. */
   payTo: string;
+  /** How a short payTo (gloamr3.…) is read: a client on its chain, or RPCs. Default: Base's public RPCs. */
+  resolve?: ResolveReceiveTagOptions;
   chainId: number;
   /** Defaults to Gloam's vault on `chainId`. */
   poolAddress?: Address;
@@ -255,9 +257,10 @@ export interface PrivatePaymentWithReceipt {
  * sealToReceiveTag; it signs and sends nothing.
  */
 export async function buildPrivatePaymentWithReceipt(p: PrivatePaymentWithReceiptParams): Promise<PrivatePaymentWithReceipt> {
-  assertReceiveTag(p.payTo, "payTo");
   if (p.amountWei <= 0n) throw new Error("The payment must be above zero.");
   if (p.from.amountWei < p.amountWei) throw new Error("The funding note does not cover the payment.");
+  // a short payTo (gloamr3.…) is read and checked before anything is proved
+  const payTo = await resolveReceiveTag(p.payTo, { ...p.resolve, what: "payTo" });
   const pool = p.poolAddress ?? poolForChainId(p.chainId);
   const verifier = cleanReceiptLabel(p.receipt.verifier);
   const now = Math.floor(Date.now() / 1000);
@@ -289,7 +292,7 @@ export async function buildPrivatePaymentWithReceipt(p: PrivatePaymentWithReceip
       chainId: p.chainId,
       ...(p.note ? { note: p.note } : {}),
     }),
-    p.payTo
+    payTo
   );
   const board = payMemoBoardFor(p.chainId);
   return {

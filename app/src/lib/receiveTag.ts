@@ -2,6 +2,7 @@
  * Sticky Gloam receive tags, “direct” private pay like a shielded address.
  *
  * Recipient publishes:  gloamr2.<b64url P-256 point | ML-KEM-768 key>   post-quantum
+ *                   or  gloamr3.<b64url store | part>                    the same, short
  *                   or  gloamr1.<b64url SPKI>                            classic, P-256 only
  * Sender seals a ticket to the tag → gloam2t.<b64url payload>
  * Only the tag owner can open the ticket: to a gloamr2 tag it is sealed with
@@ -13,17 +14,25 @@
  * key gains an ML-KEM half, so the gloamr1 address people already have keeps
  * working and opens here as before.
  *
+ * A gloamr3 address is a gloamr2 address by reference: its keys written once on
+ * Base, read back and checked before a payment is made to it (lib/shortAddress,
+ * the SDK's resolveReceiveTag). Paying one always works; showing one is
+ * NEXT_PUBLIC_SHORT_ADDRESSES.
+ *
  * The tag's private keys are sealed at rest like the notes (see storage below).
  */
 
 import {
   classicReceiveTag,
+  isPayableReceiveTag as isPayableTag,
   isPostQuantumTicket,
   isReceiveTag as isWholeReceiveTag,
+  isShortReceiveTag,
   newMlkemSeed,
   openSealedTicket,
   receiveKeyTag,
   sealToReceiveTag,
+  shortReceiveTag,
   type ReceiveKeyJwk,
 } from "@gloamtrade/sdk";
 import { accountShown, scopedKey, SignedOutError, writableKey } from "./accountSlot";
@@ -44,6 +53,8 @@ export const RECEIVE_IDENTITY_EVENT = "gloam:receive-identity";
 export const RECEIVE_TAG_PREFIX = "gloamr1.";
 /** A post-quantum Gloam address (ML-KEM-768 and P-256). */
 export const PQ_RECEIVE_TAG_PREFIX = "gloamr2.";
+/** A post-quantum Gloam address, short: where its keys are written on Base. */
+export const SHORT_RECEIVE_TAG_PREFIX = "gloamr3.";
 export const PAY_TO_TAG_PREFIX = "gloam2t.";
 
 /**
@@ -376,10 +387,41 @@ export function rotateReceiveIdentity(): Promise<ReceiveIdentity> {
   });
 }
 
-/** Starts like a Gloam address (gloamr2. or gloamr1.); whether it is a whole one is isValidReceiveTag's call. */
+/** Starts like a Gloam address (gloamr2., gloamr3. or gloamr1.); whether it is a whole one is isPayableReceiveTag's call. */
 export function isReceiveTag(input: string): boolean {
   const t = input.trim();
-  return t.startsWith(PQ_RECEIVE_TAG_PREFIX) || t.startsWith(RECEIVE_TAG_PREFIX);
+  return t.startsWith(PQ_RECEIVE_TAG_PREFIX) || t.startsWith(SHORT_RECEIVE_TAG_PREFIX) || t.startsWith(RECEIVE_TAG_PREFIX);
+}
+
+/** A well-formed short Gloam address (gloamr3.). Whether it resolves takes a read (resolvePayAddress). */
+export function isShortAddress(input: string): boolean {
+  return typeof input === "string" && isShortReceiveTag(input);
+}
+
+/**
+ * An address a payment can be made to: a whole gloamr2 or gloamr1 address
+ * (isValidReceiveTag), or a well-formed short gloamr3 one, which is read and
+ * checked with resolvePayAddress before anything is proved.
+ */
+export function isPayableReceiveTag(input: string): boolean {
+  return typeof input === "string" && isPayableTag(input);
+}
+
+/** The short form (gloamr3.…) of a whole gloamr2 address, worked out from it alone. null for anything else. */
+export function shortAddressOf(tag: string | null | undefined): string | null {
+  return typeof tag === "string" ? shortReceiveTag(tag) : null;
+}
+
+/**
+ * The whole address to seal a payment to: a gloamr2 or gloamr1 address as it
+ * is, a short one read from Base and checked (lib/shortAddress). Throws a plain
+ * message when it can't be had; call it before proving.
+ */
+export async function resolvePayAddress(input: string): Promise<string> {
+  if (isValidReceiveTag(input)) return input.trim();
+  if (!isShortAddress(input)) throw new Error("That Gloam address is incomplete or mistyped. Copy it again from their Receive page.");
+  const { resolveShortAddress } = await import("./shortAddress");
+  return resolveShortAddress(input);
 }
 
 /** A post-quantum Gloam address (gloamr2.). */
@@ -511,10 +553,12 @@ export function padSealed(raw: Uint8Array): Uint8Array {
  * 12-byte IV to seal with (lib/walletNotes walletChangeIv), random when left out.
  */
 export async function encryptTicketForTag(plainTicketJsonOrGloam1: string, recipientTag: string, opts: { iv?: Uint8Array } = {}): Promise<string> {
-  if (!isValidReceiveTag(recipientTag)) {
+  if (!isPayableReceiveTag(recipientTag)) {
     throw new Error("Not a whole Gloam address (gloamr2… or gloamr1…).");
   }
-  return sealToReceiveTag(plainTicketJsonOrGloam1, recipientTag.trim(), opts.iv ? { iv: opts.iv } : {});
+  // a short address is read and checked (cached once it was, so this is no second read)
+  const tag = await resolvePayAddress(recipientTag);
+  return sealToReceiveTag(plainTicketJsonOrGloam1, tag, opts.iv ? { iv: opts.iv } : {});
 }
 
 /**

@@ -124,9 +124,13 @@ Robin,gloamr2.3mPz...c4Ta,4200`}</code>
       </pre>
       <ul>
         <li>
-          <strong>Gloam address</strong> (starts with <code>gloamr2.</code> or <code>gloamr1.</code>):
+          <strong>Gloam address</strong> (starts with <code>gloamr2.</code>,{" "}
+          <code>gloamr3.</code> or <code>gloamr1.</code>):
           they are paid directly, and the payment lands in their private
-          balance on its own the next time their app is open.
+          balance on its own the next time their app is open. A short{" "}
+          <code>gloamr3.</code> address is read from Base before the run
+          starts, and one that does not check out stops the run before
+          anything is sent.
         </li>
         <li>
           <strong>Gloam name</strong> (like <code>@ada</code>): looked up when

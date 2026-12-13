@@ -12,8 +12,9 @@
  * Guard rails:
  *   - only the active pool's transfer/unshield and the memo board's postMemo,
  *     plus, with GLOAM_RELAY_GAS_STATION=on, Borro's gas station factory's make
- *     and a wallet's own station's pump (lib/relay/gasStation): a request never
- *     names a target
+ *     and a wallet's own station's pump (lib/relay/gasStation), and
+ *     GloamProofStage's stage() of a post-quantum Gloam address's keys for its
+ *     short form (relayShortAddress): a request never names a target
  *   - a spend's last send is kept on record, and the spend is not sent again while
  *     that one may still land, however old its lock (assertEarlierSendSettled)
  *   - one request per spend at a time: a send or cash out takes a lock on its
@@ -150,7 +151,7 @@ import {
   senderSharePct,
 } from "@/lib/relay/spendCap";
 import { GAS_STATION_CHAIN_ID, GAS_STATION_FACTORY, gasStationAbi, gasStationFactoryAbi, readStationState } from "@/lib/gasStation";
-import { PQ_PROOF_MAX_BYTES, PROOF_STAGE_NOT_READY_MESSAGE, VAULT_MOVE_ROUTER_ABI, proofStageReady, remainingWrites, stagePlan, swapStagePlan, writtenParts, type MoveDeposit, type MoveSpend, type ProofSystem, type StagePlan } from "@gloamtrade/sdk";
+import { PQ_PROOF_MAX_BYTES, PROOF_STAGE_ABI, PROOF_STAGE_NOT_READY_MESSAGE, SHORT_ADDRESS_STORES, SHORT_ADDRESS_STORE, VAULT_MOVE_ROUTER_ABI, isPostQuantumReceiveTag, proofPartAddress, proofStageReady, remainingWrites, shortAddressKeyBytes, shortReceiveTag, stagePlan, swapStagePlan, writtenParts, type MoveDeposit, type MoveSpend, type ProofSystem, type StagePlan } from "@gloamtrade/sdk";
 import { PQ_VERIFY_GAS, movedToPq, oldVaultNetwork } from "@/lib/pqVaults";
 import { GAS_OVER_CAP_MESSAGE, fitsTxGasCap, padGasFor } from "@/lib/relay/txGasCap";
 import {
@@ -817,6 +818,8 @@ const SEND_GAS_MOST: Partial<Record<Call["kind"], bigint>> = {
   // a move to the post-quantum vault: an old-vault cash out (Groth16, ~0.4M with the
   // tree) and a new-vault deposit whose proof check is hash-based (a few million gas)
   move: 12_000_000n,
+  // a short address's keys written: 1,249 bytes of code, about 335k on a fork of Base
+  address: 600_000n,
 };
 // Elysium (99901, testnet 99801) is an Arbitrum Orbit chain like Robinhood Chain: its
 // estimates carry a parent-chain (HyperEVM) cost too, so it gets the same room.
@@ -877,7 +880,8 @@ export type Call =
   | { kind: "montraLaunch"; launcher: Address; args: readonly [MontraSpend, MontraLaunchParams, Address, MontraRefund, Address, bigint] }
   | { kind: "montraBuy"; launcher: Address; args: readonly [MontraSpend, MontraBuy, MontraRefund, Address, bigint] }
   | { kind: "montraExit"; launcher: Address; args: readonly [Address, MontraEscrowKey, Address, Hex] }
-  | { kind: "move"; router: Address; args: MoveArgs };
+  | { kind: "move"; router: Address; args: MoveArgs }
+  | { kind: "address"; stage: Address; args: readonly [Hex] };
 
 /** router.migrate(unshieldProof, root, nullifier, asset, amount, newCommitment, newAmount, shieldProof) */
 type MoveArgs = readonly [MoveSpend, MoveDeposit];
@@ -1301,6 +1305,8 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         return pub.estimateContractGas({ address: call.launcher, abi: montraCallAbi, functionName: "exit", args: call.args, account });
       case "move":
         return pub.estimateContractGas({ address: call.router, abi: moveCallAbi, functionName: "migrate", args: call.args, account });
+      case "address":
+        return pub.estimateContractGas({ address: call.stage, abi: PROOF_STAGE_ABI, functionName: "stage", args: call.args, account });
     }
   };
   let fees: FeeCap | undefined;
@@ -1339,6 +1345,8 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         return wallet.writeContract({ address: call.launcher, abi: montraCallAbi, functionName: "exit", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
       case "move":
         return wallet.writeContract({ address: call.router, abi: moveCallAbi, functionName: "migrate", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
+      case "address":
+        return wallet.writeContract({ address: call.stage, abi: PROOF_STAGE_ABI, functionName: "stage", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
     }
   };
 
@@ -2748,6 +2756,86 @@ async function precheckSpend(net: GloamNetwork, root: Hex, nullifier: Hex) {
   ]);
   if (spent) throw new RelayError(REVERT_MESSAGES.AlreadySpent, 409, "AlreadySpent");
   if (!known) throw new RelayError(REVERT_MESSAGES.UnknownRoot, 409, "UnknownRoot");
+}
+
+// ---------------------------------------------------------------- short addresses
+
+/** Short addresses one sender may have written in a day: a new address now and then, never a stream. */
+export const ADDRESS_WRITES_PER_IP_DAY = 6;
+/** Short addresses written per hour on the store's chain, for everyone together. */
+export const ADDRESS_WRITES_PER_NETWORK_HOUR = 200;
+export const ADDRESS_NETWORK_MESSAGE = "Short Gloam addresses are written on Base.";
+export const ADDRESS_BAD_TAG_MESSAGE = "Only a whole post-quantum Gloam address (gloamr2.…) has a short form.";
+export const ADDRESS_IP_LIMIT_MESSAGE = "This device has made enough short addresses for today. Your full address still works.";
+export const ADDRESS_BUSY_MESSAGE = "The relay can't write more short addresses right now. Your full address still works.";
+export const ADDRESS_IN_FLIGHT_MESSAGE = "This short address is already being written. Wait a moment.";
+
+/**
+ * Writes a post-quantum Gloam address's keys once, for its short form (gloamr3.…,
+ * @gloamtrade/sdk shortReceiveTag): GloamProofStage.stage(keys) on the store's chain
+ * (Base mainnet), from a relay account. Only `tag` is read from the request, and it must
+ * be a whole gloamr2 address, so the relay only ever writes 1,249 bytes that make a Gloam
+ * address, to the one contract, never bytes or a target a request picks. Keys already
+ * written cost nothing: their address is answered with no hash. Otherwise one write per
+ * address at a time, ADDRESS_WRITES_PER_IP_DAY per sender a day and
+ * ADDRESS_WRITES_PER_NETWORK_HOUR on the chain an hour, inside the relay's spend cap.
+ * The write is public and names no one but the address; nothing about the request is kept.
+ */
+export async function relayShortAddress(
+  net: GloamNetwork,
+  body: Record<string, unknown>,
+  requester: string
+): Promise<{ part: Address; short: string; hash: Hex | null }> {
+  const store = SHORT_ADDRESS_STORES[SHORT_ADDRESS_STORE]!;
+  if (net.chainId !== store.chainId) throw new RelayError(ADDRESS_NETWORK_MESSAGE, 400, "network");
+  const tag = typeof body.tag === "string" ? body.tag.trim() : "";
+  const keys = tag.length < 4096 && isPostQuantumReceiveTag(tag) ? shortAddressKeyBytes(tag) : null;
+  if (!keys) throw new RelayError(ADDRESS_BAD_TAG_MESSAGE, 400, "bad_tag");
+  const part = proofPartAddress(keys, store.stage);
+  const short = shortReceiveTag(tag)!;
+  const pub = relayPublicClient(net);
+  let ready: boolean;
+  let written: boolean;
+  try {
+    const [stageCode, partCode] = await Promise.all([proofStageReady(pub, store.stage), pub.getCode({ address: part })]);
+    ready = stageCode;
+    written = !!partCode && partCode.length > 4;
+  } catch (e) {
+    throw explain(e, "Could not check this address. Try again.", "check_failed");
+  }
+  if (written) return { part, short, hash: null };
+  if (!ready) throw new RelayError(PROOF_STAGE_NOT_READY_MESSAGE, 503, "stage_missing");
+  const now = Date.now();
+  if (!(await relayCount(requester, "relay-address-ip", ADDRESS_WRITES_PER_IP_DAY, now, 86_400)).allowed) {
+    throw new RelayError(ADDRESS_IP_LIMIT_MESSAGE, 429, "rate_limit");
+  }
+  if (!(await relayCount(`chain|${net.chainId}`, "relay-address-net", ADDRESS_WRITES_PER_NETWORK_HOUR, now, 3600)).allowed) {
+    throw new RelayError(ADDRESS_BUSY_MESSAGE, 429, "busy");
+  }
+  // One write per address at a time: copies sent together would each pass the check above.
+  let lock: Awaited<ReturnType<typeof takeInflight>>;
+  try {
+    lock = await takeInflight(inflightKey(net.chainId, `address:${part.toLowerCase()}`));
+  } catch (e) {
+    if (e instanceof LockStoreDown) throw relayOff();
+    throw e;
+  }
+  if (!lock) throw new RelayError(ADDRESS_IN_FLIGHT_MESSAGE, 409, "in_flight");
+  const held = lock;
+  let keep = false;
+  try {
+    const hash = await submit(net, { kind: "address", stage: store.stage, args: [keys] }, {
+      onMaybeSent: () => {
+        keep = true;
+      },
+      sender: () => requester,
+      lock: held,
+    });
+    keep = true;
+    return { part, short, hash };
+  } finally {
+    if (!keep) await held.release();
+  }
 }
 
 // ---------------------------------------------------------------- gas station

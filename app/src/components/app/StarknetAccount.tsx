@@ -525,7 +525,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       claim: async (link, step) => {
         const cs = await import("@/lib/starknetPrivacy/claimSession");
         try {
-          return await cs.claimInto(await linkOf(link), s.address, t, step);
+          return await cs.claimInto(await linkOf(link), s.address, t, step, s.landedBlock);
         } finally {
           await readBalances(s).catch(() => {});
         }

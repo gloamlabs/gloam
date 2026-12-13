@@ -152,11 +152,13 @@ test("success dialogs show two places", () => {
   assert.match(send, /setSentAmount\(displayAmount\(value, decimals\)\);/);
 });
 
-test("the fee and You get lines show two places; Max and the claim code's share text keep every unit", () => {
+test("the fee and You get lines: two places for a stablecoin, up to six for ETH on Cash out; Max and the claim code's share text keep every unit", () => {
   assert.match(move, /const maxEth = selected\s*\?\s*formatUnits\(BigInt\(selected\.amountWei\), assetDecimals\(selected\.asset\)\)/);
   assert.match(move, /onMax=\{\(\) => setSendAmount\(maxEth\)\}/);
   assert.match(move, /fee: \$\{formatAssetLabel\(cashOutFee, selected\.asset\)\}/);
-  assert.match(move, /\{formatAssetAmount\(cashOutAmount - outFee, selected\.asset\)\}/);
+  // You get on Cash out: two places for a stablecoin, up to six for ETH and the like (0.0699 ETH, never 0.06), cut down
+  assert.match(move, /\{cashOutAmountText\(cashOutAmount - outFee, selected\.asset\)\}/);
+  assert.match(move, /function cashOutAmountText\(raw: bigint, asset: string\): string \{\s*const places = summaryDecimals\(asset\);\s*return places > 2 \? amountDown\(raw, assetDecimals\(asset\), places\) : formatAssetAmount\(raw, asset\);/);
   assert.match(move, /exact: `\$\{formatAssetAmountExact\(w\.paymentNote\.amountWei, w\.paymentNote\.asset\)\} \$\{assetLabel\(w\.paymentNote\.asset\)\}`/);
   assert.match(move, /shareLabel=\{shareAmountLabel\?\.exact\}/);
 });
@@ -232,7 +234,7 @@ test("To is your own Gloam address: allowed, one quiet line, no warning", () => 
     OWN_GLOAM_ADDRESS_NOTE,
     "This is your own Gloam address. The money stays yours in a fresh note, which no longer links back to your deposit."
   );
-  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
+  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
   const line = move.slice(move.indexOf("{payingSelf && ("), move.indexOf("{OWN_GLOAM_ADDRESS_NOTE}"));
   assert.match(line, /text-mute/);
   assert.ok(!/text-warn|text-danger|role="alert"/.test(line), "no warning colour");
