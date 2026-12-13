@@ -106,10 +106,13 @@ const POOL_ABI = parseAbi([
   "event Transferred(bytes32 indexed nullifier, bytes32[2] newCommitments)",
   "event Unshielded(bytes32 indexed nullifier, address indexed asset, address indexed to, uint256 amount)",
 ]);
+const MEMO_ABI = parseAbi(["event PaymentMemo(bytes32 indexed paymentCommitment, bytes memo)"]);
 type RawLog = { address: Address; topics: Hex[]; data: Hex; blockNumber: bigint; transactionHash: Hex; logIndex: number; removed: false };
 const chain = {
   pool: [] as RawLog[],
   memos: [] as { args: { paymentCommitment: Hex; memo: Hex }; blockNumber: bigint; transactionHash: Hex }[],
+  /** The board's raw logs, for an address-only read (the app reads the board that way). */
+  board: [] as RawLog[],
   tree: new sdk.IncrementalMerkleTreePoseidon(),
   leaves: [] as Hex[],
   block: 134_500_000n,
@@ -136,7 +139,12 @@ async function transferOnChain(w: Awaited<ReturnType<typeof sdk.buildTransferWit
   chain.pool.push(raw(topics, encodeAbiParameters([{ type: "bytes32[2]" }], [cs]), tx));
   await insert(cs[0]);
   await insert(cs[1]);
-  if (memo) chain.memos.push({ args: { paymentCommitment: cs[0], memo: toHex(new TextEncoder().encode(memo)) }, blockNumber: chain.block, transactionHash: tx });
+  if (memo) {
+    const bytes = toHex(new TextEncoder().encode(memo));
+    chain.memos.push({ args: { paymentCommitment: cs[0], memo: bytes }, blockNumber: chain.block, transactionHash: tx });
+    const topics = encodeEventTopics({ abi: MEMO_ABI, eventName: "PaymentMemo", args: { paymentCommitment: cs[0] } }) as Hex[];
+    chain.board.push({ address: BNB.payMemo!.address, topics, data: encodeAbiParameters([{ type: "bytes" }], [bytes]), blockNumber: chain.block, transactionHash: tx, logIndex: 1, removed: false });
+  }
   return tx;
 }
 function unshieldOnChain(nullifier: Hex, to: Address, amount: bigint, asset = USDC) {
@@ -144,7 +152,11 @@ function unshieldOnChain(nullifier: Hex, to: Address, amount: bigint, asset = US
   chain.pool.push(raw(topics, encodeAbiParameters([{ type: "uint256" }], [amount]), txHash()));
 }
 const pathOf = async (commitment: string) => chain.tree.path(chain.leaves.indexOf(commitment.toLowerCase() as Hex));
-/** A read-only client over the chain above: the calls readWalletScanEvents makes. */
+/**
+ * A read-only client over the chain above: the reads a rebuild makes. No server
+ * copy here (fetch throws), so the rebuild walks this chain itself
+ * (lib/walletScanSource; the copy is in selftest-wallet-scan-source.mts).
+ */
 const client = {
   chain: { id: 56 },
   async getBlockNumber() {
@@ -153,6 +165,7 @@ const client = {
   async getLogs(args: { address: Address; event?: unknown; fromBlock: bigint; toBlock: bigint }) {
     const inRange = (b: bigint) => b >= args.fromBlock && b <= args.toBlock;
     if (args.event) return chain.memos.filter((m) => inRange(m.blockNumber));
+    if (args.address.toLowerCase() === BNB.payMemo!.address.toLowerCase()) return chain.board.filter((l) => inRange(l.blockNumber));
     return chain.pool.filter((l) => inRange(l.blockNumber));
   },
 } as unknown as Parameters<typeof wn.rebuildFromChain>[0];

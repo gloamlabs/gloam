@@ -245,7 +245,7 @@ export function treeIsFor(tree: Pick<SyncedTree, "chainId" | "pool"> | null | un
 }
 
 /** The pool's root at `block`, or null when the node cannot serve state there. */
-async function rootAt(client: PublicClient, pool: Address, block: bigint): Promise<Hex | null> {
+export async function rootAt(client: PublicClient, pool: Address, block: bigint): Promise<Hex | null> {
   try {
     return (await client.readContract({
       address: pool,
@@ -266,7 +266,7 @@ function sameHex(a: string | null | undefined, b: string | null | undefined): bo
  * Fallback check when the node cannot serve state at a past block: a root the
  * pool has produced, with a leaf count not behind the pool's.
  */
-async function knownAndCurrent(client: PublicClient, pool: Address, tree: SyncedTree): Promise<boolean> {
+export async function knownAndCurrent(client: PublicClient, pool: Address, tree: Pick<SyncedTree, "root" | "leafCount">): Promise<boolean> {
   try {
     const [known, next] = await Promise.all([
       client.readContract({ address: pool, abi: shieldPoolAbi, functionName: "isKnownRoot", args: [tree.root] }),
@@ -397,6 +397,20 @@ async function syncOnce(
   memCache.set(key, cache);
   writePersisted(key, cache);
   return tree;
+}
+
+/**
+ * The root of the tree `items` build, and the root after their first
+ * `checkpointAt` leaves: for checking another copy of the vault's inserts
+ * against the pool the way a saved leaf list is checked here
+ * (lib/walletScanSource, the server's copy of the vault's history).
+ */
+export async function rootsOfInserts(
+  items: RawInsert[],
+  checkpointAt = -1
+): Promise<{ root: Hex; checkpointRoot: Hex | null; leafCount: number }> {
+  const { tree, checkpointRoot } = await buildTree(items, checkpointAt);
+  return { root: tree.root, checkpointRoot, leafCount: tree.leafCount };
 }
 
 /**

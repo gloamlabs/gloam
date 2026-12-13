@@ -21,6 +21,7 @@ import { parseAbi, parseEventLogs, type AbiEvent, type Address, type Hex, type L
 import { isElysiumFamilyChainId } from "./elysium";
 import { isBnbChainId } from "./bnb";
 import { isArcChainId } from "./arc";
+import { isRangeError, isRateLimit } from "./logRange";
 
 export const POOL_INSERT_ABI = parseAbi([
   "event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)",
@@ -184,12 +185,6 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-function isRateLimit(e: unknown): boolean {
-  const status = (e as { status?: number })?.status;
-  // 429 as a word: a range refusal names its blocks, and one like 133429067 is not a rate limit
-  return status === 429 || /\b429\b|too many requests|rate ?limit/i.test(errText(e));
-}
-
 /** The span the node says it allows ("only 100000 are allowed", "max block range 100000"), if it says. */
 function allowedSpan(e: unknown): bigint | null {
   const m = /only (\d+) are allowed|max(?:imum)? block range (?:is )?(\d+)|range (?:of|is) (\d+)/i.exec(errText(e));
@@ -278,6 +273,166 @@ export async function walkLogs(
     logsSafe(client, address, a, b, tuning, 0, filter)
   );
   return parts.flat();
+}
+
+/** How a paced walk reports and waits (walkLogsPaced). */
+export type PacedWalk = {
+  /** After each range read: blocks read so far, of the walk's whole span. */
+  onProgress?: (done: bigint, total: bigint) => void;
+  /** Rate limits in a row a range takes before the walk gives up on it. Default 8. */
+  rateLimitTries?: number;
+  /** The wait after a first rate limit, ms, doubled after each further one. Default 1,000. */
+  firstWaitMs?: number;
+  /** The longest wait after a rate limit, ms. Default 30,000. */
+  maxWaitMs?: number;
+};
+
+/** Reads in a row that answer before a walk slowed by a rate limit takes one more read at a time. */
+const PACED_RECOVER_AFTER = 4;
+
+/** The error and the errors it wraps (viem keeps the node's answer in `cause`). */
+function errorChain(e: unknown): unknown[] {
+  const out: unknown[] = [];
+  let cur: unknown = e;
+  for (let i = 0; cur && typeof cur === "object" && i < 6; i++) {
+    out.push(cur);
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return out.length ? out : [e];
+}
+
+/** A rate limit anywhere in the error's chain (lib/logRange isRateLimit). */
+export function isRateLimitError(e: unknown): boolean {
+  return errorChain(e).some((c) => isRateLimit(c));
+}
+
+/** The node refusing a range as too wide or too big, and not a rate limit (lib/logRange isRangeError). */
+function isRangeRefusal(e: unknown): boolean {
+  return !isRateLimitError(e) && errorChain(e).some((c) => isRangeError(c));
+}
+
+/**
+ * Every log `address` emitted in [from, to], like walkLogs, for a long walk a
+ * person waits on (a wallet-notes rebuild in a fresh browser) through the app's
+ * own read client. At most `tuning.parallel` reads in flight, starts at least
+ * `tuning.spacingMs` apart. A rate limit slows the walk instead of ending it:
+ * every read waits (from `firstWaitMs`, doubling, at most `maxWaitMs`), the
+ * walk drops to one read at a time and takes one more after each run of
+ * answers, and a range is given up on only after `rateLimitTries` rate limits
+ * in a row. A range the node calls too wide is split (to the size it names, or
+ * in half); any other error is tried three times. Never a partial list: the
+ * first range that fails for good ends the walk with its error. Logs come back
+ * in chain order.
+ */
+export async function walkLogsPaced(
+  client: PublicClient,
+  address: Address,
+  from: bigint,
+  to: bigint,
+  tuning: WalkTuning,
+  opts: PacedWalk = {}
+): Promise<Log[]> {
+  if (from > to) return [];
+  const tries = Math.max(1, Math.floor(opts.rateLimitTries ?? 8));
+  const firstWait = Math.max(0, opts.firstWaitMs ?? 1_000);
+  const maxWait = Math.max(firstWait, opts.maxWaitMs ?? 30_000);
+  const most = Math.max(1, tuning.parallel);
+  const total = to - from + 1n;
+  type Job = { from: bigint; to: bigint; depth: number };
+  const queue: Job[] = ranges(from, to, tuning.span).map(([a, b]) => ({ from: a, to: b, depth: 0 }));
+  const out: Log[] = [];
+  let done = 0n;
+  let allowed = most;
+  let active = 0;
+  let answered = 0;
+  let pauseUntil = 0;
+  let lastStart = 0;
+  let pending = 0;
+  let failure: { error: unknown } | null = null;
+
+  /** Wait for a free read slot (and any rate-limit pause), then take it. */
+  async function take(): Promise<void> {
+    for (;;) {
+      const now = Date.now();
+      if (now < pauseUntil) await sleep(pauseUntil - now);
+      else if (active >= allowed) await sleep(25);
+      else if (tuning.spacingMs > 0 && now < lastStart + tuning.spacingMs) await sleep(lastStart + tuning.spacingMs - now);
+      else {
+        active++;
+        lastStart = now;
+        return;
+      }
+    }
+  }
+
+  async function read(job: Job): Promise<void> {
+    let limited = 0;
+    let other = 0;
+    for (;;) {
+      await take();
+      let logs: Log[];
+      try {
+        logs = await client.getLogs({ address, fromBlock: job.from, toBlock: job.to });
+      } catch (e) {
+        active--;
+        if (isRateLimitError(e)) {
+          answered = 0;
+          allowed = 1;
+          if (++limited >= tries) throw e;
+          pauseUntil = Math.max(pauseUntil, Date.now() + Math.min(maxWait, firstWait * 2 ** (limited - 1)));
+          continue;
+        }
+        if (isRangeRefusal(e) && job.to > job.from && job.depth < 32) {
+          const width = job.to - job.from + 1n;
+          const named = allowedSpan(e);
+          const span = named && named > 0n && named < width ? named : (width + 1n) / 2n;
+          queue.unshift(...ranges(job.from, job.to, span).map(([a, b]) => ({ from: a, to: b, depth: job.depth + 1 })));
+          return;
+        }
+        if (++other >= 3) throw e;
+        await sleep(600 * other);
+        continue;
+      }
+      active--;
+      out.push(...logs);
+      done += job.to - job.from + 1n;
+      opts.onProgress?.(done, total);
+      if (allowed < most && ++answered >= PACED_RECOVER_AFTER) {
+        allowed++;
+        answered = 0;
+      }
+      return;
+    }
+  }
+
+  async function worker(): Promise<void> {
+    while (!failure) {
+      const job = queue.shift();
+      if (!job) {
+        // a range still being read may be split: stay until none is
+        if (pending === 0) return;
+        await sleep(25);
+        continue;
+      }
+      pending++;
+      try {
+        await read(job);
+      } catch (e) {
+        failure ??= { error: e };
+      } finally {
+        pending--;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: most }, worker));
+  if (failure) throw (failure as { error: unknown }).error;
+  return out.sort((x, y) => {
+    const bx = x.blockNumber ?? 0n;
+    const by = y.blockNumber ?? 0n;
+    if (bx !== by) return bx < by ? -1 : 1;
+    return (x.logIndex ?? 0) - (y.logIndex ?? 0);
+  });
 }
 
 /** Every insert the pool logged in [from, to], in chain order. */

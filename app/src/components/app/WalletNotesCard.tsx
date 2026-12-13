@@ -5,9 +5,10 @@
  * is on, nowhere else. Passkey only unless the flag is "wallet": then a wallet
  * that signs the same way each time is offered too.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSignMessage } from "wagmi";
 import { WalletNotesError } from "@gloamtrade/sdk";
+import { isRateLimitError } from "@/lib/leafIndex";
 import { useAppAccount } from "@/lib/demo";
 import { EMBEDDED_CONNECTOR_ID, signInTo } from "@/lib/embeddedWallet";
 import { PROMPT_DID_NOT_OPEN } from "@/lib/passkey";
@@ -17,6 +18,7 @@ import { isTempoWallet } from "@/lib/tempoWallet";
 import {
   WALLET_NOTES_EVENT,
   rebuildFromChain,
+  rebuildProgressText,
   turnOffWalletNotes,
   turnOnWithPasskey,
   turnOnWithWallet,
@@ -30,6 +32,11 @@ import { useNetwork } from "./NetworkProvider";
 type Message = { tone: "ok" | "error"; text: string } | null;
 type Busy = "wallet" | "passkey-new" | "passkey" | "find" | "deep" | "off" | null;
 
+/** After this long a look for notes says it can take a while. */
+const SLOW_MS = 20_000;
+const SLOW_TEXT = "A busy network can take a few minutes. Keep this page open.";
+const BUSY_NETWORK_TEXT = "The network is busy right now. Nothing changed. Try again in a minute.";
+
 function errorText(e: unknown, signatureOn: boolean): string {
   // The passkey errors come from the backup's code: they name the backup, and point at the wallet, offered here only with "wallet"
   if (noPasskeyRecovery(e)) {
@@ -39,6 +46,8 @@ function errorText(e: unknown, signatureOn: boolean): string {
     return "The passkey prompt didn't open in this browser. Nothing changed. Open gloam.trade in Safari or Chrome.";
   }
   if (e instanceof WalletNotesError || e instanceof RecoveryError) return e.message;
+  // a read the chain kept turning away, after the look slowed down and tried again
+  if (isRateLimitError(e)) return BUSY_NETWORK_TEXT;
   const m = e instanceof Error ? e.message : "";
   if (/reject|denied|cancel/i.test(m)) return "The request was closed. Nothing changed.";
   return "That didn't work. Nothing changed. Try again.";
@@ -62,6 +71,10 @@ export function WalletNotesCard() {
   const [busy, setBusy] = useState<Busy>(null);
   const [message, setMessage] = useState<Message>(null);
   const [confirmOff, setConfirmOff] = useState(false);
+  // what a look for notes is doing now (null before it starts: a wallet or passkey prompt may be open)
+  const [progress, setProgress] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
+  const slowTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const active = isConnected && !demo && Boolean(address);
   // Passkey only unless the flag is "wallet": a signature root rests on the wallet's key and one phishable message.
@@ -93,20 +106,39 @@ export function WalletNotesCard() {
     } catch (e) {
       setMessage({ tone: "error", text: errorText(e, signatureOn) });
     } finally {
+      if (slowTimer.current) clearTimeout(slowTimer.current);
+      slowTimer.current = null;
       setBusy(null);
+      setProgress(null);
+      setSlow(false);
     }
   }
 
   const find = async (deep: boolean) => {
     if (!network.pool) return "This network has no vault yet.";
-    return foundText(await rebuildFromChain(publicClientFor(network), network, { deep }));
+    setProgress(rebuildProgressText({ step: "copy" }));
+    if (slowTimer.current) clearTimeout(slowTimer.current);
+    slowTimer.current = setTimeout(() => setSlow(true), SLOW_MS);
+    const found = await rebuildFromChain(publicClientFor(network), network, {
+      deep,
+      onProgress: (p) => setProgress(rebuildProgressText(p)),
+    });
+    return foundText(found);
   };
 
   const turnedOn = async () => {
     // look on the network shown now: a device that had none of these notes gets them back
-    const found = await find(false).catch(() => null);
-    return found ? `Wallet notes are on. ${found}` : "Wallet notes are on.";
+    try {
+      return `Wallet notes are on. ${await find(false)}`;
+    } catch (e) {
+      return isRateLimitError(e)
+        ? "Wallet notes are on. Looking for your notes didn't finish because the network is busy. Use Find my notes in a minute."
+        : "Wallet notes are on. Looking for your notes didn't finish. Use Find my notes to try again.";
+    }
   };
+
+  // the prompt is open until a look for notes starts
+  const promptLabel = (waiting: string) => (progress ? "Looking…" : waiting);
 
   return (
     <section id="wallet-notes" className="gl-card scroll-mt-24">
@@ -217,7 +249,7 @@ export function WalletNotesCard() {
                   disabled={Boolean(busy)}
                   className="btn btn-ink btn-sm"
                 >
-                  {busy === "wallet" ? "Waiting for your wallet…" : "Use my wallet"}
+                  {busy === "wallet" ? promptLabel("Waiting for your wallet…") : "Use my wallet"}
                 </button>
               )}
               <button
@@ -231,7 +263,7 @@ export function WalletNotesCard() {
                 disabled={Boolean(busy)}
                 className={walletOk ? "btn btn-ghost btn-sm" : "btn btn-ink btn-sm"}
               >
-                {busy === "passkey-new" ? "Waiting for your passkey…" : "Make a passkey"}
+                {busy === "passkey-new" ? promptLabel("Waiting for your passkey…") : "Make a passkey"}
               </button>
               <button
                 type="button"
@@ -244,10 +276,16 @@ export function WalletNotesCard() {
                 disabled={Boolean(busy)}
                 className="btn btn-ghost btn-sm"
               >
-                {busy === "passkey" ? "Waiting for your passkey…" : "Use my passkey"}
+                {busy === "passkey" ? promptLabel("Waiting for your passkey…") : "Use my passkey"}
               </button>
             </div>
           </div>
+        )}
+        {busy && progress && (
+          <p role="status" aria-live="polite" className="py-3 text-[13px] leading-relaxed text-mute">
+            {progress}
+            {slow && <span className="mt-1 block text-faint">{SLOW_TEXT}</span>}
+          </p>
         )}
         {message && (
           <p role={message.tone === "error" ? "alert" : "status"} className={`py-3 text-[13px] leading-relaxed ${message.tone === "error" ? "text-danger" : "text-sealed"}`}>
