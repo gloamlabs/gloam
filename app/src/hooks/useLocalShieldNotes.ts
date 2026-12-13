@@ -40,6 +40,7 @@ import { useShownAccount } from "@/components/app/AccountScope";
 import { shownNetworks, type GloamNetwork } from "@/lib/networks";
 import { receiveOnOtherNetworks, receiveWaitingPayments } from "@/lib/autoReceive";
 import { confirmNoteLeavesOn } from "@/lib/vaultMoveApp";
+import { markBalanceChecked } from "@/lib/balanceChecks";
 
 /**
  * How often the page syncs while a note a reverted swap left behind waits to
@@ -161,6 +162,8 @@ export function useLocalShieldNotes(address?: string | null) {
       await spentP;
       if (!still()) return;
       setChain(rows);
+      // Home's total across networks reads when each was last checked here (lib/balanceChecks)
+      void markBalanceChecked(net.key);
       // Scheduled cash outs, after spent notes are retired: one that came back
       // unsent (and is unspent on its chain) makes its note spendable again.
       if ((await reconcileCashOuts().catch(() => false)) && still()) setLocal(loadWalletNotes(address, net));
