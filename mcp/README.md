@@ -11,7 +11,7 @@ Every tool that touches a chain takes a `network`:
 | `network` | What it is | Assets | Proofs |
 | --- | --- | --- | --- |
 | `tempo-mainnet` | Tempo mainnet | USDC.e, pathUSD, USDT0, OUSD | Post-quantum |
-| `robinhood-mainnet` | Robinhood Chain mainnet | USDG, GLOAM, PONS, CASHCAT, ETH, AI, ORBIO | Post-quantum |
+| `robinhood-mainnet` | Robinhood Chain mainnet | USDG, GLOAM, ETH (AI, ORBIO, PONS and CASHCAT no longer take new deposits; a note held in one still sends, cashes out and swaps out) | Post-quantum |
 | `base-mainnet` | Base mainnet | USDC, EURC, USDT, ETH | Post-quantum |
 | `ethereum-mainnet` | Ethereum mainnet | USDC, USDT, USDG, PYUSD, EURC, ETH | Post-quantum |
 | `elysium-mainnet` | Elysium mainnet | USDC | Post-quantum |
@@ -335,7 +335,7 @@ Assets are named by symbol or by `0x` token address (with `decimals` for a token
 | Network | Symbols |
 | --- | --- |
 | `tempo-mainnet` | `USDC.e`, `pathUSD`, `USDT0`, `OUSD` |
-| `robinhood-mainnet` | `USDG`, `GLOAM`, `PONS`, `CASHCAT`, `AI`, `ORBIO`, `ETH` |
+| `robinhood-mainnet` | `USDG`, `GLOAM`, `ETH`, and for a note already held, `PONS`, `CASHCAT`, `AI`, `ORBIO` (no new deposits) |
 | `tempo` (testnet) | `PathUSD`, `OUSD`, `AlphaUSD`, `BetaUSD`, `ThetaUSD` |
 | `robinhood` (testnet) | `ETH`, `USDG` |
 | `base-mainnet` | `USDC`, `EURC`, `USDT`, `ETH` |

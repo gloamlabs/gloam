@@ -14,7 +14,9 @@ const NONE: ReadonlySet<string> = new Set();
  * lowercase addresses, read live from the pool every minute. Pass it to
  * addableTokensFor / isAddableToken / isNativeAddable. Empty while unread, on a
  * read error, and on a chain with no such asset, so Add never offers an asset the
- * vault would refuse.
+ * vault would refuse. AI and ORBIO are delisted, so Add never offers them
+ * whatever this says; a private swap out of either still follows it (lib/vaultSwap
+ * offeredSwapAssets), since its refund note lands in the vault.
  */
 export function useOpenGatedTokens(): ReadonlySet<string> {
   const { network } = useNetwork();

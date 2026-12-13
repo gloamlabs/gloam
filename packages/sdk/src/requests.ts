@@ -14,7 +14,15 @@
  */
 
 import type { Address } from "viem";
-import { getGloamNetwork, networkForChainId, type GloamAsset, type GloamNetwork, type GloamNetworkKey } from "./constants.js";
+import {
+  delistedAssetMessage,
+  depositableAssets,
+  getGloamNetwork,
+  networkForChainId,
+  type GloamAsset,
+  type GloamNetwork,
+  type GloamNetworkKey,
+} from "./constants.js";
 import { PAYMENT_NOTE_MAX, cleanText } from "./paymentNote.js";
 import { assertReceiveTag } from "./receiveTag.js";
 import { decodeShortRequest, encodeShortRequest, shortRequestLink } from "./shortLink.js";
@@ -118,8 +126,9 @@ function checkedRequest(params: PaymentRequestParams) {
   assertReceiveTag(params.payTo, "payTo");
   const net = resolveNetwork(params.network);
   const asset = findRequestAsset(net, params.asset);
+  if (asset?.delisted) throw new Error(delistedAssetMessage(asset.symbol, net.label));
   if (!asset) {
-    const listed = net.assets.map((a) => a.symbol).join(", ");
+    const listed = depositableAssets(net).map((a) => a.symbol).join(", ");
     throw new Error(`The ${net.label} vault does not take "${params.asset}". It takes: ${listed}.`);
   }
   const amount = params.amount === undefined ? "" : normalizeRequestAmount(params.amount, asset);

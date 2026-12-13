@@ -153,11 +153,15 @@ npm install snarkjs   # optional peer, for Groth16 proofs`}</code>
         </li>
         <li>
           On Robinhood Chain mainnet the pool takes USDG (
-          <code>RH_MAINNET_USDG</code>), $GLOAM (<code>GLOAM_TOKEN</code>), PONS (
-          <code>RH_MAINNET_PONS</code>) and CASHCAT (
-          <code>RH_MAINNET_CASHCAT</code>), native ETH (
-          <code>NATIVE_ASSET</code>), AI (<code>RH_MAINNET_AI</code>) and ORBIO (
-          <code>RH_MAINNET_ORBIO</code>). On Tempo mainnet it takes <code>TEMPO_USDCE</code>,{" "}
+          <code>RH_MAINNET_USDG</code>), $GLOAM (<code>GLOAM_TOKEN</code>) and
+          native ETH (<code>NATIVE_ASSET</code>). It no longer takes new deposits
+          of PONS (<code>RH_MAINNET_PONS</code>), CASHCAT (
+          <code>RH_MAINNET_CASHCAT</code>), AI (<code>RH_MAINNET_AI</code>) or
+          ORBIO (<code>RH_MAINNET_ORBIO</code>): their assets carry{" "}
+          <code>delisted: true</code>, deposits and payment requests refuse them
+          and no swap lands in one (<code>isSwapSellOnly</code>), while a note
+          already held in one still sends, cashes out, moves to the new vault
+          and swaps out. On Tempo mainnet it takes <code>TEMPO_USDCE</code>,{" "}
           <code>TEMPO_PATHUSD</code>, <code>TEMPO_USDT0</code> and{" "}
           <code>TEMPO_OUSD</code>.
         </li>

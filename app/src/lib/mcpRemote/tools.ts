@@ -15,13 +15,14 @@ import { MAINNET_LAUNCH_ISO } from "@/lib/mainnet";
 import { parseUnits, type Address } from "viem";
 import { liveSwapMainnets, pqSwapsLiveAnywhere, swapRouterFor, vaultSwapRouter } from "@/lib/vaultSwap";
 import { SWAP_PUBLIC_LINE, SWAP_QUOTE_PER_MINUTE, SwapQuoteError, quoteSwapServer, type SwapQuote } from "@/lib/swapQuote";
-import { knownTokens, shieldTokensFor } from "@/lib/tokens";
+import { delistedMessage, knownTokens, shieldTokensFor } from "@/lib/tokens";
 import { SDK_VERSION, STARKNET_FEES, STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE, redactRpcUrl } from "@gloamtrade/sdk";
 import { formatGwei, maxGasPriceWei } from "@/lib/relay/gasCeiling";
 import { fetchOnchainMetrics } from "@/lib/onchainMetrics";
 import {
   buildPaymentRequestLink,
   cleanRequestText,
+  findDelistedRequestAsset,
   findRequestAsset,
   isValidRequestTag,
   normalizeRequestAmount,
@@ -126,7 +127,7 @@ const TESTNET_PROP_TEXT = `Gloam network: ${andList([
 
 const MAINNET_PROP_TEXT: Partial<Record<NetworkKey, string>> = {
   "tempo-mainnet": '"tempo-mainnet" (Tempo mainnet: USDC.e, pathUSD, USDT0, OUSD)',
-  "robinhood-mainnet": '"robinhood-mainnet" (Robinhood Chain mainnet: USDG, GLOAM, PONS, CASHCAT, ETH, AI and ORBIO)',
+  "robinhood-mainnet": '"robinhood-mainnet" (Robinhood Chain mainnet: USDG, GLOAM and ETH)',
   "base-mainnet": '"base-mainnet" (Base mainnet: USDC, EURC, USDT, ETH)',
   "ethereum-mainnet": '"ethereum-mainnet" (Ethereum mainnet: USDC, USDT, USDG, PYUSD, EURC, ETH)',
   "elysium-mainnet": '"elysium-mainnet" (Elysium mainnet: USDC, HYPE, KNTQ and CLOAK; gas in HYPE)',
@@ -138,7 +139,7 @@ const MAINNET_PROP_TEXT: Partial<Record<NetworkKey, string>> = {
 const MAINNET_DEPOSITS_TEXT = (
   [
     ["tempo-mainnet", "USDC.e, pathUSD, USDT0 and OUSD on Tempo"],
-    ["robinhood-mainnet", "USDG, GLOAM, PONS, CASHCAT, ETH, AI and ORBIO on Robinhood Chain"],
+    ["robinhood-mainnet", "USDG, GLOAM and ETH on Robinhood Chain"],
     ["base-mainnet", "USDC, EURC, USDT and ETH on Base"],
     ["ethereum-mainnet", "USDC, USDT, USDG, PYUSD, EURC and ETH on Ethereum"],
     ["elysium-mainnet", "USDC on Elysium, with HYPE and KNTQ once their queued deposit limits land"],
@@ -645,6 +646,8 @@ function paymentRequest(args: Args, ctx: ToolContext): CallToolResult {
   const assetIn = optString(args, "asset", 64)?.trim();
   const asset = assetIn ? findRequestAsset(network, assetIn) : (requestAssetsFor(network).find((a) => a.stable) ?? null);
   if (!asset) {
+    const delisted = assetIn ? findDelistedRequestAsset(network, assetIn) : null;
+    if (delisted) return fail(delistedMessage(delisted.symbol));
     const names = requestAssetsFor(network).map((a) => a.symbol).join(", ");
     return fail(`Gloam does not support "${assetIn}" on ${label}. Use one of: ${names}.`);
   }
@@ -727,6 +730,8 @@ function planDeposit(args: Args, ctx: ToolContext): CallToolResult {
   const assetIn = optString(args, "asset", 64)?.trim();
   const asset = assetIn ? findRequestAsset(network, assetIn) : (requestAssetsFor(network).find((a) => a.stable) ?? null);
   if (!asset) {
+    const delisted = assetIn ? findDelistedRequestAsset(network, assetIn) : null;
+    if (delisted) return fail(delistedMessage(delisted.symbol));
     const names = requestAssetsFor(network).map((a) => a.symbol).join(", ");
     return fail(`Gloam does not take "${assetIn}" on ${n.label}. Use one of: ${names}.`);
   }
@@ -1037,7 +1042,7 @@ function mppHowToMainnet(role: "pay" | "charge" | "both", network: NetworkKey): 
             ? named("ETHEREUM_SEPOLIA_USDC", "      currency: ETHEREUM_SEPOLIA_USDC, decimals: 6,       // or ETHEREUM_SEPOLIA_PYUSD, _USDG, _EURC", "USDC")
             : named("ETHEREUM_USDC", "      currency: ETHEREUM_USDC, decimals: 6,               // or ETHEREUM_USDT, ETHEREUM_USDG, ETHEREUM_PYUSD", "USDC")
           : family === "robinhood"
-            ? named("RH_MAINNET_USDG", "      currency: RH_MAINNET_USDG, decimals: 6,             // or GLOAM_TOKEN, RH_MAINNET_PONS, RH_MAINNET_CASHCAT with decimals: 18", "USDG")
+            ? named("RH_MAINNET_USDG", "      currency: RH_MAINNET_USDG, decimals: 6,             // or GLOAM_TOKEN with decimals: 18", "USDG")
             : nativeStableLine(n);
   const getter = n.testnet ? "testnetNetwork" : "mainnetNetwork";
   // the SDK this app is built with, so the guide never names an older release

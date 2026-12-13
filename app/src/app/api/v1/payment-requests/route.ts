@@ -5,6 +5,7 @@ import { isNetworkKey, networkKeyChoices } from "@/lib/networks";
 import {
   buildPaymentRequestLink,
   cleanRequestText,
+  findDelistedRequestAsset,
   findRequestAsset,
   isValidRequestTag,
   normalizeRequestAmount,
@@ -12,6 +13,7 @@ import {
   REQUEST_NOTE_MAX,
 } from "@/lib/paymentRequest";
 import { getLinkCode, linkCodeState } from "@/lib/partnerLinks";
+import { delistedMessage } from "@/lib/tokens";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +37,8 @@ export async function POST(req: Request) {
       throw new ApiError(400, "unknown_network", `network must be ${networkKeyChoices()}.`);
     }
     const asset = typeof body.asset === "string" ? findRequestAsset(network, body.asset) : null;
+    const delisted = !asset && typeof body.asset === "string" ? findDelistedRequestAsset(network, body.asset) : null;
+    if (delisted) throw new ApiError(400, "asset_delisted", delistedMessage(delisted.symbol));
     if (!asset) throw new ApiError(400, "unknown_asset", "asset must be a token symbol or address Gloam supports on that network.");
     const amountIn = body.amount == null ? "" : String(body.amount);
     const amount = normalizeRequestAmount(amountIn, asset);

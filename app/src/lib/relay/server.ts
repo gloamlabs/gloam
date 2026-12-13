@@ -103,7 +103,7 @@ import { jobKeyReady } from "@/lib/relay/jobSeal";
 import { datedOff } from "@/lib/relay/scheduled";
 import { WrongChainRpcError, assertServerRpc, hasServerRpc, serverTransport } from "@/lib/serverRpc";
 import { receiptPollMs } from "@/lib/receiptPoll";
-import { SWAP_SEND_MARGIN_SECONDS, encodeRoute, escrowAddress, isKnownRoute, isSwapAsset, receiptPaysEscrow, refundAmountFor, swapExpired, swapRouterFor, swapRoutersOn, vaultFeeOf, vaultSwapAbi, vaultSwapRouter, vaultSwapV3Abi, type EscrowKey, type PoolKey } from "@/lib/vaultSwap";
+import { SWAP_SELL_ONLY_MESSAGE, SWAP_SEND_MARGIN_SECONDS, encodeRoute, escrowAddress, isKnownRoute, isSwapAsset, isSwapSellOnly, receiptPaysEscrow, refundAmountFor, swapExpired, swapRouterFor, swapRoutersOn, vaultFeeOf, vaultSwapAbi, vaultSwapRouter, vaultSwapV3Abi, type EscrowKey, type PoolKey } from "@/lib/vaultSwap";
 import { knownTokens } from "@/lib/tokens";
 import { NAMES_REGISTRAR_ADDRESS, NAME_CLAIM_CHAIN_ID, claimArgs, claimEscrowKey, nameClaimRefundAmount, nameEscrowAddress, namesRegistrarAbi } from "@/lib/nameClaim";
 import { GLOAM_TOKEN } from "@/lib/buybacks";
@@ -2077,6 +2077,8 @@ export async function relayVaultSwap(moved: GloamNetwork, body: Record<string, u
       if (config.address.toLowerCase() !== vaultSwapRouter(net.chainId)?.toLowerCase()) {
         throw new RelayError("This quote was for an earlier swap router. Get a new quote and try again.", 409, "swap_router_old");
       }
+      // a delisted token takes no new deposit, so no new swap lands in it (swapping out of one still goes)
+      if (isSwapSellOnly(net.chainId, deposit.asset)) throw new RelayError(SWAP_SELL_ONLY_MESSAGE, 400, "sell_only");
       // a post-quantum router never reads a new swap's refund proof: only the placeholder goes
       if (config.pq && !isUnusedProof(refund.proof)) throw new RelayError("Invalid refund note.");
       if (!known) throw new RelayError(REVERT_MESSAGES.UnknownRoot, 409, "UnknownRoot");

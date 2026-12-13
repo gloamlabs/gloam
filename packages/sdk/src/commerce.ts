@@ -65,7 +65,7 @@ import {
   type PublicClient,
 } from "viem";
 import { buildPrivateSendIntent, type PrivateSendIntent } from "./builders.js";
-import { FIELD_PRIME, NATIVE_ASSET, RH_MAINNET_CHAIN_ID, networkForChainId, poolForChainId, type GloamNetworkKey } from "./constants.js";
+import { FIELD_PRIME, NATIVE_ASSET, RH_MAINNET_CHAIN_ID, depositableAssets, networkForChainId, poolForChainId, type GloamNetworkKey } from "./constants.js";
 import { payMemoBoardFor } from "./incoming.js";
 import type { PoseidonMerklePath } from "./merkle.js";
 import { fieldToHex } from "./poseidon.js";
@@ -698,15 +698,17 @@ function entry(
  * transaction) and the old vault's unshield (cash it out instead). The old
  * vault gets no deposit and no private send.
  *
- * `assets` defaults to every token the vault lists on that chain. Robinhood
- * Chain mainnet by default.
+ * `assets` defaults to every token the vault takes a new deposit of on that
+ * chain (depositableAssets: the delisted ones are left out). Robinhood Chain
+ * mainnet by default.
  */
 export function agentSigningAllowlist(opts: { chainId?: number; assets?: { symbol: string; address: Address }[] } = {}): AgentSigningEntry[] {
   const chainId = opts.chainId ?? RH_MAINNET_CHAIN_ID;
   const net = networkForChainId(chainId);
   const vaults = net ? networkVaults(net) : null;
   const pool = vaults ? vaults.current.pool : poolForChainId(chainId);
-  const tokens = (opts.assets ?? networkForChainId(chainId)?.assets ?? []).filter(
+  // a delisted asset (GloamAsset.delisted) takes no new deposit, so it gets no approve entry
+  const tokens = (opts.assets ?? (net ? depositableAssets(net) : [])).filter(
     (a) => a.address.toLowerCase() !== NATIVE_ASSET.toLowerCase()
   );
   const [shieldBound, transfer, unshield] = GLOAM_VAULT_AGENT_ABI as unknown as [AbiFunction, AbiFunction, AbiFunction];

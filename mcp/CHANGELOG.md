@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. `gloam_execute_shield` refuses one before anything is reserved or signed, and `gloam_swap_quote` and `gloam_execute_private_swap` refuse a swap into one (`sell_only`). A note already held in one still sends, cashes out, moves to the new vault (`gloam_move_to_new_vault`) and swaps out to USDG or ETH. The network and limits text says so.
+
+- Needs `@gloamtrade/sdk` from its next release (`delisted` assets, `isSwapSellOnly`).
+
 ## 0.16.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.

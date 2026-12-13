@@ -81,6 +81,7 @@ import {
   GloamRelayError,
   assertDepositAllowed,
   assertDepositWithinLiveLimit,
+  assertNotDelisted,
   type GloamIntent,
   type GloamPaymentPayload,
   type GloamPaymentRequirements,
@@ -710,6 +711,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // Mainnet pools list their assets and cap each deposit: say so before anything is reserved or signed.
       // The caps are read live from the vault (they change through its timelock); a vault that can't be read refuses nothing here.
       try {
+        assertNotDelisted(net.chainId, assetAddr);
         assertDepositAllowed(net.chainId, assetAddr, amountWei);
         await assertDepositWithinLiveLimit(deps.publicClient(net), net.chainId, assetAddr, amountWei, net.pool);
       } catch (e) {

@@ -142,13 +142,25 @@ const { tag } = await generateReceiveKey({ postQuantum: false });
   n += 2;
 }
 for (const net of gloamNetworks()) {
-  for (const asset of net.assets) {
+  // a delisted asset takes no new request (requests.selftest); older links in one still read (shortLinkTable)
+  for (const asset of net.assets.filter((a) => !a.delisted)) {
     const params = { payTo: tag, network: net, asset: asset.address, amount: asset.decimals >= 2 ? "12.5" : "7", note: "Invoice 042", name: "Robin" };
     const short = buildShortPaymentRequestLink(params);
     assert.match(short, /^https:\/\/gloam\.trade\/r#[0-9A-Za-z]+$/);
     assert.deepEqual(parsePaymentRequestLink(short), parsePaymentRequestLink(buildPaymentRequestLink(params)), `${net.key} ${asset.symbol}`);
     n += 2;
   }
+}
+
+// A short request in a delisted asset, made before it was delisted, still reads with its decimals.
+{
+  const pons = "0x39dBED3a2bd333467115dE45665cC57F813C4571";
+  const body = encodeShortRequest({ to: tag, chainId: 4663, asset: pons, amount: "12.5", decimals: 18 });
+  assert.ok(body, "a PONS request encodes");
+  const read = parsePaymentRequestLink(`https://gloam.trade/r#${body}`);
+  assert.equal(read.asset.toLowerCase(), pons.toLowerCase(), "an older PONS request still reads");
+  assert.equal(read.amount, "12.5", "with its amount");
+  n += 3;
 }
 
 // Elysium is id 45 (mainnet USDC), 46 (testnet USDC) and 47 (mainnet KNTQ), at the end of the table;

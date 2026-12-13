@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+**AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. Their entries in `RH_MAINNET_ASSETS` stay, with `delisted: true`, and the exported constants (`RH_MAINNET_AI`, `RH_MAINNET_ORBIO`, `RH_MAINNET_PONS`, `RH_MAINNET_CASHCAT`) are unchanged, so a note already held in one still sends, cashes out, moves to the new vault and swaps out.
+
+- `buildShieldBoundIntent` refuses a delisted asset before it proves (`assertNotDelisted`), and `assertDepositAllowed` lists only what the vault takes a new deposit of. A move of a note already held (`buildVaultMove`) is not refused: the new vault's live limit decides.
+- `buildPaymentRequestLink` and `buildShortPaymentRequestLink` refuse a delisted asset; `parsePaymentRequestLink` still reads a link made before.
+- `agentSigningAllowlist` gives no approve entry for a delisted token by default.
+- No swap lands in one: `quoteSwap` and `buildSwapIntent` refuse it as `sell_only`, and `planVaultSwap` throws `SWAP_SELL_ONLY_MESSAGE`. Swapping out of one, to USDG or ETH, still goes, and the routers keep listing them for that and for refunds.
+- New exports: `depositableAssets`, `assertNotDelisted`, `delistedAssetMessage`, `RH_SWAP_SELL_ONLY`, `isSwapSellOnly`, `isSwapTarget`, `SWAP_SELL_ONLY_MESSAGE`; `GloamAsset.delisted`; `SwapStopCode` gains `"sell_only"`.
+
 ## 0.15.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium fit its nodes.** `txMaxBytes` gave Elysium mainnet and testnet 95,000 bytes, Arbitrum Nitro's default, but Elysium's nodes refuse a transaction over about 85,000 ("oversized data"), so every post-quantum cash out or send there that went in parts failed at the node (the relay answered 502 `rpc`) and nothing moved. Both are 85,000 now: `stagePlan` and `swapStagePlan` cut smaller parts there (a swap takes six parts, not five). Reported by Cloak.

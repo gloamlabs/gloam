@@ -430,6 +430,25 @@ export const RH_SWAP_ASSETS_V2: readonly Address[] = [
  */
 export const RH_SWAP_ASSETS_V2_QUEUED: readonly Address[] = [RH_AI, RH_ORBIO];
 
+/**
+ * Robinhood Chain tokens Gloam no longer takes new deposits of: AI, ORBIO, PONS
+ * and CASHCAT, delisted to focus on the stablecoins people pay with. A swap can
+ * still start from one, so whoever holds one sells it for USDG or ETH, but never
+ * lands in one (isSwapTarget). They stay in the router lists above, so a swap out
+ * and its refund note find them. The vault's own limit for each is the last word.
+ */
+export const RH_SWAP_SELL_ONLY: readonly Address[] = [
+  "0x39dBED3a2bd333467115dE45665cC57F813C4571", // PONS
+  "0x020bfC650A365f8BB26819deAAbF3E21291018b4", // CASHCAT
+  RH_AI,
+  RH_ORBIO,
+];
+
+/** True for an asset a new swap on `chainId` may pay with but never get (RH_SWAP_SELL_ONLY). */
+export function isSwapSellOnly(chainId: number, asset: string): boolean {
+  return chainId === 4663 && RH_SWAP_SELL_ONLY.some((a) => same(a, asset));
+}
+
 // ---------------------------------------------------------------- Base and Ethereum (Uniswap v4, v3 only)
 
 const BASE_USDC: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -684,6 +703,11 @@ export function swapRoutersOn(chainId: number): SwapRouter[] {
 export function isSwapAsset(chainId: number, asset: string, router?: string | null): boolean {
   const list = swapRouterFor(chainId, router)?.assets ?? vaultSwapAssets(chainId);
   return list.some((a) => same(a, asset));
+}
+
+/** Whether a new swap may land in `asset`: a swap asset that is not sell-only (isSwapSellOnly). */
+export function isSwapTarget(chainId: number, asset: string, router?: string | null): boolean {
+  return isSwapAsset(chainId, asset, router) && !isSwapSellOnly(chainId, asset);
 }
 
 /**
@@ -1489,6 +1513,7 @@ export class SwapQuoteRefused extends Error {
   }
 }
 
+export const SWAP_SELL_ONLY_MESSAGE = "Gloam no longer takes new deposits of that token, so a swap can't land in it. Swap out of it to USDG or ETH.";
 export const SWAP_TOO_THIN = "This pool is too thin for that amount.";
 export const SWAP_OFF_PEG = "These two are too far apart right now. Nothing was swapped.";
 
@@ -1516,6 +1541,7 @@ export async function planVaultSwap(client: PublicClient, chainId: number, p: Sw
     if (chainId === ARC_MAINNET_CHAIN_ID) throw new Error("Private swaps are not on Arc yet.");
     throw new Error("Private swaps are not live on this network yet.");
   }
+  if (isSwapSellOnly(chainId, p.assetOut)) throw new Error(SWAP_SELL_ONLY_MESSAGE);
   if (!isSwapAsset(chainId, p.assetIn, r.address) || !isSwapAsset(chainId, p.assetOut, r.address)) {
     throw new Error("There is no swap between these two yet.");
   }

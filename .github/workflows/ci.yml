@@ -100,6 +100,11 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-flow-speed.mts
           # the read-back of the routers on chain (scripts/check-pq-routers-live.mts) against a stand-in chain
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-check-pq-routers.mts
+          # AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain: no way in (Add, requests, the
+          # API and hosted MCP, a swap or swap link landing in one), every way out kept; and the
+          # app's swap tables, sell-only list included, matching the SDK's
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-delist.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-swap-parity.mts
 
       # Partners: accounts, keys, fees, link codes, attribution bound before the send, the
       # on-chain match, swaps, removal, the admin's Approve and delete for good (nothing left

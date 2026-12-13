@@ -23,6 +23,7 @@ import {
   NATIVE_ASSET,
   RH_TESTNET_CHAIN_ID,
   assertDepositAllowed,
+  assertNotDelisted,
   cashOutTargetProblem,
   isPaymentsPoolChainId,
   networkForChainId,
@@ -180,6 +181,8 @@ export async function buildShieldBoundIntent(
   const asset = params.asset ?? NATIVE_ASSET;
   const isNative = isNativeAsset(asset);
   const poolAddress = params.poolAddress ?? poolForChainId(chainId);
+  // A delisted asset takes no new deposit, whatever its limit on chain still says.
+  assertNotDelisted(chainId, asset);
   // The vault's own answer when it can be read: it also covers an asset added after this release.
   const live = params.client
     ? await assertDepositWithinLiveLimit(params.client, chainId, asset, params.amountWei, poolAddress)
