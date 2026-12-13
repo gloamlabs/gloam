@@ -57,7 +57,8 @@ import { addChainPeople } from "./peopleStore";
 import { hasUiMultiplier, holdableTokens, SWAP_LANDABLE, swapTokenPrice } from "./vaultAssets";
 import { dailyMeans, priceAt, usdSeries } from "./priceHistory";
 import { SOLANA_ADMIN_ON, type SolanaMetrics } from "./solanaRings/metrics";
-import { STARKNET_ADMIN_ON, type StarknetMetrics } from "./starknetPrivacy/metrics";
+import { STARKNET_ADMIN_ON, type AdminFeedRow, type StarknetMetrics } from "./starknetPrivacy/metrics";
+import { sortFeed } from "./adminFeed";
 import { oldVaultNetwork } from "./pqVaults";
 
 // Moved to lib/vaultAssets so the browser's read on /transparency uses them too.
@@ -99,6 +100,12 @@ export type RecentRow = {
   ts: number;
   /** Depositor or cash-out recipient; transfers and trades have none. */
   wallet: string | null;
+  /**
+   * The log's index in its block: two rows of one transaction (a payroll's
+   * cash-outs) keep apart in the feed's order and its pages (lib/adminFeed).
+   * Absent on snapshots from before.
+   */
+  i?: number;
   detail: string;
   /** A deposit's or cash-out's asset symbol; absent on private rows (and on snapshots from before). */
   asset?: string;
@@ -309,10 +316,17 @@ const DAILY_WINDOW = 14;
 /** Days of revenue rows kept in a snapshot, at least: every day since mainnet launch once that is longer (readAll). */
 export const REVENUE_DAYS = 30;
 const RECENT_KEEP = 25;
+/**
+ * Rows of the latest-activity feed kept per side (mainnet, the testnets) for
+ * /admin's Show more (api/admin/activity), beside the snapshot and not in it,
+ * so the metrics payload stays the size it was.
+ */
+export const FEED_KEEP = 500;
 
 const SNAPSHOT_FRESH_MS = 60_000;
 const FORCE_MIN_GAP_MS = 15_000;
 const SNAPSHOT_KEY = "gloam:onchain:snapshot:v1";
+const FEED_KEY = "gloam:onchain:feed:v1";
 const STATE_PREFIX = "gloam:onchain:state:v1";
 const STATE_TTL_SEC = 14 * 86_400;
 const PRICE_TTL_MS = 5 * 60_000;
@@ -444,7 +458,8 @@ async function saveState(n: GloamNetwork, s: ScanState) {
 
 const clients = new Map<number, PublicClient>();
 
-function clientFor(n: GloamNetwork): PublicClient {
+/** One client per chain for every server read of the vaults (lib/feesOwed reads through it too). */
+export function clientFor(n: GloamNetwork): PublicClient {
   const hit = clients.get(n.chainId);
   if (hit) return hit;
   const c = createPublicClient({
@@ -1006,9 +1021,9 @@ export function daysSince(startMs: number, now = Date.now()): string[] {
   return out;
 }
 
-function recentRows(n: GloamNetwork, events: ChainEvent[], prices: Prices): RecentRow[] {
+function recentRows(n: GloamNetwork, events: ChainEvent[], prices: Prices, keep = RECENT_KEEP): RecentRow[] {
   return events
-    .slice(-RECENT_KEEP)
+    .slice(-keep)
     .reverse()
     .map((e) => {
       const row: RecentRow = {
@@ -1018,6 +1033,7 @@ function recentRows(n: GloamNetwork, events: ChainEvent[], prices: Prices): Rece
         block: String(e.b),
         ts: e.ts,
         wallet: e.w ?? null,
+        i: e.i,
         detail: e.k === "transfer" ? "Private transfer" : "Private trade",
       };
       if ((e.k === "deposit" || e.k === "cashout") && e.a) {
@@ -1636,7 +1652,10 @@ function combine(networks: NetworkMetrics[], allEvents: ChainEvent[][], days: st
   };
 }
 
-async function readAll(): Promise<OnchainMetrics> {
+/** The latest-activity feed per side, newest first, FEED_KEEP rows at most: what Show more pages through. */
+export type OnchainFeed = { at: number; mainnet: AdminFeedRow[]; testnet: AdminFeedRow[] };
+
+async function readAll(): Promise<{ data: OnchainMetrics; feed: Omit<OnchainFeed, "at"> }> {
   const days = lastDays(DAILY_WINDOW);
   // Money by day: every day since mainnet launch (the admin overview's All), at least the last 30.
   const last30 = lastDays(REVENUE_DAYS);
@@ -1662,7 +1681,7 @@ async function readAll(): Promise<OnchainMetrics> {
   // Solana beside the vaults; it never throws and waits on Solana at most a set time (metricsServer).
   const solanaRead = SOLANA_ADMIN_ON
     ? import("./solanaRings/metricsServer")
-        .then((m) => m.readSolanaMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS)))
+        .then((m) => m.readSolanaMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS), FEED_KEEP))
         .catch((e: unknown) => {
           console.warn("gloam_solana_metrics", errText(e).split("\n")[0].slice(0, 120));
           return null;
@@ -1671,7 +1690,7 @@ async function readAll(): Promise<OnchainMetrics> {
   // Starknet the same way: read from its relay's history, never throws, waits a set time at most.
   const starknetRead = STARKNET_ADMIN_ON
     ? import("./starknetPrivacy/metricsServer")
-        .then((m) => m.readStarknetMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS)))
+        .then((m) => m.readStarknetMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS), FEED_KEEP))
         .catch((e: unknown) => {
           console.warn("gloam_starknet_metrics", errText(e).split("\n")[0].slice(0, 120));
           return null;
@@ -1698,8 +1717,17 @@ async function readAll(): Promise<OnchainMetrics> {
   const prices = await pricing;
   const networks = reads.map((r) => r.metrics(prices));
   const creator = await creatorRead;
-  const solana = await solanaRead;
-  const starknet = await starknetRead;
+  // Solana and Starknet come back with FEED_KEEP rows of activity: all of them go in the feed, their newest in the snapshot.
+  const solanaFull = await solanaRead;
+  const starknetFull = await starknetRead;
+  const solana = solanaFull ? { ...solanaFull, recent: solanaFull.recent.slice(0, RECENT_KEEP) } : null;
+  const starknet = starknetFull ? { ...starknetFull, recent: starknetFull.recent.slice(0, RECENT_KEEP) } : null;
+  // Each side's feed: the same rows as the snapshot's `recent`, from the same events, only more of them.
+  const feedOf = (testnet: boolean): AdminFeedRow[] =>
+    sortFeed([
+      ...nets.flatMap((n, i) => (n.testnet === testnet ? recentRows(n, reads[i]!.state.events, prices, FEED_KEEP) : [])),
+      ...(testnet ? [] : [...(solanaFull?.recent ?? []), ...(starknetFull?.recent ?? [])]),
+    ]).slice(0, FEED_KEEP);
 
   const all = combine(networks, reads.map((r) => r.state.events), days, revenueDays);
   const part = (testnet: boolean) => {
@@ -1712,7 +1740,7 @@ async function readAll(): Promise<OnchainMetrics> {
     );
   };
 
-  return {
+  const data: OnchainMetrics = {
     asOf: new Date().toISOString(),
     source: "fresh",
     ageSec: 0,
@@ -1735,11 +1763,13 @@ async function readAll(): Promise<OnchainMetrics> {
       .sort((a, b) => b.ts - a.ts || Number(b.block) - Number(a.block))
       .slice(0, RECENT_KEEP),
   };
+  return { data, feed: { mainnet: feedOf(false), testnet: feedOf(true) } };
 }
 
 /* ------------------------------------------------------------------ cache */
 
 let snapshot: { at: number; data: OnchainMetrics } | null = null;
+let feedSnapshot: OnchainFeed | null = null;
 let inflight: Promise<OnchainMetrics> | null = null;
 
 function aged(data: OnchainMetrics, source: OnchainMetrics["source"], at: number): OnchainMetrics {
@@ -1779,14 +1809,40 @@ export async function fetchOnchainMetrics(opts: { force?: boolean } = {}): Promi
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const data = await readAll();
+      const { data, feed } = await readAll();
       const at = Date.now();
       snapshot = { at, data };
-      await cacheSetJson(SNAPSHOT_KEY, snapshot, 3_600);
+      feedSnapshot = { at, ...feed };
+      await Promise.all([cacheSetJson(SNAPSHOT_KEY, snapshot, 3_600), cacheSetJson(FEED_KEY, feedSnapshot, 3_600)]);
       return data;
     } finally {
       inflight = null;
     }
   })();
   return inflight;
+}
+
+/**
+ * The latest-activity feed kept with the last snapshot (memory, then Redis), or
+ * null when none is kept yet. Never reads a chain.
+ */
+export async function lastOnchainFeed(): Promise<OnchainFeed | null> {
+  if (feedSnapshot) return feedSnapshot;
+  const r = await cacheGetJson<OnchainFeed>(FEED_KEY);
+  // a read may have kept a newer one in memory while Redis answered
+  const mem = feedSnapshot as OnchainFeed | null;
+  if (!r || !Array.isArray(r.mainnet) || !Array.isArray(r.testnet)) return mem;
+  if (!mem || mem.at < r.at) feedSnapshot = r;
+  return feedSnapshot;
+}
+
+/**
+ * The feed for /admin's Show more: the one kept with the snapshot, and when
+ * there is none yet (the first request after a deploy) one chain read to make it.
+ */
+export async function onchainFeed(): Promise<OnchainFeed | null> {
+  const kept = await lastOnchainFeed();
+  if (kept) return kept;
+  await fetchOnchainMetrics({ force: true });
+  return lastOnchainFeed();
 }

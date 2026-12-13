@@ -311,7 +311,7 @@ const READ_BUDGET_MS = 25_000;
  * Solana is off or on devnet. Never throws: a failed or slow read shows the
  * last figures read, with the error.
  */
-export async function readSolanaMetrics(days: string[], revenueDays: string[], launchDays: string[]): Promise<SolanaMetrics | null> {
+export async function readSolanaMetrics(days: string[], revenueDays: string[], launchDays: string[], recentKeep?: number): Promise<SolanaMetrics | null> {
   if (!SOLANA_ADMIN_ON || !SOLANA_RINGS_ENABLED) return null;
   const started = Date.now();
   const relays = await solanaRelays();
@@ -362,6 +362,7 @@ export async function readSolanaMetrics(days: string[], revenueDays: string[], l
     readMs: Date.now() - started,
     error,
     feeRecipient: SOLANA_FEE_RECIPIENT,
+    recentKeep,
   });
 }
 

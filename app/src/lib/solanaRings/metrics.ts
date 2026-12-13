@@ -199,6 +199,8 @@ export type SolanaInput = {
   feeRecipient?: string | null;
   /** When the fee began (unix seconds); SOLANA_FEE_SINCE when absent. */
   feeSince?: number;
+  /** Rows of activity in `recent`, newest first: RECENT_KEEP when absent (lib/onchainMetrics asks for its FEED_KEEP). */
+  recentKeep?: number;
 };
 
 /** How long after its cash out a fee leg may land: the app sends it as soon as the cash out has landed. */
@@ -485,7 +487,7 @@ export function solanaFigures(input: SolanaInput): SolanaMetrics {
     sinceLaunch: dayRows(launch, input.launchDays),
     users: { d1: users.d1.size, d7: users.d7.size, d30: users.d30.size, all: users.all.size },
     revenue,
-    recent: feedRows(counted, input.price),
+    recent: feedRows(counted, input.price, input.recentKeep),
     addsSince: input.addsSince,
     lastSlot: input.lastSlot,
     readMs: input.readMs,
@@ -511,10 +513,10 @@ const FEED: Partial<Record<SolKind, { kind: SolanaFeedRow["kind"]; title: string
 };
 
 /** The newest rows for the latest-activity feed: amounts on adds, bring-ins and cash-outs only. */
-function feedRows(events: SolEvent[], price: SolUnitPrice): SolanaFeedRow[] {
+function feedRows(events: SolEvent[], price: SolUnitPrice, keep = RECENT_KEEP): SolanaFeedRow[] {
   return events
     .filter((e) => FEED[e.k])
-    .slice(-RECENT_KEEP)
+    .slice(-keep)
     .reverse()
     .map((e) => {
       const f = FEED[e.k]!;
