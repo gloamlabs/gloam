@@ -159,8 +159,8 @@ test("Robinhood Chain mainnet's newer assets: their symbols name them, and ETH s
   assert.equal(bare.assets[0]!.chainId, GLOAM_NETWORKS.robinhood.chainId, "a bare ETH stays the testnet's");
 });
 
-test("AI, ORBIO, PONS and CASHCAT delisted: a new deposit is refused, a held note still spends, moves and swaps out, never in", async () => {
-  const { RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO, assertNotDelisted, assertDepositAllowed, isSwapSellOnly, isSwapTarget } = await import("@gloamtrade/sdk");
+test("AI, ORBIO, PONS, CASHCAT and GRIFT delisted: a new deposit is refused, a held note still spends, moves and swaps out, never in", async () => {
+  const { RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO, RH_MAINNET_GRIFT, assertNotDelisted, assertDepositAllowed, isSwapSellOnly, isSwapTarget } = await import("@gloamtrade/sdk");
   const { PRIVACY_STATUS } = await import("../src/data.js");
   for (const asset of [RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO]) {
     // gloam_execute_shield checks this first
@@ -172,6 +172,10 @@ test("AI, ORBIO, PONS and CASHCAT delisted: a new deposit is refused, a held not
     assert.equal(isSwapSellOnly(4663, asset) && !isSwapTarget(4663, asset), true, "gloam_swap_quote: out of it, never into it");
   }
   assert.doesNotThrow(() => assertNotDelisted(4663, RH_MAINNET_USDG));
+  // GRIFT never opened (nothing deposited, no router lists it): no deposit, no swap into it, and nothing offers it
+  assert.throws(() => assertNotDelisted(4663, RH_MAINNET_GRIFT), /no longer takes new deposits of GRIFT/);
+  assert.equal(isSwapSellOnly(4663, RH_MAINNET_GRIFT) && !isSwapTarget(4663, RH_MAINNET_GRIFT), true, "gloam_swap_quote: never into GRIFT");
+  assert.doesNotMatch(PRIVACY_STATUS.mainnetLimits, /GRIFT/);
   assert.match(PRIVACY_STATUS.mainnetLimits, /no longer takes new deposits of AI, ORBIO, PONS or CASHCAT/);
   assert.doesNotMatch(PRIVACY_STATUS.mainnetLimits, /USDG, GLOAM, PONS/);
 });

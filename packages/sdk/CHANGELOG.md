@@ -22,6 +22,8 @@ New exports: `SHORT_RECEIVE_TAG_PREFIX`, `SHORT_ADDRESS_STORE`, `SHORT_ADDRESS_S
 - No swap lands in one: `quoteSwap` and `buildSwapIntent` refuse it as `sell_only`, and `planVaultSwap` throws `SWAP_SELL_ONLY_MESSAGE`. Swapping out of one, to USDG or ETH, still goes, and the routers keep listing them for that and for refunds.
 - New exports: `depositableAssets`, `assertNotDelisted`, `delistedAssetMessage`, `RH_SWAP_SELL_ONLY`, `isSwapSellOnly`, `isSwapTarget`, `SWAP_SELL_ONLY_MESSAGE`; `GloamAsset.delisted`; `SwapStopCode` gains `"sell_only"`.
 
+**GRIFT delisted on Robinhood Chain mainnet too.** It never opened (nothing was ever deposited). Its entry in `RH_MAINNET_ASSETS` stays, with `delisted: true`, and `RH_MAINNET_GRIFT` stays exported. Every refusal above now covers it: `buildShieldBoundIntent`, both request builders, the default `agentSigningAllowlist` (no GRIFT approval) and swaps, where it joins `RH_SWAP_SELL_ONLY` so no swap lands in it. No router lists it, so there is no swap out of it either. `depositableAssets` on Robinhood Chain mainnet is now USDG, GLOAM and ETH.
+
 ## 0.15.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium fit its nodes.** `txMaxBytes` gave Elysium mainnet and testnet 95,000 bytes, Arbitrum Nitro's default, but Elysium's nodes refuse a transaction over about 85,000 ("oversized data"), so every post-quantum cash out or send there that went in parts failed at the node (the relay answered 502 `rpc`) and nothing moved. Both are 85,000 now: `stagePlan` and `swapStagePlan` cut smaller parts there (a swap takes six parts, not five). Reported by Cloak.

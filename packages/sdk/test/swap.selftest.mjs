@@ -339,7 +339,10 @@ function fakeQuoter({ out, small, cost, failExactOut = false, allowed = () => tr
     assert(isSwapSellOnly(4663, a) && isSwapSellOnly(4663, a.toLowerCase()), `${a}: sell-only`);
     assert(!isSwapTarget(4663, a), `${a}: not a swap target`);
   }
-  assert(RH_SWAP_SELL_ONLY.length === 4, "PONS, CASHCAT, AI and ORBIO");
+  assert(RH_SWAP_SELL_ONLY.length === 5, "PONS, CASHCAT, AI, ORBIO and GRIFT");
+  const GRIFT = "0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5";
+  assert(isSwapSellOnly(4663, GRIFT) && !isSwapTarget(4663, GRIFT), "GRIFT: no swap ever lands in it");
+  await rejects(planVaultSwap(fakeQuoter({ out: (a) => a, cost: 1n }), 4663, { assetIn: USDG, assetOut: GRIFT, amountIn: 100_000_000n, feeBps: 25 }), /no longer takes new deposits/, "a swap into GRIFT is refused");
   assert(!isSwapSellOnly(4663, USDG) && !isSwapSellOnly(4663, GLOAM) && !isSwapSellOnly(4663, zeroAddress), "USDG, GLOAM and ETH stay targets");
   assert(!isSwapSellOnly(46630, PONS) && !isSwapSellOnly(8453, PONS), "only on Robinhood Chain mainnet");
   const c = fakeQuoter({ out: (a) => a, cost: 1n });

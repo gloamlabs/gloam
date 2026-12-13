@@ -176,7 +176,7 @@ assert(byId["gloam.memo.postMemo"].to === "0x01B3172d9900Cb26d57E986429b9b23854c
 const all = agentSigningAllowlist();
 const listedTokens = mainnetNetwork("robinhood").assets.filter((a) => a.address !== NATIVE_ASSET && !a.delisted);
 assert(all.filter((e) => e.signature.startsWith("approve")).length === listedTokens.length, "by default, an approval per token the vault takes a new deposit of");
-for (const s of ["pons", "cashcat", "ai", "orbio"]) assert(!all.some((e) => e.id === `erc20.${s}.approve`), `delisted ${s}: no approval for a new deposit`);
+for (const s of ["pons", "cashcat", "ai", "orbio", "grift"]) assert(!all.some((e) => e.id === `erc20.${s}.approve`), `delisted ${s}: no approval for a new deposit`);
 assert(!all.some((e) => e.id === "erc20.eth.approve") && all.every((e) => e.value === "0"), "native ETH is listed, but the allowlist stays tokens only: no approval for it and no value");
 const testnet = agentSigningAllowlist({ chainId: RH_TESTNET_CHAIN_ID, assets: [{ symbol: "USDG", address: RH_USDG }] });
 assert(testnet.find((e) => e.id === "gloam.vault.transfer").to === SEALED_VAULT, "testnet: the testnet vault");

@@ -431,17 +431,20 @@ export const RH_SWAP_ASSETS_V2: readonly Address[] = [
 export const RH_SWAP_ASSETS_V2_QUEUED: readonly Address[] = [RH_AI, RH_ORBIO];
 
 /**
- * Robinhood Chain tokens Gloam no longer takes new deposits of: AI, ORBIO, PONS
- * and CASHCAT, delisted to focus on the stablecoins people pay with. A swap can
- * still start from one, so whoever holds one sells it for USDG or ETH, but never
- * lands in one (isSwapTarget). They stay in the router lists above, so a swap out
- * and its refund note find them. The vault's own limit for each is the last word.
+ * Robinhood Chain tokens Gloam no longer takes new deposits of: AI, ORBIO, PONS,
+ * CASHCAT and GRIFT, delisted to focus on the stablecoins people pay with. A swap
+ * can still start from one the router lists, so whoever holds one sells it for
+ * USDG or ETH, but never lands in one (isSwapTarget). They stay in the router
+ * lists above, so a swap out and its refund note find them. No router lists
+ * GRIFT; it is here so none ever lands in it. The vault's own limit for each is
+ * the last word.
  */
 export const RH_SWAP_SELL_ONLY: readonly Address[] = [
   "0x39dBED3a2bd333467115dE45665cC57F813C4571", // PONS
   "0x020bfC650A365f8BB26819deAAbF3E21291018b4", // CASHCAT
   RH_AI,
   RH_ORBIO,
+  "0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5", // GRIFT
 ];
 
 /** True for an asset a new swap on `chainId` may pay with but never get (RH_SWAP_SELL_ONLY). */

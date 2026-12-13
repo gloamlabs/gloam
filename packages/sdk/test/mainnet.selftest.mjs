@@ -297,7 +297,7 @@ for (const [family, chainId, key, assets, native, memo] of [
 // ── delisted on Robinhood Chain mainnet: no new deposits, notes already held keep every way out ──
 {
   const { RH_MAINNET_ASSETS, depositableAssets, assertNotDelisted, delistedAssetMessage } = await import("../dist/index.js");
-  const delisted = [RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO];
+  const delisted = [RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO, RH_MAINNET_GRIFT];
   for (const address of delisted) {
     const a = RH_MAINNET_ASSETS.find((x) => x.address === address);
     assert(a && a.delisted === true, `${a?.symbol}: still listed (held notes), marked delisted`);
@@ -305,19 +305,24 @@ for (const [family, chainId, key, assets, native, memo] of [
     // still listed: a move of a note already held into the new vault checks this, and its live limit decides
     assertDepositAllowed(RH_MAINNET_CHAIN_ID, address, 1n);
   }
-  for (const address of [RH_MAINNET_USDG, GLOAM_TOKEN, NATIVE_ASSET, RH_MAINNET_GRIFT]) {
+  for (const address of [RH_MAINNET_USDG, GLOAM_TOKEN, NATIVE_ASSET]) {
     assertNotDelisted(RH_MAINNET_CHAIN_ID, address);
     assert(!RH_MAINNET_ASSETS.find((x) => x.address === address).delisted, `${address}: still takes deposits`);
   }
   const rh = mainnetNetwork("robinhood");
   if (rh) {
-    assert(depositableAssets(rh).map((a) => a.symbol).join() === "USDG,GLOAM,GRIFT,ETH", "Robinhood Chain takes new deposits of USDG, GLOAM, GRIFT and ETH");
+    assert(depositableAssets(rh).map((a) => a.symbol).join() === "USDG,GLOAM,ETH", "Robinhood Chain takes new deposits of USDG, GLOAM and ETH");
+    await throwsAsync(
+      () => buildShieldBoundIntent({ chainId: RH_MAINNET_CHAIN_ID, asset: RH_MAINNET_GRIFT, amountWei: 1n, prover }),
+      /no longer takes new deposits of GRIFT/,
+      "GRIFT: never opened, and a deposit is refused before it proves"
+    );
     await throwsAsync(
       () => buildShieldBoundIntent({ chainId: RH_MAINNET_CHAIN_ID, asset: RH_MAINNET_PONS, amountWei: 1n, prover }),
       /no longer takes new deposits of PONS/,
       "buildShieldBoundIntent refuses a delisted asset before it proves"
     );
-    throws(() => assertDepositAllowed(RH_MAINNET_CHAIN_ID, "0x00000000000000000000000000000000000000bb", 1n), /It takes USDG, GLOAM, GRIFT, ETH\./, "the refusal lists only what takes a deposit");
+    throws(() => assertDepositAllowed(RH_MAINNET_CHAIN_ID, "0x00000000000000000000000000000000000000bb", 1n), /It takes USDG, GLOAM, ETH\./, "the refusal lists only what takes a deposit");
   }
   assert(/swaps to USDG/.test(delistedAssetMessage("PONS", "Robinhood Chain")), "the message says how to get out");
   // Every other network: nothing delisted.
