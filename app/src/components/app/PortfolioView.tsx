@@ -3,23 +3,17 @@
 import dynamic from "next/dynamic";
 import { IntentLink } from "@/components/IntentLink";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useReadContracts } from "wagmi";
 import { formatEth } from "@/lib/chain";
-import { displayAmount } from "@/lib/amountShort";
-import { useAppAccount, useAppBalance, useAppTokenBalances } from "@/lib/demo";
+import { useAppAccount, useAppBalance, useAppTokenBalances, DEMO_ADDRESS } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
 import { faucetFor } from "@/lib/faucet";
 import { useLiveMarkets } from "@/hooks/useLiveMarkets";
 import { useLocalShieldNotes } from "@/hooks/useLocalShieldNotes";
 import { useAutoRestoreStatus } from "@/hooks/useAutoRestoreStatus";
 import { useTradingSettings } from "@/hooks/useTradingSettings";
-import {
-  formatTokenAmount,
-  formatUsd,
-  formatUsdCompact,
-} from "@/lib/markets";
+import { formatTokenAmount, formatUsd, formatUsdCompact } from "@/lib/markets";
 import {
   hasUiMultiplier,
   isAddableToken,
@@ -38,45 +32,41 @@ import { useOpenGatedTokens } from "@/hooks/useOpenGatedTokens";
 import { useUnifiedBalance } from "@/hooks/useUnifiedBalance";
 import {
   feedUnitUsd,
-  moneyElsewhere,
   needsMarks,
+  scopesOf,
   unifiedTotals,
   type BalanceNetwork,
   type PriceFeeds,
   type UnitPrice,
 } from "@/lib/unifiedBalance";
 import {
-  privateHeadline,
-  splitWalletRows,
-  walletRowValue,
-  walletTotal,
-  type WalletHolding,
-} from "@/lib/portfolioValue";
-import {
-  assetLabel,
-  formatAssetAmount,
-  isNativeAsset,
-  isShieldDeployed,
-} from "@/lib/shield";
+  coverageLine,
+  coverageOf,
+  orderRows,
+  primaryAction,
+  rowState,
+} from "@/lib/homeOverview";
+import { splitWalletRows, walletRowValue, walletTotal, type WalletHolding } from "@/lib/portfolioValue";
+import { activeSpendableNotes, assetLabel, formatAssetAmount, isNativeAsset, isShieldDeployed, loadWalletNotes } from "@/lib/shield";
+import { networkName, type NetworkKey } from "@/lib/networks";
 import { isClaimedNote, isSecuredClaim, isUnsecuredClaim } from "@/lib/claimSweep";
 import { canExitVaultSwap } from "@/lib/vaultSwap";
 import { canExitMontra } from "@/lib/montra";
+import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { SwapExit } from "./SwapExit";
-import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
 import { AmountToggle } from "@/components/ui/AmountToggle";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { ActivityFeed } from "./ActivityFeed";
-import { AddressChip } from "./AddressChip";
 import { FirstPaymentCard } from "./FirstPaymentCard";
 import { RecoveryNudge } from "./RecoveryPanel";
 import { OnboardingCard } from "./OnboardingCard";
-import { MoveToNewVault, useOldVaultNotes } from "./MoveToNewVault";
+import { MoveToNewVault } from "./MoveToNewVault";
 import { PaymentNoteLine } from "./PaymentNote";
 import { TokenLogo } from "./TokenLogo";
-import { WalletMenu } from "./WalletMenu";
-import { NetworkPulse } from "./NetworkPulse";
-import { NetworkSplit, UncheckedNetworks } from "./UnifiedBalanceLines";
+import { HomeBreakdown, type BreakdownRow, type NoteLine } from "./HomeBreakdown";
+import { SidePanel } from "@/components/ui/SidePanel";
 import { BRIDGE_DESTINATIONS, bridgeVisible } from "@/lib/bridge";
 import { addAssetHref, pickAddAsset } from "@/lib/vaultHub";
 import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
@@ -175,8 +165,9 @@ export function QuickAction({
 const PHONE_THREE = "btn-lg max-sm:px-1.5 max-sm:[&>svg]:hidden";
 
 /**
- * The private balance's three moves on Home, on every network: Add funds (the
- * one primary), Pay and Cash out.
+ * The private balance's three moves on the Solana and Starknet homes: Add
+ * funds (the one primary), Pay and Cash out. The EVM Home draws its own row
+ * (HomeActions), led by Pay once there is money to pay with.
  */
 export function BalanceActions({ addHref = "/app/vault?tab=shield", disabled = false }: { addHref?: string; disabled?: boolean }) {
   return (
@@ -184,6 +175,44 @@ export function BalanceActions({ addHref = "/app/vault?tab=shield", disabled = f
       <QuickAction href={addHref} label="Add funds" icon={<AddIcon />} primary disabled={disabled} className={PHONE_THREE} />
       <QuickAction href="/app/vault?tab=move" label="Pay" icon={<SendIcon />} outline disabled={disabled} className={PHONE_THREE} />
       <QuickAction href="/app/vault?tab=move&mode=cashout" label="Cash out" icon={<CashOutIcon />} outline disabled={disabled} className={PHONE_THREE} />
+    </div>
+  );
+}
+
+/**
+ * Home's one action row: Pay, Add funds, Cash out, always in that order on a
+ * computer. One leads (ink): Pay once there is private money to pay with, Add
+ * funds while none is known. On a phone the lead is full width on its own line,
+ * the other two side by side under it. The others are tonal, not outlined.
+ */
+function HomeActions({ lead, addHref, disabled }: { lead: "pay" | "add"; addHref: string; disabled: boolean }) {
+  const items = [
+    { id: "pay" as const, href: "/app/vault?tab=move", label: "Pay", icon: <SendIcon /> },
+    { id: "add" as const, href: addHref, label: "Add funds", icon: <AddIcon /> },
+    { id: "cashout" as const, href: "/app/vault?tab=move&mode=cashout", label: "Cash out", icon: <CashOutIcon /> },
+  ];
+  return (
+    <div className="mt-6 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+      {items.map((a) => {
+        const primary = a.id === lead;
+        const cls = `btn btn-lg cursor-pointer focus-visible:ring-2 focus-visible:ring-foreground/50 focus-visible:ring-offset-2 focus-visible:ring-offset-panel ${
+          primary ? "btn-ink col-span-2 max-sm:order-first sm:min-w-[9.5rem]" : "btn-quiet bg-surface hover:bg-surface-2 sm:min-w-[8.5rem]"
+        }`;
+        if (disabled) {
+          return (
+            <span key={a.id} className={cls} aria-disabled="true" title="Not live on this network yet">
+              {a.icon}
+              {a.label}
+            </span>
+          );
+        }
+        return (
+          <IntentLink key={a.id} href={a.href} className={cls}>
+            {a.icon}
+            {a.label}
+          </IntentLink>
+        );
+      })}
     </div>
   );
 }
@@ -201,9 +230,6 @@ type WalletRow = WalletHolding & {
   /** Add takes it (the gas coin and the pool's tokens); a stock or swap token can't be added as it is. */
   addable: boolean;
 };
-
-/** An empty balance as every amount shows: two places (lib/amountShort). */
-const ZERO_SHOWN = displayAmount(BigInt(0), 0);
 
 /** What a held refund came from, for its line: a name claim, a Montra launch or buy, or a swap. */
 function heldRefundWhat(n: { nameClaim?: unknown; montra?: { launch?: unknown } }): string {
@@ -224,7 +250,7 @@ function ChevronIcon({ open }: { open: boolean }) {
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden
-      className={`transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+      className={`shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
     >
       <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
@@ -233,23 +259,38 @@ function ChevronIcon({ open }: { open: boolean }) {
 
 function EmptyState({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-start gap-1 py-10 max-sm:px-5 sm:px-6">
-      <p className="text-[15px] text-foreground">{title}</p>
+    <div className="flex flex-col items-start gap-1 px-5 py-6 sm:px-6">
+      <p className="text-[14.5px] text-foreground">{title}</p>
       {body && <p className="max-w-[48ch] text-[13.5px] leading-relaxed text-mute">{body}</p>}
-      {action && <div className="mt-4">{action}</div>}
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
 }
 
+/** "Solana and Starknet": the networks with a private balance of their own, not counted in the EVM total. */
+const LEFT_OUT = [SOLANA_RINGS_ENABLED ? "Solana" : null, STARKNET_ENABLED ? "Starknet" : null].filter(Boolean) as string[];
+const LEFT_OUT_LINE = LEFT_OUT.length
+  ? `${LEFT_OUT.join(" and ")} ${LEFT_OUT.length === 1 ? "keeps its" : "keep their"} own private balance, not counted here. Pick ${LEFT_OUT.length === 1 ? "it" : "one"} in your account menu to see it.`
+  : null;
+
+/** How often the breakdown's "checked 3 h ago" is worked out again, ms. */
+const CLOCK_MS = 30_000;
+
+/**
+ * Home: the private balance on every network added up, whatever network the
+ * wallet is on (lib/unifiedBalance, lib/homeOverview), with Pay, Add funds and
+ * Cash out under it and the detail in the breakdown. Then the wallet's public
+ * side on the network it is on, and its public activity.
+ */
 export function PortfolioView() {
-  const { address, isConnected, chainId } = useAppAccount();
+  const { address, isConnected, chainId, demo } = useAppAccount();
   const router = useRouter();
-  const { network, setNetworkKey } = useNetwork();
+  const { network } = useNetwork();
   const onProduct = chainId === network.chainId;
-  // The private balance on every network of this kind (mainnets, or testnets), from this browser's notes.
-  const unified = useUnifiedBalance(address, isConnected && onProduct);
-  // a network that moved to its post-quantum vault: notes still in the old one wait to move (lib/vaultMove)
-  const oldVault = useOldVaultNotes(address, network);
+  const wallet = demo ? address || DEMO_ADDRESS : address;
+  // The private balance on every network of this kind (mainnets, or testnets), from this browser's
+  // notes. The wallet's own network plays no part: the total is the same whichever it is on.
+  const unified = useUnifiedBalance(address, isConnected);
   // Test funds exist on the testnets only; a mainnet has no faucet.
   const faucet = faucetFor(network.key);
   const faucetExternal = faucet?.url.startsWith("http") ?? false;
@@ -339,66 +380,156 @@ export function PortfolioView() {
     },
     [markets, marketsPending, geckoPending, network.chainId, multsPending, multiplierOf]
   );
-  // Every token this network can hold, its own first (a swap leaves tokens the pool list doesn't name).
-  const knownHere = useMemo(() => knownTokens(network.chainId), [network.chainId]);
 
-  // The total across networks: this network priced as its own figures are (unitUsd, its
-  // native rate), every other one from the same feeds (lib/unifiedBalance feedUnitUsd).
+  // ---------------------------------------------------------------- the private total
+
+  // A stock held privately on any network is priced with its live multiplier, read from its own
+  // chain, so the total never depends on which network the wallet is on.
+  const heldMultTokens = useMemo(() => {
+    const out: { chainId: number; token: OnchainToken }[] = [];
+    for (const net of unified.group ?? []) {
+      for (const h of unified.holdings.get(net.key) ?? []) {
+        if (isNativeAsset(h.asset)) continue;
+        const t = knownTokens(net.chainId).find((x) => x.address.toLowerCase() === h.asset.toLowerCase());
+        if (t && hasUiMultiplier(net.chainId, t)) out.push({ chainId: net.chainId, token: t });
+      }
+    }
+    return out;
+  }, [unified.group, unified.holdings]);
+  const { data: heldMults, isPending: heldMultsPending } = useReadContracts({
+    contracts: heldMultTokens.map(
+      ({ chainId: id, token }) => ({ address: token.address, abi: uiMultiplierAbi, functionName: "uiMultiplier", chainId: id }) as const
+    ),
+    query: { enabled: heldMultTokens.length > 0, staleTime: 5 * 60_000 },
+  });
   const hypeUsd = marketData?.hypeUsd ?? null;
   const bnbUsd = marketData?.bnbUsd ?? null;
   const feeds = useMemo<PriceFeeds>(
     () => ({ ethUsd, hypeUsd, bnbUsd, markets, marketsPending, marks: geckoMarks, marksPending: geckoPending }),
     [ethUsd, hypeUsd, bnbUsd, markets, marketsPending, geckoMarks, geckoPending]
   );
+  // Every network priced the same way, from the same feeds (lib/unifiedBalance feedUnitUsd).
   const priceOf = useCallback(
     (net: BalanceNetwork, asset: string): UnitPrice => {
-      if (net.key !== network.key) return feedUnitUsd(net, asset, feeds);
-      if (isNativeAsset(asset)) return { usd: nativeUsdRate, pending: nativeUsdRate == null && marketsPending };
-      const tok = knownHere.find((t) => t.address.toLowerCase() === asset.toLowerCase());
-      if (!tok) return { usd: null, pending: false };
-      const usd = unitUsd(tok);
-      return { usd, pending: usd == null && pricePending(tok) };
+      const p = feedUnitUsd(net, asset, feeds);
+      if (p.usd != null || isNativeAsset(asset)) return p;
+      const i = heldMultTokens.findIndex((x) => x.chainId === net.chainId && x.token.address.toLowerCase() === asset.toLowerCase());
+      if (i < 0) return p;
+      const mark = markets.find((x) => x.id === heldMultTokens[i]!.token.id)?.mark;
+      const r = heldMults?.[i];
+      if (mark != null && r?.status === "success") return { usd: mark * (Number(r.result as bigint) / 1e18), pending: false };
+      return { usd: null, pending: marketsPending || heldMultsPending };
     },
-    [network.key, feeds, nativeUsdRate, marketsPending, knownHere, unitUsd, pricePending]
+    [feeds, heldMultTokens, heldMults, heldMultsPending, markets, marketsPending]
   );
   const totals = useMemo(
     () => (unified.group ? unifiedTotals(unified.group, unified.holdings, priceOf) : null),
     [unified.group, unified.holdings, priceOf]
   );
-  // Private money on a network other than this one: the big number adds them up.
-  const elsewhere = Boolean(totals && moneyElsewhere(totals, network.key));
+
   const {
     open: shieldNotes,
     waiting: waitingClaims,
     heldRefunds,
     merged: allNotes,
-    shieldedWei,
-    byAsset,
-    syncing,
     balanceSyncing,
     refresh: refreshVault,
   } = useLocalShieldNotes(address);
   // Claimed payments the vault hasn't shown yet are listed after the balance, never counted in it.
-  // Swap refunds held outside the vault too, and those first, as only six rows show.
+  // Swap refunds held outside the vault too, and those first.
   const vaultRows = useMemo(() => [...heldRefunds, ...shieldNotes, ...waitingClaims], [heldRefunds, shieldNotes, waitingClaims]);
   // A restore from the backup on its way (lib/autoRestore): the balance is not known yet, so never a 0.
   const autoRestore = useAutoRestoreStatus(address);
   const restoring = autoRestore.kind === "checking" || autoRestore.kind === "running";
-  const queryClient = useQueryClient();
-  const [refreshing, setRefreshing] = useState(false);
-  // The wallet card's zero balances, folded under "Show N more" until asked for.
-  const [showEmptyRows, setShowEmptyRows] = useState(false);
-  const refreshAll = async () => {
-    if (refreshing) return;
-    setRefreshing(true);
-    refreshVault();
-    unified.refreshOthers();
-    await queryClient.invalidateQueries().catch(() => {});
-    window.setTimeout(() => setRefreshing(false), 600);
-  };
   const shieldLive = isShieldDeployed();
   // The stablecoin a swap in the wallet should end in, which Add then takes.
   const swapTo = BRIDGE_DESTINATIONS[network.family]?.token.symbol ?? "a stablecoin";
+
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Each network, how current it is here, and what it holds (lib/homeOverview).
+  const rows = useMemo<BreakdownRow[]>(() => {
+    if (!unified.group) return [];
+    return unified.group.map((net) => {
+      const shown = net.key === network.key;
+      return {
+        key: net.key,
+        name: networkName(net),
+        family: net.family,
+        shown,
+        state: rowState({
+          key: net.key,
+          shown,
+          syncing: balanceSyncing || restoring,
+          active: unified.active,
+          failed: unified.failed,
+          check: unified.states?.get(net.key),
+        }),
+        checkedAt: shown ? null : (unified.checkedAt[net.key] ?? null),
+        line: totals?.lines.find((l) => l.key === net.key) ?? null,
+      };
+    });
+  }, [unified.group, unified.active, unified.failed, unified.states, unified.checkedAt, network.key, balanceSyncing, restoring, totals]);
+  const ordered = useMemo(() => orderRows(rows), [rows]);
+  const coverage = useMemo(() => coverageOf(rows), [rows]);
+  const lead = primaryAction(rows);
+  const anyHeld = rows.some((r) => r.line);
+  const unpriced = totals?.unpriced ?? [];
+  const coverageText = coverageLine(coverage, unpriced);
+  /** The hero's figure: dollars across every network, null while a price it needs is on its way. */
+  const figure: string | null = !totals
+    ? null
+    : totals.pending || (restoring && !anyHeld)
+      ? null
+      : totals.totalUsd > 0 || unpriced.length === 0
+        ? formatUsdCompact(totals.totalUsd)
+        : unpriced.length === 1
+          ? unpriced[0]!
+          : `${totals.assetCount} assets`;
+
+  // The networks a check would help: never checked here, unavailable, or checked long ago. Not the wallet's own (its sync covers it).
+  const toCheck = rows.filter((r) => !r.shown && (r.state === "unchecked" || r.state === "unavailable" || r.state === "stale"));
+  const checkAll = toCheck.length ? () => toCheck.forEach((r) => unified.checkOne(r.key as NetworkKey)) : null;
+
+  const [breakdown, setBreakdown] = useState<{ open: boolean; only: string | null }>({ open: false, only: null });
+  const [activityOpen, setActivityOpen] = useState(false);
+
+  /** A network's balances on this device, newest first, with a receipt where its transaction is known. */
+  const notesOf = useCallback(
+    (key: string): NoteLine[] => {
+      const net = unified.group?.find((n) => n.key === key);
+      if (!net || !wallet) return [];
+      const held = unified.holdings.get(net.key) ?? [];
+      return scopesOf(net)
+        .flatMap((scope) => activeSpendableNotes(loadWalletNotes(wallet, scope)))
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((n) => {
+          const h = held.find((x) => x.asset.toLowerCase() === n.asset.toLowerCase());
+          let amount = 0n;
+          try {
+            amount = BigInt(n.amountWei || "0");
+          } catch {
+            /* unreadable: shown as nothing */
+          }
+          return {
+            id: n.id,
+            asset: n.asset,
+            symbol: h?.symbol ?? `${n.asset.slice(0, 6)}…`,
+            decimals: h?.decimals ?? 18,
+            amount,
+            createdAt: n.createdAt,
+            receipt: n.txHash ? net.explorerTx(n.txHash) : null,
+          };
+        });
+    },
+    [unified.group, unified.holdings, wallet]
+  );
+
+  // ---------------------------------------------------------------- the public wallet
 
   const { data: bal } = useAppBalance({
     address,
@@ -409,14 +540,10 @@ export function PortfolioView() {
   // Public tokens differ by chain: equities on Robinhood, faucet stablecoins on
   // Tempo. Reading Robinhood's stock tokens on Tempo (or vice-versa) is exactly
   // why the holdings looked empty on the wrong chain.
-  const tokenSet = useMemo(
-    () => shieldTokensFor(network.chainId),
-    [network.chainId]
-  );
+  const tokenSet = useMemo(() => shieldTokensFor(network.chainId), [network.chainId]);
   // The wallet card also reads what a private swap or a cash-out can leave there
   // (stocks, WETH) that Add does not take: tokenSet stays what Add offers.
   const walletTokenSet = useMemo(() => walletDisplayTokensFor(network.chainId), [network.chainId]);
-
   const tokenAddresses = useMemo(() => walletTokenSet.map((t) => t.address), [walletTokenSet]);
   const tokenBals = useAppTokenBalances({
     tokens: tokenAddresses,
@@ -463,96 +590,22 @@ export function PortfolioView() {
     [positions, network.chainId, openGated]
   );
 
-  const shieldRows = useMemo(() => {
-    const rows: {
-      asset: string;
-      label: string;
-      amount: bigint;
-      usd: number | null;
-    }[] = [];
-    byAsset.forEach((amount, asset) => {
-      if (amount <= BigInt(0)) return;
-      const label = assetLabel(asset);
-      let usd: number | null = null;
-      if (isNativeAsset(asset) && nativeUsdRate != null) {
-        usd = (Number(amount) / 1e18) * nativeUsdRate;
-      } else {
-        const tok = knownHere.find((t) => t.address.toLowerCase() === asset.toLowerCase());
-        const unit = tok ? unitUsd(tok) : null;
-        if (tok && unit != null) usd = (Number(amount) / 10 ** tok.decimals) * unit;
-      }
-      rows.push({ asset, label, amount, usd });
-    });
-    return rows.sort((a, b) => {
-      if (isNativeAsset(a.asset)) return -1;
-      if (isNativeAsset(b.asset)) return 1;
-      return a.label.localeCompare(b.label);
-    });
-  }, [byAsset, nativeUsdRate, knownHere, unitUsd]);
-
   // Tempo has no native coin: its nodes answer a wallet's native balance with a
   // huge placeholder, so on Tempo the wallet's public money is its stablecoins.
   const nativeWei = isTempo ? BigInt(0) : (bal?.value ?? BigInt(0));
-  const ethAmt = Number(nativeWei) / 1e18;
-  const shieldEthUsd =
-    nativeUsdRate != null && shieldedWei > BigInt(0)
-      ? (Number(shieldedWei) / 1e18) * nativeUsdRate
-      : 0;
-  const shieldStocksUsd = shieldRows
-    .filter((r) => !isNativeAsset(r.asset))
-    .reduce((s, r) => s + (r.usd ?? 0), 0);
-  const ethUsdVal = nativeUsdRate != null ? ethAmt * nativeUsdRate : null;
-  const stocksUsd = positions.reduce((s, p) => s + p.usd, 0);
-  // On Robinhood the native ETH is a real holding and counts toward value. On
-  // Tempo the native USD is a faucet balance (the faucet hands out an absurd
-  // amount), so it is NOT portfolio value. Total value there reflects only what
-  // you actually hold and have shielded (stablecoins + vault).
-  const nativeHeldUsd = isTempo ? 0 : (ethUsdVal ?? 0);
-  const totalUsd = nativeHeldUsd + stocksUsd + shieldEthUsd + shieldStocksUsd;
-
-  const hasShield = shieldRows.length > 0;
-  const stockCount = positions.filter((p) => p.raw > BigInt(0)).length;
-
-  // Held but with no dollar price here (EURC is a euro, never $1; ETH while its price loads or
-  // the feed is down): left out of the dollar figures on both sides, and said so, never $0.
-  const unpricedRows = shieldRows.filter((r) => r.usd == null);
-  const shieldUnpriced = unpricedRows.map((r) => r.label);
-  const tokensUnpriced = positions.filter((p) => p.raw > BigInt(0) && !p.priced).map((p) => p.symbol);
-  const publicUnpriced = [...(!isTempo && nativeWei > BigInt(0) && nativeUsdRate == null ? [nativeSymbol] : []), ...tokensUnpriced];
-  const unpriced = [...new Set([...shieldUnpriced, ...publicUnpriced])];
-  // A price still loading (the markets feed's first read, CoinGecko for $GLOAM and PONS):
-  // the figures wait for it rather than show a total that jumps a second later.
-  const pricesPending =
-    unpricedRows.some((r) => {
-      if (isNativeAsset(r.asset)) return marketsPending;
-      const tok = knownHere.find((t) => t.address.toLowerCase() === r.asset.toLowerCase());
-      return tok ? pricePending(tok) : false;
-    }) ||
-    positions.some((p) => p.raw > BigInt(0) && !p.priced && p.pending) ||
-    (!isTempo && nativeWei > BigInt(0) && nativeUsdRate == null && marketsPending);
-
-  // Public (wallet + tokens) vs sealed (vault) split, the whole point.
-  const publicUsd = nativeHeldUsd + stocksUsd;
-  const sealedUsd = shieldEthUsd + shieldStocksUsd;
-  const totalKnown = publicUsd + sealedUsd;
-  // A share of the priced part only would mislead, so no split while something has no price.
-  const sealedPct =
-    isConnected && onProduct && totalKnown > 0 && unpriced.length === 0
-      ? Math.round((sealedUsd / totalKnown) * 100)
-      : null;
 
   // Balances only mean anything when the wallet is on this network. When it is
   // connected to a different chain, its on-chain reads belong to that foreign
-  // chain (and can be absurdly large), so hold everything at zero until the
-  // wallet is switched, which is exactly what the wrong-network banner says.
+  // chain (and can be absurdly large), so the public side waits until the
+  // wallet is switched (the account control says how).
   const balancesVisible = isConnected && onProduct;
   // The eye: hides every amount on screen (this browser only, nothing on chain).
   const [amountsHidden] = useHideAmounts();
 
-  // The wallet card: the gas coin (never on Tempo) and every token the vault
+  // The wallet's tokens: the gas coin (never on Tempo) and every token the vault
   // takes, in one list and one order, the zero balances folded after the rest.
   const walletRows = useMemo<WalletRow[]>(() => {
-    const rows: WalletRow[] = positions.map((p) => ({
+    const out: WalletRow[] = positions.map((p) => ({
       key: p.id,
       native: false,
       id: p.id,
@@ -571,7 +624,7 @@ export function PortfolioView() {
     }));
     if (nativeWei > BigInt(0)) {
       const amount = Number(nativeWei) / 1e18;
-      rows.push({
+      out.push({
         key: "native",
         native: true,
         id: nativeId,
@@ -589,11 +642,9 @@ export function PortfolioView() {
         addable: true,
       });
     }
-    return rows;
+    return out;
   }, [network.chainId, positions, nativeWei, nativeSymbol, nativeId, nativeName, nativeUsdRate, marketsPending, openGated]);
   const walletSplit = useMemo(() => splitWalletRows(walletRows), [walletRows]);
-  const foldEmpty = walletSplit.held.length > 0 && walletSplit.empty.length > 0;
-  const walletShown = foldEmpty && !showEmptyRows ? walletSplit.held : [...walletSplit.held, ...walletSplit.empty];
   // A balance still being read leaves the total out until it is (a demo answers at once).
   const walletReading = tokenBals.some((b) => b === undefined) || (!isTempo && !bal);
   const walletSum = walletTotal({
@@ -602,250 +653,156 @@ export function PortfolioView() {
     rows: walletRows,
     formatUsd: formatUsdCompact,
   });
+  const [walletOpen, setWalletOpen] = useState(false);
+  const [showEmptyRows, setShowEmptyRows] = useState(false);
+  const foldEmpty = walletSplit.held.length > 0 && walletSplit.empty.length > 0;
+  const walletShown = foldEmpty && !showEmptyRows ? walletSplit.held : [...walletSplit.held, ...walletSplit.empty];
 
-  const totalDisplay = !balancesVisible
-    ? settings.showUsd
-      ? formatUsd(0)
-      : `${formatEth(BigInt(0))} ${nativeSymbol}`
-    : totalUsd != null && settings.showUsd
-      ? formatUsdCompact(totalUsd)
-      : `${formatEth(nativeWei + shieldedWei)} ${nativeSymbol}`;
+  // ---------------------------------------------------------------- what needs a look on this network
 
-  // The public side in one figure, for the hero card's foot: the gas coin and
-  // the tokens together (Holdings below lists them one by one).
-  const publicDisplay =
-    settings.showUsd
-      ? formatUsdCompact(balancesVisible ? publicUsd : 0)
-      : `${formatEth(balancesVisible ? nativeWei : BigInt(0))} ${nativeSymbol}, ${stockCount} ${stockCount === 1 ? "token" : "tokens"}`;
+  const unsecuredCount = shieldNotes.filter((n) => isUnsecuredClaim(n) && !n.unfunded).length;
+  const attention = !isConnected
+    ? null
+    : unsecuredCount > 0
+      ? unsecuredCount === 1
+        ? "A payment you received isn't secured yet."
+        : `${unsecuredCount} payments you received aren't secured yet.`
+      : heldRefunds.length > 0
+        ? "Something you swapped is on its way back to your balance."
+        : waitingClaims.length > 0
+          ? "A payment is on its way to your balance."
+          : null;
 
-  // The hero number: what sits in the vault, only readable in this browser. What the
-  // dollars leave out is shown by amount: "$100 + 1,000.00 GLOAM" rather than "2 assets".
-  // Two places, cut down, like every amount (lib/amountShort), from the raw units.
-  const amountOfRow = (r: (typeof shieldRows)[number]) => `${formatAssetAmount(r.amount, r.asset)} ${r.label}`;
-  const vaultValue = !balancesVisible
-    ? ZERO_SHOWN
-    : !hasShield
-      ? ZERO_SHOWN
-      : shieldRows.length === 1
-        ? amountOfRow(shieldRows[0])
-        : `${shieldRows.length} assets`;
+  /** The network the wallet is on, its balances as the vault lists them: each one's state and receipt. */
+  const shownBalances = (
+    <ul className="divide-y divide-line">
+      {vaultRows.map((n) => (
+        <li key={n.id} className="flex min-h-[56px] items-center justify-between gap-3 px-4 py-2.5">
+          <div className="min-w-0">
+            <p className="tnum break-words text-[13.5px] text-foreground">
+              {amountsHidden ? (
+                <SealDots n={4} className="text-foreground/60" />
+              ) : isNativeAsset(n.asset) ? (
+                formatEth(BigInt(n.amountWei))
+              ) : (
+                formatAssetAmount(BigInt(n.amountWei), n.asset)
+              )}{" "}
+              <span className="text-mute">{assetLabel(n.asset)}</span>
+            </p>
+            <p className="mt-0.5 text-[12px] text-mute">
+              {n.refundHeld
+                ? "Not in your balance yet"
+                : n.unfunded
+                  ? "Waiting for this payment to reach the vault. Not in your balance yet."
+                  : n.swapProofAt
+                    ? "Moving to a fresh private balance"
+                    : n.leafIndex != null
+                      ? "Ready to use"
+                      : "Confirming…"}
+              {!n.unfunded && !n.refundHeld && (isClaimedNote(n) || isSecuredClaim(n)) ? ", received" : ""}
+            </p>
+            {n.refundHeld && (
+              <p className="mt-0.5 text-[12px] text-warn">
+                {n.refundHeld === "blocked"
+                  ? `${heldRefundWhat(n)} couldn't finish, and the vault isn't taking this token back right now. It stays held and comes back once the vault takes it again. Gloam tries each time you open the app.`
+                  : `${heldRefundWhat(n)} couldn't finish, so it's on its way back to your private balance.`}
+              </p>
+            )}
+            {(canExitVaultSwap(n) || canExitMontra(n)) && <SwapExit note={n} onDone={refreshVault} />}
+            {isUnsecuredClaim(n) && !n.unfunded && (
+              <p className="mt-0.5 text-[12px] text-warn">
+                Not secured yet, so the sender can still take it back.{" "}
+                <IntentLink href="/app/vault?tab=move" className="font-medium underline underline-offset-4">
+                  Secure it
+                </IntentLink>
+              </p>
+            )}
+            {n.note && <PaymentNoteLine note={n.note} label="Their note" className="mt-0.5 text-[12px] text-soft" />}
+          </div>
+          {n.txHash && (
+            <a
+              href={network.explorerTx(n.txHash)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-10 shrink-0 cursor-pointer items-center rounded-full px-3 text-[13px] text-mute transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+            >
+              Receipt
+            </a>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 
-  const privateDisplay = !balancesVisible
-    ? settings.showUsd
-      ? formatUsd(0)
-      : ZERO_SHOWN
-    : privateHeadline({
-        showUsd: settings.showUsd,
-        sealedUsd,
-        unpriced: unpricedRows.map(amountOfRow),
-        pending: pricesPending,
-        vaultValue,
-        formatUsd: formatUsdCompact,
-      });
-  // With private money on another network too, the big number is every network's together
-  // (in dollars; with dollars off it stays this network's amounts). The chips under it and
-  // the list below stay this network's: money moves within one network.
-  const heroDisplay =
-    balancesVisible && elsewhere && settings.showUsd && totals
-      ? privateHeadline({
-          showUsd: true,
-          sealedUsd: totals.totalUsd,
-          unpriced: totals.unpriced,
-          pending: totals.pending,
-          vaultValue: `${totals.assetCount} assets`,
-          formatUsd: formatUsdCompact,
-        })
-      : privateDisplay;
-  const privateSub = !isConnected
-    ? "Sign in to see your balance."
-    : !onProduct
-      ? `Switch your wallet to ${network.label} to see balances.`
-      : restoring
-        ? autoRestore.kind === "running" && autoRestore.prompt
-          ? "Confirm in your wallet to bring your private balance to this device. It's free and sends nothing."
-          : "Syncing your private balance…"
-        : balanceSyncing
-        ? "Syncing your vault…"
-        : !hasShield
-          ? oldVault.movable.length > 0
-            ? "Your balance is in the old vault. Move it below to keep using it."
-            : shieldLive
-            ? addSuggestion
-              ? `You have ${formatAssetAmount(addSuggestion.raw, addSuggestion.address)} ${addSuggestion.symbol} in your wallet. Add it privately and only you will see this number.`
-              : elsewhere
-                ? `Nothing on ${network.label} yet. Tap a network above to pay from it.`
-                : "Nothing here yet. Add money privately and only you will see this number."
-            : "The private vault is not live on this network yet."
-          : elsewhere
-            ? `Pay and Cash out use what's on ${network.label}. Only you can see it.`
-            : settings.showUsd && sealedUsd > 0 && shieldUnpriced.length === 0
-              ? `${vaultValue} in your vault. Nobody else can see it.`
-              : "Hidden from the public. Only you can see it.";
-
+  const openBreakdown = (only: string | null = null) => setBreakdown({ open: true, only });
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <OnboardingCard />
 
-      {/* Private balance: the hero. The field behind it is the sealed signal.
-          One idea per row: what is private, the number, what to do with it,
-          then the public side in one quiet line at the foot. */}
-      <section className="gl-card relative overflow-hidden">
-        <SealedField tone="soft" />
-        <div className="relative z-[1] max-sm:p-6 sm:p-8 lg:p-10">
-          {/* under large text the controls drop to their own line instead of sliding under the badge */}
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-              <span className="whitespace-nowrap text-[14px] text-soft">Private balance</span>
-              {/* on the narrowest phones the lock says it alone, so the row never wraps */}
-              <span className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-sealed-soft px-2.5 text-[12px] font-medium text-sealed">
-                <LockIcon />
-                <span className="max-[359px]:sr-only">Only you</span>
-              </span>
-            </div>
-            <div className="-mr-2 flex min-h-10 items-center gap-0.5">
-              <NetworkPulse />
-              {balancesVisible && <AmountToggle />}
-              {/* Nothing to refresh before a wallet is in: no control then, rather than a dead one. */}
-              {isConnected && (
-                <button
-                  type="button"
-                  onClick={() => void refreshAll()}
-                  disabled={refreshing}
-                  aria-label="Refresh balances"
-                  title="Refresh balances"
-                  className="grid h-10 w-10 place-items-center rounded-full text-mute transition-colors hover:bg-surface hover:text-foreground disabled:opacity-60"
-                >
-                  <svg
-                    aria-hidden
-                    width="15"
-                    height="15"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    className={refreshing || syncing || unified.busy ? "animate-spin motion-reduce:animate-none" : undefined}
-                  >
-                    <path
-                      d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <FitText min={28}
-            className={`tnum mt-8 max-sm:text-[52px] font-light leading-none tracking-[-0.03em] sm:text-[72px] lg:mt-10 ${
-              balancesVisible && (hasShield || elsewhere) ? "text-foreground" : "text-foreground/85"
-            }`}
-          >
-            {/* Signed out there is no balance to show, not a zero (review, 7 Dec 2026): it stays sealed. */}
-            {!isConnected ? (
-              <SealDots n={7} dot={14} label="Sign in to see your balance" className="h-[1em]" />
-            ) : restoring && !hasShield ? (
-              <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
-            ) : amountsHidden && balancesVisible ? (
-              <SealDots n={7} dot={14} label="Private balance hidden" className="h-[1em]" />
-            ) : heroDisplay === null ? (
-              <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
-            ) : (
-              <HeroFigure text={heroDisplay} />
-            )}
-          </FitText>
-          {/* How the number splits, largest first: a tap switches to that network. */}
-          {balancesVisible && elsewhere && totals && !(restoring && !hasShield) && (
-            <NetworkSplit
-              lines={totals.lines}
-              network={network}
-              showUsd={settings.showUsd}
-              hidden={amountsHidden}
-              onPick={setNetworkKey}
-            />
-          )}
-          {/* With money somewhere, the networks this device hasn't checked: their notes count, never scanned on load. */}
-          {balancesVisible && (hasShield || elsewhere) && (
-            <UncheckedNetworks
-              unchecked={unified.unchecked}
-              checking={unified.checking && unified.states?.get(unified.checking.key) === "unchecked" ? unified.checking : null}
-              onCheck={unified.checkAll}
-            />
-          )}
-          {balancesVisible && hasShield && !amountsHidden && !(restoring && !hasShield) && (
-            <VaultChips
-              rows={shieldRows.map((r) => {
-                const native = isNativeAsset(r.asset);
-                const tok = native ? null : knownHere.find((t) => t.address.toLowerCase() === r.asset.toLowerCase());
-                return {
-                  key: r.asset,
-                  id: native ? nativeId : (tok?.id ?? null),
-                  symbol: r.label,
-                  amount: formatAssetAmount(r.amount, r.asset),
-                };
-              })}
-              label={elsewhere ? `On ${network.label}` : undefined}
-            />
-          )}
-          <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
-            {amountsHidden && balancesVisible && hasShield ? "Amounts hidden on this screen. Tap the eye to show them." : privateSub}
-          </p>
-
-          {/* The balance's own moves, always here (review, 7 Dec 2026): money
-              in, paying from it, and money out. The same names as the nav, so
-              Pay is never a public send. */}
-          <BalanceActions
-            addHref={addSuggestion ? addAssetHref(addSuggestion.id) : "/app/vault?tab=shield"}
-            disabled={!shieldLive}
-          />
+      {/* The private balance: one label, one estimate across every network, the eye, the
+          breakdown, then the one action row. Flat: a fine edge and no shadow or glow. */}
+      <section aria-labelledby="home-private-label" className="rounded-[18px] border border-line bg-panel px-5 pb-5 pt-4 sm:px-7 sm:pb-6 sm:pt-5">
+        <div className="flex min-h-10 items-center justify-between gap-3">
+          <h2 id="home-private-label" className="text-[14px] text-soft">
+            Private balance
+          </h2>
+          {isConnected && <AmountToggle className="-mr-2 cursor-pointer" />}
         </div>
+        {/* the same height whether the figure shows, loads or is hidden, so nothing below moves */}
+        <div className="mt-2 flex h-[52px] items-center sm:h-[64px]">
+          {!isConnected ? (
+            <SealDots n={7} dot={12} label="Sign in to see your balance" />
+          ) : amountsHidden ? (
+            <SealDots n={7} dot={12} label="Private balance hidden" />
+          ) : figure === null ? (
+            <span className="gl-skeleton inline-block h-[40px] w-[min(13rem,60%)] sm:h-[48px]" role="status" aria-label="Loading your private balance" />
+          ) : (
+            <FitText min={26} className="tnum w-full whitespace-nowrap text-[44px] font-light leading-none tracking-[-0.03em] text-foreground sm:text-[56px]">
+              <HeroFigure text={figure} />
+            </FitText>
+          )}
+        </div>
+        <p className="mt-2 flex min-h-10 flex-wrap items-center gap-x-2 text-[13.5px] text-mute" aria-live="polite">
+          {!isConnected ? (
+            <span>{SIGN_IN_WORDS} to see your balance.</span>
+          ) : (
+            <>
+              <span>{amountsHidden ? "Hidden on this screen" : coverageText}</span>
+              <span aria-hidden className="text-faint">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={() => openBreakdown()}
+                aria-haspopup="dialog"
+                className="inline-flex min-h-10 cursor-pointer items-center font-medium text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 rounded-sm"
+              >
+                View breakdown
+              </button>
+            </>
+          )}
+        </p>
 
-        {/* network banner lives in the card footer; the sidebar already
-            carries the connect control, so no connect prompt here */}
-        {isConnected && !onProduct && (
-          <div className="relative z-[1] flex max-sm:flex-col gap-3 border-t border-line max-sm:px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-10">
-            <p className="text-[14px] text-danger">Switch your wallet to {network.label} to see balances.</p>
-            <WalletMenu />
-          </div>
-        )}
-        {/* The public side, once: what the wallet holds and the total, with
-            the share that is private. With nothing private yet the line above
-            already names the wallet's money, so the foot keeps to the address. */}
-        {isConnected && onProduct && address && (
-          <div className="relative z-[1] flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line py-3 max-sm:px-6 sm:px-8 lg:px-10">
-            {hasShield ? (
-              <dl className="tnum flex min-w-0 flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px]">
-                <div className="flex items-baseline gap-2">
-                  <dt className="text-mute">In your wallet</dt>
-                  <dd className="text-foreground">{amountsHidden ? <SealDots n={5} /> : publicDisplay}</dd>
-                </div>
-                <div className="flex items-baseline gap-2">
-                  <dt className="text-mute">{elsewhere ? `Total on ${network.label}` : "Total"}</dt>
-                  <dd className="text-foreground">
-                    {amountsHidden ? (
-                      <SealDots n={5} />
-                    ) : pricesPending && settings.showUsd ? (
-                      <span role="status" aria-label="Loading the total" className="inline-block h-3.5 w-12 rounded bg-surface-2 align-middle motion-safe:animate-pulse" />
-                    ) : (
-                      <>
-                        {totalDisplay}
-                        {sealedPct != null && <span className="text-mute">, {sealedPct}% private</span>}
-                      </>
-                    )}
-                  </dd>
-                </div>
-                {settings.showUsd && unpriced.length > 0 && !pricesPending && !amountsHidden && (
-                  <div className="text-mute">Not in the total: {unpriced.join(", ")}, no dollar price</div>
-                )}
-              </dl>
-            ) : (
-              <span className="text-[12.5px] text-mute">Wallet</span>
-            )}
-            <AddressChip address={address} className="min-h-10 text-[12.5px]" />
-          </div>
-        )}
+        <HomeActions
+          lead={lead}
+          addHref={addSuggestion ? addAssetHref(addSuggestion.id) : "/app/vault?tab=shield"}
+          disabled={!shieldLive}
+        />
       </section>
+
+      {attention && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[14px] border border-line bg-panel px-5 py-2 sm:px-6">
+          <p className="py-1.5 text-[13.5px] text-foreground">{attention}</p>
+          <button
+            type="button"
+            onClick={() => openBreakdown(network.key)}
+            className="btn btn-quiet btn-sm -mr-3 h-10 cursor-pointer focus-visible:ring-2 focus-visible:ring-foreground/50"
+          >
+            Review
+          </button>
+        </div>
+      )}
 
       {/* A network that moved to its post-quantum vault: one action moves what is left in the old one. */}
       {isConnected && onProduct && address && network.legacyVault && <MoveToNewVault network={network} address={address} />}
@@ -860,202 +817,54 @@ export function PortfolioView() {
 
       {/* Holds a private balance here but has never paid privately from this
           device: point at Pay with a small amount filled in. */}
-      {balancesVisible && hasShield && shieldLive && (
+      {balancesVisible && shieldNotes.length > 0 && shieldLive && (
         <FirstPaymentCard open={shieldNotes} all={allNotes} chainId={network.chainId} />
       )}
 
-      {/* Main split: vault + holdings, with the public feed alongside */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        <div className="min-w-0 space-y-5 lg:col-span-8">
-          {vaultRows.length > 0 && (
-            <section className="gl-card overflow-hidden">
-              <header className="flex items-center justify-between gap-3 max-sm:px-5 pb-3 pt-5 sm:px-6">
-                <div>
-                  <h2 className="text-[17px] text-foreground">Private balance</h2>
-                  <p className="mt-0.5 text-[13px] text-mute">Only you can see these amounts</p>
-                </div>
-              </header>
-              <ul className="divide-y divide-line border-t border-line">
-                {vaultRows.slice(0, 6).map((n) => (
-                  <li
-                    key={n.id}
-                    className="flex min-h-[64px] items-center justify-between gap-3 max-sm:px-5 py-3 transition-colors hover:bg-surface/60 sm:px-6"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <TokenLogo
-                        id={
-                          isNativeAsset(n.asset)
-                            ? nativeId
-                            : (tokenSet.find((t) => t.address.toLowerCase() === n.asset.toLowerCase())?.id ??
-                              assetLabel(n.asset).toLowerCase())
-                        }
-                        symbol={assetLabel(n.asset)}
-                        size={34}
-                      />
-                      <div className="min-w-0">
-                        <p className="tnum break-words text-[15px] text-foreground">
-                          {amountsHidden ? (
-                            <SealDots n={5} className="text-foreground/60" />
-                          ) : isNativeAsset(n.asset) ? (
-                            formatEth(BigInt(n.amountWei))
-                          ) : (
-                            formatAssetAmount(BigInt(n.amountWei), n.asset)
-                          )}{" "}
-                          <span className="text-mute">{assetLabel(n.asset)}</span>
-                        </p>
-                        <p className="mt-0.5 truncate text-[12.5px] text-mute">
-                          {n.refundHeld
-                            ? "Not in your balance yet"
-                            : n.unfunded
-                              ? "Waiting for this payment to reach the vault. Not in your balance yet."
-                              : n.swapProofAt
-                                ? "Moving to a fresh private balance"
-                                : n.leafIndex != null
-                                  ? "Ready to use"
-                                  : "Confirming…"}
-                          {!n.unfunded && !n.refundHeld && (isClaimedNote(n) || isSecuredClaim(n)) ? ", received" : ""}
-                        </p>
-                        {n.refundHeld && (
-                          <p className="mt-0.5 text-[12.5px] text-warn">
-                            {n.refundHeld === "blocked"
-                              ? `${heldRefundWhat(n)} couldn't finish, and the vault isn't taking this token back right now. It stays held and comes back once the vault takes it again. Gloam tries each time you open the app.`
-                              : `${heldRefundWhat(n)} couldn't finish, so it's on its way back to your private balance.`}
-                          </p>
-                        )}
-                        {(canExitVaultSwap(n) || canExitMontra(n)) && <SwapExit note={n} onDone={refreshVault} />}
-                        {isUnsecuredClaim(n) && !n.unfunded && (
-                          <p className="mt-0.5 text-[12.5px] text-warn">
-                            Not secured yet, so the sender can still take it back.{" "}
-                            <IntentLink
-                              href="/app/vault?tab=move"
-                              className="font-medium underline underline-offset-4"
-                            >
-                              Secure it
-                            </IntentLink>
-                          </p>
-                        )}
-                        {n.note && (
-                          <PaymentNoteLine
-                            note={n.note}
-                            label="Their note"
-                            className="mt-0.5 text-[12.5px] text-soft"
-                          />
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {n.txHash && (
-                        <a
-                          href={network.explorerTx(n.txHash)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="h-10 items-center rounded-full px-3 text-[13px] text-mute transition-colors hover:bg-surface hover:text-foreground max-sm:hidden sm:inline-flex"
-                        >
-                          Receipt
-                        </a>
-                      )}
-                      {network.stocks && (
-                        <IntentLink
-                          href={
-                            isNativeAsset(n.asset)
-                              ? "/app/trade"
-                              : `/app/trade?side=sell&market=${
-                                  tokenSet.find(
-                                    (t) =>
-                                      t.address.toLowerCase() ===
-                                      n.asset.toLowerCase()
-                                  )?.id ?? "tsla"
-                                }`
-                          }
-                          className="btn btn-quiet btn-sm h-10"
-                        >
-                          Trade
-                        </IntentLink>
-                      )}
-                      <IntentLink href="/app/vault?tab=move" className="btn btn-ghost btn-sm h-10">
-                        Pay
-                      </IntentLink>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              {/* What a private balance is for, one tap from each. */}
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line py-3 max-sm:px-5 sm:px-6">
-                <p className="text-[13px] text-mute">Pay from it privately, or cash out to any wallet.</p>
-                {/* quiet links: their words line up with the text above and the Pay buttons' edge, not their padding */}
-                <div className="-mx-4 flex gap-1">
-                  <IntentLink href="/app/vault?tab=move" className="btn btn-quiet btn-sm h-10">
-                    Pay privately
-                  </IntentLink>
-                  <IntentLink href="/app/vault?tab=move&mode=cashout" className="btn btn-quiet btn-sm h-10">
-                    Cash out
-                  </IntentLink>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {/* In your wallet: the public side, its total on the right. The rows
-              follow the card's own width (a container), not the window's: at
-              1024 the card is narrow beside the activity feed, and a fixed
-              action column left the asset's name no room at all. No 24h
-              column: most rows are stablecoins with no price history, so it
-              only ever showed an empty dashed line. */}
-          <section className="gl-card @container overflow-hidden">
-            <header className="flex items-start justify-between gap-4 max-sm:px-5 pb-3 pt-5 sm:px-6">
-              <div className="min-w-0">
-                <h2 className="text-[17px] text-foreground">In your wallet</h2>
-                <p className="mt-0.5 text-[13px] text-mute">Public: anyone can see these on the explorer</p>
-                {/* A public send is a wallet move, so it lives on the wallet's card, not in the nav. */}
-                {balancesVisible && walletRows.length > 0 && (
-                  <IntentLink
-                    href="/app/vault?tab=send"
-                    aria-label="Send from your wallet, publicly"
-                    className="gl-chip mt-3 text-foreground!"
-                  >
-                    <SendIcon />
-                    Send
-                  </IntentLink>
-                )}
-              </div>
-              {balancesVisible && walletRows.length > 0 && walletSum.state === "ready" && (
-                <div className="shrink-0 text-right">
-                  <p className="tnum text-[17px] text-foreground">
-                    <span className="sr-only">Total in your wallet: </span>
-                    {amountsHidden ? <SealDots n={5} /> : walletSum.figure}
-                  </p>
-                  {walletSum.extra && !amountsHidden && (
-                    <p className="tnum mt-0.5 text-[13px] text-mute">
-                      {walletSum.extra}
-                      <span className="sr-only">, no dollar price</span>
-                    </p>
-                  )}
-                </div>
+      <div className="grid items-start gap-4 xl:grid-cols-12">
+        {/* The public wallet, on the network the wallet is on: one row, its tokens a tap away. */}
+        <section aria-labelledby="home-public-wallet" className="@container min-w-0 rounded-[18px] border border-line bg-panel xl:col-span-7">
+          <button
+            type="button"
+            aria-expanded={walletOpen}
+            aria-controls="home-public-wallet-list"
+            disabled={!balancesVisible}
+            onClick={() => setWalletOpen((v) => !v)}
+            className="flex min-h-[68px] w-full cursor-pointer items-center gap-3 rounded-[18px] px-5 py-3 text-left transition-colors hover:bg-surface/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50 disabled:cursor-default disabled:hover:bg-transparent sm:px-6"
+          >
+            <span className="min-w-0 flex-1">
+              <span id="home-public-wallet" className="block text-[15px] text-foreground">
+                Public wallet
+              </span>
+              <span className="block text-[12.5px] text-mute">
+                {networkName(network)}. Anyone can see it.
+              </span>
+            </span>
+            <span className="tnum shrink-0 text-right text-[15px] text-foreground">
+              {!isConnected ? (
+                <span className="text-[13px] text-mute">{SIGN_IN_WORDS}</span>
+              ) : !onProduct ? (
+                <span className="text-[13px] text-mute">On another network</span>
+              ) : walletSum.state === "loading" ? (
+                <span className="gl-skeleton inline-block h-4 w-16 align-middle" role="status" aria-label="Loading the total" />
+              ) : amountsHidden ? (
+                <SealDots n={5} />
+              ) : walletSum.state === "ready" ? (
+                walletSum.figure
+              ) : (
+                formatUsd(0)
               )}
-              {balancesVisible && walletRows.length > 0 && walletSum.state === "loading" && (
-                <span
-                  role="status"
-                  aria-label="Loading the total"
-                  className="mt-1 inline-block h-5 w-16 shrink-0 rounded-md bg-surface-2 motion-safe:animate-pulse"
-                />
-              )}
-            </header>
-            {!balancesVisible ? (
-              <div className="border-t border-line">
-                <EmptyState
-                  title={!isConnected ? SIGN_IN_WORDS : `Switch to ${network.label}`}
-                  body={
-                    !isConnected
-                      ? faucet
-                        ? "Your tokens from the faucet show up here once you connect."
-                        : "Your tokens show up here once you connect."
-                      : `Your wallet is on another network. Switch it to ${network.label} to see your tokens.`
-                  }
-                />
-              </div>
-            ) : walletRows.length === 0 ? (
-              <div className="border-t border-line">
-                {faucet ? (
+            </span>
+            {balancesVisible && (
+              <span className="shrink-0 text-mute">
+                <ChevronIcon open={walletOpen} />
+              </span>
+            )}
+          </button>
+          {balancesVisible && walletOpen && (
+            <div id="home-public-wallet-list" className="border-t border-line">
+              {walletRows.length === 0 ? (
+                faucet ? (
                   <EmptyState
                     title="No tokens yet"
                     body="Claim free test tokens to try paying and holding privately."
@@ -1064,7 +873,7 @@ export function PortfolioView() {
                         href={faucet.url}
                         target={faucetExternal ? "_blank" : undefined}
                         rel={faucetExternal ? "noreferrer" : undefined}
-                        className="btn btn-ghost h-10"
+                        className="btn btn-quiet h-10 bg-surface"
                       >
                         Claim from the faucet
                       </a>
@@ -1076,118 +885,126 @@ export function PortfolioView() {
                     body={`Gloam takes ${tokenSet.map((t) => t.symbol).join(", ")} on ${network.label}. Once one is in your wallet, you can add it privately.`}
                     action={
                       shieldLive && bridgeVisible(network) ? (
-                        <IntentLink href="/app/vault?tab=shield" className="btn btn-ghost h-10">
+                        <IntentLink href="/app/vault?tab=shield" className="btn btn-quiet h-10 bg-surface">
                           Bring money over
                         </IntentLink>
                       ) : undefined
                     }
                   />
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-x-3 border-t border-line py-2.5 max-sm:px-5 sm:px-6">
-                  <span className="t-label flex-1">Asset</span>
-                  <span className="t-label w-28 text-right">Balance</span>
-                  <span className="hidden w-[200px] @xl:block" aria-hidden />
-                </div>
-                <ul className="divide-y divide-line border-t border-line">
-                  {walletShown.map((r) => {
-                    const value = walletRowValue(r, settings.showUsd, formatUsd);
-                    return (
-                      <li
-                        key={r.key}
-                        className="flex min-h-[64px] flex-wrap items-center gap-x-3 gap-y-2.5 py-3 transition-colors hover:bg-surface/60 max-sm:px-5 sm:px-6 @xl:flex-nowrap"
-                      >
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
-                          <TokenLogo id={r.id} symbol={r.symbol} size={34} />
-                          <div className="min-w-0">
-                            <p className="truncate text-[14px] font-medium text-foreground">{r.symbol}</p>
-                            <p className="truncate text-[12.5px] text-mute">{r.name}</p>
+                )
+              ) : (
+                <>
+                  <ul className="divide-y divide-line">
+                    {walletShown.map((r) => {
+                      const value = walletRowValue(r, settings.showUsd, formatUsd);
+                      return (
+                        <li
+                          key={r.key}
+                          className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2.5 sm:px-6 @lg:flex-nowrap"
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <TokenLogo id={r.id} symbol={r.symbol} size={28} />
+                            <div className="min-w-0">
+                              <p className="truncate text-[14px] text-foreground">{r.symbol}</p>
+                              <p className="truncate text-[12px] text-mute">{r.name}</p>
+                            </div>
                           </div>
-                        </div>
-                        <div className="w-28 text-right">
-                          <p className="tnum text-[14px] text-foreground">
-                            {amountsHidden ? (
-                              <SealDots n={4} className="text-foreground/60" />
-                            ) : r.native ? (
-                              formatEth(r.raw)
-                            ) : (
-                              formatTokenAmount(r.raw, r.decimals)
-                            )}
-                          </p>
-                          {value && !amountsHidden && <p className="tnum text-[12.5px] text-mute">{value}</p>}
-                        </div>
-                        <div className="flex gap-1 @max-xl:w-full @max-xl:justify-start @max-xl:pl-[46px] @max-xl:empty:hidden @xl:w-[200px] @xl:justify-end">
-                          {r.native ? (
-                            // The gas coin. Until the pool takes it (Robinhood Chain mainnet,
-                            // before ETH's limit lands), swap it into the stablecoin it does.
-                            shieldLive && isNativeAddable(network.chainId, openGated) ? (
-                              <IntentLink href={addAssetHref("eth")} className="btn btn-ghost btn-sm h-10">
-                                Add privately
-                              </IntentLink>
-                            ) : (
-                              <SwapToStableButton recipient={address ?? undefined} onArrived={() => router.push("/app/shield")} />
-                            )
-                          ) : (
-                            <>
-                              {shieldLive &&
-                                (r.addable ? (
-                                  <IntentLink href={addAssetHref(r.id)} className="btn btn-ghost btn-sm h-10">
-                                    Add privately
-                                  </IntentLink>
-                                ) : (
-                                  // Add only takes the pool's tokens, so a stock or swap token can't go in as it is.
-                                  // The in-app swap sells the gas coin only, so point at the wallet's own swap.
-                                  <div className="flex flex-col items-end gap-1 @max-xl:items-start">
-                                    <button
-                                      type="button"
-                                      aria-disabled="true"
-                                      aria-describedby={`swap-hint-${r.key}`}
-                                      className="btn btn-ghost btn-sm h-10 cursor-not-allowed opacity-50"
-                                    >
-                                      Swap to {swapTo}
-                                    </button>
-                                    <p id={`swap-hint-${r.key}`} className="text-[12px] leading-tight text-mute @xl:text-right">
-                                      Swap to {swapTo} in your wallet, then add
-                                    </p>
-                                  </div>
-                                ))}
-                              {network.stocks && (
-                                <IntentLink href={`/app/trade?market=${r.id}`} className="btn btn-quiet btn-sm h-10">
-                                  Trade
-                                </IntentLink>
+                          <div className="w-28 text-right">
+                            <p className="tnum text-[14px] text-foreground">
+                              {amountsHidden ? (
+                                <SealDots n={4} className="text-foreground/60" />
+                              ) : r.native ? (
+                                formatEth(r.raw)
+                              ) : (
+                                formatTokenAmount(r.raw, r.decimals)
                               )}
-                            </>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {/* The zero balances fold away; each one's Add privately is a tap behind this. */}
-                {foldEmpty && (
-                  <div className="border-t border-line py-2 max-sm:px-5 sm:px-6">
-                    <button
-                      type="button"
-                      aria-expanded={showEmptyRows}
-                      onClick={() => setShowEmptyRows((v) => !v)}
-                      className="btn btn-quiet btn-sm -ml-4 h-10 text-mute hover:text-foreground"
-                    >
-                      {showEmptyRows ? "Show less" : `Show ${walletSplit.empty.length} more`}
-                      <ChevronIcon open={showEmptyRows} />
-                    </button>
+                            </p>
+                            {value && !amountsHidden && <p className="tnum text-[12px] text-mute">{value}</p>}
+                          </div>
+                          <div className="flex gap-1 @max-lg:w-full @max-lg:justify-start @max-lg:pl-10 @max-lg:empty:hidden @lg:w-[176px] @lg:justify-end">
+                            {r.native ? (
+                              // The gas coin. Until the pool takes it (Robinhood Chain mainnet,
+                              // before ETH's limit lands), swap it into the stablecoin it does.
+                              shieldLive && isNativeAddable(network.chainId, openGated) ? (
+                                <IntentLink href={addAssetHref("eth")} className="btn btn-quiet btn-sm h-10 bg-surface">
+                                  Add privately
+                                </IntentLink>
+                              ) : (
+                                <SwapToStableButton recipient={address ?? undefined} onArrived={() => router.push("/app/shield")} />
+                              )
+                            ) : shieldLive ? (
+                              r.addable ? (
+                                <IntentLink href={addAssetHref(r.id)} className="btn btn-quiet btn-sm h-10 bg-surface">
+                                  Add privately
+                                </IntentLink>
+                              ) : (
+                                // Add only takes the pool's tokens, so a stock or swap token can't go in as it is.
+                                <p className="text-[12px] leading-tight text-mute @lg:text-right">
+                                  Swap to {swapTo} in your wallet, then add
+                                </p>
+                              )
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-1.5 sm:px-4">
+                    {foldEmpty ? (
+                      <button
+                        type="button"
+                        aria-expanded={showEmptyRows}
+                        onClick={() => setShowEmptyRows((v) => !v)}
+                        className="btn btn-quiet btn-sm h-10 cursor-pointer text-mute hover:text-foreground"
+                      >
+                        {showEmptyRows ? "Show less" : `Show ${walletSplit.empty.length} more`}
+                        <ChevronIcon open={showEmptyRows} />
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    {/* A public send is a wallet move, so it lives with the wallet, not in the nav. */}
+                    <IntentLink href="/app/vault?tab=send" className="btn btn-quiet btn-sm h-10">
+                      Send publicly
+                    </IntentLink>
                   </div>
-                )}
-              </>
-            )}
-          </section>
-        </div>
+                </>
+              )}
+            </div>
+          )}
+        </section>
 
-        <div className="min-w-0 space-y-4 lg:col-span-4">
-          <ActivityFeed />
+        <div className="min-w-0 xl:col-span-5">
+          <ActivityFeed limit={3} onViewAll={() => setActivityOpen(true)} />
         </div>
       </div>
+
+      <HomeBreakdown
+        open={breakdown.open}
+        onClose={() => setBreakdown({ open: false, only: null })}
+        rows={ordered}
+        figure={figure}
+        coverage={coverageText}
+        hidden={amountsHidden}
+        now={now}
+        initialFilter={breakdown.only}
+        onCheck={(key) => unified.checkOne(key as NetworkKey)}
+        onCheckAll={checkAll}
+        notesOf={notesOf}
+        shownBalances={shownBalances}
+        shownHasRows={vaultRows.length > 0}
+        leftOut={LEFT_OUT_LINE}
+      />
+
+      <SidePanel
+        open={activityOpen}
+        onClose={() => setActivityOpen(false)}
+        title="Public activity"
+        sub={<p className="text-[13px] text-mute">What the explorer shows about your wallet on {networkName(network)}.</p>}
+        closeLabel="Close public activity"
+      >
+        <ActivityFeed bare />
+      </SidePanel>
     </div>
   );
 }

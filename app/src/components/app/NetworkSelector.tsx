@@ -81,7 +81,11 @@ function assetLine(n: GloamNetwork): string {
   return "Test stablecoins";
 }
 
-export function NetworkSelector() {
+/**
+ * `inline`: the list opens in place, under its button, instead of flying out.
+ * Home's account control (WalletMenu) holds it that way, in its own menu.
+ */
+export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
   const { network, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet } = useNetwork();
   const solReady = useSolana()?.ready ?? {};
   const router = useRouter();
@@ -162,7 +166,7 @@ export function NetworkSelector() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={settled ? `Network: ${shownLabel}. Change network` : "Change network"}
-        className={`flex h-[52px] w-full items-center gap-3 rounded-full pl-2 pr-4 text-left text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
+        className={`flex h-[52px] w-full cursor-pointer items-center gap-3 rounded-full pl-2 pr-4 text-left text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
           open ? "bg-surface-2" : "bg-surface"
         }`}
       >
@@ -208,7 +212,11 @@ export function NetworkSelector() {
         <div
           role="menu"
           aria-label="Select network"
-          className="absolute left-0 right-0 top-full z-50 mt-2 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop [.gl-sidebar_&]:left-full [.gl-sidebar_&]:right-auto [.gl-sidebar_&]:top-0 [.gl-sidebar_&]:ml-5 [.gl-sidebar_&]:mt-0 [.gl-sidebar_&]:w-[300px]"
+          className={
+            inline
+              ? "mt-1.5 rounded-[14px] border border-line bg-panel p-1"
+              : "absolute left-0 right-0 top-full z-50 mt-2 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop [.gl-sidebar_&]:left-full [.gl-sidebar_&]:right-auto [.gl-sidebar_&]:top-0 [.gl-sidebar_&]:ml-5 [.gl-sidebar_&]:mt-0 [.gl-sidebar_&]:w-[300px]"
+          }
         >
           {groups.map((group, gi) => (
             <div key={group.title} className={gi > 0 ? "mt-1 border-t border-line pt-1" : ""}>

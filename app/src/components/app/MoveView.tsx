@@ -73,7 +73,7 @@ import {
   type ScannedMemo,
 } from "@/lib/payMemo";
 import { useNetwork } from "./NetworkProvider";
-import { getNetwork, isNetworkKey, type NetworkKey } from "@/lib/networks";
+import { getNetwork, isNetworkKey, networkName, type NetworkKey } from "@/lib/networks";
 import {
   relayFor,
   relayMemo,
@@ -201,6 +201,7 @@ import {
   type MultiPayRun,
 } from "@/lib/multiNotePay";
 import { MultiNotePlanCard, MultiNoteProgress, multiNoteShortLine } from "./MultiNotePay";
+import { SourcesElsewhere, useSourcesElsewhere } from "./PaySources";
 
 /** How securing a claim ended (lib/claimSweep), or "error" when it threw. */
 type SweepStatus = SweepResult["status"] | "error";
@@ -2967,6 +2968,25 @@ export function MoveView() {
     ? (multiNoteShortLine(multiPlan, selected.asset) ?? (payStyle === "bearer" && multiPlan?.kind === "multi" ? multiBlocker : null))
     : null;
 
+  // The source, said before anything is confirmed: the network, the asset, and what it holds.
+  const sourceName = networkName(network);
+  const sameAsset = selected ? notes.filter((n) => n.asset.toLowerCase() === selected.asset.toLowerCase()) : [];
+  const sameAssetWei = sameAsset.reduce((sum, n) => sum + BigInt(n.amountWei), 0n);
+  /** The most these balances can pay when no one source covers the amount: all of them, or as many as one payment takes. */
+  const coverable = multiPlan?.kind === "short" ? multiPlan.available : multiPlan?.kind === "too_many" ? multiPlan.most : null;
+  // Cash out comes from one balance: another one here that covers the amount typed, if any.
+  const cashOutTypedWei =
+    mode === "cashout" && selected && cashOutRead.invalid && cashOutText.trim()
+      ? parseAssetAmount(cashOutText.trim(), selected.asset)
+      : null;
+  const cashOutCover =
+    cashOutTypedWei != null && cashOutTypedWei > noteWei
+      ? (pickable.find((n) => n.id !== selected?.id && n.asset.toLowerCase() === selected!.asset.toLowerCase() && BigInt(n.amountWei) >= cashOutTypedWei) ?? null)
+      : null;
+  // The same asset on the other networks (this device's own records; nothing is asked or signed).
+  const elsewhereSame = useSourcesElsewhere(selected ? assetLabel(selected.asset) : null);
+  const elsewhereAny = useSourcesElsewhere(null);
+
   function selectMode(id: Mode) {
     setMode(id);
     setError(null);
@@ -3248,7 +3268,7 @@ export function MoveView() {
             <>
               <section className="mt-6">
                 <BalancePicker
-                  label={mode === "cashout" ? "Cash out from" : "Pay from"}
+                  label={`${mode === "cashout" ? "Cash out from" : "Pay from"} ${sourceName}`}
                   value={selected?.id ?? null}
                   onChange={setSelectedId}
                   disabled={Boolean(heldNote)}
@@ -3280,6 +3300,13 @@ export function MoveView() {
                     };
                   })}
                 />
+              {selected && (
+                  <p className="tnum mt-2 text-[12.5px] leading-relaxed text-mute">
+                    {mode === "send" && sameAsset.length > 1
+                      ? `${formatAssetLabel(sameAssetWei, selected.asset)} on ${sourceName} in ${sameAsset.length} balances. One payment can use several of them.`
+                      : `${formatAssetLabel(noteWei, selected.asset)} available in this balance on ${sourceName}.`}
+                  </p>
+                )}
               </section>
 
               {mode === "send" && (
@@ -3586,6 +3613,28 @@ export function MoveView() {
                         {multiLine}
                       </p>
                     )}
+                    {/* No one source covers it: change the amount, or pick another network yourself. */}
+                    {selected && !multiRun && !payToWallet && coverable != null && (
+                      <div className="mt-2">
+                        <p className="text-[13px] leading-relaxed text-foreground">
+                          No one source covers {formatAssetLabel(sendTypedWei ?? 0n, selected.asset)}. Nothing is moved between networks for you.
+                        </p>
+                        {coverable > 0n && (
+                          <button
+                            type="button"
+                            onClick={() => setSendAmount(formatUnits(coverable, assetDecimals(selected.asset)))}
+                            className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-surface focus-visible:ring-2 focus-visible:ring-foreground/50"
+                          >
+                            Pay {formatAssetLabel(coverable, selected.asset)} instead
+                          </button>
+                        )}
+                        <SourcesElsewhere
+                          rows={elsewhereSame}
+                          verb="Pay"
+                          title={`${assetLabel(selected.asset)} on your other networks, each a separate source`}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {multiPlan && !multiRun && !payToWallet && !(payStyle === "bearer" && multiPlan.kind === "multi") && (
@@ -3794,8 +3843,24 @@ export function MoveView() {
                           {cashOutRead.empty
                             ? CASH_OUT_EMPTY_HELP
                             : (amountTextError(cashOutText, assetDecimals(selected.asset)) ??
-                              `Enter an amount up to ${formatAssetLabel(noteWei, selected.asset)}.`)}
+                              `Enter an amount up to ${formatAssetLabel(noteWei, selected.asset)}. A cash out comes from one balance.`)}
                         </p>
+                      )}
+                      {cashOutCover && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(cashOutCover.id)}
+                          className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-surface focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        >
+                          Use your {formatAssetLabel(cashOutCover.amountWei, cashOutCover.asset)} balance
+                        </button>
+                      )}
+                      {cashOutTypedWei != null && cashOutTypedWei > noteWei && !cashOutCover && (
+                        <SourcesElsewhere
+                          rows={elsewhereSame}
+                          verb="Cash out"
+                          title={`${assetLabel(selected.asset)} on your other networks, each a separate source`}
+                        />
                       )}
                       <CashOutPercentChips
                         balance={noteWei}
@@ -4248,12 +4313,18 @@ export function MoveView() {
               ) : (
                 <>
                   <p className="mt-4 text-[15px] text-foreground">
-                    Nothing in your private balance yet
+                    {elsewhereAny.length > 0 ? `Nothing to ${mode === "cashout" ? "cash out" : "pay"} from on ${sourceName}` : "Nothing in your private balance yet"}
                   </p>
                   <p className="mx-auto mt-1.5 max-w-[40ch] text-[13.5px] leading-relaxed text-mute">
-                    Add money first, or open Receive to claim a payment someone sent
-                    you.
+                    {elsewhereAny.length > 0
+                      ? `${mode === "cashout" ? "Cash out" : "Pay"} spends from one network at a time. Your private balance is on another one.`
+                      : "Add money first, or open Receive to claim a payment someone sent you."}
                   </p>
+                  {elsewhereAny.length > 0 && (
+                    <div className="mx-auto max-w-[26rem] text-left">
+                      <SourcesElsewhere rows={elsewhereAny} verb={mode === "cashout" ? "Cash out" : "Pay"} title="Your other networks" />
+                    </div>
+                  )}
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
                     <Link href="/app/vault?tab=shield" className="btn btn-ink">
                       Add money
