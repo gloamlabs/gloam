@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { loadBnbUsd, loadEthUsd, loadHypeUsd, loadLiveMarkets, loadSolUsd, loadZecUsd } from "@/lib/live-quotes";
+import { loadBnbUsd, loadEthUsd, loadEurUsd, loadHypeUsd, loadLiveMarkets, loadSolUsd, loadZecUsd } from "@/lib/live-quotes";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { logSafe } from "@/lib/logSafe";
@@ -17,6 +17,8 @@ type Body = {
   markets: Awaited<ReturnType<typeof loadLiveMarkets>>;
   ethUsd: number | null;
   hypeUsd: number | null;
+  /** A euro in USD, for EURC in Home's dollar total; null when unknown. */
+  eurUsd: number | null;
   /** BNB in USD, BNB Chain's gas coin: only while BNB Chain is on (lib/bnb), else left out. */
   bnbUsd?: number | null;
   /** SOL in USD, for Gloam on Solana: only while Solana is on (lib/solanaRings/config), else left out. */
@@ -30,10 +32,11 @@ let cached: { at: number; body: Body } | null = null;
 let inflight: Promise<Body> | null = null;
 
 async function load(): Promise<Body> {
-  const [markets, ethUsd, hypeUsd, bnbUsd, solUsd, zecUsd] = await Promise.all([
+  const [markets, ethUsd, hypeUsd, eurUsd, bnbUsd, solUsd, zecUsd] = await Promise.all([
     loadLiveMarkets(),
     loadEthUsd(),
     loadHypeUsd(),
+    loadEurUsd(),
     BNB_ENABLED ? loadBnbUsd() : Promise.resolve(null),
     SOLANA_RINGS_ENABLED ? loadSolUsd() : Promise.resolve(null),
     SOLANA_RINGS_ENABLED ? loadZecUsd() : Promise.resolve(null),
@@ -43,6 +46,7 @@ async function load(): Promise<Body> {
     markets,
     ethUsd,
     hypeUsd,
+    eurUsd,
     ...(BNB_ENABLED ? { bnbUsd } : {}),
     ...(SOLANA_RINGS_ENABLED ? { solUsd, zecUsd } : {}),
     meta: { liveCount, total: markets.length, fetchedAt: Date.now() },
@@ -68,7 +72,7 @@ export async function GET(req: Request) {
   const rate = await hitRateLimit(clientIp(req), "markets", PER_IP_PER_MIN);
   if (!rate.allowed) {
     return NextResponse.json(
-      { markets: [], ethUsd: null, hypeUsd: null, error: "rate_limited" },
+      { markets: [], ethUsd: null, hypeUsd: null, eurUsd: null, error: "rate_limited" },
       { status: 429, headers: { "Retry-After": String(rate.retryAfterSec), "Cache-Control": "no-store" } },
     );
   }
@@ -82,7 +86,7 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error("gloam_markets", logSafe(e));
     return NextResponse.json(
-      { markets: [], ethUsd: null, hypeUsd: null, error: "quote_failed" },
+      { markets: [], ethUsd: null, hypeUsd: null, eurUsd: null, error: "quote_failed" },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }

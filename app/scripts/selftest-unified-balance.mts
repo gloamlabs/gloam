@@ -10,7 +10,8 @@
  *    the rule every view uses (spent, unfunded and moving notes never count; another
  *    wallet's notes never; signed out nothing)
  *  - the total: dollars from the page's feeds, the network shown priced by the page's
- *    own prices, an unpriced asset (EURC) listed by amount and left out, a price still
+ *    own prices, EURC converted at the euro's dollar rate from the markets feed (never
+ *    $1), and left out and listed by amount when no rate can be read, a price still
  *    loading holding the figure back, the split largest first
  *  - how current each network is: never checked (listed), checked long ago (refreshed
  *    quietly), nothing to check (no notes, its payment board read)
@@ -36,6 +37,8 @@ process.env.NEXT_PUBLIC_PQ_VAULTS = "1";
 const { allNetworks, getNetwork, shownNetworks, isNetworkKey } = await import("../src/lib/networks");
 const { setAllNotes, getAllNotes, unlockNoteVault } = await import("../src/lib/noteVault");
 const { knownTokens } = await import("../src/lib/tokens");
+const { usableEurUsd } = await import("../src/lib/live-quotes");
+const { coverageLine } = await import("../src/lib/homeOverview");
 const ub = await import("../src/lib/unifiedBalance");
 const checks = await import("../src/lib/balanceChecks");
 const run = await import("../src/lib/balanceCheckRun");
@@ -118,7 +121,7 @@ const seeded: LocalNote[] = [
   note({ chainId: 4663, pool: rh.pool!, asset: USDG.address, amount: units(8, USDG.decimals), unfunded: true }),
   note({ chainId: 4663, pool: rh.pool!, asset: USDG.address, amount: units(9, USDG.decimals), sweepPending: true }),
   note({ chainId: 4663, pool: rh.pool!, asset: USDG.address, amount: units(3000, USDG.decimals), from: OTHER }),
-  // Base: 200 USDC, 10 EURC (no dollar price) and 0.5 ETH
+  // Base: 200 USDC, 10 EURC (a euro: priced at the euro's rate, never $1) and 0.5 ETH
   note({ chainId: 8453, pool: base.pool!, asset: B_USDC.address, amount: units(200, B_USDC.decimals) }),
   note({ chainId: 8453, pool: base.pool!, asset: B_EURC.address, amount: units(10, B_EURC.decimals) }),
   note({ chainId: 8453, pool: base.legacyVault!.pool, asset: NATIVE, amount: units(0.5, 18) }),
@@ -141,6 +144,7 @@ const feeds = {
   ethUsd: 3000,
   hypeUsd: 40,
   bnbUsd: 600,
+  eurUsd: 1.08,
   markets: [],
   marketsPending: false,
   marks: new Map([[GLOAM.address.toLowerCase(), 0.02]]),
@@ -179,7 +183,7 @@ await test("each network: its new vault and its old vault together, spendable no
   if (!bnbOn) assert.ok(!all.has("bnb-mainnet"), "BNB Chain's notes stay out while it is off");
 });
 
-await test("the total: priced from the feeds, the shown network by the page's prices, EURC listed and left out", () => {
+await test("the total: priced from the feeds, the shown network by the page's prices, EURC at the euro's rate", () => {
   const group = ub.shownBalanceGroup(rh)!;
   const holdings = ub.holdingsAcross(ME, group);
   let shownAsked = 0;
@@ -193,17 +197,21 @@ await test("the total: priced from the feeds, the shown network by the page's pr
   };
   const t = ub.unifiedTotals(group, holdings, priceOf);
   assert.ok(shownAsked > 0, "the shown network is priced by the page");
-  const expected = 150 + 1000 * 0.03 + 200 + 0.5 * 3000 + 25 + (elysiumOn ? 2 * 40 : 0) + (bnbOn ? 400 : 0);
+  const expected = 150 + 1000 * 0.03 + 200 + 10 * 1.08 + 0.5 * 3000 + 25 + (elysiumOn ? 2 * 40 : 0) + (bnbOn ? 400 : 0);
   assert.ok(Math.abs(t.totalUsd - expected) < 1e-6, `total ${t.totalUsd} = ${expected}`);
-  assert.deepEqual(t.unpriced, ["10.00 EURC"], "EURC is a euro: by amount, out of the dollars");
+  assert.deepEqual(t.unpriced, [], "every asset priced: EURC is in the dollars");
   assert.equal(t.pending, false);
+  const eurc = t.lines.find((l) => l.key === "base-mainnet")!.assets.find((a) => a.symbol === "EURC")!;
+  assert.equal(eurc.text, "10.00 EURC", "the breakdown shows it in its own units");
+  assert.ok(Math.abs(eurc.usd! - 10.8) < 1e-9, `and its estimate in dollars: ${eurc.usd}`);
+  assert.equal(eurc.pending, false);
   // largest first: Base ($1,700) before Robinhood Chain ($180) before Tempo ($25)
   const order = t.lines.map((l) => l.key);
   assert.ok(order.indexOf("base-mainnet") < order.indexOf("robinhood-mainnet"));
   assert.ok(order.indexOf("robinhood-mainnet") < order.indexOf("tempo-mainnet"));
   assert.ok(!order.includes("robinhood"), "the testnet's 999 USDG is nowhere");
   assert.ok(!order.includes("ethereum-mainnet"), "a network holding nothing has no line");
-  assert.equal(t.lines.find((l) => l.key === "base-mainnet")!.unpriced[0], "10.00 EURC");
+  assert.deepEqual(t.lines.find((l) => l.key === "base-mainnet")!.unpriced, []);
   assert.equal(ub.moneyElsewhere(t, "robinhood-mainnet"), true);
   assert.equal(ub.moneyElsewhere({ lines: t.lines.filter((l) => l.key === "robinhood-mainnet") }, "robinhood-mainnet"), false);
 });
@@ -223,6 +231,49 @@ await test("a price still loading holds the figure back; one nothing gives stays
   assert.equal(ub.feedUnitUsd(tempo, NATIVE, feeds).usd, 1, "Tempo's gas coin is a dollar");
   assert.equal(ub.feedUnitUsd(eth, NATIVE, feeds).usd, 3000);
   assert.equal(ub.needsMarks(holdings), true, "$GLOAM held: the page reads the marks");
+});
+
+await test("EURC with no euro rate: left out of the dollars and named; while the rate loads, the figure waits", () => {
+  const group = ub.shownBalanceGroup(base)!;
+  const holdings = ub.holdingsAcross(ME, group);
+  const priced = ub.unifiedTotals(group, holdings, (net, asset) => ub.feedUnitUsd(net, asset, feeds));
+  // the feed answered without a euro rate: EURC stays out, by amount, as before
+  const none = ub.unifiedTotals(group, holdings, (net, asset) => ub.feedUnitUsd(net, asset, { ...feeds, eurUsd: null }));
+  assert.deepEqual(none.unpriced, ["10.00 EURC"], "EURC is a euro: by amount, out of the dollars");
+  assert.equal(none.pending, false, "nothing to wait for");
+  assert.ok(Math.abs(priced.totalUsd - none.totalUsd - 10.8) < 1e-6, "the only difference is EURC's 10.80");
+  const baseNone = none.lines.find((l) => l.key === "base-mainnet")!;
+  assert.equal(baseNone.unpriced[0], "10.00 EURC");
+  assert.equal(baseNone.assets.find((a) => a.symbol === "EURC")!.usd, null, "no dollar figure for it, never $0");
+  // the hero's line still says what the total leaves out, and says nothing of it once EURC is priced
+  const allCurrent = { networks: 2, current: 2, unavailable: 0, unchecked: 0, updating: 0, unknown: false };
+  assert.equal(coverageLine(allCurrent, none.unpriced), "Leaves out 10.00 EURC, no dollar price");
+  assert.equal(coverageLine(allCurrent, priced.unpriced), "Estimated in US dollars");
+  // the markets feed's first read is still on its way: the figure waits rather than leave EURC out
+  const loading = ub.unifiedTotals(group, holdings, (net, asset) =>
+    ub.feedUnitUsd(net, asset, { ...feeds, eurUsd: null, marketsPending: true })
+  );
+  assert.equal(loading.pending, true);
+  assert.equal(loading.unpriced.includes("10.00 EURC"), false, "not called unpriced while its rate loads");
+  // a rate that is no number is no rate
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(ub.feedUnitUsd(base, B_EURC.address, { ...feeds, eurUsd: bad }).usd, null, `eurUsd ${bad}`);
+  }
+  // never $1, never another price: the euro's rate, on every network that lists EURC
+  assert.equal(ub.feedUnitUsd(base, B_EURC.address, feeds).usd, 1.08);
+  assert.equal(ub.feedUnitUsd(base, B_USDC.address, { ...feeds, eurUsd: null }).usd, 1, "a dollar stablecoin is still $1");
+  const ethEurc = knownTokens(1).find((x) => x.symbol === "EURC");
+  assert.ok(ethEurc, "EURC on Ethereum");
+  assert.equal(ub.feedUnitUsd(eth, ethEurc.address, feeds).usd, 1.08, "Ethereum's EURC at the same rate");
+});
+
+await test("the feed's euro rate: a plausible one only", () => {
+  assert.equal(usableEurUsd(1.08), 1.08);
+  assert.equal(usableEurUsd(0.5), 0.5);
+  assert.equal(usableEurUsd(2), 2);
+  for (const bad of [null, undefined, 0, 0.0001, 0.49, 2.01, 1080, Number.NaN, -1.08]) {
+    assert.equal(usableEurUsd(bad), null, `${bad} is no euro rate`);
+  }
 });
 
 await test("how current each network is", () => {

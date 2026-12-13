@@ -11,7 +11,7 @@ import type { GloamNetwork } from "@/lib/networks";
 /**
  * What an amount of a non-dollar asset is worth in dollars, priced as Home
  * prices it (lib/unifiedBalance feedUnitUsd: the gas coin at its feed, WETH at
- * ETH's, $GLOAM and the marked tokens at their marks). Null for a dollar
+ * ETH's, EURC at the euro's rate, $GLOAM and the marked tokens at their marks). Null for a dollar
  * stablecoin (its amount already is dollars), for an asset nothing prices, and
  * while its price is still on its way: never a guessed or $0 figure. Reads the
  * price feeds only while `enabled`.
@@ -26,6 +26,7 @@ export function useAssetUsd(net: Pick<GloamNetwork, "chainId" | "family">, enabl
         ethUsd: data?.ethUsd ?? null,
         hypeUsd: data?.hypeUsd ?? null,
         bnbUsd: data?.bnbUsd ?? null,
+        eurUsd: data?.eurUsd ?? null,
         markets: data?.markets ?? [],
         marketsPending: isPlaceholderData,
         marks,
