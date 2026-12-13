@@ -40,7 +40,7 @@ import { buildNotePackage, decodeNotePackage, encodeNotePackage } from "@/lib/no
 import type { PayrollNote } from "@/lib/proofs";
 import { readAmountText } from "@/lib/amountText";
 import { walletErrorForPeople } from "@/lib/walletErrors";
-import { encryptTicketForTag, isReceiveTag, isValidReceiveTag } from "@/lib/receiveTag";
+import { encryptTicketForTag, isPayableReceiveTag, isReceiveTag, isShortAddress, isValidReceiveTag, resolvePayAddress } from "@/lib/receiveTag";
 import { walletChangeIv } from "@/lib/walletNotes";
 import { nameFromPayInput } from "@/lib/gloamNames";
 import { ticketToMemoBytes } from "@/lib/payMemo";
@@ -354,7 +354,8 @@ export function parsePayrollCsv(text: string, asset: Address): { rows: DraftRow[
     let kind: PayeeKind = "link";
     let payName: string | undefined;
     if (!error && recipient) {
-      if (isValidReceiveTag(recipient)) {
+      if (isPayableReceiveTag(recipient)) {
+        // a short address (gloamr3) is read from Base and checked before the run proves anything
         kind = "gloam";
       } else if (nameFromPayInput(recipient)) {
         // a Gloam name: paid like a Gloam address once it is looked up
@@ -737,6 +738,24 @@ export function runNetworkProblem(batch: Pick<PayrollBatch, "chainId" | "pool">,
   return null;
 }
 
+/**
+ * Reads every short Gloam address (gloamr3) the run still has to pay, so a payment is
+ * never proven for one that doesn't lead to a whole address. Throws a plain message
+ * naming the first person whose address doesn't resolve. Each read is cached, so
+ * sealing their payment later reads nothing again.
+ */
+export async function resolveShortRecipients(batch: Pick<PayrollBatch, "rows">): Promise<void> {
+  for (const row of batch.rows) {
+    if (row.status === "paid" || row.status === "failed" || !isShortAddress(row.recipient)) continue;
+    try {
+      await resolvePayAddress(row.recipient);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "It could not be read.";
+      throw new Error(`${row.name}'s short Gloam address didn't check out. Nothing was sent. ${why}`);
+    }
+  }
+}
+
 async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<PayrollBatch> {
   const { client } = deps;
   // before anything is read: a resume checks its sent payments on the run's own chain
@@ -757,6 +776,9 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
     // an approval saved since this copy was read (lib/payrollApprovalStore attachApproval)
     if (stored.approval) batch.approval = stored.approval;
   }
+  // Short addresses (gloamr3) still to be paid are read from Base and checked first: one
+  // that doesn't resolve stops the run here, before anything is approved, proven or sent.
+  await resolveShortRecipients(batch);
   batch.status = "running";
   await emit();
   /** The approval checked out for this run (deps.approval): asked once, before the first new payment. */

@@ -52,14 +52,18 @@ import {
 } from "@/lib/notePackage";
 import {
   getOrCreateReceiveIdentity,
+  isPayableReceiveTag,
   isPostQuantumAddress,
   isReceiveTag,
+  isShortAddress,
   isValidReceiveTag,
   encryptTicketForTag,
+  resolvePayAddress,
   rotateReceiveIdentity,
   shortTag,
   type ReceiveIdentity,
 } from "@/lib/receiveTag";
+import { useShortAddress } from "@/hooks/useShortAddress";
 import { walletChangeIv } from "@/lib/walletNotes";
 import {
   loadContacts,
@@ -472,7 +476,9 @@ export function MoveView() {
   // showed his address and QR after Sign out), and another sign-in reads its own.
   const [myIdentity, setMyIdentity] = useWalletState<ReceiveIdentity | null>(shownAccount, null);
   /** To is the signed-in account's own Gloam address (typed, or behind an @name): still sent, with a note on why it helps. */
-  const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  /** The address Receive shows and shares: its short form once written on Base (NEXT_PUBLIC_SHORT_ADDRESSES), else the full one. */
+  const myShortTag = useShortAddress(myIdentity?.tag);
   const [tagCopied, setTagCopied] = useState(false);
   const [tagShownFull, setTagShownFull] = useState(false);
   const [shareLocked, setShareLocked] = useState(false);
@@ -1983,11 +1989,12 @@ export function MoveView() {
 
   /**
    * The Gloam address a direct payment is sealed to, checked now: a mistyped one is caught
-   * before anything is proven or sent, and a name is read again right before sealing (it pays
-   * whoever holds it now, not when it was typed). Throws the reason in plain words.
+   * before anything is proven or sent, a short one (gloamr3) is read from Base and checked, and
+   * a name is read again right before sealing (it pays whoever holds it now, not when it was
+   * typed). Throws the reason in plain words.
    */
   async function directTagNow(): Promise<string> {
-    if (!isValidReceiveTag(payTag)) {
+    if (!isPayableReceiveTag(payTag)) {
       throw new Error(
         payRecipient.kind === "name"
           ? nameLookup.status === "blocked"
@@ -1996,6 +2003,8 @@ export function MoveView() {
           : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
       );
     }
+    // a short address (gloamr3) is read from Base and checked now, before anything is proven
+    if (isShortAddress(payTag)) return resolvePayAddress(payTag);
     if (payRecipient.kind !== "name") return payTag;
     // a gloamr2 address stays sealed twice: a dropped GloamNamesPQ read is "failed", never gloamr1
     const fresh = await lookupGloamName(payRecipient.name, { strictPostQuantum: isPostQuantumAddress(payTag) });
@@ -3468,7 +3477,7 @@ export function MoveView() {
                           </>
                         )}
                       </div>
-                    ) : isReceiveTag(recipientTag) && !isValidReceiveTag(recipientTag) ? (
+                    ) : isReceiveTag(recipientTag) && !isPayableReceiveTag(recipientTag) ? (
                       <p role="alert" className="mt-2 text-[12.5px] leading-relaxed text-danger">
                         That Gloam address looks incomplete or mistyped. Copy it again from their Receive page.
                       </p>
@@ -4314,12 +4323,14 @@ export function MoveView() {
                 {myIdentity ? (
                   <>
                     <div className="mt-3 rounded-[16px] border border-line p-[16px]">
-                      {/* a post-quantum address is about 1,700 characters: show its ends, copy it whole */}
+                      {/* a post-quantum address is about 1,700 characters: its short form once its keys
+                          read back from Base (NEXT_PUBLIC_SHORT_ADDRESSES), else its ends; Copy copies what
+                          is shown, whole */}
                       <p
-                        title={tagShownFull ? undefined : "Copy address copies all of it"}
+                        title={tagShownFull || myShortTag ? undefined : "Copy address copies all of it"}
                         className={`tnum break-all text-[13px] leading-relaxed text-foreground${tagShownFull ? " max-h-[220px] overflow-y-auto" : ""}`}
                       >
-                        {tagShownFull ? myIdentity.tag : shortTag(myIdentity.tag, 22, 12)}
+                        {tagShownFull ? myIdentity.tag : (myShortTag ?? shortTag(myIdentity.tag, 22, 12))}
                       </p>
                       {myIdentity.tag.length > 60 && (
                         <button
@@ -4336,7 +4347,7 @@ export function MoveView() {
                           type="button"
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(myIdentity.tag);
+                              await navigator.clipboard.writeText(tagShownFull ? myIdentity.tag : (myShortTag ?? myIdentity.tag));
                               setTagCopied(true);
                               setTimeout(() => setTagCopied(false), 2000);
                             } catch {
@@ -4366,7 +4377,7 @@ export function MoveView() {
                     <GloamNameCard tag={myIdentity.tag} />
                     <div className="mt-3">
                       <PaymentTicketShare
-                        code={myIdentity.tag}
+                        code={myShortTag ?? myIdentity.tag}
                         amountLabel={null}
                         locked={false}
                       />
@@ -4504,7 +4515,7 @@ export function MoveView() {
                   <p className="mt-1 text-[13px] leading-relaxed text-mute">
                     A link with the amount and a note, like an invoice.
                   </p>
-                  <RequestPaymentCard tag={myIdentity.tag} />
+                  <RequestPaymentCard tag={myShortTag ?? myIdentity.tag} />
                 </section>
               )}
 

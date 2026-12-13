@@ -498,6 +498,34 @@ for (const p of payments) {
         a classic key.
       </p>
 
+      <h3 id="short-addresses">Short addresses</h3>
+      <p>
+        A <code>gloamr2.…</code> address is about 1,700 characters. Its short
+        form, <code>gloamr3.…</code> (36 characters), names where its key bytes
+        are written on Base, through GloamProofStage, at an address that
+        follows from the bytes alone (CREATE2). <code>shortReceiveTag(tag)</code>{" "}
+        works it out from the address with no read.{" "}
+        <code>shortReceiveTagStageCall(tag)</code> is the one call that writes
+        it from your own wallet (about 331,000 gas, a fraction of a cent);
+        the Gloam app has its relay write it.
+      </p>
+      <p>
+        The SDK pays a short address wherever it takes a payee:{" "}
+        <code>buildGloamPayment</code>, <code>buildPrivatePaymentWithReceipt</code>,{" "}
+        <code>sealToReceiveTag</code> and request links. It reads the key with
+        one <code>eth_getCode</code> on Base (Base&apos;s public RPCs, or the
+        client or RPCs you pass as <code>resolve</code>), checks the bytes are
+        written at exactly the address the short form names and make a whole{" "}
+        <code>gloamr2</code> address, and caches the answer. One that is not
+        written, or holds anything else, throws a{" "}
+        <code>ShortAddressError</code> before anything is proved.{" "}
+        <code>resolveReceiveTag(input)</code> does the same on its own, and{" "}
+        <code>isOwnReceiveTag</code> knows a key&apos;s own short form. Payers
+        need the SDK release after 0.15.1 to pay a <code>gloamr3.…</code>{" "}
+        address. Writing one puts the full address on Base for good, as a name
+        does, and the RPC you read through sees which one you looked up.
+      </p>
+
       <h2>Public inputs are pinned</h2>
       <p>
         The SDK pins the exact public-input ordering the deployed verifiers

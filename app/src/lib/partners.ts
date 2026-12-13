@@ -421,7 +421,7 @@ export function validateFeeTo(input: unknown, base: FeeAddresses = {}): FeeAddre
     }
     if (typeof value !== "string" || !isValidReceiveTag(value)) {
       throw new PartnerError(
-        `The ${partnerFeeKeyLabel(key)} fee address must be a Gloam address (gloamr2.… or gloamr1.…). Copy it from Receive in the Gloam app.`,
+        `The ${partnerFeeKeyLabel(key)} fee address must be a Gloam address in full (gloamr2.… or gloamr1.…), not its short gloamr3.… form. Copy it from Receive in the Gloam app (Show full address).`,
         400,
         "bad_fee_to"
       );
