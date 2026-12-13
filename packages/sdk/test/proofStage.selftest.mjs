@@ -74,7 +74,12 @@ const transferCall = (p) => encodeFunctionData({ abi: VAULT_ABI, functionName: "
 // a Groth16-sized call fits as is
 assert.equal(stagePlan(8453, vault, unshieldCall(toHex(new Uint8Array(256)))), null, "a small proof needs no plan");
 
-const chains = [1, 8453, 56, 4217, 4663, 99901, 84532];
+// Elysium's nodes refuse a transaction over about 85,000 bytes (13 December 2026)
+assert.equal(txMaxBytes(99901), 85_000, "Elysium: 85,000 bytes");
+assert.equal(txMaxBytes(99801), 85_000, "Elysium testnet: 85,000 bytes");
+assert.equal(txMaxBytes(4663), 95_000, "Robinhood Chain: 95,000 bytes");
+
+const chains = [1, 8453, 56, 4217, 4663, 99901, 99801, 84532];
 const calls = {
   unshield: unshieldCall(proof("unshield.proof")),
   transfer: transferCall(proof("transfer.proof")),
@@ -107,7 +112,7 @@ for (const chainId of chains) {
     assert.equal(f.args[1], plan.data);
     assert.equal(f.args[2], BigInt(plan.at));
     assert.deepEqual(f.args[3], plan.addresses);
-    if (chainId === 4663 || chainId === 99901) assert.ok(plan.parts.length >= 3, "the 95,000-byte chains write about 57 KB");
+    if (chainId === 4663 || chainId === 99901 || chainId === 99801) assert.ok(plan.parts.length >= 3, "the 95,000- and 85,000-byte chains write about 57 KB or more");
     else assert.ok(plan.parts.length === 1, "the 128 KiB chains write one part");
     if (chainId === 4217) assert.ok(plan.writes.every((x) => x.parts.length === 1), "Tempo writes one part per transaction");
   }
@@ -185,8 +190,9 @@ for (const chainId of chains) {
     const f = decodeFunctionData({ abi: PROOF_STAGE_ABI, data: plan.forward });
     assert.equal(f.args[0].toLowerCase(), router.toLowerCase(), "forward calls the router");
     assert.deepEqual(f.args[3], plan.addresses);
-    // the plan the fork tests sent (contracts/test/fork/PQSwapStageFork.t.sol)
-    const parts = chainId === 4663 || chainId === 99901 ? 5 : 4;
+    // the plan the fork tests sent (contracts/test/fork/PQSwapStageFork.t.sol); Elysium
+    // takes one part more since its limit went to 85,000 bytes (GloamProofStage takes any count)
+    const parts = chainId === 99901 ? 6 : chainId === 4663 ? 5 : 4;
     assert.equal(plan.parts.length, parts, `${parts} parts on ${chainId}`);
     if (chainId === 4217) assert.equal(plan.writes.length, 4, "Tempo writes one part per transaction");
   }
