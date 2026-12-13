@@ -53,6 +53,7 @@ const LOCAL_BUCKETS = new Set([
   "markets",
   "activity",
   "vault-leaves",
+  "vault-history",
   "xray-card",
   "api-ip",
   "screen-policy",
