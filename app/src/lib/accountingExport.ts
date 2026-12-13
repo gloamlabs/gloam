@@ -125,6 +125,13 @@ export function paidDay(batch: Pick<PayrollBatch, "rows" | "createdAt">): string
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+/**
+ * Text that can't start a spreadsheet formula: leading = + - @ dropped. Every
+ * piece of text this file writes goes through it, so the apostrophe csvCell
+ * adds as a backstop never ends up in what QuickBooks or Xero imports (both
+ * take the cell's text as it is, apostrophe and all).
+ */
+const plainLead = (s: string) => oneLine(s).replace(/^[=+\-@\s]+/, "");
 
 /** Why a run can't go to the books, or null. */
 export function journalProblem(batch: Pick<PayrollBatch, "rows">, fiat: Fiat | null, symbol: string): string | null {
@@ -137,50 +144,79 @@ export function journalProblem(batch: Pick<PayrollBatch, "rows">, fiat: Fiat | n
 export function journalForRun(batch: PayrollBatch, opts: JournalOptions): Journal | { error: string } {
   const problem = journalProblem(batch, opts.fiat, opts.symbol);
   if (problem) return { error: problem };
-  const expense = oneLine(opts.expense).slice(0, ACCOUNT_MAX);
-  const asset = oneLine(opts.asset).slice(0, ACCOUNT_MAX);
+  const expense = plainLead(opts.expense).slice(0, ACCOUNT_MAX);
+  const asset = plainLead(opts.asset).slice(0, ACCOUNT_MAX);
   if (!expense || !asset) return { error: "Name both accounts." };
   if (expense.toLowerCase() === asset.toLowerCase()) return { error: "The two accounts must be different." };
   const date = opts.date && /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : paidDay(batch);
 
-  const paid = batch.rows.filter((r) => r.status === "paid");
-  const people = paid.length;
-  const title = oneLine(batch.title) || "Payroll";
-  const narration = clip(`${title}: net pay, ${people} ${people === 1 ? "person" : "people"}, paid in ${opts.symbol} with Gloam`, NARRATION_MAX);
-  let rounded = false;
+  const paid = batch.rows.filter((r) => r.status === "paid" && BigInt(r.amount) > 0n);
+  // The total is the run's own, rounded once.
+  const sum = toCents(
+    paid.reduce((s, r) => s + BigInt(r.amount), 0n),
+    opts.decimals
+  );
+  const total = sum.cents;
+  if (total === 0n) return { error: "This run paid less than a cent." };
+  let rounded = sum.rounded;
+  let people = paid.length;
   const lines: JournalLine[] = [];
-  let total: bigint;
+  let narration = "";
+  const title = plainLead(batch.title) || "Payroll";
+  const narrate = () =>
+    clip(`${title}: net pay, ${people} ${people === 1 ? "person" : "people"}, paid in ${opts.symbol} with Gloam`, NARRATION_MAX);
   if (opts.detail === "person") {
-    total = 0n;
-    for (const r of paid) {
-      const c = toCents(BigInt(r.amount), opts.decimals);
-      rounded ||= c.rounded;
-      if (c.cents === 0n) continue;
-      total += c.cents;
-      lines.push({
-        account: expense,
-        side: "debit",
-        amount: centsText(c.cents),
-        description: clip(`Net pay, ${oneLine(r.name) || "unnamed"}`, DESCRIPTION_MAX),
-      });
+    // Each person's line is rounded on its own; what the lines miss or overshoot the total
+    // by goes on the last line (the largest when the last can't take it), so the debits
+    // always sum to the credit. A person whose line comes to nothing gets none, and isn't counted.
+    const each = paid.map((r) => ({ r, raw: BigInt(r.amount), ...toCents(BigInt(r.amount), opts.decimals) }));
+    rounded ||= each.some((x) => x.rounded);
+    const cents = each.map((x) => x.cents);
+    const largest = () => {
+      let m = 0;
+      for (let i = 1; i < cents.length; i++) if (cents[i]! > cents[m]! || (cents[i] === cents[m] && each[i]!.raw > each[m]!.raw)) m = i;
+      return m;
+    };
+    let rest = total - cents.reduce((a, b) => a + b, 0n);
+    while (rest !== 0n) {
+      let at = cents.length - 1;
+      while (at > 0 && cents[at] === 0n) at--;
+      if (cents[at] === 0n || cents[at]! + rest <= 0n) at = largest();
+      if (cents[at]! + rest > 0n) {
+        cents[at] = cents[at]! + rest;
+        rest = 0n;
+      } else {
+        rest += cents[at]!;
+        cents[at] = 0n;
+      }
     }
+    each.forEach((x, i) => {
+      if (cents[i]! > 0n) {
+        lines.push({
+          account: expense,
+          side: "debit",
+          amount: centsText(cents[i]!),
+          description: clip(`Net pay, ${oneLine(x.r.name) || "unnamed"}`, DESCRIPTION_MAX),
+        });
+      }
+    });
+    people = lines.length;
+    narration = narrate();
   } else {
-    const c = toCents(
-      paid.reduce((s, r) => s + BigInt(r.amount), 0n),
-      opts.decimals
-    );
-    rounded = c.rounded;
-    total = c.cents;
+    narration = narrate();
     lines.push({ account: expense, side: "debit", amount: centsText(total), description: narration });
   }
-  if (total === 0n) return { error: "This run paid less than a cent." };
   lines.push({ account: asset, side: "credit", amount: centsText(total), description: narration });
   return { ref: journalRef(batch), date, narration, currency: opts.fiat!, lines, people, rounded };
 }
 
 // ------------------------------------------------------------------ files
 
-/** A cell for a spreadsheet: anything that could run as a formula reads as text. */
+/**
+ * A cell for a spreadsheet: anything that could run as a formula reads as text.
+ * A backstop: the text journalForRun writes never starts with those characters
+ * (plainLead), except a person's name inside "Net pay, …", which isn't at the start.
+ */
 function csvCell(v: string): string {
   const s = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -229,7 +265,7 @@ export const XERO_HEADER = [
 
 export function xeroCsv(j: Journal, style: DateStyle, taxRate: string): string {
   const date = formatDay(j.date, style);
-  const tax = oneLine(taxRate);
+  const tax = plainLead(taxRate);
   const rows = j.lines.map((l) =>
     [
       csvCell(j.narration),
@@ -342,4 +378,30 @@ export function writeBooksSettings(raw: string | null, symbol: string, next: Boo
     assets: Object.fromEntries(names.map((n) => [n, assets[n]!])),
   };
   return JSON.stringify(out);
+}
+
+// ------------------------------------------------------------------ posted before
+
+/**
+ * What this browser has posted, per connection (lib/accounting/client keeps it
+ * sealed with the connection key). A run already posted to a connection, or
+ * whose post may have landed, is asked about before it is posted again.
+ */
+export type PostedEntry = { ref: string; at: number; outcome: "posted" | "unsure"; id?: string };
+export type PostedLog = Record<string, PostedEntry[]>;
+
+/** Runs remembered per connection: the newest 500. */
+const POSTED_KEEP = 500;
+
+export function postedEntry(log: PostedLog | null | undefined, conn: string, ref: string): PostedEntry | null {
+  const list = log?.[conn];
+  if (!Array.isArray(list)) return null;
+  return list.find((e) => e && e.ref === ref) ?? null;
+}
+
+export function withPosted(log: PostedLog | null | undefined, conn: string, entry: PostedEntry): PostedLog {
+  const base: PostedLog = log && typeof log === "object" ? { ...log } : {};
+  const list = (Array.isArray(base[conn]) ? base[conn]! : []).filter((e) => e && e.ref !== entry.ref);
+  base[conn] = [...list, entry].slice(-POSTED_KEEP);
+  return base;
 }

@@ -11,6 +11,7 @@
  * its Demo Company is the place to try it.
  */
 import "server-only";
+import { createHash, randomBytes } from "crypto";
 
 export type BooksProvider = "quickbooks" | "xero";
 export const BOOKS_PROVIDERS: readonly BooksProvider[] = ["quickbooks", "xero"];
@@ -31,6 +32,12 @@ export type ProviderConfig = {
   env: "sandbox" | "production";
   /** QuickBooks' API host for this environment; Xero's API. */
   apiBase: string;
+  /**
+   * Sign in with PKCE (S256) as well as the client secret. Xero documents it.
+   * Intuit's OAuth 2.0 guide for QuickBooks doesn't, so QuickBooks signs in
+   * with the secret and the state check alone.
+   */
+  pkce: boolean;
 };
 
 export const QBO_SANDBOX_API = "https://sandbox-quickbooks.api.intuit.com";
@@ -59,6 +66,7 @@ export function providerConfig(p: BooksProvider): ProviderConfig | null {
       scope: "com.intuit.quickbooks.accounting",
       env: production ? "production" : "sandbox",
       apiBase: production ? QBO_PRODUCTION_API : QBO_SANDBOX_API,
+      pkce: false,
     };
   }
   const clientId = env("XERO_CLIENT_ID");
@@ -76,6 +84,7 @@ export function providerConfig(p: BooksProvider): ProviderConfig | null {
     scope: env("XERO_SCOPES") || XERO_DEFAULT_SCOPES,
     env: "production",
     apiBase: XERO_API,
+    pkce: true,
   };
 }
 
@@ -111,7 +120,9 @@ export class ProviderError extends Error {
   constructor(
     message: string,
     /** The provider said the sign-in is no longer good: connect again. */
-    readonly reconnect = false
+    readonly reconnect = false,
+    /** The posting call itself went unanswered or unclear: the entry may be in the books. */
+    readonly maybePosted = false
   ) {
     super(message);
     this.name = "ProviderError";
@@ -123,13 +134,27 @@ export const providerName = (p: BooksProvider) => NAME[p];
 
 // ------------------------------------------------------------------ OAuth
 
-export function authorizeUrl(c: ProviderConfig, state: string): string {
+/** A PKCE verifier: 32 random bytes, base64url (43 characters). */
+export function newVerifier(): string {
+  return randomBytes(32).toString("base64url");
+}
+
+/** The S256 challenge for a verifier. */
+export function challengeOf(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
+}
+
+export function authorizeUrl(c: ProviderConfig, state: string, verifier: string | null): string {
   const u = new URL(c.authorizeUrl);
   u.searchParams.set("response_type", "code");
   u.searchParams.set("client_id", c.clientId);
   u.searchParams.set("redirect_uri", c.redirectUri);
   u.searchParams.set("scope", c.scope);
   u.searchParams.set("state", state);
+  if (c.pkce && verifier) {
+    u.searchParams.set("code_challenge", challengeOf(verifier));
+    u.searchParams.set("code_challenge_method", "S256");
+  }
   return u.toString();
 }
 
@@ -166,8 +191,13 @@ async function tokenCall(c: ProviderConfig, form: Record<string, string>): Promi
   };
 }
 
-export function exchangeCode(c: ProviderConfig, code: string): Promise<Tokens> {
-  return tokenCall(c, { grant_type: "authorization_code", code, redirect_uri: c.redirectUri });
+export function exchangeCode(c: ProviderConfig, code: string, verifier: string | null): Promise<Tokens> {
+  return tokenCall(c, {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: c.redirectUri,
+    ...(c.pkce && verifier ? { code_verifier: verifier } : {}),
+  });
 }
 
 /** A new access token. Both providers may hand back a new refresh token too, which replaces the old. */
@@ -198,23 +228,45 @@ export async function revokeTokens(c: ProviderConfig, refresh: string): Promise<
 
 // ------------------------------------------------------------------ the company
 
-/** Xero: the organisation this sign-in just connected (the newest one it can reach). */
+/**
+ * The claims of a JWT, unverified. Only used to read which sign-in an access
+ * token Xero just handed us (over TLS, from its token endpoint) belongs to.
+ */
+function jwtClaims(token: string): Record<string, unknown> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const v = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as unknown;
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Xero: the organisation this sign-in connected. Xero's access token names the
+ * sign-in (authentication_event_id), and /connections?authEventId= lists what
+ * that sign-in connected. Anything but exactly one organisation is refused:
+ * the newest connection is not it when someone signs in again to an
+ * organisation they connected before.
+ */
 export async function xeroTenant(access: string): Promise<{ id: string; name: string }> {
+  const event = jwtClaims(access)?.authentication_event_id;
+  if (typeof event !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(event)) {
+    throw new ProviderError("Xero didn't say which organisation this sign-in connected. Connect again.");
+  }
   let res: Response;
   try {
-    res = await providerFetch(`${XERO_API}/connections`, {
+    res = await providerFetch(`${XERO_API}/connections?authEventId=${encodeURIComponent(event)}`, {
       headers: { Authorization: `Bearer ${access}`, Accept: "application/json" },
     });
   } catch {
     throw new ProviderError("Xero didn't answer. Try again.");
   }
-  const list = (await res.json().catch(() => null)) as
-    | { tenantId?: string; tenantType?: string; tenantName?: string; createdDateUtc?: string }[]
-    | null;
-  const orgs = (Array.isArray(list) ? list : [])
-    .filter((t) => t.tenantId && (t.tenantType ?? "ORGANISATION") === "ORGANISATION")
-    .sort((a, b) => String(b.createdDateUtc ?? "").localeCompare(String(a.createdDateUtc ?? "")));
-  if (!res.ok || !orgs.length) throw new ProviderError("Xero connected no organisation. Connect again and pick one.");
+  const list = (await res.json().catch(() => null)) as { tenantId?: string; tenantType?: string; tenantName?: string }[] | null;
+  const orgs = (Array.isArray(list) ? list : []).filter((t) => t.tenantId && (t.tenantType ?? "ORGANISATION") === "ORGANISATION");
+  if (!res.ok || orgs.length === 0) throw new ProviderError("Xero connected no organisation. Connect again and pick one.");
+  if (orgs.length > 1) throw new ProviderError("Xero connected more than one organisation. Connect again and pick one.");
   return { id: orgs[0]!.tenantId!, name: (orgs[0]!.tenantName ?? "Xero organisation").slice(0, 120) };
 }
 

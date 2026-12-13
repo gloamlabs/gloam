@@ -29,6 +29,26 @@ export function switchedOff(): NextResponse | null {
   return accountingConnectOn() ? null : fail(404, "Not found.");
 }
 
+/**
+ * Every POST here comes from the app's own pages: a JSON body (so a plain
+ * cross-site form can't send one) and an Origin naming this site. A request
+ * without an Origin is refused too: browsers send it on every POST, and the
+ * routes have no use outside the app.
+ */
+export function refusedRequest(req: Request): NextResponse | null {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) return fail(415, "Send JSON.");
+  const origin = req.headers.get("origin");
+  let from: string | null = null;
+  try {
+    from = origin ? new URL(origin).host.toLowerCase() : null;
+  } catch {
+    from = null;
+  }
+  const here = (req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? new URL(req.url).host).split(",")[0]!.trim().toLowerCase();
+  if (!from || from !== here) return fail(403, "Send this from the Gloam app.");
+  return null;
+}
+
 /** A JSON body up to `max` bytes, or null. */
 export async function jsonBody(req: Request, max = 200_000): Promise<Record<string, unknown> | null> {
   const len = Number(req.headers.get("content-length") ?? 0);
@@ -56,7 +76,9 @@ export async function rateLimited(req: Request, bucket: string, limit: number): 
 export function failureOf(e: unknown): NextResponse {
   if (e instanceof BooksSetupError) return fail(503, e.message);
   if (e instanceof KvUnavailableError) return fail(503, "Connecting books isn't available right now.");
-  if (e instanceof ProviderError) return fail(e.reconnect ? 409 : 502, e.message, e.reconnect ? { reconnect: true } : {});
+  if (e instanceof ProviderError) {
+    return fail(e.reconnect ? 409 : 502, e.message, { ...(e.reconnect ? { reconnect: true } : {}), ...(e.maybePosted ? { maybePosted: true } : {}) });
+  }
   throw e;
 }
 

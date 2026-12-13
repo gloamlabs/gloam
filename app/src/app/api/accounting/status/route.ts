@@ -7,7 +7,8 @@
  * the key never sits in a URL or a log.
  */
 import { BOOKS_PROVIDERS, providerConfig } from "@/lib/accounting/providers";
-import { fail, failureOf, jsonBody, ok, rateLimited, switchedOff } from "@/lib/accounting/http";
+import { fail, failureOf, jsonBody, ok, rateLimited, refusedRequest, switchedOff } from "@/lib/accounting/http";
+import { orgTag } from "@/lib/accounting/post";
 import { isConnectionKey, loadConnection, vaultReady } from "@/lib/accounting/vault";
 
 export const runtime = "nodejs";
@@ -16,6 +17,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const off = switchedOff();
   if (off) return off;
+  const refused = refusedRequest(req);
+  if (refused) return refused;
   const limited = await rateLimited(req, "books-status", 60);
   if (limited) return limited;
   const body = await jsonBody(req, 4_000);
@@ -30,7 +33,7 @@ export async function POST(req: Request) {
         return {
           provider,
           ready: set,
-          connection: c ? { orgName: c.orgName, env: c.env, connectedAt: c.connectedAt } : null,
+          connection: c ? { orgName: c.orgName, org: orgTag(c), env: c.env, connectedAt: c.connectedAt } : null,
         };
       })
     );

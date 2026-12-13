@@ -6,7 +6,7 @@
  * NEXT_PUBLIC_ACCOUNTING_CONNECT.
  */
 import { isBooksProvider, providerConfig, revokeTokens } from "@/lib/accounting/providers";
-import { fail, failureOf, jsonBody, ok, rateLimited, switchedOff } from "@/lib/accounting/http";
+import { fail, failureOf, jsonBody, ok, rateLimited, refusedRequest, switchedOff } from "@/lib/accounting/http";
 import { deleteConnection, isConnectionKey, loadConnection } from "@/lib/accounting/vault";
 
 export const runtime = "nodejs";
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const off = switchedOff();
   if (off) return off;
+  const refused = refusedRequest(req);
+  if (refused) return refused;
   const limited = await rateLimited(req, "books-disconnect", 10);
   if (limited) return limited;
   const body = await jsonBody(req, 4_000);

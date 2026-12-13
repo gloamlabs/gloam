@@ -5,9 +5,10 @@
  * NEXT_PUBLIC_ACCOUNTING_CONNECT (404 while it is off). Goes on only when
  * the state in the URL matches this browser's cookie and is still in the
  * store (read once, so a link can't be replayed or sent to someone else).
- * Then it trades the code for tokens, finds the company, saves the
- * connection encrypted (lib/accounting/vault), and sends the browser back to
- * Payroll with the outcome in `?books=`.
+ * Then it trades the code for tokens (with the PKCE verifier for Xero), finds
+ * the company, saves the connection encrypted (lib/accounting/vault), and
+ * sends the browser back to Payroll with the outcome in `?books=`. Tokens it
+ * got but couldn't keep (no company, or the save failed) are revoked.
  */
 import { NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
@@ -17,7 +18,9 @@ import {
   isBooksProvider,
   providerConfig,
   quickBooksCompanyName,
+  revokeTokens,
   xeroTenant,
+  type Tokens,
 } from "@/lib/accounting/providers";
 import { CALLBACK_PATH, STATE_COOKIE, cookieOf, fail, rateLimited, switchedOff } from "@/lib/accounting/http";
 import { saveConnection, takeSignIn } from "@/lib/accounting/vault";
@@ -60,13 +63,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ provider: strin
   const code = url.searchParams.get("code") ?? "";
   const config = providerConfig(provider);
   if (!code || !config) return back("failed");
+  // QuickBooks names the company in the URL: checked before the code is spent
+  const realmId = url.searchParams.get("realmId") ?? "";
+  if (provider === "quickbooks" && !/^\d{1,32}$/.test(realmId)) return back("failed");
 
+  let tokens: Tokens | null = null;
   try {
-    const tokens = await exchangeCode(config, code);
+    tokens = await exchangeCode(config, code, signIn.verifier);
     let org: { id: string; name: string };
     if (provider === "quickbooks") {
-      const realmId = url.searchParams.get("realmId") ?? "";
-      if (!/^\d{1,32}$/.test(realmId)) return back("failed");
       org = { id: realmId, name: await quickBooksCompanyName(config, tokens.access, realmId) };
     } else {
       org = await xeroTenant(tokens.access);
@@ -86,7 +91,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ provider: strin
     });
     return back("connected");
   } catch {
-    // nothing about the failure goes in the URL; the person can try again
+    // tokens we got and can't keep are handed back (best effort); nothing about the failure goes in the URL
+    if (tokens) await revokeTokens(config, tokens.refresh);
     return back("failed");
   }
 }

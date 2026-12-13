@@ -565,7 +565,7 @@ export function PayrollView() {
     url.searchParams.delete("books");
     url.searchParams.delete("with");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-    const line = lines[outcome];
+    const line = Object.hasOwn(lines, outcome) ? lines[outcome] : undefined;
     if (line) queueMicrotask(() => setBooksNote({ ok: outcome === "connected", text: line }));
   }, []);
   const stopRef = useRef(false);
@@ -579,6 +579,7 @@ export function PayrollView() {
     shownChain.current = network.chainId;
     setActive(null);
     setProving(null);
+    setBooksFor(null);
   }, [network.chainId, running]);
 
   const reloadBatches = useCallback(() => {

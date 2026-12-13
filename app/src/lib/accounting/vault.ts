@@ -153,25 +153,53 @@ export async function storedConnection(clientKey: string, provider: BooksProvide
 /**
  * A sign-in in progress. The state value goes to the provider in the URL and
  * to this browser in an httpOnly cookie; the store keeps only its hash, the
- * provider, and the connection key sealed under a key from the state and the
- * server secret. It is read once (GETDEL) and expires in ten minutes.
+ * provider, and the connection key and PKCE verifier sealed under a key from
+ * the state and the server secret. It is read once (GETDEL) and expires in ten
+ * minutes.
  */
-export async function saveSignIn(state: string, provider: BooksProvider, clientKey: string): Promise<void> {
-  const sealed = seal(clientKey, derive(Buffer.from(state), "gloam-books-state-v1"), provider);
+export async function saveSignIn(state: string, provider: BooksProvider, clientKey: string, verifier: string | null): Promise<void> {
+  const sealed = seal(JSON.stringify({ k: clientKey, v: verifier }), derive(Buffer.from(state), "gloam-books-state-v2"), provider);
   await kv1(["SET", stateKey(state), JSON.stringify({ p: provider, k: sealed }), "EX", STATE_TTL_SEC]);
 }
 
-export async function takeSignIn(state: string, provider: BooksProvider): Promise<{ clientKey: string } | null> {
+export async function takeSignIn(state: string, provider: BooksProvider): Promise<{ clientKey: string; verifier: string | null } | null> {
   const [raw] = await kv([["GETDEL", stateKey(state)]]);
   if (typeof raw !== "string") return null;
   try {
     const { p, k } = JSON.parse(raw) as { p: string; k: string };
     if (p !== provider) return null;
-    const clientKey = unseal(k, derive(Buffer.from(state), "gloam-books-state-v1"), provider);
-    return clientKey && isConnectionKey(clientKey) ? { clientKey } : null;
+    const plain = unseal(k, derive(Buffer.from(state), "gloam-books-state-v2"), provider);
+    if (!plain) return null;
+    const { k: clientKey, v } = JSON.parse(plain) as { k?: unknown; v?: unknown };
+    if (!isConnectionKey(clientKey)) return null;
+    return { clientKey, verifier: typeof v === "string" && /^[A-Za-z0-9_-]{43,128}$/.test(v) ? v : null };
   } catch {
     return null;
   }
+}
+
+// ------------------------------------------------------------------ refresh lock
+
+/** How long one refresh may hold a connection's lock. */
+export const REFRESH_LOCK_SEC = 15;
+
+/**
+ * Take a connection's refresh lock: the refresh token is used once, so two
+ * posts at once must not both spend it. Returns a release function, or null
+ * when someone else holds it. The release only deletes a lock still ours.
+ */
+export async function takeRefreshLock(clientKey: string, provider: BooksProvider): Promise<(() => Promise<void>) | null> {
+  const lock = `${BOOKS_PREFIX}lock:${connectionId(clientKey)}:${provider}`;
+  const token = randomBytes(16).toString("hex");
+  const got = await kv1(["SET", lock, token, "NX", "EX", REFRESH_LOCK_SEC]);
+  if (got !== "OK") return null;
+  return async () => {
+    try {
+      if ((await kv1(["GET", lock])) === token) await kv1(["DEL", lock]);
+    } catch {
+      // it expires on its own
+    }
+  };
 }
 
 /** A fresh state value: 32 random bytes, base64url. */

@@ -19,6 +19,7 @@ import {
   type BooksProduct,
   type BooksSettings,
   type DateStyle,
+  type PostedEntry,
 } from "@/lib/accountingExport";
 import { accountingConnectOn } from "@/lib/accounting/flag";
 import {
@@ -26,6 +27,7 @@ import {
   connectBooks,
   disconnectBooks,
   loadBooksSettingsRaw,
+  postedBefore,
   postToBooks,
   saveBooksSettingsRaw,
   type BooksStatus,
@@ -89,6 +91,10 @@ export function BooksDialog({
   const [status, setStatus] = useState<BooksStatus[] | null>(null);
   const [busy, setBusy] = useState<"connect" | "post" | "disconnect" | null>(null);
   const [said, setSaid] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
+  /** Runs posted from this dialog (provider, books, reference): their button stays off. */
+  const [done, setDone] = useState<Set<string>>(() => new Set());
+  /** This run went (or may have gone) to these books before: asked about before posting again. */
+  const [again, setAgain] = useState<PostedEntry | null>(null);
 
   useEffect(() => {
     const prev = document.body.style.overflow;
@@ -117,10 +123,13 @@ export function BooksDialog({
   const ready = !("error" in journal);
   const total = ready ? journal.lines.find((l) => l.side === "credit")!.amount : null;
   const here = status?.find((s) => s.provider === product) ?? null;
+  const doneKey = ready && here?.connection ? `${product}:${here.connection.org}:${journal.ref}` : null;
+  const posted = doneKey !== null && done.has(doneKey);
 
   function change(next: BooksSettings) {
     setSettings(next);
     setSaid(null);
+    setAgain(null);
     saveBooksSettingsRaw(writeBooksSettings(loadBooksSettingsRaw(), symbol, next));
   }
 
@@ -139,7 +148,7 @@ export function BooksDialog({
     download(booksFileName(batch, product), text);
   }
 
-  async function run(kind: "connect" | "post" | "disconnect") {
+  async function run(kind: "connect" | "post" | "disconnect", confirmed = false) {
     setBusy(kind);
     setSaid(null);
     try {
@@ -148,8 +157,18 @@ export function BooksDialog({
         return; // the page goes to the provider
       }
       if (kind === "post") {
-        if (!ready) return;
+        const conn = here?.connection;
+        if (!ready || !conn || posted) return;
+        if (!confirmed) {
+          const before = await postedBefore(product, conn.org, journal.ref);
+          if (before) {
+            setAgain(before);
+            return;
+          }
+        }
+        setAgain(null);
         const r = await postToBooks(product, journal);
+        setDone((d) => new Set(d).add(`${product}:${r.org}:${journal.ref}`));
         setSaid({ tone: "ok", text: r.note });
       } else {
         await disconnectBooks(product);
@@ -225,6 +244,7 @@ export function BooksDialog({
                 onClick={() => {
                   setProduct(p);
                   setSaid(null);
+                  setAgain(null);
                 }}
                 className="gl-chip"
               >
@@ -351,14 +371,32 @@ export function BooksDialog({
                       : "Posting adds the journal entry to QuickBooks."}{" "}
                     Gloam passes it on and keeps no copy.
                   </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button type="button" onClick={() => void run("post")} disabled={!ready || busy !== null} className="btn btn-ink btn-sm h-10">
-                      {busy === "post" ? "Posting…" : `Post to ${BOOKS_PRODUCTS[product]}`}
-                    </button>
-                    <button type="button" onClick={() => void run("disconnect")} disabled={busy !== null} className="btn btn-quiet btn-sm h-10 text-mute">
-                      Disconnect
-                    </button>
-                  </div>
+                  {again && !posted ? (
+                    <div className="mt-3">
+                      <p className="text-[13px] leading-relaxed text-warn">
+                        {again.outcome === "posted"
+                          ? `This run was posted to ${here.connection.orgName} on ${new Date(again.at).toLocaleDateString()}. Posting again adds it twice.`
+                          : `A try on ${new Date(again.at).toLocaleDateString()} may have reached ${here.connection.orgName}. Check there before you post again.`}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <button type="button" onClick={() => void run("post", true)} disabled={busy !== null} className="btn btn-ghost btn-sm h-10">
+                          {busy === "post" ? "Posting…" : "Post it again"}
+                        </button>
+                        <button type="button" onClick={() => setAgain(null)} disabled={busy !== null} className="btn btn-quiet btn-sm h-10 text-mute">
+                          Don&apos;t post
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void run("post")} disabled={!ready || posted || busy !== null} className="btn btn-ink btn-sm h-10">
+                        {busy === "post" ? "Posting…" : posted ? "Posted" : `Post to ${BOOKS_PRODUCTS[product]}`}
+                      </button>
+                      <button type="button" onClick={() => void run("disconnect")} disabled={busy !== null} className="btn btn-quiet btn-sm h-10 text-mute">
+                        Disconnect
+                      </button>
+                    </div>
+                  )}
                 </>
               ) : here?.ready ? (
                 <div className="flex flex-wrap items-center justify-between gap-3">
