@@ -462,6 +462,7 @@ export function MoveView() {
   /** To is the signed-in account's own Gloam address (typed, or behind an @name): still sent, with a note on why it helps. */
   const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
   const [tagCopied, setTagCopied] = useState(false);
+  const [tagShownFull, setTagShownFull] = useState(false);
   const [shareLocked, setShareLocked] = useState(false);
   // Payments to this browser's Gloam address, with their amounts: read and listed
   // only while a wallet is connected, and gone on sign out or a switch of account.
@@ -4102,9 +4103,23 @@ export function MoveView() {
                 {myIdentity ? (
                   <>
                     <div className="mt-3 rounded-[16px] border border-line p-[16px]">
-                      <p className="tnum break-all text-[13px] leading-relaxed text-foreground">
-                        {myIdentity.tag}
+                      {/* a post-quantum address is about 1,700 characters: show its ends, copy it whole */}
+                      <p
+                        title={tagShownFull ? undefined : "Copy address copies all of it"}
+                        className={`tnum break-all text-[13px] leading-relaxed text-foreground${tagShownFull ? " max-h-[220px] overflow-y-auto" : ""}`}
+                      >
+                        {tagShownFull ? myIdentity.tag : shortTag(myIdentity.tag, 22, 12)}
                       </p>
+                      {myIdentity.tag.length > 60 && (
+                        <button
+                          type="button"
+                          onClick={() => setTagShownFull((v) => !v)}
+                          aria-expanded={tagShownFull}
+                          className="btn btn-quiet btn-sm -ml-2 mt-1 text-mute"
+                        >
+                          {tagShownFull ? "Show less" : "Show full address"}
+                        </button>
+                      )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
                           type="button"
