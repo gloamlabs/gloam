@@ -107,8 +107,15 @@ export type StarknetLinksEngine = {
   sentLinks(): Promise<SentLinksStore>;
   /** Runs that send one link each (Pay privately, as a claim link), apart from payroll's. */
   linkRuns(): Promise<PayrollStore>;
-  /** The link step payroll runs take (keep a link, open its account, mark it paid); `phrase` locks the link it makes. */
-  linkDeps(opts?: { phrase?: string }): Promise<Required<Pick<PayrollDeps, "newLink" | "openLink" | "onPaid">>>;
+  /**
+   * The link step payroll runs take (keep a link, open its account, mark it paid); `phrase` locks the link it makes.
+   * `spare` (Create link): take the account's spare when one is ready, so only the payment runs; `onSpare` says whether it did.
+   */
+  linkDeps(opts?: { phrase?: string; spare?: boolean; onSpare?: (used: boolean) => void }): Promise<Required<Pick<PayrollDeps, "newLink" | "openLink" | "onPaid">>>;
+  /** Whether a spare link (opened ahead, lib/starknetPrivacy/spareLink) is ready for the next Create. Read in this browser only. */
+  spareReady(): Promise<boolean>;
+  /** Make the spare in the background when it is wanted and missing; resolves when that try ends. Never rejects. */
+  prepareSpare(): Promise<void>;
   /** What a link's one-time account holds now. */
   read(link: StarknetLinkKey): Promise<LinkHolding>;
   /** Move what a link holds into this account: a claim, or the sender taking it back. Steps: 0 waiting, 1 claiming. */
@@ -557,15 +564,48 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       return { st, sl, store: sl.sentLinksStore({ key: sl.sentLinksKey(STARKNET_NETWORK, s.address), cipher: await st.runCipher(s.keys.viewingKey, s.address, sl.SENT_LINKS_DOMAIN) }) };
     };
     const linkOf = async (link: StarknetLinkKey) => (await import("@/lib/starknetPrivacy/claimSession")).linkSession(s.cfg, s.relayInfo, window.location.origin, link);
+    // The account's spare link, one per engine: made in the background, taken by Create (lib/starknetPrivacy/spareLink).
+    const spareLinksFor = async () => {
+      const [{ st, store }, sp, cs] = await Promise.all([stores(), import("@/lib/starknetPrivacy/spareLink"), import("@/lib/starknetPrivacy/claimSession")]);
+      const spares = sp.spareStore({ key: sp.spareLinksKey(STARKNET_NETWORK, s.address), cipher: await st.runCipher(s.keys.viewingKey, s.address, sp.SPARE_LINK_DOMAIN) });
+      return cs.starknetSpareLinks(s, t, { spares, sent: store, origin: window.location.origin });
+    };
+    const spareOf: { p: ReturnType<typeof spareLinksFor> | null } = { p: null };
+    const spare = () => {
+      if (!spareOf.p) {
+        const p = spareLinksFor();
+        // A failed set up is asked again next time, never kept as the answer.
+        p.catch(() => {
+          if (spareOf.p === p) spareOf.p = null;
+        });
+        spareOf.p = p;
+      }
+      return spareOf.p;
+    };
     return {
       sentLinks: async () => (await stores()).store,
       linkRuns: async () => {
         const st = await import("@/lib/starknetPrivacy/payrollStore");
         return st.payrollStore({ key: `${st.payrollStoreKey(STARKNET_NETWORK, s.address)}:links`, cipher: await st.runCipher(s.keys.viewingKey, s.address) });
       },
-      linkDeps: async (opts) => {
+      linkDeps: async ({ spare: useSpare = false, onSpare, ...opts } = {}) => {
         const [{ store }, cs] = await Promise.all([stores(), import("@/lib/starknetPrivacy/claimSession")]);
-        return cs.starknetLinkDeps(s, t, store, window.location.origin, undefined, opts);
+        const take = useSpare ? async () => (await spare()).take() : undefined;
+        return cs.starknetLinkDeps(s, t, store, window.location.origin, undefined, { ...opts, ...(take ? { spare: take } : {}), ...(onSpare ? { onSpare } : {}) });
+      },
+      spareReady: async () => {
+        try {
+          return await (await spare()).ready();
+        } catch {
+          return false;
+        }
+      },
+      prepareSpare: async () => {
+        try {
+          await (await spare()).prepare();
+        } catch {
+          /* a spare is never in the way: Create makes its link in full without one */
+        }
       },
       read: async (link) => (await import("@/lib/starknetPrivacy/claimSession")).readLink(await linkOf(link), t),
       claim: async (link, step) => {
@@ -582,6 +622,12 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       },
     };
   }, [session, token, readBalances, remember]);
+
+  // The next claim link opened ahead, for an account that sent one from this browser before
+  // (lib/starknetPrivacy/spareLink): one at most, made in the background, nothing waits on it.
+  useEffect(() => {
+    if (on && links) void links.prepareSpare();
+  }, [on, links]);
 
   const prove = useMemo<StarknetProveEngine | null>(() => {
     const s = session;
