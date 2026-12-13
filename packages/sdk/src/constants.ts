@@ -106,8 +106,8 @@ export const GLOAM_TOKEN: Address =
 /**
  * $GRIFT, San Verano's token, on Robinhood Chain mainnet, 18 decimals. A plain
  * OpenZeppelin ERC-20 from the Pons v2 launcher (Sourcify exact match): no
- * transfer fee, no rebasing. 0 on the vault until its limit lands through the
- * timelock (contracts/script/NoDepositLimits.s.sol).
+ * transfer fee, no rebasing. Delisted (RH_MAINNET_ASSETS): Gloam takes no
+ * deposits of it. Kept exported, as are the other delisted tokens.
  */
 export const RH_MAINNET_GRIFT: Address =
   "0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5";
@@ -257,10 +257,11 @@ export interface GloamAsset {
   /** Deposit limit on the payments pools (mainnet, Base Sepolia); null where none is set (the older testnets). */
   depositLimit: DepositLimit | null;
   /**
-   * Gloam no longer takes new deposits of it (AI, ORBIO, PONS and CASHCAT on
-   * Robinhood Chain mainnet): assertDepositAllowed and payment requests refuse it,
+   * Gloam no longer takes new deposits of it (AI, ORBIO, PONS, CASHCAT and GRIFT
+   * on Robinhood Chain mainnet): assertNotDelisted and payment requests refuse it,
    * and no swap lands in it (isSwapSellOnly). It stays listed so a note in it
-   * still sends, cashes out, moves to the new vault and swaps out.
+   * still sends, cashes out and moves to the new vault, and one the swap router
+   * lists (all but GRIFT) swaps out.
    */
   delisted?: true;
 }
@@ -414,22 +415,21 @@ const sepoliaStableLimit: DepositLimit = { perDeposit: units(500n, 6), total: un
 
 /**
  * Robinhood Chain mainnet pool assets and their deposit limits. USDG,
- * GLOAM, PONS and CASHCAT are the limits read on chain on 2026-11-02. GRIFT
- * opens with no limit once its timelocked change lands; 0 on chain until then,
- * so the vault refuses it and assertDepositWithinLiveLimit says so.
+ * GLOAM, PONS and CASHCAT are the limits read on chain on 2026-11-02.
  *
  * ETH, AI and ORBIO are the same: about $25,000 per deposit and $250,000 in total
  * at the prices of 2026-10-31, queued through contracts/script/archive/
  * QueueRobinhoodAssets.s.sol (ready on 2026-11-03), 0 on chain until each lands.
  * In every case the live read wins.
  *
- * PONS, CASHCAT, AI and ORBIO are delisted (GloamAsset.delisted): no new deposits,
- * while notes already held in them still send, cash out and swap out.
+ * PONS, CASHCAT, AI, ORBIO and GRIFT are delisted (GloamAsset.delisted): no new
+ * deposits, while notes already held in them still send and cash out, and the
+ * first four swap out. Nobody holds GRIFT: nothing was ever deposited.
  */
 export const RH_MAINNET_ASSETS: GloamAsset[] = [
   { symbol: "USDG", address: RH_MAINNET_USDG, decimals: 6, depositLimit: stableLimit },
   { symbol: "GLOAM", address: GLOAM_TOKEN, decimals: 18, depositLimit: { perDeposit: units(2_500_000n, 18), total: units(25_000_000n, 18) } },
-  { symbol: "GRIFT", address: RH_MAINNET_GRIFT, decimals: 18, depositLimit: NO_LIMIT },
+  { symbol: "GRIFT", address: RH_MAINNET_GRIFT, decimals: 18, depositLimit: NO_LIMIT, delisted: true },
   { symbol: "ETH", address: NATIVE_ASSET, decimals: 18, depositLimit: { perDeposit: units(11n, 18), total: units(110n, 18) } },
   { symbol: "PONS", address: RH_MAINNET_PONS, decimals: 18, depositLimit: { perDeposit: units(390_000n, 18), total: units(9_800_000n, 18) }, delisted: true },
   { symbol: "CASHCAT", address: RH_MAINNET_CASHCAT, decimals: 18, depositLimit: { perDeposit: units(960_000n, 18), total: units(24_000_000n, 18) }, delisted: true },

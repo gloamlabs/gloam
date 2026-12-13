@@ -17,6 +17,7 @@ import {
   GLOAM_NETWORKS,
   RH_MAINNET_USDG,
   RH_MAINNET_PONS,
+  RH_MAINNET_GRIFT,
   buildShortPaymentRequestLink,
   TEMPO_USDCE,
   REQUEST_NOTE_MAX,
@@ -83,11 +84,11 @@ throws(() => buildPaymentRequestLink({ payTo: tag, network: rh, asset: "WETH" })
 // Polygon: chain 1 was "a chain Gloam is not on" until Ethereum mainnet's vault (ethereum.selftest.mjs).
 throws(() => buildPaymentRequestLink({ payTo: tag, network: 137, asset: "USDG" }), /does not run on 137/, "a chain Gloam is not on");
 // delisted on Robinhood Chain: no new request in one, by symbol or address; the refusal names what is taken
-for (const asset of ["PONS", "CASHCAT", "AI", "ORBIO", RH_MAINNET_PONS]) {
+for (const asset of ["PONS", "CASHCAT", "AI", "ORBIO", "GRIFT", RH_MAINNET_PONS, RH_MAINNET_GRIFT]) {
   throws(() => buildPaymentRequestLink({ payTo: tag, network: rh, asset, amount: "1" }), /no longer takes new deposits/, `a request in delisted ${asset} is refused`);
   throws(() => buildShortPaymentRequestLink({ payTo: tag, network: rh, asset, amount: "1" }), /no longer takes new deposits/, `a short request in delisted ${asset} is refused`);
 }
-throws(() => buildPaymentRequestLink({ payTo: tag, network: rh, asset: "WETH" }), /It takes: USDG, GLOAM, GRIFT, ETH\./, "the list of what is taken leaves the delisted out");
+throws(() => buildPaymentRequestLink({ payTo: tag, network: rh, asset: "WETH" }), /It takes: USDG, GLOAM, ETH\./, "the list of what is taken leaves the delisted out");
 // a request made before the delisting still reads
 {
   const old = `https://gloam.trade/app/vault?tab=pay&to=${encodeURIComponent(tag)}&chain=robinhood-mainnet&asset=${RH_MAINNET_PONS}&amount=5`;

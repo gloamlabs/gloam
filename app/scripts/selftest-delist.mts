@@ -1,7 +1,9 @@
 /**
  * Self-test: AI, ORBIO, PONS and CASHCAT on Robinhood Chain mainnet are delisted.
  * Gloam no longer takes new deposits of them, and a balance already held in one
- * keeps every way out.
+ * keeps every way out. GRIFT is delisted too: it never opened (nothing was ever
+ * deposited), the app stopped listing it on 26 Nov 2026, and no swap router lists
+ * it, so it is checked apart: no way in anywhere, and nothing offers it.
  *
  * Closed: Add (even with a limit read open), payment requests (the app, the
  * partner API and the hosted MCP), a deposit plan, a swap or a swap link that
@@ -31,6 +33,7 @@ const { SwapQuoteError, quoteSwapServer } = await import("../src/lib/swapQuote")
 const { readSwapLink, swapsOn } = await import("../src/lib/swapLink");
 const { vaultAssets } = await import("../src/app/api/v1/_lib/vaults");
 const { callTool } = await import("../src/lib/mcpRemote/tools");
+const sdk = await import("@gloamtrade/sdk");
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -47,6 +50,7 @@ const DELISTED: Record<string, Address> = {
   AI: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18",
   ORBIO: "0xAa07A0e9209e16aC99708C3EC70159c6eF3128A3",
 };
+const GRIFT = "0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5" as Address;
 const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as Address;
 const GLOAM = "0xDcD885F5c60b3aD49F6D58718696417314e8724d" as Address;
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -150,6 +154,41 @@ await test("a swap link that lands in one leaves the token to get out, and says 
   assert.equal(outOf?.from?.symbol, "PONS");
   assert.equal(outOf?.to?.symbol, "USDG");
   assert.deepEqual(outOf?.problems, []);
+});
+
+await test("GRIFT: the SDK marks it delisted and refuses a deposit; the app offers it nowhere; no swap lands in it", async () => {
+  // the SDK still lists it (an address people may look up), delisted
+  const s = sdk.RH_MAINNET_ASSETS.find((a) => same(a.address, GRIFT));
+  assert.ok(s && s.symbol === "GRIFT" && s.delisted === true, "SDK: listed, delisted");
+  assert.throws(() => sdk.assertNotDelisted(4663, GRIFT), /no longer takes new deposits of GRIFT/);
+  const rh = sdk.mainnetNetwork("robinhood");
+  if (rh) assert.ok(!sdk.depositableAssets(rh).some((a) => same(a.address, GRIFT)), "SDK: not among what takes a deposit");
+  // the app: not in the vault's list, so Add, requests and the partner API never offer it
+  assert.ok(!tokens.shieldTokensFor(4663).some((t) => same(t.address, GRIFT)), "not in the app's vault list");
+  assert.equal(tokens.isAddableToken(4663, { address: GRIFT }, new Set([GRIFT.toLowerCase()])), false, "Add: no, even with a limit read open");
+  assert.ok(!tokens.limitGatedAssetsFor(4663).some((a) => same(a.address, GRIFT)), "no limit read that could open it");
+  assert.ok(!requestAssetsFor(RH).some((a) => same(a.address, GRIFT)), "no new request");
+  for (const raw of ["GRIFT", "grift", GRIFT]) assert.equal(findRequestAsset(RH, raw), null, `${raw}: not found for a new request`);
+  assert.ok(!vaultAssets(net).some((a) => same(a.address, GRIFT)), "the partner API does not list it");
+  // the hosted MCP: no request and no deposit plan in it
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const tag = "gloamr1." + Buffer.from(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey))).toString("base64url");
+  const ctx = { origin: "https://www.gloam.trade", ip: "127.0.0.1" };
+  for (const asset of ["GRIFT", GRIFT]) {
+    assert.ok((await callTool("gloam_create_payment_request", { to: tag, network: RH, asset, amount: "1" }, ctx)).isError, `request in ${asset} refused`);
+    assert.ok((await callTool("gloam_plan_deposit", { network: RH, asset, amount: "1" }, ctx)).isError, `deposit plan in ${asset} refused`);
+  }
+  // swaps: sell-only, no router lists it, and nothing plans or quotes into it
+  assert.ok(swap.isSwapSellOnly(4663, GRIFT) && !swap.isSwapTarget(4663, GRIFT), "sell-only");
+  assert.ok(!swap.swapRoutersOn(4663).some((r) => r.assets.some((a) => same(a, GRIFT))), "no router lists it");
+  await assert.rejects(swap.planVaultSwap(quoter, 4663, { assetIn: USDG, assetOut: GRIFT, amountIn: 100_000_000n, feeBps: 25 }), /no longer takes new deposits/);
+  await assert.rejects(
+    quoteSwapServer(net, { assetIn: USDG, assetOut: GRIFT, amountIn: "1000000" }, { client: quoter }),
+    (e: unknown) => e instanceof SwapQuoteError && e.code === "sell_only"
+  );
+  const into = readSwapLink(new URLSearchParams({ from: "USDG", to: "GRIFT", amount: "10", chain: RH }), RH);
+  assert.equal(into?.to, null, "a swap link into GRIFT leaves the token out");
+  assert.ok((into?.problems.length ?? 0) > 0, "and says why");
 });
 
 console.log(`selftest-delist: ${passed} passed`);

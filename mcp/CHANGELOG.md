@@ -12,6 +12,8 @@
 
 - Needs `@gloamtrade/sdk` from its next release (`delisted` assets, `isSwapSellOnly`).
 
+**GRIFT delisted on Robinhood Chain mainnet too.** It never opened. `gloam_execute_shield` refuses it, and no swap quote or private swap lands in it. Needs the same SDK release.
+
 ## 0.16.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.

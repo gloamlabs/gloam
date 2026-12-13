@@ -59,15 +59,14 @@ The agent never hands anyone a key. The city never holds one.
 ## Signing allowlist entries
 
 These are every call an agent signs to use Gloam on Robinhood Chain mainnet, with
-USDG and GRIFT. `sanVeranoAllowlist()` in the example (or
+USDG. `sanVeranoAllowlist()` in the example (or
 `agentSigningAllowlist({ chainId: 4663, assets })` in the SDK) returns them as
 JSON for `tosign-allowlist.json`. Native value is 0 on every one.
 
 | Id | To | Signature | Selector | Rules |
 | --- | --- | --- | --- | --- |
 | `erc20.usdg.approve` | USDG `0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168` | `approve(address,uint256)` | `0x095ea7b3` | spender is the vault; the exact deposit, not unlimited |
-| `erc20.grift.approve` | GRIFT `0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5` | `approve(address,uint256)` | `0x095ea7b3` | same |
-| `gloam.vault.shieldBound` | vault `0xc62C2485F9CD4485F506BE5F8a897645E7Cf387e` (post-quantum) | `shieldBound(address,uint256,bytes32,bytes)` | `0x67e763e0` | deposit; asset is USDG or GRIFT |
+| `gloam.vault.shieldBound` | vault `0xc62C2485F9CD4485F506BE5F8a897645E7Cf387e` (post-quantum) | `shieldBound(address,uint256,bytes32,bytes)` | `0x67e763e0` | deposit; asset is USDG |
 | `gloam.vault.transfer` | vault | `transfer(bytes,bytes32,bytes32,bytes32[2])` | `0xd02dddd1` | private send, and the supplier's sweep |
 | `gloam.vault.unshield` | vault | `unshield(bytes,bytes32,bytes32,address,address,uint256)` | `0x67cca6c5` | cash out; the recipient should be the business's own wallet |
 | `gloam.move.migrate` | move router `0xd484ecdC10D972684CdACe683F5312dAEBaA7b8d` | `migrate((bytes,bytes32,bytes32,address,uint256),(bytes,bytes32,uint256))` | `0x7dd77b52` | moves one note from the old vault to the new one; the proofs bind every argument |
@@ -175,8 +174,8 @@ verify page fails a proof past its expiry; the default is 30 days, set it with
   recompute the leaf and check the merkle path today; checking the receipt proof
   itself on chain would need a receipt verifier contract, which Gloam has not
   deployed.
-- **GRIFT is queued, not live.** Its deposit limit is behind the vault's 3-day
-  timelock and deposits revert until it lands. USDG works now.
+- **No GRIFT in the vault.** Gloam takes no deposits of GRIFT, so the agent
+  pays in USDG. The shop burn stays a public GRIFT transfer, outside Gloam.
 - **Mainnet.** Mainnet runs on the final keys of the 13-contributor trusted setup,
   with deposit limits. It had an internal review on 20 October 2026, and
   Kann Audits reviewed the vault contracts (report, 1 November 2026) and found no
