@@ -77,6 +77,8 @@ export const PRIVATE_KEYS = {
   names: "gloam.names.mine.v1",
   /** lib/walletNotes: the account's wallet-notes root and indices (only with NEXT_PUBLIC_WALLET_NOTES). */
   walletNotes: "gloam.walletnotes.v1",
+  /** lib/accounting/client: the key that opens the account's QuickBooks or Xero connection, and what it posted. */
+  books: "gloam.books.key.v1",
 } as const;
 
 /** Lists: present but empty is no data. */
