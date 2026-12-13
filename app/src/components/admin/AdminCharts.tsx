@@ -7,6 +7,7 @@
  * never summed, because their amounts are hidden by design.
  */
 import { useId, useState, type KeyboardEvent } from "react";
+import { feedId } from "@/lib/adminFeed";
 import { getNetwork, isNetworkKey, type GloamNetwork } from "@/lib/networks";
 import { ELYSIUM_LOGO } from "@/lib/chainLogo";
 import { ringsExplorerTx } from "@/lib/solanaRings/config";
@@ -471,7 +472,7 @@ export function RecentActivity({
   name,
   solanaName = "Solana",
   starknetName = "Starknet",
-  limit = 8,
+  limit = 25,
 }: {
   rows: AdminFeedRow[];
   name: (n: GloamNetwork) => string;
@@ -499,7 +500,7 @@ export function RecentActivity({
             const hidden = r.kind === "transfer" || r.kind === "trade";
             const what = "title" in r ? r.title : FEED_KIND[r.kind];
             return (
-              <tr key={`${r.network}-${r.tx}-${r.block}-${r.kind}`} className="border-b border-line last:border-0">
+              <tr key={feedId(r)} className="border-b border-line last:border-0">
                 <td className="h-11 whitespace-nowrap px-4 text-mute" title={r.ts ? fmtWhen(r.ts) : undefined}>
                   {r.ts ? ago(r.ts) : `${r.network === "solana" ? "Slot" : "Block"} ${r.block}`}
                 </td>

@@ -5,6 +5,7 @@
  * worked out once from the metrics payload. The tabs only lay it out.
  */
 import { useMemo } from "react";
+import { FEED_PAGE, sortFeed } from "@/lib/adminFeed";
 import { getNetwork } from "@/lib/networks";
 import type { CreatorFees } from "@/lib/creatorFees";
 import type { CombinedMetrics, CombinedRevenue, DayRow, NetworkMetrics, OnchainMetrics } from "@/lib/onchainMetrics";
@@ -199,9 +200,8 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
   const liveRelay = relay && "enabled" in relay && relay.enabled ? relay : null;
   // This side's own newest rows: the combined list keeps only the newest few
   // across every network, so a busy side would push the other one out of it.
-  const recentTx: AdminFeedRow[] = [...nets.flatMap((m) => m.recent), ...(solana?.recent ?? []), ...(starknet?.recent ?? [])]
-    .sort((a, b) => b.ts - a.ts || Number(b.block) - Number(a.block))
-    .slice(0, 25);
+  // In the feed's order (lib/adminFeed), so Show more goes on from the last one.
+  const recentTx: AdminFeedRow[] = sortFeed([...nets.flatMap((m) => m.recent), ...(solana?.recent ?? []), ...(starknet?.recent ?? [])]).slice(0, FEED_PAGE);
 
   return {
     env,

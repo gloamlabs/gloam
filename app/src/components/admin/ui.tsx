@@ -186,7 +186,7 @@ export function BarChart({ rows }: { rows: { k: string; v: number; pct: number; 
 }
 
 /** Looks like a figure: a count, dollars, a share, or a "less than" one of those. */
-const NUMERIC = /^(?:[<>~]?\s?[-+]?\$?[\d,]+(?:\.\d+)?(?:[KMB%]|\s?(?:ETH|GLOAM))?(?:\s\(\d[\d,]*\))?|Not priced|Unknown|#\d+)$/;
+const NUMERIC = /^(?:[<>~]?\s?[-+]?\$?[\d,]+(?:\.\d+)?(?:[KMB%]|\s?(?:ETH|GLOAM))?(?:\s\(\d[\d,]*\))?|Not priced|Unknown|Unavailable|#\d+)$/;
 
 function isNumericCell(cell: ReactNode): boolean | null {
   if (cell === "" || cell == null) return null;
