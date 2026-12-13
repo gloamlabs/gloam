@@ -7,7 +7,8 @@
  */
 import type { BackupMark } from './backupWrite';
 import { spendable, spentOnChain } from './balance';
-import { GLOAM_ORIGIN, MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
+import { GLOAM_ORIGIN, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
+import { PQ_COPY } from './pq';
 import type { EngineAnswer, PoolRef, SpendNote } from './prover/types';
 import { SpendRefused, needsSecuring, poolOf, show, spendNoteOf, type SpendEngine } from './spend';
 import { markNote, type NoteStore } from './vault/notes';
@@ -35,8 +36,10 @@ export async function provePaymentFor(
 ): Promise<PaymentProofOut> {
   if (!note.secret || note.secret === '0x' || note.secret.length < 10) throw new SpendRefused("This payment's key isn't on this phone, so it can't be proven here.");
   if (!(note.id.startsWith('imp-') || note.id.startsWith('pay-'))) throw new SpendRefused('Only payments can be proven, not adds or moves.');
-  const net = MONEY_NETWORKS.find((n) => n.chainId === note.chainId && n.pool.toLowerCase() === note.pool.toLowerCase());
+  const net = networkOfNote(note);
   if (!net) throw new SpendRefused("This payment is on a network the app doesn't have yet.");
+  // gloam.trade/verify checks a proof against the network's current vault, so one over the old vault would fail there.
+  if (net.vault === 'old') throw new SpendRefused(PQ_COPY.proveOld);
   const out = await engine.provePayment(poolOf(net), spendNoteOf(note), p);
   return { text: out.text, url: verifyLinkFor(out.text), verifier: out.verifier };
 }

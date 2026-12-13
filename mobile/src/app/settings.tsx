@@ -32,6 +32,7 @@ import { WEB_TOOLS } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { NameFlow } from '@/flows/NameFlow';
+import { NAME_CLAIMS_OPEN } from '@/money/nameClaim';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -65,7 +66,8 @@ export default function Settings() {
   const people = usePeople();
   const money = useMoney();
   // With real money on and no @name yet: claim one here, paid privately (not in the store apps, see SELLS_NAMES).
-  const canClaim = SELLS_NAMES && MONEY_LIVE && money.status === 'ready' && !money.name && Boolean(money.planName);
+  // Paused while balances move to the post-quantum vaults, as on gloam.trade (money/nameClaim NAME_CLAIMS_OPEN).
+  const canClaim = NAME_CLAIMS_OPEN && SELLS_NAMES && MONEY_LIVE && money.status === 'ready' && !money.name && Boolean(money.planName);
 
   // If the phone has turned Gloam's notifications off, the switch says so.
   useEffect(() => {

@@ -13,7 +13,7 @@
  */
 import type { Coin, Move } from '@/data/mock';
 
-import { MONEY_NETWORKS } from './config';
+import { networkOfNote } from './config';
 import { usdOf } from './balance';
 import type { BackupNote } from './recovery';
 
@@ -40,7 +40,7 @@ export function movesFromNotes(notes: (BackupNote & { source?: string })[], pric
     if (!n?.id || seen.has(n.id)) continue;
     const kind = moneyInKind(n);
     if (!kind) continue;
-    const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === (n.pool ?? '').toLowerCase());
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     let wei: bigint;
     try {
@@ -84,7 +84,7 @@ export function swapMoves(
   const out: Move[] = [];
   for (const n of notes) {
     if (!n?.swapped || !/^swap-\d+$/.test(n.id)) continue;
-    const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === (n.pool ?? '').toLowerCase());
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     const tokens = [...net.stables, ...net.priced];
     const from = tokens.find((t) => t.address.toLowerCase() === n.swapped!.fromAsset.toLowerCase());
@@ -120,7 +120,7 @@ export function heldRefundMoves(notes: (BackupNote & { sweepPending?: boolean; r
   const out: Move[] = [];
   for (const n of notes) {
     if (!/^(swr|nmr)-\d+$/.test(n.id ?? '') || !n.sweepPending || !n.refundHeld || n.status === 'recovered') continue;
-    const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === (n.pool ?? '').toLowerCase());
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     let wei: bigint;
     try {
@@ -151,7 +151,7 @@ export function nameMoves(notes: (BackupNote & { claimedName?: string })[], pric
   const out: Move[] = [];
   for (const n of notes) {
     if (!n?.claimedName || !/^name-\d+$/.test(n.id)) continue;
-    const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === (n.pool ?? '').toLowerCase());
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     let wei: bigint;
     try {
@@ -183,7 +183,7 @@ export function sentMoves(notes: (BackupNote & { sent?: { kind: 'out' | 'cashout
   const out: Move[] = [];
   for (const n of notes) {
     if (!n?.sent || !/^(pay|out)-\d+$/.test(n.id)) continue;
-    const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === (n.pool ?? '').toLowerCase());
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     let wei: bigint;
     try {

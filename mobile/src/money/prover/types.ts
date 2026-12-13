@@ -66,8 +66,22 @@ export type NameClaimRelayBody = {
 
 type Files = { wasm: ProveFile; zkey: ProveFile };
 
-/** Which pool a spend reads: the chain, the vault, and the public RPCs its tree is read over. */
-export type PoolRef = { chainId: number; pool: string; rpc: string[] };
+/**
+ * Which pool a spend reads: the chain, the vault, and the public RPCs its tree is
+ * read over. `fromBlock` is the vault's deploy block (a tree read from the chain
+ * starts there), `leaves` which of gloam.trade's public leaf lists seeds the tree
+ * (the network's, its new vault's or its old one's), and `proofSystem` how the
+ * vault checks spends: the engine makes Groth16 proofs only, and refuses to prove
+ * a spend for a post-quantum vault.
+ */
+export type PoolRef = {
+  chainId: number;
+  pool: string;
+  rpc: string[];
+  fromBlock?: string;
+  leaves?: { key: string; vault: 'new' | 'old' };
+  proofSystem?: 'groth16' | 'pq';
+};
 
 /** The note a spend starts from. Its secret never leaves the phone. */
 export type SpendNote = { secret: string; commitment: string; amountWei: string; asset: string };
@@ -79,9 +93,10 @@ export type SendKind = 'pay' | 'self' | 'sweep';
 export type MadeNote = { secret: Hex; commitment: Hex; nullifier: Hex; amountWei: string; asset: Hex; seed?: Hex };
 
 /** The body the Gloam relay takes (@gloamtrade/sdk relayBodyFor), exactly as the web posts it. */
+/** `pool` names the vault the spend is for, so the relay sends an old-vault spend to the old vault (web relay vaultNetwork). */
 export type RelayBody =
-  | { action: 'transfer'; chainId: number; proof: Hex; root: Hex; nullifier: Hex; commitments: [Hex, Hex] }
-  | { action: 'unshield'; chainId: number; proof: Hex; root: Hex; nullifier: Hex; asset: Hex; to: Hex; amount: string };
+  | { action: 'transfer'; chainId: number; pool?: Hex; proof: Hex; root: Hex; nullifier: Hex; commitments: [Hex, Hex] }
+  | { action: 'unshield'; chainId: number; pool?: Hex; proof: Hex; root: Hex; nullifier: Hex; asset: Hex; to: Hex; amount: string };
 
 /** A private swap's relay body (SDK buildSwapIntent relay, bigints as strings). */
 export type SwapRelayBody = { action: 'swap'; chainId: number; router: Hex } & Record<string, unknown>;

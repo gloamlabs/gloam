@@ -29,7 +29,7 @@ import type { Address, Hex } from 'viem';
 import { startBackup } from './backupCreate';
 import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
 import { pricesFor, readHoldings, tokenOf, type LiveHolding } from './balance';
-import { MONEY_NETWORKS, type MoneyToken } from './config';
+import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
 import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
@@ -115,7 +115,8 @@ export type Money = {
   send: ((plan: SendPlan) => Promise<{ hash: Hex }>) | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
-  planCashOut: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string }) => Promise<CashOutPlan>) | null;
+  /** `vault`: 'old' for money left in the vault the network moved from (the only cash out the phone can prove now). */
+  planCashOut: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => Promise<CashOutPlan>) | null;
   /** Sends a planned cash out. Refuses while MONEY_SEND_LIVE is off. */
   cashOut: ((plan: CashOutPlan) => Promise<{ hash: Hex }>) | null;
   /** Reads a pasted claim link and checks it with the vault, read only. */
@@ -321,7 +322,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const now = Date.now();
         for (const n of combineNotes(payload.notes, mine)) {
           if (!n.sweepPending || n.status === 'recovered' || now - n.createdAt > WAITING_READ_MS) continue;
-          const net = MONEY_NETWORKS.find((x) => x.chainId === n.chainId && x.pool.toLowerCase() === n.pool.toLowerCase());
+          // Read from the vault the note is in: the new one, or the old one for a note from before the move.
+          const net = networkOfNote(n);
           if (!net) continue;
           const seen = await clientFor(net)
             .readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [n.commitment as Hex] })
@@ -485,8 +487,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             return out;
           }
         : null;
-    const tokenOn = (chainId: number, symbol: string) => {
-      const net = MONEY_NETWORKS.find((n) => n.chainId === chainId);
+    // The network's new vault, or with vault 'old' the one it moved from.
+    const tokenOn = (chainId: number, symbol: string, vault: 'new' | 'old' = 'new') => {
+      const home = moneyNetwork(chainId);
+      const net = home && vault === 'old' ? oldVaultNetwork(home) : home;
       const token = net ? [...net.stables, ...net.priced].find((t) => t.symbol === symbol) : undefined;
       if (!net || !token) throw new Error(`${symbol} isn't on that network`);
       return { net, token };
@@ -515,8 +519,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       : null;
     const send = ready ? (plan: SendPlan) => after(executeSend(plan, deps())) : null;
     const planCashOutFn = ready
-      ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string }) => {
-          const { net, token } = tokenOn(q.chainId, q.symbol);
+      ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => {
+          const { net, token } = tokenOn(q.chainId, q.symbol, q.vault);
           if (q.land) {
             return planCrossChainCashOut({ notes: allNotes.current, net, token, amountWei: q.amountWei, destination: q.land, recipient: q.to, owner: address, engine });
           }

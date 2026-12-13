@@ -3,6 +3,15 @@
  * public RPCs and stablecoins as gloam.trade (app/src/lib/networks.ts, tokens.ts
  * and @gloamtrade/sdk mainnet/elysium/bnb). Names match the app's network list.
  *
+ * On 9 December 2026 every one of these networks moved to a new vault that
+ * checks post-quantum proofs (web lib/pqVaults, SDK PQ_VAULTS). `pool` is that
+ * new vault: new deposits and new notes go there. The vault each network moved
+ * from is `legacy`: notes made before the move stay in it and are spent with
+ * Groth16 proofs, as before, or moved to the new vault on gloam.trade.
+ * oldVaultNetwork() is the old vault seen as a network of its own, so every
+ * read and spend of an old note goes to the vault the note is in. Both vaults
+ * use the same payment message board.
+ *
  * Solana (Privacy Rings) and Starknet (STRK20) keep balances in other systems
  * and are read through their own SDK entry points later.
  */
@@ -33,10 +42,31 @@ const NATIVE = '0x0000000000000000000000000000000000000000';
 const nativeOf = (symbol: string, coingecko: string): PricedToken => ({ symbol, address: NATIVE, decimals: 18, coingecko });
 const ETH = nativeOf('ETH', 'ethereum');
 
+/** How a vault's proofs are made: Groth16 on BN254 (the old vaults) or the hash-based post-quantum system (the new ones). */
+export type ProofSystem = 'groth16' | 'pq';
+
+/** A vault and the block its deploy landed in (where reading its tree can start). */
+export type VaultRef = { pool: `0x${string}`; deployBlock: bigint };
+
 export type MoneyNetwork = {
   name: string;
   chainId: number;
+  /** gloam.trade's key for this network (its public leaf list: /api/vault-leaves?network=). */
+  key: string;
+  /** The vault this view reads and spends from: the network's new vault, or the old one (oldVaultNetwork). */
   pool: `0x${string}`;
+  /** The block that vault's deploy landed in. */
+  deployBlock: bigint;
+  /** How that vault's proofs are made. The phone makes Groth16 proofs only (src/money/prover). */
+  proofSystem: ProofSystem;
+  /** Which of the network's vaults this view is. */
+  vault: 'new' | 'old';
+  /** The vault this network moved from, on the new vault's view; null on the old vault's own view. */
+  legacy: VaultRef | null;
+  /** The router gloam.trade moves a note from the old vault into the new one with (GloamVaultMigrate). */
+  moveRouter: `0x${string}` | null;
+  /** Gloam's swap routers on this network, newest first (SDK VAULT_SWAP_ROUTERS on main): never a cash-out address. */
+  routers: `0x${string}`[];
   rpc: string[];
   /** Stablecoins counted in the balance at a dollar each. */
   stables: MoneyToken[];
@@ -51,14 +81,37 @@ export type MoneyNetwork = {
 
 const WEEK = 7 * 24 * 3600;
 
+/** The vaults every network used until 9 December 2026 (Groth16): one address on four chains, another on Elysium and BNB Chain. */
 const VAULT = '0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194';
 const VAULT_2 = '0x89d3042390204f57b8b4F8949D3c2203E4002164';
+
+/**
+ * Each network's new vault (post-quantum proofs), the block it landed in, the
+ * old vault it moved from with that vault's deploy block, and the move router:
+ * @gloamtrade/sdk PQ_VAULTS and AGENTS.md on main. scripts/selftest-pq-vaults
+ * checks these against the SDK's table and against each vault on chain.
+ */
+const MOVED = (p: { pool: `0x${string}`; deployBlock: bigint; router: `0x${string}`; legacy: VaultRef }) => ({
+  pool: p.pool,
+  deployBlock: p.deployBlock,
+  proofSystem: 'pq' as const,
+  vault: 'new' as const,
+  legacy: p.legacy,
+  moveRouter: p.router,
+});
 
 export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'Robinhood Chain',
     chainId: 4663,
-    pool: VAULT,
+    key: 'robinhood-mainnet',
+    ...MOVED({
+      pool: '0xc62c2485f9cd4485f506be5f8a897645e7cf387e',
+      deployBlock: 133_321_069n,
+      router: '0xd484ecdc10d972684cdace683f5312daebaa7b8d',
+      legacy: { pool: VAULT, deployBlock: 94_194_599n },
+    }),
+    routers: ['0xfB347F6Fc7f9069E8B1463E5543beCF0c61A7f3a', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC', '0x34AB06208586A737Bf1607fa996Bc9162271c52d'],
     rpc: ['https://rpc.mainnet.chain.robinhood.com'],
     stables: [{ symbol: 'USDG', address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168', decimals: 6 }],
     priced: [ETH, { symbol: 'GLOAM', address: '0xDcD885F5c60b3aD49F6D58718696417314e8724d', decimals: 18, coingecko: 'gloam' }],
@@ -69,7 +122,14 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'Tempo',
     chainId: 4217,
-    pool: VAULT,
+    key: 'tempo-mainnet',
+    ...MOVED({
+      pool: '0x9d32c9412d7766d303f33f8188b786d0ab2d1a09',
+      deployBlock: 52_937_341n,
+      router: '0xf74f82aaabef64bef8b528eeaff32d88195c76a1',
+      legacy: { pool: VAULT, deployBlock: 45_172_561n },
+    }),
+    routers: ['0x7D5F25A78757F15E86CEF14D7b244c8d9C4d87f7', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC'],
     rpc: ['https://rpc.tempo.xyz'],
     stables: [
       { symbol: 'USDC.e', address: '0x20c000000000000000000000b9537d11c60e8b50', decimals: 6 },
@@ -84,7 +144,14 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'Base',
     chainId: 8453,
-    pool: VAULT,
+    key: 'base-mainnet',
+    ...MOVED({
+      pool: '0xecba273cbece6b3b26d8f5c95c52a9685fab45c6',
+      deployBlock: 67_978_015n,
+      router: '0x1600413156a35989233cdfd22a5cf31444f3ad46',
+      legacy: { pool: VAULT, deployBlock: 53_109_632n },
+    }),
+    routers: ['0xFb899A696cc4B82D6fDCE2387e0C8B98A864BA42'],
     rpc: ['https://base-rpc.publicnode.com', 'https://mainnet.base.org'],
     stables: [
       { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
@@ -99,7 +166,14 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'Ethereum',
     chainId: 1,
-    pool: VAULT,
+    key: 'ethereum-mainnet',
+    ...MOVED({
+      pool: '0x0754b84232f18f6718cf4b7fc6463863a7dae51d',
+      deployBlock: 26_589_843n,
+      router: '0xbb7ff785e5250b8df98d26ec6d6de687eb8bc2e3',
+      legacy: { pool: VAULT, deployBlock: 26_276_183n },
+    }),
+    routers: ['0xe2d8A6f4A64B8Bd204DBDeD1887671686a63D634'],
     rpc: ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'],
     stables: [
       { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
@@ -115,7 +189,14 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'Elysium',
     chainId: 99901,
-    pool: VAULT_2,
+    key: 'elysium-mainnet',
+    ...MOVED({
+      pool: '0x10c4b04c78c9d4713877f36f0ded13ac61f487e1',
+      deployBlock: 20_559_329n,
+      router: '0xf693e718f0a5608b435a1de9f9935b728cdf7611',
+      legacy: { pool: VAULT_2, deployBlock: 3_248_495n },
+    }),
+    routers: ['0x48a5bc3A0B8195Fc5495642A636cb410999AeBD1'],
     rpc: ['https://rpc.elysium.kinetiq.xyz'],
     stables: [{ symbol: 'USDC', address: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65', decimals: 6 }],
     priced: [
@@ -131,7 +212,14 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
   {
     name: 'BNB Chain',
     chainId: 56,
-    pool: VAULT_2,
+    key: 'bnb-mainnet',
+    ...MOVED({
+      pool: '0x0fc0f7748907300c7f518ae6d5da4d501b5888a2',
+      deployBlock: 138_264_905n,
+      router: '0xd1ac09f16c4a09c6048f4d9cee1322880a868507',
+      legacy: { pool: VAULT_2, deployBlock: 134_431_196n },
+    }),
+    routers: [],
     rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://1rpc.io/bnb'],
     // Both have 18 decimals on BNB Chain.
     stables: [
@@ -149,6 +237,64 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
 /** Where gloam.trade lives: the recovery backups, the circuit files and the relay. */
 export const GLOAM_ORIGIN = 'https://www.gloam.trade';
 
+/**
+ * GloamProofStage (SDK proofStage.ts on main): where the relay writes a
+ * post-quantum proof too large for one transaction. The same address on every
+ * chain. It passes on any call for anyone, so it is never a cash-out address.
+ */
+export const PROOF_STAGE = '0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2';
+
+/** The network's new vault (the one new deposits and notes go to), by chain id. */
 export function moneyNetwork(chainId: number): MoneyNetwork | undefined {
   return MONEY_NETWORKS.find((n) => n.chainId === chainId);
+}
+
+const same = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+
+/** The old vault of a network that moved, as a network of its own (web lib/pqVaults oldVaultNetwork). Null when there is none. */
+export function oldVaultNetwork(net: MoneyNetwork): MoneyNetwork | null {
+  if (!net.legacy) return null;
+  return { ...net, pool: net.legacy.pool, deployBlock: net.legacy.deployBlock, proofSystem: 'groth16', vault: 'old', legacy: null };
+}
+
+/** The network's new vault, from either view. */
+export function newVaultNetwork(net: MoneyNetwork): MoneyNetwork {
+  return net.vault === 'new' ? net : (moneyNetwork(net.chainId) ?? net);
+}
+
+/** Every vault the phone reads, the new ones first then the old ones: each as its own view. */
+export function allVaults(nets: MoneyNetwork[] = MONEY_NETWORKS): MoneyNetwork[] {
+  return [...nets, ...nets.map(oldVaultNetwork).filter((n): n is MoneyNetwork => n !== null)];
+}
+
+/**
+ * The vault a note is in, as a network (web lib/cashOutSplit networkOfNote): the
+ * new vault's view, or the old vault's for a note made before the move. Undefined
+ * for a vault the app doesn't know.
+ */
+export function networkOfNote(n: { chainId: number; pool: string }, nets: MoneyNetwork[] = MONEY_NETWORKS): MoneyNetwork | undefined {
+  const net = nets.find((x) => x.chainId === n.chainId);
+  if (!net) return undefined;
+  if (same(net.pool, n.pool)) return net;
+  if (same(net.legacy?.pool, n.pool)) return oldVaultNetwork(net) ?? undefined;
+  return undefined;
+}
+
+/** Whether a note is in the vault its network moved from. */
+export function inOldVault(n: { chainId: number; pool: string }, nets: MoneyNetwork[] = MONEY_NETWORKS): boolean {
+  return networkOfNote(n, nets)?.vault === 'old';
+}
+
+/** True when the phone can make this vault's spending proofs (Groth16). The new vaults need post-quantum proofs, which it can't make yet. */
+export const provesOnPhone = (net: Pick<MoneyNetwork, 'proofSystem'>) => net.proofSystem === 'groth16';
+
+/** Addresses of this network that are Gloam's own contracts, never a wallet: both vaults, the move router, the swap routers and GloamProofStage. */
+export function gloamContractsOn(net: MoneyNetwork): { vaults: string[]; routers: string[]; stage: string } {
+  // The chain's own entry, whichever view (or a copy of one) is passed in, so both vaults are always named.
+  const home = moneyNetwork(net.chainId) ?? newVaultNetwork(net);
+  return {
+    vaults: [...new Set([net.pool, home.pool, ...(home.legacy ? [home.legacy.pool] : [])].map((a) => a.toLowerCase()))],
+    routers: [...home.routers, ...(home.moveRouter ? [home.moveRouter] : [])],
+    stage: PROOF_STAGE,
+  };
 }

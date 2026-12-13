@@ -15,6 +15,12 @@
  *
  * Planning and simulating only read the chain. Nothing here signs or sends
  * until executeDeposit, which refuses while sending is off.
+ *
+ * Since 9 December 2026 deposits go into each network's new vault, which takes a
+ * post-quantum proof the phone can't make yet (./pq). planDeposit refuses before
+ * any note is drawn and sends people to gloam.trade; it never deposits into an
+ * old vault (gloam.trade paused those before the move). The rest stays as it was,
+ * for when the phone proves post-quantum.
  */
 import {
   createPublicClient,
@@ -33,7 +39,8 @@ import {
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { addNotesToBackup, type BackupServer } from './backupWrite';
-import { GLOAM_ORIGIN, MONEY_NETWORKS, type MoneyNetwork } from './config';
+import { GLOAM_ORIGIN, MONEY_NETWORKS, provesOnPhone, type MoneyNetwork } from './config';
+import { OnTheWeb, PQ_COPY } from './pq';
 import { GasNotSent, sponsorableCall } from './gasStation';
 import { FEE_MANAGER, planFeeToken, setFeeTokenData } from './tempoFee';
 import type { RecoveryKeys } from './recovery';
@@ -281,9 +288,18 @@ export class DepositRefused extends Error {
 }
 
 /**
+ * Refuses a deposit the phone can't make: into a new vault (a post-quantum proof)
+ * or into an old one (closed to new money).
+ */
+export function mustDepositOnPhone(net: MoneyNetwork) {
+  if (net.vault === 'old' || !provesOnPhone(net)) throw new OnTheWeb(PQ_COPY.add);
+}
+
+/**
  * Everything up to the send, read only: the checks, the note, its proof, the
  * calls, their simulation and the fee. Throws DepositRefused (in words fit to
- * show) when the deposit can't go.
+ * show) when the deposit can't go, and OnTheWeb while deposits need a
+ * post-quantum proof.
  */
 export async function planDeposit(
   net: MoneyNetwork,
@@ -293,6 +309,7 @@ export async function planDeposit(
   engine: DepositEngine,
   opts: { client?: PublicClient; stateOverrides?: StateOverride; now?: number } = {},
 ): Promise<DepositPlan> {
+  mustDepositOnPhone(net);
   const client = opts.client ?? clientFor(net);
   const reads = await readForDeposit(net, token, wallet, client);
   const problem = depositProblem(net, token, amountWei, reads);
@@ -357,6 +374,7 @@ export async function executeDeposit(
   deps: { store: NoteStore; keys: RecoveryKeys; sendTx: SendTx; sendSponsored?: SendSponsored | null; backup?: BackupServer; client?: PublicClient },
 ): Promise<{ hash: Hex }> {
   if (!MONEY_SEND_LIVE) throw new DepositRefused('Sending is switched off in this build. Everything up to the send was checked.');
+  mustDepositOnPhone(plan.net);
   if (!plan.simulation.ok) throw new DepositRefused(plan.simulation.detail ?? 'The deposit would fail.');
   const r = plan.fee.route;
   if (r.kind === 'none') throw new DepositRefused(r.why === 'no-funds' ? `Not enough ${plan.token.symbol} for this.` : `You need a little ${plan.fee.coin} on ${plan.net.name} for the network fee.`);
@@ -458,6 +476,9 @@ export async function executeDeposit(
 
 /** The networks a deposit can be made on from the app (the EVM ones with a vault). */
 export const DEPOSIT_NETWORKS = MONEY_NETWORKS;
+
+/** Whether the phone can make any deposit now: none while every vault takes post-quantum proofs only. */
+export const DEPOSITS_ON_PHONE = MONEY_NETWORKS.some((n) => n.vault === 'new' && provesOnPhone(n));
 
 export type WalletHolding = { net: MoneyNetwork; token: DepositToken; balance: bigint };
 

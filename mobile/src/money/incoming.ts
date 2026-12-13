@@ -14,6 +14,11 @@
  * amount really open the commitment the vault holds (receiveOpen.ts). Until
  * then the amount stays hidden and it shows as "Arriving".
  *
+ * Both of a network's vaults post to the same board. A payment made since the
+ * move names the new vault; one made before it (or by an app that hasn't moved
+ * yet) names the old one. Either is taken, and checked against the vault it
+ * names.
+ *
  * Read only: eth_getLogs and eth_call. Each network is read from where the
  * last read stopped, the first read a week back (a day on BNB Chain).
  */
@@ -23,7 +28,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { createPublicClient, fallback, http, type Hex, type PublicClient } from 'viem';
 
-import { MONEY_NETWORKS, type MoneyNetwork } from './config';
+import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
 import { b64urlDecode } from './names';
 import type { BackupIdentity } from './recovery';
 
@@ -228,17 +233,20 @@ export async function scanIncoming(
           }
           const opened = jwks.map((j) => openSealed(text, j)).find((x): x is string => x !== null);
           const pack = opened ? readPackage(opened) : null;
-          if (!pack || pack.pool.toLowerCase() !== net.pool.toLowerCase()) continue;
+          if (!pack) continue;
           if (pack.chainId !== undefined && pack.chainId !== net.chainId) continue;
+          // The vault the payment names: this network's new one or its old one, nothing else.
+          const vault = networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets);
+          if (!vault) continue;
           if (!sameWord(pack.commitment, commitment)) continue;
-          const seen = await c.readContract({ address: net.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment] });
+          const seen = await c.readContract({ address: vault.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment] });
           if (!seen) continue;
           const block = log.blockNumber !== null ? await c.getBlock({ blockNumber: log.blockNumber }) : null;
           mine.push({
             commitment,
             network: net.name,
             chainId: net.chainId,
-            pool: net.pool,
+            pool: vault.pool,
             asset: pack.asset,
             amountWei: pack.amountWei,
             at: block ? Number(block.timestamp) * 1000 : Date.now(),

@@ -21,6 +21,13 @@
  *
  * Private swaps are in ./swap and proofs (payment, funds) in ./proofs, both built
  * on what is here.
+ *
+ * Post-quantum vaults (./pq): each network's vault now checks post-quantum
+ * proofs, which the phone can't make yet, so a spend from the new vault is
+ * refused with words that send people to gloam.trade (OnTheWeb). Money left in
+ * the old vault (Groth16) can still be cashed out here, and an old-vault claim
+ * link claimed or taken back: every spend works on the view of the vault its
+ * note is in (config networkOfNote), and tells the relay which vault (`pool`).
  */
 import { encodeFunctionData, getAddress, isAddress, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
 
@@ -38,10 +45,11 @@ import {
   validCrossChainRecipient,
   type CrossChainQuote,
 } from './crossChain';
-import { GLOAM_ORIGIN, MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
+import { GLOAM_ORIGIN, MONEY_NETWORKS, allVaults, gloamContractsOn, moneyNetwork, networkOfNote, provesOnPhone, type MoneyNetwork, type MoneyToken } from './config';
 import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
 import { lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
+import { OnTheWeb, PQ_COPY, SpendRefused } from './pq';
 import type { RecoveryKeys } from './recovery';
 import { markNote, noteKey, type NoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -164,12 +172,7 @@ export async function resolvePayee(r: Recipient, read: (name: string) => Promise
 
 // ---------------------------------------------------------------- which note pays
 
-export class SpendRefused extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SpendRefused';
-  }
-}
+export { SpendRefused };
 
 /** A received payment whose payer still knows its secret: secured first (moved to a note only this account knows). */
 export const needsSecuring = (n: PhoneNote) => n.id.startsWith('imp-') && !n.secured && n.status !== 'recovered';
@@ -210,10 +213,18 @@ export async function pickNote(
 /** What one network and coin holds privately: the total, the most one spend can take, and payments still to secure. */
 export type Pot = { net: MoneyNetwork; token: MoneyToken; stable: boolean; totalWei: bigint; largestWei: bigint; waitingWei: bigint };
 
-/** Every coin there is private money in, stablecoins first, biggest first. Spent notes are read from each vault. */
-export async function potsOf(notes: PhoneNote[], spent: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>> = spentOnChain): Promise<Pot[]> {
+/**
+ * Every coin there is private money in, stablecoins first, biggest first. Spent
+ * notes are read from each vault. Money in a network's old vault is a pot of its
+ * own, on the old vault's view (`net.vault` is 'old').
+ */
+export async function potsOf(
+  notes: PhoneNote[],
+  spent: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>> = spentOnChain,
+  nets: MoneyNetwork[] = MONEY_NETWORKS,
+): Promise<Pot[]> {
   const perNet = await Promise.all(
-    MONEY_NETWORKS.map(async (net) => {
+    allVaults(nets).map(async (net) => {
       const here = notes.filter((n) => n.chainId === net.chainId && n.pool.toLowerCase() === net.pool.toLowerCase() && spendable(n) && !n.sweepPending);
       if (!here.length) return [];
       const gone = await spent(net, here);
@@ -240,7 +251,23 @@ export const show = (v: bigint, t: MoneyToken) => {
   return `${s} ${t.symbol}`;
 };
 
-export const poolOf = (net: MoneyNetwork): PoolRef => ({ chainId: net.chainId, pool: net.pool, rpc: net.rpc });
+/** What the engine needs to find a vault and read its tree: where it starts, and which of gloam.trade's leaf lists seeds it. */
+export const poolOf = (net: MoneyNetwork): PoolRef => ({
+  chainId: net.chainId,
+  pool: net.pool,
+  rpc: net.rpc,
+  fromBlock: net.deployBlock.toString(),
+  leaves: { key: net.key, vault: net.vault },
+  proofSystem: net.proofSystem,
+});
+
+/**
+ * Refuses a spend the phone can't prove: anything out of a new (post-quantum)
+ * vault. `what` picks the words (./pq PQ_COPY).
+ */
+export function mustProveOnPhone(net: MoneyNetwork, what: 'send' | 'cashOut' | 'claim' | 'takeBack' | 'swap' | 'secure') {
+  if (!provesOnPhone(net)) throw new OnTheWeb(PQ_COPY[what]);
+}
 export const spendNoteOf = (n: PhoneNote): SpendNote => ({ secret: n.secret, commitment: n.commitment, amountWei: n.amountWei, asset: n.asset });
 
 /** The engine calls a spend needs (src/money/engine.ts). */
@@ -344,6 +371,7 @@ export async function planSend(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<SendPlan> {
+  privateSendHere(p.net);
   const payee = await resolvePayee(classifyRecipient(p.to), p.read);
   const spends = await pickNote(p.notes, p.net, p.token, p.amountWei, p.spent);
   const proof = await p.engine.proveSend(poolOf(p.net), 'pay', spendNoteOf(spends), { amountPayWei: p.amountWei, tag: payee.tag, payNote: p.payNote });
@@ -351,6 +379,16 @@ export async function planSend(p: {
   const now = p.now ?? Date.now();
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
   return { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner, dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner) };
+}
+
+/**
+ * Private sends and claim links stay on the web for now: from the new vault they
+ * need a post-quantum proof, and from the old vault the web moves the money first
+ * (a payee's gloam.trade only picks up payments made in the new vault).
+ */
+function privateSendHere(net: MoneyNetwork) {
+  if (net.vault === 'old') throw new OnTheWeb(PQ_COPY.sendOld);
+  mustProveOnPhone(net, 'send');
 }
 
 /** The short claim link for a body, the same as gloam.trade makes (web lib/claimLink, SDK shortClaimLink). */
@@ -373,6 +411,7 @@ export async function planLink(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<SendPlan> {
+  privateSendHere(p.net);
   const spends = await pickNote(p.notes, p.net, p.token, p.amountWei, p.spent);
   const proof = await p.engine.proveSend(poolOf(p.net), 'pay', spendNoteOf(spends), { amountPayWei: p.amountWei, payNote: p.payNote, asLink: true });
   if (!proof.claimBody) throw new SpendRefused('This payment cannot be put in a link.');
@@ -578,6 +617,26 @@ export type CashOutPlan = {
 /** The tokens a cash out must never be sent to on this network (the coins Gloam lists there). */
 const tokensOn = (net: MoneyNetwork) => [...net.stables, ...net.priced].map((t) => t.address).filter((a) => a !== '0x0000000000000000000000000000000000000000');
 
+/** The SDK's words (constants.ts on main, cashOutTargetProblem). */
+export const CASH_OUT_TO_VAULT = 'That address is the vault itself. Cash out to a wallet you control.';
+export const CASH_OUT_TO_ROUTER = "That address is Gloam's swap router, not a wallet. Money sent there goes to the treasury. Cash out to a wallet you control.";
+export const CASH_OUT_TO_STAGE =
+  'That address is GloamProofStage, which passes on any call for anyone: money sent there can be taken by whoever calls next. Cash out to a wallet you control.';
+
+/**
+ * A cash-out address that is one of Gloam's own contracts on this network, which
+ * the engine's SDK (from before the move) doesn't know: either vault, the move
+ * router, the newer swap routers and GloamProofStage. The engine checks the rest.
+ */
+export function gloamContractProblem(net: MoneyNetwork, to: string): string | null {
+  const t = to.trim().toLowerCase();
+  const { vaults, routers, stage } = gloamContractsOn(net);
+  if (vaults.some((a) => a.toLowerCase() === t)) return CASH_OUT_TO_VAULT;
+  if (stage.toLowerCase() === t) return CASH_OUT_TO_STAGE;
+  if (routers.some((a) => a.toLowerCase() === t)) return CASH_OUT_TO_ROUTER;
+  return null;
+}
+
 export async function planCashOut(p: {
   notes: PhoneNote[];
   net: MoneyNetwork;
@@ -590,9 +649,12 @@ export async function planCashOut(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<CashOutPlan> {
+  mustProveOnPhone(p.net, 'cashOut');
   const extra = { tokens: tokensOn(p.net), payMemo: p.net.memo?.address ?? null };
   const target = p.to.trim();
   if (!isAddress(target)) throw new SpendRefused(HEX_ADDRESS.test(target) ? "That address doesn't check out. Copy it again." : 'Paste the wallet address to cash out to. It starts with 0x.');
+  const ours = gloamContractProblem(p.net, target);
+  if (ours) throw new SpendRefused(ours);
   const problem = (await p.engine.cashOutCheck(poolOf(p.net), target, extra)).problem;
   if (problem) throw new SpendRefused(problem);
   const to = getAddress(target);
@@ -640,6 +702,7 @@ export async function planCrossChainCashOut(p: {
   engine: SpendEngine;
   client?: PublicClient;
 }): Promise<CashOutPlan> {
+  mustProveOnPhone(p.net, 'cashOut');
   const dest = crossChainDestination(p.destination);
   const source = crossChainSource(p.net.chainId, p.token.address);
   if (!dest || !source || dest.chainId === p.net.chainId) throw new SpendRefused(`${p.token.symbol} on ${p.net.name} can't go to another chain.`);
@@ -727,6 +790,7 @@ export type SecurePlan = { net: MoneyNetwork; received: PhoneNote; proof: Engine
  * the payer could still spend it back.
  */
 export async function planSecure(p: { received: PhoneNote; net: MoneyNetwork; owner: Address; engine: SpendEngine; client?: PublicClient; now?: number }): Promise<SecurePlan> {
+  mustProveOnPhone(p.net, 'secure');
   const proof = await p.engine.proveSend(poolOf(p.net), 'sweep', spendNoteOf(p.received));
   const now = p.now ?? Date.now();
   const fresh = keepNote(proof.payment, p.net, `swp-${now}`, p.owner, now, p.received.note ? { note: p.received.note } : {});
@@ -752,13 +816,17 @@ export async function executeSecure(plan: SecurePlan, deps: SpendDeps): Promise<
  * Secures every received payment still waiting (web auto-receive): one at a
  * time, skipping any the vault already shows spent (secured elsewhere, or taken
  * back by the payer). Only with sending on. Returns how many moved.
+ *
+ * Only payments in an old vault are secured here (a Groth16 move inside that
+ * vault). One in a new vault needs a post-quantum proof: gloam.trade secures it
+ * when the account is open there, and until then it waits, uncounted as spendable.
  */
-export async function secureReceived(notes: PhoneNote[], owner: Address, deps: SpendDeps & { engine: SpendEngine }): Promise<number> {
+export async function secureReceived(notes: PhoneNote[], owner: Address, deps: SpendDeps & { engine: SpendEngine; networks?: MoneyNetwork[] }): Promise<number> {
   if (!MONEY_SEND_LIVE) return 0;
   let moved = 0;
   for (const received of notes.filter((n) => needsSecuring(n) && !n.sweepPending)) {
-    const net = MONEY_NETWORKS.find((x) => x.chainId === received.chainId && x.pool.toLowerCase() === received.pool.toLowerCase());
-    if (!net) continue;
+    const net = networkOfNote(received, deps.networks);
+    if (!net || !provesOnPhone(net)) continue;
     try {
       if ((await spentOnChain(net, [received])).has(received.id)) continue;
       const plan = await planSecure({ received, net, owner, engine: deps.engine, client: deps.client });
@@ -780,7 +848,7 @@ export async function secureReceived(notes: PhoneNote[], owner: Address, deps: S
  * itself, landing late.
  */
 export async function retireNote(note: PhoneNote, net: MoneyNetwork, owner: Address, deps: SpendDeps): Promise<boolean> {
-  if (!deps.engine) return false;
+  if (!deps.engine || !provesOnPhone(net)) return false;
   if ((await spentOnChain(net, [note])).has(note.id)) return false;
   const secure = await planSecure({ received: note, net, owner, engine: deps.engine, client: deps.client });
   if (!secure.dryRun.ok) return false;
@@ -802,6 +870,8 @@ export type ClaimInfo = {
   received: PhoneNote;
   /** ready: landed and unclaimed. claimed: someone (maybe the sender) already moved it. pending: not in the vault yet. */
   state: ClaimState;
+  /** False when claiming it takes a post-quantum proof (a link from a new vault): it is claimed on gloam.trade. */
+  onPhone: boolean;
 };
 
 /**
@@ -816,7 +886,8 @@ export async function readClaimLink(text: string, owner: Address, engine: SpendE
   } catch (e) {
     throw new SpendRefused(e instanceof Error ? e.message : String(e));
   }
-  const net = MONEY_NETWORKS.find((n) => n.chainId === f.chainId && n.pool.toLowerCase() === f.pool.toLowerCase());
+  // The vault the link's payment is in: the new one, or the old one for a link made before the move.
+  const net = networkOfNote(f);
   if (!net) throw new SpendRefused("This link is for a network the app doesn't have yet. Open it on gloam.trade.");
   const token = [...net.stables, ...net.priced].find((t) => t.address.toLowerCase() === f.asset.toLowerCase()) ?? null;
   const received: PhoneNote = {
@@ -842,13 +913,14 @@ export async function readClaimLink(text: string, owner: Address, engine: SpendE
     c.readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [f.commitment] }).catch(() => null),
   ]);
   const state: ClaimState = spent.has(received.id) ? 'claimed' : seen === false ? 'pending' : 'ready';
-  return { net, token, amountWei: BigInt(f.amountWei), ...(f.note ? { note: f.note } : {}), received, state };
+  return { net, token, amountWei: BigInt(f.amountWei), ...(f.note ? { note: f.note } : {}), received, state, onPhone: provesOnPhone(net) };
 }
 
 /** Claims a link: all of it to a fresh note only this account knows (the same move as securing a received payment). */
 export async function planClaim(info: ClaimInfo, owner: Address, engine: SpendEngine, client?: PublicClient, now?: number): Promise<SecurePlan> {
   if (info.state === 'claimed') throw new SpendRefused('This link was already claimed.');
   if (info.state === 'pending') throw new SpendRefused("This payment hasn't landed yet. Try again in a minute.");
+  mustProveOnPhone(info.net, 'claim');
   return planSecure({ received: info.received, net: info.net, owner, engine, client, now });
 }
 
@@ -865,7 +937,7 @@ export type SentLink = { note: PhoneNote; net: MoneyNetwork; url: string; state:
  */
 export async function sentLinkState(note: PhoneNote, client?: PublicClient): Promise<SentLink | null> {
   if (!note.link || !note.id.startsWith('pay-')) return null;
-  const net = MONEY_NETWORKS.find((n) => n.chainId === note.chainId && n.pool.toLowerCase() === note.pool.toLowerCase());
+  const net = networkOfNote(note);
   if (!net) return null;
   if (note.secured) return { note, net, url: note.link, state: 'taken' };
   const c = client ?? clientFor(net);
@@ -882,6 +954,7 @@ export async function planTakeBack(link: SentLink, owner: Address, engine: Spend
   if (link.state === 'claimed') throw new SpendRefused('Someone already claimed this link.');
   if (link.state === 'taken') throw new SpendRefused('You already took this link back.');
   if (link.state === 'pending') throw new SpendRefused("This link's payment hasn't landed yet. Try again in a minute.");
+  mustProveOnPhone(link.net, 'takeBack');
   return planSecure({ received: link.note, net: link.net, owner, engine, client, now });
 }
 
@@ -923,7 +996,7 @@ export async function readRequestLink(text: string, engine: SpendEngine): Promis
     throw new SpendRefused(e instanceof Error ? e.message : String(e));
   }
   if (!tagPoint(r.to)) throw new SpendRefused('This request asks to be paid to a wallet address. Use Cash out for that.');
-  const net = MONEY_NETWORKS.find((n) => n.chainId === r.chainId);
+  const net = moneyNetwork(r.chainId);
   if (!net) throw new SpendRefused("This request is for a network the app doesn't have yet. Pay it on gloam.trade.");
   const token = [...net.stables, ...net.priced].find((t) => t.address.toLowerCase() === r.asset.toLowerCase());
   if (!token) throw new SpendRefused("This request asks for a coin the app doesn't list. Pay it on gloam.trade.");

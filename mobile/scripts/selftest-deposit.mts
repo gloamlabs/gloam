@@ -12,6 +12,12 @@
  *  - a wallet without the money is refused before any proof is made
  *  - sending refuses while MONEY_SEND_LIVE is off
  *
+ * Since 9 December 2026 deposits go into the new vaults, which check post-quantum
+ * proofs the phone can't make yet: planDeposit refuses on every real network and
+ * sends people to gloam.trade (money/pq), and the live new vault refuses the
+ * phone's Groth16 deposit. The machinery above is checked against Base's old
+ * vault as the phone ran it before the move (it still verifies Groth16).
+ *
  * Read only: GETs of the circuit files, eth_call / eth_simulateV1 / estimateGas.
  * Run: npx tsx scripts/selftest-deposit.mts
  */
@@ -19,7 +25,8 @@ import vm from 'node:vm';
 import { buildShieldBoundIntent, packGroth16Proof } from '@gloamtrade/sdk';
 import { encodeAbiParameters, encodeFunctionData, keccak256, numberToHex, pad, type Address, type Hex } from 'viem';
 
-import { MONEY_NETWORKS } from '../src/money/config';
+import { MONEY_NETWORKS, oldVaultNetwork, type MoneyNetwork } from '../src/money/config';
+import { OnTheWeb, PQ_COPY } from '../src/money/pq';
 import {
   approvalSteps,
   clientFor,
@@ -68,7 +75,10 @@ const engine: DepositEngine = {
     request<EngineAnswer['proveShield']>({ op: 'proveShield', secret: note.secret, commitment: note.commitment, amountWei: amountWei.toString(), asset, files: CIRCUITS.shield }),
 };
 
-const base = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+/** Base as the phone lists it: its new vault (post-quantum proofs). */
+const moved = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+/** Base's old vault as the phone ran it before the move: Groth16, live, so the deposit machinery runs end to end. */
+const base: MoneyNetwork = { ...oldVaultNetwork(moved)!, vault: 'new' };
 const eth = MONEY_NETWORKS.find((n) => n.chainId === 1)!;
 const usdc = depositTokens(base).find((t) => t.symbol === 'USDC')!;
 const amount = 1_250_000n;
@@ -160,7 +170,28 @@ ok(planned.simulation.ok && planned.calls.length === 2, 'plan: simulated');
 ok(planned.note.id === `1765000000000-${planned.note.commitment.slice(0, 10)}` && planned.note.scheme === 'poseidon' && planned.note.bound === true, 'plan: the web note id and fields');
 ok(planned.fee.coin === 'ETH' && planned.fee.cost !== null && planned.fee.route.kind === 'self', `plan: fee ${planned.fee.cost} wei, route ${planned.fee.route.kind}`);
 
-// 5. Sending is off.
+// 5. Since the move: no deposit from the phone, on any network, before anything is read or proved.
+for (const net of [...MONEY_NETWORKS, ...MONEY_NETWORKS.map((n) => oldVaultNetwork(n)!)]) {
+  let proved = false;
+  const watch: DepositEngine = { ...engine, makeNote: (...a) => ((proved = true), engine.makeNote(...a)) };
+  const e = await planDeposit(net, depositTokens(net)[0], 1n, fresh, watch, { client: null as never }).then(
+    () => null,
+    (x: unknown) => x,
+  );
+  ok(e instanceof OnTheWeb && e.message === PQ_COPY.add && !proved, `${net.name} ${net.vault} vault: Add goes to gloam.trade (${e instanceof Error ? e.message : e})`);
+}
+// The reason: the new vault does not take the phone's Groth16 deposit proof.
+const pqCalls = depositCalls(moved, usdc, amount, note.commitment, proof.proofBytes, approvalSteps(usdc, 0n, amount));
+const pqSim = await simulateDeposit(clientFor(moved), fresh, pqCalls, overrides);
+console.log(`new vault, Groth16 deposit: ok ${pqSim.ok}, ${pqSim.detail}`);
+ok(!pqSim.ok, `the new vault refuses a Groth16 deposit: ${pqSim.detail}`);
+const blocked = await executeDeposit({ ...planned, net: moved }, { store: null as never, keys: null as never, sendTx: async () => '0x' }).then(
+  () => null,
+  (e: Error) => e.message,
+);
+ok(blocked && (/switched off/.test(blocked) || blocked === PQ_COPY.add), 'executeDeposit never sends one into the new vault');
+
+// 6. Sending is off.
 const off = await executeDeposit(planned, { store: null as never, keys: null as never, sendTx: async () => '0x' }).then(
   () => null,
   (e: Error) => e.message,

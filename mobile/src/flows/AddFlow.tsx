@@ -18,6 +18,7 @@ import { BridgeInFlow } from '@/flows/BridgeIn';
 import { BRIDGE_SOURCES, bridgeSource, OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { MONEY_NETWORKS } from '@/money/config';
+import { DEPOSITS_ON_PHONE } from '@/money/deposit';
 import { load } from '@/storage';
 import { useDepositAddress } from '@/money/addresses';
 import { OwnWalletAdd } from '@/flows/OwnWalletAdd';
@@ -208,7 +209,17 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
               <Button label={`Bring it over from ${c.name}`} onPress={() => toBridge(c.name)} />
             </View>
           ) : (
-            <Deposit network={c.name} asset={c.asset} sample={c.name === 'Solana' ? DEPOSIT_SOLANA : DEPOSIT} note={`Send ${c.asset} on ${c.name}. The deposit is public; once it lands, where it goes next is not.`} />
+            <Deposit
+              network={c.name}
+              asset={c.asset}
+              sample={c.name === 'Solana' ? DEPOSIT_SOLANA : DEPOSIT}
+              // With real money it lands in the Gloam wallet; making it private takes a post-quantum proof, on gloam.trade for now.
+              note={
+                MONEY_LIVE && !DEPOSITS_ON_PHONE
+                  ? `Send ${c.asset} on ${c.name}. It lands in your Gloam wallet, which is public. Make it private on gloam.trade.`
+                  : `Send ${c.asset} on ${c.name}. The deposit is public; once it lands, where it goes next is not.`
+              }
+            />
           )}
           {/* With real money the balance updates by itself; the sample walks through the wait. */}
           {PREVIEW_MONEY || MONEY_LIVE ? null : (

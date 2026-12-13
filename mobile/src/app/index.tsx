@@ -69,6 +69,8 @@ export default function Home() {
     setOpen('receipt');
   };
   const shown = balanceOn(net);
+  // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
+  const oldVault = MONEY_LIVE ? money.holdings.filter((h) => h.vault === 'old' && (net === ALL || h.network === net)).reduce((s, h) => s + h.usd, 0) : 0;
   const chosen = NETWORKS.find((n) => n.name === net);
 
   // A request or claim link the app was opened with. It waits for sign-in, Face ID and anything
@@ -175,6 +177,24 @@ export default function Home() {
             {stack ? null : <SmallAmount value={arriving.usd} sealed={sealed} sign="+" coin={arriving.coin} />}
             </Press>
           </Animated.View>
+        ) : null}
+
+        {oldVault > 0 ? (
+          // Money from before the post-quantum move: counted above, listed apart in the balance, moved on gloam.trade.
+          <Press haptic="select" onPress={() => setOpen('balance')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="lock" size={20} color={p.text} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <T size={16} weight="medium">
+                {sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`}
+              </T>
+              <T size={14} tone="soft">
+                Move it on gloam.trade to keep using it
+              </T>
+            </View>
+            <Icon name="chevron" size={16} color={p.textFaint} />
+          </Press>
         ) : null}
 
         {money.status === 'nobackup' ? (
