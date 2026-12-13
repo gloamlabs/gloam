@@ -520,7 +520,7 @@ function linkHarness(opts: { saveFailsAt?: number; openFails?: boolean } = {}) {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/components/app/StarknetLinks.tsx", import.meta.url), "utf8");
   ok(/if \(needsPhrase\(fresh\) && !hasPhrase\(linkPhrase\)\) \{\s*setError\(PHRASE_AGAIN\);\s*return;/.test(src), "a resumed link that was to be locked asks for the phrase again, never makes it unlocked");
-  ok(/links\.linkDeps\(needsPhrase\(fresh\) \? \{ phrase: linkPhrase \} : \{\}\)/.test(src), "and the phrase goes to the link step only for that link");
+  ok(/links\.linkDeps\(\{ \.\.\.\(needsPhrase\(fresh\) \? \{ phrase: linkPhrase \} : \{\}\), spare: true, onSpare \}\)/.test(src), "and the phrase goes to the link step only for that link");
   for (const f of ["src/components/app/StarknetLinks.tsx", "src/components/app/StarknetClaimLanding.tsx", "src/components/app/ClaimPhrase.tsx", "src/lib/claimLock.ts"]) {
     const code = readFileSync(new URL(`../${f}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     ok(!code.includes("\u2014") && !/happy to/i.test(code), `${f}: no em dash, never "happy to"`);
