@@ -29,7 +29,14 @@
  *
  * `proxy` (browser only): gloam.trade's own RPC proxy for the chain
  * (lib/rpcProxy), asked after every public RPC and only for the read methods
- * it serves. It never takes a send. It rests like any other RPC.
+ * it serves. It never takes a send. It rests like any other RPC. It is not
+ * asked for a log range a public RPC refused as too wide or too big: the walk
+ * splits on that answer (lib/logRange) whatever the proxy says, and the proxy
+ * would only put the same range to the server's RPC, whose log limits are no
+ * wider (dRPC's free plan refuses more than 10,000 blocks with an HTTP 400),
+ * and then to the same public RPC. On 13 Dec 2026 one wallet history on
+ * Robinhood Chain sent about a hundred such reads to the proxy in eleven
+ * minutes, every one wasted.
  */
 import {
   BaseError,
@@ -42,6 +49,7 @@ import {
   type HttpTransportConfig,
   type Transport,
 } from "viem";
+import { isRangeError } from "./logRange";
 import { NO_LOG_RPCS, NO_SEND_RPCS } from "./networks";
 import { RPC_PROXY_MAX_BATCH, RPC_PROXY_METHODS } from "./rpcProxy";
 
@@ -165,6 +173,8 @@ export function rpcListTransport(urls: readonly string[], config: HttpTransportC
       for (let pass = 0; pass < passes; pass++) {
         if (pass > 0) await sleep(retryDelay * 2 ** (pass - 1));
         for (const i of rpcOrder(list, args.method, Date.now(), proxy)) {
+          // a log range a public RPC refused: the walk splits it, the proxy cannot serve it wider
+          if (list[i] === proxy && args.method === "eth_getLogs" && answer && isRangeError(answer)) continue;
           try {
             return (await ask(i, args, options)) as never;
           } catch (e) {
