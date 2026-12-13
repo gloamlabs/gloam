@@ -184,6 +184,7 @@ import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS, SIGN_IN_WORDS } from "@/lib/em
 import { embeddedAvailability, onEmbeddedAvailability } from "@/lib/turnkeyBridge";
 import { moveModeFromParam, searchWithMoveMode } from "@/lib/vaultNav";
 import { OWN_GLOAM_ADDRESS_NOTE, cashOutHandoff, classifyPayRecipient, isOwnGloamAddress, isWalletRecipient } from "@/lib/payRecipient";
+import { ensNormalizeLoaded, loadEnsNormalize, onEnsNormalizeLoaded } from "@/lib/ensNormalize";
 import { useEnsAddress } from "@/hooks/useEnsAddress";
 import { lookupGloamName, useGloamName } from "@/hooks/useGloamName";
 import { GloamNameCard } from "./GloamNameCard";
@@ -308,13 +309,11 @@ export function MoveView() {
   useProverWarm(network, mode === "cashout" ? CASH_OUT_CIRCUITS : TRANSFER_CIRCUITS, isConnected);
   // Payment request links (lib/paymentRequest, mode=pay) open Send with the
   // recipient, amount and token filled in. Read once; the payer still sends.
+  const [firstRequestParams] = useState(() =>
+    typeof window === "undefined" ? null : requestParamsFrom(window.location.search, window.location.hash)
+  );
   const [request, setRequest] = useState<PaymentRequest | null>(() =>
-    typeof window === "undefined"
-      ? null
-      : readPaymentRequest(
-          requestParamsFrom(window.location.search, window.location.hash),
-          network.key
-        )
+    firstRequestParams ? readPaymentRequest(firstRequestParams, network.key) : null
   );
   // A partner's link code (p=): their name from their Gloam account, once the server says the code is live.
   const partnerLink = usePartnerLink(request?.partnerCode ?? null);
@@ -418,10 +417,14 @@ export function MoveView() {
   const [claimPreview, setClaimPreview] = useState<{ text: string; note?: string } | null>(null);
   const [payStyle, setPayStyle] = useState<PayStyle>("direct");
   const [recipientTag, setRecipientTag] = useState(() => request?.to ?? "");
+  // ENS normalization loads on the first text shaped like a name (lib/ensNormalize): the To
+  // field is read again once it is there.
+  const ensReady = useSyncExternalStore(onEnsNormalizeLoaded, () => ensNormalizeLoaded() !== null, () => false);
   // A 0x address or an ENS name in the To field is not paid with a note: Pay offers
   // Cash out to that wallet instead (lib/payRecipient). The name is looked up on Ethereum mainnet,
   // for the address it sets for this network (useEnsAddress).
-  const payRecipient = useMemo(() => classifyPayRecipient(recipientTag), [recipientTag]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- read again once ENS normalization has loaded (ensReady)
+  const payRecipient = useMemo(() => classifyPayRecipient(recipientTag), [recipientTag, ensReady]);
   /**
    * What the To box holds, picked in its dropdown: a Gloam name (typed without "@"),
    * a Gloam address, or a wallet (0x or ENS). Pasting a Gloam (gloamr) or 0x address, or an
@@ -642,6 +645,29 @@ export function MoveView() {
   useEffect(() => {
     shownRequest.current = request;
   }, [request]);
+  // A request link naming an ENS name, read before ENS normalization had loaded, is read
+  // again once it has: the name in its normalized form, or left out with its reason, as it
+  // always was. Only while that first request is still the one shown.
+  const firstRequest = useRef(request);
+  useEffect(() => {
+    const first = firstRequest.current;
+    if (!first || first.toKind !== "ens" || !firstRequestParams || ensNormalizeLoaded()) return;
+    let live = true;
+    void loadEnsNormalize()
+      .then(() => {
+        if (!live || shownRequest.current !== first) return;
+        const again = readPaymentRequest(firstRequestParams, network.key);
+        if (!again || (again.to === first.to && again.toKind === first.toKind && again.problems.join("\n") === first.problems.join("\n"))) return;
+        setRequest(again);
+        setRecipientTag((tag) => (tag === first.to ? (again.to ?? "") : tag));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // the first request only, once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // A request link opened in a tab that already shows Pay only changes the
   // fragment, so pick it up here too.

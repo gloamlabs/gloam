@@ -1,6 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Logo } from "@/components/Logo";
@@ -9,7 +8,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { SealedField } from "@/components/ui/SealedField";
 import { Spinner } from "@/components/ui/Spinner";
 import { EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
-import { getActiveTurnkeyAccount, signOutEmbedded } from "@/lib/turnkeyBridge";
+import { signOutEmbedded } from "@/lib/turnkeyBridge";
 import {
   discoverWallets,
   portal,
@@ -22,15 +21,15 @@ import {
   type WalletChoice,
 } from "./client";
 import { Home } from "./Home";
+import { settledTurnkeyAccount } from "./kitState";
+import PartnerEmailSignIn from "./PartnerEmailSignIn";
+import { PartnerKitGate } from "./PartnerKitGate";
 import { KeysPanel } from "./KeysPanel";
 import { LinksPanel } from "./LinksPanel";
 import { findLogo, Profile, xLooksRight } from "./Profile";
 import { Reports, TierSwitch } from "./Reports";
 import { SettingsPanel } from "./SettingsPanel";
 import { Field, Notice, shortAddr } from "./ui";
-
-// Email sign-in goes through a Gloam wallet (Turnkey): the kit only loads when Gloam wallets are on.
-const PartnerEmailSignIn = dynamic(() => import("./PartnerEmailSignIn"), { ssr: false });
 
 /** `removed`: Gloam removed this wallet's last account; it can make a new one. */
 type Session = { wallet: string; partner: PartnerAccount | null; removed?: { name: string; removedAt: number } | null };
@@ -763,15 +762,17 @@ export function PartnerDashboard() {
   const signOut = useCallback(async () => {
     await portal("/session", { method: "DELETE" }).catch(() => null);
     // signed in with email: end the Gloam wallet's session too, so the next person starts fresh
-    const embedded = getActiveTurnkeyAccount();
+    // (the kit loads beside the page for a stored sign-in: a Sign out pressed first waits for it)
+    const embedded = await settledTurnkeyAccount();
     if (embedded && session && embedded.address.toLowerCase() === session.wallet.toLowerCase()) {
       await signOutEmbedded().catch(() => undefined);
     }
     setSession(null);
   }, [session]);
 
+  let view: React.ReactNode;
   if (session === undefined) {
-    return (
+    view = (
       <div className="flex min-h-dvh items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3" role="status">
           <span className="livedot h-2 w-2 rounded-full bg-foreground/60" />
@@ -779,10 +780,10 @@ export function PartnerDashboard() {
         </div>
       </div>
     );
-  }
-  if (!session) return <SignIn onSignedIn={() => void load()} initialError={error} />;
-  if (!session.partner) {
-    return (
+  } else if (!session) {
+    view = <SignIn onSignedIn={() => void load()} initialError={error} />;
+  } else if (!session.partner) {
+    view = (
       <Onboard
         wallet={session.wallet}
         removed={session.removed}
@@ -790,13 +791,21 @@ export function PartnerDashboard() {
         onDone={(p) => setSession({ wallet: session.wallet, partner: p })}
       />
     );
+  } else {
+    view = (
+      <Dashboard
+        session={session as Session & { partner: PartnerAccount }}
+        onSignOut={signOut}
+        onPartner={(p) => setSession({ wallet: session.wallet, partner: p })}
+        onGone={load}
+      />
+    );
   }
+  // Email sign-in (Gloam wallets): the kit loads beside the page, only when it is needed (PartnerKitGate).
   return (
-    <Dashboard
-      session={session as Session & { partner: PartnerAccount }}
-      onSignOut={signOut}
-      onPartner={(p) => setSession({ wallet: session.wallet, partner: p })}
-      onGone={load}
-    />
+    <>
+      {EMBEDDED_WALLETS && <PartnerKitGate />}
+      {view}
+    </>
   );
 }

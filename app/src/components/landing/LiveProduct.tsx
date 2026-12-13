@@ -1,10 +1,12 @@
 "use client";
 
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { useState, type ReactNode } from "react";
 import { SealDots } from "@/components/ui/SealDots";
+
+/* eslint-disable @next/next/no-img-element -- small static logos with their WebP copies (lib/logoImage), not the image service */
 
 /**
  * The three product cards on the landing, as small working demos. Each card has
@@ -18,7 +20,7 @@ type View = "you" | "public";
 const fmt = (n: number) => n.toLocaleString("en-US");
 
 function Token({ src }: { src: string }) {
-  return <Image src={src} alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full" />;
+  return <img {...logoImg(src, 20)} alt="" width={20} height={20} loading="lazy" decoding="async" className="h-5 w-5 shrink-0 rounded-full" />;
 }
 
 function Hidden() {

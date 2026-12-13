@@ -284,13 +284,17 @@ jobs:
       # wallet sees and spends none of the first's, the first account goes to its owner on
       # evidence only, backups stay per account. In-memory storage and a stand-in backup service.
       # The Turnkey kit loads only for a stored sign-in or a Sign in tap, and what needs it
-      # (the create-a-wallet sheet, the Solana sync behind its flag) renders inside it.
+      # (the create-a-wallet sheet, the Solana sync behind its flag) renders inside it; on
+      # the partner portal too, where a Sign out waits for it to say who is signed in.
+      # ENS normalization loads only for a name: Pay and a request link read it again then.
       - name: App account self-tests
         working-directory: app
         run: |
           ../mcp/node_modules/.bin/tsx scripts/selftest-account-scope.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-kit-load.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-pay-recipient.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-request-wallet.mts
           # wallet notes (NEXT_PUBLIC_WALLET_NOTES): off changes nothing, refused signers, the
           # check, and a fresh browser's rebuild from a stand-in chain. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes.mts
@@ -341,11 +345,13 @@ jobs:
       # The public site, from its source: every page that sets its own openGraph still
       # shares with a picture, next/link only points at Next pages (a static page
       # there is prefetched into a 404), and every table scrolls inside itself on a phone.
+      # Every token, network and chain logo has its small WebP copies, which the app draws.
       - name: App site self-tests
         working-directory: app
         run: |
           ../mcp/node_modules/.bin/tsx scripts/selftest-share-cards.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-site-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-logo-webp.mts
 
       # The /transparency ledger: a lagging node's older head never moves the scan back
       # or counts an event twice. On Robinhood Chain (mainnet and testnet) each vault is

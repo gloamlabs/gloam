@@ -208,7 +208,8 @@ export function CursorReveal({ className = "" }: { className?: string }) {
       img.src = src;
       return img;
     };
-    const logos = [loadImg("/brand/logos/usdg.png"), loadImg("/brand/logos/pathusd.svg")];
+    // USDG's 128 px copy (scripts/brand/make-logo-webp.mjs): coins draw it at most 48 px wide, at up to 2x
+    const logos = [loadImg("/brand/logos/usdg-128.webp"), loadImg("/brand/logos/pathusd.svg")];
 
     const layer = document.createElement("canvas");
     const lctx = layer.getContext("2d");

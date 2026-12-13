@@ -1,5 +1,11 @@
 import { redirect } from "next/navigation";
 
+/**
+ * Runs per request (it reads the query) as a function: in Frankfurt, like the Vault
+ * page it sends people to. It only redirects; it reads no store.
+ */
+export const preferredRegion = "fra1";
+
 // Trade now lives in the Vault hub. Preserve market/path/side params.
 export default async function TradePage({
   searchParams,

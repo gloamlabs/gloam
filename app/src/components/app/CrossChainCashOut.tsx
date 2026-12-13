@@ -24,14 +24,15 @@ import {
 } from "@/lib/cashOutCrossChain";
 import { signInTo } from "@/lib/embeddedWallet";
 import { FitText } from "@/components/ui/FitText";
+import { logoImg } from "@/lib/logoImage";
 
 function ChainLogo({ id, size = 18 }: { id: number; size?: number }) {
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogo(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogo(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }

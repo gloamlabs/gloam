@@ -9,7 +9,8 @@
  * so the classifier stays pure.
  */
 import { getAddress, isAddress, type Address } from "viem";
-import { normalize, toCoinType } from "viem/ens";
+import { toCoinType } from "viem/ens";
+import { ensNormalizeLoaded, loadEnsNormalize } from "./ensNormalize";
 import { classicAddress, isReceiveTag } from "./receiveTag";
 import { nameFromPayInput } from "./gloamNames";
 
@@ -21,7 +22,11 @@ export type PayRecipient =
   | { kind: "address"; address: Address }
   /** 40 hex digits after 0x, mixed case, wrong checksum: probably a typo. */
   | { kind: "badAddress" }
-  /** Looks like an ENS name; `name` is its normalized form, to resolve. */
+  /**
+   * Looks like an ENS name; `name` is its normalized form, to resolve. Until the
+   * normalizer has loaded (lib/ensNormalize) it is the text lowercased, and a name
+   * normalization then refuses becomes "other" (ensCandidate).
+   */
   | { kind: "ens"; name: string }
   /** A Gloam name ("@duke"), lowercased, to look up for the Gloam address it pays (lib/gloamNames). */
   | { kind: "name"; name: string }
@@ -29,10 +34,20 @@ export type PayRecipient =
 
 const HEX_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
+/** ASCII text with a character no ENS name can hold anywhere (ENSIP-15): "/", ":", "<", "@" and the like. */
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+const NEVER_IN_ASCII_NAME = /[^A-Za-z0-9$'_.-]/;
+
 /**
  * A name worth looking up: no spaces, labels separated by dots, none empty,
  * the last one a real top-level label (letters, not a number like "1.5"), and
  * ENS normalization accepts it. Returns the normalized name, or null.
+ *
+ * The normalizer loads on the first text shaped like a name (lib/ensNormalize).
+ * Until it is there, such text counts as a name, lowercased, unless it is ASCII
+ * with a character no name can hold; once it is, callers that re-read on its
+ * arrival (onEnsNormalizeLoaded) get the exact answer, and a lookup normalizes
+ * first (hooks/useEnsAddress), so no name is ever looked up unnormalized.
  */
 export function ensCandidate(input: string): string | null {
   const text = input.trim();
@@ -41,6 +56,12 @@ export function ensCandidate(input: string): string | null {
   if (labels.some((l) => l === "")) return null;
   const last = labels[labels.length - 1]!;
   if (last.length < 2 || /^\d+$/.test(last)) return null;
+  const normalize = ensNormalizeLoaded();
+  if (!normalize) {
+    if (ASCII_ONLY.test(text) && NEVER_IN_ASCII_NAME.test(text)) return null;
+    void loadEnsNormalize().catch(() => {});
+    return text.toLowerCase();
+  }
   try {
     return normalize(text);
   } catch {

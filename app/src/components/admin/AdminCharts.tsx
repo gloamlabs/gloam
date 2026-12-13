@@ -15,6 +15,7 @@ import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
 import { useWidth } from "./charts";
 import { fmtDay, fmtUsd, fmtUsdShort, fmtWhen, n } from "./format";
 import { Empty } from "./ui";
+import { logoImg } from "@/lib/logoImage";
 
 function ago(ts: number): string {
   const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
@@ -32,10 +33,10 @@ function LogoPair({ id, size, dark }: { id: number; size: number; dark: boolean 
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={`/brand/chains/${id}.png`} alt="" width={size} height={size} className={`h-full w-full object-cover ${dark ? "dark:hidden" : ""}`} />
+      <img {...logoImg(`/brand/chains/${id}.png`, size)} alt="" width={size} height={size} className={`h-full w-full object-cover ${dark ? "dark:hidden" : ""}`} />
       {dark && (
         // eslint-disable-next-line @next/next/no-img-element -- small local logos
-        <img src={`/brand/chains/${id}-dark.png`} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+        <img {...logoImg(`/brand/chains/${id}-dark.png`, size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
       )}
     </span>
   );
@@ -51,7 +52,7 @@ export function ChainMark({ net, size = 28 }: { net: GloamNetwork | "solana" | "
     return (
       <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
         {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-        <img src={net === "starknet" ? STARKNET_MARK : ELYSIUM_LOGO} alt="" width={size} height={size} className="h-full w-full object-cover" />
+        <img {...logoImg(net === "starknet" ? STARKNET_MARK : ELYSIUM_LOGO, size)} alt="" width={size} height={size} className="h-full w-full object-cover" />
       </span>
     );
   }
