@@ -142,7 +142,11 @@ jobs:
       # /transparency) count its old and new vault together: deposits, cash-outs, volume,
       # fees and holdings from both, a wallet in both once, a move from the old vault to the
       # new one in no count, and a network with no old vault read as before. Stubbed chain
-      # and Redis; no network.
+      # and Redis; no network. The admin Overview's fees waiting to collect: every mainnet's
+      # post-quantum and old vault read, with the switch to the new vaults off and on, each
+      # asset in its own decimals (18 for USDT and USDC on BNB Chain), and a vault whose read
+      # fails unavailable, never 0; and its Recent activity, 25 a page after a cursor, every
+      # row once, private payments still Hidden.
       - name: App vault figures self-tests
         working-directory: app
         run: |
@@ -151,6 +155,8 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-public-stats.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-pricing.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-view.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
+          NEXT_PUBLIC_PQ_VAULTS=1 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
 
       # Restoring a notes backup file (lib/shield importNotesBackup): made-up notes left out,
       # one the vault has not seen kept out of the balance, each rebuilt under a new id with
