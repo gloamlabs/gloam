@@ -10,7 +10,8 @@ import { useSignMessage } from "wagmi";
 import { WalletNotesError } from "@gloamtrade/sdk";
 import { useAppAccount } from "@/lib/demo";
 import { EMBEDDED_CONNECTOR_ID, signInTo } from "@/lib/embeddedWallet";
-import { RecoveryError } from "@/lib/recovery";
+import { PROMPT_DID_NOT_OPEN } from "@/lib/passkey";
+import { RecoveryError, noPasskeyRecovery } from "@/lib/recovery";
 import { publicClientFor } from "@/lib/rhClient";
 import { isTempoWallet } from "@/lib/tempoWallet";
 import {
@@ -29,7 +30,14 @@ import { useNetwork } from "./NetworkProvider";
 type Message = { tone: "ok" | "error"; text: string } | null;
 type Busy = "wallet" | "passkey-new" | "passkey" | "find" | "deep" | "off" | null;
 
-function errorText(e: unknown): string {
+function errorText(e: unknown, signatureOn: boolean): string {
+  // The passkey errors come from the backup's code: they name the backup, and point at the wallet, offered here only with "wallet"
+  if (noPasskeyRecovery(e)) {
+    return `This browser or passkey can't make wallet notes. Use Chrome, Safari or Edge with a passkey saved to your Google or Apple account${signatureOn ? ", or use your wallet" : ""}.`;
+  }
+  if (!signatureOn && e instanceof Error && e.message === PROMPT_DID_NOT_OPEN) {
+    return "The passkey prompt didn't open in this browser. Nothing changed. Open gloam.trade in Safari or Chrome.";
+  }
   if (e instanceof WalletNotesError || e instanceof RecoveryError) return e.message;
   const m = e instanceof Error ? e.message : "";
   if (/reject|denied|cancel/i.test(m)) return "The request was closed. Nothing changed.";
@@ -83,7 +91,7 @@ export function WalletNotesCard() {
     try {
       setMessage({ tone: "ok", text: await task() });
     } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
+      setMessage({ tone: "error", text: errorText(e, signatureOn) });
     } finally {
       setBusy(null);
     }
