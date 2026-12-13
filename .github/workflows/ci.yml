@@ -59,6 +59,19 @@ jobs:
           NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
           NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134300000 NEXT_PUBLIC_BNB_LIVE_SINCE="21 November 2026" ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
 
+      # Reads: each chain's public RPCs as one list, the history RPC split, and
+      # gloam.trade's RPC proxy (/api/rpc/[chainId]): what it serves, the node's own
+      # answers passed on, a log range the public RPC refused split without a proxy
+      # round trip, and a batched upstream's whole-request error read as the node said
+      # it (a 429 as rate limited, not a 502 with no reason). Fetch is stubbed.
+      - name: App RPC self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-list.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-read-transport.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy-logs.mts
+
       # The relay's revert limits (one sender's share, one note's two tries an hour on
       # every network) and screening on the bridge and cross-chain cash-out routes (a
       # Solana recipient or payer screened too), against fake chains; private Montra

@@ -6,6 +6,8 @@
 
 ## 0.16.1 (13 December 2026)
 
+**Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.
+
 **Private swaps on BNB Chain.** `gloam_swap_quote`, `gloam_execute_private_swap` and `gloam_finish_swap` work on BNB Chain mainnet through its post-quantum swap router (`GloamVaultSwapV4c`, `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, deployed 11 December 2026, owned by the Gloam Owner Safe; internal review only): USDT, USDC and BNB, any one for another, on Uniswap v4. BDX is not swappable. The network text lists BNB Chain among the swap networks.
 
 **Relay requests gzipped.** A post-quantum private swap or payment sent through the Gloam relay goes gzipped, about half the bytes (from `@gloamtrade/sdk` 0.15.1). A relay that refuses gzip gets the plain body.
