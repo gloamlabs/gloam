@@ -152,11 +152,13 @@ test("success dialogs show two places", () => {
   assert.match(send, /setSentAmount\(displayAmount\(value, decimals\)\);/);
 });
 
-test("the fee and You get lines show two places; Max and the claim code's share text keep every unit", () => {
+test("the fee and You get lines: two places for a stablecoin, up to six for ETH on Cash out; Max and the claim code's share text keep every unit", () => {
   assert.match(move, /const maxEth = selected\s*\?\s*formatUnits\(BigInt\(selected\.amountWei\), assetDecimals\(selected\.asset\)\)/);
   assert.match(move, /onMax=\{\(\) => setSendAmount\(maxEth\)\}/);
   assert.match(move, /fee: \$\{formatAssetLabel\(cashOutFee, selected\.asset\)\}/);
-  assert.match(move, /\{formatAssetAmount\(cashOutAmount - outFee, selected\.asset\)\}/);
+  // You get on Cash out: two places for a stablecoin, up to six for ETH and the like (0.0699 ETH, never 0.06), cut down
+  assert.match(move, /\{cashOutAmountText\(cashOutAmount - outFee, selected\.asset\)\}/);
+  assert.match(move, /function cashOutAmountText\(raw: bigint, asset: string\): string \{\s*const places = summaryDecimals\(asset\);\s*return places > 2 \? amountDown\(raw, assetDecimals\(asset\), places\) : formatAssetAmount\(raw, asset\);/);
   assert.match(move, /exact: `\$\{formatAssetAmountExact\(w\.paymentNote\.amountWei, w\.paymentNote\.asset\)\} \$\{assetLabel\(w\.paymentNote\.asset\)\}`/);
   assert.match(move, /shareLabel=\{shareAmountLabel\?\.exact\}/);
 });
