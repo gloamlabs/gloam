@@ -24,6 +24,9 @@
  *  - a balance spent elsewhere: nothing sent in its place, the rest to pay
  *  - an unreadable chain: nothing sent while a part may be on its way
  *  - a slow confirmation, a revert: looked up, never guessed
+ *  - from a partner's link: the code goes with the first part only, on every
+ *    try of it, so the partner counts one payment (and one flat fee), not one
+ *    per part, however the run goes
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts
  */
@@ -288,8 +291,12 @@ await test("every part goes once, each from its own balance, and lands", async (
     [w.notes.get("b")!.nullifier, w.notes.get("a")!.nullifier],
     "497.37 then 104.23, one send each"
   );
-  assert.ok(w.relay.calls.every((c) => c.partnerCode === "acme"), "the link's code goes with each part");
-  assert.equal(w.settled.length, 2, "each part is counted to the link once it lands");
+  assert.deepEqual(
+    w.relay.calls.map((c) => c.partnerCode),
+    ["acme", undefined],
+    "the link's code goes with the first part only"
+  );
+  assert.deepEqual(w.settled, [end.parts[0]!.hash], "so the partner counts one payment, not two");
   assert.equal(w.notes.get("b")!.status, "recovered");
   assert.equal(w.notes.get("a")!.status, "recovered");
   assert.equal(w.saved.length, 1, "one change, from the last part");
@@ -467,6 +474,63 @@ await test("a part whose code can't be kept is not sent", async () => {
   assert.equal(w.relay.calls.length, 0);
   assert.match(end.parts[0]!.error!, /Nothing was sent/);
   assert.equal([...w.notes.values()].filter((n) => n.sweepPending).length, 0, "nothing kept for it either");
+});
+
+// ---------------------------------------------------------------- a partner's link counts one payment
+
+await test("from a partner's link: one payment counts once, with four parts", async () => {
+  const w = world(dukes());
+  const end = await M.runMultiNotePayment(runFor(w, usd("617"), { partnerCode: "acme" }), w.deps);
+  assert.ok(M.multiPayDone(end));
+  assert.equal(end.parts.length, 4);
+  assert.deepEqual(
+    w.relay.calls.map((c) => c.partnerCode),
+    ["acme", undefined, undefined, undefined],
+    "one code for the payment, on its first part"
+  );
+  assert.equal(w.settled.length, 1, "one count asked for");
+  assert.equal(w.settled[0], end.parts[0]!.hash, "for the part that carried the code");
+  assert.deepEqual(
+    end.parts.map((p) => M.partnerCodeFor(end, p)),
+    ["acme", undefined, undefined, undefined]
+  );
+  assert.equal(M.partnerCodeFor({}, { index: 1 }), undefined, "no link, no code");
+});
+
+await test("from a partner's link: a retried first part keeps the code, the rest never gets it", async () => {
+  const w = world(dukes());
+  // part 1's reply is lost before it went out, then part 2 is refused
+  w.relay.script = ["lost-before-sending", "ok", "refuse"];
+  const run = runFor(w, usd("550"), { partnerCode: "acme" });
+  const first = await M.runMultiNotePayment(run, w.deps);
+  assert.equal(first.parts[0]!.state, "unknown");
+  assert.equal(w.settled.length, 0, "nothing counted while nothing landed");
+  const mid = await M.runMultiNotePayment(first, w.deps);
+  assert.equal(mid.parts[0]!.state, "landed");
+  assert.equal(mid.parts[1]!.state, "failed");
+  const end = await M.runMultiNotePayment(mid, w.deps);
+  assert.ok(M.multiPayDone(end), "Send the rest paid it");
+  assert.deepEqual(
+    w.relay.calls.map((c) => [c.nullifier, c.partnerCode]),
+    [
+      [w.notes.get("b")!.nullifier, "acme"],
+      [w.notes.get("b")!.nullifier, "acme"],
+      [w.notes.get("a")!.nullifier, undefined],
+      [w.notes.get("a")!.nullifier, undefined],
+    ],
+    "both tries of part 1 carry it; neither try of part 2 does"
+  );
+  assert.equal(w.settled.length, 1, "counted once, for the part 1 that landed");
+  assert.ok(landedOnce(w));
+});
+
+await test("from a partner's link: a partly sent payment still counts once", async () => {
+  const w = world(dukes());
+  w.relay.script = ["ok", "refuse"];
+  const end = await M.runMultiNotePayment(runFor(w, usd("550"), { partnerCode: "acme" }), w.deps);
+  assert.equal(end.parts[0]!.state, "landed");
+  assert.equal(end.parts[1]!.state, "failed");
+  assert.deepEqual(w.settled, [end.parts[0]!.hash], "part 1 landed: the payment is counted once");
 });
 
 await test("a run starts only for a Gloam address", () => {

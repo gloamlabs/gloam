@@ -30,6 +30,12 @@
  *
  * Payments sent together can be linked by their timing on chain. The amounts
  * and who is paid stay hidden, as for one payment.
+ *
+ * From a partner's link, the payment counts to the partner once: its code goes
+ * to the relay with the first part only (partnerCodeFor), so the partner's
+ * count and its flat fee per private payment (lib/partners) are one payment's,
+ * not one per part. Part 1 always goes first and the run never sends a later
+ * part before it lands, so a payment that lands at all is counted.
  */
 import type { Address, Hex } from "viem";
 import { MULTI_NOTE_MAX_PARTS, newPaymentPartId, planMultiNotePayment, randomNoteSeed, type MultiNotePlan, type ProofSystem } from "@gloamtrade/sdk";
@@ -141,10 +147,22 @@ export type MultiPayRun = {
   toLabel: string;
   /** The payer's private note, carried by every part. */
   note?: string;
-  /** A partner's link code: each part is counted to it once it lands. */
+  /** A partner's link code: the payment is counted to it once, with its first part (partnerCodeFor). */
   partnerCode?: string;
   parts: MultiPayPart[];
 };
+
+/** The part that carries a partner's link code: the first, which always goes (and lands) before the others. */
+export const PARTNER_COUNTED_PART = 1;
+
+/**
+ * The partner code `part` goes to the relay with: the run's code for the first
+ * part, none for the others. One payment from several balances counts to the
+ * partner as one payment, whatever the number of parts.
+ */
+export function partnerCodeFor(run: Pick<MultiPayRun, "partnerCode">, part: Pick<MultiPayPart, "index">): string | undefined {
+  return part.index === PARTNER_COUNTED_PART ? run.partnerCode : undefined;
+}
 
 /** A run for a plan of two or more parts, nothing tried yet. */
 export function startMultiPayRun(
@@ -317,7 +335,7 @@ export type MultiPayDeps = {
   dropNote: (id: string) => void;
   saveLink: (l: SentLink) => Promise<void>;
   removeLink: (id: string) => Promise<void>;
-  /** A part landed: counted to the partner's link it came from (lib/partnerLinkClient). */
+  /** The part that carries the link's code landed: the payment is counted to the partner (lib/partnerLinkClient). */
   settlePartner: (r: { chainId: number; txHash: Hex }) => void;
   /** The run changed: a copy, safe to keep in state. */
   onUpdate: (run: MultiPayRun) => void;
@@ -402,7 +420,7 @@ export async function runMultiNotePayment(start: MultiPayRun, deps: MultiPayDeps
       if (other !== attempt && other.linkId) void deps.removeLink(other.linkId).catch(() => undefined);
     }
     set(part, { state: "landed", hash, error: undefined });
-    if (run.partnerCode && hash) deps.settlePartner({ chainId: run.chainId, txHash: hash });
+    if (partnerCodeFor(run, part) && hash) deps.settlePartner({ chainId: run.chainId, txHash: hash });
     memos.push(
       (async () => {
         try {
@@ -542,11 +560,12 @@ export async function runMultiNotePayment(start: MultiPayRun, deps: MultiPayDeps
     set(part, { state: "sending" });
     status(part, "Sending through the Gloam relay…");
     let hash: Hex;
+    const partnerCode = partnerCodeFor(run, part);
     try {
       hash = await deps.relayTransfer({
         chainId: run.chainId,
         ...prepared.transfer,
-        ...(run.partnerCode ? { partnerCode: run.partnerCode } : {}),
+        ...(partnerCode ? { partnerCode } : {}),
       });
     } catch (e) {
       if (splitMaybeSent(e, true)) {

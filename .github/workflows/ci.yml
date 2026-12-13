@@ -349,7 +349,9 @@ jobs:
       # 18 decimals to the wei. Each part sent once from its own balance against a fake chain
       # and a stubbed relay: a refused part 2 after part 1 landed says what was sent and sends
       # the rest from the same balance, a lost reply is looked up on chain before anything is
-      # sent again, and a balance spent elsewhere is never replaced. No network.
+      # sent again, and a balance spent elsewhere is never replaced. From a partner's link the
+      # code goes with the first part only (every try of it), so the partner counts one payment
+      # and one flat fee, not one per part. No network.
       - name: App pay from several balances self-tests
         working-directory: app
         run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts

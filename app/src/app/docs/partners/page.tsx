@@ -842,7 +842,10 @@ https://gloam.trade/app/vault?tab=swap#from=0x5fc5360D0400a0Fd4f2af552ADD042D716
           and counts it only if it is a real action in Gloam&apos;s vault that fits
           the link: a private payment or a cash out to a wallet for a pay link, a
           private swap through Gloam&apos;s router for a swap link. A transaction
-          counts once, for one partner, within seven days of landing. A transaction
+          counts once, for one partner, within seven days of landing. A payment
+          the Gloam app sends from several of the payer&apos;s balances goes as a
+          few private payments to the same person; your code goes with the first
+          of them only, so it counts as one payment, with one fee. A transaction
           that landed can&apos;t be tied to a code afterwards: a relay-sent one
           counts only from the ties the relay made when it sent it, and a
           wallet registration counts only if it was made before anyone could read
