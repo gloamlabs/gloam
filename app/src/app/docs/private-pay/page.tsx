@@ -84,6 +84,37 @@ export default function DocsPrivatePayPage() {
         timing on chain. A claim link still comes from one note.
       </p>
 
+      <h2 id="short-addresses">Short addresses</h2>
+      <p>
+        A post-quantum Gloam address (<code>gloamr2.…</code>) is about 1,700
+        characters, because it carries an ML-KEM-768 key. Its short form,{" "}
+        <code>gloamr3.…</code>, is 36: it says where that key is written on
+        Base. Paying one reads the key from Base, checks it is exactly the key
+        the short address names and a whole Gloam address, and seals the
+        payment to it. One that is not written, or holds anything else, is
+        refused before anything is proved. Older <code>gloamr2.…</code> and{" "}
+        <code>gloamr1.…</code> addresses keep working.
+      </p>
+      <ul>
+        <li>
+          <strong>Public for good.</strong> Making a short address writes the
+          full address to Base, where anyone can read it, as a Gloam name does.
+          It says nothing about who pays it or how much.
+        </li>
+        <li>
+          <strong>Who sees a lookup.</strong> The app reads Base through
+          Base&apos;s public RPCs, never through gloam.trade, and Gloam keeps
+          no record of lookups. The RPC you read through sees which short
+          address you looked up, as it does for a name.
+        </li>
+        <li>
+          <strong>Who pays to make one.</strong> The Gloam relay writes it once
+          per address, a fraction of a cent on Base. Your Receive card shows
+          the short form once it reads back from the chain, and the full
+          address until then.
+        </li>
+      </ul>
+
       <h2>Claim links you send</h2>
       <p>
         No Gloam address? Pick <strong>Claim link</strong> under To and you

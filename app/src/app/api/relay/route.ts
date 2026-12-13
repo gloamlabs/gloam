@@ -20,6 +20,7 @@ import {
   relayTransfer,
   relayUnshield,
   relayMove,
+  relayShortAddress,
   vaultNetwork,
   relayVaultSwap,
   relayVaultSwapExit,
@@ -48,7 +49,10 @@ export async function GET() {
  * payment (commitments[0]), null when the relay has no memo secret: sent back
  * as `ticket` with that payment's memo, it gets the payer's own few messages.
  * Also action "gas-station" with { wallet, step }: a fresh wallet's gas station
- * (lib/relay/gasStation), off unless switched on.
+ * (lib/relay/gasStation), off unless switched on. And action "address" with
+ * { tag } on Base: a post-quantum Gloam address's keys written once for its short
+ * form (lib/relay/server relayShortAddress), answered { ok, hash, part, short },
+ * hash null when they were already written.
  *
  * A send opened from a partner's link may carry { partnerCode }. Nothing about
  * the send changes. Once the relay's checks, dry run and holds have passed, just
@@ -142,6 +146,11 @@ export async function POST(req: Request) {
       case "gas-station":
         hash = await relayGasStation(net, body, requester);
         break;
+      case "address": {
+        if (partnerCode !== undefined) throw new RelayError("A short address is written without a link code.", 400, "bad_partner_code");
+        const wrote = await relayShortAddress(net, body, requester);
+        return NextResponse.json({ ok: true, hash: wrote.hash, part: wrote.part, short: wrote.short });
+      }
       case "memo":
         hash = await relayMemo(net, body);
         break;

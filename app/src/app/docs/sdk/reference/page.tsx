@@ -656,8 +656,17 @@ generateReceiveKey(opts?): Promise<ReceiveKey>   // { tag: "gloamr2.…", privat
 //   opts.postQuantum: false makes a classic gloamr1.… key
 upgradeReceiveKey(key): ReceiveKey               // add the ML-KEM half; the old gloamr1 tag still opens
 classicReceiveTag(tag): string | null            // the gloamr1 form of the same P-256 key
-isOwnReceiveTag(payTo, key): boolean             // the key's tag, or its old gloamr1 form
+isOwnReceiveTag(payTo, key): boolean             // the key's tag, its old gloamr1 form, or its short gloamr3 form
 isReceiveTag(s) / isPostQuantumReceiveTag(s) / assertReceiveTag(s)
+
+// short addresses: gloamr3.… (36 characters) for a gloamr2 address whose keys are written on Base
+shortReceiveTag(tag): string | null              // worked out from the address alone, no read
+shortReceiveTagStageCall(tag)                    // { chainId: 8453, to: GloamProofStage, data } to write it from a wallet
+shortReceiveTagWritten(short, opts?): Promise<boolean>
+resolveReceiveTag(input, opts?): Promise<string> // the whole address; a short one read from Base and checked, cached
+//   opts: { client? (anything with getCode), rpcUrls? }; throws ShortAddressError
+//   (code "not_found" | "bad_keys" | "unreachable") before anything is proved
+isPayableReceiveTag(s) / isShortReceiveTag(s)    // a whole address, or a well-formed short one
 
 // server: the 402 challenge (payTo must be a receive tag)
 buildGloamPaymentRequirements(p): GloamPaymentRequirements
@@ -665,8 +674,8 @@ buildGloamPaymentRequirements(p): GloamPaymentRequirements
 // agent: build the private send + X-PAYMENT header (does not broadcast)
 buildGloamPayment(p): Promise<BuiltPayment>
 //   p: { requirements, senderSecretHex, senderNoteAmountWei, path, prove,
-//        issuerTag?, disclosureProver?, legacyUnsealed? }
-//   the payment note is sealed to requirements.payTo
+//        issuerTag?, disclosureProver?, legacyUnsealed?, resolve? }
+//   the payment note is sealed to requirements.payTo (a short payTo is resolved first)
 
 // server: open + verify + sweep; serve only when grantAccess is true
 settleGloamPayment(p): Promise<SettleResult>

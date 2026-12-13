@@ -17,7 +17,9 @@ import { usePoolDeposited } from "@/hooks/usePoolDeposited";
 import { useShieldTree } from "@/hooks/useShieldTree";
 import { getRhPublicClient, publicClientFor } from "@/lib/rhClient";
 import { stageWalletSpend } from "@/lib/stagedWallet";
-import { HASH_SCHEME, dropUnsentNote, gasFor, noteNetworkProblem, SHIELD_GAS_LIMIT, TRANSFER_GAS_LIMIT, type LocalNote, assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, formatAssetLabel, formatFeePercent, isNativeAsset, isShieldDeployed, loadLocalNotes, parseAssetAmount, saveLocalNote, SIGNED_OUT_BALANCE_MESSAGE, shieldPoolAbi, updateLocalNote, withdrawFeeOf } from "@/lib/shield";
+import { HASH_SCHEME, dropUnsentNote, gasFor, noteNetworkProblem, SHIELD_GAS_LIMIT, TRANSFER_GAS_LIMIT, type LocalNote, assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, formatAssetLabel, formatFeePercent, isNativeAsset, isShieldDeployed, loadLocalNotes, parseAssetAmount, saveLocalNote, SIGNED_OUT_BALANCE_MESSAGE, shieldPoolAbi, summaryDecimals, updateLocalNote, withdrawFeeOf } from "@/lib/shield";
+import { amountDown } from "@/lib/amountShort";
+import { useAssetUsd, usdText } from "@/hooks/useAssetUsd";
 import {
   claimNoteId,
   isClaimedNote,
@@ -50,14 +52,18 @@ import {
 } from "@/lib/notePackage";
 import {
   getOrCreateReceiveIdentity,
+  isPayableReceiveTag,
   isPostQuantumAddress,
   isReceiveTag,
+  isShortAddress,
   isValidReceiveTag,
   encryptTicketForTag,
+  resolvePayAddress,
   rotateReceiveIdentity,
   shortTag,
   type ReceiveIdentity,
 } from "@/lib/receiveTag";
+import { useShortAddress } from "@/hooks/useShortAddress";
 import { walletChangeIv } from "@/lib/walletNotes";
 import {
   loadContacts,
@@ -347,7 +353,8 @@ export function MoveView() {
   const [sweepOkFor, setSweepOkFor] = useState<string | null>(null);
   const sweepRuns = useRef(new Map<string, Promise<SweepCheck>>());
   /** Where the last cash out went, for the "see it in your wallet" step after it lands. */
-  const [cashedOut, setCashedOut] = useState<{ to: Address; asset: Address } | null>(null);
+  /** Where a cash out sent now went and what landed there (after the fee), for the success dialog. */
+  const [cashedOut, setCashedOut] = useState<{ to: Address; asset: Address; amount: bigint } | null>(null);
   // Cash out to another chain (lib/cashOutCrossChain): where it lands (null: this chain, as
   // always), the live price for it, and the order just sent, for its status.
   const [xDestId, setXDestId] = useState<string | null>(null);
@@ -469,7 +476,9 @@ export function MoveView() {
   // showed his address and QR after Sign out), and another sign-in reads its own.
   const [myIdentity, setMyIdentity] = useWalletState<ReceiveIdentity | null>(shownAccount, null);
   /** To is the signed-in account's own Gloam address (typed, or behind an @name): still sent, with a note on why it helps. */
-  const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  /** The address Receive shows and shares: its short form once written on Base (NEXT_PUBLIC_SHORT_ADDRESSES), else the full one. */
+  const myShortTag = useShortAddress(myIdentity?.tag);
   const [tagCopied, setTagCopied] = useState(false);
   const [tagShownFull, setTagShownFull] = useState(false);
   const [shareLocked, setShareLocked] = useState(false);
@@ -1212,6 +1221,8 @@ export function MoveView() {
   const cashOutFeeUnknown =
     mode === "cashout" && !demoMode && !TESTNET_CHAIN_IDS.has(network.chainId) && typeof feeBpsRead !== "number";
   const cashOutFee = withdrawFeeOf(cashOutAmount, cashOutFeeBps);
+  // what an amount of ETH, HYPE, BNB or a marked token is worth, read only on Cash out and its result
+  const usdOf = useAssetUsd(network, mode === "cashout" || showSuccess);
   const cashOutInventoryShort =
     mode === "cashout" &&
     selected != null &&
@@ -1640,7 +1651,7 @@ export function MoveView() {
         // the relay registers it under the code as it sends it
         const h = await relayUnshield({ ...call, ...(fromLink ? { partnerCode: fromLink.code } : {}) });
         if (xOrder) setXSent(xOrder);
-        else setCashedOut({ to, asset: target.asset as Address });
+        else setCashedOut({ to, asset: target.asset as Address, amount: call.amount - withdrawFeeOf(call.amount, cashOutFeeBps) });
         setRelayHash(h);
         setSuccessTitle("Cashed out");
         setCashOutInput(null);
@@ -1669,7 +1680,7 @@ export function MoveView() {
           chainId: network.chainId,
         });
       if (xOrder) setXSent(xOrder);
-      else setCashedOut({ to, asset: target.asset as Address });
+      else setCashedOut({ to, asset: target.asset as Address, amount: call.amount - withdrawFeeOf(call.amount, cashOutFeeBps) });
       setSuccessTitle("Cashed out");
       setCashOutInput(null);
       void import("@/lib/track").then(({ track }) => {
@@ -1978,11 +1989,12 @@ export function MoveView() {
 
   /**
    * The Gloam address a direct payment is sealed to, checked now: a mistyped one is caught
-   * before anything is proven or sent, and a name is read again right before sealing (it pays
-   * whoever holds it now, not when it was typed). Throws the reason in plain words.
+   * before anything is proven or sent, a short one (gloamr3) is read from Base and checked, and
+   * a name is read again right before sealing (it pays whoever holds it now, not when it was
+   * typed). Throws the reason in plain words.
    */
   async function directTagNow(): Promise<string> {
-    if (!isValidReceiveTag(payTag)) {
+    if (!isPayableReceiveTag(payTag)) {
       throw new Error(
         payRecipient.kind === "name"
           ? nameLookup.status === "blocked"
@@ -1991,6 +2003,8 @@ export function MoveView() {
           : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
       );
     }
+    // a short address (gloamr3) is read from Base and checked now, before anything is proven
+    if (isShortAddress(payTag)) return resolvePayAddress(payTag);
     if (payRecipient.kind !== "name") return payTag;
     // a gloamr2 address stays sealed twice: a dropped GloamNamesPQ read is "failed", never gloamr1
     const fresh = await lookupGloamName(payRecipient.name, { strictPostQuantum: isPostQuantumAddress(payTag) });
@@ -3463,7 +3477,7 @@ export function MoveView() {
                           </>
                         )}
                       </div>
-                    ) : isReceiveTag(recipientTag) && !isValidReceiveTag(recipientTag) ? (
+                    ) : isReceiveTag(recipientTag) && !isPayableReceiveTag(recipientTag) ? (
                       <p role="alert" className="mt-2 text-[12.5px] leading-relaxed text-danger">
                         That Gloam address looks incomplete or mistyped. Copy it again from their Receive page.
                       </p>
@@ -3788,6 +3802,10 @@ export function MoveView() {
                         />
                         <span className="shrink-0 text-[15px] text-mute">{assetLabel(selected.asset)}</span>
                       </div>
+                      {(() => {
+                        const usd = cashOutRead.empty || cashOutRead.invalid ? null : usdOf(selected.asset, cashOutAmount);
+                        return usd == null ? null : <p className="tnum mt-0.5 text-[14px] text-mute">≈ {usdText(usd)}</p>;
+                      })()}
                       {/* only to say what's missing or wrong: a good amount reads for itself, and You get shows what lands */}
                       {(cashOutRead.empty || cashOutRead.invalid) && (
                         <p id="cashout-amt-help" className={`mt-1 text-[12.5px] leading-relaxed ${cashOutRead.invalid ? "text-warn" : "text-mute"}`}>
@@ -3855,12 +3873,16 @@ export function MoveView() {
                       <div className="mt-4 border-t border-line pt-3">
                         <p className="text-[13px] text-mute">You get</p>
                         <FitText min={16} className="tnum mt-1.5 text-[22px] font-light leading-tight text-foreground">
-                          {formatAssetAmount(cashOutAmount - outFee, selected.asset)}{" "}
+                          {cashOutAmountText(cashOutAmount - outFee, selected.asset)}{" "}
                           <span className="text-[14px] text-mute">{assetLabel(selected.asset)}</span>
+                          {(() => {
+                            const usd = usdOf(selected.asset, cashOutAmount - outFee);
+                            return usd == null ? null : <span className="text-[14px] text-mute"> · ≈ {usdText(usd)}</span>;
+                          })()}
                         </FitText>
                         {cashOutFeeBps > 0 && (
                           <p className="tnum mt-1 text-[12.5px] text-mute">
-                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {formatAssetLabel(outFee, selected.asset)}
+                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {cashOutAmountText(outFee, selected.asset)} {assetLabel(selected.asset)}
                           </p>
                         )}
                         {(() => {
@@ -4301,12 +4323,14 @@ export function MoveView() {
                 {myIdentity ? (
                   <>
                     <div className="mt-3 rounded-[16px] border border-line p-[16px]">
-                      {/* a post-quantum address is about 1,700 characters: show its ends, copy it whole */}
+                      {/* a post-quantum address is about 1,700 characters: its short form once its keys
+                          read back from Base (NEXT_PUBLIC_SHORT_ADDRESSES), else its ends; Copy copies what
+                          is shown, whole */}
                       <p
-                        title={tagShownFull ? undefined : "Copy address copies all of it"}
+                        title={tagShownFull || myShortTag ? undefined : "Copy address copies all of it"}
                         className={`tnum break-all text-[13px] leading-relaxed text-foreground${tagShownFull ? " max-h-[220px] overflow-y-auto" : ""}`}
                       >
-                        {tagShownFull ? myIdentity.tag : shortTag(myIdentity.tag, 22, 12)}
+                        {tagShownFull ? myIdentity.tag : (myShortTag ?? shortTag(myIdentity.tag, 22, 12))}
                       </p>
                       {myIdentity.tag.length > 60 && (
                         <button
@@ -4323,7 +4347,7 @@ export function MoveView() {
                           type="button"
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(myIdentity.tag);
+                              await navigator.clipboard.writeText(tagShownFull ? myIdentity.tag : (myShortTag ?? myIdentity.tag));
                               setTagCopied(true);
                               setTimeout(() => setTagCopied(false), 2000);
                             } catch {
@@ -4353,7 +4377,7 @@ export function MoveView() {
                     <GloamNameCard tag={myIdentity.tag} />
                     <div className="mt-3">
                       <PaymentTicketShare
-                        code={myIdentity.tag}
+                        code={myShortTag ?? myIdentity.tag}
                         amountLabel={null}
                         locked={false}
                       />
@@ -4491,7 +4515,7 @@ export function MoveView() {
                   <p className="mt-1 text-[13px] leading-relaxed text-mute">
                     A link with the amount and a note, like an invoice.
                   </p>
-                  <RequestPaymentCard tag={myIdentity.tag} />
+                  <RequestPaymentCard tag={myShortTag ?? myIdentity.tag} />
                 </section>
               )}
 
@@ -4653,7 +4677,21 @@ export function MoveView() {
             </>
           ) : (
             // A cash out sent now is public. Scheduled private ones don't end here.
-            <span className="inline-flex items-center rounded-full bg-surface px-3 py-1 text-[13px] text-soft">Public cash out</span>
+            <>
+              <span className="inline-flex items-center rounded-full bg-surface px-3 py-1 text-[13px] text-soft">Public cash out</span>
+              {cashedOut && !xSent && (
+                <p className="tnum mt-3">
+                  <span className="text-foreground">
+                    {cashOutAmountText(cashedOut.amount, cashedOut.asset)} {assetLabel(cashedOut.asset)}
+                  </span>
+                  {(() => {
+                    const usd = usdOf(cashedOut.asset, cashedOut.amount);
+                    return usd == null ? null : ` (≈ ${usdText(usd)})`;
+                  })()}{" "}
+                  to <span className="text-foreground">{shortAddress(cashedOut.to)}</span>
+                </p>
+              )}
+            </>
           )
         }
         primaryHref={txHash ? network.explorerTx(txHash) : undefined}
@@ -4874,4 +4912,14 @@ function Spinner() {
       aria-hidden
     />
   );
+}
+
+/**
+ * A cash out amount on screen: two places for a stablecoin, up to six for ETH,
+ * HYPE, BNB and the like, where two would show 0.0699 ETH as 0.06. Cut down,
+ * never rounded up.
+ */
+function cashOutAmountText(raw: bigint, asset: string): string {
+  const places = summaryDecimals(asset);
+  return places > 2 ? amountDown(raw, assetDecimals(asset), places) : formatAssetAmount(raw, asset);
 }

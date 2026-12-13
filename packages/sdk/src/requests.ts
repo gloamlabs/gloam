@@ -24,7 +24,7 @@ import {
   type GloamNetworkKey,
 } from "./constants.js";
 import { PAYMENT_NOTE_MAX, cleanText } from "./paymentNote.js";
-import { assertReceiveTag } from "./receiveTag.js";
+import { assertPayableReceiveTag } from "./receiveTag.js";
 import { decodeShortRequest, encodeShortRequest, shortRequestLink } from "./shortLink.js";
 
 /** Same cap as the private note a payment carries. */
@@ -35,7 +35,7 @@ export const REQUEST_NAME_MAX = 40;
 export const GLOAM_APP_ORIGIN = "https://gloam.trade";
 
 export interface PaymentRequestParams {
-  /** Your Gloam address (receive tag, gloamr2.… or gloamr1.…). The payment is sealed to it. */
+  /** Your Gloam address (gloamr2.…, its short form gloamr3.…, or gloamr1.…). The payment is sealed to it. */
   payTo: string;
   /** The network to be paid on: a GloamNetwork, its key ("robinhood-mainnet", "tempo-mainnet"), or its chain id. */
   network: GloamNetwork | GloamNetworkKey | number;
@@ -123,7 +123,7 @@ export function buildShortPaymentRequestLink(params: PaymentRequestParams): stri
 }
 
 function checkedRequest(params: PaymentRequestParams) {
-  assertReceiveTag(params.payTo, "payTo");
+  assertPayableReceiveTag(params.payTo, "payTo");
   const net = resolveNetwork(params.network);
   const asset = findRequestAsset(net, params.asset);
   if (asset?.delisted) throw new Error(delistedAssetMessage(asset.symbol, net.label));

@@ -35,7 +35,7 @@
  * names fits.
  */
 import type { PayrollBatch } from "./payroll";
-import { isValidReceiveTag } from "./receiveTag";
+import { isPayableReceiveTag } from "./receiveTag";
 import { nameFromPayInput } from "./gloamNames";
 
 /** The two currencies Gloam pays: dollars (in a dollar stablecoin) and euros (in EURC). */
@@ -528,7 +528,7 @@ export type AddressBook = Map<string, AddressCandidate[]>;
 /** A Gloam address or @name a row can be paid at. */
 export function isPayableAddress(s: string): boolean {
   const t = s.trim();
-  return isValidReceiveTag(t) || nameFromPayInput(t) !== null;
+  return isPayableReceiveTag(t) || nameFromPayInput(t) !== null;
 }
 
 /**
@@ -549,7 +549,7 @@ export function addressBook(
     }
   };
   for (const c of contacts) {
-    if (isValidReceiveTag(c.tag)) add(c.label, { address: c.tag.trim(), from: "contacts", label: c.label });
+    if (isPayableReceiveTag(c.tag)) add(c.label, { address: c.tag.trim(), from: "contacts", label: c.label });
   }
   const seen = new Set<string>();
   for (const run of [...runs].sort((a, b) => b.createdAt - a.createdAt)) {

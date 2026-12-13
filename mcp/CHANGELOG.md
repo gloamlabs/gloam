@@ -4,6 +4,10 @@
 
 **A clearer answer when no one note covers a payment.** `gloam_execute_private_pay` still pays from one note (an x402 or MPP payment is one transfer, and notes never merge). When no single note covers the amount but the notes in that vault do together, the error now says what they hold together and why they can't be combined for it, instead of saying that one note falls short (`planMultiNotePayment`, from `@gloamtrade/sdk`).
 
+**Paying short Gloam addresses (`gloamr3.…`).** `gloam_pay_x402`, `gloam_execute_private_pay` and `gloam_fetch_paid` take a short payTo. Before a note is picked or anything is proved, its key is read from Base (`GLOAM_RPC_URL_8453` when set, else Base's public RPCs) and checked; one that is not written or holds anything else is refused (`payto_unresolved`), and the note stays spendable. `gloam_verify_payment` knows this server's own short form. This server's own receive tag stays the full `gloamr2.…` address.
+
+- Built with the unreleased `@gloamtrade/sdk` short addresses.
+
 **AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. `gloam_execute_shield` refuses one before anything is reserved or signed, and `gloam_swap_quote` and `gloam_execute_private_swap` refuse a swap into one (`sell_only`). A note already held in one still sends, cashes out, moves to the new vault (`gloam_move_to_new_vault`) and swaps out to USDG or ETH. The network and limits text says so.
 
 - Needs `@gloamtrade/sdk` from its next release (`delisted` assets, `isSwapSellOnly`).

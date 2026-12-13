@@ -131,6 +131,14 @@ export class StarknetSession {
   private readonly signer: Account;
   /** The block of the last transaction this session saw land (0: none yet). */
   private lastBlock = 0;
+  /**
+   * A block this session's next proof must come after though this account sent
+   * nothing there: another account's transaction the proof reads, such as a
+   * claim link's open before its payment, or a claimer's own open before the
+   * link pays them. Proven at an earlier block, that account isn't registered
+   * yet and the proof can't open a channel to it.
+   */
+  private afterBlock = 0;
   private relayNow: StarknetRelayInfo;
 
   constructor(
@@ -307,6 +315,16 @@ export class StarknetSession {
    * head to settle, not only this account's own last transaction. The hosted
    * discovery service (mainnet) reads at the proof's block.
    */
+  /** The block of the last transaction this session saw land (0: none yet). */
+  get landedBlock(): number {
+    return this.lastBlock;
+  }
+
+  /** Prove nothing at or before `block` (another account's transaction the next proof needs, see afterBlock). */
+  proveAfter(block: number): void {
+    if (Number.isSafeInteger(block) && block > 0) this.afterBlock = Math.max(this.afterBlock, block);
+  }
+
   async settle(onWait?: (left: number) => void, spend = false, until?: (at: number) => Promise<boolean>): Promise<number> {
     // Reads that hang are asked again (readAgainOnStall); a node that answers with an error still stops the wait.
     const headNow = () => readAgainOnStall(() => this.provider.getBlockNumber(), 3, this.readMs);
@@ -314,7 +332,7 @@ export class StarknetSession {
     const started = Date.now();
     for (;;) {
       const head = await headNow();
-      const left = this.lastBlock + PROOF_DEPTH + 1 - head;
+      const left = Math.max(this.lastBlock, this.afterBlock) + PROOF_DEPTH + 1 - head;
       if (left <= 0 && (!until || (await until(head - PROOF_DEPTH)))) return head - PROOF_DEPTH;
       // A count when it is known; 0 when the wait is for a block it can't name (`until`).
       onWait?.(Math.max(left, 0));
