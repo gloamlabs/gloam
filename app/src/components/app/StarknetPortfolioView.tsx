@@ -3,9 +3,9 @@
 /**
  * Portfolio on Starknet, drawn as the other networks' Portfolio is: the
  * private balance as the hero with its four moves, what sits on the Starknet
- * account in public (not private yet), and the private account's address to
- * share. Before the private account is open, the open-your-account card
- * (StarknetGate).
+ * account in public (not private yet), the account's activity
+ * (StarknetActivity), and the private account's address to share. Before the
+ * private account is open, the open-your-account card (StarknetGate).
  */
 import { IntentLink } from "@/components/IntentLink";
 import { useHideAmounts } from "@/lib/hideAmounts";
@@ -18,6 +18,7 @@ import { BalanceActions, HeroFigure, LockIcon } from "./PortfolioView";
 import { useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetError, StarknetGate, StarknetPrivacyNote, starkAmount } from "./StarknetParts";
 import { FitText } from "@/components/ui/FitText";
+import { StarknetActivity } from "./StarknetActivity";
 
 export function StarknetPortfolioView() {
   const sn = useStarknet();
@@ -110,6 +111,7 @@ export function StarknetPortfolioView() {
               </li>
             </ul>
           </section>
+          <StarknetActivity />
         </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-4">
