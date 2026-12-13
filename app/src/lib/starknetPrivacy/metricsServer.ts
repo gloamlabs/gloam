@@ -235,7 +235,7 @@ const READ_BUDGET_MS = 25_000;
  * while Starknet is off or not on mainnet. Never throws: a failed or slow read
  * shows the last figures read, with the error.
  */
-export async function readStarknetMetrics(days: string[], revenueDays: string[], launchDays: string[]): Promise<StarknetMetrics | null> {
+export async function readStarknetMetrics(days: string[], revenueDays: string[], launchDays: string[], recentKeep?: number): Promise<StarknetMetrics | null> {
   if (!STARKNET_ADMIN_ON) return null;
   const started = Date.now();
   const relays = starknetRelays();
@@ -270,6 +270,7 @@ export async function readStarknetMetrics(days: string[], revenueDays: string[],
     lastBlock: blocks.length ? Math.max(...blocks) : null,
     readMs: Date.now() - started,
     error,
+    recentKeep,
   });
 }
 

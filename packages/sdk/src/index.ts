@@ -109,6 +109,7 @@ export * from "./receiveTag.js";
 export * from "./walletNotes.js";
 export * from "./walletScan.js";
 export * from "./sweep.js";
+export * from "./multiNote.js";
 export * from "./requests.js";
 export * from "./shortLink.js";
 export * from "./incoming.js";

@@ -59,6 +59,19 @@ jobs:
           NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
           NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134300000 NEXT_PUBLIC_BNB_LIVE_SINCE="21 November 2026" ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
 
+      # Reads: each chain's public RPCs as one list, the history RPC split, and
+      # gloam.trade's RPC proxy (/api/rpc/[chainId]): what it serves, the node's own
+      # answers passed on, a log range the public RPC refused split without a proxy
+      # round trip, and a batched upstream's whole-request error read as the node said
+      # it (a 429 as rate limited, not a 502 with no reason). Fetch is stubbed.
+      - name: App RPC self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-list.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-read-transport.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy-logs.mts
+
       # The relay's revert limits (one sender's share, one note's two tries an hour on
       # every network) and screening on the bridge and cross-chain cash-out routes (a
       # Solana recipient or payer screened too), against fake chains; private Montra
@@ -142,11 +155,27 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-move.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-old-vault-notes.mts
 
+      # Home's private balance across networks (lib/unifiedBalance): the shown mainnets only (no
+      # testnet, no network off by its flag), each network's old and new vault together, an asset
+      # with no dollar price left out and named, networks never checked on this device listed,
+      # the record of checks sealed, and the background check one network at a time with retries.
+      # Run with Elysium off, and with BNB Chain and the testnets on. Stubbed chain; no network.
+      - name: App unified balance self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+          NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+          NEXT_PUBLIC_SHOW_TESTNETS=1 NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134431196 NEXT_PUBLIC_BNB_LIVE_SINCE="19 November 2026" ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+
       # A network's figures (admin, /stats, /api/v1/stats, the MCP's vault stats and
       # /transparency) count its old and new vault together: deposits, cash-outs, volume,
       # fees and holdings from both, a wallet in both once, a move from the old vault to the
       # new one in no count, and a network with no old vault read as before. Stubbed chain
-      # and Redis; no network.
+      # and Redis; no network. The admin Overview's fees waiting to collect: every mainnet's
+      # post-quantum and old vault read, with the switch to the new vaults off and on, each
+      # asset in its own decimals (18 for USDT and USDC on BNB Chain), and a vault whose read
+      # fails unavailable, never 0; and its Recent activity, 25 a page after a cursor, every
+      # row once, private payments still Hidden.
       - name: App vault figures self-tests
         working-directory: app
         run: |
@@ -155,6 +184,8 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-public-stats.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-pricing.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-view.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
+          NEXT_PUBLIC_PQ_VAULTS=1 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
 
       # Restoring a notes backup file (lib/shield importNotesBackup): made-up notes left out,
       # one the vault has not seen kept out of the balance, each rebuilt under a new id with
@@ -302,6 +333,16 @@ jobs:
           # wallet notes (NEXT_PUBLIC_WALLET_NOTES): off changes nothing, refused signers, the
           # check, and a fresh browser's rebuild from a stand-in chain. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes.mts
+
+      # Paying from more than one balance (lib/multiNotePay): the fewest notes, largest
+      # first, the change on the last; other assets, networks and busy balances never used;
+      # 18 decimals to the wei. Each part sent once from its own balance against a fake chain
+      # and a stubbed relay: a refused part 2 after part 1 landed says what was sent and sends
+      # the rest from the same balance, a lost reply is looked up on chain before anything is
+      # sent again, and a balance spent elsewhere is never replaced. No network.
+      - name: App pay from several balances self-tests
+        working-directory: app
+        run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts
 
       # A Gloam wallet's Solana account (lib/turnkeySolana): made in the same Turnkey
       # wallet at Turnkey's first Solana path, transactions signed in their own slot,

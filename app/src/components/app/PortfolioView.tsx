@@ -35,6 +35,16 @@ import { isElysiumChainId } from "@/lib/elysium";
 import { isBnbChainId } from "@/lib/bnb";
 import { COINGECKO_MARKED, hasCoingeckoMarks, useCoingeckoMarks } from "@/hooks/useCoingeckoMarks";
 import { useOpenGatedTokens } from "@/hooks/useOpenGatedTokens";
+import { useUnifiedBalance } from "@/hooks/useUnifiedBalance";
+import {
+  feedUnitUsd,
+  moneyElsewhere,
+  needsMarks,
+  unifiedTotals,
+  type BalanceNetwork,
+  type PriceFeeds,
+  type UnitPrice,
+} from "@/lib/unifiedBalance";
 import {
   privateHeadline,
   splitWalletRows,
@@ -66,6 +76,7 @@ import { PaymentNoteLine } from "./PaymentNote";
 import { TokenLogo } from "./TokenLogo";
 import { WalletMenu } from "./WalletMenu";
 import { NetworkPulse } from "./NetworkPulse";
+import { NetworkSplit, UncheckedNetworks } from "./UnifiedBalanceLines";
 import { BRIDGE_DESTINATIONS, bridgeVisible } from "@/lib/bridge";
 import { addAssetHref, pickAddAsset } from "@/lib/vaultHub";
 import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
@@ -233,8 +244,10 @@ function EmptyState({ title, body, action }: { title: string; body?: string; act
 export function PortfolioView() {
   const { address, isConnected, chainId } = useAppAccount();
   const router = useRouter();
-  const { network } = useNetwork();
+  const { network, setNetworkKey } = useNetwork();
   const onProduct = chainId === network.chainId;
+  // The private balance on every network of this kind (mainnets, or testnets), from this browser's notes.
+  const unified = useUnifiedBalance(address, isConnected && onProduct);
   // a network that moved to its post-quantum vault: notes still in the old one wait to move (lib/vaultMove)
   const oldVault = useOldVaultNotes(address, network);
   // Test funds exist on the testnets only; a mainnet has no faucet.
@@ -265,7 +278,9 @@ export function PortfolioView() {
   const nativeId = isElysium ? "hype" : isBnb ? "bnb" : "eth";
   const nativeName = isElysium ? "Hyperliquid" : isBnb ? "BNB" : "Ether";
   // $GLOAM and the swap tokens on Robinhood Chain mainnet, and BDX on BNB Chain, priced like Transparency does.
-  const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(hasCoingeckoMarks(network.chainId));
+  // also when a network not shown holds one of the tokens they price (the list asked for is fixed, never the holdings)
+  const marksNeeded = useMemo(() => needsMarks(unified.holdings), [unified.holdings]);
+  const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(hasCoingeckoMarks(network.chainId) || marksNeeded);
   // BDX, or ETH on Robinhood Chain, is offered to Add only once the vault's live limit for it is open.
   const openGated = useOpenGatedTokens();
   // A mainnet stock token is worth the share price times its uiMultiplier / 1e18 per raw
@@ -326,6 +341,32 @@ export function PortfolioView() {
   );
   // Every token this network can hold, its own first (a swap leaves tokens the pool list doesn't name).
   const knownHere = useMemo(() => knownTokens(network.chainId), [network.chainId]);
+
+  // The total across networks: this network priced as its own figures are (unitUsd, its
+  // native rate), every other one from the same feeds (lib/unifiedBalance feedUnitUsd).
+  const hypeUsd = marketData?.hypeUsd ?? null;
+  const bnbUsd = marketData?.bnbUsd ?? null;
+  const feeds = useMemo<PriceFeeds>(
+    () => ({ ethUsd, hypeUsd, bnbUsd, markets, marketsPending, marks: geckoMarks, marksPending: geckoPending }),
+    [ethUsd, hypeUsd, bnbUsd, markets, marketsPending, geckoMarks, geckoPending]
+  );
+  const priceOf = useCallback(
+    (net: BalanceNetwork, asset: string): UnitPrice => {
+      if (net.key !== network.key) return feedUnitUsd(net, asset, feeds);
+      if (isNativeAsset(asset)) return { usd: nativeUsdRate, pending: nativeUsdRate == null && marketsPending };
+      const tok = knownHere.find((t) => t.address.toLowerCase() === asset.toLowerCase());
+      if (!tok) return { usd: null, pending: false };
+      const usd = unitUsd(tok);
+      return { usd, pending: usd == null && pricePending(tok) };
+    },
+    [network.key, feeds, nativeUsdRate, marketsPending, knownHere, unitUsd, pricePending]
+  );
+  const totals = useMemo(
+    () => (unified.group ? unifiedTotals(unified.group, unified.holdings, priceOf) : null),
+    [unified.group, unified.holdings, priceOf]
+  );
+  // Private money on a network other than this one: the big number adds them up.
+  const elsewhere = Boolean(totals && moneyElsewhere(totals, network.key));
   const {
     open: shieldNotes,
     waiting: waitingClaims,
@@ -351,6 +392,7 @@ export function PortfolioView() {
     if (refreshing) return;
     setRefreshing(true);
     refreshVault();
+    unified.refreshOthers();
     await queryClient.invalidateQueries().catch(() => {});
     window.setTimeout(() => setRefreshing(false), 600);
   };
@@ -600,6 +642,20 @@ export function PortfolioView() {
         vaultValue,
         formatUsd: formatUsdCompact,
       });
+  // With private money on another network too, the big number is every network's together
+  // (in dollars; with dollars off it stays this network's amounts). The chips under it and
+  // the list below stay this network's: money moves within one network.
+  const heroDisplay =
+    balancesVisible && elsewhere && settings.showUsd && totals
+      ? privateHeadline({
+          showUsd: true,
+          sealedUsd: totals.totalUsd,
+          unpriced: totals.unpriced,
+          pending: totals.pending,
+          vaultValue: `${totals.assetCount} assets`,
+          formatUsd: formatUsdCompact,
+        })
+      : privateDisplay;
   const privateSub = !isConnected
     ? "Sign in to see your balance."
     : !onProduct
@@ -616,11 +672,15 @@ export function PortfolioView() {
             : shieldLive
             ? addSuggestion
               ? `You have ${formatAssetAmount(addSuggestion.raw, addSuggestion.address)} ${addSuggestion.symbol} in your wallet. Add it privately and only you will see this number.`
-              : "Nothing here yet. Add money privately and only you will see this number."
+              : elsewhere
+                ? `Nothing on ${network.label} yet. Tap a network above to pay from it.`
+                : "Nothing here yet. Add money privately and only you will see this number."
             : "The private vault is not live on this network yet."
-          : settings.showUsd && sealedUsd > 0 && shieldUnpriced.length === 0
-            ? `${vaultValue} in your vault. Nobody else can see it.`
-            : "Hidden from the public. Only you can see it.";
+          : elsewhere
+            ? `Pay and Cash out use what's on ${network.label}. Only you can see it.`
+            : settings.showUsd && sealedUsd > 0 && shieldUnpriced.length === 0
+              ? `${vaultValue} in your vault. Nobody else can see it.`
+              : "Hidden from the public. Only you can see it.";
 
 
   return (
@@ -662,7 +722,7 @@ export function PortfolioView() {
                     height="15"
                     viewBox="0 0 24 24"
                     fill="none"
-                    className={refreshing || syncing ? "animate-spin motion-reduce:animate-none" : undefined}
+                    className={refreshing || syncing || unified.busy ? "animate-spin motion-reduce:animate-none" : undefined}
                   >
                     <path
                       d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4.5h-4.5"
@@ -679,7 +739,7 @@ export function PortfolioView() {
 
           <FitText min={28}
             className={`tnum mt-8 max-sm:text-[52px] font-light leading-none tracking-[-0.03em] sm:text-[72px] lg:mt-10 ${
-              balancesVisible && hasShield ? "text-foreground" : "text-foreground/85"
+              balancesVisible && (hasShield || elsewhere) ? "text-foreground" : "text-foreground/85"
             }`}
           >
             {/* Signed out there is no balance to show, not a zero (review, 7 Dec 2026): it stays sealed. */}
@@ -689,12 +749,30 @@ export function PortfolioView() {
               <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
             ) : amountsHidden && balancesVisible ? (
               <SealDots n={7} dot={14} label="Private balance hidden" className="h-[1em]" />
-            ) : privateDisplay === null ? (
+            ) : heroDisplay === null ? (
               <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
             ) : (
-              <HeroFigure text={privateDisplay} />
+              <HeroFigure text={heroDisplay} />
             )}
           </FitText>
+          {/* How the number splits, largest first: a tap switches to that network. */}
+          {balancesVisible && elsewhere && totals && !(restoring && !hasShield) && (
+            <NetworkSplit
+              lines={totals.lines}
+              network={network}
+              showUsd={settings.showUsd}
+              hidden={amountsHidden}
+              onPick={setNetworkKey}
+            />
+          )}
+          {/* With money somewhere, the networks this device hasn't checked: their notes count, never scanned on load. */}
+          {balancesVisible && (hasShield || elsewhere) && (
+            <UncheckedNetworks
+              unchecked={unified.unchecked}
+              checking={unified.checking && unified.states?.get(unified.checking.key) === "unchecked" ? unified.checking : null}
+              onCheck={unified.checkAll}
+            />
+          )}
           {balancesVisible && hasShield && !amountsHidden && !(restoring && !hasShield) && (
             <VaultChips
               rows={shieldRows.map((r) => {
@@ -707,6 +785,7 @@ export function PortfolioView() {
                   amount: formatAssetAmount(r.amount, r.asset),
                 };
               })}
+              label={elsewhere ? `On ${network.label}` : undefined}
             />
           )}
           <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
@@ -742,7 +821,7 @@ export function PortfolioView() {
                   <dd className="text-foreground">{amountsHidden ? <SealDots n={5} /> : publicDisplay}</dd>
                 </div>
                 <div className="flex items-baseline gap-2">
-                  <dt className="text-mute">Total</dt>
+                  <dt className="text-mute">{elsewhere ? `Total on ${network.label}` : "Total"}</dt>
                   <dd className="text-foreground">
                     {amountsHidden ? (
                       <SealDots n={5} />
@@ -1140,13 +1219,23 @@ export function HeroFigure({ text }: { text: string }) {
   return <>{text}</>;
 }
 
-/** What the private balance holds, one quiet chip per asset with its own mark; three at most, then "+2". */
-export function VaultChips({ rows }: { rows: { key: string; id: string | null; symbol: string; amount: string }[] }) {
+/**
+ * What the private balance holds, one quiet chip per asset with its own mark; three at most, then "+2".
+ * `label` names the network first ("On Base") where the number above adds up more than one.
+ */
+export function VaultChips({
+  rows,
+  label,
+}: {
+  rows: { key: string; id: string | null; symbol: string; amount: string }[];
+  label?: string;
+}) {
   if (rows.length === 0) return null;
   const shown = rows.slice(0, 3);
   const more = rows.length - shown.length;
   return (
-    <ul className="mt-5 flex flex-wrap items-center gap-2" aria-label="In your private balance">
+    <ul className="mt-5 flex flex-wrap items-center gap-2" aria-label={label ? `${label}, in your private balance` : "In your private balance"}>
+      {label && <li className="mr-1 text-[13px] text-mute">{label}</li>}
       {shown.map((r) => (
         <li
           key={r.key}

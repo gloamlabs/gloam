@@ -68,6 +68,22 @@ export default function DocsPrivatePayPage() {
         ]}
       />
 
+      <h2>Paying from more than one balance</h2>
+      <p>
+        Your private balance is a set of notes, and one private payment spends
+        one of them. When no single note of that token covers what you pay but
+        several do together, Pay says so before anything is proved and sends it
+        as a few private payments to the same Gloam address, one from each
+        note: the fewest it takes, the largest ones, with your change from the
+        last.
+        Nothing is converted between tokens. They go one after another through
+        the Gloam relay, and none shows as sent until it is on chain. If one
+        stops partway, Pay says what was sent and sends what is left. The
+        recipient&apos;s app shows them as one payment. The amounts and who you
+        pay stay hidden, but payments sent together can be linked by their
+        timing on chain. A claim link still comes from one note.
+      </p>
+
       <h2 id="short-addresses">Short addresses</h2>
       <p>
         A post-quantum Gloam address (<code>gloamr2.…</code>) is about 1,700

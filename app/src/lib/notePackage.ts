@@ -16,7 +16,7 @@ import type { Address, Hex } from "viem";
 import { NATIVE_ASSET } from "./shield";
 import { cleanPaymentNote } from "./paymentNote";
 import { codeFromLinkText } from "./claimLink";
-import { SHORT_CLAIM_PREFIX, decodeShortClaim, noteFieldProblem, seedMakesSecret, shortClaimBodyIn } from "@gloamtrade/sdk";
+import { SHORT_CLAIM_PREFIX, decodeShortClaim, noteFieldProblem, paymentPartText, readPaymentPart, seedMakesSecret, shortClaimBodyIn, type PaymentPart } from "@gloamtrade/sdk";
 
 export type NotePackage = {
   v: 1;
@@ -43,6 +43,13 @@ export type NotePackage = {
    * secret. `sd` in the compact form; older readers skip it.
    */
   seed?: Hex;
+  /**
+   * Which part this is of one payment sent from several balances (lib/multiNotePay):
+   * the payment's id and "part i of n", so the payee's app shows the parts as one
+   * payment. `pt` in the compact form ("1a2b3c4d.1.2", the SDK's PaymentPart);
+   * older readers skip it.
+   */
+  part?: PaymentPart;
 };
 
 const PREFIX_PLAIN = "gloam1.";
@@ -90,6 +97,8 @@ export function buildNotePackage(args: {
   chainId?: number;
   /** The seed the secret was made from, when it was. Kept only when it makes the secret. */
   seed?: Hex;
+  /** Part i of n of a payment from several balances. Kept only when well formed. */
+  part?: PaymentPart;
 }): NotePackage {
   const note = cleanPaymentNote(args.note);
   return {
@@ -105,6 +114,7 @@ export function buildNotePackage(args: {
     ...(note ? { note } : {}),
     ...(validChainId(args.chainId) ? { chainId: args.chainId } : {}),
     ...(seedMakesSecret(args.seed, args.secret) ? { seed: args.seed } : {}),
+    ...(paymentPartText(args.part) ? { part: args.part } : {}),
   };
 }
 
@@ -137,6 +147,8 @@ function compactJson(pack: NotePackage): string {
     ...(note ? { n: note } : {}),
     // The seed, only when it makes the secret (the SDK writes the same key).
     ...(seedMakesSecret(pack.seed, pack.secret) ? { sd: pack.seed } : {}),
+    // Part i of n of a payment from several balances (the SDK writes the same key).
+    ...(paymentPartText(pack.part) ? { pt: paymentPartText(pack.part) } : {}),
   });
 }
 
@@ -234,6 +246,12 @@ function noteOf(obj: Record<string, unknown>): { note?: string } {
   return note ? { note } : {};
 }
 
+/** The part of a payment from several balances a code names (`pt`), when well formed. */
+function partOf(obj: Record<string, unknown>): { part?: PaymentPart } {
+  const part = readPaymentPart(obj.pt);
+  return part ? { part } : {};
+}
+
 /** The seed a code carries (`sd`), only when it makes the code's secret. */
 function seedOf(obj: Record<string, unknown>, secret: unknown): { seed?: Hex } {
   const sd = obj.sd ?? obj.seed;
@@ -274,6 +292,7 @@ function readFields(obj: Record<string, unknown>): NotePackage | null {
         ...noteOf(obj),
         ...chainOf(obj),
         ...seedOf(obj, obj.k),
+        ...partOf(obj),
       };
     }
     return null;
@@ -291,6 +310,7 @@ function readFields(obj: Record<string, unknown>): NotePackage | null {
     ...noteOf(obj),
     ...chainOf(obj),
     ...seedOf(obj, obj.secret || obj.k),
+    ...partOf(obj),
   };
 }
 

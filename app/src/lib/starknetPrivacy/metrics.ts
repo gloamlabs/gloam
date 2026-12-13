@@ -179,6 +179,8 @@ export type StarknetInput = {
   readMs: number;
   error: string | null;
   nowSec?: number;
+  /** Rows of activity in `recent`, newest first: RECENT_KEEP when absent (lib/onchainMetrics asks for its FEED_KEEP). */
+  recentKeep?: number;
 };
 
 /** Starknet's figures from what was read. */
@@ -408,7 +410,7 @@ export function starknetFigures(input: StarknetInput): StarknetMetrics {
     sinceLaunch: dayRows(launch, input.launchDays),
     users: { d1: users.d1.size, d7: users.d7.size, d30: users.d30.size, all: users.all.size },
     revenue,
-    recent: feedRows(counted),
+    recent: feedRows(counted, input.recentKeep),
     lastBlock: input.lastBlock,
     readMs: input.readMs,
     error: input.error,
@@ -424,10 +426,10 @@ const FEED: Partial<Record<SnKind, { kind: StarknetFeedRow["kind"]; title: strin
 };
 
 /** The newest rows for the latest-activity feed: amounts on adds, bring-ins and cash-outs only. */
-function feedRows(events: SnEvent[]): StarknetFeedRow[] {
+function feedRows(events: SnEvent[], keep = RECENT_KEEP): StarknetFeedRow[] {
   return events
     .filter((e) => FEED[e.k])
-    .slice(-RECENT_KEEP)
+    .slice(-keep)
     .reverse()
     .map((e) => {
       const f = FEED[e.k]!;

@@ -459,7 +459,8 @@ async function sealedMemo(
   note: string,
   amountWei = (2n ** 256n - 1n).toString(),
   chainId: number | undefined = 11155111,
-  tag?: string
+  tag?: string,
+  part?: { id: string; index: number; count: number }
 ): Promise<Hex> {
   const pack = buildNotePackage({
     pool: getAddress(POOL),
@@ -470,6 +471,8 @@ async function sealedMemo(
     note,
     // every new code names its chain; the longest id Gloam knows has 8 digits
     chainId,
+    // part i of n of a payment from several balances (lib/multiNotePay)
+    ...(part ? { part } : {}),
   });
   return ticketToMemoBytes(await encryptTicketForTag(encodeNotePackage(pack), tag ?? (await receiveTag())));
 }
@@ -526,6 +529,19 @@ await test("the largest post-quantum sealed ticket is 3155 bytes and fits", asyn
     for (const w of ["1", ((1n << 128n) - 1n).toString()]) sizes.add(bytesOf(await sealedMemo(note, w, 11155111, tag)));
   }
   assert.ok([...sizes].every((n) => n === 2268 || n === 2951 || n === 3155), `sizes ${[...sizes].join(", ")}`);
+});
+
+await test("a part of a payment from several balances still fits, in the same sizes", async () => {
+  const part = { id: "ffffffff", index: 16, count: 16 };
+  const worst = await sealedMemo("\uD800".repeat(80), undefined, undefined, await pqReceiveTag(), part);
+  assert.equal(bytesOf(worst), 3194, "the largest post-quantum ticket, 39 bytes more, under the 3584 cap");
+  assert.equal(asMemo(worst), worst);
+  const classic = new Set<number>();
+  for (const note of ["", "rent", "\uD800".repeat(80)]) {
+    for (const w of ["1", ((1n << 128n) - 1n).toString()]) classic.add(bytesOf(await sealedMemo(note, w, 11155111, undefined, part)));
+  }
+  // the part's 22 bytes can lift a code to the next of the three sizes, never past them
+  assert.ok([...classic].every((n) => n === 852 || n === 1535 || n === 1739), `sizes ${[...classic].join(", ")}`);
 });
 
 await test("3584 bytes pass, 3585 and 8192 are refused as too large", () => {

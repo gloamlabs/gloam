@@ -13,7 +13,7 @@
  * balance with no word.
  */
 import { useEffect, useSyncExternalStore } from "react";
-import { PAYMENTS_RECEIVED_EVENT, receivedLabel, type ReceivedPayment } from "@/lib/autoReceive";
+import { PAYMENTS_RECEIVED_EVENT, groupReceivedParts, receivedLabel, receivedNoteIds, type ReceivedPayment } from "@/lib/autoReceive";
 import { networkOfNote } from "@/lib/cashOutSplit";
 import { PAYMENTS_MOVED_BACK_EVENT, type MovedBackPayment } from "@/lib/claimSweep";
 import { useAppAccount } from "@/lib/demo";
@@ -42,7 +42,8 @@ export function ReceivedNotice() {
     const on = (e: Event) => {
       const more = (e as CustomEvent<ReceivedPayment[]>).detail;
       if (!Array.isArray(more) || more.length === 0) return;
-      setLanded((was) => [...more, ...was].slice(0, 6));
+      // a part of a payment already shown joins it (lib/multiNotePay): one payment, its amount added up
+      setLanded((was) => groupReceivedParts([...more, ...was]).slice(0, 6));
     };
     const onBack = (e: Event) => {
       const more = (e as CustomEvent<MovedBackPayment[]>).detail;
@@ -58,10 +59,7 @@ export function ReceivedNotice() {
   }, [setLanded, setBack]);
 
   // read again on every save here, so the line turns to secured once the move lands
-  const ids = landed
-    .map((p) => p.noteId)
-    .filter(Boolean)
-    .join(",");
+  const ids = landed.flatMap(receivedNoteIds).join(",");
   const secured = useSyncExternalStore(
     onNotesSaved,
     () => allSecured(ids),
@@ -105,12 +103,19 @@ function Landed({
   const elsewhere = landed.find((p) => p.networkKey !== shownKey);
   const others = landed.length - 1;
   const many = landed.length > 1;
+  // a payment sent from several of the payer's balances arrives in parts: one payment here
+  const parts = first.part
+    ? first.part.indexes.length < first.part.count
+      ? `, ${first.part.indexes.length} of ${first.part.count} parts so far`
+      : ` in ${first.part.count} parts`
+    : "";
 
   return (
     <div role="status" className="mb-4 flex items-start justify-between gap-3 rounded-[14px] bg-sealed-soft px-4 py-3 text-[13.5px] leading-relaxed text-on-tint">
       <div className="min-w-0">
         <p>
           <span className="font-medium">Received {first.label}</span>
+          {parts}
           {first.networkKey !== shownKey ? ` on ${first.network}` : ""}
           {others > 0 ? `, and ${others} more ${others === 1 ? "payment" : "payments"}` : ""}. It&apos;s in your private balance.
         </p>
