@@ -4,6 +4,7 @@ import {
   createPublicClient,
   decodeFunctionData,
   encodeFunctionData,
+  formatUnits,
   http,
   isAddress,
   parseAbi,
@@ -35,6 +36,7 @@ import {
   swapLeftover,
   swapSource,
   validRefundAddress,
+  type PrivateBridgeError,
   type PrivateBridgeQuote,
   type PrivateBridgeTx,
 } from "@/lib/bridge";
@@ -72,8 +74,9 @@ const ERC20_ABI = parseAbi([
 
 const ROUTE_BUSY = "The bridge couldn't make a route right now. Try again.";
 
-function fail(status: number, message: string) {
-  return NextResponse.json({ ok: false, error: { message } }, { status, headers: { "Cache-Control": "no-store" } });
+function fail(status: number, message: string, extra?: Omit<PrivateBridgeError, "message">) {
+  const error: PrivateBridgeError = { message, ...extra };
+  return NextResponse.json({ ok: false, error }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 /** An amount in a message: two places, cut down (lib/amountShort), so a limit never reads higher than it is. */
@@ -308,6 +311,14 @@ export async function POST(req: Request) {
     return fail(502, "Bridge fees are unusually high right now. Try again in a minute.");
   }
   const notEnough = `That wallet doesn't hold enough for this. It needs ${sendAmount} ${token.symbol} on ${chain.name}, plus a little for the network fee.`;
+  // The words, and beside them what the order needs in the coin paid (and what the
+  // wallet holds, when read here), so the panel can offer the amount it does cover
+  // (lib/bridge privateLandingFit) instead of leaving the person to guess.
+  const short = (held?: bigint | null) =>
+    fail(400, notEnough, {
+      need: formatUnits(inAmount, token.decimals),
+      ...(held != null ? { have: formatUnits(held, token.decimals) } : {}),
+    });
 
   let solanaTx: string | null = null;
   let evmTxs: PrivateBridgeTx[] | null = null;
@@ -328,10 +339,8 @@ export async function POST(req: Request) {
       (item.addressLookupTableAddresses as unknown[]).map(String)
     );
     if (!built.ok) {
-      return fail(
-        built.reason === "funds" ? 400 : 502,
-        built.reason === "funds" ? notEnough : built.reason === "rpc" ? "Couldn't reach Solana. Try again." : ROUTE_BUSY
-      );
+      if (built.reason === "funds") return short();
+      return fail(502, built.reason === "rpc" ? "Couldn't reach Solana. Try again." : ROUTE_BUSY);
     }
     solanaTx = built.tx;
   } else {
@@ -374,14 +383,14 @@ export async function POST(req: Request) {
         await origin.call({ account: sender as Address, to: deposit.to as Address, data: deposit.data as Hex, value: BigInt(deposit.value) });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
-        return fail(400, /insufficient funds|exceeds balance|not enough/i.test(msg) ? notEnough : ROUTE_BUSY);
+        return /insufficient funds|exceeds balance|not enough/i.test(msg) ? short() : fail(400, ROUTE_BUSY);
       }
     } else {
       const held = await (native
         ? origin.getBalance({ address: sender as Address })
         : origin.readContract({ address: token.address as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [sender as Address] })
       ).catch(() => null);
-      if (held !== null && held < inAmount) return fail(400, notEnough);
+      if (held !== null && held < inAmount) return short(held);
     }
     evmTxs = txs;
   }

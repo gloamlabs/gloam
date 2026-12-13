@@ -16,6 +16,8 @@
  *  - Relay's real answer for such an order (fixtures/relay-pq-private-quote-base.json)
  *    passes the route's checks; a post-quantum quote may take up to 50 s; the
  *    router Relay pays there, which makes the deposit, is never a depositor
+ *  - a wallet that holds too little gets the same words, with what the order
+ *    needs and what the wallet holds beside them (for the panel's "Use" chip)
  *  - /api/bridge/status follows the order to done, refunded or failed
  *  - the note: made for the new vault with a post-quantum proof even while the
  *    page shows another network, saved out of the balance before anything is
@@ -188,10 +190,12 @@ const word = (type: string, v: unknown) => encodeAbiParameters([{ type }], [v as
 let vaultCalls: string[] = [];
 let commitmentSeenNow = false;
 let verifyAnswers: boolean[] = [];
+/** What the paying wallet holds of the token, in its smallest unit. */
+let heldNow = 10n ** 12n;
 /** A plain read's answer (hex), or null for a revert. The vault reads are noted by address. */
 function readAnswer(to: string, data: Hex): Hex | null {
   const s = data.slice(0, 10);
-  if (s === sel("balanceOf(address)")) return word("uint256", 10n ** 12n);
+  if (s === sel("balanceOf(address)")) return word("uint256", heldNow);
   vaultCalls.push(to);
   if (s === sel("depositLimitsOn()")) return word("bool", true);
   if (s === sel("depositLimit(address)")) return encodeAbiParameters([{ type: "uint128" }, { type: "uint128" }], [2n ** 128n - 1n, 2n ** 128n - 1n]);
@@ -273,6 +277,7 @@ const fresh = () => {
   vaultCalls = [];
   verifyAnswers = [];
   commitmentSeenNow = false;
+  heldNow = 10n ** 12n;
   relayAnswer = (b) => ({ status: 200, json: relayEcho(b) });
 };
 
@@ -366,6 +371,25 @@ await test("a real post-quantum proof is accepted: the new vault is read, and Re
   assert.equal(quoted.receive.amount, "2");
   assert.equal(quoted.send.amount, fixture.response.details.currencyIn.amountFormatted);
   assert.equal(quoted.sameChain, false);
+});
+
+await test("a wallet that holds too little: the same words, with what the order needs and what the wallet holds beside them", async () => {
+  fresh();
+  const need = BigInt(fixture.response.details.currencyIn.amount);
+  heldNow = need - 1n;
+  const res = await proute.POST(post(order()));
+  const out = await res.json();
+  assert.equal(res.status, 400);
+  assert.equal(
+    out.error.message,
+    `That wallet doesn't hold enough for this. It needs ${fixture.response.details.currencyIn.amountFormatted} USDC on Arbitrum, plus a little for the network fee.`
+  );
+  assert.equal(out.error.need, viem.formatUnits(need, 6), "what the order takes, in the coin paid");
+  assert.equal(out.error.have, viem.formatUnits(need - 1n, 6), "what the wallet holds there");
+  // a wallet that holds enough still gets its order
+  fresh();
+  heldNow = BigInt(fixture.response.details.currencyIn.amount);
+  assert.equal((await proute.POST(post(order()))).status, 200);
 });
 
 await test("an order that drops, cuts or swaps the deposit call is refused", async () => {

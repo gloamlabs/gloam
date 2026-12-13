@@ -271,6 +271,88 @@ export function privateBridgeMinNote(network: { key: string; proofSystem?: strin
 }
 
 /**
+ * What a private landing costs on arrival over a plain delivery, in the
+ * stablecoin that lands. Relay's router runs approve and shieldBound on the
+ * vault there, about 5.7M gas with a 60 KB post-quantum proof (7.6M on Tempo),
+ * and prices that gas into the order. The deposit-address price Max reads
+ * (/api/bridge/quote) delivers to a wallet and leaves it out.
+ *
+ * Measured: on 2026-12-11 Relay charged 0.02 to 0.29 USD for that deposit, and
+ * 1.48 to 2.91 USD on Ethereum (scripts/sim-pq-private-landing.mts). On
+ * 2026-12-13 a 93.07 USDC landing on Base from Solana cost 0.27 against 0.18 for
+ * the public route of the whole 93.31 balance, so Max (a quarter over the public
+ * fee) asked for 0.03 more than the wallet held. Each figure here leaves room
+ * over those for gas moving.
+ *
+ * Max can't price the private route itself: that needs the note and its proof
+ * first (seconds of proving, then up to half a minute while Relay runs the
+ * deposit), and a stand-in proof doesn't work, since Relay prices a call that
+ * reverts at about 0.005. So Max stays one public price plus this allowance.
+ * A Groth16 vault's deposit costs far less, so there it only leaves more room.
+ */
+export const PRIVATE_LANDING_ALLOWANCE_USD: Partial<Record<ChainFamily, number>> = {
+  base: 0.2,
+  ethereum: 4,
+};
+/** Every other vault's chain: the most any landing cost on 2026-12-11 (0.29), with a little over. */
+export const PRIVATE_LANDING_ALLOWANCE_DEFAULT_USD = 0.35;
+
+export function privateLandingAllowance(network: { family: ChainFamily }): number {
+  return PRIVATE_LANDING_ALLOWANCE_USD[network.family] ?? PRIVATE_LANDING_ALLOWANCE_DEFAULT_USD;
+}
+
+/** Whole cents, rounded down and never below 0. The nudge keeps float error from turning 92.87 into 92.86. */
+function centsDown(n: number): number {
+  return Math.max(0, Math.floor(n * 100 + 1e-6) / 100);
+}
+
+/**
+ * Max when a stablecoin pays privately (BridgeIn). The amount is what lands, so
+ * it is the whole balance less the public route's fee for all of it (`publicOut`
+ * is what that price delivers) with a quarter over for the price moving, less
+ * the private landing's own cost on arrival (privateLandingAllowance) and a
+ * cent. With no usable price, 0.5% of the balance stands in for the fee.
+ */
+export function privateLandingMax(f: { whole: number; publicOut: number | null; allowance: number }): string {
+  const out = f.publicOut;
+  if (out === null || !Number.isFinite(out) || out <= 0 || out > f.whole) return String(centsDown(f.whole * 0.995 - f.allowance));
+  const fee = f.whole - out;
+  return String(centsDown(f.whole - fee * 1.25 - f.allowance - 0.01));
+}
+
+/** The coin paid is the stablecoin that lands (bridged USDC.e counts as USDC), so the two compare one for one. */
+export function paysLandingCoin(pay: { symbol: string; stable?: boolean }, land: { symbol: string }): boolean {
+  return Boolean(pay.stable) && pay.symbol.replace(/\.e$/i, "").toUpperCase() === land.symbol.toUpperCase();
+}
+
+/**
+ * About the most a wallet covers when the private route says it holds too
+ * little (`need` is what the order takes, in the coin paid) and it pays in the
+ * stablecoin that lands (paysLandingCoin): the amount typed less the shortfall,
+ * less a quarter of what the route costs (need over typed) and a cent, as Max
+ * keeps. Whole cents, rounded down, as the amount field takes them.
+ *
+ * Null when the balance already covers the need (what's missing is the network
+ * fee, so a smaller amount won't help), when anything isn't a number, or when
+ * it comes out under the private minimum: then the wallet just doesn't hold enough.
+ */
+export function privateLandingFit(f: { typed: number; need: number; balance: number; min: number }): string | null {
+  if (![f.typed, f.need, f.balance, f.min].every(Number.isFinite) || !(f.typed > 0)) return null;
+  const shortfall = f.need - f.balance;
+  if (!(shortfall > 0)) return null;
+  const cost = Math.max(f.need - f.typed, 0);
+  const fit = centsDown(f.typed - shortfall - cost / 4 - 0.01);
+  return fit >= f.min && fit < f.typed ? fit.toFixed(2) : null;
+}
+
+/**
+ * The private route's refusal (app/api/bridge/private): the words, and when the
+ * paying wallet holds too little, what the order needs in the coin paid
+ * (`need`) and, when the route read it, what the wallet holds (`have`).
+ */
+export type PrivateBridgeError = { message: string; need?: string; have?: string };
+
+/**
  * Whether the bring-over panel's amount can go on to a price (BridgeIn). Privately
  * it is the stablecoin that lands: two places at most, at least the network's
  * private minimum. Otherwise it is what is paid: within the bridge's limits for a
