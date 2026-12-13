@@ -711,6 +711,52 @@ await test("Robinhood Chain: a refund through the old router v2 reads the old va
   assert.equal(sent.length, 0);
 });
 
+await test("Robinhood Chain: a new swap into a delisted token is refused (sell_only); a refund in one through the old router still goes", async () => {
+  reset();
+  const PONS = "0x39dBED3a2bd333467115dE45665cC57F813C4571" as Address;
+  const pq = swapRouterFor(4663, VAULT_SWAP_PQ_ADDRESS[4663])!;
+  const route = routesBetween(RH_USDG, PONS, pq)[0]!;
+  assert.ok(route, "the router still routes to PONS: a swap out of it, and refunds, need its pools");
+  await assert.rejects(
+    relayVaultSwap(rh, {
+      router: VAULT_SWAP_PQ_ADDRESS[4663],
+      spend: { proof: unshieldProof, root, nullifier: h32(0x9a0), asset: RH_USDG, amount: "100000000" },
+      deposit: { proof: shieldProof, commitment: h32(0x9a1), asset: PONS, amount: String(10n ** 20n) },
+      refund: { proof: UNUSED, commitment: h32(0x9a2), asset: RH_USDG, amount: String(refundAmountFor(100_000_000n, 50)) },
+      route: routeJson(route),
+      exitKey: "0x00000000000000000000000000000000000000ee",
+      deadline: deadline(),
+    }),
+    (e: unknown) => e instanceof RelayError && e.code === "sell_only"
+  );
+  assert.equal(sent.length, 0, "nothing written or sent");
+  // a swap that landed in PONS before it was delisted and failed: its refund (USDG back) still goes
+  reset();
+  const v2 = swapRouterFor(4663, RH_V2)!;
+  const r2 = routesBetween(RH_USDG, PONS, v2)[0]!;
+  assert.ok(r2, "the old router routes to PONS");
+  {
+    const nullifier = h32(0x9b1);
+    chain.spent.add(nullifier.toLowerCase());
+    const amount = 100_000_000n;
+    const refundAmount = refundAmountFor(amount);
+    const key = { nullifier, amountIn: amount, outCommitment: h32(0x9b2), assetOut: PONS, amountOut: 10n ** 20n, refundCommitment: h32(0x9b3), refundAmount, routeHash: keccak256(vs.encodeRoute(r2)) };
+    const tx = h32(0x9b4);
+    paidReceipt(tx, rh.legacyVault!.pool, nullifier, RH_USDG, vs.escrowAddress(RH_V2, RH_USDG, key), amount);
+    const id = await relayVaultSwap(rh, {
+      router: RH_V2,
+      spend: { proof: UNUSED, root: UNUSED_ROOT, nullifier, asset: RH_USDG, amount: String(amount) },
+      deposit: { proof: UNUSED, commitment: key.outCommitment, asset: PONS, amount: String(key.amountOut) },
+      refund: { proof: `0x${"ab".repeat(256)}` as Hex, commitment: key.refundCommitment, asset: RH_USDG, amount: String(refundAmount) },
+      route: routeJson(r2),
+      unshieldTx: tx,
+    });
+    assert.equal(typeof id, "string", "the refund is taken");
+    await settled();
+    assert.equal(sent.length, 1);
+  }
+});
+
 await test("a post-quantum router on a network whose vault the relay has not moved is unknown", async () => {
   reset();
   process.env.NEXT_PUBLIC_PQ_VAULTS = "0";

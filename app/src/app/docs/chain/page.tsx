@@ -186,7 +186,7 @@ export default function DocsNetworksPage() {
         Gloam is not a chain. It is a shielded-pool contract plus verifiers,
         deployed to the chains where the money already moves. The same circuits,
         the same vault design, and the same SDK run on every network. What
-        differs is the asset each chain leads with: USDG, $GLOAM, PONS and CASHCAT
+        differs is the asset each chain leads with: USDG and $GLOAM
         on Robinhood Chain, dollar stablecoins on Tempo, USDC, EURC, USDT and ETH on Base and
         Ethereum, with USDG and PYUSD on Ethereum too{ELYSIUM ? ", and USDC, HYPE, KNTQ and CLOAK on Elysium" : ""}
         {BNB ? ", and USDT, USDC, BNB and BDX on BNB Chain" : ""}
@@ -425,7 +425,7 @@ export default function DocsNetworksPage() {
             </tr>
             <tr>
               <td>Swaps on</td>
-              <td>Uniswap v4 (USDG, $GLOAM, PONS, CASHCAT, WETH, stock tokens and more)</td>
+              <td>Uniswap v4 (USDG, $GLOAM, WETH, stock tokens and more)</td>
               <td>Tempo&apos;s stablecoin exchange (the four stablecoins)</td>
               <td>{swapNewestLive(8453) ? "Uniswap v4 (USDC, USDT, EURC, ETH)" : "Not yet"}</td>
               <td>{swapNewestLive(1) ? "Uniswap v4 (USDC, USDT, USDG, EURC, ETH)" : "Not yet"}</td>
@@ -459,7 +459,10 @@ export default function DocsNetworksPage() {
           <tbody>
             {RH_MAINNET_TOKENS.map((t) => (
               <tr key={`rh-${t.address}`}>
-                <td>{t.symbol === "GLOAM" ? "$GLOAM" : t.symbol}</td>
+                <td>
+                  {t.symbol === "GLOAM" ? "$GLOAM" : t.symbol}
+                  {t.delisted ? " (no longer takes new deposits)" : ""}
+                </td>
                 <td>Robinhood Chain</td>
                 <td>
                   <code>{t.address}</code>
@@ -544,9 +547,10 @@ export default function DocsNetworksPage() {
         <li>
           <strong>Deposit limits.</strong> Each vault sets its own, per asset.
           Today the stablecoins and ETH on Tempo, Base and Ethereum have no
-          limit, nor do USDG, $GLOAM, PONS and CASHCAT on Robinhood Chain. ETH
-          on Robinhood Chain: 11 per deposit and 110 in total. $AI: 400,000 and
-          4,000,000. $ORBIO: 1,000,000 and 10,000,000.
+          limit, nor do USDG and $GLOAM on Robinhood Chain. ETH on Robinhood
+          Chain: 11 per deposit and 110 in total. Robinhood Chain no longer
+          takes new deposits of AI, ORBIO, PONS or CASHCAT; a balance already
+          held in one still sends, cashes out or swaps to USDG.
           {ELYSIUM ? " On Elysium, USDC: 500 per deposit and 25,000 in total; HYPE: 12 and 600; KNTQ: 1,400 and 70,000; CLOAK: 10,000,000 and 100,000,000." : ""}
           {BNB
             ? " On BNB Chain, USDT, USDC and BNB have no limit, and BDX is capped at 100,000 per deposit and 2,000,000 in total. USDT and USDC have 18 decimals there, not 6."
@@ -650,11 +654,13 @@ export default function DocsNetworksPage() {
           <strong>{poolLabel("robinhood-mainnet", "Mainnet ")}</strong>, <MainnetPoolAddress chainId={4663} />
         </li>
         <li>
-          <strong>Mainnet assets</strong>, USDG, $GLOAM, PONS, CASHCAT, native
-          ETH, Artificial Inu ($AI) and Orbio.so ($ORBIO) to add privately. ETH
-          has a deposit limit of 11 per deposit and 110 in total, $AI 400,000 and
-          4,000,000, and $ORBIO 1,000,000 and 10,000,000; the others have none
-          today. Live limits are on <Link href="/compliance#assets">Compliance</Link>.
+          <strong>Mainnet assets</strong>, USDG, $GLOAM and native ETH to add
+          privately. ETH has a deposit limit of 11 per deposit and 110 in total;
+          the others have none today. Live limits are on{" "}
+          <Link href="/compliance#assets">Compliance</Link>. Gloam no longer takes
+          new deposits of Artificial Inu ($AI), Orbio.so ($ORBIO), PONS or
+          CASHCAT: a balance already held in one still sends privately, cashes
+          out or swaps to USDG.
           Stock tokens, WETH and the other swap tokens come in only through a
           private swap{swapsPausedForMove() ? ", and swaps are paused while balances move to the post-quantum vaults" : ""}.
           ETH and WETH are separate balances in the vault

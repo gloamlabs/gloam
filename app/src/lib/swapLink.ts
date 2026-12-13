@@ -34,7 +34,7 @@ import { REQUEST_NAME_MAX, cleanRequestText, normalizeRequestAmount } from "./pa
 import { isLinkCodeShape, readLinkCode } from "./partnerCode";
 import { looksLikeGloam } from "./paymentNote";
 import { NATIVE_ETH_TOKEN, knownTokens } from "./tokens";
-import { swapMainnets, vaultSwapAssets, vaultSwapRouter, SWAPS_PAUSED_SENTENCE, swapsPausedForMove } from "./vaultSwap";
+import { isSwapSellOnly, swapMainnets, vaultSwapAssets, vaultSwapRouter, SWAPS_PAUSED_SENTENCE, swapsPausedForMove } from "./vaultSwap";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -188,6 +188,10 @@ export function readSwapLink(params: Params, fallback: NetworkKey): SwapLink | n
     if (rawTo) {
       to = findSwapToken(on, rawTo);
       if (!to) problems.push(`The token to get is not one Gloam can swap on ${where}, so it was left out.`);
+      else if (isSwapSellOnly(getNetwork(on).chainId, to.address)) {
+        problems.push(`Gloam no longer takes new deposits of ${to.symbol}, so the token to get was left out.`);
+        to = null;
+      }
     }
     if (from && to && same(from.address, to.address)) {
       to = null;

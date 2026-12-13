@@ -43,6 +43,7 @@ import {
   PEG_WARN_BPS,
   QUOTE_TTL_MS,
   SWAP_OFF_PEG,
+  SWAP_SELL_ONLY_MESSAGE,
   SWAP_SEND_MARGIN_SECONDS,
   SWAP_TOO_THIN,
   SwapQuoteRefused,
@@ -58,6 +59,7 @@ import {
   hasSwapFloor,
   isKnownRoute,
   isSwapAsset,
+  isSwapSellOnly,
   largestFairNote,
   livePools,
   maxSwapInForRefund,
@@ -132,7 +134,9 @@ export type SwapStopCode =
   | "not_waiting"
   | "no_exit"
   | "bad_recipient"
-  | "unshield_tx";
+  | "unshield_tx"
+  /** The token to get no longer takes new deposits (isSwapSellOnly): swap out of it, never into it. */
+  | "sell_only";
 
 export interface SwapStop {
   code: SwapStopCode;
@@ -172,6 +176,7 @@ const PLAN_ERRORS: Record<string, SwapStopCode> = {
   "That amount is too small to swap.": "too_small",
   "No pool can fill this swap right now. Try a smaller amount.": "no_fill",
   "The price is moving too fast. Try again in a moment.": "price_moving",
+  [SWAP_SELL_ONLY_MESSAGE]: "sell_only",
 };
 
 function planRefusal(e: unknown): SwapRefusedError {
@@ -364,6 +369,7 @@ export async function quoteSwap(p: SwapQuoteParams): Promise<SwapQuote> {
   const pool = vaultFor(chainId, p.pool, r);
   if (p.amountIn <= 0n) refuse("bad_amount", "The amount must be above zero.");
   if (same(p.assetIn, p.assetOut)) refuse("same_asset", "Pick two different assets.");
+  if (isSwapSellOnly(chainId, p.assetOut)) refuse("sell_only", SWAP_SELL_ONLY_MESSAGE);
   if (!isSwapAsset(chainId, p.assetIn, r.address) || !isSwapAsset(chainId, p.assetOut, r.address)) {
     refuse("swap_asset", "This asset cannot be swapped here.");
   }
@@ -682,6 +688,7 @@ export async function buildSwapIntent(p: SwapIntentParams): Promise<SwapIntent> 
   if (!r || !same(r.address, q.router)) return refuse("unknown_router", "That is not a Gloam swap router on this network.");
   // a router bound to the old vault takes no new swaps once the chain's vault moved (refunds and exits still go)
   if (!takesNewSwaps(chainId, r)) return refuse("router_old", SWAP_ROUTER_OLD_MESSAGE);
+  if (isSwapSellOnly(chainId, p.assetOut)) return refuse("sell_only", SWAP_SELL_ONLY_MESSAGE);
   if (!isKnownRoute(chainId, note.asset, p.assetOut, plan.route, r.address)) return refuse("no_route", "This swap route is not allowed.");
   if (r.venue === "v4") {
     const live = await livePools(client, r);

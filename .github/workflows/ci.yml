@@ -118,6 +118,11 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-flow-speed.mts
           # the read-back of the routers on chain (scripts/check-pq-routers-live.mts) against a stand-in chain
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-check-pq-routers.mts
+          # AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain: no way in (Add, requests, the
+          # API and hosted MCP, a swap or swap link landing in one), every way out kept; and the
+          # app's swap tables, sell-only list included, matching the SDK's
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-delist.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-swap-parity.mts
 
       # Partners: accounts, keys, fees, link codes, attribution bound before the send, the
       # on-chain match, swaps, removal, the admin's Approve and delete for good (nothing left
@@ -264,6 +269,9 @@ jobs:
       # each kind of relay transaction read from its receipt (adds, payments never summed,
       # cash-outs, Circle bring-ins and burns, fees as charged), the figures and net in,
       # the mainnet totals with Starknet in, reading the relay over reads, and the page.
+      # Activity: each move's line sealed in the browser, the rows from it, claim links,
+      # payroll runs and mainnet's history (the SDK's classifier on fixtures), never a
+      # time or a row twice, and no block read through Gloam's node proxy.
       # No network. The devnet end to ends (scripts/e2e-starknet-devnet.mts,
       # scripts/e2e-starknet-sdk-devnet.mts for the SDK, scripts/e2e-starknet-prove-devnet.mts
       # for Prove) run locally.
@@ -286,6 +294,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-out.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-quest.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-metrics.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-activity.mts
 
       # Pay-run import (lib/payrollImport): Deel, Gusto, Rippling, Remote and Request Finance
       # exports (made-up sample files in scripts/fixtures/payroll-import) read into the payroll

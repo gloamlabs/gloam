@@ -16,7 +16,7 @@
  */
 import Link from "next/link";
 import { useState } from "react";
-import { STARKNET_NETWORK, type StarknetToken } from "@/lib/starknetPrivacy/config";
+import { STARKNET_NETWORK, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
@@ -46,11 +46,9 @@ import {
   starkAmountProblem,
 } from "./StarknetParts";
 
-/** A transaction on Starknet's explorer (Voyager), or null on a local devnet. */
+/** A transaction on Starknet's explorer (lib/starknetPrivacy/config), or null on a local devnet. */
 export function starknetExplorerTx(hash: string): string | null {
-  if (STARKNET_NETWORK === "mainnet") return `https://voyager.online/tx/${hash}`;
-  if (STARKNET_NETWORK === "sepolia") return `https://sepolia.voyager.online/tx/${hash}`;
-  return null;
+  return explorerTx(hash);
 }
 
 function holding(v: bigint | null, token: StarknetToken | null): Holding[] {

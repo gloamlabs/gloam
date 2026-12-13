@@ -50,8 +50,9 @@ export default function DisclosuresPage() {
         Deposits have limits, set for each asset. On Robinhood Chain, Tempo,
         Base and Ethereum the stablecoins, $GLOAM and ETH have no deposit limit
         today, except ETH on Robinhood Chain, capped at 11 per deposit and 110
-        in total; AI there is capped at 400,000 per deposit and 4,000,000 in
-        total, and ORBIO at 1,000,000 and 10,000,000.
+        in total. Gloam no longer takes new deposits of AI, ORBIO, PONS or
+        CASHCAT on Robinhood Chain; a balance already held in one still sends,
+        cashes out or swaps to USDG.
         {ELYSIUM ? " On Elysium, USDC is capped at 500 per deposit and 25,000 in total, HYPE at 12 and 600, KNTQ at 1,400 and 70,000, and CLOAK at 10,000,000 and 100,000,000." : ""}
         {BNB ? " On BNB Chain, USDT, USDC and BNB have no deposit limit, and BDX is capped at 100,000 per deposit and 2,000,000 in total." : ""}
         {ARC ? " On Arc the vault takes USDC only; the app shows its limit before you sign." : ""} Cash outs and

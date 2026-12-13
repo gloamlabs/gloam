@@ -29,7 +29,7 @@ import { useSignMessage } from "wagmi";
 import { useNetwork } from "./NetworkProvider";
 import { useAppAccount } from "@/lib/demo";
 import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
-import { STARKNET_ENABLED, STARKNET_NETWORK, type StarknetToken } from "@/lib/starknetPrivacy/config";
+import { STARKNET_ENABLED, STARKNET_NETWORK, STARKNET_PROXY_PATHS, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import type { StarknetRelayInfo, StarknetSession } from "@/lib/starknetPrivacy/session";
 import type { CctpInfo, PendingBringIn } from "@/lib/starknetPrivacy/cctpClient";
 import { forgetStarknetAccount, keepStarknetAccount, keptStarknetAccount, starknetKeepDb } from "@/lib/starknetPrivacy/keep";
@@ -37,7 +37,10 @@ import { onForgetClaim } from "@/lib/claimLinkStore";
 import type { PayrollDeps, Reach } from "@/lib/starknetPrivacy/payroll";
 import type { PayrollStore } from "@/lib/starknetPrivacy/payrollStore";
 import type { ScheduleStore } from "@/lib/starknetPrivacy/payrollSchedule";
-import type { SentLinksStore } from "@/lib/starknetPrivacy/sentLinks";
+import type { SentLinksStore, StarknetSentLink } from "@/lib/starknetPrivacy/sentLinks";
+import type { PayrollRun } from "@/lib/starknetPrivacy/payroll";
+import type { StarknetActivityRecord } from "@/lib/starknetPrivacy/activity";
+import type { StarknetHistoryReader } from "@/lib/starknetPrivacy/activityHistory";
 import type { ClaimResult, LinkHolding } from "@/lib/starknetPrivacy/claim";
 import { isStarknetClaimHash, type StarknetLinkKey } from "@/lib/starknetPrivacy/claimLink";
 import { bridgeChain } from "@/lib/bridge";
@@ -71,6 +74,8 @@ export type StarknetBringInPlan =
  */
 export type StarknetTask = { kind: StarknetTaskKind; steps: string[]; at: number; detail?: string; route?: StarknetRoute };
 export type StarknetRoute = { stops: RouteStop[]; where: number[] };
+
+type ActivityRecordInput = Parameters<typeof import("@/lib/starknetPrivacy/activity").activityRecord>[0];
 
 const STARKNET_STOP: RouteStop = { name: "Starknet", logo: "/brand/networks/starknet.svg" };
 const PRIVATE_STOP: RouteStop = { name: "Private", private: true };
@@ -122,6 +127,18 @@ export type StarknetQuestEngine = {
   sign(wallet: string): Promise<import("@/lib/starknetPrivacy/quest").QuestLink>;
 };
 
+/** The activity list over the open account (components/app/StarknetActivity, lib/starknetPrivacy/activity). */
+export type StarknetActivityEngine = {
+  /** What this browser kept for the account, each sealed with its viewing key: its moves, claim links and payroll runs. */
+  local(): Promise<{ records: StarknetActivityRecord[]; links: StarknetSentLink[]; runs: PayrollRun[] }>;
+  /** Mainnet: the account's history, read with sealed requests (lib/starknetPrivacy/activityHistory). Null where there is none. `fresh` reads it again. */
+  history: ((fresh?: boolean) => Promise<StarknetHistoryReader>) | null;
+  /** Where a paid claim link stands now; kept as used once it is empty. */
+  standing(link: StarknetSentLink): Promise<"waiting" | "used" | "not_paid">;
+  /** Changes when this tab writes a move down. */
+  version: number;
+};
+
 type StarknetCtx = {
   /** Starknet is the network picked (and on). */
   on: boolean;
@@ -162,6 +179,8 @@ type StarknetCtx = {
   prove: StarknetProveEngine | null;
   /** The Starknet Quest link over the open account, or null until it is open. */
   quest: StarknetQuestEngine | null;
+  /** The activity list over the open account, or null until it is open. */
+  activity: StarknetActivityEngine | null;
   /** Bringing USDC in with Circle's CCTP: on or off, Gloam's fee on the receive, Circle's fee per source. Null while unread. */
   cctp: CctpInfo | null;
   /** Burns sent from another network that haven't arrived yet (kept on this device). */
@@ -193,6 +212,10 @@ export function shortStark(a: string): string {
 
 /** Open sessions for this visit, by main wallet (lower case). Never stored. */
 const kept = new Map<string, StarknetSession>();
+
+/** The account's history as last read, per open session, so moving between screens doesn't read it again at once. In memory only. */
+const histories = new WeakMap<StarknetSession, { at: number; version: number; reader: Promise<StarknetHistoryReader> }>();
+const HISTORY_KEEP_MS = 60_000;
 
 const lib = () => Promise.all([import("@/lib/starknetPrivacy/session"), import("@/lib/starknetPrivacy/account"), import("@/lib/starknetPrivacy/config")]);
 
@@ -237,7 +260,24 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<StarknetCtx["error"]>(null);
   const [cctp, setCctp] = useState<CctpInfo | null>(null);
   const [pendingBringIns, setPendingBringIns] = useState<PendingBringIn[]>([]);
+  const [activityVersion, setActivityVersion] = useState(0);
   const busy = useRef(false);
+
+  /**
+   * Write a move that landed into this browser's activity list (sealed with the
+   * account's viewing key, lib/starknetPrivacy/activity). The move is done
+   * either way: a write that fails only leaves its line out of the list.
+   */
+  const remember = useCallback(async (s: StarknetSession, r: Omit<ActivityRecordInput, "network" | "now">) => {
+    try {
+      const [st, ac] = await Promise.all([import("@/lib/starknetPrivacy/payrollStore"), import("@/lib/starknetPrivacy/activity")]);
+      const store = ac.activityStore({ key: ac.activityKey(s.cfg.network, s.address), cipher: await st.runCipher(s.keys.viewingKey, s.address, ac.ACTIVITY_DOMAIN) });
+      await store.save(ac.activityRecord({ ...r, network: s.cfg.network, now: Date.now() }));
+      setActivityVersion((v) => v + 1);
+    } catch {
+      /* storage off or full: the move went through, its line just isn't kept here */
+    }
+  }, []);
 
   // The relay and the token, once Starknet is picked.
   useEffect(() => {
@@ -458,7 +498,12 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => (session ? (await run("refresh", () => readBalances(session))) === true : false), [session, run, readBalances]);
 
   const move = useCallback(
-    async (kind: "add" | "pay" | "cashout", work: (s: StarknetSession, t: StarknetToken, step: (at: number, d?: string) => void) => Promise<string>) => {
+    async (
+      kind: "add" | "pay" | "cashout",
+      work: (s: StarknetSession, t: StarknetToken, step: (at: number, d?: string) => void) => Promise<string>,
+      /** What the activity list keeps of it once it lands: the amount shown, who it went to. */
+      note: (s: StarknetSession, t: StarknetToken) => { amount: bigint; to?: string }
+    ) => {
       const s = session;
       const t = token;
       if (!s || !t) return null;
@@ -467,10 +512,11 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       // whether it went through or not: a move that failed late may still have landed.
       // Read behind the result: the success shows as soon as the move is done, not after these reads.
       setRelay(s.relayInfo);
+      if (hash) void remember(s, { kind, txHash: hash, block: s.landedBlock, ...note(s, t) });
       void readBalances(s).catch(() => {});
       return hash;
     },
-    [session, token, run, readBalances]
+    [session, token, run, readBalances, remember]
   );
 
   const payroll = useMemo<StarknetPayrollEngine | null>(() => {
@@ -525,13 +571,17 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       claim: async (link, step) => {
         const cs = await import("@/lib/starknetPrivacy/claimSession");
         try {
-          return await cs.claimInto(await linkOf(link), s.address, t, step, s.landedBlock);
+          const a = await linkOf(link);
+          const r = await cs.claimInto(a, s.address, t, step, s.landedBlock);
+          // A claim, or the sender taking a link back: the list tells them apart by the link's account.
+          if (r.state === "claimed") void remember(s, { kind: "claim", txHash: r.txHash, block: a.landedBlock, amount: r.amount, link: a.address });
+          return r;
         } finally {
           await readBalances(s).catch(() => {});
         }
       },
     };
-  }, [session, token, readBalances]);
+  }, [session, token, readBalances, remember]);
 
   const prove = useMemo<StarknetProveEngine | null>(() => {
     const s = session;
@@ -561,6 +611,73 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
     };
   }, [session]);
 
+  const activity = useMemo<StarknetActivityEngine | null>(() => {
+    const s = session;
+    const t = token;
+    if (!s || !t) return null;
+    const version = activityVersion;
+    const sealedStores = async () => {
+      const [st, sl, ac] = await Promise.all([import("@/lib/starknetPrivacy/payrollStore"), import("@/lib/starknetPrivacy/sentLinks"), import("@/lib/starknetPrivacy/activity")]);
+      const vk = s.keys.viewingKey;
+      const [moves, sent, runs] = await Promise.all([
+        st.runCipher(vk, s.address, ac.ACTIVITY_DOMAIN),
+        st.runCipher(vk, s.address, sl.SENT_LINKS_DOMAIN),
+        st.runCipher(vk, s.address),
+      ]);
+      return {
+        activity: ac.activityStore({ key: ac.activityKey(s.cfg.network, s.address), cipher: moves }),
+        links: sl.sentLinksStore({ key: sl.sentLinksKey(STARKNET_NETWORK, s.address), cipher: sent }),
+        runs: st.payrollStore({ key: st.payrollStoreKey(STARKNET_NETWORK, s.address), cipher: runs }),
+      };
+    };
+    return {
+      version,
+      local: async () => {
+        const stores = await sealedStores();
+        const [records, links, runs] = await Promise.all([stores.activity.load(), stores.links.load(), stores.runs.load()]);
+        return { records, links, runs };
+      },
+      // The hosted history is mainnet's discovery service; devnet and Sepolia read the pool directly and have none.
+      history:
+        s.cfg.discovery.kind === "indexer"
+          ? async (fresh = false) => {
+              const kept = histories.get(s);
+              if (!fresh && kept && kept.version === version && Date.now() - kept.at < HISTORY_KEEP_MS) return kept.reader;
+              const reader = (async () => {
+                const [sdk, cl, h] = await Promise.all([
+                  import("@starkware-libs/starknet-privacy-sdk"),
+                  import("@/lib/starknetPrivacy/client"),
+                  import("@/lib/starknetPrivacy/activityHistory"),
+                ]);
+                // Sealed to the service and passed on by Gloam's relay, as the balance's reads are.
+                const source = cl.discoveryFor(s.cfg, s.provider, `${window.location.origin}${STARKNET_PROXY_PATHS.discovery}`) as unknown as import("@/lib/starknetPrivacy/activityHistory").HistorySource;
+                return h.openHistory({
+                  source,
+                  classify: sdk.classifyTransaction as unknown as import("@/lib/starknetPrivacy/activityHistory").Classify,
+                  address: s.address,
+                  viewingKey: s.keys.viewingKey,
+                  feeRecipients: s.relayInfo.relayer ? [s.relayInfo.relayer] : [],
+                });
+              })();
+              histories.set(s, { at: Date.now(), version, reader });
+              // A read that failed is never kept: the next one asks again.
+              reader.catch(() => {
+                if (histories.get(s)?.reader === reader) histories.delete(s);
+              });
+              return reader;
+            }
+          : null,
+      standing: async (l) => {
+        const [cs, sl, cl] = await Promise.all([import("@/lib/starknetPrivacy/claimSession"), import("@/lib/starknetPrivacy/sentLinks"), import("@/lib/starknetPrivacy/claim")]);
+        const a = await cs.linkSession(s.cfg, s.relayInfo, window.location.origin, sl.sentLinkKey(l));
+        const at = cl.linkStanding(await cs.readLink(a, t), l.state === "paid" || l.state === "used");
+        // Empty after it was paid: claimed (or taken back). Kept, so it isn't read again (as Sent links does).
+        if (at === "used" && l.state !== "used") await (await sealedStores()).links.update(l.id, (x) => ({ ...x, state: "used" })).catch(() => {});
+        return at;
+      },
+    };
+  }, [session, token, activityVersion]);
+
   const bringIn = useCallback(
     async (plan: StarknetBringInPlan): Promise<string | null> => {
       const s = session;
@@ -573,6 +690,9 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         stops: [chainStop("burn" in plan ? plan.from : plan.resume.chainId), STARKNET_STOP, PRIVATE_STOP],
         where: [...lead.map(() => 0), 0.5, 1, 1, 1.5],
       };
+      // What the add moves once it arrived (Circle's fee already out), for the activity list.
+      let adding: bigint | null = null;
+      const fromChain = "burn" in plan ? plan.from : plan.resume.chainId;
       const hash = await run(
         "bringin",
         async (step) => {
@@ -602,16 +722,32 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
               c.dropPendingBringIn(s.address, c.pendingKey(p));
               setPendingBringIns(c.pendingBringIns(s.address));
             },
+            onAdding: (amount) => {
+              adding = amount;
+            },
           });
         },
         [...lead, ...STEPS.bringin],
         route
       );
       setRelay(s.relayInfo);
+      if (hash) {
+        // The add's fee comes out of what it adds, as on any add.
+        const fee = s.feeFor(t)?.amount ?? 0n;
+        const moved = adding as bigint | null;
+        void remember(s, {
+          kind: "add",
+          txHash: hash,
+          block: s.landedBlock,
+          amount: moved !== null && moved > fee ? moved - fee : null,
+          chainId: fromChain,
+          chain: bridgeChain(fromChain)?.name ?? null,
+        });
+      }
       await readBalances(s).catch(() => {});
       return hash;
     },
-    [session, token, cctp, run, readBalances]
+    [session, token, cctp, run, readBalances, remember]
   );
 
   const cashOutTo = useCallback(
@@ -633,11 +769,13 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         { stops: [PRIVATE_STOP, STARKNET_STOP, chainStop(dest.chainId)], where: [0.5, 1, 1.5, 2] }
       );
       setRelay(s.relayInfo);
+      // What arrives there, as the success card says it, and where it went.
+      if (done) void remember(s, { kind: "cashout", txHash: done.txHash, block: s.landedBlock, amount: done.arrives, to: recipient, chainId: dest.chainId, chain: dest.name });
       // Read behind the result, as after any move.
       void readBalances(s).catch(() => {});
       return done ? { hash: done.txHash, arrives: done.arrives, delivered: done.delivered } : null;
     },
-    [session, token, cctp, run, readBalances]
+    [session, token, cctp, run, readBalances, remember]
   );
 
   const value = useMemo<StarknetCtx>(
@@ -661,17 +799,36 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       error,
       setUp,
       refresh,
-      add: (amount, opts) => move("add", (s, t, step) => s.add(t, amount, step, { free: opts?.free === true })),
+      add: (amount, opts) =>
+        move(
+          "add",
+          (s, t, step) => s.add(t, amount, step, { free: opts?.free === true }),
+          // What reached the private balance: the fee comes out of what is added (none on the free one).
+          (s, t) => {
+            const fee = opts?.free ? 0n : (s.feeFor(t)?.amount ?? 0n);
+            return { amount: amount > fee ? amount - fee : amount };
+          }
+        ),
       pay: (to, amount) =>
-        move("pay", async (s, t, step) => {
-          if (!(await s.canBePaid(to, t))) throw new Error("That private account isn't open on Starknet yet.");
-          return s.pay(to, t, amount, step);
-        }),
-      cashOut: (to, amount) => move("cashout", (s, t, step) => s.cashOut(to, t, amount, step)),
+        move(
+          "pay",
+          async (s, t, step) => {
+            if (!(await s.canBePaid(to, t))) throw new Error("That private account isn't open on Starknet yet.");
+            return s.pay(to, t, amount, step);
+          },
+          () => ({ amount, to })
+        ),
+      cashOut: (to, amount) =>
+        move(
+          "cashout",
+          (s, t, step) => s.cashOut(to, t, amount, step),
+          () => ({ amount, to })
+        ),
       payroll,
       links,
       prove,
       quest,
+      activity,
       cctp,
       pendingBringIns,
       bringIn,
@@ -686,7 +843,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       },
       clearError: () => setError(null),
     }),
-    [on, token, relay, mainAddress, gloam, session, privateBalance, publicBalance, restoring, task, error, setUp, refresh, move, payroll, links, prove, quest, cctp, pendingBringIns, bringIn, cashOutTo]
+    [on, token, relay, mainAddress, gloam, session, privateBalance, publicBalance, restoring, task, error, setUp, refresh, move, payroll, links, prove, quest, activity, cctp, pendingBringIns, bringIn, cashOutTo]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -223,6 +223,11 @@ let v2Quote = null;
   await refused(quoteSwap({ ...ask, pool: "0x0000000000000000000000000000000000000001" }), "wrong_vault", "a vault that isn't Gloam's");
   await refused(quoteSwap({ ...ask, chainId: 8453, client: fakeChain(8453), assetIn: zeroAddress, assetOut: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" }), "no_swap", "Base while its switch is off");
   await refused(quoteSwap({ ...ask, assetOut: USDG }), "same_asset", "the same asset both ways");
+  // delisted (no new deposits): no swap lands in one, a swap out of one still quotes
+  const PONS = "0x39dBED3a2bd333467115dE45665cC57F813C4571";
+  await refused(quoteSwap({ ...ask, assetOut: PONS }), "sell_only", "a swap into delisted PONS");
+  const outOf = await quoteSwap({ ...ask, assetIn: PONS, assetOut: USDG });
+  assert(outOf.stop === null && outOf.plan.amountOut > 0n, "a swap out of delisted PONS to USDG still quotes");
   await refused(quoteSwap({ ...ask, assetOut: "0x0000000000000000000000000000000000000abc" }), "swap_asset", "an asset the router doesn't swap");
   await refused(quoteSwap({ ...ask, amountIn: 0n }), "bad_amount", "zero");
   // the refund note must fit the input asset's limit

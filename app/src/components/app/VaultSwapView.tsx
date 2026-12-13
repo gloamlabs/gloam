@@ -41,11 +41,11 @@ import {
 } from "@/lib/shield";
 import {
   NATIVE_ETH_TOKEN,
+  addableTokensFor,
   isAddableToken,
   isDollarStable,
   isNativeAddable,
   knownTokens,
-  shieldTokensFor,
   type OnchainToken,
 } from "@/lib/tokens";
 import {
@@ -58,6 +58,7 @@ import {
   vaultSwapAssets,
   livePools,
   offeredSwapAssets,
+  isSwapSellOnly,
   type PoolKey,
   depositRoom,
   maxSwapInForRefund,
@@ -307,6 +308,14 @@ export function VaultSwapView() {
   const [payPinned, setPayPinned] = useState(() => Boolean(link?.from));
   const [busy, setBusy] = useState(false);
   const offered = (a: Address) => assets.some((x) => same(x, a));
+  // A delisted token (lib/vaultSwap isSwapSellOnly) can be paid with while there is a
+  // private balance in it, and is never offered as the token to get.
+  const payAssets = useMemo(
+    () => assets.filter((a) => !isSwapSellOnly(network.chainId, a) || holdings.has(a.toLowerCase())),
+    [assets, holdings, network.chainId]
+  );
+  const getAssets = useMemo(() => assets.filter((a) => !isSwapSellOnly(network.chainId, a)), [assets, network.chainId]);
+  const gettable = (a: Address) => getAssets.some((x) => same(x, a));
   // Mid-swap the balance it spends can leave the list before the new one lands (a split, a
   // sync): the tokens picked when it started stay picked until it is over.
   const payAsset: Address | null =
@@ -314,11 +323,11 @@ export function VaultSwapView() {
     // The first held token in the list's order (the dollar first), not the
     // largest raw amount: 18-decimal GLOAM would always outrank 6-decimal USDG.
     assets.find((a) => holdings.has(a.toLowerCase())) ??
-    assets[0] ??
+    payAssets[0] ??
     null;
   const toAsset: Address | null =
-    (toPick && payAsset && !same(toPick, payAsset) && offered(toPick) ? toPick : null) ??
-    assets.find((a) => payAsset && !same(a, payAsset)) ??
+    (toPick && payAsset && !same(toPick, payAsset) && gettable(toPick) ? toPick : null) ??
+    getAssets.find((a) => payAsset && !same(a, payAsset)) ??
     null;
   const [amountInput, setAmountInput] = useState(() => link?.amount ?? "");
   const marks = useUsdMarks(network.chainId, assets, [payAsset, toAsset]);
@@ -641,8 +650,9 @@ export function VaultSwapView() {
     setDone(null);
     setReceipt(null);
   }
-  // Flip: what you receive becomes what you pay, when there is a private balance in it.
-  const canFlip = Boolean(toAsset && holdings.has(toAsset.toLowerCase())) && !busy;
+  // Flip: what you receive becomes what you pay, when there is a private balance in it
+  // and what you pay can be got (never a delisted token).
+  const canFlip = Boolean(toAsset && holdings.has(toAsset.toLowerCase()) && payAsset && gettable(payAsset)) && !busy;
   function flip() {
     if (!canFlip || !toAsset || !payAsset) return;
     const next = shownPlan ? plainAmount(shownPlan.amountOut, toAsset) : "";
@@ -664,8 +674,8 @@ export function VaultSwapView() {
   }
 
   const venue = network.chainId === 4217 ? "Tempo's stablecoin exchange" : `Uniswap on ${network.label}`;
-  // What Add takes of the swap tokens (WETH, say, arrives only by swapping into it).
-  const addable = assets.filter((a) => shieldTokensFor(network.chainId).some((t) => same(t.address, a)));
+  // What Add takes of the swap tokens (WETH, say, arrives only by swapping into it; a delisted one not at all).
+  const addable = assets.filter((a) => addableTokensFor(network.chainId, openGated).some((t) => same(t.address, a)));
 
   // A swap link's next step (lib/swapLink): sign in, or add the token it pays
   // with when the private balance in it is none or too little. Bring money over
@@ -1103,7 +1113,7 @@ export function VaultSwapView() {
       {picker && (
         <TokenPicker
           chainId={network.chainId}
-          assets={assets}
+          assets={picker === "pay" ? payAssets : getAssets}
           mode={picker}
           current={picker === "pay" ? payAsset : toAsset}
           other={picker === "pay" ? toAsset : payAsset}

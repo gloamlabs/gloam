@@ -503,7 +503,7 @@ GLOAM_LIMITS_FILE=./limits.json
               </td>
               <td>Robinhood Chain mainnet</td>
               <td>Live, deposit limits</td>
-              <td>USDG, GLOAM, PONS, CASHCAT, ETH, AI and ORBIO</td>
+              <td>USDG, GLOAM and ETH</td>
             </tr>
             <tr>
               <td>
