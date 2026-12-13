@@ -9,6 +9,10 @@
  * Cash out: to a wallet address, with the vault's fee read live. A stablecoin
  * Relay takes from its chain can land on another chain instead (Solana, Base,
  * Ethereum, Arbitrum, BNB Chain), priced by gloam.trade (money/crossChain).
+ *
+ * Since the post-quantum move (money/pq) the phone can only prove a cash out of
+ * money left in a network's old vault. A private send, and a cash out from the
+ * new vault, need a post-quantum proof: the flow says so and offers gloam.trade.
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -18,6 +22,7 @@ import { ScrollView, Share, View } from 'react-native';
 import { formatUnits, isAddress, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
+import { OnTheWebNotice } from '@/components/OnTheWebNotice';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/components/Keypad';
 import { FreeInput } from '@/components/FreeInput';
@@ -34,7 +39,8 @@ import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
 import { useActivity } from '@/activity';
 import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@/money/crossChain';
-import { MONEY_NETWORKS } from '@/money/config';
+import { MONEY_NETWORKS, provesOnPhone, type MoneyNetwork } from '@/money/config';
+import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
 import { classifyRecipient, feePercent, type CashOutPlan, type Pot, type SendPlan } from '@/money/spend';
 import { readScanned } from '@/money/scanned';
@@ -65,6 +71,9 @@ function two(v: bigint, decimals: number): string {
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
+/** A pot's network as people read it: "Base", or "Base, old vault" for money from before the post-quantum move. */
+const where = (net: MoneyNetwork) => (net.vault === 'old' ? `${net.name}, old vault` : net.name);
+
 type LiveSendProps = {
   mode: Mode;
   onClose: () => void;
@@ -83,6 +92,10 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
   const people = usePeople();
   const [step, setStep] = useState<Step>(start ? 'to' : 'amount');
   const [pots, setPots] = useState<Pot[] | null>(null);
+  // Money the phone can't spend yet (it needs a post-quantum proof), so the flow can say where to go instead.
+  const [webOnly, setWebOnly] = useState(false);
+  // The words of a refusal that has to happen on gloam.trade: shown with the way there while it is the problem shown.
+  const [webProblem, setWebProblem] = useState<string | null>(null);
   const [readError, setReadError] = useState(false);
   // Bumped by Try again, so the balance is read once more.
   const [readTry, setReadTry] = useState(0);
@@ -118,7 +131,10 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
     readPots().then(
       (list) => {
         if (!live) return;
-        const usable = list.filter((x) => x.largestWei > 0n);
+        const ready = list.filter((x) => x.largestWei > 0n);
+        // A private send can't be proved here at all now; a cash out only from an old vault (Groth16).
+        const usable = mode === 'cashout' ? ready.filter((x) => provesOnPhone(x.net)) : [];
+        setWebOnly(ready.length > usable.length);
         setPots(usable);
         // Starts on the network Home is on (else your default) when there is money there.
         const i = usable.findIndex((x) => x.net.name === startNetwork);
@@ -147,7 +163,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
   useEffect(() => {
     if (step !== 'checking' || !pot) return;
     let live = true;
-    const q = { chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, to: to.trim(), ...(payNote ? { payNote } : {}), ...(dest ? { land: dest.id } : {}) };
+    const q = { chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, to: to.trim(), vault: pot.net.vault, ...(payNote ? { payNote } : {}), ...(dest ? { land: dest.id } : {}) };
     const made = mode === 'cashout' ? planCashOut?.(q) : asLink ? planLink?.(q) : planSend?.(q);
     if (!made) return;
     made.then(
@@ -159,7 +175,9 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
       },
       (e) => {
         if (!live) return;
-        setProblem(e instanceof Error ? e.message : String(e));
+        const msg = e instanceof Error ? e.message : String(e);
+        setWebProblem(onTheWeb(e) ? msg : null);
+        setProblem(msg);
         setStep('to');
       },
     );
@@ -224,6 +242,17 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
     void fillFromRequest(start);
   }, [pots]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Money there, but none the phone can prove a spend from: it is done on gloam.trade for now.
+  if (pots && !pot && webOnly) {
+    return (
+      <Tray title={c.title} stepKey="web" onClose={onClose}>
+        <OnTheWebNotice
+          title={mode === 'send' ? 'Send on gloam.trade for now' : 'Cash out on gloam.trade for now'}
+          sub={mode === 'send' ? PQ_COPY.send : PQ_COPY.cashOut}
+        />
+      </Tray>
+    );
+  }
   if (pots && !pot) return <NothingToSpend mode={mode} onClose={onClose} onAdd={onAdd} />;
   if (!pots || !pot) {
     return (
@@ -270,7 +299,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
               haptic="select"
               disabled={pots.length < 2}
               onPress={() => setAt((i) => (i + 1) % pots.length)}
-              accessibilityLabel={`${sym} on ${pot.net.name}`}
+              accessibilityLabel={`${sym} on ${where(pot.net)}`}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 10, height: 32, borderRadius: 16, backgroundColor: p.surface }}>
               <View>
                 {logo ? <Image source={logo} style={{ width: 24, height: 24, borderRadius: 12 }} /> : <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: p.line }} />}
@@ -281,7 +310,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
               </T>
             </Press>
             <T size={14} tone={over ? 'danger' : 'faint'}>
-              {over ? overText : atMost ? `Most one ${mode === 'send' ? 'send' : 'cash out'} can take` : hidden ? 'Balance hidden' : `${two(pot.totalWei, pot.token.decimals)} on ${pot.net.name}`}
+              {over ? overText : atMost ? `Most one ${mode === 'send' ? 'send' : 'cash out'} can take` : hidden ? 'Balance hidden' : `${two(pot.totalWei, pot.token.decimals)} on ${where(pot.net)}`}
             </T>
             <Press
               haptic="select"
@@ -294,6 +323,11 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
               </T>
             </Press>
           </View>
+          {webOnly ? (
+            <T size={12} tone="faint" style={{ textAlign: 'center', marginTop: 8 }}>
+              Money in the new vault cashes out on gloam.trade for now.
+            </T>
+          ) : null}
           <Keypad
             onKey={(k) => {
               const n = nextAmount(typed, k, places);
@@ -498,7 +532,9 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
               </Press>
             ) : null}
           </View>
-          {problem || (hint && !asLink) ? (
+          {problem && problem === webProblem ? (
+            <OnTheWebNotice title="Do this one on gloam.trade" sub={problem} />
+          ) : problem || (hint && !asLink) ? (
             <T size={14} tone="danger" announce>
               {problem ?? hint}
             </T>

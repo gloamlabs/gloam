@@ -5,7 +5,7 @@
  */
 import { createPublicClient, decodeFunctionData, fallback, http, type Address } from 'viem';
 
-import { MONEY_NETWORKS } from '../src/money/config';
+import { MONEY_NETWORKS, oldVaultNetwork } from '../src/money/config';
 import { FEE_MANAGER, PATH_USD, feeBudget, feeManagerAbi, planFeeToken, setFeeTokenData } from '../src/money/tempoFee';
 
 let checks = 0;
@@ -29,8 +29,8 @@ const client = createPublicClient({ transport: fallback(tempo.rpc.map((u) => htt
 const empty = '0x5c1d9a0b7e3f4a26c8b9d0e1f2a3b4c5d6e7f809' as Address;
 const plan = await planFeeToken(client, empty, tempo.stables);
 ok(plan.action === 'none' && plan.reason === 'no-funds', `an empty wallet can't pay a Tempo fee (${JSON.stringify(plan)})`);
-// The vault holds stablecoins and never set a preference: the first listed one that covers the budget.
-const vault = await planFeeToken(client, tempo.pool, tempo.stables);
+// The old vault holds stablecoins and never set a preference: the first listed one that covers the budget.
+const vault = await planFeeToken(client, oldVaultNetwork(tempo)!.pool, tempo.stables);
 ok(vault.action === 'set' || (vault.action === 'none' && vault.reason !== 'no-funds'), `a funded account gets a fee token (${JSON.stringify(vault)})`);
 
 console.log(`selftest-tempo-fee: ${checks} checks passed`);

@@ -8,11 +8,12 @@
  *
  * Like on the web, the payer made this note's secret, so it counts in the
  * balance now and is secured (moved to a note only this account knows) by the
- * claim sweep, which comes with private sending.
+ * claim sweep, which comes with private sending. The note is kept in the vault
+ * the payment names: a network's new vault, or its old one.
  */
 import type { Hex, PublicClient } from 'viem';
 
-import { MONEY_NETWORKS } from './config';
+import { networkOfNote } from './config';
 import { clientFor } from './deposit';
 import type { Incoming } from './incoming';
 import type { PhoneNote } from './vault/seal';
@@ -55,8 +56,8 @@ export async function openIncomingPayment(
   if (amount <= 0n) return null;
   const opened = await engine.openNote(item.secret, amount, item.asset);
   if (!sameWord(opened.commitment, item.commitment)) return null;
-  const net = MONEY_NETWORKS.find((n) => n.chainId === item.chainId);
-  if (!net || net.pool.toLowerCase() !== item.pool.toLowerCase()) return null;
+  const net = networkOfNote(item);
+  if (!net) return null;
   const client = opts.client ?? clientFor(net);
   const spent = await client.readContract({ address: net.pool, abi: spentAbi, functionName: 'isSpent', args: [opened.nullifier] });
   if (spent) return null;

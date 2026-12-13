@@ -7,12 +7,18 @@
  *  - bridge round trip (ping), and an unknown request refused
  *  - a note made in the engine opens the same way in @gloamtrade/sdk run directly
  *  - the deposit proof checks out against the mainnet shield key (snarkjs), and
- *    against the live verifier the Base vault itself uses (eth_call, read only),
- *    and a changed amount does not
+ *    against the live verifier Base's old vault uses (eth_call, read only), and a
+ *    changed amount does not. Base's new vault checks post-quantum proofs, and
+ *    its verifier does not take this Groth16 proof (why Add goes to gloam.trade)
+ *  - a spend against a post-quantum vault is refused before anything is proved;
+ *    each vault's tree comes from its own leaf list on gloam.trade (the new
+ *    vault's, or the old one's with &vault=old), and a leaf of one vault is not
+ *    found in the other
  *
  * Read only: GETs of the public circuit files from gloam.trade, and eth_call.
  * Run: npx tsx scripts/selftest-engine.mts
  */
+import './stub-images.mts';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { openNotePoseidon } from '@gloamtrade/sdk';
@@ -20,7 +26,8 @@ import * as snarkjs from 'snarkjs';
 import { createPublicClient, fallback, http, type Hex } from 'viem';
 import { base } from 'viem/chains';
 
-import { MONEY_NETWORKS } from '../src/money/config';
+import { MONEY_NETWORKS, oldVaultNetwork } from '../src/money/config';
+import { poolOf } from '../src/money/spend';
 import { CIRCUITS } from '../src/money/prover/artifacts';
 import { ENGINE_SOURCE } from '../src/money/prover/engine.generated';
 import { answer, attach, request } from '../src/money/prover/host';
@@ -103,17 +110,52 @@ const words = (made.proofBytes.slice(2).match(/.{64}/g) ?? []).map((w) => BigInt
 const proof = { pi_a: [words[0], words[1], '1'], pi_b: [[words[3], words[2]], [words[5], words[4]], ['1', '0']], pi_c: [words[6], words[7], '1'], protocol: 'groth16', curve: 'bn128' };
 ok(await snarkjs.groth16.verify(vkey, made.publicSignals, proof), 'proof verifies with the mainnet shield key');
 
-// And against the verifier the Base vault calls in shieldBound.
+// And against the verifier Base's old vault calls in shieldBound (Groth16, the ceremony's keys).
+const old = oldVaultNetwork(net)!;
 const c = createPublicClient({ chain: base, transport: fallback(net.rpc.map((u) => http(u))) });
 const poolAbi = [{ type: 'function', name: 'shieldVerifier', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] }] as const;
 const verifierAbi = [
   { type: 'function', name: 'verify', stateMutability: 'view', inputs: [{ name: 'proof', type: 'bytes' }, { name: 'publicInputs', type: 'uint256[]' }], outputs: [{ type: 'bool' }] },
 ] as const;
-const verifier = await c.readContract({ address: net.pool, abi: poolAbi, functionName: 'shieldVerifier' });
-ok(verifier !== '0x0000000000000000000000000000000000000000', 'the Base vault takes bound deposits only');
+const verifier = await c.readContract({ address: old.pool, abi: poolAbi, functionName: 'shieldVerifier' });
+ok(verifier !== '0x0000000000000000000000000000000000000000', "Base's old vault takes bound deposits only");
 const inputs = [BigInt(note.commitment), amount, BigInt(usdc.address)];
-ok(await c.readContract({ address: verifier, abi: verifierAbi, functionName: 'verify', args: [made.proofBytes as Hex, inputs] }), 'the live verifier accepts the proof');
+ok(await c.readContract({ address: verifier, abi: verifierAbi, functionName: 'verify', args: [made.proofBytes as Hex, inputs] }), "the old vault's live verifier accepts the proof");
 ok(!(await c.readContract({ address: verifier, abi: verifierAbi, functionName: 'verify', args: [made.proofBytes as Hex, [inputs[0], amount + 1n, inputs[2]]] })), 'and refuses it for another amount');
+
+// Base's new vault checks post-quantum proofs: its shield verifier is another contract, and a Groth16 proof doesn't pass it.
+const pqVerifier = await c.readContract({ address: net.pool, abi: poolAbi, functionName: 'shieldVerifier' });
+ok(pqVerifier !== '0x0000000000000000000000000000000000000000' && pqVerifier.toLowerCase() !== verifier.toLowerCase(), "the new vault's shield verifier is its own");
+const pqSays = await c.readContract({ address: pqVerifier, abi: verifierAbi, functionName: 'verify', args: [made.proofBytes as Hex, inputs] }).catch(() => false);
+ok(pqSays === false, "the new vault's verifier does not take the phone's Groth16 proof");
+
+// 4. Since the move: the new vault's spends need post-quantum proofs, so the engine refuses them before proving.
+const pqNote = { secret: note.secret, commitment: note.commitment, amountWei: amount.toString(), asset: usdc.address };
+for (const op of ['proveSend', 'proveCashOut'] as const) {
+  const t1 = Date.now();
+  const said = await ask({ op, ...poolOf(net), kind: 'sweep', note: pqNote, to: '0x2222222222222222222222222222222222222222', files: op === 'proveSend' ? CIRCUITS.transfer : CIRCUITS.unshield }).then(
+    () => null,
+    (e: Error) => e.message,
+  );
+  ok(said && /post-quantum/.test(said) && Date.now() - t1 < 2000, `${op} against the new vault is refused at once (${said})`);
+}
+
+// Each vault's tree from its own leaf list: a leaf of the old vault is found there and not in the new one, and the other way round.
+const firstLeaf = async (url: string) => {
+  const head = (await (await fetch(url)).text()).slice(0, 2000);
+  return head.match(/"c":\["(0x[0-9a-f]{64})"/)?.[1] as `0x${string}`;
+};
+const oldLeaf = await firstLeaf(`https://www.gloam.trade/api/vault-leaves?network=${net.key}&vault=old`);
+const newLeaf = await firstLeaf(`https://www.gloam.trade/api/vault-leaves?network=${net.key}`);
+ok(oldLeaf && newLeaf && oldLeaf !== newLeaf, 'a leaf from each list');
+const t2 = Date.now();
+const inOld = await ask({ op: 'leafOf', ...poolOf(old), commitment: oldLeaf });
+const inNew = await ask({ op: 'leafOf', ...poolOf(net), commitment: newLeaf });
+console.log(`trees from the leaf lists: ${Date.now() - t2} ms`);
+ok(inOld.found && inNew.found, "each vault's leaf is in its own tree");
+const crossOld = await ask({ op: 'leafOf', ...poolOf(old), commitment: newLeaf });
+const crossNew = await ask({ op: 'leafOf', ...poolOf(net), commitment: oldLeaf });
+ok(!crossOld.found && !crossNew.found, "and not in the other vault's");
 
 // Warming the circuit files ahead of time: they load and check out; a file with the wrong fingerprint is refused.
 const warmed = await ask({ op: 'warm', files: [CIRCUITS.shield.wasm, CIRCUITS.shield.zkey] });

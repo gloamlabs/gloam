@@ -12,6 +12,7 @@ import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
+import { OnTheWebNotice } from '@/components/OnTheWebNotice';
 import { FreeInput } from '@/components/FreeInput';
 import { DotMatrix } from '@/components/Loaders';
 import { PasteButton } from '@/components/PasteButton';
@@ -25,6 +26,7 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
 import { useMoney } from '@/money/MoneyProvider';
+import { PQ_COPY } from '@/money/pq';
 import { readScanned } from '@/money/scanned';
 import type { ClaimInfo, SecurePlan } from '@/money/spend';
 import { tokenLogo } from '@/money/tokenLogo';
@@ -232,7 +234,7 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
         {logo ? <Image source={logo} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
         <Image source={networkNamed(info.net.name).logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
         <T size={14} tone="soft">
-          On {info.net.name}
+          {info.net.vault === 'old' ? `On ${info.net.name}, old vault` : `On ${info.net.name}`}
         </T>
       </View>
       {info.note ? (
@@ -242,6 +244,16 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
       ) : null}
     </View>
   );
+
+  // A link from a new vault: claiming it takes a post-quantum proof, so it is claimed on gloam.trade for now.
+  if (step === 'show' && info.state === 'ready' && !info.onPhone) {
+    return (
+      <Tray title="Claim a link" stepKey="web" onClose={onClose} onBack={() => setStep('paste')}>
+        {header}
+        <OnTheWebNotice title="Claim it on gloam.trade" sub={PQ_COPY.claim} />
+      </Tray>
+    );
+  }
 
   if (step === 'show' || step === 'checking') {
     const blocked = info.state !== 'ready';

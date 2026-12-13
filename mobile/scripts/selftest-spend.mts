@@ -6,14 +6,21 @@
  *
  * The note spent here lives in a tree of this test's own, so nothing real is
  * touched: its path is handed to the engine. Everything else is checked against
- * @gloamtrade/sdk run directly and against Base mainnet, read only:
+ * @gloamtrade/sdk run directly and against Base mainnet, read only.
+ *
+ * Since 9 December 2026 Base's new vault checks post-quantum proofs, which the
+ * phone can't make yet (money/pq). The phone's Groth16 proofs are checked
+ * against Base's old vault, which still takes them for notes made before the
+ * move; the plans run on that vault as the phone ran them before the move, and
+ * the real views refuse what needs a post-quantum proof (send, links, a cash out
+ * from the new vault).
  *
  *  - every note the engine makes opens in the SDK (commitments, the nullifier)
- *  - the relay request is the SDK's relayBodyFor for the same call, which is the
- *    body gloam.trade's relay client posts (lib/relay/client relayTransfer and
- *    relayUnshield); it is never posted
+ *  - the relay request is relayBodyFor as the SDK on main writes it (the vault
+ *    named in `pool`, so the relay sends an old-vault spend to the old vault);
+ *    it is never posted
  *  - the calldata is the SDK's own ABI encoding
- *  - the proofs check out against the dual verifier the Base vault calls
+ *  - the proofs check out against the dual verifier Base's old vault calls
  *    (verifier().verify, eth_call), and a changed input does not
  *  - the payment sealed to a Gloam address opens with that address's key only,
  *    and carries the amount, secret, chain, note and seed
@@ -51,7 +58,8 @@ import {
 import { createPublicClient, encodeFunctionData, fallback, http, type Address, type Hex } from 'viem';
 import { base } from 'viem/chains';
 
-import { MONEY_NETWORKS } from '../src/money/config';
+import { MONEY_NETWORKS, PROOF_STAGE, oldVaultNetwork, type MoneyNetwork } from '../src/money/config';
+import { OnTheWeb, PQ_COPY } from '../src/money/pq';
 import { CIRCUITS } from '../src/money/prover/artifacts';
 import { ENGINE_SOURCE } from '../src/money/prover/engine.generated';
 import { answer, attach, request } from '../src/money/prover/host';
@@ -140,7 +148,12 @@ g.ReactNativeWebView = {
 for (const src of [SNARKJS_SOURCE, RUNNER, ENGINE_SOURCE, BRIDGE]) vm.runInThisContext(src);
 const ask = <K extends keyof EngineAnswer>(req: { op: K } & Record<string, unknown>) => request<EngineAnswer[K]>(req as never);
 
-const net = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+/** Base as the phone lists it now: its new vault, which checks post-quantum proofs. */
+const moved = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+/** Base's old vault, where notes from before the move stay, spent with Groth16. */
+const old = oldVaultNetwork(moved)!;
+/** The old vault as the phone ran it before the move, so the plans below run end to end against a live vault. */
+const net: MoneyNetwork = { ...old, vault: 'new' };
 const usdc = net.stables.find((t) => t.symbol === 'USDC')!;
 const pool: PoolRef = { chainId: net.chainId, pool: net.pool, rpc: net.rpc };
 const client = createPublicClient({ chain: base, transport: fallback(net.rpc.map((u) => http(u))) });
@@ -187,13 +200,18 @@ const verifierAbi = [
   { type: 'function', name: 'verify', stateMutability: 'view', inputs: [{ name: 'proof', type: 'bytes' }, { name: 'publicInputs', type: 'uint256[]' }], outputs: [{ type: 'bool' }] },
 ] as const;
 const verifier = await client.readContract({ address: net.pool, abi: verifierAbi, functionName: 'verifier' });
-ok(verifier !== '0x0000000000000000000000000000000000000000', 'the Base vault has its spend verifier');
+ok(verifier !== '0x0000000000000000000000000000000000000000', "Base's old vault has its spend verifier");
 const verify = (proof: Hex, inputs: bigint[]) => client.readContract({ address: verifier, abi: verifierAbi, functionName: 'verify', args: [proof, inputs] });
 
 const opens = async (n: { secret: string; commitment: string; amountWei: string; asset: string }) =>
   fieldToHex(await noteCommitmentPoseidon(hexToField(n.secret), BigInt(n.amountWei), n.asset)).toLowerCase() === n.commitment.toLowerCase();
 
-const asIntent = (fn: 'transfer' | 'unshield', args: readonly unknown[]) => ({ chainId: net.chainId, exec: { fn, args } }) as unknown as GloamIntent;
+const asIntent = (fn: 'transfer' | 'unshield', args: readonly unknown[]) => ({ chainId: net.chainId, exec: { fn, args, poolAddress: net.pool } }) as unknown as GloamIntent;
+/** relayBodyFor as the SDK on main writes it: the vault after the chain. (The 0.11.1 the phone bundles predates `pool`.) */
+const mainRelayBody = (intent: GloamIntent) => {
+  const { action, chainId, ...rest } = relayBodyFor(intent);
+  return { action, chainId, pool: intent.exec!.poolAddress, ...rest };
+};
 
 // ---------------------------------------------------------------- 1. a private payment to a Gloam address
 const key = await generateReceiveKey();
@@ -209,13 +227,14 @@ ok(pay.paymentCommitment.toLowerCase() === pay.payment.commitment.toLowerCase(),
 const r = pay.relay;
 ok(r.action === 'transfer', 'a transfer');
 if (r.action !== 'transfer') process.exit(1);
-const expected = relayBodyFor(asIntent('transfer', [r.proof, r.root, r.nullifier, r.commitments]));
-ok(JSON.stringify(r) === JSON.stringify(expected), 'the relay body is the SDK\'s relayBodyFor, key for key');
-ok(JSON.stringify(Object.keys(r)) === JSON.stringify(['action', 'chainId', 'proof', 'root', 'nullifier', 'commitments']), 'the same keys, in the order the web posts them');
+const expected = mainRelayBody(asIntent('transfer', [r.proof, r.root, r.nullifier, r.commitments]));
+ok(JSON.stringify(r) === JSON.stringify(expected), "the relay body is the SDK's relayBodyFor on main, key for key");
+ok(JSON.stringify(Object.keys(r)) === JSON.stringify(['action', 'chainId', 'pool', 'proof', 'root', 'nullifier', 'commitments']), 'the same keys, in the order the web posts them');
+ok(r.pool?.toLowerCase() === old.pool.toLowerCase(), 'it names the old vault, so the relay sends it there and not to the new one');
 ok(r.commitments[0].toLowerCase() === pay.payment.commitment.toLowerCase() && r.commitments[1].toLowerCase() === pay.change.commitment.toLowerCase(), 'commitments [payment, change]');
 ok(relayCallData(r) === encodeFunctionData({ abi: POOL_TRANSFER_ABI, functionName: 'transfer', args: [r.proof, r.root, r.nullifier, r.commitments] }), 'calldata == the SDK ABI');
 const tIn = [BigInt(r.root), BigInt(r.nullifier), BigInt(r.commitments[0]), BigInt(r.commitments[1])];
-ok(await verify(r.proof, tIn), 'the Base vault\'s verifier accepts the transfer proof');
+ok(await verify(r.proof, tIn), "the old vault's verifier accepts the transfer proof");
 ok(!(await verify(r.proof, [tIn[0], tIn[1], tIn[3], tIn[2]])), 'and refuses it with the outputs swapped');
 // The sealed payment: only the payee's key opens it.
 ok(pay.sealed?.startsWith('gloam2t.') && pay.memo, 'sealed and a memo');
@@ -246,15 +265,15 @@ const u = cash.relay;
 ok(u.action === 'unshield', 'an unshield');
 if (u.action !== 'unshield') process.exit(1);
 ok(u.to.toLowerCase() === to.toLowerCase() && u.amount === amount.toString() && u.asset.toLowerCase() === usdc.address.toLowerCase(), 'to, amount, asset');
-const uExpected = relayBodyFor(asIntent('unshield', [u.proof, u.root, u.nullifier, u.asset, u.to, BigInt(u.amount)]));
-ok(JSON.stringify(u) === JSON.stringify(uExpected), 'the unshield relay body is relayBodyFor\'s');
-ok(JSON.stringify(Object.keys(u)) === JSON.stringify(['action', 'chainId', 'proof', 'root', 'nullifier', 'asset', 'to', 'amount']), 'keys in the web\'s order');
+const uExpected = mainRelayBody(asIntent('unshield', [u.proof, u.root, u.nullifier, u.asset, u.to, BigInt(u.amount)]));
+ok(JSON.stringify(u) === JSON.stringify(uExpected), "the unshield relay body is relayBodyFor's on main");
+ok(JSON.stringify(Object.keys(u)) === JSON.stringify(['action', 'chainId', 'pool', 'proof', 'root', 'nullifier', 'asset', 'to', 'amount']), "keys in the web's order");
 ok(relayCallData(u) === encodeFunctionData({ abi: GLOAM_VAULT_AGENT_ABI, functionName: 'unshield', args: [u.proof, u.root, u.nullifier, u.asset, u.to, BigInt(u.amount)] }), 'unshield calldata == the SDK ABI');
 const uIn = [BigInt(u.root), BigInt(u.nullifier), BigInt(u.asset), BigInt(u.amount), BigInt(u.to)];
 ok(await verify(u.proof, uIn), 'the verifier accepts the unshield proof');
 ok(!(await verify(u.proof, [uIn[0], uIn[1], uIn[2], uIn[3], BigInt(owner)])), 'and refuses it for another address');
 const bps = await readFeeBps(client, net.pool);
-ok(bps === 50, `the Base vault keeps 0.5% (${bps} bps)`);
+ok(bps === 50, `Base's old vault keeps 0.5% (${bps} bps)`);
 ok(cash.fee.bps === bps && cash.fee.fee === cashOutFeeOf(amount, bps).toString() && cash.fee.receives === (amount - cashOutFeeOf(amount, bps)).toString(), 'the engine read the same fee');
 ok(cashOutFeeOf(1_000_000n, 50) === 5_000n && cashOutFeeOf(199n, 50) === 0n && cashOutFeeOf(10n, 0) === 0n, 'fee math rounds down');
 ok(feePercent(50) === '0.5%' && feePercent(25) === '0.25%' && feePercent(100) === '1%', 'fee percent text');
@@ -324,6 +343,9 @@ ok(splitPlan.fee.bps === 50 && splitPlan.fee.fee === 5_000n && splitPlan.fee.rec
 const wholePlan = await planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to, owner, engine: testEngine, client, spent: noneSpent });
 ok(wholePlan.mode === 'whole' && wholePlan.unshield && wholePlan.fee.receives === amount - 25_000n, 'a whole note: unshield now, they get 4.975 USDC');
 await throwsWith(() => planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to: net.pool, owner, engine: testEngine, client, spent: noneSpent }), /vault itself/, 'a cash out to the vault is refused before proving');
+await throwsWith(() => planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to: moved.pool, owner, engine: testEngine, client, spent: noneSpent }), /vault itself/, 'and to the new vault');
+await throwsWith(() => planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to: moved.moveRouter!, owner, engine: testEngine, client, spent: noneSpent }), /swap router/, 'and to the move router');
+await throwsWith(() => planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to: PROOF_STAGE, owner, engine: testEngine, client, spent: noneSpent }), /GloamProofStage/, 'and to GloamProofStage');
 await throwsWith(() => planCashOut({ notes: mine, net, token: usdc, amountWei: amount, to: '0x123', owner, engine: testEngine, client, spent: noneSpent }), /starts with 0x/, 'a short address is refused');
 await throwsWith(() => executeCashOut(wholePlan, owner, { store: null as never, keys: null as never }), /switched off/, 'cashing out refuses while sending is off');
 
@@ -332,6 +354,25 @@ const securePlan = await planSecure({ received, net, owner, engine: testEngine, 
 ok(securePlan.fresh.id === 'swp-9' && securePlan.fresh.amountWei === amount.toString() && securePlan.fresh.note === 'From a friend', 'secure: the fresh note keeps the payer\'s note');
 await throwsWith(() => executeSecure(securePlan, { store: null as never, keys: null as never }), /switched off/, 'securing refuses while sending is off');
 ok(SpendRefused.name === 'SpendRefused', 'refusals are SpendRefused');
+
+// ---------------------------------------------------------------- 6b. since the move: what the phone proves, and what goes to gloam.trade
+const oldMine = mine.map((n) => ({ ...n, pool: old.pool }));
+const oldWhole = await planCashOut({ notes: oldMine, net: old, token: usdc, amountWei: amount, to, owner, engine: testEngine, client, spent: noneSpent });
+ok(oldWhole.mode === 'whole' && oldWhole.unshield?.relay.action === 'unshield' && oldWhole.unshield.relay.pool?.toLowerCase() === old.pool.toLowerCase(), 'a cash out from the old vault still proves here, and its relay body names the old vault');
+const web = async (fn: () => Promise<unknown>, copy: string, m: string) => {
+  const e = await fn().then(
+    () => null,
+    (x: unknown) => x,
+  );
+  ok(e instanceof OnTheWeb && e instanceof SpendRefused && e.message === copy, `${m} (got ${e instanceof Error ? e.message : e})`);
+};
+const movedMine = mine.map((n) => ({ ...n, pool: moved.pool }));
+await web(() => planSend({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.send, 'a private send from the new vault goes to gloam.trade');
+await web(() => planSend({ notes: oldMine, net: old, token: usdc, amountWei: 1n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.sendOld, 'from the old vault it is moved first, on gloam.trade');
+await web(() => planLink({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.send, 'a claim link too');
+await web(() => planCashOut({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, to, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.cashOut, 'a cash out from the new vault goes to gloam.trade');
+await web(() => planSecure({ received: { ...received, pool: moved.pool }, net: moved, owner, engine: testEngine, client }), PQ_COPY.secure, 'securing a payment that landed in the new vault goes to gloam.trade');
+ok((await planSecure({ received: { ...received, pool: old.pool }, net: old, owner, engine: testEngine, client, now: 10 })).fresh.pool === old.pool, 'one in the old vault is secured here, and stays there');
 
 // ---------------------------------------------------------------- 7. what there is to spend, and the phone's own sent history
 const pots = await potsOf(notes, noneSpent);
@@ -464,12 +505,17 @@ await throwsWith(() => ask({ op: 'provePayment', ...pool, note: payNote, path: l
 await throwsWith(() => ask({ op: 'provePayment', ...pool, note: payNote, path: linkPath, verifier: 'A', expiresAt, reveal: false, minAmountWei: '2000000', files: CIRCUITS.receipt }), /between zero and the payment/, 'a minimum above the payment is refused');
 
 // ---------------------------------------------------------------- 14. which payments this phone can prove
-const kept = sentRecord('pay', net, usdc, 1_500_000n, '@duke', `0x${'ef'.repeat(32)}`, linkPay.payment.commitment, 40, linkPay.payment);
+// A payment made in the new vault: proofs of payment stay Groth16 (the receipt circuit), and /verify checks them against the new vault.
+const kept = sentRecord('pay', moved, usdc, 1_500_000n, '@duke', `0x${'ef'.repeat(32)}`, linkPay.payment.commitment, 40, linkPay.payment);
 ok(kept.secret === linkPay.payment.secret && kept.nullifier === linkPay.payment.nullifier, 'a sent payment keeps its own note, so it can be proven later');
 ok((await potsOf([...mine, kept], noneSpent))[0].totalWei === amount, 'and still never counts in the balance');
 const proveEngine = { provePayment: (pr: PoolRef, n: SpendNote, q: { verifier: string; expiresAt: number; reveal: boolean }) => ask({ op: 'provePayment', ...pr, note: n, path: linkPath, ...q, files: CIRCUITS.receipt }) };
 const keptProof = await provePaymentFor(kept, { verifier: 'Auditor', expiresAt, reveal: true }, proveEngine);
 ok(keptProof.text.startsWith('gloampay1:') && keptProof.url?.includes('/verify#proof=gloampay1') && keptProof.verifier === 'Auditor', 'the payer proves it: a verify link');
+const keptRec = JSON.parse(Buffer.from(keptProof.text.slice('gloampay1:'.length), 'base64').toString('utf8'));
+ok(keptRec.pool.toLowerCase() === moved.pool.toLowerCase(), 'the proof names the new vault, the one /verify checks against');
+const oldKept = sentRecord('pay', old, usdc, 1_500_000n, '@duke', `0x${'ef'.repeat(32)}`, linkPay.payment.commitment, 41, linkPay.payment);
+await throwsWith(() => provePaymentFor(oldKept, { verifier: 'A', expiresAt, reveal: true }, proveEngine), new RegExp(PQ_COPY.proveOld.slice(0, 30)), 'a payment in the old vault is not proven: /verify would refuse it');
 await throwsWith(() => provePaymentFor({ ...kept, secret: '0x' }, { verifier: 'A', expiresAt, reveal: true }, proveEngine), /key isn't on this phone/, 'without its key a payment cannot be proven here');
 await throwsWith(() => provePaymentFor({ ...kept, id: 'chg-1' }, { verifier: 'A', expiresAt, reveal: true }, proveEngine), /Only payments/, 'change or a move is not a payment');
 ok(verifyLinkFor('x'.repeat(5000)) === null && verifyLinkFor('gloampay1:abc')!.endsWith('/verify#proof=gloampay1%3Aabc'), 'a proof too long for a link is pasted instead');

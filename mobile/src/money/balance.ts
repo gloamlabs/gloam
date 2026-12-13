@@ -4,15 +4,21 @@
  * an outgoing payment record (`pay-` ids), and the vault doesn't show its
  * nullifier spent (app/src/lib/recovery.ts spendable, lib/spentCheck.ts).
  *
+ * Each network has two vaults since 9 December 2026: the new one (post-quantum
+ * proofs) and the one it moved from. Both are read, each note against the vault
+ * it is in, and money in an old vault is its own row (`vault: 'old'`), listed
+ * apart as on the web (MoveToNewVault).
+ *
  * Read only: nothing here signs or sends.
  */
 import { createPublicClient, fallback, formatUnits, http, type Hex } from 'viem';
 
-import { MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
+import { MONEY_NETWORKS, allVaults, type MoneyNetwork, type MoneyToken } from './config';
 import { usdPrices } from './prices';
 import type { BackupNote } from './recovery';
 
-export type LiveHolding = { symbol: string; network: string; usd: number; notes: number };
+/** One coin on one network's vault. `vault` is 'old' for money left in the vault the network moved from. */
+export type LiveHolding = { symbol: string; network: string; chainId: number; vault: 'new' | 'old'; usd: number; notes: number };
 
 const isSpentAbi = [
   { type: 'function', name: 'isSpent', stateMutability: 'view', inputs: [{ name: 'nullifier', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
@@ -57,6 +63,7 @@ export function tokenOf(net: MoneyNetwork, asset: string): { token: MoneyToken; 
  * the coins these notes hold, so the price sources learn nothing about the wallet.
  */
 export async function pricesFor(_notes?: BackupNote[]): Promise<Record<string, number>> {
+  // The same token list on both vaults of a network, so the new vaults' list is the whole list.
   return usdPrices(MONEY_NETWORKS.flatMap((n) => n.priced.map((t) => t.coingecko)));
 }
 
@@ -70,22 +77,30 @@ export function usdOf(net: MoneyNetwork, asset: string, amountWei: bigint, price
   return price === undefined ? null : { usd: units * price, symbol: t.token.symbol };
 }
 
-/** Balances per network and token, in dollars. A token with no price (or one the phone doesn't know) is left out. */
-export async function readHoldings(notes: BackupNote[], prices?: Record<string, number>): Promise<LiveHolding[]> {
+/**
+ * Balances per network, vault and token, in dollars. A token with no price (or one
+ * the phone doesn't know) is left out. `spent` reads which notes a vault shows spent.
+ */
+export async function readHoldings(
+  notes: BackupNote[],
+  prices?: Record<string, number>,
+  spent: (net: MoneyNetwork, notes: BackupNote[]) => Promise<Set<string>> = spentOnChain,
+  nets: MoneyNetwork[] = MONEY_NETWORKS,
+): Promise<LiveHolding[]> {
   const holdings: LiveHolding[] = [];
   const priceList = prices ?? (await pricesFor(notes));
   await Promise.all(
-    MONEY_NETWORKS.map(async (net) => {
+    allVaults(nets).map(async (net) => {
       const mine = notes.filter((n) => n.chainId === net.chainId && n.pool.toLowerCase() === net.pool.toLowerCase() && spendable(n));
       if (!mine.length) return;
-      const spent = await spentOnChain(net, mine);
+      const gone = await spent(net, mine);
       for (const t of [...net.stables, ...net.priced]) {
-        const live = mine.filter((n) => n.asset.toLowerCase() === t.address.toLowerCase() && !spent.has(n.id));
+        const live = mine.filter((n) => n.asset.toLowerCase() === t.address.toLowerCase() && !gone.has(n.id));
         if (!live.length) continue;
         const wei = live.reduce((s, n) => s + BigInt(n.amountWei), 0n);
         const value = usdOf(net, t.address, wei, priceList);
         if (!value) continue;
-        holdings.push({ symbol: t.symbol, network: net.name, usd: value.usd, notes: live.length });
+        holdings.push({ symbol: t.symbol, network: net.name, chainId: net.chainId, vault: net.vault, usd: value.usd, notes: live.length });
       }
     }),
   );

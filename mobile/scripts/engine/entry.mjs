@@ -33,7 +33,6 @@ import {
   gloamLeafSeed,
   hexToField,
   makeBoundNotePoseidon,
-  networkForChainId,
   noteCommitmentPoseidon,
   noteNullifierPoseidon,
   packGroth16Proof,
@@ -122,16 +121,53 @@ function clientOf(chainId, rpc) {
   return createPublicClient({ chain, transport: fallback(rpc.map((u) => http(u, { timeout: 20_000, retryCount: 1 }))) });
 }
 
+/**
+ * gloam.trade's public leaf list for a vault: the network's own (its new,
+ * post-quantum vault since the move) or, with vault "old", the vault it moved
+ * from (/api/vault-leaves?network=<key>&vault=old). The tree checks a list
+ * against the pool it was asked for, so a list for another vault is never used:
+ * the chain is walked instead.
+ */
+function leafSeedOf(req) {
+  const l = req.leaves;
+  if (!l || typeof l.key !== 'string' || !/^[a-z0-9-]{1,40}$/.test(l.key)) return null;
+  if (l.vault === 'old') return gloamLeafSeed(l.key, { fetch: (url, init) => fetch(`${url}&vault=old`, init) });
+  return gloamLeafSeed(l.key);
+}
+
 function treeOf(req) {
   need(ADDR.test(req.pool), 'pool');
   const key = `${req.chainId}:${req.pool.toLowerCase()}`;
   let t = trees.get(key);
   if (!t) {
-    const net = networkForChainId(req.chainId);
-    t = createTreeSync(clientOf(req.chainId, req.rpc), { pool: req.pool, ...(net ? { seed: gloamLeafSeed(net.key) } : {}) });
+    const seed = leafSeedOf(req);
+    // A walk of the chain starts at the vault's deploy block, not at block 0.
+    const fromBlock = typeof req.fromBlock === 'string' && UINT.test(req.fromBlock) ? BigInt(req.fromBlock) : undefined;
+    t = createTreeSync(clientOf(req.chainId, req.rpc), { pool: req.pool, ...(seed ? { seed } : {}), ...(fromBlock !== undefined ? { fromBlock } : {}) });
     trees.set(key, t);
   }
   return t;
+}
+
+/**
+ * Spending proofs here are Groth16, which only the old vaults check. A vault that
+ * checks post-quantum proofs would refuse them, so none is made for one (the app
+ * says so before it asks; this is the backstop). Proofs of payment and funds are
+ * checked off chain and are Groth16 on every vault, so they are not held to this.
+ */
+function groth16Vault(req) {
+  if (req.proofSystem === 'pq') throw new Error("This vault checks post-quantum proofs, which the phone can't make yet. Use gloam.trade for it.");
+}
+
+/**
+ * The relay body for a spend, naming the vault, so the relay sends it to the vault
+ * the note is in. Same keys, same order as relayBodyFor in the SDK on main
+ * (action, chainId, pool, then the call's own). Without a pool the relay now
+ * picks the new vault, which would refuse an old-vault note's Groth16 proof.
+ */
+function relayBodyOf(intent, pool) {
+  const { action, chainId, ...rest } = relayBodyFor(intent);
+  return { action, chainId, pool, ...rest };
 }
 
 /** The note a spend starts from, checked: its secret, amount and asset open its commitment. */
@@ -190,6 +226,7 @@ const utf8Hex = (text) => '0x' + Array.from(new TextEncoder().encode(text), (b) 
  *  kind "sweep": securing a received payment: all of it to a fresh note, zero change.
  */
 async function proveSend(req) {
+  groth16Vault(req);
   const note = await spendNote(req);
   need(['pay', 'self', 'sweep'].includes(req.kind), 'kind');
   const amountIn = BigInt(note.amountWei);
@@ -212,7 +249,7 @@ async function proveSend(req) {
   });
   const [, root, nullifier, commitments] = intent.exec.args;
   const out = {
-    relay: relayBodyFor(intent),
+    relay: relayBodyOf(intent, req.pool),
     root,
     nullifier,
     paymentCommitment: commitments[0],
@@ -269,6 +306,7 @@ function cashOutProblem(req) {
  * address receives.
  */
 async function proveCashOut(req) {
+  groth16Vault(req);
   const note = await spendNote(req);
   const problem = cashOutProblem(req);
   if (problem) throw new Error(problem);
@@ -288,7 +326,7 @@ async function proveCashOut(req) {
   const fee = await cashOutFeeLive(client, req.pool, BigInt(note.amountWei));
   const [, root, nullifier] = intent.exec.args;
   return {
-    relay: relayBodyFor(intent),
+    relay: relayBodyOf(intent, req.pool),
     root,
     nullifier,
     fee: { bps: fee.feeBps, fee: fee.fee.toString(), receives: fee.receives.toString() },
@@ -598,6 +636,7 @@ async function swapQuote(req) {
  * both new notes before it hands `relay` to the Gloam relay.
  */
 async function proveSwap(req) {
+  groth16Vault(req);
   const note = await spendNote(req);
   need(ADDR.test(req.assetOut), 'coin');
   need(req.files && req.files.shield && req.files.unshield, 'circuit files');
@@ -648,6 +687,7 @@ async function proveSwap(req) {
  * comes back as `stop`, never thrown.
  */
 async function proveSwapRefund(req) {
+  groth16Vault(req);
   const rec = parseSwapRecovery(req.recovery);
   need(rec.chainId === req.chainId && ADDR.test(req.pool) && rec.pool.toLowerCase() === req.pool.toLowerCase(), 'network');
   const timing = { loadMs: 0, proveMs: 0 };
@@ -765,6 +805,7 @@ const nameRelayBody = (req, spend, claim, refund) => ({
  * refund note's shield proof. Nothing is sent.
  */
 async function proveNameClaim(req) {
+  groth16Vault(req);
   const note = await spendNote(req);
   const claim = nameClaimOf(req);
   need(req.files && req.files.shield && req.files.unshield, 'circuit files');
@@ -815,6 +856,7 @@ async function proveNameClaim(req) {
  * branch. Only the refund note's shield proof is made, again, from its secret.
  */
 async function proveNameRefund(req) {
+  groth16Vault(req);
   const claim = nameClaimOf(req);
   need(HEX32.test(req.nullifier), 'nullifier');
   need(UINT.test(req.amountWei), 'amount');

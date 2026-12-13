@@ -11,12 +11,15 @@ import { Share, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
+import { OnTheWebNotice } from '@/components/OnTheWebNotice';
 import { DotMatrix } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
+import { provesOnPhone } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
+import { PQ_COPY } from '@/money/pq';
 import type { SecurePlan, SentLink } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -162,6 +165,9 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
         <T size={14} tone="seal" style={{ textAlign: 'center' }}>
           {"It's back in your private balance. The link holds nothing now."}
         </T>
+      ) : link.state === 'open' && !provesOnPhone(link.net) ? (
+        // A link into a new vault: taking it back needs a post-quantum proof, on gloam.trade for now.
+        <OnTheWebNotice title="Take it back on gloam.trade" sub={PQ_COPY.takeBack} />
       ) : link.state === 'open' ? (
         <Button
           label="Take back"

@@ -19,7 +19,8 @@ import type { Address, Hex, PublicClient } from 'viem';
 
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
-import { MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
+import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
+import { PQ_COPY } from './pq';
 import { clientFor, vaultAbi } from './deposit';
 import { NAMES_ADDRESS, isBlockedName, tagPoint } from './names';
 import type { EngineAnswer, NameClaimFields, PoolRef, SpendNote } from './prover/types';
@@ -78,6 +79,13 @@ export type NameEngine = SpendEngine & {
   proveNameRefund?: (pool: PoolRef, claim: NameClaimFields, nullifier: string, amountWei: string, refund: SpendNote) => Promise<EngineAnswer['proveNameRefund']>;
 };
 
+/**
+ * Private name claims after the move (web lib/nameClaimRun): the registrar spends
+ * notes of the old vault only, and waits for its own move, so a new claim is
+ * paused on every build. Refunds of claims made before still finish.
+ */
+export const NAME_CLAIMS_OPEN = false;
+
 /** The network names live on, and GLOAM there. */
 export function nameNetwork(nets: MoneyNetwork[] = MONEY_NETWORKS): { net: MoneyNetwork; gloam: MoneyToken } {
   const net = nets.find((n) => n.chainId === NAME_CLAIM_CHAIN_ID);
@@ -105,6 +113,7 @@ export type NameQuote = { name: string; years: number; price: bigint; feeBps: nu
 
 /** Whether `name` can be this account's, and what it takes: refused with words fit to show otherwise. */
 export async function quoteName(input: string, years: number, holder: Address, client: PublicClient = clientFor(nameNetwork().net)): Promise<NameQuote> {
+  if (!NAME_CLAIMS_OPEN) throw new SpendRefused(PQ_COPY.name);
   const name = cleanName(input);
   if (!/^[a-z0-9_]{3,20}$/.test(name)) throw new SpendRefused('3 to 20 letters, numbers or underscores.');
   if (isBlockedName(name)) throw new SpendRefused("That name can't be claimed.");
@@ -181,6 +190,7 @@ export async function planNameClaim(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<NamePlan> {
+  if (!NAME_CLAIMS_OPEN) throw new SpendRefused(PQ_COPY.name);
   if (!p.engine.proveNameClaim) throw new SpendRefused("Names aren't in this build yet.");
   const point = tagPoint(p.tag);
   if (!point) throw new SpendRefused("Your Gloam address didn't read right. Refresh and try again.");
@@ -261,6 +271,7 @@ async function waitLanded(client: PublicClient, hash: Hex) {
 
 export async function executeNameClaim(plan: NamePlan, deps: SpendDeps & { engine: NameEngine }): Promise<NameResult> {
   if (!MONEY_SEND_LIVE) throw new SpendRefused('Sending is switched off in this build. Everything up to the send was checked.');
+  if (!NAME_CLAIMS_OPEN) throw new SpendRefused(PQ_COPY.name);
   if (!plan.dryRun.ok) throw new SpendRefused(plan.dryRun.detail ?? 'The claim would fail.');
   const relay = deps.relay ?? relayServer;
   const client = deps.client ?? clientFor(plan.net);
@@ -363,7 +374,8 @@ export async function finishNameRefunds(notes: PhoneNote[], deps: SpendDeps & { 
   let back = 0;
   for (const refund of notes.filter(heldNameRefund)) {
     const info = refund.nameClaim!;
-    const net = (deps.networks ?? MONEY_NETWORKS).find((x) => x.chainId === refund.chainId && x.pool.toLowerCase() === refund.pool.toLowerCase());
+    // A claim made before the move spent an old-vault note: its refund lands in the old vault.
+    const net = networkOfNote(refund, deps.networks ?? MONEY_NETWORKS);
     const nullifier = refund.sweptFrom?.nullifier;
     if (!net || !nullifier || !info.escrow) continue;
     const client = deps.client ?? clientFor(net);

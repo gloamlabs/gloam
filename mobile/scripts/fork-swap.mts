@@ -28,6 +28,10 @@
  *
  * Run (needs foundry's anvil):
  *   GLOAM_CIRCUITS_DIR=<a checkout>/app/public/circuits npx tsx scripts/fork-swap.mts
+ *
+ * Since the post-quantum move (9 December 2026) swaps are off on the phone
+ * (src/money/swap SWAPS_ON_PHONE): new swaps go through the post-quantum routers,
+ * whose proofs the phone can't make yet. With them off this says so and stops.
  */
 import './stub-images.mts';
 import { spawn } from 'node:child_process';
@@ -61,6 +65,11 @@ if (localCircuits) {
   }) as typeof fetch;
 }
 
+const { SWAPS_ON_PHONE } = await import('../src/money/swap');
+if (!SWAPS_ON_PHONE) {
+  console.log("fork-swap: swaps are off on the phone since the post-quantum move (src/money/swap SWAPS_ON_PHONE). Nothing to run.");
+  process.exit(0);
+}
 const { MONEY_NETWORKS } = await import('../src/money/config');
 const { CIRCUITS } = await import('../src/money/prover/artifacts');
 const { ENGINE_SOURCE } = await import('../src/money/prover/engine.generated');

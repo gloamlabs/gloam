@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
-import { MONEY_NETWORKS } from '@/money/config';
+import { MONEY_NETWORKS, oldVaultNetwork } from '@/money/config';
 import { engine } from '@/money/engine';
 import { prove } from '@/money/prover';
 import { UNSHIELD_EXPECTED, UNSHIELD_FIXTURE } from '@/money/prover/fixture';
@@ -73,7 +73,8 @@ export default function DevProve() {
       const t0 = Date.now();
       const { assets, routerVersion } = await engine.swapAssets(rh.chainId);
       const known = [...rh.stables, ...rh.priced].filter((t) => assets.includes(t.address.toLowerCase())).map((t) => t.symbol);
-      const q = await engine.swapQuote({ chainId: rh.chainId, pool: rh.pool, rpc: rh.rpc }, usdg.address, gloam.address, 10_000_000n);
+      // The router the engine bundles serves the old vault (the post-quantum routers need post-quantum proofs, money/pq).
+      const q = await engine.swapQuote({ chainId: rh.chainId, pool: oldVaultNetwork(rh)!.pool, rpc: rh.rpc }, usdg.address, gloam.address, 10_000_000n);
       const said = 'id' in q && !q.stop ? `10 USDG gets about ${(Number(q.amountOut) / 1e18).toFixed(2)} GLOAM` : `stopped: ${'stop' in q && q.stop ? q.stop.message : 'no quote'}`;
       setSwapLine(`Router v${routerVersion ?? '?'} on Robinhood Chain takes ${known.join(', ') || 'nothing the app knows'}; ${said} (${Date.now() - t0} ms)`);
     } catch (e) {
