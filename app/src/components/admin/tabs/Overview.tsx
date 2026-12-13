@@ -17,11 +17,11 @@ import { shortAddress } from "@/lib/chain";
 import { HowItWorks } from "@/components/ui/HowItWorks";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
 import { MovedChart, NetworkTable, RecentActivity, byHeld, movedBuckets, movedTotal, type MovedRange, type NetworkFigures, type NetworkRow } from "../AdminCharts";
-import { MAINNET_DAY, adminName, flowPricing, type Tab } from "../data";
+import { MAINNET_DAY, adminName, flowPricing, useAdminResource, type Tab } from "../data";
 import { fmtAmount, fmtDay, fmtUsd, fmtUsdBig, fmtWhen, n } from "../format";
 import { sideMoneyDays, type Side } from "../side";
 import { BarChart, DataTable, Note, Notice, Panel } from "../ui";
-import { FeesWaiting } from "../FeesWaiting";
+import type { FeesOwed } from "@/lib/feesOwed";
 import { PeopleOff } from "./Wallets";
 
 type Go = (t: Tab) => void;
@@ -117,6 +117,8 @@ function starknetNote(sn: StarknetMetrics): string {
 }
 
 export function OverviewTab({ side }: { side: Side; go: Go }) {
+  // cash-out fees still in the mainnet vaults for collectFees: one line under Revenue
+  const owed = useAdminResource<FeesOwed>("/api/admin/fees-owed", "Fees waiting").data;
   const { agg, rev, revenue, oc, nets, nameOf, isMain, money, noPrice, heldNoPrice, data } = side;
   const sol = SOLANA_RINGS_ENABLED ? side.solana : null;
   const sn = STARKNET_ADMIN_ON ? side.starknet : null;
@@ -197,6 +199,7 @@ export function OverviewTab({ side }: { side: Side; go: Go }) {
             label: isMain ? "Revenue, since launch" : "Testnet fees, all time",
             value: revenue ? fmtUsdBig(revenue.total.all) : null,
             title: revenue ? fmtUsd(revenue.total.all) : undefined,
+            sub: isMain && owed ? `Waiting to collect ${fmtUsd(owed.totalUsd)}${owed.unavailableVaults || owed.unavailableAssets ? ", some not read" : ""}` : undefined,
           },
         ]}
       />
@@ -231,8 +234,6 @@ export function OverviewTab({ side }: { side: Side; go: Go }) {
           {sol || sn ? ` ${[sol?.label, sn?.label].filter(Boolean).join(" and ")} keep money in a pool shared with other apps, so what Gloam's users hold there can't be read.` : ""}
         </Note>
       </Panel>
-
-      {isMain && <FeesWaiting />}
 
       {oc ? (
         <ActivityPanel key={side.env} side={side} solanaName={sol?.label} starknetName={sn?.label} />
