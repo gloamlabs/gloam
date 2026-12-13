@@ -47,7 +47,9 @@ export const CLAIM_STEPS = ["Waiting for Starknet", "Claiming privately"];
  * Move what the link holds into `to` (the claimer's own private account, or
  * the sender's to take it back), less Gloam's fee for the move.
  */
-export async function claimInto(a: StarknetSession, to: string, token: StarknetToken, step: StepReporter): Promise<ClaimResult> {
+export async function claimInto(a: StarknetSession, to: string, token: StarknetToken, step: StepReporter, toLandedAt = 0): Promise<ClaimResult> {
+  // `toLandedAt`: the block of the claimer's last transaction (their account's open, when they just made one). The link's proof comes after it, or their account isn't registered where it proves.
+  a.proveAfter(toLandedAt);
   return claimAll({
     read: () => readLink(a, token),
     fee: async () => {
@@ -109,6 +111,8 @@ export function starknetLinkDeps(
       if (!l) throw new Error("This browser lost the link before it was paid, so it wasn't paid. Close the run and pay them again.");
       const a = await linkSession(s.cfg, s.relayInfo, origin, sentLinkKey(l), pollMs);
       await a.ensureOpen((at, detail) => onWait(detail ?? LINK_OPEN_STEPS[at] ?? LINK_OPEN_STEPS[0]!));
+      // The payment proves on the sender's session, which didn't send the open: never at a block before it, where the link's account isn't registered yet.
+      s.proveAfter(a.landedBlock);
       if (l.state === "new") await links.update(id, (x) => ({ ...x, state: "open" }));
     },
     async onPaid(rows, txHash) {

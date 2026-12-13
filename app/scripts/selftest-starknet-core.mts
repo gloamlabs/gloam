@@ -578,6 +578,25 @@ const ctxBase = {
       t2.discoverNotes = async () => ({ notes: { get: () => [] } });
       eq(await s2.settle(undefined, true, async () => true), 7_000 - session.PROOF_DEPTH, "settle gets past a head read that hangs");
       eq(heads, 2, "asked twice");
+      // settle: a proof never comes at or before another account's transaction it reads (a claim link's open
+      // before the sender's payment into it, a claimer's own open before the link pays them).
+      const { s: s3, node: n3 } = stalled();
+      const heads3 = [7_005, 7_008, 7_011];
+      let h3 = 0;
+      n3.getBlockNumber = async () => heads3[Math.min(h3++, heads3.length - 1)]!;
+      eq(s3.landedBlock, 0, "nothing landed yet");
+      s3.proveAfter(Number.NaN);
+      s3.proveAfter(-5);
+      s3.proveAfter(0);
+      s3.proveAfter(7_000);
+      s3.proveAfter(6_000);
+      const waited: number[] = [];
+      eq(await s3.settle((left) => waited.push(left)), 7_011 - session.PROOF_DEPTH, "settle waits until its block is past the other account's open");
+      eq(waited, [6, 3], "counts down to it");
+      // without one, the same heads prove at once
+      const { s: s4, node: n4 } = stalled();
+      n4.getBlockNumber = async () => 7_005;
+      eq(await s4.settle(), 7_005 - session.PROOF_DEPTH, "no wait without proveAfter");
     }
     {
       // A cash out's address may still be on its way (a cash out to another chain looks up its one-time account
