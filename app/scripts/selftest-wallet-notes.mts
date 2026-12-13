@@ -16,6 +16,10 @@
  *  - a fresh browser rebuilds the balance from a simulated chain with the
  *    wallet alone, random and derived notes side by side, and spends a found note
  *
+ * "On" here is NEXT_PUBLIC_WALLET_NOTES=wallet, the mode that offers the wallet's
+ * signature. Passkey only (the flag's other "on" values) is in
+ * selftest-wallet-notes-passkey.mts.
+ *
  * The derivation vectors, the gap limit and the scan's corner cases are in the
  * SDK's test/walletNotes.selftest.mjs.
  *
@@ -86,7 +90,7 @@ async function signIn(address: Address) {
   await new Promise((r) => setTimeout(r, 20));
 }
 const flag = (on: boolean) => {
-  if (on) process.env.NEXT_PUBLIC_WALLET_NOTES = "1";
+  if (on) process.env.NEXT_PUBLIC_WALLET_NOTES = "wallet";
   else delete process.env.NEXT_PUBLIC_WALLET_NOTES;
 };
 const walletNotesKeys = () => {

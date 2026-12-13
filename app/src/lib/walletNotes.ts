@@ -16,6 +16,9 @@
  *            its signatures and keeps them, so a root made from one could be
  *            rebuilt without the person (lib/embeddedRecovery).
  *
+ * Passkey only unless NEXT_PUBLIC_WALLET_NOTES is "wallet" (lib/walletNotesFlag):
+ * the wallet root is then refused, and one stored earlier is not used.
+ *
  * What is kept here, per account (lib/accountSlot), sealed with the notes
  * (lib/noteVault): the root, its check value, the next deposit index per vault
  * and the next receive index. The root never leaves the browser; neither does
@@ -46,7 +49,7 @@ import {
 } from "@gloamtrade/sdk";
 import type { Address, Hex, PublicClient } from "viem";
 import { boundAccount, onAccountBound, scopedKey, writableKey } from "./accountSlot";
-import { walletNotesOn } from "./walletNotesFlag";
+import { walletNotesOn, walletNotesSignatureOn } from "./walletNotesFlag";
 import type { LocalNote } from "./shield";
 
 /** The account's wallet-notes state (sealed). */
@@ -124,7 +127,9 @@ async function readState(): Promise<State | null> {
   if (!v.isSealedValue(raw)) return null;
   await v.vaultKeyReady();
   const s = await v.openJson<unknown>(raw);
-  return validState(s) ? s : null;
+  if (!validState(s)) return null;
+  // passkey only: a root made from a wallet signature before is not used (turning on with a passkey replaces it)
+  return s.kind === "wallet" && !walletNotesSignatureOn() ? null : s;
 }
 
 async function writeState(s: State | null): Promise<void> {
@@ -234,20 +239,33 @@ async function attach(): Promise<void> {
   };
 }
 
+/** Tell the page the bound account's wallet-notes state may read differently now. */
+function announce() {
+  window.dispatchEvent(new Event(WALLET_NOTES_EVENT));
+}
+
 let started = false;
 /**
  * Follow the bound account: lib/accountScope calls it after a bind while the
  * flag is on. Each later bind drops the last account's source at once and
- * attaches the new one's without holding up the bind.
+ * attaches the new one's without holding up the bind. Each attach is announced:
+ * a page reads the status as soon as the wallet connects, which after a reload
+ * is before the account is bound (and reads "off").
  */
 export async function startWalletNotes(): Promise<void> {
   if (!walletNotesOn() || started) return;
   started = true;
   onAccountBound(() => {
     detachNow();
-    void attach().catch(() => undefined);
+    void attach()
+      .catch(() => undefined)
+      .then(announce);
   });
-  await attach();
+  try {
+    await attach();
+  } finally {
+    announce();
+  }
 }
 
 /** The next Gloam address's key, from the root. */
@@ -321,6 +339,11 @@ async function adoptReceiveKey(keys: WalletNoteKeys): Promise<void> {
   if (s.receiveNext < 1) await serial(async () => writeState({ ...(await readState())!, receiveNext: 1 }));
 }
 
+/** Passkey only (the flag isn't "wallet"): no wallet signature makes a root. */
+function refuseWalletRoot() {
+  if (!walletNotesSignatureOn()) throw new WalletNotesError("Wallet notes use a passkey.", "unsupported");
+}
+
 function signedInAs(address: string) {
   const me = boundAccount();
   if (!me || me !== address.toLowerCase()) {
@@ -336,6 +359,7 @@ function signedInAs(address: string) {
  */
 export async function turnOnWithWallet(signer: WalletNotesSigner): Promise<void> {
   if (!walletNotesOn()) throw new WalletNotesError("Wallet notes are not available.", "unsupported");
+  refuseWalletRoot();
   signedInAs(signer.address);
   const old = await serial(readState);
   const { keys, root } = await setUpWalletNotes(signer, { check: old?.kind === "wallet" ? old.check : null });
@@ -356,6 +380,8 @@ export async function turnOnWithPasskey(mode: "create" | "use"): Promise<void> {
 
 /** Sign once more with the wallet after the state was lost here, checked against `check` (from the backup or another device). */
 export async function reopenWithWallet(signer: WalletNotesSigner, check: Hex): Promise<void> {
+  if (!walletNotesOn()) throw new WalletNotesError("Wallet notes are not available.", "unsupported");
+  refuseWalletRoot();
   signedInAs(signer.address);
   const { keys, root } = await openWalletNotes(signer, { check });
   await save(keys, root, "wallet", await serial(readState));

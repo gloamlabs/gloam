@@ -2,7 +2,8 @@
 
 /**
  * Settings: wallet notes (lib/walletNotes). Shown while NEXT_PUBLIC_WALLET_NOTES
- * is on, nowhere else.
+ * is on, nowhere else. Passkey only unless the flag is "wallet": then a wallet
+ * that signs the same way each time is offered too.
  */
 import { useEffect, useState } from "react";
 import { useSignMessage } from "wagmi";
@@ -22,7 +23,7 @@ import {
   type RebuildResult,
   type WalletNotesStatus,
 } from "@/lib/walletNotes";
-import { walletNotesOn } from "@/lib/walletNotesFlag";
+import { walletNotesOn, walletNotesSignatureOn } from "@/lib/walletNotesFlag";
 import { useNetwork } from "./NetworkProvider";
 
 type Message = { tone: "ok" | "error"; text: string } | null;
@@ -55,9 +56,11 @@ export function WalletNotesCard() {
   const [confirmOff, setConfirmOff] = useState(false);
 
   const active = isConnected && !demo && Boolean(address);
+  // Passkey only unless the flag is "wallet": a signature root rests on the wallet's key and one phishable message.
+  const signatureOn = walletNotesSignatureOn();
   // A Gloam wallet's signatures are made and kept by Turnkey; Tempo Wallet signs with a passkey, differently each time.
   const embedded = active && connector?.id === EMBEDDED_CONNECTOR_ID;
-  const walletOk = active && !embedded && !isTempoWallet(connector);
+  const walletOk = signatureOn && active && !embedded && !isTempoWallet(connector);
 
   useEffect(() => {
     if (!walletNotesOn()) return;
@@ -101,15 +104,31 @@ export function WalletNotesCard() {
     <section id="wallet-notes" className="gl-card scroll-mt-24">
       <header className="max-sm:px-5 max-sm:pt-5 sm:px-6 sm:pt-6">
         <h2 className="text-[17px] text-foreground">Wallet notes</h2>
-        <p className="mt-1 max-w-[62ch] text-[13.5px] leading-relaxed text-mute">
-          Make new private notes and your Gloam address from your wallet, so signing in on any device finds your private
-          balance on the chain. Nothing about it is sent to us.
-        </p>
-        <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-faint">
-          Anyone with this signature or passkey can spend your private balance, so sign it on gloam.trade and nowhere else.
-          Notes you have now stay as they are and keep working. Your Gloam address changes once; the old one still opens
-          payments here and in your backup.
-        </p>
+        {signatureOn ? (
+          <>
+            <p className="mt-1 max-w-[62ch] text-[13.5px] leading-relaxed text-mute">
+              Make new private notes and your Gloam address from your wallet, so signing in on any device finds your private
+              balance on the chain. Nothing about it is sent to us.
+            </p>
+            <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-faint">
+              Anyone with this signature or passkey can spend your private balance, so sign it on gloam.trade and nowhere
+              else. Notes you have now stay as they are and keep working. Your Gloam address changes once; the old one still
+              opens payments here and in your backup.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="mt-1 max-w-[62ch] text-[13.5px] leading-relaxed text-mute">
+              Make new private notes and your Gloam address from a passkey, so any device with that passkey finds your
+              private balance on the chain. Nothing about it is sent to us.
+            </p>
+            <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-faint">
+              The passkey can spend your private balance, so keep it in an account that syncs it, like Apple or Google.
+              Notes you have now stay as they are and keep working. Your Gloam address changes once; the old one still opens
+              payments here and in your backup.
+            </p>
+          </>
+        )}
       </header>
       <div className="mt-2 divide-y divide-line pb-1 max-sm:px-5 max-sm:pb-4 sm:px-6 sm:pb-5">
         {!active ? (
@@ -169,11 +188,13 @@ export function WalletNotesCard() {
           <div className="py-4">
             <p className="text-[14px] text-foreground">Off</p>
             <p className="mt-0.5 max-w-[62ch] text-[13px] leading-relaxed text-mute">
-              {embedded
-                ? "A Gloam wallet's signatures are kept by our wallet provider, so wallet notes use a passkey."
-                : walletOk
-                  ? "Your wallet signs twice. A wallet that signs differently each time can't be used; your balance then stays on this device and in your backup."
-                  : "This wallet can't make wallet notes. Use a passkey."}
+              {!signatureOn
+                ? "Make a passkey here, or use the one you made on another device."
+                : embedded
+                  ? "A Gloam wallet's signatures are kept by our wallet provider, so wallet notes use a passkey."
+                  : walletOk
+                    ? "Your wallet signs twice. A wallet that signs differently each time can't be used; your balance then stays on this device and in your backup."
+                    : "This wallet can't make wallet notes. Use a passkey."}
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {walletOk && (
