@@ -81,6 +81,7 @@ import {
   GloamRelayError,
   assertDepositAllowed,
   assertDepositWithinLiveLimit,
+  planMultiNotePayment,
   type GloamIntent,
   type GloamPaymentPayload,
   type GloamPaymentRequirements,
@@ -1424,9 +1425,27 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           }
         }
         if (!chosen) {
+          // Several notes together may hold it, but this payment is one transfer from one note: said plainly.
+          const plan = planMultiNotePayment(
+            notes
+              .list()
+              .filter(
+                (n) =>
+                  n.status === "unspent" &&
+                  !isHeld(n) &&
+                  n.chainId === net.chainId &&
+                  n.pool.toLowerCase() === String(req.poolAddress).toLowerCase()
+              )
+              .map((n) => ({ id: n.handle, amountWei: n.amountWei, asset: n.asset })),
+            { asset: spend.asset, amount: spend.amountWei }
+          );
+          const together =
+            plan.kind === "multi" || plan.kind === "too_many"
+              ? ` Your ${symbol} notes there hold ${formatUnits(plan.available, decimals)} together, but an x402 or MPP payment is one transfer from one note, and notes never merge.`
+              : " A payment spends one note; notes are not combined.";
           return fail({
             status: "error",
-            error: `No single private note on ${net.name} holds ${formatUnits(spend.amountWei, decimals)} ${symbol}. Shield more first (gloam_execute_shield). A payment spends one note; notes are not combined.`,
+            error: `No single private note on ${net.name} holds ${formatUnits(spend.amountWei, decimals)} ${symbol}.${together} Shield more first (gloam_execute_shield).`,
             balances: balances(notes.list().filter((n) => n.chainId === net.chainId)),
           });
         }

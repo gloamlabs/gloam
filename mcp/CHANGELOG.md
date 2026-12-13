@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**A clearer answer when no one note covers a payment.** `gloam_execute_private_pay` still pays from one note (an x402 or MPP payment is one transfer, and notes never merge). When no single note covers the amount but the notes in that vault do together, the error now says what they hold together and why they can't be combined for it, instead of saying that one note falls short (`planMultiNotePayment`, from `@gloamtrade/sdk`).
+
 ## 0.16.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.

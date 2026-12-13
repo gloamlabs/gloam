@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Paying from more than one note.** A private payment spends one note, so a payment larger than any one note goes as several private payments to the same payee, one per note. `planMultiNotePayment(notes, { asset, amount })` picks the notes: the fewest that cover the amount (the largest ones), each paid whole but the last, which pays the rest and keeps the change. It says `single` (with the smallest note that covers it) when one note is enough, `short` (and by how much) when the notes together hold less, and `too_many` past `MULTI_NOTE_MAX_PARTS` (5) notes. Notes of other assets are left out: nothing is converted. Payments sent together can be linked by their timing on chain; the amounts and the payee stay hidden.
+
+- A note package can say which part of such a payment it is: `NotePackage.part` (`{ id, index, count }`), written as `pt` (`"1a2b3c4d.1.2"`) after the other keys. A package without it keeps its bytes, and a reader that doesn't know `pt` skips it. New exports: `PaymentPart`, `paymentPartText`, `readPaymentPart`, `newPaymentPartId`, `PAYMENT_PART_MAX`.
+
 ## 0.15.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium fit its nodes.** `txMaxBytes` gave Elysium mainnet and testnet 95,000 bytes, Arbitrum Nitro's default, but Elysium's nodes refuse a transaction over about 85,000 ("oversized data"), so every post-quantum cash out or send there that went in parts failed at the node (the relay answered 502 `rpc`) and nothing moved. Both are 85,000 now: `stagePlan` and `swapStagePlan` cut smaller parts there (a swap takes six parts, not five). Reported by Cloak.

@@ -704,6 +704,10 @@ export function asAmount(v: unknown): bigint {
  * same steps as lib/receiveTag padSealed) to 512, 1024 or at most 1177 bytes,
  * so padding never takes one past 3155.
  *
+ * A part of a payment from several balances (lib/multiNotePay) adds its `pt`
+ * ("1a2b3c4d.16.16" at most, 22 bytes with its key): 899, 1206 as gloam1., and
+ * 3194 sealed to a gloamr2 address (1778 to a gloamr1 one). Still under 3584.
+ *
  * 3584 leaves 429 bytes over that worst case, and a junk message costs the
  * relay under half of what the board would take.
  */

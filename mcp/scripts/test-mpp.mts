@@ -1316,6 +1316,21 @@ test("an attempt that moved nothing leaves nothing behind", async () => {
   assert.equal(paid.reused, undefined);
 });
 
+test("notes that only cover a payment together: said, and nothing is sent", async () => {
+  const { chain, payeeEnv, payerEnv } = await setup();
+  const S = await connect(makeDeps(chain, payeeEnv).deps);
+  const priced = await price(S, 5);
+  const P = await connect(makeDeps(chain, payerEnv).deps);
+  await P("gloam_execute_shield", { amount: 3, network: "tempo" });
+  await P("gloam_execute_shield", { amount: 3, network: "tempo" });
+  const none = await P("gloam_execute_private_pay", { requirements: priced.encoded });
+  assert.equal(none.status, "error", JSON.stringify(none));
+  assert.match(none.error, /No single private note/);
+  assert.match(none.error, /hold 6 together, but an x402 or MPP payment is one transfer from one note/, none.error);
+  const list = await P("gloam_list_notes", {});
+  assert.equal(list.balances[0].spendable, "6", `both notes still there: ${JSON.stringify(list.balances)}`);
+});
+
 test("a challenge paid once is reused after a restart, and its credential still settles", async () => {
   const { chain, payeeEnv, payerEnv } = await setup();
   const S = await connect(makeDeps(chain, payeeEnv).deps);

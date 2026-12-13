@@ -17,6 +17,8 @@
  *    finds spent (history, most of it secured long ago)
  *  - a second pass is paced, never saves the same payment twice, and reads on
  *    from where the last one stopped
+ *  - the parts of a payment sent from several of the payer's balances land
+ *    as one payment, their amounts added up (lib/multiNotePay)
  *  - signed out, nothing is read or saved
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
@@ -117,11 +119,11 @@ function post(commitment: Hex, ticket: string, block: bigint) {
 }
 
 /** A payment of `wei` ETH: its note's secret and commitment, as a payer makes them. */
-async function payment(wei: bigint, note?: string) {
+async function payment(wei: bigint, note?: string, part?: { id: string; index: number; count: number }) {
   const secret = poseidon.fieldToHex(BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString("hex")}`)) as Hex;
   const commitment = poseidon.fieldToHex(await notePos.noteCommitmentPoseidon(poseidon.hexToField(secret), wei, ETH)) as Hex;
   const nullifier = poseidon.fieldToHex(await notePos.noteNullifierPoseidon(poseidon.hexToField(secret), poseidon.hexToField(commitment))) as Hex;
-  const plain = pkg.encodeNotePackage(pkg.buildNotePackage({ pool: POOL, asset: ETH, amountWei: wei.toString(), secret, commitment, chainId: 1, ...(note ? { note } : {}) }));
+  const plain = pkg.encodeNotePackage(pkg.buildNotePackage({ pool: POOL, asset: ETH, amountWei: wei.toString(), secret, commitment, chainId: 1, ...(note ? { note } : {}), ...(part ? { part } : {}) }));
   return { secret, commitment: commitment.toLowerCase() as Hex, nullifier: nullifier.toLowerCase() as Hex, plain };
 }
 
@@ -359,6 +361,50 @@ await test("a code with a broken secret, posted to my address, is skipped and th
   assert.ok(mine().some((n) => n.commitment.toLowerCase() === p.commitment));
   const cursor = [...Array(localStorage.length).keys()].map((i) => localStorage.key(i)!).find((k) => k.startsWith("gloam.receive.cursor.v1"))!;
   assert.equal(localStorage.getItem(cursor), "2120", "and the read moves on past them");
+});
+
+await test("a payment sent from several of the payer's balances lands as one", async () => {
+  // lib/multiNotePay: two private payments, each sealed with "part i of 2" of one id
+  const id = "0a1b2c3d";
+  const a = await payment(2_000_000_000_000_000_000n, "rent", { id, index: 1, count: 2 });
+  const b = await payment(500_000_000_000_000_000n, "rent", { id, index: 2, count: 2 });
+  const lone = await payment(1_000_000_000_000_000_000n);
+  for (const p of [a, b, lone]) chain.inVault.add(p.commitment);
+  post(a.commitment, await receive.encryptTicketForTag(a.plain, myTag), 2130n);
+  post(lone.commitment, await receive.encryptTicketForTag(lone.plain, myTag), 2131n);
+  post(b.commitment, await receive.encryptTicketForTag(b.plain, myTag), 2132n);
+  chain.head = 2140n;
+  const landed = await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
+  assert.equal(landed.length, 2, "the two parts are one payment, the other payment its own");
+  const one = landed.find((p) => p.part)!;
+  assert.equal(one.label, "2.50 ETH", "the parts added up");
+  assert.equal(one.amountWei, "2500000000000000000");
+  assert.deepEqual(one.part, { id, count: 2, indexes: [1, 2], amounts: { 1: "2000000000000000000", 2: "500000000000000000" } });
+  assert.equal(one.note, "rent");
+  assert.deepEqual([...one.noteIds!].sort(), [auto.receivedNoteId(a.commitment), auto.receivedNoteId(b.commitment)].sort(), "both notes, so the page says once both are secured");
+  assert.ok(mine().some((n) => n.commitment.toLowerCase() === a.commitment) && mine().some((n) => n.commitment.toLowerCase() === b.commitment), "each part is its own note in the balance");
+  assert.equal(landed.find((p) => !p.part)!.label, "1.00 ETH");
+});
+
+await test("parts that land in different reads join up, and none is counted twice", async () => {
+  const first = { label: "2.00 ETH", network: "Ethereum", networkKey: "ethereum-mainnet" as const, asset: ETH, amountWei: "2000000000000000000", noteId: "a", part: { id: "99aa88bb", count: 3, indexes: [1], amounts: { 1: "2000000000000000000" } } };
+  const second = { ...first, label: "0.50 ETH", amountWei: "500000000000000000", noteId: "b", part: { id: "99aa88bb", count: 3, indexes: [2], amounts: { 2: "500000000000000000" } } };
+  const other = { ...first, label: "1.00 ETH", amountWei: "1000000000000000000", noteId: "c", part: undefined };
+  // the notice keeps what it showed and puts new payments on top (ReceivedNotice)
+  const shown = auto.groupReceivedParts([second, other, first]);
+  assert.equal(shown.length, 2);
+  assert.equal(shown[0]!.amountWei, "2500000000000000000");
+  assert.equal(shown[0]!.label, "2.50 ETH");
+  assert.deepEqual(shown[0]!.part!.indexes, [1, 2], "part 1 and 2 of 3 so far");
+  assert.deepEqual(auto.receivedNoteIds(shown[0]!).sort(), ["a", "b"]);
+  const again = auto.groupReceivedParts([second, ...shown]);
+  assert.equal(again[0]!.amountWei, "2500000000000000000", "a part reported again adds nothing");
+  assert.equal(auto.groupReceivedParts([...shown, second]).length, 2, "whichever comes first");
+  assert.equal(auto.groupReceivedParts([...shown, second])[0]!.amountWei, "2500000000000000000");
+  const otherPayment = { ...second, part: { ...second.part, id: "11223344" } };
+  assert.equal(auto.groupReceivedParts([otherPayment, ...shown]).length, 3, "another payment's part stays its own");
+  const otherNet = { ...second, networkKey: "base-mainnet" as const };
+  assert.equal(auto.groupReceivedParts([otherNet, ...shown]).length, 3, "and so does the same id on another network");
 });
 
 await test("signed out, nothing is read or saved", async () => {
