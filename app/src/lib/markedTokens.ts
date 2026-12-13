@@ -6,7 +6,8 @@ import { BASE_MAINNET_TOKENS, BNB_MAINNET_TOKENS, ELYSIUM_MAINNET_TOKENS, ETHERE
  * Chain. The list is fixed, never the viewer's holdings, so asking for
  * it says nothing about what a wallet holds. Stocks come from the markets feed,
  * WETH from ETH's price and dollar stablecoins are $1. EURC is a stablecoin
- * here, so it stays off the list and unpriced: a euro is never $1.
+ * here, so it stays off the list: a euro is never $1, and Home values it at the
+ * euro's dollar rate from the markets feed (eurUsd) instead.
  */
 const LISTED: readonly (readonly [chainId: number, tokens: readonly OnchainToken[]])[] = [
   [4663, [...RH_MAINNET_TOKENS, ...RH_MAINNET_SWAP_TOKENS]],

@@ -162,8 +162,9 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-old-vault-notes.mts
 
       # Home's private balance across networks (lib/unifiedBalance): the shown mainnets only (no
-      # testnet, no network off by its flag), each network's old and new vault together, an asset
-      # with no dollar price left out and named, networks never checked on this device listed,
+      # testnet, no network off by its flag), each network's old and new vault together, EURC at
+      # the markets feed's euro rate (never $1; left out and named, like any asset with no dollar
+      # price, while there is no rate), networks never checked on this device listed,
       # the record of checks sealed, and the background check one network at a time with retries.
       # Run with Elysium off, and with BNB Chain and the testnets on. Stubbed chain; no network.
       - name: App unified balance self-tests

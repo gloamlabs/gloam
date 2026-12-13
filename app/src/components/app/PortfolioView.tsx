@@ -300,6 +300,8 @@ export function PortfolioView() {
   const { settings } = useTradingSettings();
   const { data: marketData, isPlaceholderData: marketsPending } = useLiveMarkets();
   const ethUsd = marketData?.ethUsd ?? null;
+  // a euro in dollars: EURC is a euro, never $1, and counts at this rate (unpriced while there is none)
+  const eurUsd = marketData?.eurUsd ?? null;
   const markets = useMemo(() => marketData?.markets ?? [], [marketData]);
   // The native gas asset is priced differently per chain: Robinhood is ETH
   // (marked against ETH/USD), Tempo's native currency IS the US dollar, so a
@@ -346,13 +348,14 @@ export function PortfolioView() {
   );
   /**
    * What one unit of a token is worth in dollars, or null when nothing here
-   * prices it (EURC is a euro and never $1; a token with no feed): a dollar
-   * stablecoin is $1, WETH is ETH's price, a stock its live mark, $GLOAM and
-   * the swap tokens CoinGecko's.
+   * prices it (a token with no feed; EURC while no euro rate is read): a dollar
+   * stablecoin is $1, EURC the euro's dollar rate (a euro is never $1), WETH is
+   * ETH's price, a stock its live mark, $GLOAM and the swap tokens CoinGecko's.
    */
   const unitUsd = useCallback(
     (t: OnchainToken): number | null => {
       if (isDollarStable(t)) return 1;
+      if (t.peg === "EUR") return eurUsd;
       if (t.id === "weth") return ethUsd;
       const m = markets.find((x) => x.id === t.id);
       if (m?.mark) {
@@ -363,7 +366,7 @@ export function PortfolioView() {
       }
       return geckoMarks.get(t.address.toLowerCase()) ?? null;
     },
-    [ethUsd, markets, geckoMarks, network.chainId, multiplierOf]
+    [ethUsd, eurUsd, markets, geckoMarks, network.chainId, multiplierOf]
   );
   /**
    * The price unitUsd gives a token is still on its way: the markets feed's
@@ -373,12 +376,13 @@ export function PortfolioView() {
   const pricePending = useCallback(
     (t: OnchainToken): boolean => {
       if (isDollarStable(t)) return false;
+      if (t.peg === "EUR") return eurUsd == null && marketsPending;
       if (hasUiMultiplier(network.chainId, t)) return marketsPending || (multsPending && multiplierOf(t) == null);
       if (t.id === "weth" || markets.some((x) => x.id === t.id)) return marketsPending;
       const a = t.address.toLowerCase();
       return geckoPending && COINGECKO_MARKED.some((c) => c.address.toLowerCase() === a);
     },
-    [markets, marketsPending, geckoPending, network.chainId, multsPending, multiplierOf]
+    [eurUsd, markets, marketsPending, geckoPending, network.chainId, multsPending, multiplierOf]
   );
 
   // ---------------------------------------------------------------- the private total
@@ -405,8 +409,8 @@ export function PortfolioView() {
   const hypeUsd = marketData?.hypeUsd ?? null;
   const bnbUsd = marketData?.bnbUsd ?? null;
   const feeds = useMemo<PriceFeeds>(
-    () => ({ ethUsd, hypeUsd, bnbUsd, markets, marketsPending, marks: geckoMarks, marksPending: geckoPending }),
-    [ethUsd, hypeUsd, bnbUsd, markets, marketsPending, geckoMarks, geckoPending]
+    () => ({ ethUsd, hypeUsd, bnbUsd, eurUsd, markets, marketsPending, marks: geckoMarks, marksPending: geckoPending }),
+    [ethUsd, hypeUsd, bnbUsd, eurUsd, markets, marketsPending, geckoMarks, geckoPending]
   );
   // Every network priced the same way, from the same feeds (lib/unifiedBalance feedUnitUsd).
   const priceOf = useCallback(
@@ -557,7 +561,7 @@ export function PortfolioView() {
       .map((t, i) => {
         const raw = tokenBals[i] ?? BigInt(0);
         const m = markets.find((x) => x.id === t.id);
-        // unitUsd: $1 a dollar stablecoin, a live mark, CoinGecko for $GLOAM; null (EURC): no USD shown
+        // unitUsd: $1 a dollar stablecoin, EURC at the euro's rate, a live mark, CoinGecko for $GLOAM; null: no USD shown
         const unit = unitUsd(t);
         const mark = unit ?? 0;
         const amount = Number(raw) / 10 ** t.decimals;

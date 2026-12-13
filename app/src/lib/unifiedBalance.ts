@@ -128,6 +128,8 @@ export type PriceFeeds = {
   ethUsd: number | null;
   hypeUsd: number | null;
   bnbUsd: number | null;
+  /** A euro in dollars (the markets feed's eurUsd), for a euro stablecoin such as EURC; null when unknown. */
+  eurUsd: number | null;
   /** The markets feed's marks, by market id (the stock tokens). */
   markets: readonly { id: string; mark?: number }[];
   /** The markets feed's first read is still on its way. */
@@ -136,6 +138,9 @@ export type PriceFeeds = {
   marks: ReadonlyMap<string, number>;
   marksPending: boolean;
 };
+
+/** A rate from a feed, or null for one that is missing or not a positive number. */
+const usableRate = (v: number | null | undefined): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 
 /** The gas coin's price: $1 on Tempo and Arc (their gas coin is a dollar), HYPE on Elysium, BNB on BNB Chain, else ETH. */
 export function nativeUsd(net: Pick<BalanceNetwork, "family">, f: Pick<PriceFeeds, "ethUsd" | "hypeUsd" | "bnbUsd">): number | null {
@@ -147,11 +152,12 @@ export function nativeUsd(net: Pick<BalanceNetwork, "family">, f: Pick<PriceFeed
 
 /**
  * What one unit of `asset` on `net` is worth, from the feeds alone, by the
- * page's own rules (PortfolioView unitUsd): a dollar stablecoin $1, WETH at
- * ETH's price, a stock at its mark, a marked token at its CoinGecko mark.
- * EURC and a token nothing prices stay unpriced, never $0. A stock whose price
- * needs its live multiplier is unpriced here: only its own network's view
- * reads that.
+ * page's own rules (PortfolioView unitUsd): a dollar stablecoin $1, a euro
+ * stablecoin (EURC) at the euro's dollar rate, WETH at ETH's price, a stock at
+ * its mark, a marked token at its CoinGecko mark. EURC while no euro rate can
+ * be read, and a token nothing prices, stay unpriced, never $0 or $1. A stock
+ * whose price needs its live multiplier is unpriced here: only its own
+ * network's view reads that.
  */
 export function feedUnitUsd(net: Pick<BalanceNetwork, "chainId" | "family">, asset: string, f: PriceFeeds): UnitPrice {
   if (isNativeAsset(asset)) {
@@ -161,6 +167,10 @@ export function feedUnitUsd(net: Pick<BalanceNetwork, "chainId" | "family">, ass
   const t = knownTokens(net.chainId).find((x) => x.address.toLowerCase() === asset.toLowerCase());
   if (!t) return { usd: null, pending: false };
   if (isDollarStable(t)) return { usd: 1, pending: false };
+  if (t.peg === "EUR") {
+    const usd = usableRate(f.eurUsd);
+    return { usd, pending: usd == null && f.marketsPending };
+  }
   if (t.id === "weth") return { usd: f.ethUsd, pending: f.ethUsd == null && f.marketsPending };
   const m = f.markets.find((x) => x.id === t.id);
   if (m) {
