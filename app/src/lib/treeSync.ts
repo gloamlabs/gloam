@@ -245,7 +245,7 @@ export function treeIsFor(tree: Pick<SyncedTree, "chainId" | "pool"> | null | un
 }
 
 /** The pool's root at `block`, or null when the node cannot serve state there. */
-export async function rootAt(client: PublicClient, pool: Address, block: bigint): Promise<Hex | null> {
+async function rootAt(client: PublicClient, pool: Address, block: bigint): Promise<Hex | null> {
   try {
     return (await client.readContract({
       address: pool,
@@ -266,7 +266,7 @@ function sameHex(a: string | null | undefined, b: string | null | undefined): bo
  * Fallback check when the node cannot serve state at a past block: a root the
  * pool has produced, with a leaf count not behind the pool's.
  */
-export async function knownAndCurrent(client: PublicClient, pool: Address, tree: Pick<SyncedTree, "root" | "leafCount">): Promise<boolean> {
+async function knownAndCurrent(client: PublicClient, pool: Address, tree: SyncedTree): Promise<boolean> {
   try {
     const [known, next] = await Promise.all([
       client.readContract({ address: pool, abi: shieldPoolAbi, functionName: "isKnownRoot", args: [tree.root] }),

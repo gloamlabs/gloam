@@ -18,15 +18,16 @@
  * its secret opens the commitment on chain.
  *
  * Reads go through the app's own read client (lib/rhClient, lib/readTransport),
- * paced (lib/leafIndex walkLogsPaced): a rate limit slows the walk instead of
- * ending it, and progress is reported as it goes. The request to the server
+ * paced (lib/leafIndex walkLogsPaced, and `patient` for the pool's views): a
+ * rate limit slows the rebuild instead of ending it or being taken for a copy
+ * that doesn't check out, and progress is reported as it goes. The request to the server
  * names only the network; nothing in it says who asks or which notes are theirs.
  */
 
 import { parseAbi, type Address, type Hex, type Log, type PublicClient } from "viem";
 import { getNetwork, type GloamNetwork } from "./networks";
 import { isRateLimitError, walkLogsPaced, walkTuning, type WalkTuning } from "./leafIndex";
-import { knownAndCurrent, rootAt, rootsOfInserts } from "./treeSync";
+import { rootsOfInserts } from "./treeSync";
 import {
   boardFloor,
   decodeHistory,
@@ -60,10 +61,58 @@ export type ScanHistory = {
 
 /** Give up on the server's copy after this long and walk the chain instead (its first read of a network walks the whole history). */
 const COPY_TIMEOUT_MS = 30_000;
-/** isSpent reads in flight at once (batched into multicalls by the read client). */
+/** isSpent reads in flight at once: batched into multicalls by the read client where the chain has Multicall3, a few at a time where it doesn't. */
 const SPENT_BATCH = 200;
+const SPENT_BATCH_PLAIN = 4;
+/**
+ * How a read of the pool's views waits out a rate limit, as walkLogsPaced: from
+ * `firstWaitMs`, doubling, at most `maxWaitMs`, given up after `tries` in a row
+ * (about 90 s of waiting). Changed only by the self-test.
+ */
+export const VIEW_PACE = { tries: 8, firstWaitMs: 1_000, maxWaitMs: 30_000 };
 
-const IS_SPENT_ABI = parseAbi(["function isSpent(bytes32 nullifier) view returns (bool)"]);
+const POOL_VIEWS_ABI = parseAbi([
+  "function isSpent(bytes32 nullifier) view returns (bool)",
+  "function currentRoot() view returns (bytes32)",
+  "function isKnownRoot(bytes32 root) view returns (bool)",
+  "function nextIndex() view returns (uint256)",
+]);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** `read`, asked again after a rate limit (VIEW_PACE); a rate limit that never ends is thrown. */
+async function patient<T>(read: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await read();
+    } catch (e) {
+      if (!isRateLimitError(e) || n >= VIEW_PACE.tries) throw e;
+      await sleep(Math.min(VIEW_PACE.maxWaitMs, VIEW_PACE.firstWaitMs * 2 ** (n - 1)));
+    }
+  }
+}
+
+/** The pool's root at `block`, or null where the node keeps no state that far back. A rate limit is thrown, not taken for a missing root. */
+async function rootAt(client: PublicClient, pool: Address, block: bigint): Promise<Hex | null> {
+  try {
+    return await patient(() => client.readContract({ address: pool, abi: POOL_VIEWS_ABI, functionName: "currentRoot", blockNumber: block }));
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
+    return null;
+  }
+}
+
+/** Where the node keeps no state at the copy's block (lib/treeSync knownAndCurrent): a root the pool made, with nothing after it. */
+async function knownAndCurrent(client: PublicClient, pool: Address, root: Hex, leafCount: number): Promise<boolean> {
+  try {
+    const known = await patient(() => client.readContract({ address: pool, abi: POOL_VIEWS_ABI, functionName: "isKnownRoot", args: [root] }));
+    const next = await patient(() => client.readContract({ address: pool, abi: POOL_VIEWS_ABI, functionName: "nextIndex" }));
+    return known && BigInt(leafCount) >= next;
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
+    return false;
+  }
+}
 
 const sameHex = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
@@ -136,6 +185,7 @@ async function fromCopy(
   const floor = boardFloor(net, board);
   // read alongside the blocks after the copy: Robinhood's public RPC keeps about ten minutes of past state
   const baseRootP = rootAt(client, pool, baseTo);
+  baseRootP.catch(() => undefined); // awaited below; a walk that fails first leaves it unread
   const from = baseTo + 1n;
   const boardFrom = floor !== null && floor > from ? floor : from;
   const [poolLogs, boardLogs] = await walkSpans(
@@ -159,7 +209,7 @@ async function fromCopy(
       const now = await rootAt(client, pool, BigInt(tailInserts[tailInserts.length - 1]!.bn));
       if (now && !sameHex(now, root)) return null;
     }
-  } else if (!(await knownAndCurrent(client, pool, { root, leafCount }))) {
+  } else if (!(await knownAndCurrent(client, pool, root, leafCount))) {
     // the node keeps no state at the copy's block: the root must be one the pool made, with nothing after it
     return null;
   }
@@ -229,20 +279,24 @@ export async function spendsMatchPool(
   notes: readonly { nullifier: Hex; spent: boolean }[],
   block: bigint
 ): Promise<boolean> {
+  // one multicall for a batch where the chain has Multicall3; a few calls at a time where it doesn't (Elysium)
+  const batch = client.batch?.multicall && client.chain?.contracts?.multicall3 ? SPENT_BATCH : SPENT_BATCH_PLAIN;
   const read = async (at: bigint | null) => {
     const out: boolean[] = [];
-    for (let i = 0; i < notes.length; i += SPENT_BATCH) {
-      const part = notes.slice(i, i + SPENT_BATCH);
+    for (let i = 0; i < notes.length; i += batch) {
+      const part = notes.slice(i, i + batch);
       out.push(
-        ...(await Promise.all(
-          part.map((n) =>
-            client.readContract({
-              address: pool,
-              abi: IS_SPENT_ABI,
-              functionName: "isSpent",
-              args: [n.nullifier],
-              ...(at !== null ? { blockNumber: at } : {}),
-            })
+        ...(await patient(() =>
+          Promise.all(
+            part.map((n) =>
+              client.readContract({
+                address: pool,
+                abi: POOL_VIEWS_ABI,
+                functionName: "isSpent",
+                args: [n.nullifier],
+                ...(at !== null ? { blockNumber: at } : {}),
+              })
+            )
           )
         ))
       );
@@ -253,7 +307,8 @@ export async function spendsMatchPool(
   let onChain: boolean[];
   try {
     onChain = await read(block);
-  } catch {
+  } catch (e) {
+    if (isRateLimitError(e)) throw e;
     onChain = await read(null);
   }
   return notes.every((n, i) => Boolean(onChain[i]) === n.spent);

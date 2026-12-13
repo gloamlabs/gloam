@@ -17,7 +17,10 @@
  *    (another pool, a changed or missing note, a hidden or made-up spend) falls
  *    back to the walk here
  *  - a rate limit slows a walk and it finishes; reads in flight stay bounded and
- *    drop to one after a rate limit; only a rate limit that never ends fails it
+ *    drop to one after a rate limit; only a rate limit that never ends fails it;
+ *    a rate limit on the pool's views (the root and spend checks) waits too, and
+ *    is never taken for a copy that doesn't check out; a chain without Multicall3
+ *    gets its spend reads a few at a time
  *  - progress: the copy, blocks read up to all of them, the check, the notes
  *  - the same path on every mainnet and testnet with a vault (BNB Chain's server
  *    copy needs GLOAM_RPC_URL_56: without it the server says so and the browser
@@ -254,15 +257,20 @@ let chain: Chain;
 let dropLog: ((l: Log) => boolean) | null = null;
 /** Answer a getLogs with HTTP 429 while this says so. */
 let limit: (() => boolean) | null = null;
+/** Answer an eth_call (the pool's views) with HTTP 429 while this says so. */
+let limitCalls: (() => boolean) | null = null;
 let serveCopy: (url: string) => Promise<Response> = async () => new Response("not found", { status: 404 });
 const seen = { getLogs: [] as { address: string; from: bigint; to: bigint; inFlight: number; at: number }[], copy: [] as { url: string; credentials?: string }[], http429: 0 };
 let inFlight = 0;
 let maxInFlight = 0;
+let callsInFlight = 0;
+let maxCallsInFlight = 0;
 function resetSeen() {
   seen.getLogs = [];
   seen.copy = [];
   seen.http429 = 0;
   maxInFlight = 0;
+  maxCallsInFlight = 0;
 }
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -275,6 +283,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const body = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
   if (Array.isArray(body)) throw new Error("no batches here");
   const isLogs = body.method === "eth_getLogs";
+  const isCall = body.method === "eth_call";
+  if (isCall) maxCallsInFlight = Math.max(maxCallsInFlight, ++callsInFlight);
   if (isLogs) {
     const f = body.params[0] as { address: string; fromBlock: Hex; toBlock: Hex };
     inFlight++;
@@ -283,7 +293,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   try {
     await sleep(2); // let reads overlap, as they do over a network
-    if (isLogs && limit?.()) {
+    if ((isLogs && limit?.()) || (isCall && limitCalls?.())) {
       seen.http429++;
       return new Response("Too Many Requests", { status: 429, statusText: "Too Many Requests" });
     }
@@ -296,6 +306,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
   } finally {
     if (isLogs) inFlight--;
+    if (isCall) callsInFlight--;
   }
 }) as typeof fetch;
 
@@ -563,6 +574,31 @@ await test("429s from the chain slow the walk and it finishes, through the app's
   assert.ok(progress.every((p, i) => i === 0 || p.done >= progress[i - 1]!.done), "and only goes up");
 });
 
+await test("429s on the pool's views wait: the copy is still used, and the spend check finishes", async () => {
+  serveCopy = async () => json(copyAtFirst);
+  const truth = chain.truth();
+  const said = [...truth.transfers.slice(0, 6), ...truth.unshields.slice(0, 6)].map((x) => x.nullifier);
+  const scan = async () => ({ notes: said.map((n) => ({ nullifier: n, spent: true })), unread: [] });
+  resetSeen();
+  const until = Date.now() + 1_500;
+  limitCalls = () => Date.now() < until;
+  const got = await source.scanVaultHistory(rhClient, RH, scan);
+  limitCalls = null;
+  assert.ok(seen.http429 > 0, "the pool's views were turned away");
+  assert.equal(got.from, "copy", "a rate limit is not a copy that doesn't check out");
+  assert.ok(!seen.getLogs.some((g) => g.from === RH.deployBlock), "no walk from the deploy block");
+  // and one that never ends fails as a rate limit, which the card says as a busy network
+  const pace = { ...source.VIEW_PACE };
+  Object.assign(source.VIEW_PACE, { firstWaitMs: 20, maxWaitMs: 80 });
+  resetSeen();
+  limitCalls = () => true;
+  const failed = await source.spendsMatchPool(rhClient, RH.pool!, said.map((n) => ({ nullifier: n, spent: true })), chain.head).catch((e) => e);
+  limitCalls = null;
+  Object.assign(source.VIEW_PACE, pace);
+  assert.ok(isRateLimitError(failed), "a rate limit");
+  assert.ok(seen.http429 >= source.VIEW_PACE.tries, `asked ${source.VIEW_PACE.tries} times first (${seen.http429})`);
+});
+
 await test("what the card says while it looks", () => {
   const texts = [
     rebuildProgressText({ step: "copy" }),
@@ -616,6 +652,35 @@ await test(`the same path on ${keys.length} networks: the copy when it checks ou
     assert.equal(walked.from, "chain", `${key}: the walk`);
     assert.deepEqual(normal(walked.events), normal(chain.truth()), `${key}: the same history walked`);
   }
+});
+
+await test("a chain without Multicall3 (Elysium): the spend check asks a few at a time, and a 429 slows it", async () => {
+  const net = nets.getNetwork("elysium-mainnet");
+  assert.ok(!net.chain.contracts?.multicall3, "Elysium mainnet has no Multicall3 in its definition");
+  // the server keeps a copy of the chain above: this one goes on past its last block
+  const before = await server.getVaultHistory("elysium-mainnet", () => undefined);
+  chain = await new Chain(net.chainId, net.pool!, net.payMemo?.address ?? null, BigInt(before!.toBlock) + 100n).init();
+  await chain.fill(30, 50n);
+  // the first answer is the old copy; the refresh in the background finds it doesn't add up and reads this chain
+  const tasks: Promise<void>[] = [];
+  await sleep(2_100);
+  await server.getVaultHistory("elysium-mainnet", (t) => void tasks.push(t()));
+  await Promise.all(tasks);
+  const copy = wire(await server.getVaultHistory("elysium-mainnet", () => undefined));
+  assert.equal(copy.leafCount, chain.tree.nextIndex, "the copy is of this chain");
+  serveCopy = async () => json(copy);
+  const truth = chain.truth();
+  const said = [...truth.transfers, ...truth.unshields].map((x) => ({ nullifier: x.nullifier, spent: true }));
+  assert.ok(said.length >= 20);
+  const scan = async () => ({ notes: said, unread: [{ nullifier: rand32() }] });
+  resetSeen();
+  const until = Date.now() + 800;
+  limitCalls = () => Date.now() < until;
+  const got = await source.scanVaultHistory(publicClientFor(net), net, scan);
+  limitCalls = null;
+  assert.equal(got.from, "copy");
+  assert.ok(seen.http429 > 0, "the chain turned reads away");
+  assert.ok(maxCallsInFlight <= 4, `a few calls in flight (${maxCallsInFlight})`);
 });
 
 await test("BNB Chain: no server copy without GLOAM_RPC_URL_56 (the route answers 503 and the browser walks)", async () => {
