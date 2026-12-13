@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (13 December 2026)
 
 **Paying from more than one note.** A private payment spends one note, so a payment larger than any one note goes as several private payments to the same payee, one per note. `planMultiNotePayment(notes, { asset, amount })` picks the notes: the fewest that cover the amount (the largest ones), each paid whole but the last, which pays the rest and keeps the change. It says `single` (with the smallest note that covers it) when one note is enough, `short` (and by how much) when the notes together hold less, and `too_many` past `MULTI_NOTE_MAX_PARTS` (5) notes. Notes of other assets are left out: nothing is converted. Payments sent together can be linked by their timing on chain; the amounts and the payee stay hidden.
 
