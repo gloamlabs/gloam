@@ -41,6 +41,7 @@ import { noteNullifierPoseidon } from "./note.js";
 import { fieldToHex, hexToField } from "./poseidon.js";
 import { cleanPaymentNote } from "./paymentNote.js";
 import { seedMakesSecret } from "./shortLink.js";
+import { paymentPartText, readPaymentPart, type PaymentPart } from "./multiNote.js";
 import type { NoteExport } from "./witness.js";
 
 /** A classic Gloam address: a P-256 key. */
@@ -558,6 +559,8 @@ export interface NotePackage {
   chainId?: number;
   /** The 16-byte seed (hex) the secret was made from, when it was: lets the payment have a short link. */
   seed?: Hex;
+  /** Which part this is of a payment sent from several notes (`pt`, planMultiNotePayment). Readers that don't know it skip it. */
+  part?: PaymentPart;
 }
 
 function validChainId(v: unknown): v is number {
@@ -610,6 +613,8 @@ export function encodeNotePackage(pack: Omit<NotePackage, "v" | "type" | "scheme
     ...(note ? { n: note } : {}),
     // The seed, only when it makes the secret (same key as the app's codes).
     ...(seedMakesSecret(pack.seed, pack.secret) ? { sd: pack.seed } : {}),
+    // A part of a payment from several notes (same key as the app's codes).
+    ...(paymentPartText(pack.part) ? { pt: paymentPartText(pack.part) } : {}),
   });
   return NOTE_PACKAGE_PREFIX + b64urlEncode(new TextEncoder().encode(json));
 }
@@ -641,6 +646,8 @@ export function decodeNotePackage(input: string): NotePackage {
   if (validChainId(ch)) pack.chainId = ch;
   const sd = typeof obj.sd === "string" ? obj.sd : undefined;
   if (sd && seedMakesSecret(sd, pack.secret)) pack.seed = sd as Hex;
+  const part = readPaymentPart(obj.pt);
+  if (part) pack.part = part;
   const problem = noteFieldProblem(pack);
   if (problem) throw new Error(`Not a valid Gloam note package. ${problem}`);
   return pack;

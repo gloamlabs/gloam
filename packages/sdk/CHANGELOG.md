@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Paying from more than one note.** A private payment spends one note, so a payment larger than any one note goes as several private payments to the same payee, one per note. `planMultiNotePayment(notes, { asset, amount })` picks the notes: the fewest that cover the amount (the largest ones), each paid whole but the last, which pays the rest and keeps the change. It says `single` (with the smallest note that covers it) when one note is enough, `short` (and by how much) when the notes together hold less, and `too_many` past `MULTI_NOTE_MAX_PARTS` (5) notes. Notes of other assets are left out: nothing is converted. Payments sent together can be linked by their timing on chain; the amounts and the payee stay hidden.
+
+- A note package can say which part of such a payment it is: `NotePackage.part` (`{ id, index, count }`), written as `pt` (`"1a2b3c4d.1.2"`) after the other keys. A package without it keeps its bytes, and a reader that doesn't know `pt` skips it. New exports: `PaymentPart`, `paymentPartText`, `readPaymentPart`, `newPaymentPartId`, `PAYMENT_PART_MAX`.
+
 **AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. Their entries in `RH_MAINNET_ASSETS` stay, with `delisted: true`, and the exported constants (`RH_MAINNET_AI`, `RH_MAINNET_ORBIO`, `RH_MAINNET_PONS`, `RH_MAINNET_CASHCAT`) are unchanged, so a note already held in one still sends, cashes out, moves to the new vault and swaps out.
 
 - `buildShieldBoundIntent` refuses a delisted asset before it proves (`assertNotDelisted`), and `assertDepositAllowed` lists only what the vault takes a new deposit of. A move of a note already held (`buildVaultMove`) is not refused: the new vault's live limit decides.
