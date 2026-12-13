@@ -55,10 +55,12 @@ async function fetchMarkets(): Promise<ApiResponse> {
   };
 }
 
-export function useLiveMarkets() {
+/** The live prices, read every 30 seconds; `enabled` false reads nothing and holds the placeholder. */
+export function useLiveMarkets(enabled = true) {
   return useQuery({
     queryKey: ["markets", "live"],
     queryFn: fetchMarkets,
+    enabled,
     staleTime: 15_000,
     refetchInterval: 30_000,
     retry: 3,
