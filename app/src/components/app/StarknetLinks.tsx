@@ -8,6 +8,9 @@
  *    engine, saved before anything is sent, so a closed tab resumes it), and
  *    says what it costs before it starts: Gloam's fee three times (opening the
  *    link's one-time account, paying it, and its claim, which the link carries).
+ *    When the account's spare is ready (lib/starknetPrivacy/spareLink: a link
+ *    opened ahead, made in the background once this account sent a link from
+ *    here), Create takes it and only pays it; without one it runs as before.
  *  - StarknetSentLinks: the links this account sent, whether each is still
  *    waiting, Copy, and Take back for one nobody used.
  *  - StarknetClaimCard: the claim a link opens, on Receive. A link locked with
@@ -37,6 +40,8 @@ export const LINK_PRIVACY_NOTE =
   "Paying a link shows its one-time account, never who paid. A claim shows the private account it lands in, never which link or how much.";
 
 const ONE_LINK_STEPS = ["Keeping the link in this browser", "Opening the link", "Paying it privately"];
+/** Create with a spare: its account was opened ahead, so only the payment runs. */
+const SPARE_LINK_STEPS = ["Using a link set up ahead", "Paying it privately"];
 
 /** A new one-link run, stamped now. `lock`: the link is to be locked with a phrase (the phrase itself is never kept). */
 function linkRun(engine: StarknetPayrollEngine, name: string, amount: bigint, lock: boolean): PayrollRun {
@@ -145,6 +150,11 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
   // The link's phrase (lib/claimLock): it locks the link, and is never kept.
   const [phrase, setPhrase] = useState("");
   const stopRef = useRef(false);
+  // A spare link ready for the next Create, and whether this Create took one (its steps are shorter).
+  const [spareReady, setSpareReady] = useState(false);
+  const [usedSpare, setUsedSpare] = useState(false);
+  const usedSpareRef = useRef(false);
+  const steps = usedSpare ? SPARE_LINK_STEPS : ONE_LINK_STEPS;
 
   // A link left half made (a closed tab, a pause): it resumes here, never a second one.
   useEffect(() => {
@@ -166,6 +176,21 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
     },
     []
   );
+  // The spare (lib/starknetPrivacy/spareLink): read, and made in the background when it is wanted and
+  // missing, on arrival and after each Create. Nothing here waits on it.
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      void links
+        .spareReady()
+        .then((r) => live && setSpareReady(r))
+        .catch(() => undefined);
+    read();
+    void links.prepareSpare().then(read);
+    return () => {
+      live = false;
+    };
+  }, [links, tick]);
 
   const value = parseStarkAmount(amount, token.decimals);
   const cost = 3n * fee;
@@ -179,6 +204,9 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
       setError(null);
       setMade(null);
       stopRef.current = false;
+      usedSpareRef.current = spareReady;
+      setUsedSpare(spareReady);
+      setStep(0);
       try {
         const store = await links.linkRuns();
         // The stored copy is the truth (another tab may have moved it on); a new one is saved before anything.
@@ -188,7 +216,11 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
           setError(PHRASE_AGAIN);
           return;
         }
-        const deps = { ...(await engine.deps()), ...(await links.linkDeps(needsPhrase(fresh) ? { phrase: linkPhrase } : {})) };
+        const onSpare = (used: boolean) => {
+          usedSpareRef.current = used;
+          setUsedSpare(used);
+        };
+        const deps = { ...(await engine.deps()), ...(await links.linkDeps({ ...(needsPhrase(fresh) ? { phrase: linkPhrase } : {}), spare: true, onSpare })) };
         await store.save(fresh);
         const { withRunLock } = await import("@/lib/starknetPrivacy/payrollStore");
         let done: PayrollRun = fresh;
@@ -203,7 +235,7 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
             stopRequested: () => stopRef.current,
             onChange: (x, d) => {
               const row = x.rows[0];
-              setStep(row?.link?.open ? 2 : row?.link?.id ? 1 : 0);
+              setStep(usedSpareRef.current ? (row?.link?.open ? 1 : 0) : row?.link?.open ? 2 : row?.link?.id ? 1 : 0);
               setDetail(d ?? null);
             },
           });
@@ -230,7 +262,7 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
         await engine.sync().catch(() => undefined);
       }
     },
-    [engine, links]
+    [engine, links, spareReady]
   );
 
   return (
@@ -290,7 +322,10 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
                 whole amount.
               </p>
             )}
-            <p className="mt-2 text-[12.5px] leading-relaxed text-mute">It takes two proofs now and one when it is claimed. {LINK_PRIVACY_NOTE}</p>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-mute">
+              {spareReady ? "Ready in a moment: a link is already set up, so it takes one proof now and one when it is claimed." : "It takes two proofs now and one when it is claimed."}{" "}
+              {LINK_PRIVACY_NOTE}
+            </p>
             <button
               type="button"
               aria-busy={working || undefined}
@@ -301,7 +336,7 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
               {working ? (
                 <>
                   <Spinner />
-                  <span className="truncate">{ONE_LINK_STEPS[step]}</span>
+                  <span className="truncate">{steps[step]}</span>
                 </>
               ) : (
                 (stop ?? "Create link")
@@ -309,7 +344,7 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
             </button>
           </>
         )}
-        {working && <SolanaSteps className="mt-4" task={{ kind: "pay", steps: ONE_LINK_STEPS, at: step, detail: detail ?? undefined }} />}
+        {working && <SolanaSteps className="mt-4" task={{ kind: "pay", steps, at: step, detail: detail ?? undefined }} />}
         {error && !working && (
           <p role="alert" className="mt-4 break-words rounded-xl bg-danger-soft px-4 py-3 text-[13.5px] leading-relaxed text-danger">
             {error}

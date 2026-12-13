@@ -58,6 +58,11 @@ export type StarknetSentLink = {
   takenBack?: boolean;
   /** The link as shared, locked with a phrase (a version 2 body), when it was locked. */
   locked?: string;
+  /**
+   * Its one-time account was opened ahead (a spare, lib/starknetPrivacy/spareLink):
+   * the block its open landed in (or a later one). The payment into it proves after it.
+   */
+  openBlock?: number;
 };
 
 export function sentLinkClaim(l: Pick<StarknetSentLink, "network" | "amount" | "secret" | "seed">): StarknetClaim {
@@ -86,6 +91,12 @@ export function sentLinkUrl(l: Pick<StarknetSentLink, "network" | "amount" | "se
   return l.locked && isLockedLink(l) ? lockedLinkUrl(l.locked, origin) : claimLinkUrl(sentLinkClaim(l), origin);
 }
 
+/** The block a link opened ahead (a spare) was opened in, or null for a link opened by its run (or a bad value). */
+export function sentLinkOpenBlock(l: Pick<StarknetSentLink, "state" | "openBlock">): number | null {
+  const b = l.openBlock;
+  return l.state !== "new" && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? b : null;
+}
+
 const STATES: ReadonlySet<string> = new Set(["new", "open", "paid", "used"]);
 
 export function isSentLink(v: unknown): v is StarknetSentLink {
@@ -111,6 +122,7 @@ export function isSentLink(v: unknown): v is StarknetSentLink {
     STATES.has(l!.state) &&
     // a locked copy that isn't this link is ignored (sentLinkUrl, isLockedLink), never a reason to drop the record: it holds the money
     (l!.locked === undefined || typeof l!.locked === "string")
+    // `openBlock` is read where it is used (sentLinkOpenBlock): a bad one is ignored, never a reason to drop the money's record
   );
 }
 
