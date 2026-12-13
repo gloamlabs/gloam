@@ -25,10 +25,12 @@ import {
   PEG_WARN_BPS,
   QUOTE_TTL_MS,
   SWAP_OFF_PEG,
+  SWAP_SELL_ONLY_MESSAGE,
   SWAP_TOO_THIN,
   SwapQuoteRefused,
   depositRoom,
   isSwapAsset,
+  isSwapSellOnly,
   maxSwapInForRefund,
   pegGapBps,
   planVaultSwap,
@@ -248,6 +250,7 @@ export async function quoteSwapServer(net: GloamNetwork, ask: SwapQuoteAsk, deps
   const via = ask.via == null ? "relay" : ask.via;
   if (via !== "relay" && via !== "wallet") throw new SwapQuoteError(400, "bad_request", 'via must be "relay" or "wallet".');
   if (assetIn === assetOut) throw new SwapQuoteError(400, "same_asset", "Pick two different assets.");
+  if (isSwapSellOnly(net.chainId, assetOut)) throw new SwapQuoteError(400, "sell_only", SWAP_SELL_ONLY_MESSAGE);
   const maxImpactBps = ask.maxImpactBps == null ? IMPACT_STOP_BPS : Number(ask.maxImpactBps);
   if (!Number.isInteger(maxImpactBps) || maxImpactBps < 0 || maxImpactBps > 10_000) {
     throw new SwapQuoteError(400, "bad_request", "maxImpactBps must be a whole number of basis points from 0 to 10000.");
@@ -403,7 +406,15 @@ export async function quoteSwapServer(net: GloamNetwork, ask: SwapQuoteAsk, deps
 }
 
 /** One asset a router swaps, named. */
-export type SwapAssetView = { address: Address; symbol: string | null; decimals: number | null; native: boolean; opensLater: boolean };
+export type SwapAssetView = {
+  address: Address;
+  symbol: string | null;
+  decimals: number | null;
+  native: boolean;
+  opensLater: boolean;
+  /** Gloam no longer takes new deposits of it: a swap can pay with it, never get it (lib/vaultSwap isSwapSellOnly). */
+  sellOnly: boolean;
+};
 
 /** What swaps look like on one network: off, or the router new swaps use, its assets, and the older routers kept for refunds. */
 export type SwapNetworkView = {
@@ -432,6 +443,7 @@ function assetView(chainId: number, a: Address, gated: readonly Address[] | unde
     native,
     // offered once its pool is live on the router and the vault takes it (lib/vaultSwap offeredSwapAssets)
     opensLater: Boolean(gated?.some((g) => g.toLowerCase() === a.toLowerCase())),
+    sellOnly: isSwapSellOnly(chainId, a),
   };
 }
 

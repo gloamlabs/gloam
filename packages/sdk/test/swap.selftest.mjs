@@ -35,6 +35,10 @@ import {
   hasSwapFloor,
   isKnownRoute,
   isSwapAsset,
+  isSwapSellOnly,
+  isSwapTarget,
+  RH_SWAP_SELL_ONLY,
+  SWAP_SELL_ONLY_MESSAGE,
   maxSwapInForRefund,
   planVaultSwap,
   poolId,
@@ -327,6 +331,23 @@ function fakeQuoter({ out, small, cost, failExactOut = false, allowed = () => tr
   assert(plan.amountOut === (available * 10n ** 12n * 9950n) / 10_000n, "the new note is the quote less the buffer");
   assert(plan.cost <= plan.available && plan.leftover === plan.available - plan.cost, "cost and leftover");
   assert(isKnownRoute(4663, USDG, GLOAM, plan.route), "the planned route is one the router takes");
+}
+// delisted (no new deposits): sell-only on Robinhood Chain, still listed by the router for swap-outs and refunds
+{
+  const PONS = "0x39dBED3a2bd333467115dE45665cC57F813C4571";
+  for (const a of RH_SWAP_SELL_ONLY) {
+    assert(isSwapSellOnly(4663, a) && isSwapSellOnly(4663, a.toLowerCase()), `${a}: sell-only`);
+    assert(!isSwapTarget(4663, a), `${a}: not a swap target`);
+  }
+  assert(RH_SWAP_SELL_ONLY.length === 4, "PONS, CASHCAT, AI and ORBIO");
+  assert(!isSwapSellOnly(4663, USDG) && !isSwapSellOnly(4663, GLOAM) && !isSwapSellOnly(4663, zeroAddress), "USDG, GLOAM and ETH stay targets");
+  assert(!isSwapSellOnly(46630, PONS) && !isSwapSellOnly(8453, PONS), "only on Robinhood Chain mainnet");
+  const c = fakeQuoter({ out: (a) => a, cost: 1n });
+  await rejects(planVaultSwap(c, 4663, { assetIn: USDG, assetOut: PONS, amountIn: 100_000_000n, feeBps: 25 }), /no longer takes new deposits/, "a swap into PONS is refused");
+  assert(SWAP_SELL_ONLY_MESSAGE.includes("USDG"), "the refusal says where to swap to");
+  const amountIn = 10n ** 20n;
+  const plan = await planVaultSwap(fakeQuoter({ out: (a) => a / 10n ** 12n, cost: 1n }), 4663, { assetIn: PONS, assetOut: USDG, amountIn, feeBps: 25 });
+  assert(plan.amountOut > 0n && isKnownRoute(4663, PONS, USDG, plan.route), "a swap out of PONS to USDG still plans");
 }
 // the price moved: the exact-output check costs more than arrives
 {

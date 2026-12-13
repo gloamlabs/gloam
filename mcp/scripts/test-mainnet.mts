@@ -159,6 +159,23 @@ test("Robinhood Chain mainnet's newer assets: their symbols name them, and ETH s
   assert.equal(bare.assets[0]!.chainId, GLOAM_NETWORKS.robinhood.chainId, "a bare ETH stays the testnet's");
 });
 
+test("AI, ORBIO, PONS and CASHCAT delisted: a new deposit is refused, a held note still spends, moves and swaps out, never in", async () => {
+  const { RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO, assertNotDelisted, assertDepositAllowed, isSwapSellOnly, isSwapTarget } = await import("@gloamtrade/sdk");
+  const { PRIVACY_STATUS } = await import("../src/data.js");
+  for (const asset of [RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO]) {
+    // gloam_execute_shield checks this first
+    assert.throws(() => assertNotDelisted(4663, asset), /no longer takes new deposits/);
+    // gloam_move_to_new_vault checks this one: a held note still moves, the new vault's live limit decides
+    assert.doesNotThrow(() => assertDepositAllowed(4663, asset, 1n));
+    // a held note still pays and cashes out under the limits (the symbols above still resolve)
+    assert.equal(checkSpend(resolveAgent("bot", { recipients: "any", assets: { [asset]: { maxPerPayment: "5", maxPerDay: "10", decimals: 18 } } }, "test"), spend({ asset, amountWei: 10n ** 18n }), [], NOW), null);
+    assert.equal(isSwapSellOnly(4663, asset) && !isSwapTarget(4663, asset), true, "gloam_swap_quote: out of it, never into it");
+  }
+  assert.doesNotThrow(() => assertNotDelisted(4663, RH_MAINNET_USDG));
+  assert.match(PRIVACY_STATUS.mainnetLimits, /no longer takes new deposits of AI, ORBIO, PONS or CASHCAT/);
+  assert.doesNotMatch(PRIVACY_STATUS.mainnetLimits, /USDG, GLOAM, PONS/);
+});
+
 test("naming a mainnet network in limits allows exactly that asset there", () => {
   const p = resolveAgent(
     "bot",

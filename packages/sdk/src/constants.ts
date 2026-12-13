@@ -256,6 +256,13 @@ export interface GloamAsset {
   decimals: number;
   /** Deposit limit on the payments pools (mainnet, Base Sepolia); null where none is set (the older testnets). */
   depositLimit: DepositLimit | null;
+  /**
+   * Gloam no longer takes new deposits of it (AI, ORBIO, PONS and CASHCAT on
+   * Robinhood Chain mainnet): assertDepositAllowed and payment requests refuse it,
+   * and no swap lands in it (isSwapSellOnly). It stays listed so a note in it
+   * still sends, cashes out, moves to the new vault and swaps out.
+   */
+  delisted?: true;
 }
 
 export type GloamNetworkKey =
@@ -415,16 +422,19 @@ const sepoliaStableLimit: DepositLimit = { perDeposit: units(500n, 6), total: un
  * at the prices of 2026-10-31, queued through contracts/script/archive/
  * QueueRobinhoodAssets.s.sol (ready on 2026-11-03), 0 on chain until each lands.
  * In every case the live read wins.
+ *
+ * PONS, CASHCAT, AI and ORBIO are delisted (GloamAsset.delisted): no new deposits,
+ * while notes already held in them still send, cash out and swap out.
  */
 export const RH_MAINNET_ASSETS: GloamAsset[] = [
   { symbol: "USDG", address: RH_MAINNET_USDG, decimals: 6, depositLimit: stableLimit },
   { symbol: "GLOAM", address: GLOAM_TOKEN, decimals: 18, depositLimit: { perDeposit: units(2_500_000n, 18), total: units(25_000_000n, 18) } },
   { symbol: "GRIFT", address: RH_MAINNET_GRIFT, decimals: 18, depositLimit: NO_LIMIT },
   { symbol: "ETH", address: NATIVE_ASSET, decimals: 18, depositLimit: { perDeposit: units(11n, 18), total: units(110n, 18) } },
-  { symbol: "PONS", address: RH_MAINNET_PONS, decimals: 18, depositLimit: { perDeposit: units(390_000n, 18), total: units(9_800_000n, 18) } },
-  { symbol: "CASHCAT", address: RH_MAINNET_CASHCAT, decimals: 18, depositLimit: { perDeposit: units(960_000n, 18), total: units(24_000_000n, 18) } },
-  { symbol: "AI", address: RH_MAINNET_AI, decimals: 18, depositLimit: { perDeposit: units(400_000n, 18), total: units(4_000_000n, 18) } },
-  { symbol: "ORBIO", address: RH_MAINNET_ORBIO, decimals: 18, depositLimit: { perDeposit: units(1_000_000n, 18), total: units(10_000_000n, 18) } },
+  { symbol: "PONS", address: RH_MAINNET_PONS, decimals: 18, depositLimit: { perDeposit: units(390_000n, 18), total: units(9_800_000n, 18) }, delisted: true },
+  { symbol: "CASHCAT", address: RH_MAINNET_CASHCAT, decimals: 18, depositLimit: { perDeposit: units(960_000n, 18), total: units(24_000_000n, 18) }, delisted: true },
+  { symbol: "AI", address: RH_MAINNET_AI, decimals: 18, depositLimit: { perDeposit: units(400_000n, 18), total: units(4_000_000n, 18) }, delisted: true },
+  { symbol: "ORBIO", address: RH_MAINNET_ORBIO, decimals: 18, depositLimit: { perDeposit: units(1_000_000n, 18), total: units(10_000_000n, 18) }, delisted: true },
 ];
 
 /** Tempo mainnet pool assets (TIP-20, 6 decimals) and their deposit limits. */
@@ -1060,14 +1070,37 @@ export function assertDepositAllowed(chainId: number, asset: Address, amount: bi
   const net = networkForChainId(chainId);
   if (!net) return;
   const where = networkName(chainId);
+  const takes = depositableAssets(net).map((a) => a.symbol).join(", ");
   if (asset.toLowerCase() === NATIVE_ASSET.toLowerCase() && !net.nativeShield) {
-    throw new Error(`The ${where} pool takes no native deposits. Pass an asset it lists: ${net.assets.map((a) => a.symbol).join(", ")}.`);
+    throw new Error(`The ${where} pool takes no native deposits. Pass an asset it lists: ${takes}.`);
   }
   if (!net.assets.some((a) => a.depositLimit)) return;
   const listed = net.assets.find((a) => a.address.toLowerCase() === asset.toLowerCase());
   if (!listed) {
-    throw new Error(`The ${where} pool does not list ${asset}. It takes ${net.assets.map((a) => a.symbol).join(", ")}.`);
+    throw new Error(`The ${where} pool does not list ${asset}. It takes ${takes}.`);
   }
+}
+
+/**
+ * Throws when `asset` is delisted on `chainId` (GloamAsset.delisted): Gloam no
+ * longer takes new deposits of it. Every new deposit checks this
+ * (buildShieldBoundIntent). A move of a note already held into the new vault does
+ * not: that is the holder's own money, and the new vault's live limit decides.
+ */
+export function assertNotDelisted(chainId: number, asset: Address): void {
+  const net = networkForChainId(chainId);
+  const listed = net?.assets.find((a) => a.address.toLowerCase() === asset.toLowerCase());
+  if (listed?.delisted) throw new Error(delistedAssetMessage(listed.symbol, networkName(chainId)));
+}
+
+/** What a network's vault takes as a new deposit: its assets less the delisted ones (GloamAsset.delisted). */
+export function depositableAssets(net: Pick<GloamNetwork, "assets">): GloamAsset[] {
+  return net.assets.filter((a) => !a.delisted);
+}
+
+/** Said when a deposit or a payment request names a delisted asset. */
+export function delistedAssetMessage(symbol: string, where: string): string {
+  return `Gloam no longer takes new deposits of ${symbol} on ${where}. A balance already held in it still sends, cashes out and swaps to USDG.`;
 }
 
 // ── Cash-out recipients ───────────────────────────────────────────────────────

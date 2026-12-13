@@ -21,7 +21,7 @@ const { cashOutTargetProblem } = await import("../src/lib/cashOutTarget");
 const { getNetwork } = await import("../src/lib/networks");
 const { hasNativeCoin, publicSendTokens } = await import("../src/lib/publicSend");
 const { RH_MAINNET_SWAP_TOKENS, addableTokensFor, isNativeAddable, limitGatedAssetsFor, shieldTokensFor, supportsNativeShield } = await import("../src/lib/tokens");
-const { isSwapAsset, swapV3Live } = await import("../src/lib/vaultSwap");
+const { isSwapAsset, isSwapTarget, swapV3Live } = await import("../src/lib/vaultSwap");
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -31,6 +31,8 @@ function test(name: string, fn: () => void) {
 }
 
 const WALLET = "0x00000000000000000000000000000000000000b2";
+/** Listed and still held, but no new deposits: Add, requests and swaps-in leave them out. */
+const DELISTED: Record<string, readonly string[]> = { "robinhood-mainnet": ["PONS", "CASHCAT", "AI", "ORBIO"] };
 /** What swaps on each mainnet, by symbol. Everything else listed there does not, yet. */
 const SWAPS: Record<string, readonly string[]> = {
   "robinhood-mainnet": ["USDG", "GLOAM", "PONS", "CASHCAT", "AI", "ORBIO"],
@@ -48,15 +50,23 @@ for (const key of KEYS) {
   const net = getNetwork(key);
   const tokens = shieldTokensFor(net.chainId);
 
-  test(`${key}: Add takes every listed token once its limit is open, and the native coin where there is one`, () => {
-    assert.deepEqual(addableTokensFor(net.chainId, allOpen(net.chainId)).map((t) => t.id), tokens.map((t) => t.id));
+  const delisted = DELISTED[key] ?? [];
+  const takes = tokens.filter((t) => !delisted.includes(t.symbol));
+
+  test(`${key}: the delisted tokens are the ones this file names`, () => {
+    assert.deepEqual(tokens.filter((t) => t.delisted).map((t) => t.symbol), [...delisted]);
+  });
+
+  test(`${key}: Add takes every listed token once its limit is open, less the delisted, and the native coin where there is one`, () => {
+    assert.deepEqual(addableTokensFor(net.chainId, allOpen(net.chainId)).map((t) => t.id), takes.map((t) => t.id));
     assert.equal(isNativeAddable(net.chainId, allOpen(net.chainId)), supportsNativeShield(net.chainId));
   });
 
-  test(`${key}: every listed asset can be asked for, and its claim link is good here`, () => {
+  test(`${key}: every listed asset but the delisted can be asked for, and every claim link is good here`, () => {
     const assets = requestAssetsFor(key);
-    assert.equal(assets.length, tokens.length + (supportsNativeShield(net.chainId) ? 1 : 0));
-    for (const a of assets) {
+    assert.equal(assets.length, takes.length + (supportsNativeShield(net.chainId) ? 1 : 0));
+    assert.ok(!assets.some((a) => delisted.includes(a.symbol)), "no request in a delisted token");
+    for (const a of [...assets, ...tokens]) {
       assert.equal(claimNetworkProblem({ key, pool: net.pool }, { pool: net.pool!, asset: a.address, chainId: net.chainId }), null, a.symbol);
     }
   });
@@ -70,6 +80,8 @@ for (const key of KEYS) {
   test(`${key}: swaps are what this file says they are`, () => {
     const swaps = tokens.filter((t) => isSwapAsset(net.chainId, t.address)).map((t) => t.symbol);
     assert.deepEqual(swaps.sort(), [...SWAPS[key]!].sort());
+    const targets = tokens.filter((t) => isSwapTarget(net.chainId, t.address)).map((t) => t.symbol);
+    assert.deepEqual(targets.sort(), SWAPS[key]!.filter((s) => !delisted.includes(s)).sort(), "a swap lands in none of the delisted");
     assert.equal(isSwapAsset(net.chainId, zeroAddress), swapV3Live(net.chainId) && supportsNativeShield(net.chainId), "a native note swaps only with v3");
   });
 }

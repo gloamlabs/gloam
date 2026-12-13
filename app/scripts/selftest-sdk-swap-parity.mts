@@ -93,7 +93,7 @@ await test("the same tables: routers, switches, pools, assets, escrow code, ABIs
   assert.deepEqual(sdk.VAULT_SWAP_PQ_LIVE, app.VAULT_SWAP_PQ_LIVE, "the post-quantum switches: flip both together");
   for (const k of [
     "RH_POOL_MANAGER", "RH_V4_QUOTER", "RH_MULTICALL3", "RH_WETH", "RH_SWAP_POOLS", "RH_SWAP_POOLS_V2", "RH_SWAP_POOLS_V2_QUEUED",
-    "RH_SWAP_ASSETS_V2", "RH_SWAP_ASSETS_V2_QUEUED", "BASE_SWAP_POOLS", "ETHEREUM_SWAP_POOLS", "BNB_SWAP_POOLS", "DOLLARS", "TEMPO_STABLE_DEX",
+    "RH_SWAP_ASSETS_V2", "RH_SWAP_ASSETS_V2_QUEUED", "RH_SWAP_SELL_ONLY", "SWAP_SELL_ONLY_MESSAGE", "BASE_SWAP_POOLS", "ETHEREUM_SWAP_POOLS", "BNB_SWAP_POOLS", "DOLLARS", "TEMPO_STABLE_DEX",
     "SWAP_ESCROW_INIT_CODE", "SWAP_ESCROW_CODE_HASH", "SWAP_ESCROW2_INIT_CODE", "SWAP_ESCROW2_CODE_HASH", "SWAP_DEADLINE_SECONDS",
     "SWAP_SEND_MARGIN_SECONDS", "MAX_QUOTED_ROUTES", "IMPACT_WARN_BPS", "IMPACT_STOP_BPS", "PEG_WARN_BPS", "PEG_STOP_BPS",
     "VALUE_WARN_BPS", "VALUE_STOP_BPS", "QUOTE_TTL_MS", "SWAP_TOO_THIN", "SWAP_OFF_PEG", "UNSHIELDED_EVENT", "vaultSwapAbi", "vaultSwapV3Abi",
@@ -295,6 +295,8 @@ function sameRoutes(chainId: number) {
       assert.equal(sdk.isKnownRoute(chainId, a, b, []), app.isKnownRoute(chainId, a, b, []));
       assert.equal(sdk.swapBufferBps(chainId, a, b), app.swapBufferBps(chainId, a, b));
       assert.equal(sdk.isSwapAsset(chainId, a), app.isSwapAsset(chainId, a));
+      assert.equal(sdk.isSwapSellOnly(chainId, a), app.isSwapSellOnly(chainId, a));
+      assert.equal(sdk.isSwapTarget(chainId, a, sr.address), app.isSwapTarget(chainId, a, ar.address));
     }
   }
   for (const k of ar.pools) assert.equal(sdk.poolId(k), app.poolId(k));

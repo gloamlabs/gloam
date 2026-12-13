@@ -26,7 +26,8 @@ function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /** `stable`: a dollar stablecoin, worth $1. EURC is a euro stablecoin, so it is not one (its `peg` says EUR). */
-export type VaultAsset = { symbol: string; address: Address; decimals: number; stable: boolean; native: boolean; peg?: "EUR" };
+/** `delisted`: Gloam no longer takes new deposits of it; a balance held in it still sends, cashes out and swaps out. */
+export type VaultAsset = { symbol: string; address: Address; decimals: number; stable: boolean; native: boolean; peg?: "EUR"; delisted?: true };
 
 export type VaultStatus = {
   network: NetworkKey;
@@ -56,6 +57,7 @@ export function vaultAssets(net: GloamNetwork): VaultAsset[] {
     stable: isDollarStable(t),
     native: false,
     ...(t.peg ? { peg: t.peg } : {}),
+    ...(t.delisted ? { delisted: true as const } : {}),
   }));
   const native: VaultAsset[] = supportsNativeShield(net.chainId)
     ? [{ symbol: net.primaryAsset.symbol, address: zeroAddress, decimals: net.primaryAsset.decimals, stable: false, native: true }]

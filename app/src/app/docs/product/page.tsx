@@ -84,7 +84,7 @@ export default function DocsProductPage() {
           {
             n: "●",
             title: "Shield",
-            body: `Mainnet: USDG, $GLOAM, PONS, CASHCAT, ETH, AI and ORBIO on Robinhood Chain; USDC.e, pathUSD, USDT0 and OUSD on Tempo${BASE_LIVE ? "; USDC, EURC, USDT and ETH on Base" : ""}${ETHEREUM_LIVE ? "; USDC, USDT, USDG, PYUSD, EURC and ETH on Ethereum" : ""}${ELYSIUM ? "; USDC, HYPE, KNTQ and CLOAK on Elysium" : ""}${BNB ? "; USDT, USDC, BNB and BDX on BNB Chain" : ""}, under deposit limits.${SHOW_TESTNETS ? " Testnet: also test ETH and Robinhood Chain stock tokens." : ""}`,
+            body: `Mainnet: USDG, $GLOAM and ETH on Robinhood Chain; USDC.e, pathUSD, USDT0 and OUSD on Tempo${BASE_LIVE ? "; USDC, EURC, USDT and ETH on Base" : ""}${ETHEREUM_LIVE ? "; USDC, USDT, USDG, PYUSD, EURC and ETH on Ethereum" : ""}${ELYSIUM ? "; USDC, HYPE, KNTQ and CLOAK on Elysium" : ""}${BNB ? "; USDT, USDC, BNB and BDX on BNB Chain" : ""}, under deposit limits. Gloam no longer takes new deposits of AI, ORBIO, PONS or CASHCAT on Robinhood Chain; a balance already held in one still sends, cashes out or swaps to USDG.${SHOW_TESTNETS ? " Testnet: also test ETH and Robinhood Chain stock tokens." : ""}`,
           },
           {
             n: "●",
@@ -110,7 +110,7 @@ export default function DocsProductPage() {
             : {
                 n: "●",
                 title: "Private swaps",
-                body: `Mainnet on Robinhood Chain (USDG, $GLOAM, PONS, CASHCAT, ${pqSwapsLiveAnywhere() ? "ETH, " : ""}WETH, stock tokens and more) and Tempo (its stablecoins). Swap from your private balance ${pqSwapsLiveAnywhere() ? "through the Gloam relay, on the post-quantum vaults" : "in one relayed transaction"}. Who swapped stays private; the amounts are public.`,
+                body: `Mainnet on Robinhood Chain (USDG, $GLOAM, ${pqSwapsLiveAnywhere() ? "ETH, " : ""}WETH, stock tokens and more) and Tempo (its stablecoins). Swap from your private balance ${pqSwapsLiveAnywhere() ? "through the Gloam relay, on the post-quantum vaults" : "in one relayed transaction"}. Who swapped stays private; the amounts are public.`,
               },
           {
             n: "●",

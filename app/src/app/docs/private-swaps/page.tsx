@@ -150,10 +150,11 @@ export default function DocsPrivateSwapsPage() {
               {V2 ? (
                 <>
                   <td>
-                    USDG, $GLOAM, {NEW_RH ? "ETH, WETH" : "ETH (held as WETH)"}, USDe, U, cbBTC, VIRTUAL,
-                    PONS, CASHCAT, AI, ORBIO and 20 Robinhood stock tokens (SPY, NVDA,
-                    TSLA, AAPL and more), any one for another. AI and ORBIO swap
-                    through their USDG pools, live since 3 November 2026.
+                    USDG, $GLOAM, {NEW_RH ? "ETH, WETH" : "ETH (held as WETH)"}, USDe, U, cbBTC, VIRTUAL
+                    and 20 Robinhood stock tokens (SPY, NVDA, TSLA, AAPL and more),
+                    any one for another. Gloam no longer takes new deposits of AI,
+                    ORBIO, PONS or CASHCAT, so a swap can start from one (to USDG or
+                    ETH, say) but never land in one.
                   </td>
                   <td>
                     Uniswap v4, in up to three hops over the router&apos;s

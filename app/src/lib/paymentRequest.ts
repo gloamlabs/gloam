@@ -39,7 +39,7 @@ import { isPayableReceiveTag } from "./receiveTag";
 import { readAmountText } from "./amountText";
 import { classifyPayRecipient } from "./payRecipient";
 import { isLinkCodeShape, readLinkCode } from "./partnerCode";
-import { isDollarStable, shieldTokensFor, supportsNativeShield, swapDisplayTokensFor } from "./tokens";
+import { delistedTokenFor, isDollarStable, shieldTokensFor, supportsNativeShield, swapDisplayTokensFor } from "./tokens";
 import { decodeShortRequest, encodeShortRequest, shortRequestLink } from "@gloamtrade/sdk";
 
 /** Same cap as the private note the payment carries (lib/paymentNote). */
@@ -61,8 +61,21 @@ export type RequestAsset = {
   peg?: "EUR";
 };
 
-/** Tokens a request can name on a network: stablecoins first, then the rest. */
+/**
+ * Tokens a request can name on a network: stablecoins first, then the rest. A
+ * delisted token (lib/tokens OnchainToken.delisted) is left out: Gloam no longer
+ * takes new deposits of it, so a new request can't ask for it.
+ */
 export function requestAssetsFor(key: NetworkKey): RequestAsset[] {
+  return payableAssetsFor(key).filter((a) => !delistedTokenFor(getNetwork(key).chainId, a.address));
+}
+
+/**
+ * Every token a request can be paid in on a network, delisted ones too: a request
+ * made before a token was delisted still pays from a balance someone holds, and a
+ * payment code in one still claims.
+ */
+function payableAssetsFor(key: NetworkKey): RequestAsset[] {
   const n = getNetwork(key);
   const tokens = shieldTokensFor(n.chainId);
   const toAsset = (t: (typeof tokens)[number]): RequestAsset => ({
@@ -93,15 +106,24 @@ export function requestAssetsFor(key: NetworkKey): RequestAsset[] {
   ];
 }
 
-/** Looks a token up by address or symbol (either case) on one network. */
+/** Looks a token a new request can name up by address or symbol (either case) on one network. */
 export function findRequestAsset(key: NetworkKey, raw: string): RequestAsset | null {
+  return findIn(requestAssetsFor(key), raw);
+}
+
+/**
+ * The delisted token a raw symbol or address names on a network, or null: for the
+ * plain answer when someone asks for one (lib/tokens delistedMessage).
+ */
+export function findDelistedRequestAsset(key: NetworkKey, raw: string): RequestAsset | null {
+  const a = findIn(payableAssetsFor(key), raw);
+  return a && delistedTokenFor(getNetwork(key).chainId, a.address) ? a : null;
+}
+
+function findIn(list: RequestAsset[], raw: string): RequestAsset | null {
   const v = raw.trim().toLowerCase();
   if (!v) return null;
-  return (
-    requestAssetsFor(key).find(
-      (a) => a.address.toLowerCase() === v || a.symbol.toLowerCase() === v
-    ) ?? null
-  );
+  return list.find((a) => a.address.toLowerCase() === v || a.symbol.toLowerCase() === v) ?? null;
 }
 
 /**
@@ -135,7 +157,7 @@ export function claimNetworkProblem(
   const asset = pack.asset.trim().toLowerCase();
   const olderEthCode = pack.chainId === undefined && here.chainId === 4663 && asset === zeroAddress;
   // Also what a private swap lands in (WETH, the stocks): a note in one spends like any other.
-  const held = [...requestAssetsFor(network.key), ...swapDisplayTokensFor(here.chainId)];
+  const held = [...payableAssetsFor(network.key), ...swapDisplayTokensFor(here.chainId)];
   if (olderEthCode || !held.some((a) => a.address.toLowerCase() === asset)) {
     return "This payment is on a different network. Switch network, then claim it again.";
   }
@@ -258,7 +280,7 @@ export function requestLinkFromShort(body: string, origin: string): string | nul
   try {
     r = decodeShortRequest(body, (chainId, asset) => {
       const key = keyOf(chainId);
-      return key ? findRequestAsset(key, asset)?.decimals ?? null : null;
+      return key ? findIn(payableAssetsFor(key), asset)?.decimals ?? null : null;
     });
   } catch {
     return null;
@@ -365,7 +387,8 @@ export function readPaymentRequest(
   let asset: RequestAsset | null = null;
   const rawAsset = params.get("asset");
   if (rawAsset?.trim()) {
-    asset = findRequestAsset(onNet, rawAsset);
+    // a request made before its token was delisted still pays from a balance held in it
+    asset = findIn(payableAssetsFor(onNet), rawAsset);
     if (!asset) {
       problems.push(`This link asks for a token Gloam does not support on ${networkName(getNetwork(onNet))}.`);
     }

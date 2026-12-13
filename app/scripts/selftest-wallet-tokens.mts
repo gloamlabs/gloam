@@ -118,9 +118,15 @@ check("AI and ORBIO are listed on Robinhood Chain mainnet only, gated by their l
   assert.deepEqual([...justAi], [ai], "each opens on its own, at no limit too, and a failed read stays closed");
 });
 
-check("PONS and CASHCAT are open on Robinhood Chain mainnet now: Add takes them with no live read", () => {
-  const ids = addableTokensFor(4663).map((t) => t.id);
-  assert.deepEqual(ids, ["usdg", "gloam", "pons", "cashcat"]);
+check("AI, ORBIO, PONS and CASHCAT are delisted on Robinhood Chain mainnet: Add never offers them, even with a limit read open", () => {
+  assert.deepEqual(addableTokensFor(4663).map((t) => t.id), ["usdg", "gloam"]);
+  const everyOpen = new Set(limitGatedAssetsFor(4663).map((a) => a.address.toLowerCase()));
+  assert.deepEqual(addableTokensFor(4663, everyOpen).map((t) => t.id), ["usdg", "gloam"], "open reads change nothing");
+  for (const id of ["ai", "orbio", "pons", "cashcat"]) {
+    const t = shieldTokensFor(4663).find((x) => x.id === id);
+    assert.ok(t?.delisted, `${id}: still listed for notes already held, marked delisted`);
+    assert.ok(walletDisplayTokensFor(4663).some((x) => x.id === id), `${id}: the wallet card still shows it`);
+  }
 });
 
 check("ETH on Robinhood Chain mainnet: listed, but Add offers it only once its live limit is open", () => {

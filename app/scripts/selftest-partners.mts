@@ -735,6 +735,9 @@ await test("v1 payment requests: link with the details after the #", async () =>
     [{ to: tag, network: "solana", asset: "USDG" }, "unknown_network"],
     [{ to: tag, asset: "DOGE" }, "unknown_asset"],
     [{ to: tag, asset: "USDG", amount: "1.2345678" }, "bad_amount"],
+    // delisted on Robinhood Chain mainnet: no new deposits, so no new request in one
+    [{ to: tag, network: "robinhood-mainnet", asset: "PONS" }, "asset_delisted"],
+    [{ to: tag, network: "robinhood-mainnet", asset: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18" }, "asset_delisted"],
   ] as const) {
     const r = await requestPost(req("/api/v1/payment-requests", { method: "POST", key: secret, body }));
     assert.equal((await json(r)).error!.code, code, JSON.stringify(body));

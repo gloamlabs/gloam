@@ -68,7 +68,7 @@ function groupRows(title: string, list: GloamNetwork[]): Row[] {
 
 /** One short line per network: what it holds. Same length and shape for every row. */
 function assetLine(n: GloamNetwork): string {
-  if (n.key === "robinhood-mainnet") return "USDG, GLOAM, PONS and more";
+  if (n.key === "robinhood-mainnet") return "USDG, GLOAM and ETH";
   if (n.key === "tempo-mainnet") return "USDC.e, pathUSD, USDT0 and OUSD";
   if (n.key === "base-mainnet") return "USDC, EURC, USDT and ETH";
   if (n.key === "ethereum-mainnet") return "USDC, USDT, PYUSD and more";
