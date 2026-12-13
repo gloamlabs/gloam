@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Paying short Gloam addresses (`gloamr3.…`).** `gloam_pay_x402`, `gloam_execute_private_pay` and `gloam_fetch_paid` take a short payTo. Before a note is picked or anything is proved, its key is read from Base (`GLOAM_RPC_URL_8453` when set, else Base's public RPCs) and checked; one that is not written or holds anything else is refused (`payto_unresolved`), and the note stays spendable. `gloam_verify_payment` knows this server's own short form. This server's own receive tag stays the full `gloamr2.…` address.
+
+- Built with the unreleased `@gloamtrade/sdk` short addresses.
+
 ## 0.16.1 (13 December 2026)
 
 **Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.

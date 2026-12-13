@@ -232,7 +232,7 @@ test("To is your own Gloam address: allowed, one quiet line, no warning", () => 
     OWN_GLOAM_ADDRESS_NOTE,
     "This is your own Gloam address. The money stays yours in a fresh note, which no longer links back to your deposit."
   );
-  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
+  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
   const line = move.slice(move.indexOf("{payingSelf && ("), move.indexOf("{OWN_GLOAM_ADDRESS_NOTE}"));
   assert.match(line, /text-mute/);
   assert.ok(!/text-warn|text-danger|role="alert"/.test(line), "no warning colour");

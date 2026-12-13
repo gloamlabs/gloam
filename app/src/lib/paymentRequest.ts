@@ -35,7 +35,7 @@
 import { zeroAddress, type Address } from "viem";
 import { NETWORK_KEYS, getNetwork, isNetworkKey, networkName, type NetworkKey } from "./networks";
 import { PAYMENT_NOTE_MAX, cleanText, looksLikeGloam } from "./paymentNote";
-import { isValidReceiveTag } from "./receiveTag";
+import { isPayableReceiveTag } from "./receiveTag";
 import { readAmountText } from "./amountText";
 import { classifyPayRecipient } from "./payRecipient";
 import { isLinkCodeShape, readLinkCode } from "./partnerCode";
@@ -142,9 +142,13 @@ export function claimNetworkProblem(
   return null;
 }
 
-/** A whole Gloam address (gloamr2.<P-256 and ML-KEM keys> or gloamr1.<P-256 key>) that decodes, not just its shape. */
+/**
+ * A whole Gloam address (gloamr2.<P-256 and ML-KEM keys> or gloamr1.<P-256 key>)
+ * that decodes, not just its shape, or a well-formed short one (gloamr3.), which
+ * Pay reads from Base and checks before anything is proved.
+ */
 export function isValidRequestTag(input: string): boolean {
-  return isValidReceiveTag(input);
+  return isPayableReceiveTag(input);
 }
 
 /**

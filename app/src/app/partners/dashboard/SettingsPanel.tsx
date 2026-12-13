@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { partnerFeeChains } from "@/lib/partnerNetworks";
-import { isValidReceiveTag } from "@/lib/receiveTag";
+import { isPayableReceiveTag, isShortAddress, resolvePayAddress } from "@/lib/receiveTag";
 import { portal, PortalError, type PartnerAccount } from "./client";
 import { Card, Field, fmtUsd, Notice } from "./ui";
 import { amountChars } from "@/lib/amountText";
@@ -34,7 +34,7 @@ export function SettingsPanel({ partner, onSaved }: { partner: PartnerAccount; o
   const cents = toHundredths(flat, 100);
   const cBps = toHundredths(cashout, 100);
   const dBps = toHundredths(deposit, 100);
-  const badTag = (v: string) => v.trim() !== "" && !isValidReceiveTag(v.trim());
+  const badTag = (v: string) => v.trim() !== "" && !isPayableReceiveTag(v.trim());
   const anyFee = (cents ?? 0) > 0 || (cBps ?? 0) > 0 || (dBps ?? 0) > 0;
   // an address kept under a network key (set with the API) counts too
   const noAddress = anyFee && FEE_CHAINS.every((c) => !feeTo[c.key]?.trim() && c.networks.every((k) => !partner.feeTo?.[k]));
@@ -45,14 +45,30 @@ export function SettingsPanel({ partner, onSaved }: { partner: PartnerAccount; o
     setSaved(false);
     if (cents == null) return setErr("The fee per private payment must be between $0.00 and $1.00.");
     if (cBps == null || dBps == null) return setErr("Cash out and deposit fees must be between 0% and 1%, in steps of 0.01%.");
-    if (Object.values(feeTo).some(badTag)) return setErr("A fee address is not a Gloam address. Copy it from Receive in the Gloam app (it starts with gloamr2.).");
+    if (Object.values(feeTo).some(badTag)) return setErr("A fee address is not a Gloam address. Copy it from Receive in the Gloam app (it starts with gloamr).");
     setBusy(true);
     try {
+      // A short address (gloamr3) is read from Base and checked here, and the full address
+      // it leads to is what gets saved, so paying a fee never needs that read.
+      const whole: Record<string, string> = {};
+      for (const [k, v] of Object.entries(feeTo)) {
+        const t = v.trim();
+        if (!isShortAddress(t)) {
+          whole[k] = t;
+          continue;
+        }
+        try {
+          whole[k] = await resolvePayAddress(t);
+        } catch (e) {
+          setErr(e instanceof Error ? e.message : "That short Gloam address could not be read. Try again.");
+          return;
+        }
+      }
       const r = await portal<{ partner: PartnerAccount }>("/account", {
         method: "PUT",
         body: {
           fees: { privatePaymentCents: cents, cashoutBps: cBps, depositBps: dBps },
-          feeTo: Object.fromEntries(Object.entries(feeTo).map(([k, v]) => [k, v.trim()])),
+          feeTo: whole,
         },
       });
       onSaved(r.partner);
@@ -119,7 +135,7 @@ export function SettingsPanel({ partner, onSaved }: { partner: PartnerAccount; o
                 key={key}
                 label={label}
                 htmlFor={`fee-to-${key}`}
-                hint={badTag(value) ? <span className="text-danger">Not a Gloam address.</span> : "Starts with gloamr2. An older gloamr1. address works too."}
+                hint={badTag(value) ? <span className="text-danger">Not a Gloam address.</span> : "Starts with gloamr2. or gloamr3. An older gloamr1. address works too."}
               >
                 <input
                   id={`fee-to-${key}`}

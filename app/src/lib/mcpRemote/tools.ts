@@ -33,6 +33,8 @@ import { LEGACY_DISCLOSURE } from "@/lib/disclosure";
 import { MAX_PROOF_TEXT, ProofInputError, verifyProofText, type ApiVerifyResult } from "@/lib/proofsServer";
 import { SharedCountUnavailable, hitRateLimit } from "./rateLimit";
 import { findSecret, secretWarning } from "./safety";
+import { isShortAddress } from "@/lib/receiveTag";
+import { resolveShortAddress } from "@/lib/shortAddress";
 import { HUNT_INPUT_MAX, countHuntStep, huntEnabled, huntMcpArg, huntMcpPiecesArg, huntSubject, mcpHuntFinal } from "@/lib/hunt";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets } from "@/lib/solanaRings/config";
@@ -283,11 +285,11 @@ export const TOOLS: Tool[] = [
     name: "gloam_create_payment_request",
     title: "Create a payment request link",
     description:
-      "Make a link that asks someone to pay your Gloam address privately. It opens Pay in the Gloam app with the address, amount, asset and note filled in; the payer checks and sends. The details ride after the # of the link, so the payer's browser never sends them to a server. Needs your public Gloam address (gloamr2.… or gloamr1.…), never a key.",
+      "Make a link that asks someone to pay your Gloam address privately. It opens Pay in the Gloam app with the address, amount, asset and note filled in; the payer checks and sends. The details ride after the # of the link, so the payer's browser never sends them to a server. Needs your public Gloam address (gloamr2.…, its short form gloamr3.…, or gloamr1.…), never a key.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: "Your Gloam address to be paid at, gloamr2.… or gloamr1.… (public; find it in the app under Receive)." },
+        to: { type: "string", description: "Your Gloam address to be paid at, gloamr2.…, gloamr3.… or gloamr1.… (public; find it in the app under Receive)." },
         network: { ...NETWORK_PROP, default: "robinhood" },
         asset: {
           type: "string",
@@ -633,12 +635,21 @@ async function vaultStats(args: Args, ctx: ToolContext): Promise<CallToolResult>
   });
 }
 
-function paymentRequest(args: Args, ctx: ToolContext): CallToolResult {
-  const to = optString(args, "to", 600)?.trim();
+async function paymentRequest(args: Args, ctx: ToolContext): Promise<CallToolResult> {
+  // a gloamr2 address is about 1,700 characters
+  const to = optString(args, "to", 2048)?.trim();
   if (!to || !isValidRequestTag(to)) {
     return fail(
-      `to must be your full Gloam address, starting gloamr2. or gloamr1. It is public and safe to share. Find it in the app under Receive: ${ctx.origin}/app/vault?tab=move&mode=receive`
+      `to must be your full Gloam address, starting gloamr2., gloamr3. or gloamr1. It is public and safe to share. Find it in the app under Receive: ${ctx.origin}/app/vault?tab=move&mode=receive`
     );
+  }
+  // a short address must lead to a whole one now, not only when someone pays it
+  if (isShortAddress(to)) {
+    try {
+      await resolveShortAddress(to);
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "That short Gloam address does not resolve.");
+    }
   }
   const network = optNetwork(args, "robinhood")!;
   const label = getNetwork(network).label;
@@ -1224,7 +1235,7 @@ export async function callTool(name: string, rawArgs: unknown, ctx: ToolContext)
       case "gloam_vault_stats":
         return await vaultStats(args, ctx);
       case "gloam_create_payment_request":
-        return paymentRequest(args, ctx);
+        return await paymentRequest(args, ctx);
       case "gloam_verify_proof":
         return await verifyProof(args, ctx);
       case "gloam_plan_deposit":

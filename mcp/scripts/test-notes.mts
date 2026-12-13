@@ -42,6 +42,9 @@ import {
   GLOAM_NETWORKS,
   GLOAM_VS_ZONE,
   TEMPO_PATHUSD,
+  shortAddressKeyBytes,
+  shortReceiveTag,
+  parseShortReceiveTag,
 } from "@gloamtrade/sdk";
 import { createGloamServer, type ServerDeps } from "../src/server.js";
 import type { Signer } from "../src/signer.js";
@@ -1938,6 +1941,53 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     const badReq = await S.call("gloam_payment_requirements", { amount: 1, payTo: "gloam:rcpt:x", resource: "r" });
     assert.equal(badReq.status, "error");
     assert.match(badReq.error, /must be a Gloam receive tag/);
+  });
+
+  test("a short payTo (gloamr3) is read and checked before anything is proved, and one that resolves pays", async () => {
+    const dir = tmp();
+    const chain = mockChain();
+    const payeeEnv = partyEnv("payee", dir, { GLOAM_LIMITS: "off" });
+    const S = await connect(makeDeps(chain, payeeEnv).deps);
+    const priced = await S.call("gloam_payment_requirements", {
+      amount: 2, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource: "r", network: "tempo",
+    });
+    const req = decodeRequirements(priced.encoded);
+    const short = shortReceiveTag(String(req.payTo))!;
+    assert.equal(short.length, 36);
+    const part = parseShortReceiveTag(short)!.part.toLowerCase();
+    // a stand-in for Base: the payee's keys are written, or not yet
+    const base = { written: false, reads: 0 };
+    const shortAddressReader = () => ({
+      getCode: async ({ address }: { address: Address }) => {
+        base.reads++;
+        return base.written && address.toLowerCase() === part ? (`0x00${shortAddressKeyBytes(String(req.payTo))!.slice(2)}` as Hex) : ("0x" as Hex);
+      },
+    });
+    const payerEnv = partyEnv("payer", dir, PAYER_LIMITS);
+    const p = makeDeps(chain, payerEnv, { shortAddressReader });
+    const P = await connect(p.deps);
+    const shield = await P.call("gloam_execute_shield", { amount: 10, network: "tempo" });
+    const proofsBefore = p.proofs.count;
+    const asShort = encodeRequirements({ ...req, payTo: short });
+
+    const plan = await P.call("gloam_pay_x402", { requirements: asShort });
+    assert.match(plan.payTo, /^A receive tag/, "the plan takes a short address as a receive tag");
+
+    const refused = await P.call("gloam_execute_private_pay", { requirements: asShort });
+    assert.equal(refused.status, "refused", JSON.stringify(refused));
+    assert.equal(refused.code, "payto_unresolved");
+    assert.match(refused.message, /not on chain.*Not paying\./);
+    assert.equal(p.proofs.count, proofsBefore, "refused before proving");
+    assert.equal(openNoteStore(payerEnv).get(shield.note.handle)?.status, "unspent", "the note stays spendable");
+
+    base.written = true;
+    const paid = await P.call("gloam_execute_private_pay", { requirements: asShort });
+    assert.equal(paid.status, "paid", JSON.stringify(paid));
+    assert.ok(p.proofs.count > proofsBefore);
+    // the note is sealed to the payee's full key: the payee opens it and checks it is its own
+    const v = await S.call("gloam_verify_payment", { requirements: asShort, payment: paid.paymentHeader });
+    assert.notEqual(v.status, "rejected", JSON.stringify(v));
+    assert.ok(["verified_not_final", "settled"].includes(v.status), JSON.stringify(v));
   });
 
   test("a payee that cannot sweep says the payment is not final; with the relay it settles", async () => {

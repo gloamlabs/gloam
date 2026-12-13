@@ -6,6 +6,10 @@
  *   gloamr2.<base64url( P-256 public key, uncompressed (65) | ML-KEM-768 encapsulation key (1184) )>
  *   gloamr1.<base64url SPKI of a P-256 ECDH public key>
  *
+ * A gloamr2 address can also be shared short, as gloamr3.<base64url(store | part)>
+ * (36 characters): its keys written on chain once, read back and checked by
+ * the payer (resolveReceiveTag; see "short addresses" below).
+ *
  * gloamr2 is the post-quantum address: a payment sealed to it is sealed twice,
  * with ML-KEM-768 (NIST FIPS 203) and with P-256, and opening it takes both
  * keys. gloamr1 is the classic address, P-256 only; it keeps working, and a
@@ -35,8 +39,9 @@
  */
 
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
-import type { Address, Hex } from "viem";
-import { FIELD_PRIME, NATIVE_ASSET } from "./constants.js";
+import { createPublicClient, encodeFunctionData, fallback, getAddress, http, type Address, type Hex } from "viem";
+import { BASE_MAINNET_CHAIN, BASE_MAINNET_CHAIN_ID, FIELD_PRIME, NATIVE_ASSET } from "./constants.js";
+import { PROOF_STAGE_ABI, PROOF_STAGE_ADDRESS, proofPartAddress } from "./proofStage.js";
 import { noteNullifierPoseidon } from "./note.js";
 import { fieldToHex, hexToField } from "./poseidon.js";
 import { cleanPaymentNote } from "./paymentNote.js";
@@ -230,16 +235,21 @@ export function classicReceiveTag(tag: string): string | null {
 }
 
 /**
- * Whether payments to `tag` open with `key`: its own tag, or the classic
+ * Whether payments to `tag` open with `key`: its own tag, the classic
  * (gloamr1.) form of the same P-256 key, which a payer may still hold from
- * before the key gained its ML-KEM half. Another gloamr2 tag on the same P-256
- * key is not the key's: its ML-KEM half belongs to some other key.
+ * before the key gained its ML-KEM half, or the short (gloamr3.) form of its
+ * own gloamr2 tag. Another gloamr2 tag on the same P-256 key is not the key's:
+ * its ML-KEM half belongs to some other key.
  */
 export function isOwnReceiveTag(tag: string, key: Pick<ReceiveKey, "tag">): boolean {
   const t = String(tag ?? "").trim();
   const own = String(key?.tag ?? "").trim();
   if (!t || !own) return false;
   if (t === own) return true;
+  if (t.startsWith(SHORT_RECEIVE_TAG_PREFIX)) {
+    const s = parseShortReceiveTag(t);
+    return s !== null && shortReceiveTag(own, s.store) === t;
+  }
   if (!t.startsWith(RECEIVE_TAG_PREFIX)) return false;
   const classic = classicReceiveTag(t);
   return classic !== null && classic === classicReceiveTag(own);
@@ -264,6 +274,236 @@ export function isPostQuantumTicket(input: string): boolean {
   try {
     const head = b64urlDecode(input.trim().slice(SEALED_TICKET_PREFIX.length, SEALED_TICKET_PREFIX.length + 4));
     return head[0] === PQ_TICKET_MARK[0] && head[1] === PQ_TICKET_MARK[1];
+  } catch {
+    return false;
+  }
+}
+
+// ── short addresses (gloamr3) ─────────────────────────────────────────────────
+//
+//   gloamr3.<base64url( store (1 byte) | part (20 bytes) )>          36 characters
+//
+// A gloamr2 address carries its ML-KEM-768 key, so it is 1,674 characters. Its
+// 1,249 key bytes (the P-256 point, then the ML-KEM key, exactly the gloamr2
+// body) can be written on chain once, through GloamProofStage.stage(bytes): a
+// data contract whose code is 0x00 then the bytes, at a CREATE2 address that
+// follows from the bytes alone (salt 0). A short address names that contract
+// and the chain it is on. A payer reads its code, works the address out again
+// from the bytes it read and checks the two match, so no other bytes can stand
+// at that address on any chain, then checks the bytes make a whole gloamr2
+// address (the point on P-256, the ML-KEM key passing the FIPS 203 check), and
+// seals to that. Written code never changes, so a resolved address is cached.
+//
+// The store byte says where the part is: 1 is Base mainnet, through
+// GloamProofStage at PROOF_STAGE_ADDRESS. Any other byte is refused, so a
+// later store needs a newer reader. Reading is one eth_getCode on a public RPC,
+// like a name lookup: the RPC sees which short address was asked about, and
+// nothing else.
+
+/** A short Gloam address: where a post-quantum address's keys are written on chain. */
+export const SHORT_RECEIVE_TAG_PREFIX = "gloamr3.";
+
+/** Where a short address's keys are written, by its store byte. */
+export const SHORT_ADDRESS_STORES: Readonly<Record<number, { chainId: number; stage: Address }>> = Object.freeze({
+  1: Object.freeze({ chainId: BASE_MAINNET_CHAIN_ID, stage: PROOF_STAGE_ADDRESS }),
+});
+
+/** The store new short addresses use: Base mainnet. */
+export const SHORT_ADDRESS_STORE = 1;
+
+/** The written bytes of a gloamr2 address: its P-256 point and its ML-KEM-768 key. */
+const SHORT_KEY_LENGTH = P256_POINT_LENGTH + MLKEM_KEY_LENGTH;
+
+export const SHORT_ADDRESS_NOT_FOUND_MESSAGE =
+  "This short Gloam address is not on chain. Check it was copied whole, or ask for the full address (gloamr2.…).";
+export const SHORT_ADDRESS_BAD_KEYS_MESSAGE =
+  "This short Gloam address does not lead to a whole Gloam address. Ask for the full address (gloamr2.…).";
+export const SHORT_ADDRESS_UNREACHABLE_MESSAGE =
+  "Could not look up this short Gloam address just now. Try again in a moment, or use the full address (gloamr2.…).";
+
+/** Why a short address did not resolve. Nothing was proved or sent. */
+export class ShortAddressError extends Error {
+  readonly code: "not_found" | "bad_keys" | "unreachable";
+  constructor(code: ShortAddressError["code"]) {
+    super(code === "not_found" ? SHORT_ADDRESS_NOT_FOUND_MESSAGE : code === "bad_keys" ? SHORT_ADDRESS_BAD_KEYS_MESSAGE : SHORT_ADDRESS_UNREACHABLE_MESSAGE);
+    this.name = "ShortAddressError";
+    this.code = code;
+  }
+}
+
+/** A short address taken apart: which store, and the part's address there. */
+export interface ShortReceiveTag {
+  store: number;
+  chainId: number;
+  stage: Address;
+  part: Address;
+}
+
+function addressHex(bytes: Uint8Array): Address {
+  return getAddress(`0x${hex(bytes)}`);
+}
+
+/**
+ * The bytes a post-quantum address writes for its short form (the gloamr2 body:
+ * P-256 point, then ML-KEM-768 key), or null unless `tag` is a whole gloamr2 address.
+ */
+export function shortAddressKeyBytes(tag: string): Hex | null {
+  const keys = tagKeys(tag);
+  if (!keys?.mlkem) return null;
+  return `0x${hex(keys.point)}${hex(keys.mlkem)}` as Hex;
+}
+
+/**
+ * The short form of a post-quantum address (gloamr3.…, 36 characters), worked
+ * out from the address alone: no read, nothing written. It pays only once its
+ * keys are written (shortReceiveTagStageCall, or the Gloam relay); null unless
+ * `tag` is a whole gloamr2 address. A gloamr1 address has no short form (it is
+ * short already).
+ */
+export function shortReceiveTag(tag: string, store: number = SHORT_ADDRESS_STORE): string | null {
+  const where = SHORT_ADDRESS_STORES[store];
+  const data = shortAddressKeyBytes(tag);
+  if (!where || !data) return null;
+  const part = proofPartAddress(data, where.stage);
+  return SHORT_RECEIVE_TAG_PREFIX + b64urlEncode(concat(Uint8Array.of(store), fromHex(part.slice(2))));
+}
+
+/** A well-formed short address taken apart (a store this version knows, a 20-byte part), or null. Reads nothing. */
+export function parseShortReceiveTag(input: string): ShortReceiveTag | null {
+  if (typeof input !== "string") return null;
+  const t = input.trim();
+  if (!t.startsWith(SHORT_RECEIVE_TAG_PREFIX)) return null;
+  const bytes = decodeBody(t, SHORT_RECEIVE_TAG_PREFIX);
+  if (!bytes || bytes.length !== 21) return null;
+  // the very same text back: no padding, no second spelling of the same bytes
+  if (SHORT_RECEIVE_TAG_PREFIX + b64urlEncode(bytes) !== t) return null;
+  const where = SHORT_ADDRESS_STORES[bytes[0]!];
+  if (!where) return null;
+  return { store: bytes[0]!, chainId: where.chainId, stage: where.stage, part: addressHex(bytes.subarray(1)) };
+}
+
+/** True for a well-formed short address (gloamr3.…). Whether it resolves takes a read: resolveReceiveTag. */
+export function isShortReceiveTag(input: string): boolean {
+  return parseShortReceiveTag(input) !== null;
+}
+
+/**
+ * True for an address a payment can go to: a whole gloamr2 or gloamr1 address,
+ * or a well-formed short one (resolved with resolveReceiveTag before anything
+ * is proved).
+ */
+export function isPayableReceiveTag(input: string): boolean {
+  return isReceiveTag(input) || isShortReceiveTag(input);
+}
+
+/** Throw a plain error unless `input` is a whole Gloam address or a well-formed short one. */
+export function assertPayableReceiveTag(input: string, what = "payTo"): void {
+  if (isShortReceiveTag(input)) return;
+  assertReceiveTag(input, what);
+}
+
+/**
+ * The gloamr2 address a short address's part holds, from the part's code as
+ * read: null unless the code is 0x00 then 1,249 bytes, those bytes are written
+ * at exactly this part's address (CREATE2 from the store's GloamProofStage,
+ * salt 0, the stage's init code), and they make a whole gloamr2 address.
+ */
+export function receiveTagFromPartCode(code: Hex | null | undefined, short: string | ShortReceiveTag): string | null {
+  const s = typeof short === "string" ? parseShortReceiveTag(short) : short;
+  if (!s || typeof code !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(code)) return null;
+  const bytes = fromHex(code.slice(2));
+  if (bytes.length !== 1 + SHORT_KEY_LENGTH || bytes[0] !== 0) return null;
+  const data = bytes.subarray(1);
+  if (proofPartAddress(`0x${hex(data)}` as Hex, s.stage).toLowerCase() !== s.part.toLowerCase()) return null;
+  const tag = PQ_RECEIVE_TAG_PREFIX + b64urlEncode(data);
+  return isPostQuantumReceiveTag(tag) ? tag : null;
+}
+
+/** Reads a contract's code (a viem PublicClient does). */
+export interface ShortAddressReader {
+  getCode(args: { address: Address }): Promise<Hex | undefined>;
+}
+
+export interface ResolveReceiveTagOptions {
+  /** A client on the store's chain (Base mainnet). Default: Base's public RPCs. */
+  client?: ShortAddressReader;
+  /** RPCs for the store's chain, tried in order, when no client is given. */
+  rpcUrls?: readonly string[];
+}
+
+const resolved = new Map<string, string>();
+const storeClients = new Map<string, ShortAddressReader>();
+
+function storeClient(chainId: number, rpcUrls?: readonly string[]): ShortAddressReader {
+  if (chainId !== BASE_MAINNET_CHAIN_ID) throw new ShortAddressError("unreachable");
+  const urls = rpcUrls?.length ? [...rpcUrls] : [...BASE_MAINNET_CHAIN.rpcUrls.default.http];
+  const key = `${chainId}|${urls.join(" ")}`;
+  let c = storeClients.get(key);
+  if (!c) {
+    c = createPublicClient({ chain: BASE_MAINNET_CHAIN, transport: fallback(urls.map((u) => http(u, { timeout: 10_000, retryCount: 1 }))) });
+    storeClients.set(key, c);
+  }
+  return c;
+}
+
+/**
+ * The whole address to seal a payment to. A gloamr2 or gloamr1 address comes
+ * back as it is (trimmed); a short one (gloamr3.…) is read from its chain and
+ * checked (receiveTagFromPartCode), then kept for this process, since written
+ * code never changes. Throws a ShortAddressError when a short address is not
+ * written, does not hold a whole address, or can't be read now, and the same
+ * error as assertReceiveTag for anything else. Call it before proving, so a
+ * payment to an address that does not resolve is refused before anything is
+ * made.
+ */
+export async function resolveReceiveTag(input: string, opts: ResolveReceiveTagOptions & { what?: string } = {}): Promise<string> {
+  if (isReceiveTag(input)) return input.trim();
+  const s = parseShortReceiveTag(input);
+  if (!s) {
+    assertReceiveTag(input, opts.what ?? "payTo");
+    throw new Error("Not a Gloam address.");
+  }
+  const key = `${s.store}|${s.part.toLowerCase()}`;
+  const hit = resolved.get(key);
+  if (hit) return hit;
+  let code: Hex | undefined;
+  try {
+    code = await (opts.client ?? storeClient(s.chainId, opts.rpcUrls)).getCode({ address: s.part });
+  } catch {
+    throw new ShortAddressError("unreachable");
+  }
+  if (!code || code === "0x") throw new ShortAddressError("not_found");
+  const tag = receiveTagFromPartCode(code, s);
+  if (!tag) throw new ShortAddressError("bad_keys");
+  if (resolved.size > 512) resolved.clear();
+  resolved.set(key, tag);
+  return tag;
+}
+
+/**
+ * The one call that writes a post-quantum address's keys for its short form:
+ * GloamProofStage.stage(keys) on the store's chain, from any wallet (it holds
+ * no funds and anyone may write). Writing bytes already written does nothing.
+ * Throws unless `tag` is a whole gloamr2 address.
+ */
+export function shortReceiveTagStageCall(tag: string, store: number = SHORT_ADDRESS_STORE): { chainId: number; to: Address; data: Hex; part: Address; short: string } {
+  const where = SHORT_ADDRESS_STORES[store];
+  const keys = shortAddressKeyBytes(tag);
+  if (!where || !keys) throw new Error("Only a whole post-quantum Gloam address (gloamr2.…) has a short form.");
+  return {
+    chainId: where.chainId,
+    to: where.stage,
+    data: encodeFunctionData({ abi: PROOF_STAGE_ABI, functionName: "stage", args: [keys] }),
+    part: proofPartAddress(keys, where.stage),
+    short: shortReceiveTag(tag, store)!,
+  };
+}
+
+/** Whether a short address resolves now, to exactly `tag` when one is given. Never throws. */
+export async function shortReceiveTagWritten(short: string, opts: ResolveReceiveTagOptions & { tag?: string } = {}): Promise<boolean> {
+  try {
+    const got = await resolveReceiveTag(short, opts);
+    return opts.tag === undefined || got === opts.tag.trim();
   } catch {
     return false;
   }
@@ -426,14 +666,17 @@ async function aesSeal(aes: WebCryptoKey, plaintext: string, ivIn?: Uint8Array):
 /**
  * Seal a ticket (any string, usually a gloam1. note package) so only `tag`'s
  * owner can open it: with ML-KEM-768 and P-256 to a gloamr2 tag, with P-256 to
- * a gloamr1 tag.
+ * a gloamr1 tag. A short tag (gloamr3.…) is resolved first (resolveReceiveTag,
+ * with `opts.resolve`); resolve it yourself before proving, so a short tag that
+ * does not resolve is refused before anything is made.
  *
  * `opts.iv` (12 bytes) replaces the random IV. The AES key is new for every
  * seal, so any IV is safe; wallet notes put the payer's change amount there,
  * masked so only the payer's wallet can read it (changeMemoIv). It must still
  * look random to everyone else.
  */
-export async function sealToReceiveTag(plaintext: string, tag: string, opts: { iv?: Uint8Array } = {}): Promise<string> {
+export async function sealToReceiveTag(plaintext: string, tag: string, opts: { iv?: Uint8Array; resolve?: ResolveReceiveTagOptions } = {}): Promise<string> {
+  if (isShortReceiveTag(tag)) tag = await resolveReceiveTag(tag, opts.resolve);
   const keys = tagKeys(tag);
   if (!keys) {
     assertReceiveTag(tag, "The receive tag");

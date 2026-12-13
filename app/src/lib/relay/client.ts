@@ -278,6 +278,31 @@ export async function relayVaultSwapExit(p: {
 }
 
 /**
+ * Asks the relay to write a post-quantum Gloam address's keys on Base for its short
+ * form (lib/relay/server relayShortAddress). `hash` is null when they were written
+ * already. Never in the recording demo.
+ */
+export async function relayShortAddress(p: { chainId: number; tag: string }): Promise<{ hash: Hex | null; part: Address; short: string }> {
+  if (readDemo()) throw new RelaySubmitError("Short addresses are not made in the demo.", "demo");
+  let res: Response;
+  let json: { ok?: boolean; hash?: Hex | null; part?: Address; short?: string; error?: string; code?: string };
+  try {
+    res = await fetch("/api/relay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "address", chainId: p.chainId, tag: p.tag }),
+    });
+    json = (await res.json().catch(() => ({}))) as typeof json;
+  } catch {
+    throw new RelaySubmitError(RELAY_UNREACHABLE_MESSAGE, "network");
+  }
+  if (!res.ok || !json.ok || !json.part || !json.short) {
+    throw new RelaySubmitError(json.error ?? "The relay could not write this address.", json.code ?? "error");
+  }
+  return { hash: json.hash ?? null, part: json.part, short: json.short };
+}
+
+/**
  * The relay reads the payment from its own node, which can be a few seconds
  * behind the one that confirmed it here: "not in the vault yet" is tried again.
  */

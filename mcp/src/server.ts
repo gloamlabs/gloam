@@ -35,7 +35,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { TransactionNotFoundError, formatUnits, isAddress, parseEther, parseUnits, type Address, type Hex, type PublicClient } from "viem";
+import { TransactionNotFoundError, createPublicClient, fallback, formatUnits, http, isAddress, parseEther, parseUnits, type Address, type Hex, type PublicClient } from "viem";
 import {
   approveNeedsReset,
   buildShieldBoundIntent,
@@ -57,7 +57,9 @@ import {
   generateReceiveKey,
   upgradeReceiveKey,
   isOwnReceiveTag,
-  isReceiveTag,
+  isPayableReceiveTag,
+  isShortReceiveTag,
+  resolveReceiveTag,
   isSealedTicket,
   noteCommitmentPoseidon,
   noteNullifierPoseidon,
@@ -92,6 +94,8 @@ import {
   type RelayOptions,
   type SwapRelayCall,
   type SweepChain,
+  type ShortAddressReader,
+  BASE_MAINNET_CHAIN,
 } from "@gloamtrade/sdk";
 import { CHAIN, PRIVACY_STATUS } from "./data.js";
 import { getPublicClient, getSigner, signerSetup, type Signer } from "./signer.js";
@@ -207,6 +211,11 @@ export interface ServerDeps {
   fetch: typeof fetch;
   /** Hears about each VEYA receipt left to finish after a payment's answer, by the payment's note (tests, embedders). */
   receiptWork?(note: string, work: Promise<ReceiptOutcome>): void;
+  /**
+   * Where a short Gloam address (gloamr3.…) is read: Base mainnet, through GLOAM_RPC_URL_8453 when set,
+   * else Base's public RPCs. The read and its checks are the SDK's (resolveReceiveTag).
+   */
+  shortAddressReader?(): ShortAddressReader;
 }
 
 function defaultDeps(env: Env): ServerDeps {
@@ -230,7 +239,22 @@ function defaultDeps(env: Env): ServerDeps {
     relayMove: relayVaultMove,
     relayStatus: readRelayStatus,
     fetch: guardedFetch(env),
+    shortAddressReader: () => baseShortAddressReader(env),
   };
+}
+
+let baseReader: { url: string; client: ShortAddressReader } | null = null;
+
+/** Base mainnet, where short Gloam addresses are written: GLOAM_RPC_URL_8453 when set, else Base's public RPCs. */
+function baseShortAddressReader(env: Env): ShortAddressReader {
+  const url = env.GLOAM_RPC_URL_8453?.trim() ?? "";
+  if (baseReader && baseReader.url === url) return baseReader.client;
+  const client = createPublicClient({
+    chain: BASE_MAINNET_CHAIN,
+    transport: url ? http(url, { timeout: 10_000 }) : fallback(BASE_MAINNET_CHAIN.rpcUrls.default.http.map((u) => http(u, { timeout: 10_000, retryCount: 1 }))),
+  });
+  baseReader = { url, client };
+  return client;
 }
 
 const erc20Abi = [
@@ -1203,7 +1227,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       if ("error" in priced) return text({ status: "error", error: priced.error });
       const { req, mpp } = priced;
       const netForReq = networkByChainId(Number(req.network));
-      const tagOk = isReceiveTag(String(req.payTo ?? ""));
+      const tagOk = isPayableReceiveTag(String(req.payTo ?? ""));
       const guardsBeforePay = [
         ...(env.GLOAM_WORMHOLE_KEY?.trim() ? ["Agent Wormhole checks this payment request first (GLOAM_WORMHOLE_KEY). Only an allow pays."] : []),
         ...(env.GLOAM_VEYA_KEY?.trim()
@@ -1230,7 +1254,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           ? "A receive tag: the payment note will be sealed so only the payee can open it."
           : legacy
             ? "Not a receive tag. With GLOAM_EXPOSE_NOTE_SECRETS=1 the note would go in the header unsealed, readable by anyone who sees it."
-            : "Not a receive tag, so this payment would be refused. Ask the payee for its receive tag (gloamr2.… or gloamr1.…).",
+            : "Not a receive tag, so this payment would be refused. Ask the payee for its receive tag (gloamr2.…, gloamr3.… or gloamr1.…).",
         poolStatus: netForReq
           ? `Live: pool ${netForReq.pool} on ${describeNetwork(netForReq)}, chain ${netForReq.chainId}.${
               String(req.poolAddress).toLowerCase() === netForReq.pool.toLowerCase() ? "" : ` These requirements name ${req.poolAddress} instead, so this server will refuse to pay.`
@@ -1349,13 +1373,22 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     }
     // Zero or less is never a payment, whatever the limits mode: with GLOAM_LIMITS=off nothing else stops it before the checks.
     if (spend.amountWei <= 0n) return fail({ status: "refused", code: "bad_amount", message: "The amount must be above zero. Not paying." });
-    const sealed = isReceiveTag(String(req.payTo ?? ""));
+    const sealed = isPayableReceiveTag(String(req.payTo ?? ""));
     if (!sealed && !legacy) {
       return fail({
         status: "refused",
         code: "payto_not_receive_tag",
-        message: `payTo "${shortTag(String(req.payTo ?? ""))}" is not a Gloam receive tag (gloamr2.… or gloamr1.…). The payment note must be sealed to the payee so only the payee can open it. Ask the payee for its receive tag.`,
+        message: `payTo "${shortTag(String(req.payTo ?? ""))}" is not a Gloam receive tag (gloamr2.…, gloamr3.… or gloamr1.…). The payment note must be sealed to the payee so only the payee can open it. Ask the payee for its receive tag.`,
       });
+    }
+    // A short address (gloamr3) is read from Base and checked now, before a note is picked or anything is proved.
+    const shortReader = sealed && isShortReceiveTag(String(req.payTo)) ? (deps.shortAddressReader ?? (() => baseShortAddressReader(env)))() : undefined;
+    if (shortReader) {
+      try {
+        await resolveReceiveTag(String(req.payTo), { client: shortReader, what: "payTo" });
+      } catch (e) {
+        return fail({ status: "refused", code: "payto_unresolved", message: `${errMsg(e)} Not paying.` });
+      }
     }
     const signer = deps.signer(net);
     if (!signer) {
@@ -1500,6 +1533,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         prove: await deps.transferProver(vnet),
         issuerTag: opts.issuerTag,
         legacyUnsealed: legacy && !sealed,
+        ...(shortReader ? { resolve: { client: shortReader } } : {}),
       });
       if (BigInt(payment.changeNote.amountWei) > 0n) {
         change = notes.add({

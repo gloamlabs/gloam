@@ -76,6 +76,10 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-txgas.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-stage.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-staged-abort.mts
+          # short Gloam addresses (gloamr3): parity with the SDK, refused before proving when
+          # they don't resolve, payroll and requests, the Receive card's flag, and the relay's
+          # one write of an address's keys to GloamProofStage on Base, against a stand-in chain
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-short-address.mts
           # relay requests gzipped: a zip bomb and a body over the cap refused, other codings
           # refused, a swap's body read back the same, the clients' one retry as it is
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-gzip.mts
