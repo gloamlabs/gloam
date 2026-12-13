@@ -64,12 +64,15 @@ export const TX_MAX_BYTES_DEFAULT = 131_072;
 
 /**
  * Each chain's limit where it is written down: Arbitrum Nitro's sequencer default on
- * Robinhood Chain, Elysium and their testnets (95,000), and Arc (5042) at the default,
+ * Robinhood Chain and its testnet (95,000); Elysium and its testnet at 85,000, since
+ * Elysium's nodes refuse a transaction over about 85,000 bytes ("oversized data",
+ * found by Cloak on 13 December 2026, when every post-quantum cash out through the
+ * relay there came back `rpc`); and Arc (5042) at the default,
  * read from its node: arc-node's transaction pool keeps reth's 128 KiB limit on a
  * transaction's encoded length (no override in its deployment config, checked 10
  * December 2026), and its gossip frame limit (256 KiB) is above that.
  */
-const TX_MAX_BYTES: Readonly<Record<number, number>> = { 4663: 95_000, 46630: 95_000, 99901: 95_000, 99801: 95_000, 5042: 131_072 };
+const TX_MAX_BYTES: Readonly<Record<number, number>> = { 4663: 95_000, 46630: 95_000, 99901: 85_000, 99801: 85_000, 5042: 131_072 };
 
 /**
  * How many parts one stageMany may write, by the chain's per-transaction gas cap. A full

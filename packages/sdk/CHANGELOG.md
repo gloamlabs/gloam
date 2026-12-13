@@ -2,6 +2,8 @@
 
 ## 0.15.1 (13 December 2026)
 
+**Post-quantum cash outs and sends on Elysium fit its nodes.** `txMaxBytes` gave Elysium mainnet and testnet 95,000 bytes, Arbitrum Nitro's default, but Elysium's nodes refuse a transaction over about 85,000 ("oversized data"), so every post-quantum cash out or send there that went in parts failed at the node (the relay answered 502 `rpc`) and nothing moved. Both are 85,000 now: `stagePlan` and `swapStagePlan` cut smaller parts there (a swap takes six parts, not five). Reported by Cloak.
+
 **Private swaps on BNB Chain.** BNB Chain's post-quantum swap router is deployed (`GloamVaultSwapV4c` at `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, block 138800078, 11 December 2026), owned by the Gloam Owner Safe and bound to BNB Chain's post-quantum vault, and switched on in `VAULT_SWAP_PQ_LIVE` on 12 December 2026 (0.15.0 had it off). `quoteSwap`, `buildSwapIntent` and `sendSwap` swap there: USDT, USDC and BNB, any one for another, over five hookless Uniswap v4 pools (`BNB_SWAP_POOLS`), USDC through USDT. USDT and USDC have 18 decimals there; the peg check compares raw amounts, and both sides of a pair match. BNB Chain's quotes are held to the 2% impact and dollar-peg stops and a 10-minute deadline, as on Base and Ethereum. BDX is not swappable. BNB Chain had no swap router before (none on its old vault); this one has had internal review only.
 
 **A thinner price buffer for ETH and USDG on Robinhood Chain.** `swapBufferBps` gives 20 (0.2%) for ETH or WETH to or from USDG there, which trade in one deep pool; GLOAM and the other Robinhood Chain tokens keep 50. Less of a swap's unused buffer goes to the treasury.
