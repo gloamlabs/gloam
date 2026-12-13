@@ -30,6 +30,35 @@ const REFRESH_AFTER_MS = 4_000;
 const CLOCK_MS = 30_000;
 
 const NO_HOLDINGS: ReadonlyMap<NetworkKey, AssetHolding[]> = new Map();
+const NO_FAILED: ReadonlySet<string> = new Set();
+const NO_RECORD: Readonly<Record<string, number>> = {};
+
+/**
+ * The recording demo has no chain to check, so every network reads as current.
+ * To film or test the other states, a tab can set `gloam_demo_checks` in
+ * sessionStorage to {"<network key>": "failed" | "unchecked" | "stale"}; a
+ * check asked for from the breakdown then plays back and clears it. Demo only
+ * (lib/demoFlag: a local dev server or a demo build), never a real account.
+ */
+const DEMO_CHECKS_KEY = "gloam_demo_checks";
+type DemoCheck = "failed" | "unchecked" | "stale";
+function readDemoChecks(): Record<string, DemoCheck> {
+  try {
+    const raw = JSON.parse(window.sessionStorage.getItem(DEMO_CHECKS_KEY) ?? "{}") as Record<string, unknown>;
+    const out: Record<string, DemoCheck> = {};
+    for (const [k, v] of Object.entries(raw)) if (v === "failed" || v === "unchecked" || v === "stale") out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+function writeDemoChecks(next: Record<string, DemoCheck>) {
+  try {
+    window.sessionStorage.setItem(DEMO_CHECKS_KEY, JSON.stringify(next));
+  } catch {
+    /* storage off: the demo forgets */
+  }
+}
 
 export type UnifiedBalance = {
   /** The networks that add up with the one shown; null where the hero stays that network's alone. */
@@ -44,8 +73,16 @@ export type UnifiedBalance = {
   checking: GloamNetwork | null;
   /** A check is running or waiting. */
   busy: boolean;
+  /** The key of the network being checked now. */
+  active: string | null;
+  /** Networks whose last check in this page failed: unavailable until checked again. */
+  failed: ReadonlySet<string>;
+  /** When each network was last checked on this device, ms (sealed record, lib/balanceChecks). */
+  checkedAt: Readonly<Record<string, number>>;
   /** Check every network not current here (never checked, or checked long ago), reading its payment board too. */
   checkAll: () => void;
+  /** Check one network now, reading its payment board too: Check or Retry on its row. */
+  checkOne: (key: NetworkKey) => void;
   /** Check again every network holding notes here: the refresh button. */
   refreshOthers: () => void;
 };
@@ -58,10 +95,25 @@ export type UnifiedBalance = {
  * one never checked waits for checkAll. Nothing while signed out, or while
  * `enabled` is false.
  */
-export function useUnifiedBalance(address: string | null | undefined, enabled: boolean): UnifiedBalance {
+export function useUnifiedBalance(
+  address: string | null | undefined,
+  enabled: boolean,
+  opts: {
+    /** Refresh networks checked long ago after the page paints (Home). Off where a page only reads the figures (Pay). */
+    background?: boolean;
+  } = {}
+): UnifiedBalance {
+  const background = opts.background ?? true;
   const { network, settled } = useNetwork();
   const demo = useDemoLive();
   const wallet = demo ? address || DEMO_ADDRESS : address;
+  // the demo's stand-in for the check record (DEMO_CHECKS_KEY), and the check it plays back
+  const [demoChecks, setDemoChecks] = useState<Record<string, DemoCheck>>({});
+  const [demoActive, setDemoActive] = useState<string | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the tab's demo setting, read once it is in the browser
+    if (demo) setDemoChecks(readDemoChecks());
+  }, [demo]);
   // the store reads nothing before the account binds: read again once it lands
   const shownAccount = useShownAccount();
   const [tick, setTick] = useState(0);
@@ -106,9 +158,12 @@ export function useUnifiedBalance(address: string | null | undefined, enabled: b
   const states = useMemo(() => {
     if (!on || !group || !wallet) return null;
     const out = new Map<NetworkKey, CheckState>();
-    // the demo has no chain to check: every figure is as current as it gets
+    // the demo has no chain to check: every figure is as current as it gets, unless the tab asked otherwise
     if (demo) {
-      for (const net of group) out.set(net.key, "fresh");
+      for (const net of group) {
+        const d = net.key === network.key ? undefined : demoChecks[net.key];
+        out.set(net.key, d === "unchecked" ? "unchecked" : d === "stale" ? "stale" : "fresh");
+      }
       return out;
     }
     const record = balanceChecksNow();
@@ -128,7 +183,7 @@ export function useUnifiedBalance(address: string | null | undefined, enabled: b
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: the record or the store changed
-  }, [on, group, wallet, demo, network.key, now, tick, shownAccount]);
+  }, [on, group, wallet, demo, demoChecks, network.key, now, tick, shownAccount]);
 
   // The run's state, once its code has loaded (after the page paints).
   useEffect(() => {
@@ -159,12 +214,12 @@ export function useUnifiedBalance(address: string | null | undefined, enabled: b
   const staleKeys = stale.map((n) => n.key).join(",");
   const runReady = run !== null;
   useEffect(() => {
-    if (!runReady || !wallet || demo || !stale.length) return;
+    if (!background || !runReady || !wallet || demo || !stale.length) return;
     void loadRun().then((m) => m.requestBalanceChecks(stale, wallet, { receive: false, auto: true }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- staleKeys: the same networks, not a new array
-  }, [runReady, wallet, demo, staleKeys]);
+  }, [background, runReady, wallet, demo, staleKeys]);
 
-  const active = run?.active ?? null;
+  const active = demo ? demoActive : (run?.active ?? null);
   const unchecked = useMemo(
     () => (states && group ? group.filter((n) => n.key !== active && states.get(n.key) === "unchecked") : []),
     [states, group, active]
@@ -181,6 +236,47 @@ export function useUnifiedBalance(address: string | null | undefined, enabled: b
     });
   }, [wallet, demo, group, states, network.key]);
 
+  const checkOne = useCallback(
+    (key: NetworkKey) => {
+      if (!wallet || !group) return;
+      const net = group.find((n) => n.key === key);
+      if (!net) return;
+      if (demo) {
+        // played back: a moment of checking, then current
+        setDemoActive(key);
+        window.setTimeout(() => {
+          setDemoActive(null);
+          setDemoChecks((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            writeDemoChecks(next);
+            return next;
+          });
+        }, 1_200);
+        return;
+      }
+      void loadRun().then((m) => {
+        setRun(m.balanceRunNow());
+        return m.requestBalanceChecks([net], wallet, { receive: true });
+      });
+    },
+    [wallet, demo, group]
+  );
+
+  const failed = useMemo<ReadonlySet<string>>(() => {
+    if (demo) {
+      const keys = Object.entries(demoChecks).filter(([k, v]) => v === "failed" && k !== network.key && k !== demoActive);
+      return keys.length ? new Set(keys.map(([k]) => k)) : NO_FAILED;
+    }
+    return run?.failed ?? NO_FAILED;
+  }, [demo, demoChecks, demoActive, network.key, run]);
+
+  const checkedAt = useMemo<Readonly<Record<string, number>>>(() => {
+    if (!on || demo) return NO_RECORD;
+    return balanceChecksNow() ?? NO_RECORD;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: the record changed
+  }, [on, demo, tick, shownAccount]);
+
   const refreshOthers = useCallback(() => {
     if (!wallet || demo || !group) return;
     const notesOf = (scope: { chainId: number; pool: string }) => loadWalletNotes(wallet, scope);
@@ -195,8 +291,12 @@ export function useUnifiedBalance(address: string | null | undefined, enabled: b
     states,
     unchecked,
     checking,
-    busy: Boolean(run && (run.active || run.waiting > 0)),
+    busy: demo ? demoActive !== null : Boolean(run && (run.active || run.waiting > 0)),
+    active,
+    failed,
+    checkedAt,
     checkAll,
+    checkOne,
     refreshOthers,
   };
 }

@@ -210,8 +210,9 @@ export type UnifiedTotals = {
 
 /**
  * The total across `group`, and each network's share, priced by `priceOf`.
- * PortfolioView passes its own prices for the network it shows (the same
- * numbers as before) and feedUnitUsd for the rest.
+ * Home (PortfolioView) prices every network the same way, feedUnitUsd with a
+ * stock's live multiplier read from its own chain, so the total is the same
+ * whichever network the wallet is on.
  */
 export function unifiedTotals(
   group: readonly BalanceNetwork[],

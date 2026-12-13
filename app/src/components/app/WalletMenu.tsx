@@ -32,6 +32,9 @@ import { walletDeclined } from "@/lib/walletErrors";
 import { embeddedAvailability, onEmbeddedAvailability, openEmbeddedSheet, signOutEmbedded } from "@/lib/turnkeyBridge";
 import { forgetClaim } from "@/lib/claimLinkStore";
 import { useNetwork } from "./NetworkProvider";
+import { NetworkSelector } from "./NetworkSelector";
+import { TokenLogo } from "./TokenLogo";
+import type { ChainFamily } from "@/lib/networks";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 import { SolanaWalletMenu } from "./SolanaWalletMenu";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
@@ -81,12 +84,17 @@ function walletChainName(id: number): string {
  * The wallet control. While Solana is the network picked it is Solana's
  * (SolanaWalletMenu): the EVM wallet stays connected underneath, untouched.
  */
-export function WalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
+export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
   const { solana } = useNetwork();
-  return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} />;
+  return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} withNetwork={withNetwork} />;
 }
 
-function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
+/**
+ * `withNetwork` (Home): the account control holds the network too. Its mark
+ * carries the network's logo and its menu the network list, as the page has
+ * no network switch of its own.
+ */
+function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
   const { address, isConnected, isConnecting, chainId, demo, connector } =
     useAppAccount();
   const { connect, connectors, isPending, error, variables, reset } = useConnect();
@@ -477,11 +485,14 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors hover:bg-surface ${
+          aria-label={withNetwork ? `Account: ${shortAddress(address)} on ${shownOnFull}` : undefined}
+          className={`flex min-h-[52px] w-full cursor-pointer items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
             open ? "bg-surface" : ""
           }`}
         >
-          <AddressSeal address={address} size={34} />
+          <NetworkBadge show={withNetwork && !starknet} family={network.family} label={network.label}>
+            <AddressSeal address={address} size={34} />
+          </NetworkBadge>
           <span className="min-w-0 flex-1">
             <span className="tnum block truncate text-[14px] font-medium leading-tight text-foreground">
               {shortAddress(address)}
@@ -498,11 +509,14 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${
+          aria-label={withNetwork ? `Account: ${shortAddress(address)} on ${shownOnFull}` : undefined}
+          className={`inline-flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
             open ? "border-line-strong" : "border-line"
           }`}
         >
-          <AddressSeal address={address} size={32} />
+          <NetworkBadge show={withNetwork && !starknet} family={network.family} label={network.label}>
+            <AddressSeal address={address} size={32} />
+          </NetworkBadge>
           <span className="tnum min-w-0 truncate text-[13px] font-medium">
             {shortAddress(address)}
           </span>
@@ -518,8 +532,8 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           aria-label="Wallet"
           className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${
             sidebar
-              ? "bottom-0 left-full ml-5 w-[288px]"
-              : "right-0 top-full mt-2 w-[288px] max-w-[calc(100vw-32px)]"
+              ? "bottom-0 left-full ml-5 max-h-[calc(100dvh-24px)] w-[288px] overflow-y-auto"
+              : "right-0 top-full mt-2 max-h-[calc(100dvh-5rem)] w-[288px] max-w-[calc(100vw-32px)] overflow-y-auto"
           }`}
         >
           <div className="flex items-center gap-3 px-2.5 pb-3 pt-2.5">
@@ -542,6 +556,11 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
               {copied ? <CheckGlyph /> : <CopyGlyph />}
             </button>
           </div>
+          {withNetwork && !starknet && (
+            <div className="px-1 pb-2">
+              <NetworkSelector inline />
+            </div>
+          )}
           {embedded && <GloamSolanaRow />}
           {!starknet && isTempoFeeChain(network.chainId) && !demo && (
             <TempoFeeRow
@@ -774,6 +793,19 @@ function MenuLink({
       <span className="text-mute">{icon}</span>
       {children}
     </Link>
+  );
+}
+
+/** The account mark with the network's logo at its corner, when the account control holds the network. */
+function NetworkBadge({ show, family, label, children }: { show: boolean; family: ChainFamily; label: string; children: ReactNode }) {
+  if (!show) return <>{children}</>;
+  return (
+    <span className="relative inline-flex shrink-0">
+      {children}
+      <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-panel">
+        <TokenLogo id={family} symbol={label} size={14} network />
+      </span>
+    </span>
   );
 }
 

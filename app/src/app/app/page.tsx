@@ -13,8 +13,7 @@ export default function AppHomePage() {
   return (
     <AppShell
       title="Home"
-      subtitle="Your private balance and your public wallet, side by side."
-      subtitleTempo="Private stablecoin payments for people and agents. Your private balance and your public wallet, side by side."
+      headRow
       subtitleSolana="Your private balance and your Solana wallet, side by side."
       subtitleStarknet="Your private balance on Starknet, and what sits on your Starknet account."
       actions={<PortfolioHelp />}

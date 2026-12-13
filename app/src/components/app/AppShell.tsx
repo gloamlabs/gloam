@@ -10,6 +10,7 @@ import { AutoSwitchNetwork } from "./AutoSwitchNetwork";
 import { PasskeyGate } from "./PasskeyGate";
 import { NetworkSelector } from "./NetworkSelector";
 import { useNetwork } from "./NetworkProvider";
+import { useAppAccount } from "@/lib/demo";
 import { FeeRiseNotice } from "./FeeRiseNotice";
 import { ReceivedNotice } from "./ReceivedNotice";
 import { TestFundsNotice } from "./TestFundsNotice";
@@ -399,6 +400,7 @@ export function AppShell({
   subtitleStarknet,
   actions,
   actionsSolana,
+  headRow = false,
   placeholder = false,
 }: {
   children: ReactNode;
@@ -414,6 +416,8 @@ export function AppShell({
   actions?: ReactNode;
   /** The controls on Solana; left unset, an EVM page's controls are not shown there. */
   actionsSolana?: ReactNode;
+  /** With no subtitle shown, the title and its controls share one line on a phone too (Home's help). */
+  headRow?: boolean;
   /** A stand-in shown while the page itself loads (app/app/vault/loading): not counted as a view. */
   placeholder?: boolean;
 }) {
@@ -422,6 +426,12 @@ export function AppShell({
   const { network, settled: networkSettled, solana, starknet } = useNetwork();
   // Solana and Starknet are not EVM networks: the EVM side's sections, controls and notices step aside.
   const offEvm = solana || starknet;
+  const account = useAppAccount();
+  // Home adds up every network, so it has no network switch of its own: the account control
+  // (WalletMenu) holds the network with the address. Signed out, or with the wallet on another
+  // chain, the switch stays where it is. Other pages keep theirs.
+  const accountHoldsNetwork =
+    pathname === "/app" && !offEvm && account.isConnected && Boolean(account.address) && account.chainId === network.chainId;
   const [open, setOpen] = useState(false);
 
   // Tokenized-stock Markets only exists on Robinhood Chain testnet. On Tempo
@@ -488,8 +498,8 @@ export function AppShell({
         <div className="flex items-center justify-between px-2 pb-5 pt-2">
           <Logo size={24} />
         </div>
-        <NetworkSelector />
-        <nav className="-mx-1 mt-4 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3" aria-label="Product">
+        {!accountHoldsNetwork && <NetworkSelector />}
+        <nav className={`-mx-1 ${accountHoldsNetwork ? "" : "mt-4"} flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3`} aria-label="Product">
           <ProductNav items={navItems} pathname={pathname} size="desktop" />
         </nav>
         <div className="flex flex-col gap-0.5">
@@ -502,7 +512,7 @@ export function AppShell({
             active={false}
           />
           <div className="mt-2 border-t border-line pt-3">
-            <WalletMenu />
+            <WalletMenu withNetwork={accountHoldsNetwork} />
           </div>
         </div>
       </aside>
@@ -513,7 +523,7 @@ export function AppShell({
           {/* Under 360px wide the mark alone, so the wallet and menu still fit on one line. */}
           <Logo size={22} className="shrink-0 max-[359px]:[&>span]:hidden" />
           <div className="flex min-w-0 items-center gap-1.5">
-            <WalletMenu />
+            <WalletMenu withNetwork={accountHoldsNetwork} />
             <button
               type="button"
               className="grid h-10 w-10 place-items-center rounded-full text-foreground transition-colors hover:bg-surface"
@@ -533,8 +543,8 @@ export function AppShell({
         </div>
         {open && (
           <div className="h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line bg-background px-4 pb-8 pt-4">
-            <NetworkSelector />
-            <nav className="mt-4 flex flex-col gap-0.5" aria-label="Product mobile">
+            {!accountHoldsNetwork && <NetworkSelector />}
+            <nav className={`${accountHoldsNetwork ? "" : "mt-4"} flex flex-col gap-0.5`} aria-label="Product mobile">
               <ProductNav items={navItems} pathname={pathname} size="sheet" onNavigate={() => setOpen(false)} />
               <div className="mt-2 border-t border-line pt-2" />
               <NavLink
@@ -575,7 +585,7 @@ export function AppShell({
           )}
           {/* in the first paint, hidden or shown before the app's JavaScript runs: nothing below it moves */}
           {/* no fade on the title: it paints with the page, not after the app's JavaScript frees the phone */}
-          <div className="gl-pagehead mb-6 gap-4 sm:mb-8">
+          <div className={`gl-pagehead mb-6 gap-4 sm:mb-8 ${headRow && !shownSubtitle ? "gl-pagehead-row" : ""}`}>
             <div>
               <h1 className="t-display-m text-foreground">{title}</h1>
               {shownSubtitle && (
