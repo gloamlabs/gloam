@@ -2,15 +2,17 @@
 
 /**
  * The overview, top to bottom: money moved, cash in and cash out (shielded
- * volume), then held now, people and revenue; money moved in against out; one row per network
- * and the latest vault activity. Everything else sits in the other tabs, and
+ * volume), then held now, people and revenue; money moved in against out; one row per network;
+ * on mainnet the fees waiting in the vaults for collectFees (read on its own);
+ * and the latest vault activity, 25 at a time. Everything else sits in the other tabs, and
  * the rest of the detail under "More figures", closed.
  */
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { FEED_PAGE, feedCursor, mergeFeed } from "@/lib/adminFeed";
 import { getNetwork, solanaSlot } from "@/lib/networks";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { solAccountUrl, solDeposited, type SolanaMetrics } from "@/lib/solanaRings/metrics";
-import { snAccountUrl, snDeposited, STARKNET_ADMIN_ON, type StarknetMetrics } from "@/lib/starknetPrivacy/metrics";
+import { snAccountUrl, snDeposited, STARKNET_ADMIN_ON, type AdminFeedRow, type StarknetMetrics } from "@/lib/starknetPrivacy/metrics";
 import { shortAddress } from "@/lib/chain";
 import { HowItWorks } from "@/components/ui/HowItWorks";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
@@ -19,6 +21,7 @@ import { MAINNET_DAY, adminName, flowPricing, type Tab } from "../data";
 import { fmtAmount, fmtDay, fmtUsd, fmtUsdBig, fmtWhen, n } from "../format";
 import { sideMoneyDays, type Side } from "../side";
 import { BarChart, DataTable, Note, Notice, Panel } from "../ui";
+import { FeesWaiting } from "../FeesWaiting";
 import { PeopleOff } from "./Wallets";
 
 type Go = (t: Tab) => void;
@@ -229,16 +232,90 @@ export function OverviewTab({ side }: { side: Side; go: Go }) {
         </Note>
       </Panel>
 
-      <Panel title="Recent activity" sub="The newest vault transactions. Private payments carry no public amount.">
-        {oc ? (
-          <RecentActivity rows={side.recentTx} name={adminName} solanaName={sol?.label} starknetName={sn?.label} />
-        ) : (
+      {isMain && <FeesWaiting />}
+
+      {oc ? (
+        <ActivityPanel key={side.env} side={side} solanaName={sol?.label} starknetName={sn?.label} />
+      ) : (
+        <Panel title="Recent activity" sub={ACTIVITY_SUB}>
           <div role="status" aria-label="Reading the chains" className="gl-skeleton h-[200px] rounded-[14px]" />
-        )}
-      </Panel>
+        </Panel>
+      )}
 
       <MoreFigures side={side} sol={sol} sn={sn} moves={moves} />
     </>
+  );
+}
+
+const ACTIVITY_SUB = "The newest vault transactions. Private payments carry no public amount.";
+
+type ActivityPage = { rows: AdminFeedRow[]; more: boolean; kept: number; cap: number };
+
+/**
+ * The newest vault transactions: the 25 newest from the metrics read, and Show
+ * more for 25 at a time further back (api/admin/activity, from the feed kept
+ * with the same read). What was shown stays shown when the next read brings
+ * newer rows in at the top, so no row is skipped between pages. A private
+ * payment or swap shows its asset and amount as Hidden, as before.
+ */
+function ActivityPanel({ side, solanaName, starknetName }: { side: Side; solanaName?: string; starknetName?: string }) {
+  const base = side.recentTx;
+  const [older, setOlder] = useState<AdminFeedRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [end, setEnd] = useState<{ kept: number; cap: number } | null>(null);
+  const rows = useMemo(() => (older.length ? mergeFeed(base, older) : base), [base, older]);
+  // fewer than a page from the read is every row there is
+  const canMore = !end && rows.length >= FEED_PAGE;
+
+  const showMore = async () => {
+    const last = rows.at(-1);
+    if (!last || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const q = new URLSearchParams({ env: side.env, limit: String(FEED_PAGE), after: feedCursor(last) });
+      const res = await fetch(`/api/admin/activity?${q}`, { credentials: "include", cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: ActivityPage; error?: { message?: string } } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setErr(json?.error?.message ?? `Could not read more activity (${res.status})`);
+        return;
+      }
+      const page = json.data;
+      setOlder(mergeFeed(rows, page.rows));
+      if (!page.more) setEnd({ kept: page.kept, cap: page.cap });
+    } catch {
+      setErr("Network error reading more activity");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Recent activity" sub={ACTIVITY_SUB}>
+      <RecentActivity rows={rows} limit={rows.length} name={adminName} solanaName={solanaName} starknetName={starknetName} />
+      {err && (
+        <div className="mt-4">
+          <Notice tone="danger">{err}</Notice>
+        </div>
+      )}
+      {(canMore || end) && rows.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="tnum text-[13px] text-mute">
+            {end
+              ? end.kept >= end.cap
+                ? `Showing ${n(rows.length)}. The newest ${n(end.cap)} are kept here; older ones are on each network's explorer.`
+                : `Showing all ${n(rows.length)}.`
+              : `Showing the newest ${n(rows.length)}`}
+          </p>
+          {canMore && (
+            <button type="button" onClick={() => void showMore()} disabled={busy} aria-busy={busy} className="btn btn-ghost btn-sm">
+              {busy ? "Reading…" : `Show ${FEED_PAGE} more`}
+            </button>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }
 
