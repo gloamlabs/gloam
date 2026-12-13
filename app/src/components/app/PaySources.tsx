@@ -40,8 +40,9 @@ export function useSourcesElsewhere(symbol: string | null): SourceRow[] {
 }
 
 /**
- * The other networks' balances, each with "Pay from Base" (or "Cash out
- * from"). Renders nothing when there are none.
+ * The other networks' balances, one row per network with what it holds and a
+ * button that opens this form there ("Pay from here", named in full for screen
+ * readers). Renders nothing when there are none.
  */
 export function SourcesElsewhere({
   rows,
@@ -54,23 +55,35 @@ export function SourcesElsewhere({
 }) {
   const { setNetworkKey } = useNetwork();
   if (rows.length === 0) return null;
+  const nets: { key: NetworkKey; name: string; family: string; held: SourceRow[] }[] = [];
+  for (const r of rows) {
+    const at = nets.find((n) => n.key === r.key);
+    if (at) at.held.push(r);
+    else nets.push({ key: r.key, name: r.name, family: r.family, held: [r] });
+  }
+  const amount = (r: SourceRow) => `${displayAmount(r.amount, r.decimals)} ${r.symbol}`;
   return (
-    <div className="mt-3 rounded-[14px] border border-line">
+    <div className="mt-3 rounded-[14px] border border-line bg-panel">
       <p className="px-4 pb-1 pt-3 text-[12.5px] text-mute">{title}</p>
       <ul className="divide-y divide-line">
-        {rows.map((r) => (
-          <li key={`${r.key}-${r.symbol}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
-            <TokenLogo id={r.logoId} symbol={r.symbol} size={22} />
-            <span className="min-w-0 flex-1 text-[13.5px] text-foreground">
-              <span className="tnum">{displayAmount(r.amount, r.decimals)}</span> <span className="text-mute">{r.symbol}</span>
-              <span className="block text-[12px] text-mute">{r.name}</span>
+        {nets.map((n) => (
+          <li key={n.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+            <TokenLogo id={n.family} symbol={n.name} size={24} network />
+            <span className="min-w-[11rem] flex-1">
+              <span className="block text-[13.5px] text-foreground">{n.name}</span>
+              <span className="tnum block text-[12.5px] text-mute">
+                {n.held.length <= 2
+                  ? n.held.map(amount).join(", ")
+                  : `${n.held.slice(0, 2).map(amount).join(", ")} and ${n.held.length - 2} more`}
+              </span>
             </span>
             <button
               type="button"
-              onClick={() => setNetworkKey(r.key)}
+              onClick={() => setNetworkKey(n.key)}
+              aria-label={`${verb} from ${n.name}`}
               className="btn btn-quiet btn-sm h-10 shrink-0 cursor-pointer bg-surface focus-visible:ring-2 focus-visible:ring-foreground/50"
             >
-              {verb} from {r.name}
+              {verb} from here
             </button>
           </li>
         ))}
