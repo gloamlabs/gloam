@@ -23,7 +23,8 @@
  */
 import { formatUnits, isAddress } from "viem";
 import { PQ_PROOF_MAX_BYTES, type ProofSystem } from "@gloamtrade/sdk";
-import { displayAmount, displayAmountText } from "./amountShort";
+import { amountDown, displayAmount, displayAmountNumber, displayAmountText } from "./amountShort";
+import { amountTextError } from "./amountText";
 import type { ChainFamily, GloamNetwork } from "./networks";
 import { ELYSIUM } from "./elysium";
 import { BNB } from "./bnb";
@@ -267,6 +268,95 @@ export function privateBridgeMinNote(network: { key: string; proofSystem?: strin
   const min = privateBridgeMinUsd(network);
   if (min <= BRIDGE_MIN_USD) return null;
   return `Private landing on Ethereum starts at ${min} ${symbol}: the deposit costs about $2 in gas here. On Base it costs cents.`;
+}
+
+/**
+ * Whether the bring-over panel's amount can go on to a price (BridgeIn). Privately
+ * it is the stablecoin that lands: two places at most, at least the network's
+ * private minimum. Otherwise it is what is paid: within the bridge's limits for a
+ * stablecoin, above zero for a coin, and no more than the wallet holds for the
+ * swap on this chain. More than the balance anywhere else is a note, never a
+ * block here: a deposit address can be paid from an exchange.
+ */
+export function bridgeAmountOk(f: { amount: string; privately: boolean; stable: boolean; privateMin: number; overBalance: boolean }): boolean {
+  const n = Number(f.amount);
+  return f.privately
+    ? /^\d+(\.\d{1,2})?$/.test(f.amount) && n >= f.privateMin
+    : (f.stable ? n >= BRIDGE_MIN_USD && n <= BRIDGE_MAX_USD : n > 0) && !f.overBalance;
+}
+
+/**
+ * A coin amount in an estimate or a short balance: six places for a coin, cut
+ * down, so 0.0042 ETH reads "0.0042" and not "<0.01"; two for a stablecoin.
+ */
+export function payAmountText(raw: bigint, decimals: number, stable: boolean): string {
+  return stable ? displayAmount(raw, decimals) : amountDown(raw < BigInt(0) ? BigInt(0) : raw, decimals, 6);
+}
+
+/** The wallet that pays holds less than the amount needs. */
+export interface BridgeShort {
+  /** "Your wallet on Robinhood Chain", "Phantom", "This wallet". */
+  wallet: string;
+  /** What it holds, written for the screen (payAmountText). */
+  holds: string;
+  /** The token it holds and pays in. */
+  paySymbol: string;
+  /** A coin paying for a stablecoin: about how much of the amount's token the balance buys. */
+  buys: string | null;
+}
+
+/**
+ * Why the bring-over panel's main button can't be pressed, in one short line
+ * under the amount, or null when it can or nothing is typed yet. It follows
+ * bridgeAmountOk, then the wallet's balance (`short`, a block when the wallet
+ * signs, a note privately) and the refund address, so a greyed button always
+ * says why.
+ */
+export function bridgeFormReason(f: {
+  /** The amount field, as typed. */
+  amount: string;
+  privately: boolean;
+  /** The amount's token: what lands privately, otherwise what is paid. */
+  symbol: string;
+  /** The amount's token is a dollar stablecoin. */
+  stable: boolean;
+  /** Places the field takes: two privately, the token's own otherwise. */
+  decimals: number;
+  /** The least a private landing takes here (privateBridgeMinUsd). */
+  privateMin: number;
+  short: BridgeShort | null;
+  /** The refund address a deposit address needs is missing or too short: that chain's name, and whether anything is typed. */
+  refund: { name: string; typed: boolean } | null;
+}): string | null {
+  const text = f.amount.trim();
+  if (text === "" || text === ".") return null;
+  const typo = amountTextError(text, f.decimals);
+  if (typo) return typo;
+  if (text.includes(",")) return "Leave out the commas, like 1250.50.";
+  if (f.privately && !/^\d+(\.\d{1,2})?$/.test(text)) {
+    return `Type it like ${text.startsWith(".") ? `0${text}` : `${text.replace(/\.$/, "")}.00`}.`;
+  }
+  const n = Number(text);
+  if (f.privately) {
+    if (n < f.privateMin) return `At least ${displayAmountNumber(f.privateMin)} ${f.symbol}.`;
+  } else if (f.stable) {
+    if (n < BRIDGE_MIN_USD) return `At least ${displayAmountNumber(BRIDGE_MIN_USD)} ${f.symbol}.`;
+    if (n > BRIDGE_MAX_USD) return `At most ${displayAmountNumber(BRIDGE_MAX_USD)} ${f.symbol}.`;
+  } else if (!(n > 0)) {
+    return "Type an amount above 0.";
+  }
+  if (f.short) {
+    const s = f.short;
+    return s.buys
+      ? `${s.wallet} holds about ${s.holds} ${s.paySymbol}, enough for about ${s.buys} ${f.symbol}.`
+      : `${s.wallet} holds ${s.holds} ${s.paySymbol}.`;
+  }
+  if (f.refund) {
+    return f.refund.typed
+      ? `Check your ${f.refund.name} address. It looks too short.`
+      : `Add your ${f.refund.name} address below. A failed transfer comes back to it.`;
+  }
+  return null;
 }
 
 const CHAIN_NAMES = new Map<number, string>([
