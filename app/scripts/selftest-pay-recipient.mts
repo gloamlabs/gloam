@@ -8,6 +8,8 @@
  * Run from app/:  pnpm dlx tsx scripts/selftest-pay-recipient.mts
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { ensNormalizeLoaded, loadEnsNormalize } from "../src/lib/ensNormalize";
 import {
   cashOutHandoff,
   classifyPayRecipient,
@@ -27,6 +29,38 @@ async function test(name: string, fn: () => void | Promise<void>) {
 
 const VITALIK = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
 const kind = (s: string) => classifyPayRecipient(s).kind;
+
+// ENS normalization (lib/ensNormalize) is not in the app's first scripts: it loads on the
+// first text shaped like a name. Before it has, such text counts as a name, lowercased.
+await test("before ENS normalization loads, a name-shaped text is a name, lowercased, and starts the load", async () => {
+  assert.equal(ensNormalizeLoaded(), null, "not loaded by importing the classifier");
+  assert.deepEqual(classifyPayRecipient("  Vitalik.ETH "), { kind: "ens", name: "vitalik.eth" });
+  // ASCII with a character no ENS name can hold is never one, loaded or not
+  assert.equal(kind("https://gloam.trade/app"), "other");
+  assert.equal(kind("a\u0000b.eth"), "other");
+  assert.equal(kind("pay<me>.eth"), "other");
+  assert.equal(ensCandidate("foo bar.eth"), null);
+  await loadEnsNormalize();
+  assert.notEqual(ensNormalizeLoaded(), null, "the first name-shaped text loaded it");
+});
+
+await test("the classifier and the lookup never import the normalizer up front", () => {
+  const src = readFileSync(new URL("../src/lib/payRecipient.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /import \{[^}]*\bnormalize\b[^}]*\} from "viem\/ens"/, "payRecipient");
+  assert.match(src, /import \{ ensNormalizeLoaded, loadEnsNormalize \} from "\.\/ensNormalize";/);
+  const hook = readFileSync(new URL("../src/hooks/useEnsAddress.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(hook, /from "viem\/ens"/, "useEnsAddress");
+  // a lookup normalizes first; a name normalization refuses has no address
+  assert.match(hook, /loadEnsNormalize\(\)\s*\n\s*\.then\(\(normalize\) => normalize\(name\)\)\s*\n\s*\.then\(\s*\n\s*\(normalized\) =>\s*\n\s*resolveEnsForChain\(\s*\n\s*normalized,/);
+  assert.match(hook, /\(\) => \(\{ status: "none" \}\) as const/);
+  const lazy = readFileSync(new URL("../src/lib/ensNormalize.ts", import.meta.url), "utf8");
+  assert.match(lazy, /import\("viem\/ens"\)/);
+  // Pay reads the To field again once it has loaded, and its first request link with it
+  const move = readFileSync(new URL("../src/components/app/MoveView.tsx", import.meta.url), "utf8");
+  assert.match(move, /const ensReady = useSyncExternalStore\(onEnsNormalizeLoaded, \(\) => ensNormalizeLoaded\(\) !== null, \(\) => false\);/);
+  assert.match(move, /useMemo\(\(\) => classifyPayRecipient\(recipientTag\), \[recipientTag, ensReady\]\)/);
+  assert.match(move, /const again = readPaymentRequest\(firstRequestParams, network\.key\);/);
+});
 
 await test("empty or blank text is empty", () => {
   assert.equal(kind(""), "empty");

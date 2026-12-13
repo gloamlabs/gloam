@@ -16,6 +16,7 @@ import { claimNativeSymbol, claimNeedsWalletApp, claimSignInLine, emailClaimOn }
 import { assetLabel, formatAssetAmount } from "@/lib/shield";
 import { TokenLogo } from "@/components/app/TokenLogo";
 import { chainLogoSrc } from "@/lib/chainLogo";
+import { logoImg } from "@/lib/logoImage";
 import { SHORT_CLAIM_PREFIX, readShortClaim } from "@gloamtrade/sdk";
 import { claimBodyFromHash, claimBodyIn, decodeClaim, type ClaimRead, type SolanaClaimHead } from "@/lib/solanaRings/claimLink";
 import { SolanaClaimLanding } from "@/components/app/SolanaClaimLanding";
@@ -332,7 +333,7 @@ export default function ClaimPage() {
                     </div>
                     <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-surface py-1.5 pl-1.5 pr-3.5 text-[14px] text-soft">
                       {/* eslint-disable-next-line @next/next/no-img-element -- small local logo */}
-                      <img src={chainLogoSrc(getNetwork(view.net).chainId)} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full object-cover" />
+                      <img {...logoImg(chainLogoSrc(getNetwork(view.net).chainId), 22)} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full object-cover" />
                       On {getNetwork(view.net).label}
                     </p>
                   </>

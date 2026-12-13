@@ -11,6 +11,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Mark } from "@/components/Logo";
 import { Spinner } from "@/components/ui/Spinner";
 import { chainLogoSrc } from "@/lib/chainLogo";
+import { logoImg } from "@/lib/logoImage";
 
 /** A network on the route (by its chain id or its own logo), or the private balance at the end. */
 export type RouteStop = { name: string; chainId?: number; logo?: string; private?: boolean };
@@ -30,13 +31,13 @@ function StopLogo({ stop }: { stop: RouteStop }) {
       {stop.chainId !== undefined ? (
         <>
           {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-          <img src={chainLogoSrc(stop.chainId)} alt="" width={SIZE} height={SIZE} className="h-full w-full object-cover dark:hidden" />
+          <img {...logoImg(chainLogoSrc(stop.chainId), SIZE)} alt="" width={SIZE} height={SIZE} className="h-full w-full object-cover dark:hidden" />
           {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-          <img src={chainLogoSrc(stop.chainId, true)} alt="" width={SIZE} height={SIZE} className="hidden h-full w-full object-cover dark:block" />
+          <img {...logoImg(chainLogoSrc(stop.chainId, true), SIZE)} alt="" width={SIZE} height={SIZE} className="hidden h-full w-full object-cover dark:block" />
         </>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element -- small local logos
-        <img src={stop.logo} alt="" width={SIZE} height={SIZE} className="h-full w-full object-cover" />
+        <img {...logoImg(stop.logo, SIZE)} alt="" width={SIZE} height={SIZE} className="h-full w-full object-cover" />
       )}
     </span>
   );

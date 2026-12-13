@@ -71,6 +71,24 @@ test("the zero address is refused", () => {
   assert.ok(r?.problems.some((p) => p.includes("zero address")));
 });
 
+// ENS normalization (lib/ensNormalize) loads on the first name it meets. A link read before
+// it has holds the name lowercased; MoveView reads its first request again once it is there.
+{
+  const { ensNormalizeLoaded, loadEnsNormalize } = await import("../src/lib/ensNormalize");
+  const bad = "https://gloam.trade/app/vault?tab=move&mode=pay#to=bad_name.eth&chain=robinhood";
+  if (!ensNormalizeLoaded()) {
+    const early = read(bad);
+    assert.equal(early?.to, "bad_name.eth", "before it loads: the name as written, lowercased");
+    assert.equal(early?.toKind, "ens");
+  }
+  await loadEnsNormalize();
+  const late = read(bad);
+  assert.equal(late?.to, null, "once it has: a name normalization refuses is left out");
+  assert.ok(late?.problems.some((p) => p.includes("not a Gloam address, a 0x address or an ENS name")), late?.problems.join(" | "));
+  passed++;
+  console.log("ok  a name read before ENS normalization loaded is read again once it has (MoveView)");
+}
+
 test("an ENS name is normalized and marked as a wallet", () => {
   const r = read("https://gloam.trade/app/vault?tab=move&mode=pay#to=Vitalik.ETH&amount=1.5&asset=USDG&chain=robinhood");
   assert.equal(r?.to, "vitalik.eth");

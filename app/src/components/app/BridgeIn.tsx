@@ -57,6 +57,7 @@ import { SuccessReceipt } from "./SuccessModal";
 import { displayAmount, displayAmountNumber, displayAmountText, typedAmount } from "@/lib/amountShort";
 import { amountChars } from "@/lib/amountText";
 import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
+import { logoImg } from "@/lib/logoImage";
 
 const noopSubscribe = () => () => {};
 const noop = () => {};
@@ -135,9 +136,9 @@ export function ChainLogo({ id, size = 24, className = "" }: { id: number; size?
   return (
     <span className={`relative inline-block shrink-0 overflow-hidden rounded-full ${className}`} style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogo(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogo(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }
@@ -145,7 +146,7 @@ export function ChainLogo({ id, size = 24, className = "" }: { id: number; size?
 export function TokenMark({ src, size = 20 }: { src: string; size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- small local logos
-    <img src={src} alt="" width={size} height={size} className="shrink-0 rounded-full" style={{ width: size, height: size }} />
+    <img {...logoImg(src, size)} alt="" width={size} height={size} className="shrink-0 rounded-full" style={{ width: size, height: size }} />
   );
 }
 

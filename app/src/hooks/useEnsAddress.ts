@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
+import { loadEnsNormalize } from "@/lib/ensNormalize";
 import { getNetwork } from "@/lib/networks";
 import { publicClientFor } from "@/lib/rhClient";
 import { isContractCode, resolveEnsForChain } from "@/lib/payRecipient";
@@ -27,6 +28,8 @@ type Result = Exclude<EnsLookup, { status: "idle" } | { status: "loading" }>;
  * network's own RPC list (lib/networks, lib/rpcList). Waits for the text to
  * settle, drops an answer for a name or network that has since changed, and
  * treats any failure as "no address". Pass null when the text is not a name.
+ * The name is normalized first (lib/ensNormalize, loaded here if it is not yet),
+ * and a name normalization refuses has no address.
  */
 export function useEnsAddress(name: string | null, chainId: number): EnsLookup {
   const [state, setState] = useState<{ key: string; result: Result } | null>(null);
@@ -37,24 +40,31 @@ export function useEnsAddress(name: string | null, chainId: number): EnsLookup {
     let stale = false;
     const timer = window.setTimeout(() => {
       const client = publicClientFor(getNetwork("ethereum-mainnet"));
-      void resolveEnsForChain(
-        name,
-        chainId,
-        {
-          read: (n, coinType) => client.getEnsAddress({ name: n, coinType }),
-          isContract: async (address) => isContractCode(await client.getCode({ address })),
-        },
-        () => stale
-      ).then((r) => {
-        if (stale) return;
-        const result: Result =
-          r.status === "found"
-            ? { status: "found", name, address: r.address, source: r.source }
-            : r.status === "unsafe"
-              ? { status: "unsafe", name, address: r.address }
-              : { status: "none", name };
-        setState({ key: `${chainId}:${name}`, result });
-      });
+      void loadEnsNormalize()
+        .then((normalize) => normalize(name))
+        .then(
+          (normalized) =>
+            resolveEnsForChain(
+              normalized,
+              chainId,
+              {
+                read: (n, coinType) => client.getEnsAddress({ name: n, coinType }),
+                isContract: async (address) => isContractCode(await client.getCode({ address })),
+              },
+              () => stale
+            ),
+          () => ({ status: "none" }) as const
+        )
+        .then((r) => {
+          if (stale) return;
+          const result: Result =
+            r.status === "found"
+              ? { status: "found", name, address: r.address, source: r.source }
+              : r.status === "unsafe"
+                ? { status: "unsafe", name, address: r.address }
+                : { status: "none", name };
+          setState({ key: `${chainId}:${name}`, result });
+        });
     }, ENS_DEBOUNCE_MS);
     return () => {
       stale = true;

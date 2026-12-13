@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SealedField } from "@/components/ui/SealedField";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
@@ -21,6 +21,8 @@ import {
   type VaultRead,
 } from "@/lib/contractDirectory";
 import { CheckMark, CopyButton, ExplorerLink } from "./VerifyBits";
+
+/* eslint-disable @next/next/no-img-element -- small static logos with their WebP copies (lib/logoImage), not the image service */
 
 /**
  * /verify#contracts: every address behind Gloam, one network at a time, with
@@ -174,7 +176,7 @@ function ChainChoice({ entries, value, onChange }: { entries: DirectoryEntry[]; 
             onClick={() => onChange(e.key)}
             className="gl-chip gl-chip-icon"
           >
-            <Image src={LOGOS[e.network.family]} alt="" width={24} height={24} className="h-6 w-6 rounded-full object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
+            <img {...logoImg(LOGOS[e.network.family], 24)} alt="" width={24} height={24} loading="lazy" decoding="async" className="h-6 w-6 rounded-full object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
             {e.network.label}
             {!e.live && <span className="text-[12px] font-normal opacity-60">Next</span>}
           </button>
@@ -296,7 +298,7 @@ function NetworkCard({ entry, state, onRetry }: { entry: DirectoryEntry; state: 
     <div className="gl-card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4 sm:px-6">
         <div className="flex items-center gap-3">
-          <Image src={LOGOS[n.family]} alt="" width={28} height={28} className="h-7 w-7 rounded-lg object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
+          <img {...logoImg(LOGOS[n.family], 28)} alt="" width={28} height={28} loading="lazy" decoding="async" className="h-7 w-7 rounded-lg object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
           <div>
             <p className="text-[16px] text-foreground">{entry.name}</p>
             <p className="tnum text-[12.5px] text-mute">
