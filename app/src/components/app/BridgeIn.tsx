@@ -16,8 +16,12 @@ import {
   bridgeAmountOk,
   bridgeFormReason,
   payAmountText,
+  paysLandingCoin,
   privateBridgeMinNote,
   privateBridgeMinUsd,
+  privateLandingAllowance,
+  privateLandingFit,
+  privateLandingMax,
   SWAP_GAS_RESERVE_WEI,
   bridgeFeeLines,
   chainLogo,
@@ -35,6 +39,7 @@ import {
   type BridgeShort,
   type BridgeStatus,
   type CostedQuote,
+  type PrivateBridgeError,
   type PrivateBridgeQuote,
 } from "@/lib/bridge";
 import { prepareBridgeNote, settleBridgeNote } from "@/lib/bridgePrivate";
@@ -76,9 +81,21 @@ const ADDRESS_NAME: Record<string, string> = { svm: "Solana", tvm: "Tron", bvm: 
 const SHIELD_CIRCUITS = ["shield"] as const;
 
 type Stage =
-  | { kind: "form"; error: string | null }
+  /** `fit`: the wallet holds too little for `typed`, privately, but covers about `use` (lib/bridge privateLandingFit). */
+  | { kind: "form"; error: string | null; fit?: { typed: string; use: string } }
   | { kind: "loading" }
   | { kind: "address"; quote: BridgeQuote; qr: string | null };
+
+/** The private route's refusal: its words, and what the order needs when the wallet holds too little. */
+class PrivateQuoteError extends Error {
+  need: string | null;
+  have: string | null;
+  constructor(e: PrivateBridgeError) {
+    super(e.message);
+    this.need = typeof e.need === "string" ? e.need : null;
+    this.have = typeof e.have === "string" ? e.have : null;
+  }
+}
 
 /**
  * Paying from the person's own wallet straight into the private balance: a
@@ -824,21 +841,37 @@ function BridgeSheet({
         proof: prep.proof,
       }),
     });
-    const json = (await res.json().catch(() => null)) as { ok: boolean; data?: PrivateBridgeQuote; error?: { message: string } } | null;
-    if (!json?.ok || !json.data) throw new Error(json?.error?.message ?? "Something went wrong. Try again.");
+    const json = (await res.json().catch(() => null)) as { ok: boolean; data?: PrivateBridgeQuote; error?: PrivateBridgeError } | null;
+    if (!json?.ok || !json.data) throw new PrivateQuoteError(json?.error ?? { message: "Something went wrong. Try again." });
     return json.data;
+  }
+
+  /**
+   * The amount the wallet does cover, when the private route said it holds too
+   * little for `typed` and it pays in the stablecoin that lands. The route's
+   * reading of the balance comes first, then the panel's own. Null otherwise.
+   */
+  function walletFit(err: unknown, typed: string): string | null {
+    if (!(err instanceof PrivateQuoteError) || err.need === null || !paysLandingCoin(token, dest.token)) return null;
+    const balance = err.have !== null ? Number(err.have) : srcBalance != null ? Number(formatUnits(srcBalance, token.decimals)) : NaN;
+    return privateLandingFit({ typed: Number(typed), need: Number(err.need), balance, min: privateBridgeMinUsd(network) });
   }
 
   /**
    * Max when the amount is what lands: the whole balance less Relay's real fee, read
    * from a price for the whole balance (/api/bridge/quote, what you pay in), with a
-   * quarter of the fee and a cent kept over for the add on arrival and the price
-   * moving. Was a flat 0.5% (826.32 USDC left 4.13 behind for a 0.23 fee). With no
-   * price it falls back to that 0.5%.
+   * quarter of the fee and a cent kept over for the price moving. Was a flat 0.5%
+   * (826.32 USDC left 4.13 behind for a 0.23 fee). With no price it falls back to that 0.5%.
+   *
+   * That price is the public route's, which delivers to a wallet. The private one
+   * also pays for the deposit on arrival, so the network's allowance for it comes
+   * off too (lib/bridge privateLandingAllowance): without it, 93.31 USDC on Solana
+   * gave a Max of 93.07 on Base that needed 93.34. Still one request.
    */
   async function privateMax(balance: bigint) {
     const whole = Number(formatUnits(balance, token.decimals));
-    const flat = () => setAmount(String(Math.floor(whole * 0.995 * 100) / 100));
+    const allowance = privateLandingAllowance(network);
+    const flat = () => setAmount(privateLandingMax({ whole, publicOut: null, allowance }));
     try {
       const res = await fetch("/api/bridge/quote", {
         method: "POST",
@@ -854,9 +887,7 @@ function BridgeSheet({
       });
       const json = (await res.json()) as { ok: boolean; data?: BridgeQuote };
       const out = json.ok && json.data ? Number(json.data.receive.amount) : NaN;
-      if (!Number.isFinite(out) || out <= 0 || out > whole) return flat();
-      const fee = whole - out;
-      setAmount(String(Math.max(0, Math.floor((whole - fee * 1.25 - 0.01) * 100) / 100)));
+      setAmount(privateLandingMax({ whole, publicOut: Number.isFinite(out) ? out : null, allowance }));
     } catch {
       flat();
     }
@@ -913,9 +944,11 @@ function BridgeSheet({
       once(`private-review:${quote.requestId}`, "bridge_private_review", { source: chain.name, token: token.symbol });
     } catch (err) {
       const msg = err instanceof Error ? err.message.split("\n")[0]! : "";
+      const use = step === "price" ? walletFit(err, amount) : null;
       setPriv({ kind: "idle" });
       setStage({
         kind: "form",
+        ...(use ? { fit: { typed: amount, use } } : {}),
         error:
           step === "connect"
             ? solanaDeclined(msg)
@@ -1294,6 +1327,8 @@ function BridgeSheet({
       : coinWorth
         ? () => setAmount(String(Math.floor(Math.min(coinWorth.out * 0.997, BRIDGE_MAX_USD * 0.99) * 100) / 100))
         : null;
+  // The amount the wallet does cover, offered under the refusal while the amount it was for is still typed.
+  const fitUse = privately && stage.kind === "form" && stage.fit && stage.fit.typed === amount ? stage.fit.use : null;
   const working = priv.kind === "working" ? priv.text : wallet.kind === "loading" ? "Getting a price…" : null;
   const privatePanel = (priv.kind !== "idle" && priv.kind !== "working") || wallet.kind === "review" || wallet.kind === "sent";
   // From the wallet, more than it holds there can't be signed. A deposit address
@@ -1651,9 +1686,28 @@ function BridgeSheet({
             )}
 
             {stage.kind === "form" && stage.error && (
-              <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] leading-relaxed text-danger">
-                {stage.error}
-              </p>
+              <div>
+                <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] leading-relaxed text-danger">
+                  {stage.error}
+                </p>
+                {fitUse && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="tnum text-[12px] text-mute">
+                      Your wallet covers about {displayAmountText(fitUse)} {dest.token.symbol}.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAmount(fitUse);
+                        setStage({ kind: "form", error: null });
+                      }}
+                      className="gl-chip"
+                    >
+                      Use {displayAmountText(fitUse)}
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {canPrivate && (
