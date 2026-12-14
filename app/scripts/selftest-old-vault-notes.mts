@@ -12,7 +12,8 @@
  *  - claimEnvsFor: the sync reads the network's vault and, once it moved, the old one
  *  - reconcileClaims, with no env (as the page runs it): a pending refund note in the old
  *    vault whose money waits at its escrow is read there and marked returning, and the
- *    refund is tried against the old vault's history
+ *    refund is tried against the old vault's history; whether its note was spent is looked
+ *    up in the old vault's logs, kept in the browser (lib/vaultState), not asked of the RPC
  *
  * fetch is stubbed: nothing reaches any host.
  *
@@ -22,7 +23,10 @@ import assert from "node:assert/strict";
 import "./browser-shim.mjs";
 import {
   decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionResult,
+  parseAbi,
   multicall3Abi,
   toFunctionSelector,
   toHex,
@@ -81,6 +85,23 @@ function readOne(to: string, data: Hex): Hex {
   if (sel === SEL.balanceOf) return word(chain.held.get(`0x${arg.slice(26)}`) ?? 0n);
   throw new Error(`fake chain: eth_call ${sel} at ${to}`);
 }
+const TRANSFERRED = parseAbi(["event Transferred(bytes32 indexed nullifier, bytes32[2] newCommitments)"]);
+/** A vault's spends as its logs show them: one Transferred each, a block after the vault's first. */
+function spendLogs(vault: string, from: bigint, to: bigint) {
+  const first = [rh.legacyVault!, { pool: NEW, deployBlock: rh.deployBlock! }].find((v) => same(v.pool, vault))?.deployBlock;
+  if (first === undefined || first + 1n < from || first + 1n > to) return [];
+  return [...(chain.spent.get(vault.toLowerCase()) ?? [])].map((n, i) => ({
+    address: vault,
+    topics: encodeEventTopics({ abi: TRANSFERRED, eventName: "Transferred", args: { nullifier: n as Hex } }),
+    data: encodeAbiParameters([{ type: "bytes32[2]" }], [[word(BigInt(2 * i + 1)), word(BigInt(2 * i + 2))]]),
+    blockNumber: toHex(first + 1n),
+    blockHash: toHex(first + 1n, { size: 32 }),
+    transactionHash: word(BigInt(i + 7)),
+    transactionIndex: "0x0",
+    logIndex: toHex(i),
+    removed: false,
+  }));
+}
 type RpcReq = { id: number; method: string; params?: unknown[] };
 function answer(r: RpcReq): unknown {
   switch (r.method) {
@@ -89,9 +110,12 @@ function answer(r: RpcReq): unknown {
     case "eth_blockNumber":
       return toHex(140_000_000n);
     case "eth_getLogs": {
-      const f = r.params?.[0] as { address?: string | string[] };
-      for (const a of [f?.address ?? []].flat()) chain.logs.push(String(a).toLowerCase());
-      return [];
+      const f = r.params?.[0] as { address?: string | string[]; fromBlock?: Hex; toBlock?: Hex };
+      const addrs = [f?.address ?? []].flat().map((a) => String(a).toLowerCase());
+      for (const a of addrs) chain.logs.push(a);
+      const from = BigInt(f?.fromBlock ?? "0x0");
+      const to = BigInt(f?.toBlock ?? "0x0");
+      return addrs.flatMap((a) => spendLogs(a, from, to));
     }
     case "eth_call": {
       const call = r.params?.[0] as { to?: string; data?: string; input?: string };
@@ -192,8 +216,11 @@ await test("reconcileClaims, as the page runs it: a pre-move swap's refund in th
   const after = getAllNotes().find((n) => n.id === refund.id)!;
   assert.equal(after.refundHeld, "returning", "its money waits at the escrow: the refund is on its way back");
   assert.equal(after.sweepPending, true, "still pending until the refund lands");
-  assert.ok(chain.reads.some((x) => x.to === OLD.toLowerCase() && x.sel === SEL.isSpent), "the old vault's nullifier read");
-  assert.ok(chain.reads.some((x) => x.to === OLD.toLowerCase() && x.sel === SEL.commitmentSeen), "the old vault's commitment read");
+  assert.ok(chain.logs.includes(OLD.toLowerCase()), "the old vault's spends read from its logs");
+  assert.ok(
+    !chain.reads.some((x) => x.sel === SEL.isSpent || x.sel === SEL.spent || x.sel === SEL.commitmentSeen),
+    "no read names the note's nullifier or commitment"
+  );
   assert.ok(!chain.reads.some((x) => x.to === NEW.toLowerCase()), "nothing asked of the new vault for this note");
   // the refund (finishVaultSwapRefund, not awaited by the sync) looks for the escrow's payment in the old vault
   for (let i = 0; i < 50 && !chain.logs.length; i++) await new Promise((r) => setTimeout(r, 20));

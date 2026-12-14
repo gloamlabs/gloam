@@ -12,6 +12,7 @@ import { BNB_BROWSER_ARCHIVE_RPC, isBnbChainId } from "./bnb";
 import { getActiveNetwork, type GloamNetwork } from "./networks";
 import { readTransport } from "./readTransport";
 import { rpcProxyUrl } from "./rpcProxy";
+import { guardVaultReads, withLocalVaultReads } from "./vaultState";
 
 const cache = new Map<number, PublicClient>();
 
@@ -35,6 +36,11 @@ export function archiveOptionsFor(net: { chainId: number; logCanary?: unknown })
  * network switch halfway through can't send the rest of its reads to another
  * chain: several vaults share one address, and a read there answers for the
  * wrong chain without failing.
+ *
+ * In the browser, whether one note is spent or in the vault (isSpent, spent,
+ * commitmentSeen) is answered from the vault's logs kept here (lib/vaultState),
+ * never asked of an RPC: such a read names a note to whoever runs the RPC. The
+ * transport refuses one that went around this client.
  */
 export function publicClientFor(net: Pick<GloamNetwork, "chainId" | "chain" | "historyRpc" | "logCanary">): PublicClient {
   const existing = cache.get(net.chainId);
@@ -44,19 +50,22 @@ export function publicClientFor(net: Pick<GloamNetwork, "chainId" | "chain" | "h
     // the chain's public RPCs in order, one that is down passed over for a while
     // (lib/rpcList); old logs and state from the network's history RPC (lib/readTransport);
     // on BNB Chain, logs older than its public RPCs keep from the archive or the proxy
-    transport: readTransport(
-      net,
-      {
-        timeout: 25_000,
-        retryCount: 2,
-      },
-      archiveOptionsFor(net)
+    transport: guardVaultReads(
+      readTransport(
+        net,
+        {
+          timeout: 25_000,
+          retryCount: 2,
+        },
+        archiveOptionsFor(net)
+      )
     ),
-    // reads made together (spent checks, balances) go out as one Multicall3 call
+    // reads made together (balances, a pool's views) go out as one Multicall3 call
     batch: { multicall: true },
   });
-  cache.set(net.chainId, client);
-  return client;
+  const out = typeof window !== "undefined" ? withLocalVaultReads(client) : client;
+  cache.set(net.chainId, out);
+  return out;
 }
 
 const archiveCache = new Map<number, PublicClient>();

@@ -2,10 +2,12 @@
  * Checking other networks' private balances from Home, in the background
  * (lib/unifiedBalance has the total; lib/balanceChecks the record of when).
  *
- * A check is light on purpose. It asks each vault of the network (and its old
- * vault, once it moved) whether this browser's notes there are spent, all in
- * one batched read (lib/spentCheck), so money paid from another device leaves
- * the total. Asked for by a tap on "Check all networks", it also reads the
+ * A check is light on purpose. It looks up whether this browser's notes in
+ * each vault of the network (and its old vault, once it moved) are spent, so
+ * money paid from another device leaves the total. The lookup is made here,
+ * against the vault's spends kept in this browser (lib/vaultState, through the
+ * read client's isSpent): what goes to the chain is a read of the vault's
+ * recent logs, the same for anyone, never a note's nullifier. Asked for by a tap on "Check all networks", it also reads the
  * network's payment board once if this device never has (lib/autoReceive), so
  * what was sent to your Gloam address there lands. It never walks the chain for
  * deposits or rebuilds a tree: that is the network's own sync, when you open it.
@@ -14,8 +16,9 @@
  * twice with a growing wait, then left for the next time: the reads go to the
  * networks' public RPCs, and gloam.trade's proxy only when those fail
  * (lib/rhClient), so a page never sends a burst. Nothing runs signed out,
- * while the private balance is locked, or in the recording demo. The reads are
- * the ones the network's own sync makes; nothing about a balance is sent.
+ * while the private balance is locked, or in the recording demo. The RPCs see
+ * this IP read a vault's logs and its board, as any visitor's sync does; they
+ * are never told which notes are in the balance.
  */
 import type { Address, Hex, PublicClient } from "viem";
 import { accountShown } from "./accountSlot";

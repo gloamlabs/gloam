@@ -39,7 +39,7 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   {
     who: "Anyone posting to the payment board",
     can: "Post any message under any payment from their own wallet, up to the board's 8 KB limit, as often as they pay gas for. The relay's caps (2 KB a message, and limits per sender, per payment and per IP address) only cover messages the relay sends. The board has no owner and keeps every message, so junk makes your inbox scan read and try more of them.",
-    cannot: "Make a message count as a payment. The app and the SDK count one only when its code opens the commitment it names, and that note is in the vault and unspent. Anything else is skipped.",
+    cannot: "Make a message count as a payment. The app and the SDK count one only when its code opens the commitment it names, and that note is in the vault and unspent. Anything else is skipped. That check is made in your browser, so a message, real or made up, changes nothing your app asks an RPC.",
   },
   {
     who: "The swap routers",
@@ -60,8 +60,8 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   },
   {
     who: "RPC providers",
-    can: "See the reads the app makes through them, including a check on whether one specific payment has been spent.",
-    cannot: "See note secrets, or anything the chain does not already show.",
+    can: "See your IP address read the vault's and the payment board's logs, which every visitor's app reads the same way, and the transactions you send or wait on, such as your own deposit or a payment you just made.",
+    cannot: "Learn which notes are yours from a balance sync or a payment check. Your browser keeps each vault's spends and notes from its public logs and checks your notes against them itself, so it never asks an RPC about one note. They never see note secrets.",
   },
   {
     who: "The Gloam team and contract owner",
@@ -416,8 +416,10 @@ export default function DocsThreatModelPage() {
             : "Mainnet uses the final keys from the 13-contributor ceremony."}
         </li>
         <li>
-          <strong>Read metadata.</strong> Checking whether a specific payment was spent
-          goes through a public RPC, which can tie your IP address to that payment.
+          <strong>Read metadata.</strong> The public RPCs see your IP address wait on
+          the transactions you send, which can tie it to a deposit or a payment you make.
+          Balance syncs and payment checks name no note: your browser checks them
+          against the vault&apos;s logs it keeps.
         </li>
         <li>
           <strong>A team-run owner.</strong> The Gloam Owner Safe, 2 of 3, runs the

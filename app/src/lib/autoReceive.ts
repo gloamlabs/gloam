@@ -15,7 +15,11 @@
  * Each network is read from where the last read stopped (a cursor per signed-in
  * account and vault), a few blocks back in case of a reorg, and at most once a
  * minute. Nothing is sent anywhere: the board is read like any other log, and
- * every payment is checked against the vault before it is counted.
+ * every payment is checked against the vault before it is counted. That check
+ * is made here, against the vault's logs read up to the same block on every
+ * pass (lib/vaultState), never by asking an RPC about the one note: anyone can
+ * post to a Gloam address, and a made-up message must not make this browser
+ * name a note, or read anything it would not have read anyway.
  *
  * A payment already spent when it is found is never saved. If it was posted
  * since this page last read the board, and no note here came from it, the page
@@ -37,9 +41,10 @@ import { fieldToHex, getPoseidon, hexToField } from "./poseidon";
 import { claimNetworkProblem } from "./paymentRequest";
 import { publicClientFor } from "./rhClient";
 import { dataKeyLocked, getAllNotes } from "./noteVault";
-import { isNativeAsset, saveLocalNote, shieldPoolAbi, type LocalNote } from "./shield";
+import { isNativeAsset, saveLocalNote, type LocalNote } from "./shield";
 import { displayAmount } from "./amountShort";
 import { syncShieldTree } from "./treeSync";
+import { syncVaultState } from "./vaultState";
 import { getNetwork, isNetworkKey, type GloamNetwork, type NetworkKey } from "./networks";
 
 /** Fired on window with the payments that just landed, so the page can say so. */
@@ -211,7 +216,15 @@ export async function receiveWaitingPayments(
     const head = await client.getBlockNumber();
     const cursor = readCursor(key);
     const from = cursor != null && cursor > REORG_BLOCKS ? cursor - REORG_BLOCKS : undefined;
-    const memos = await fetchPaymentMemos(client, from, head, net);
+    // The vault's spends and notes are read up to the same block on every pass,
+    // whatever the board holds, and each message is then checked against them
+    // here (lib/vaultState): a message posted to this address, real or made up,
+    // changes nothing this browser asks of the chain.
+    const [memos, vault] = await Promise.all([
+      fetchPaymentMemos(client, from, head, net),
+      syncVaultState(client, net, { head }),
+    ]);
+    if (!vault) return [];
 
     const mine = new Set(
       getAllNotes()
@@ -246,16 +259,13 @@ export async function receiveWaitingPayments(
         if (amount <= 0n) continue;
         commitment = fieldToHex(await noteCommitmentPoseidon(hexToField(pack.secret), amount, pack.asset)).toLowerCase() as Hex;
         if (commitment !== commitmentNamed) continue;
+        // not in the vault: a message that names a note nobody paid in
+        if (!vault.commitmentSeen(commitment)) continue;
         nullifier = fieldToHex(await noteNullifierPoseidon(hexToField(pack.secret), hexToField(commitment))) as Hex;
       } catch {
         continue;
       }
-      const [inVault, spent] = await Promise.all([
-        client.readContract({ address: pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [commitment] }),
-        client.readContract({ address: pool, abi: shieldPoolAbi, functionName: "isSpent", args: [nullifier] }),
-      ]);
-      if (!inVault) continue;
-      if (spent) {
+      if (vault.isSpent(nullifier)) {
         if (readBefore && cursor != null && m.blockNumber != null && m.blockNumber > cursor && !movedFromHere(commitment, nullifier)) {
           movedBack.push({ chainId: net.chainId, pool, asset: pack.asset, amountWei: pack.amountWei, ...(pack.note ? { note: pack.note } : {}) });
         }

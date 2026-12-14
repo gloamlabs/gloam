@@ -1,6 +1,7 @@
 "use client";
 
 import { http, createConfig, createStorage, cookieStorage } from "wagmi";
+import type { Transport } from "viem";
 import { injected } from "wagmi/connectors";
 import { robinhood, robinhoodTestnet } from "./chain";
 import { NETWORK_KEYS, arcMainnet, baseMainnet, baseTestnet, bnbMainnet, elysiumMainnet, elysiumTestnet, ethereumMainnet, ethereumTestnet, getNetwork, tempoMainnet, tempoTestnet } from "./networks";
@@ -14,6 +15,7 @@ import { lazyWalletConnect } from "./walletConnect";
 import { rpcListTransport } from "./rpcList";
 import { rpcProxyUrl } from "./rpcProxy";
 import { SHOW_TESTNETS } from "./showTestnets";
+import { guardVaultReads } from "./vaultState";
 
 const walletConnectFn = lazyWalletConnect();
 
@@ -95,6 +97,11 @@ const pollingInterval: { [id: number]: number } = Object.fromEntries(
   chains.flatMap((c) => (BLOCK_POLL_MS[c.id] ? [[c.id, BLOCK_POLL_MS[c.id]!]] : []))
 );
 
+/** Each chain's transport behind guardVaultReads. */
+function guardEach<T extends Record<number, Transport>>(transports: T): T {
+  return Object.fromEntries(Object.entries(transports).map(([id, t]) => [id, guardVaultReads(t)])) as T;
+}
+
 export const wagmiConfig = createConfig({
   chains,
   connectors: [
@@ -109,7 +116,8 @@ export const wagmiConfig = createConfig({
   // RPC proxy comes after it (lib/rpcProxy): when that one host is blocked or
   // refuses someone's IP, balances still load. Reads only, never a send. On the
   // server rpcProxyUrl is null and the list is the public RPC alone.
-  transports: {
+  // every one refuses a read that names one note of a Gloam vault (lib/vaultState): those are answered in the browser
+  transports: guardEach({
     // Robinhood Chain's public RPC answers JSON-RPC batches: the reads after a wallet
     // connects (balances, allowances, vault state) go out together instead of one by one.
     [robinhoodTestnet.id]: rpcListTransport(robinhoodTestnet.rpcUrls.default.http, { batch: { wait: 16 } }),
@@ -141,7 +149,7 @@ export const wagmiConfig = createConfig({
     // Elysium testnet: Kinetiq's RPC, then Conduit's. Only used once it is a network (registered above).
     [elysiumTestnet.id]: rpcListTransport(elysiumTestnet.rpcUrls.default.http, { batch: { wait: 16 }, retryCount: 2 }),
     ...Object.fromEntries(originChains.map((c) => [c.id, http()])),
-  },
+  }),
   ...(Object.keys(pollingInterval).length ? { pollingInterval } : {}),
   ssr: true,
   storage: createStorage({
