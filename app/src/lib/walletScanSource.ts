@@ -6,22 +6,27 @@
  *   2. If the copy is missing, slow, malformed or fails a check: the vault's
  *      and the board's logs walked here from their first blocks.
  *
- * The copy is used only if
- *   - the tree its inserts (and the blocks after it) rebuild has the root the
- *     pool had at the copy's last block, as lib/treeSync checks a saved leaf
- *     list: no note left out, added or moved; and
- *   - after the scan, what it says about each note found (spent or not) is
- *     what the pool says (spendsMatchPool): a hidden or made-up spend can't
- *     show a spent note as balance, or hide one that isn't spent.
+ * The copy is used only if the tree its inserts (and the blocks after it)
+ * rebuild has the root the pool had at the copy's last block, as lib/treeSync
+ * checks a saved leaf list: no note left out, added or moved.
  * A copy that left out a board message or misstated a depositor could only
  * lose a note from the result, never add one: the scan keeps a note only when
  * its secret opens the commitment on chain.
+ *
+ * What the copy says was spent is taken as it stands. It is never checked note
+ * by note against the pool: asking the pool whether one note is spent tells the
+ * RPC that answers which nullifiers this browser holds (lib/vaultState). The
+ * server can't name a spend of a note it doesn't hold the secret of, so a copy
+ * can't make up a spend of yours; one that hid a real spend would show a spent
+ * note as balance until a payment from it fails on chain. The copy comes from
+ * the same host as the app's own code.
  *
  * Reads go through the app's own read client (lib/rhClient, lib/readTransport),
  * paced (lib/leafIndex walkLogsPaced, and `patient` for the pool's views): a
  * rate limit slows the rebuild instead of ending it or being taken for a copy
  * that doesn't check out, and progress is reported as it goes. The request to the server
- * names only the network; nothing in it says who asks or which notes are theirs.
+ * names only the network; nothing in it says who asks or which notes are theirs,
+ * and no read to the chain names one of their notes either.
  */
 
 import { parseAbi, type Address, type Hex, type Log, type PublicClient } from "viem";
@@ -36,6 +41,7 @@ import {
   numberHistory,
   parseVaultHistory,
   scanEventsOf,
+  type HistoryEvent,
   type HistoryMemo,
   type VaultHistory,
 } from "./vaultHistory";
@@ -59,11 +65,18 @@ export type ScanHistory = {
   from: "copy" | "chain";
 };
 
+/** The vault's events, and the board's messages when they were asked for, as read: what lib/vaultState keeps of a vault, and what a rebuild scans. */
+export type VaultHistoryRead = {
+  events: HistoryEvent[];
+  memos: HistoryMemo[];
+  /** The last block the history covers. */
+  toBlock: bigint;
+  /** The server's copy (checked) and the blocks after it, or the chain walked here. */
+  from: "copy" | "chain";
+};
+
 /** Give up on the server's copy after this long and walk the chain instead (its first read of a network walks the whole history). */
 const COPY_TIMEOUT_MS = 30_000;
-/** isSpent reads in flight at once: batched into multicalls by the read client where the chain has Multicall3, a few at a time where it doesn't. */
-const SPENT_BATCH = 200;
-const SPENT_BATCH_PLAIN = 4;
 /**
  * How a read of the pool's views waits out a rate limit, as walkLogsPaced: from
  * `firstWaitMs`, doubling, at most `maxWaitMs`, given up after `tries` in a row
@@ -72,7 +85,6 @@ const SPENT_BATCH_PLAIN = 4;
 export const VIEW_PACE = { tries: 8, firstWaitMs: 1_000, maxWaitMs: 30_000 };
 
 const POOL_VIEWS_ABI = parseAbi([
-  "function isSpent(bytes32 nullifier) view returns (bool)",
   "function currentRoot() view returns (bytes32)",
   "function isKnownRoot(bytes32 root) view returns (bool)",
   "function nextIndex() view returns (uint256)",
@@ -170,7 +182,8 @@ function fromFloor(memos: HistoryMemo[], floor: bigint | null): HistoryMemo[] {
 
 /**
  * The copy and the blocks after it, if the copy checks out against the pool.
- * Null when it does not; throws when the chain could not be read.
+ * Null when it does not; throws when the chain could not be read. Without
+ * `withBoard` the board's messages are neither kept nor read.
  */
 async function fromCopy(
   client: PublicClient,
@@ -178,10 +191,11 @@ async function fromCopy(
   pool: Address,
   copy: VaultHistory,
   head: bigint,
+  withBoard: boolean,
   onProgress?: (p: ScanProgress) => void
-): Promise<ScanHistory | null> {
+): Promise<VaultHistoryRead | null> {
   const baseTo = BigInt(copy.toBlock);
-  const board = net.payMemo;
+  const board = withBoard ? net.payMemo : null;
   const floor = boardFloor(net, board);
   // read alongside the blocks after the copy: Robinhood's public RPC keeps about ten minutes of past state
   const baseRootP = rootAt(client, pool, baseTo);
@@ -199,7 +213,7 @@ async function fromCopy(
   // the blocks after the copy continue its numbering: a deposit's own leafIndex must agree
   const events = numberHistory(copy.events.concat(tail));
   if (!events) return null;
-  const memos = fromFloor(copy.memos.concat(board ? decodeMemos(boardLogs ?? [], board.emitsPoster) : []), floor);
+  const memos = board ? fromFloor(copy.memos.concat(decodeMemos(boardLogs ?? [], board.emitsPoster)), floor) : [];
   const tailInserts = historyInserts(tail);
   const { root, checkpointRoot, leafCount } = await rootsOfInserts(historyInserts(events), copy.leafCount);
   const baseRoot = await baseRootP;
@@ -213,12 +227,19 @@ async function fromCopy(
     // the node keeps no state at the copy's block: the root must be one the pool made, with nothing after it
     return null;
   }
-  return { events: scanEventsOf(events, memos), toBlock: head > baseTo ? head : baseTo, from: "copy" };
+  return { events, memos, toBlock: head > baseTo ? head : baseTo, from: "copy" };
 }
 
-/** The vault's and the board's whole history, walked here. */
-async function walkAll(client: PublicClient, net: ScanNet, pool: Address, head: bigint, onProgress?: (p: ScanProgress) => void): Promise<ScanHistory> {
-  const board = net.payMemo;
+/** The vault's (and with `withBoard` the board's) whole history, walked here. */
+async function walkAll(
+  client: PublicClient,
+  net: ScanNet,
+  pool: Address,
+  head: bigint,
+  withBoard: boolean,
+  onProgress?: (p: ScanProgress) => void
+): Promise<VaultHistoryRead> {
+  const board = withBoard ? net.payMemo : null;
   const floor = boardFloor(net, board);
   const [poolLogs, boardLogs] = await walkSpans(
     client,
@@ -229,26 +250,28 @@ async function walkAll(client: PublicClient, net: ScanNet, pool: Address, head: 
   // as the chain gives them: a deposit carries its own leafIndex
   const events = decodeHistory(poolLogs ?? []);
   const memos = board ? decodeMemos(boardLogs ?? [], board.emitsPoster) : [];
-  return { events: scanEventsOf(events, memos), toBlock: head, from: "chain" };
+  return { events, memos, toBlock: head, from: "chain" };
 }
 
 /**
- * The vault's history for a rebuild of `net`'s notes, read through `client`.
- * `copy: false` skips the server's copy (after one failed spendsMatchPool).
- * Throws when the chain could not be read, a rate limit only after the walk
- * ran out of tries.
+ * `net`'s vault history, read through `client`: the server's copy when it
+ * checks out, else the chain walked from the vault's first block. With
+ * `board: false` (lib/vaultState) the board's messages are left out.
+ * `copy: false` skips the server's copy. Throws when the chain could not be
+ * read, a rate limit only after the walk ran out of tries.
  */
-export async function readScanHistory(
+export async function readVaultHistory(
   client: PublicClient,
   net: ScanNet,
-  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean } = {}
-): Promise<ScanHistory> {
+  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean; board?: boolean } = {}
+): Promise<VaultHistoryRead> {
   const pool = net.pool;
   if (!pool) throw new Error("This network has no vault yet.");
   if (client.chain && client.chain.id !== net.chainId) {
     // several vaults share one address: another chain's logs would read as this one's
     throw new Error(`Vault read for chain ${client.chain.id} asked for chain ${net.chainId}.`);
   }
+  const withBoard = opts.board !== false;
   const head = client.getBlockNumber({ cacheTime: 0 });
   head.catch(() => undefined);
   if (opts.copy !== false) {
@@ -256,7 +279,7 @@ export async function readScanHistory(
     const copy = await fetchCopy(net, pool);
     if (copy) {
       try {
-        const got = await fromCopy(client, net, pool, copy, await head, opts.onProgress);
+        const got = await fromCopy(client, net, pool, copy, await head, withBoard, opts.onProgress);
         if (got) return got;
       } catch (e) {
         // the chain is turning reads away: walking all of it would only ask it more
@@ -264,85 +287,32 @@ export async function readScanHistory(
       }
     }
   }
-  return walkAll(client, net, pool, await head, opts.onProgress);
+  return walkAll(client, net, pool, await head, withBoard, opts.onProgress);
 }
 
-/**
- * True when the pool says of each note what the history did: spent or not.
- * Read at `block` (the history's last), or at the head where the node keeps no
- * state that far back (a note spent since then reads as a mismatch, and the
- * caller reads the chain itself, which sees that spend too).
- */
-export async function spendsMatchPool(
+/** The vault's history for a rebuild of `net`'s notes (readVaultHistory, with the board), as the scan takes it. */
+export async function readScanHistory(
   client: PublicClient,
-  pool: Address,
-  notes: readonly { nullifier: Hex; spent: boolean }[],
-  block: bigint
-): Promise<boolean> {
-  // one multicall for a batch where the chain has Multicall3; a few calls at a time where it doesn't (Elysium)
-  const batch = client.batch?.multicall && client.chain?.contracts?.multicall3 ? SPENT_BATCH : SPENT_BATCH_PLAIN;
-  const read = async (at: bigint | null) => {
-    const out: boolean[] = [];
-    for (let i = 0; i < notes.length; i += batch) {
-      const part = notes.slice(i, i + batch);
-      out.push(
-        ...(await patient(() =>
-          Promise.all(
-            part.map((n) =>
-              client.readContract({
-                address: pool,
-                abi: POOL_VIEWS_ABI,
-                functionName: "isSpent",
-                args: [n.nullifier],
-                ...(at !== null ? { blockNumber: at } : {}),
-              })
-            )
-          )
-        ))
-      );
-    }
-    return out;
-  };
-  if (!notes.length) return true;
-  let onChain: boolean[];
-  try {
-    onChain = await read(block);
-  } catch (e) {
-    if (isRateLimitError(e)) throw e;
-    onChain = await read(null);
-  }
-  return notes.every((n, i) => Boolean(onChain[i]) === n.spent);
+  net: ScanNet,
+  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean } = {}
+): Promise<ScanHistory> {
+  const got = await readVaultHistory(client, net, opts);
+  return { events: scanEventsOf(got.events, got.memos), toBlock: got.toBlock, from: got.from };
 }
 
-/** What a scan of the history says about the notes it found: spent or not (the SDK's WalletScanResult has this shape). */
-type ScanFound = {
-  notes: readonly { nullifier: Hex; spent: boolean }[];
-  unread: readonly { nullifier: Hex }[];
-};
-
 /**
- * Read `net`'s vault history and scan it with `scan`. When the history came
- * from the server's copy, what the scan found (each note spent or not) is
- * checked against the pool, and on any mismatch the chain is read here and
- * scanned again. The scan itself is the caller's (lib/walletNotes): nothing
- * about the notes leaves this browser.
+ * Read `net`'s vault history and scan it with `scan`. The scan itself is the
+ * caller's (lib/walletNotes): nothing about the notes leaves this browser, and
+ * no note found is asked about on chain afterwards.
  */
-export async function scanVaultHistory<R extends ScanFound>(
+export async function scanVaultHistory<R>(
   client: PublicClient,
   net: ScanNet,
   scan: (events: ScanHistory["events"]) => Promise<R>,
   opts: { onProgress?: (p: ScanProgress) => void } = {}
 ): Promise<{ result: R; from: ScanHistory["from"] }> {
-  const pool = net.pool;
-  if (!pool) throw new Error("This network has no vault yet.");
+  if (!net.pool) throw new Error("This network has no vault yet.");
   const history = await readScanHistory(client, net, opts);
   opts.onProgress?.({ step: "notes" });
-  const result = await scan(history.events);
-  if (history.from === "chain") return { result, from: "chain" };
-  const said = [...result.notes.map((n) => ({ nullifier: n.nullifier, spent: n.spent })), ...result.unread.map((u) => ({ nullifier: u.nullifier, spent: false }))];
-  if (await spendsMatchPool(client, pool, said, history.toBlock)) return { result, from: "copy" };
-  // the copy hid or made up a spend of one of these notes: read the chain here instead
-  const own = await readScanHistory(client, net, { ...opts, copy: false });
-  opts.onProgress?.({ step: "notes" });
-  return { result: await scan(own.events), from: "chain" };
+  return { result: await scan(history.events), from: history.from };
 }

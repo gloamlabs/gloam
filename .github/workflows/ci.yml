@@ -353,6 +353,11 @@ jobs:
           # limits slowing the walk instead of ending it, and progress. A stand-in chain behind
           # the app's own transports, on every network with a vault. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-scan-source.mts
+          # no note leaves the browser: the balance sync and a payment pass check each note
+          # against the vault's logs kept here (lib/vaultState), a made-up payment message makes
+          # the app ask nothing it wouldn't ask anyway, and a read naming a note that went around
+          # the read client is refused before it is sent. A stand-in chain. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-state.mts
 
       # Paying from more than one balance (lib/multiNotePay): the fewest notes, largest
       # first, the change on the last; other assets, networks and busy balances never used;

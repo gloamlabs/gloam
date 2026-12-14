@@ -20,6 +20,8 @@
  *  - the parts of a payment sent from several of the payer's balances land
  *    as one payment, their amounts added up (lib/multiNotePay)
  *  - signed out, nothing is read or saved
+ *  - whether a payment is in the vault, and spent, is looked up in the vault's
+ *    logs here (lib/vaultState): no read to the chain names one note
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
  */
@@ -54,6 +56,7 @@ const nets = await import("../src/lib/networks");
 const auto = await import("../src/lib/autoReceive");
 const sweep = await import("../src/lib/claimSweep");
 const shield = await import("../src/lib/shield");
+const vaultHistory = await import("../src/lib/vaultHistory");
 
 let passed = 0;
 async function test(name: string, fn: () => Promise<void>) {
@@ -86,16 +89,49 @@ void memoEvent;
 
 /** A chain: logs on the board, which commitments the vault holds and which are spent. */
 const chain = { head: 1000n, logs: [] as (Log & { blockNumber: bigint })[], inVault: new Set<string>(), spent: new Set<string>(), reads: [] as [bigint, bigint][] };
+/** Reads that named one note (a nullifier or a commitment): none may reach the chain. */
+const noteReads: string[] = [];
+const word = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as Hex;
+/**
+ * The vault's logs as the chain gives them: a Shielded for each note it holds and a
+ * Transferred for each spend. Every read of the vault gets all of them, set in the
+ * read's first block, so a pass's few blocks read again also see what changed since.
+ */
+function vaultLogs(fromBlock: bigint): Log[] {
+  const at = (i: number, k: string) => ({
+    address: POOL,
+    blockNumber: fromBlock,
+    blockHash: `0x${"cd".repeat(32)}`,
+    transactionHash: word(10_000 + i),
+    transactionIndex: 0,
+    logIndex: i,
+    removed: false,
+    k,
+  });
+  const out: Log[] = [];
+  let i = 0;
+  for (const c of chain.inVault) {
+    const topics = encodeEventTopics({ abi: vaultHistory.POOL_HISTORY_ABI, eventName: "Shielded", args: { commitment: c as Hex, asset: ETH, from: ME } });
+    const data = encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [1n, BigInt(i)]);
+    out.push({ ...at(i++, "s"), topics, data } as never);
+  }
+  for (const n of chain.spent) {
+    const topics = encodeEventTopics({ abi: vaultHistory.POOL_HISTORY_ABI, eventName: "Transferred", args: { nullifier: n as Hex } });
+    const data = encodeAbiParameters([{ type: "bytes32[2]" }], [[word(20_000 + i), word(30_000 + i)]]);
+    out.push({ ...at(i++, "t"), topics, data } as never);
+  }
+  return out;
+}
 const client = {
   getBlockNumber: async () => chain.head,
   getLogs: async (a: { address: Address; fromBlock: bigint; toBlock: bigint }) => {
+    if (a.address.toLowerCase() === POOL.toLowerCase()) return vaultLogs(a.fromBlock);
     if (a.address.toLowerCase() !== BOARD.toLowerCase()) return [];
     chain.reads.push([a.fromBlock, a.toBlock]);
     return chain.logs.filter((l) => l.blockNumber >= a.fromBlock && l.blockNumber <= a.toBlock);
   },
   readContract: async (a: { functionName: string; args: [Hex] }) => {
-    if (a.functionName === "commitmentSeen") return chain.inVault.has(a.args[0].toLowerCase());
-    if (a.functionName === "isSpent") return chain.spent.has(a.args[0].toLowerCase());
+    if (["isSpent", "spent", "commitmentSeen"].includes(a.functionName)) noteReads.push(`${a.functionName}(${a.args[0]})`);
     throw new Error(`unexpected read ${a.functionName}`);
   },
 } as never;
@@ -236,11 +272,12 @@ await test("another tab saving the same payment mid-pass leaves one note", async
   const p = await payment(6_000_000_000_000_000n);
   chain.inVault.add(p.commitment);
   post(p.commitment, await receive.encryptTicketForTag(p.plain, myTag), 1310n);
-  const c = client as unknown as { readContract: (a: { functionName: string; args: [Hex] }) => Promise<unknown> };
-  const real = c.readContract;
+  // the other tab saves it while this pass opens the board's codes (after it listed the notes here)
+  const subtle = crypto.subtle as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  const real = subtle.decrypt!;
   let saved = false;
-  c.readContract = async (a) => {
-    if (!saved && a.functionName === "isSpent" && a.args[0].toLowerCase() === p.nullifier) {
+  Object.defineProperty(subtle, "decrypt", { configurable: true, writable: true, value: async (...a: unknown[]) => {
+    if (!saved) {
       saved = true;
       // the other tab, on older code, saved it under an id of its own
       await shield.saveLocalNote({
@@ -260,14 +297,15 @@ await test("another tab saving the same payment mid-pass leaves one note", async
         source: "local",
       } as never);
     }
-    return real(a);
-  };
+    return real.apply(crypto.subtle, a);
+  } });
   chain.head = 1320n;
   try {
     await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
   } finally {
-    c.readContract = real;
+    delete subtle.decrypt;
   }
+  assert.ok(saved, "the other tab saved it mid-pass");
   assert.equal(mine().filter((n) => n.commitment.toLowerCase() === p.commitment).length, 1, "one note for one payment");
 });
 
@@ -418,6 +456,10 @@ await test("signed out, nothing is read or saved", async () => {
   chain.head = 2100n;
   assert.deepEqual(await auto.receiveWaitingPayments(NET as never, ME, { client, force: true }), []);
   assert.equal(chain.reads.length, reads, "the board isn't even read");
+});
+
+await test("no pass asked the chain about one note: each was checked against the vault's logs", async () => {
+  assert.deepEqual(noteReads, []);
 });
 
 console.log(`\n${passed} auto-receive checks passed`);
