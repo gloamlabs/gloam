@@ -65,12 +65,14 @@ const PROXY_RANGE = 10_000n;
 let proxyDown = false;
 type BoardLog = { block: bigint; topics: Hex[]; data: Hex; tx: Hex; index: number };
 const boardLogs: BoardLog[] = [];
-const inVault = new Set<string>();
-const spent = new Set<string>();
+/** The vault's notes and spends, each with the block its log is in. */
+const inVault = new Map<string, bigint>();
+const spent = new Map<string, bigint>();
 const asked: { host: string; method: string; from?: bigint; to?: bigint; refused?: boolean; address?: string }[] = [];
 const hex = (n: bigint) => `0x${n.toString(16)}`;
 
 const shield = await import("../src/lib/shield");
+const { POOL_HISTORY_ABI } = await import("../src/lib/vaultHistory");
 
 function logsFor(url: string, f: { address?: string; fromBlock?: string; toBlock?: string }): unknown[] {
   const from = BigInt(f.fromBlock ?? "0x0");
@@ -83,15 +85,47 @@ function logsFor(url: string, f: { address?: string; fromBlock?: string; toBlock
   if (addr === USDT.toLowerCase()) {
     return [{ address: USDT, blockNumber: hex(lo), blockHash: `0x${"11".repeat(32)}`, transactionHash: `0x${"22".repeat(32)}`, transactionIndex: "0x0", logIndex: "0x0", data: "0x", topics: [], removed: false }];
   }
+  if (addr === POOL.toLowerCase()) return poolLogs(lo, to);
   if (addr !== BOARD.toLowerCase()) return [];
   return boardLogs
     .filter((l) => l.block >= lo && l.block <= to)
     .map((l) => ({ address: BOARD, blockNumber: hex(l.block), blockHash: `0x${"33".repeat(32)}`, transactionHash: l.tx, transactionIndex: "0x0", logIndex: hex(BigInt(l.index)), data: l.data, topics: l.topics, removed: false }));
 }
 
+const word = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as Hex;
+/** The vault's logs in [lo, to]: a Shielded for each note it holds and a Transferred for each spend. */
+function poolLogs(lo: bigint, to: bigint): unknown[] {
+  const out: unknown[] = [];
+  let i = 0;
+  const log = (block: bigint, topics: Hex[], data: Hex) => {
+    const n = i++;
+    if (block >= lo && block <= to) {
+      out.push({ address: POOL, blockNumber: hex(block), blockHash: `0x${"44".repeat(32)}`, transactionHash: word(50_000 + n), transactionIndex: "0x0", logIndex: hex(BigInt(n)), data, topics, removed: false });
+    }
+  };
+  for (const [c, block] of inVault) {
+    log(
+      block,
+      encodeEventTopics({ abi: POOL_HISTORY_ABI, eventName: "Shielded", args: { commitment: c as Hex, asset: NATIVE, from: NATIVE } }) as Hex[],
+      encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [1n, BigInt(i)])
+    );
+  }
+  for (const [n, block] of spent) {
+    log(
+      block,
+      encodeEventTopics({ abi: POOL_HISTORY_ABI, eventName: "Transferred", args: { nullifier: n as Hex } }) as Hex[],
+      encodeAbiParameters([{ type: "bytes32[2]" }], [[word(60_000 + i), word(70_000 + i)]])
+    );
+  }
+  return out;
+}
+
+/** Every read of the vault that named one note: none may be sent. */
+const noteReads: string[] = [];
 function vaultRead(data: Hex): Hex {
   const call = decodeFunctionData({ abi: shield.shieldPoolAbi, data });
   const arg = String((call.args as readonly unknown[] | undefined)?.[0] ?? "").toLowerCase();
+  if (["commitmentSeen", "isSpent", "spent"].includes(call.functionName)) noteReads.push(`${call.functionName}(${arg})`);
   if (call.functionName === "commitmentSeen") return encodeFunctionResult({ abi: shield.shieldPoolAbi, functionName: "commitmentSeen", result: inVault.has(arg) } as never);
   if (call.functionName === "isSpent") return encodeFunctionResult({ abi: shield.shieldPoolAbi, functionName: "isSpent", result: spent.has(arg) } as never);
   throw new Error(`fake vault: ${call.functionName} not expected`);
@@ -200,7 +234,7 @@ async function payment(asset: Address, wei: bigint) {
   const secret = poseidon.fieldToHex(BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString("hex")}`)) as Hex;
   const commitment = (poseidon.fieldToHex(await notePos.noteCommitmentPoseidon(poseidon.hexToField(secret), wei, asset)) as Hex).toLowerCase() as Hex;
   const plain = pkg.encodeNotePackage(pkg.buildNotePackage({ pool: POOL, asset, amountWei: wei.toString(), secret, commitment, chainId: 56 }));
-  inVault.add(commitment);
+  inVault.set(commitment, HEAD - 1n);
   return { commitment, plain };
 }
 
@@ -279,6 +313,11 @@ await test("with the proxy down too, nothing lands and the cursor stays where it
   assert.equal(cursorValue(), null, "no cursor written over a failed read");
   proxyDown = false;
   void before;
+});
+
+await test("no read sent to an RPC named one note: each was checked against the vault's logs", async () => {
+  assert.deepEqual(noteReads, []);
+  assert.ok(asked.some((a) => a.method === "eth_getLogs" && a.address === POOL.toLowerCase()), "the vault's logs were read");
 });
 
 console.log(`\nselftest-bnb-receive: ${passed} passed`);

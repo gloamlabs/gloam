@@ -14,13 +14,13 @@
  *    names only the network, and the chain read only after the copy's last block,
  *    giving the same history as a walk from the deploy block
  *  - a missing copy (404, 503, a dropped request, not JSON) or a wrong one
- *    (another pool, a changed or missing note, a hidden or made-up spend) falls
- *    back to the walk here
+ *    (another pool, a changed or missing note) falls back to the walk here;
+ *    spends are taken from the copy as it stands, and no request to the chain
+ *    names a note the scan found (lib/vaultState checks them in the browser)
  *  - a rate limit slows a walk and it finishes; reads in flight stay bounded and
  *    drop to one after a rate limit; only a rate limit that never ends fails it;
- *    a rate limit on the pool's views (the root and spend checks) waits too, and
- *    is never taken for a copy that doesn't check out; a chain without Multicall3
- *    gets its spend reads a few at a time
+ *    a rate limit on the pool's views (the root checks) waits too, and is never
+ *    taken for a copy that doesn't check out
  *  - progress: the copy, blocks read up to all of them, the check, the notes
  *  - the same path on every mainnet and testnet with a vault (BNB Chain's server
  *    copy needs GLOAM_RPC_URL_56: without it the server says so and the browser
@@ -260,7 +260,15 @@ let limit: (() => boolean) | null = null;
 /** Answer an eth_call (the pool's views) with HTTP 429 while this says so. */
 let limitCalls: (() => boolean) | null = null;
 let serveCopy: (url: string) => Promise<Response> = async () => new Response("not found", { status: 404 });
-const seen = { getLogs: [] as { address: string; from: bigint; to: bigint; inFlight: number; at: number }[], copy: [] as { url: string; credentials?: string }[], http429: 0 };
+const seen = {
+  getLogs: [] as { address: string; from: bigint; to: bigint; inFlight: number; at: number }[],
+  copy: [] as { url: string; credentials?: string }[],
+  http429: 0,
+  /** Every request body sent to an RPC, as sent. */
+  bodies: [] as string[],
+};
+/** The request bodies sent to an RPC that hold `hex` (a nullifier or a commitment), with or without 0x. */
+const sentWith = (hex: string) => seen.bodies.filter((b) => b.toLowerCase().includes(lc(hex).replace(/^0x/, "")));
 let inFlight = 0;
 let maxInFlight = 0;
 let callsInFlight = 0;
@@ -269,6 +277,7 @@ function resetSeen() {
   seen.getLogs = [];
   seen.copy = [];
   seen.http429 = 0;
+  seen.bodies = [];
   maxInFlight = 0;
   maxCallsInFlight = 0;
 }
@@ -280,6 +289,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return serveCopy(url);
   }
   if (!/^https:\/\//.test(url)) throw new Error(`selftest-wallet-scan-source: no network calls allowed (${url})`);
+  seen.bodies.push(String(init?.body));
   const body = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
   if (Array.isArray(body)) throw new Error("no batches here");
   const isLogs = body.method === "eth_getLogs";
@@ -522,7 +532,7 @@ await test("a wrong copy: the browser walks the chain itself", async () => {
   });
 });
 
-await test("a hidden or made-up spend of a found note: the scan reads the chain itself", async () => {
+await test("spends are taken from the copy as it stands: no read to the chain names a found note", async () => {
   serveCopy = async () => json(copyAtFirst);
   const truth = chain.truth();
   const cashedOut = truth.unshields[0]!.nullifier;
@@ -537,22 +547,20 @@ await test("a hidden or made-up spend of a found note: the scan reads the chain 
   const honest = await source.scanVaultHistory(rhClient, RH, scan);
   assert.equal(honest.from, "copy", "a copy that matches the pool is used");
   assert.deepEqual(honest.result.notes.map((n) => n.spent), [true, true, false]);
+  for (const n of [cashedOut, sent, unspent]) assert.deepEqual(sentWith(n), [], "no request to the chain names a found note");
 
+  // A copy that leaves out a cash out still matches the pool's root (a cash out adds
+  // no note), so that note reads as unspent until a spend of it fails at the vault.
+  // Only the server that serves the app could do this, and it serves the app's code.
+  // A copy that leaves out a transfer does not match: its new notes are missing.
   const hiding = wire(copyAtFirst);
-  hiding.events = hiding.events.filter((e) => !(e.k === "u" && lc(e.n as string) === lc(cashedOut)));
+  hiding.events = hiding.events.filter((e) => !(e.k === "t" && lc(e.n as string) === lc(sent)));
   serveCopy = async () => json(hiding);
+  resetSeen();
   const caught = await source.scanVaultHistory(rhClient, RH, scan);
-  assert.equal(caught.from, "chain", "a hidden cash out: the pool says spent");
+  assert.equal(caught.from, "chain", "a hidden transfer: the copy doesn't match the pool, the browser walks");
   assert.deepEqual(caught.result.notes.map((n) => n.spent), [true, true, false], "the chain's answer");
-
-  const inventing = wire(copyAtFirst);
-  const fake = { ...inventing.events.find((e) => e.k === "u")!, n: unspent, li: 99 };
-  inventing.events.push(fake);
-  inventing.events = history.sortHistory(inventing.events as never) as never;
-  serveCopy = async () => json(inventing);
-  const caught2 = await source.scanVaultHistory(rhClient, RH, scan);
-  assert.equal(caught2.from, "chain", "a made-up spend: the pool says not spent");
-  assert.deepEqual(caught2.result.notes.map((n) => n.spent), [true, true, false]);
+  for (const n of [cashedOut, sent, unspent]) assert.deepEqual(sentWith(n), [], "the walk names no found note either");
 });
 
 await test("429s from the chain slow the walk and it finishes, through the app's own read client", async () => {
@@ -574,7 +582,7 @@ await test("429s from the chain slow the walk and it finishes, through the app's
   assert.ok(progress.every((p, i) => i === 0 || p.done >= progress[i - 1]!.done), "and only goes up");
 });
 
-await test("429s on the pool's views wait: the copy is still used, and the spend check finishes", async () => {
+await test("429s on the pool's views wait: the copy is still used", async () => {
   serveCopy = async () => json(copyAtFirst);
   const truth = chain.truth();
   const said = [...truth.transfers.slice(0, 6), ...truth.unshields.slice(0, 6)].map((x) => x.nullifier);
@@ -587,16 +595,7 @@ await test("429s on the pool's views wait: the copy is still used, and the spend
   assert.ok(seen.http429 > 0, "the pool's views were turned away");
   assert.equal(got.from, "copy", "a rate limit is not a copy that doesn't check out");
   assert.ok(!seen.getLogs.some((g) => g.from === RH.deployBlock), "no walk from the deploy block");
-  // and one that never ends fails as a rate limit, which the card says as a busy network
-  const pace = { ...source.VIEW_PACE };
-  Object.assign(source.VIEW_PACE, { firstWaitMs: 20, maxWaitMs: 80 });
-  resetSeen();
-  limitCalls = () => true;
-  const failed = await source.spendsMatchPool(rhClient, RH.pool!, said.map((n) => ({ nullifier: n, spent: true })), chain.head).catch((e) => e);
-  limitCalls = null;
-  Object.assign(source.VIEW_PACE, pace);
-  assert.ok(isRateLimitError(failed), "a rate limit");
-  assert.ok(seen.http429 >= source.VIEW_PACE.tries, `asked ${source.VIEW_PACE.tries} times first (${seen.http429})`);
+  for (const n of said) assert.deepEqual(sentWith(n), [], "no request names a found note");
 });
 
 await test("what the card says while it looks", () => {
@@ -654,7 +653,7 @@ await test(`the same path on ${keys.length} networks: the copy when it checks ou
   }
 });
 
-await test("a chain without Multicall3 (Elysium): the spend check asks a few at a time, and a 429 slows it", async () => {
+await test("a chain without Multicall3 (Elysium): the copy is used, a 429 slows its check, and no read names a note", async () => {
   const net = nets.getNetwork("elysium-mainnet");
   assert.ok(!net.chain.contracts?.multicall3, "Elysium mainnet has no Multicall3 in its definition");
   // the server keeps a copy of the chain above: this one goes on past its last block
@@ -680,7 +679,7 @@ await test("a chain without Multicall3 (Elysium): the spend check asks a few at 
   limitCalls = null;
   assert.equal(got.from, "copy");
   assert.ok(seen.http429 > 0, "the chain turned reads away");
-  assert.ok(maxCallsInFlight <= 4, `a few calls in flight (${maxCallsInFlight})`);
+  for (const { nullifier } of said) assert.deepEqual(sentWith(nullifier), [], "no request names a found note");
 });
 
 await test("BNB Chain: no server copy without GLOAM_RPC_URL_56 (the route answers 503 and the browser walks)", async () => {

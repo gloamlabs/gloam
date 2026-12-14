@@ -30,6 +30,7 @@ import {
 import { secureFailureOf, secureFailureReason, secureNextStep } from "@/lib/secureRetry";
 import { readDemo } from "@/lib/demoFlag";
 import { syncShieldTree } from "@/lib/treeSync";
+import { syncVaultState } from "@/lib/vaultState";
 import { buildTransferWitness } from "@/lib/proverTransfer";
 import { fieldToBytes32, proveTransferInBrowser } from "@/lib/proveClient";
 import { proveCashOut } from "@/lib/cashOutProof";
@@ -2443,7 +2444,11 @@ export function MoveView() {
     setInbox([]);
     try {
       const client = publicClientFor(network);
-      const memos = await fetchPaymentMemos(client);
+      // the vault's spends and notes are read before any message is opened, the same
+      // read whatever the board holds: each payment below is then checked against
+      // them in this browser (lib/vaultState), so no message decides what is asked
+      const [memos, vault] = await Promise.all([fetchPaymentMemos(client), syncVaultState(client, network)]);
+      if (!vault) throw new Error("This network has no vault yet.");
       const hits: { memo: ScannedMemo; label: string; ticket: string; note?: string }[] = [];
       const seen = new Set<string>();
       for (const m of memos) {
@@ -2461,16 +2466,8 @@ export function MoveView() {
           // already in this balance: it landed on its own (lib/autoReceive) or was claimed here
           if (loadLocalNotes(address, network).some((n) => n.commitment.toLowerCase() === commitment)) continue;
           if (!network.pool || (pack.pool && pack.pool.toLowerCase() !== network.pool.toLowerCase())) continue;
-          const [inVault, spent] = await Promise.all([
-            client.readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [commitment as Hex] }),
-            client.readContract({
-              address: network.pool,
-              abi: shieldPoolAbi,
-              functionName: "isSpent",
-              args: [await paymentNullifier(pack.secret, commitment as Hex)],
-            }),
-          ]);
-          if (!inVault || spent) continue;
+          if (!vault.commitmentSeen(commitment)) continue;
+          if (vault.isSpent(await paymentNullifier(pack.secret, commitment as Hex))) continue;
           seen.add(commitment);
           hits.push({
             memo: m,
