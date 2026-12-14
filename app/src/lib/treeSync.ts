@@ -400,6 +400,20 @@ async function syncOnce(
 }
 
 /**
+ * The root of the tree `items` build, and the root after their first
+ * `checkpointAt` leaves: for checking another copy of the vault's inserts
+ * against the pool the way a saved leaf list is checked here
+ * (lib/walletScanSource, the server's copy of the vault's history).
+ */
+export async function rootsOfInserts(
+  items: RawInsert[],
+  checkpointAt = -1
+): Promise<{ root: Hex; checkpointRoot: Hex | null; leafCount: number }> {
+  const { tree, checkpointRoot } = await buildTree(items, checkpointAt);
+  return { root: tree.root, checkpointRoot, leafCount: tree.leafCount };
+}
+
+/**
  * Rebuild the tree from inserts. `checkpointRoot` is the root after the first
  * `checkpointAt` leaves (the saved copy's part), for checking that copy.
  */

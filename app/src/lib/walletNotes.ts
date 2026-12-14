@@ -38,7 +38,6 @@ import {
   noteSecretFor,
   openWalletNotes,
   passkeyWalletNotes,
-  readWalletScanEvents,
   scanWalletNotes,
   setUpWalletNotes,
   walletNoteKeys,
@@ -51,6 +50,9 @@ import type { Address, Hex, PublicClient } from "viem";
 import { boundAccount, onAccountBound, scopedKey, writableKey } from "./accountSlot";
 import { walletNotesOn, walletNotesSignatureOn } from "./walletNotesFlag";
 import type { LocalNote } from "./shield";
+import type { ScanNet, ScanProgress } from "./walletScanSource";
+
+export type { ScanProgress };
 
 /** The account's wallet-notes state (sealed). */
 export const WALLET_NOTES_KEY = "gloam.walletnotes.v1";
@@ -434,6 +436,22 @@ export function localNoteOf(n: FoundNote, net: { chainId: number; pool: Address 
   };
 }
 
+/** What a rebuild in progress says (WalletNotesCard). */
+export function rebuildProgressText(p: ScanProgress): string {
+  switch (p.step) {
+    case "copy":
+      return "Reading the vault history…";
+    case "chain": {
+      const pct = p.total > 0 ? Math.min(99, Math.floor((p.done / p.total) * 100)) : 0;
+      return `Reading the vault history… ${pct}%`;
+    }
+    case "check":
+      return "Checking it against the vault…";
+    case "notes":
+      return "Looking for your notes…";
+  }
+}
+
 /**
  * Rebuild this account's balance in `net`'s vault from the chain with the
  * root alone: every unspent note found that this browser doesn't hold is added,
@@ -442,11 +460,16 @@ export function localNoteOf(n: FoundNote, net: { chainId: number; pool: Address 
  * the chain shows payments to are kept so those payments open. `deep` tries
  * every deposit in the vault, not just the wallet's and the routers' (slower;
  * finds a deposit Relay made when money was brought over from another chain).
+ *
+ * The vault's history comes from the server's kept copy, checked against the
+ * pool, or from the chain read here (lib/walletScanSource); `onProgress` hears
+ * where it is. A copy that says a found note is spent, or not, when the pool
+ * says otherwise is dropped and the chain is read here instead.
  */
 export async function rebuildFromChain(
   client: PublicClient,
-  net: { chainId: number; pool: Address | null; deployBlock: bigint | null; payMemo: { address: Address; deployBlock: bigint; emitsPoster: boolean } | null; moveRouter?: Address | null },
-  opts: { deep?: boolean } = {},
+  net: ScanNet & { moveRouter?: Address | null },
+  opts: { deep?: boolean; onProgress?: (p: ScanProgress) => void } = {},
 ): Promise<RebuildResult> {
   const keys = await walletNoteKeysNow();
   if (!keys) throw new WalletNotesError("Turn wallet notes on first.", "bad_input");
@@ -454,9 +477,7 @@ export async function rebuildFromChain(
   const pool = net.pool;
   const { getAllNotes } = await vault();
   const { saveLocalNote } = await import("./shield");
-  // the SDK may carry its own viem: the client is the same object either way
-  const sdkClient = client as unknown as Parameters<typeof readWalletScanEvents>[0];
-  const events = await readWalletScanEvents(sdkClient, { pool, fromBlock: net.deployBlock ?? 0n, board: net.payMemo });
+  const { scanVaultHistory } = await import("./walletScanSource");
   const mine = getAllNotes().filter((n) => n.chainId === net.chainId && n.pool?.toLowerCase() === pool.toLowerCase());
   const known = mine
     .filter((n) => n.secret && n.secret !== "0x" && n.scheme !== "keccak")
@@ -465,17 +486,23 @@ export async function rebuildFromChain(
   // move's new note, and a private swap's refund and output notes (lib/vaultSwapRun).
   const { swapRoutersOn } = await import("./vaultSwap");
   const routers = swapRoutersOn(net.chainId).map((r) => r.address);
-  const scan: WalletScanResult = await scanWalletNotes({
-    keys,
-    chainId: net.chainId,
-    pool,
-    events,
-    depositors: opts.deep ? "any" : [keys.account, ...(net.moveRouter ? [net.moveRouter] : []), ...routers],
-    routers,
-    known,
-    orphans: true,
-    amountSearch: 2000,
-  });
+  const { result: scan } = await scanVaultHistory(
+    client,
+    net,
+    (events): Promise<WalletScanResult> =>
+      scanWalletNotes({
+        keys,
+        chainId: net.chainId,
+        pool,
+        events,
+        depositors: opts.deep ? "any" : [keys.account, ...(net.moveRouter ? [net.moveRouter] : []), ...routers],
+        routers,
+        known,
+        orphans: true,
+        amountSearch: 2000,
+      }),
+    { onProgress: opts.onProgress },
+  );
   const held = new Set(mine.map((n) => n.commitment.toLowerCase()));
   let added = 0;
   for (const n of scan.unspent) {

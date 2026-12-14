@@ -348,6 +348,11 @@ jobs:
           # wallet notes (NEXT_PUBLIC_WALLET_NOTES): off changes nothing, refused signers, the
           # check, and a fresh browser's rebuild from a stand-in chain. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes.mts
+          # where a rebuild gets the vault's history: the server's kept copy (/api/vault-history)
+          # when it checks out against the pool, the walk here when it is missing or wrong, rate
+          # limits slowing the walk instead of ending it, and progress. A stand-in chain behind
+          # the app's own transports, on every network with a vault. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-scan-source.mts
 
       # Paying from more than one balance (lib/multiNotePay): the fewest notes, largest
       # first, the change on the last; other assets, networks and busy balances never used;
