@@ -588,6 +588,9 @@ function checkAmount(amount: bigint, what = "amount"): bigint {
 
 function checkTarget(v: string, what: string): string {
   if (!isStarknetAddress(v)) throw new Error(`\`${what}\` is not a Starknet address.`);
+  // A Starknet address is a hash below 2^251: one that fits in 20 bytes is an EVM address, never anyone's
+  // account on Starknet, and money sent there can't be moved again.
+  if (BigInt(v) < 1n << 160n) throw new Error(`\`${what}\` is an EVM address, not a Starknet address. Nothing was sent: money sent to it on Starknet could never be moved.`);
   return num.toHex(BigInt(v));
 }
 
