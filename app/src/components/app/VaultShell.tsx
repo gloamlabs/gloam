@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { AppShell } from "./AppShell";
 import { VAULT_OVERVIEW_LINE, vaultActionFromParams, vaultPageTitle } from "@/lib/vaultNav";
 
@@ -18,9 +18,18 @@ export function VaultShell({ children }: { children: ReactNode }) {
   const tab = sp.get("tab");
   const mode = sp.get("mode");
   const id = vaultActionFromParams(tab, mode);
+  const title = vaultPageTitle(tab, mode);
+  // Moving between actions changes the address in place (lib/vaultSoftNav), so the tab's title
+  // follows here. Not on arrival: a claim or request link keeps the title its page gave it.
+  const first = useRef(title);
+  useEffect(() => {
+    if (first.current === title) return;
+    first.current = "";
+    document.title = `${title} · Gloam`;
+  }, [title]);
   return (
     <AppShell
-      title={vaultPageTitle(tab, mode)}
+      title={title}
       subtitle={id === null ? VAULT_OVERVIEW_LINE : undefined}
     >
       <div className={id === null ? undefined : "gl-titled"}>{children}</div>

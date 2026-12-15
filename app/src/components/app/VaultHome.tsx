@@ -8,6 +8,7 @@
  * is one. Everything here only reads; each action does its work on its own page.
  */
 import Link from "next/link";
+import { IntentLink } from "@/components/IntentLink";
 import { useMemo, type ReactNode } from "react";
 import { formatUnits } from "viem";
 import { formatEth } from "@/lib/chain";
@@ -180,9 +181,9 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                     "Pay from your private balance, or cash out to any wallet."
                   ),
                   action: (
-                    <Link href={`/app/vault${vaultActionSearch("pay", "")}`} className="btn btn-ink">
+                    <IntentLink href={`/app/vault${vaultActionSearch("pay", "")}`} className="btn btn-ink">
                       Pay privately
-                    </Link>
+                    </IntentLink>
                   ),
                 }
               : faucet
@@ -207,9 +208,9 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                       bridgeVisible(network) ? ", or bring it over from another chain" : ""
                     }.`,
                     action: bridgeVisible(network) ? (
-                      <Link href={`/app/vault${vaultActionSearch("shield", "")}`} className="btn btn-ink">
+                      <IntentLink href={`/app/vault${vaultActionSearch("shield", "")}`} className="btn btn-ink">
                         Bring money in
-                      </Link>
+                      </IntentLink>
                     ) : null,
                   };
 
@@ -432,13 +433,13 @@ export function QuickRow({
                   <span className="max-w-full truncate">{a.short}</span>
                 </span>
               ) : (
-                <Link
+                <IntentLink
                   href={`/app/vault${vaultActionSearch(a.id, "")}`}
                   className={`${cell} bg-panel text-foreground shadow-card transition-colors active:bg-surface dark:bg-surface-2`}
                 >
                   <VaultActionIcon id={a.id} size={18} />
                   <span className="max-w-full truncate">{a.short}</span>
-                </Link>
+                </IntentLink>
               )}
             </li>
           );
@@ -494,12 +495,12 @@ export function ActionTile({
     );
   }
   return (
-    <Link
+    <IntentLink
       href={`/app/vault${vaultActionSearch(action.id, "")}`}
       className={`group ${layout} transition-colors duration-200 hover:bg-surface/60 focus-visible:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50`}
     >
       {body}
-    </Link>
+    </IntentLink>
   );
 }
 

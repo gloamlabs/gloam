@@ -45,7 +45,7 @@ const EMPTY =
   "Claim links you send show up here, so you can copy them again or take back one nobody used.";
 const TAKEN_BACK = "It's back in your private balance, and the link no longer works.";
 const TAKEN_BACK_OPEN =
-  "It's back in your private balance, but not secured yet, so anyone who has the link can still claim it. Tap Secure it now at the top.";
+  "It's back in your private balance, but not secured yet, so anyone who has the link can still claim it. Tap Finish now at the top.";
 /** Open on its own while the list is this short; longer lists start collapsed. */
 const OPEN_UP_TO = 3;
 

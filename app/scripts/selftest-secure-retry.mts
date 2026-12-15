@@ -254,7 +254,7 @@ await test("the message names the part that failed", () => {
   assert.match(secureFailureReason({ step: "relay", code: "maybe_sent", reached: true, maybeSent: true }, label), /may still land/);
   assert.match(secureFailureReason({ step: "relay", code: "rate_limit", reached: true, maybeSent: false }, label), /could not take it just now/);
   assert.match(secureNextStep(true), /keeps trying/);
-  assert.match(secureNextStep(false), /Tap Secure it now/);
+  assert.match(secureNextStep(false), /Tap Finish now/);
   const all = [chain, files, relayDown, secureNextStep(true), secureNextStep(false)].join(" ");
   assert.doesNotMatch(all, /—|–|happy to/i, "plain copy: no em or en dashes");
 });

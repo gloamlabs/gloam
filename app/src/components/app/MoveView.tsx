@@ -412,8 +412,10 @@ export function MoveView() {
     next?: { id: string; full: boolean; amount: string; asset: Address };
     tone?: "warn" | "danger";
     /** A claim this says is not secured yet: the message changes once it is (secured with no one asking). */
-    pending?: { id: string; label: string };
+    pending?: { id: string; label: string; asset?: Address; why?: string };
   } | null>(address, null);
+  /** A payment that just became yours (claimed and secured): the "You received" dialog. */
+  const [received, setReceived] = useState<{ amount: string; asset: Address; note?: string } | null>(null);
   /** The claimed payment being secured right now (lib/claimSweep). */
   const [securingId, setSecuringId] = useState<string | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -1092,6 +1094,17 @@ export function MoveView() {
       tone: undefined,
     };
   }, [importOk, allLocal]);
+  // Secured since with no one asking (the relay came back): that is when it became theirs, so say so then.
+  const securedLater = importOk?.pending && importShown !== importOk ? importOk.pending : null;
+  const celebrated = useRef<string | null>(null);
+  useEffect(() => {
+    if (!securedLater?.asset || celebrated.current === securedLater.id) return;
+    celebrated.current = securedLater.id;
+    setReceived({ amount: securedLater.label, asset: securedLater.asset, note: importOk?.note });
+  }, [securedLater, importOk?.note]);
+  // The last try's reason, said in the one card that offers to finish (not a second message under it).
+  const finishWhy =
+    importShown?.pending?.why && unsecured.some((n) => n.id === importShown.pending!.id) ? importShown.pending.why : null;
 
   // For a request, default to a balance in the requested token: the smallest
   // one that covers the amount, else the largest. A manual pick still wins.
@@ -2511,7 +2524,7 @@ export function MoveView() {
     const stillOpen = "Until it is secured, the person who sent it can still take it back.";
     // tried again with no one asking while the relay is on (lib/claimSweep secureClaimsInBackground)
     const next = secureNextStep(relayOn);
-    const pending = { id: note.id, label };
+    const pending = { id: note.id, label, asset: note.asset };
     if (report) {
       setError(null);
       setImportOk(null);
@@ -2564,6 +2577,7 @@ export function MoveView() {
       if (!report) {
         /* the caller says what happened */
       } else if (r.status === "swept") {
+        setReceived({ amount: label, asset: note.asset, note: claim?.note });
         setImportOk({
           text: `${claim ? "Claimed and secured" : "Secured"} ${label}. Only you can spend it now, and the person who sent it can no longer take it back.`,
           note: claim?.note,
@@ -2596,11 +2610,12 @@ export function MoveView() {
         });
       } else if (r.relayFailure) {
         // the relay, not the chain: unreachable, turned it away, or its reply was lost (looked for on the chain first)
+        const why = secureFailureReason({ step: "relay", ...r.relayFailure }, network.label);
         setImportOk({
-          text: `${did}, but it is not secured yet: ${secureFailureReason({ step: "relay", ...r.relayFailure }, network.label)}. ${next} ${stillOpen}`,
+          text: `${did}, but it is not secured yet: ${why}. ${next} ${stillOpen}`,
           note: claim?.note,
           tone: "warn",
-          pending,
+          pending: { ...pending, why: `${why}. ${next}` },
         });
       } else {
         const why = /reject|denied|cancel/i.test(r.reason ?? "")
@@ -2610,7 +2625,7 @@ export function MoveView() {
           text: `${did}, but it is not secured yet: ${why}. ${stillOpen}`,
           note: claim?.note,
           tone: "warn",
-          pending,
+          pending: { ...pending, why: `Last try: ${why}.` },
         });
       }
     } catch (e) {
@@ -2626,7 +2641,7 @@ export function MoveView() {
         text: `${did}, but it is not secured yet: ${msg} ${stillOpen}`,
         note: claim?.note,
         tone: "warn",
-        pending,
+        pending: { ...pending, why: msg },
       });
     }
     refreshNotes();
@@ -3187,20 +3202,20 @@ export function MoveView() {
           )}
 
           {unsecured.length > 0 && poseidonMode && (
-            <div className="mt-5 rounded-xl bg-warn-soft px-4 py-3.5 text-[13.5px] leading-relaxed">
-              <p className="font-medium text-warn">
+            <div className="mt-5 rounded-[18px] border border-line bg-surface px-5 py-4 text-[13.5px] leading-relaxed">
+              <p className="flex items-center gap-2 font-medium text-foreground">
+                {relayOn && <Spinner />}
                 {unsecured.length === 1
-                  ? `Secure the ${formatAssetLabel(unsecured[0]!.amountWei, unsecured[0]!.asset)} you claimed`
-                  : `Secure ${unsecured.length} payments you claimed`}
+                  ? `Finishing your ${formatAssetLabel(unsecured[0]!.amountWei, unsecured[0]!.asset)}`
+                  : `Finishing ${unsecured.length} payments you claimed`}
               </p>
-              <p className="mt-1 text-foreground">
+              <p className="mt-1 text-soft">
                 {unsecured.length === 1
-                  ? "Whoever paid you made its key, so they can still take it back until you secure it. Securing moves it into a balance only you hold."
-                  : "Whoever paid you made their keys, so they can still take them back until you secure them. Securing moves them into a balance only you hold."}
-                {relayOn
-                  ? " It goes through the Gloam relay, so your wallet stays out of it."
-                  : " With the relay off, your wallet signs it and shows as the sender."}
+                  ? "It's claimed. One last step moves it into a balance only you hold. Until then, the person who sent it can still take it back."
+                  : "They're claimed. One last step moves them into a balance only you hold. Until then, the people who sent them can still take them back."}
+                {!relayOn && " With the relay off, your wallet signs this step and shows as the sender."}
               </p>
+              {finishWhy && <p className="mt-1.5 text-[12.5px] text-mute">{finishWhy}</p>}
               {isConnected && (onProduct || relayOn) ? (
                 <button
                   type="button"
@@ -3214,13 +3229,13 @@ export function MoveView() {
                       <span className="truncate">{status || "Securing…"}</span>
                     </>
                   ) : unsecured.length === 1 ? (
-                    "Secure it now"
+                    "Finish now"
                   ) : (
-                    "Secure them now"
+                    "Finish them now"
                   )}
                 </button>
               ) : (
-                <div className="mt-3">{connectPrompt("secure it")}</div>
+                <div className="mt-3">{connectPrompt("finish it")}</div>
               )}
             </div>
           )}
@@ -3237,7 +3252,7 @@ export function MoveView() {
               onGetPaid={() => afterClaimGo("receive")}
               onCashOut={() => afterClaimGo("cashout")}
             />
-          ) : importShown && (
+          ) : importShown && !finishWhy && (
             <div
               className={`mt-5 flex items-start gap-3 rounded-xl px-4 py-3 text-[13.5px] leading-relaxed text-foreground ${
                 importShown.tone === "danger"
@@ -4696,6 +4711,25 @@ export function MoveView() {
 
 
       </div>
+
+      <SuccessModal
+        open={Boolean(received)}
+        title="You received"
+        amount={received?.amount}
+        logo={received ? <AssetMark id={logoIdFor(received.asset)} symbol={assetLabel(received.asset)} size={56} /> : undefined}
+        body={
+          <>
+            It&apos;s in your private balance. Only you can see or spend it.
+            {received?.note && <PaymentNoteLine note={received.note} label="Their note" className="mt-2 text-[13px] text-soft" />}
+          </>
+        }
+        primaryLabel="Pay privately"
+        onPrimary={() => {
+          setReceived(null);
+          afterClaimGo("send");
+        }}
+        onClose={() => setReceived(null)}
+      />
 
       <SuccessModal
         open={showSuccess && Boolean(txHash)}

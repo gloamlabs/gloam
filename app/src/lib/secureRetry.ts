@@ -163,6 +163,6 @@ export function secureFailureReason(f: SecureFailure, network: string): string {
 /** What happens next: tried again with no one asking while the relay is on, or by tapping. */
 export function secureNextStep(retrying: boolean): string {
   return retrying
-    ? "Gloam keeps trying while this page is open, or tap Secure it now."
-    : "Tap Secure it now to try again.";
+    ? "Gloam keeps trying while this page is open, or tap Finish now."
+    : "Tap Finish now to try again.";
 }
