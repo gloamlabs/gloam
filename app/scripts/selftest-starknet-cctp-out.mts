@@ -344,6 +344,11 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   eq(await code(fakeChain({ estimate: async () => 21n * 10n ** 18n })), "cost_high", "over the cap: paused");
   eq(await code(fakeChain(), { outRate: async () => "limited" }), "rate_limited", "this IP's cash outs to other chains today");
   eq(await code(fakeChain(), { rate: async () => "day_used" }), "relay_day_used", "the day's moves");
+  {
+    // this IP's 200 moves for the day: it says when the count lifts
+    const x = await send(fakeChain(), { apply: applyOf([used(), to(ot0.address, AMOUNT + FEE), to(RELAY, 250_000n), write(), write()]), rate: async () => "limited_today" });
+    ok(!x.ok && x.code === "rate_limited" && x.status === 429 && /Try again after 00:00 UTC\./.test(x.message), "this IP's moves for the day: refused until 00:00 UTC");
+  }
   eq(await code(fakeChain(), { env: { ...ENV, STARKNET_CCTP_FEE: "", STARKNET_RELAY_FEE: "" } }), "fee_unset", "mainnet with no fee");
   eq(await code(fakeChain(), { apply: applyOf([used(), to(ot0.address, AMOUNT + FEE)]) }), "not_relayable", "the pool's rule: no relay fee in the proof");
   eq(await code(fakeChain(), { apply: applyOf([write(), write()]) }), "not_relayable", "an open is not a cash out");

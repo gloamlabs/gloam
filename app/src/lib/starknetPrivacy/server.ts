@@ -293,8 +293,12 @@ export async function firstAddFreeFor(
 /** The clock the limits count by (self-tests hold it still across a burst). */
 export const starknetRelayClock = { now: (): number => Date.now() };
 
-/** "limited": this IP's count is used; "day_used": everyone's count for the day is. */
-export type StarknetRate = "ok" | "limited" | "day_used" | "unavailable";
+/**
+ * "limited": this IP's count is used (for a deploy or an open, its count for the UTC day);
+ * "limited_today": this IP's moves for the UTC day are (it lifts at 00:00 UTC); "day_used":
+ * everyone's count for the day is.
+ */
+export type StarknetRate = "ok" | "limited" | "limited_today" | "day_used" | "unavailable";
 
 async function counted(f: () => Promise<boolean | StarknetRate>): Promise<StarknetRate> {
   try {
@@ -343,7 +347,8 @@ export function starknetRelayRate(
     }
     const t = STARKNET_RELAY_LIMITS.transact;
     if ((await addRateCount(ip, "sn-relay-tx", 1, now)) > t.perIpPerMin) return false;
-    if ((await addRateCount(ip, "sn-relay-tx-day", 1, now, DAY, strict)) > t.perIpPerDay) return false;
+    // this IP's moves for the UTC day (200): it lifts at 00:00 UTC, not "in a little while"
+    if ((await addRateCount(ip, "sn-relay-tx-day", 1, now, DAY, strict)) > t.perIpPerDay) return "limited_today";
     if ((await addRateCount("all", "sn-relay-tx-all", 1, now)) > t.allPerMin) return false;
     if ((await addRateCount("all", "sn-relay-tx-all-day", 1, now, DAY, strict)) > t.allPerDay) return "day_used";
     if (kind === "approve") return true;
@@ -380,10 +385,13 @@ export async function starknetRelayUnrate(req: Request, kind: RelayRateKind, now
 export function relayRateRefusal(rate: StarknetRate, o: { opening?: boolean; dayUsed: string }): { ok: false; status: number; code: string; message: string } | null {
   if (rate === "ok") return null;
   if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  // A deploy or an open is held only by its count for this IP for the UTC day (5 by default), so
-  // "a little while" was wrong: it lifts at 00:00 UTC (15 Dec 2026, a second wallet opened from one place).
+  // A deploy or an open is held only by its count for this IP for the UTC day (5 by default), and a
+  // move by its 200 a day once past the minute's: "a little while" was wrong, it lifts at 00:00 UTC.
   if (rate === "limited" && o.opening) {
     return { ok: false, status: 429, code: "rate_limited", message: "That's all the private accounts that can be opened from here today. Try again after 00:00 UTC." };
+  }
+  if (rate === "limited_today") {
+    return { ok: false, status: 429, code: "rate_limited", message: "That's all the private moves that can be sent from here today. Try again after 00:00 UTC." };
   }
   if (rate === "day_used") {
     return { ok: false, status: 503, code: "relay_day_used", message: o.opening ? "Today's new private accounts on Starknet are all opened. Try again after 00:00 UTC." : o.dayUsed };

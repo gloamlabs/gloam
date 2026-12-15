@@ -423,6 +423,11 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
     eq(left, ["ok", "ok", "ok", "ok", "limited"], "so the IP keeps four of its five opens for the day");
     x = await server.relaySend({ calls: [other], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
     ok(!x.ok && x.code === "rate_limited" && /00:00 UTC/.test(x.message) && g.sent.length === 1, "with all five used, the next open is refused until 00:00 UTC");
+    // a move held by the IP's 200 a day says when it lifts, not "in a little while"
+    x = await server.relaySend({ calls: [applyCall([to("0x01260000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: async () => "limited_today" as const });
+    ok(!x.ok && x.code === "rate_limited" && x.status === 429 && /from here today\. Try again after 00:00 UTC\./.test(x.message), "a move past the IP's 200 for the day: refused until 00:00 UTC");
+    x = await server.relaySend({ calls: [applyCall([to("0x01270000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: async () => "limited" as const });
+    ok(!x.ok && x.code === "rate_limited" && /a little while/.test(x.message), "past the minute's count: in a little while, as before");
     resetMemoryKv();
   }
 
@@ -577,6 +582,11 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   const moves: string[] = [];
   for (let i = 0; i < 201; i++) moves.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": `198.18.${Math.floor(i / 200)}.${(i % 200) + 1}` }), "move", d2 + i * 60_000, "mainnet", {}));
   ok(moves.slice(0, 200).every((x) => x === "ok") && moves[200] === "day_used", "the 201st move of the day is refused");
+  // one IP's 200 moves a day, spread over the day: the 201st waits for 00:00 UTC ("limited_today", not the minute's "limited")
+  const d3 = Date.UTC(2035, 3, 1, 0, 0, 30);
+  const mine: string[] = [];
+  for (let i = 0; i < 201; i++) mine.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "198.18.9.9" }), "move", d3 + i * 60_000, "mainnet", { STARKNET_APPLIES_PER_DAY: "1000" }));
+  ok(mine.slice(0, 200).every((x) => x === "ok") && mine[200] === "limited_today", "one IP's 201st move of the day is held until 00:00 UTC");
   const set: string[] = [];
   for (let i = 0; i < 4; i++) set.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": `198.19.0.${i + 1}` }), "move", d2 + 86_400_000 + i * 60_000, "mainnet", { STARKNET_APPLIES_PER_DAY: "3" }));
   eq(set, ["ok", "ok", "ok", "day_used"], "STARKNET_APPLIES_PER_DAY sets it");

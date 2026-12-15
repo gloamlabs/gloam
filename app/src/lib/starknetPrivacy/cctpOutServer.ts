@@ -32,7 +32,7 @@ import { checkSolanaBurn, type SolanaBurnCheck } from "./cctpOutSolanaServer";
 import { cctpSettings, irisGet, type CctpChain, type CctpRate } from "./cctpServer";
 import { sameStarknetAddress, starknetCashOutSolana, type StarknetNetwork, type StarknetNetworkConfig } from "./config";
 import { checkRelayCall, type RelayProof } from "./relayPolicy";
-import { maxPoolFee, relayContext, relayMoves, withPoolFee, withRelayLock, type StarknetRate } from "./server";
+import { maxPoolFee, relayContext, relayMoves, relayRateRefusal, withPoolFee, withRelayLock, type StarknetRate } from "./server";
 
 type Env = Record<string, string | undefined>;
 
@@ -181,10 +181,8 @@ export async function cctpBurnSend(input: {
   const out = await input.outRate();
   if (out === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
   if (out !== "ok") return { ok: false, status: 429, code: "rate_limited", message: "That's all the cash outs to other networks for today from here. Try again tomorrow." };
-  const rate = await input.rate();
-  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
-  if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." };
+  const refused = relayRateRefusal(await input.rate(), { dayUsed: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." });
+  if (refused) return refused;
 
   const key = `gloam:starknet:v1:cctp-out-sent:${digestOf(input.apply, input.proof)}`;
   const sent = await withRelayLock(
