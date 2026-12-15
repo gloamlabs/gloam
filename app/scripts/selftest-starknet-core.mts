@@ -283,6 +283,12 @@ const ctxBase = {
   const withAtt = policy.checkRelayCall([attested([from("0x99", 1_000_000), write()], 1_795_000_000)], ctx, proof);
   ok(withAtt.ok && withAtt.kind === "apply" && withAtt.attestedAt === 1_795_000_000, "an add's screening attestation time is read");
   eq(policy.decodeApply((apply([write()]).calldata as string[]).map((x) => BigInt(x)))?.attestedAt, null, "no attestation reads as none");
+  // 15 Dec 2026: two cash outs went to EVM addresses on Starknet. The form and the SDK refuse one; the relay
+  // refuses it too, for a client that doesn't (an older SDK, the MCP, a tab opened before the fix).
+  const EVM = "0x8E74b2b85b40f36771f92392b42BBaeacDC75507";
+  eq(policy.checkRelayCall([apply([write(), to(EVM, 250_000), to(RELAY, 5_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to an EVM address (20 bytes) is refused");
+  eq(policy.checkRelayCall([apply([write(), to("0x0", 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to 0x0 is refused");
+  eq(policy.checkRelayCall([apply([write(), to(`0x1${"0".repeat(40)}`, 250_000)])], ctx, proof).ok, true, "2^160, the least that isn't 20 bytes, is not refused as one");
   eq(policy.checkRelayCall([apply([write(), to(OUT, 250_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "fee_missing" }, "no fee when one is asked is refused");
   eq(policy.checkRelayCall([apply([to(RELAY, 4_999)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "fee_too_low" }, "a fee under the minimum is refused");
   eq(policy.checkRelayCall([apply([to(OUT, 1, "0x123")])], ctx, proof), { ok: false, reason: "token_not_listed" }, "moving an unlisted token is refused");
@@ -344,6 +350,7 @@ const ctxBase = {
   await rejects(actions.pay(ta, { token, self: alice.address, to: alice.address, amount: 1n }), "paying yourself is refused");
   await rejects(actions.cashOut(ta, { token, self: alice.address, to: OUT, amount: 0n }), "a zero amount is refused");
   await rejects(actions.cashOut(ta, { token, self: alice.address, to: "bob", amount: 1n }), "a bad address is refused");
+  await rejects(actions.cashOut(ta, { token, self: alice.address, to: "0x8E74b2b85b40f36771f92392b42BBaeacDC75507", amount: 1n }), "an EVM address is refused before anything is proved");
   await rejects(actions.add(ta, { token, self: alice.address, amount: 5n, fee: { recipient: RELAY, amount: 5n } }), "a fee as large as the add is refused");
   await rejects(actions.openAccount(ta, { self: alice.address, tokens: [] }), "opening with no token is refused");
 }

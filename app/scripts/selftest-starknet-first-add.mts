@@ -215,7 +215,7 @@ const BOB = "0x0b0b";
   r = await send([applyCall([from("0x0d0d", 10_000_000n), from("0x0d0d", 10_000_000n)])], { store: st.store });
   ok(!r.ok && /fee_missing/.test(r.message), "two deposits with no fee are refused");
   // A payment with no fee (no deposit) is never free.
-  r = await send([applyCall([to("0x0123", 1_000_000n)])], { store: st.store });
+  r = await send([applyCall([to("0x01230000000000000000000000000000000000000000000000000000000000ab", 1_000_000n)])], { store: st.store });
   ok(!r.ok && /fee_missing/.test(r.message), "a cash out with no fee is refused");
 
   // 4. the day's budget: 3 a day, two used above.
