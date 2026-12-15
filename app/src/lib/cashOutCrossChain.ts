@@ -167,10 +167,17 @@ export function crossChainDestination(id: unknown): CrossChainDestination | null
 }
 
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** Solana's all-zero key (the system program): its "zero address". */
+const SOLANA_SYSTEM_PROGRAM = "11111111111111111111111111111111";
 
-/** An address that can receive on the destination chain: a 0x wallet (not zero, not the token itself), or a Solana address. */
+/**
+ * An address that can receive on the destination chain: a 0x wallet, or a Solana address, never the
+ * zero address (Solana's system program) or the token itself (its mint on Solana). The token's account
+ * is opened for the recipient as its owner, so one opened for the mint or the system program is no
+ * one's, and the money in it can't be moved again.
+ */
 export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token">, v: string): boolean {
-  if (dest.kind === "svm") return SOLANA_ADDRESS.test(v);
+  if (dest.kind === "svm") return SOLANA_ADDRESS.test(v) && v !== SOLANA_SYSTEM_PROGRAM && v !== dest.token.address;
   return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase();
 }
 

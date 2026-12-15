@@ -62,7 +62,7 @@ export async function POST(req: Request) {
 
   const recipient = typeof body.recipient === "string" ? body.recipient.trim() : "";
   if (!validCrossChainRecipient(destination, recipient)) {
-    return fail(400, destination.kind === "svm" ? "Paste a Solana address to receive it." : `Paste a 0x address to receive it on ${destination.chain}.`);
+    return fail(400, destination.kind === "svm" ? "Paste the Solana wallet's own address to receive it." : `Paste a 0x address to receive it on ${destination.chain}.`);
   }
   const refundTo = typeof body.refundTo === "string" ? body.refundTo.trim() : "";
   if (!isAddress(refundTo) || /^0x0{40}$/i.test(refundTo)) return fail(400, "Connect a wallet, so a failed transfer can come back to you.");

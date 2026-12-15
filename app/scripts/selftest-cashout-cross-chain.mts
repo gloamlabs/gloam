@@ -188,6 +188,9 @@ await test("recipients: a 0x wallet for EVM chains, a Solana address for Solana"
   assert.ok(validCrossChainRecipient(sol, "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"));
   assert.ok(!validCrossChainRecipient(sol, RECIPIENT));
   assert.ok(!validCrossChainRecipient(sol, "0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl"));
+  // like the zero address and the token contract on an EVM chain: the token's account would be opened for no one
+  assert.ok(!validCrossChainRecipient(sol, "11111111111111111111111111111111"), "Solana's system program (its zero address)");
+  assert.ok(!validCrossChainRecipient(sol, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "the USDC mint itself");
 });
 
 // ------------------------------------------------------------- amounts

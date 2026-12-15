@@ -272,7 +272,11 @@ export function CrossChainQuoteCard({
             className="gl-input tnum mt-2"
           />
           {solanaTo && !recipientOk && (
-            <p className="mt-2 text-[12.5px] text-warn">That isn&apos;t a Solana address. Check it and paste it again.</p>
+            <p className="mt-2 text-[12.5px] text-warn">
+              {/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solanaTo.trim())
+                ? "That's a token or a program, not a wallet. Enter the wallet's own address."
+                : "That isn't a Solana address. Check it and paste it again."}
+            </p>
           )}
         </div>
       )}
