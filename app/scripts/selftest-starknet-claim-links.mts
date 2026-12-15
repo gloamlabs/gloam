@@ -22,7 +22,14 @@
  *    engine keeps a link before anything is sent for it, opens it before the
  *    proof, reuses the same link on resume, pauses when it can't keep one,
  *    and marks links paid; the results file carries a paid link's URL;
- *  - the sent links store: sealed, a link not used is never dropped.
+ *  - the sent links store: sealed, a link not used is never dropped;
+ *  - the link kept for the tab (lib/starknetPrivacy/claimKeep), reported
+ *    14 December 2026: someone opens a claim link with no private account,
+ *    signs in and opens one on the way, and the address bar comes back without
+ *    "#sn=". Receive still has the link, and a link someone else claimed first
+ *    says LINK_EMPTY (never a blank Receive or Home). Kept as it came (locked
+ *    stays locked), for this tab only, for 15 minutes; dropped when claimed
+ *    here or on sign out; the new wallet sheet goes back to it on Starknet.
  *
  * No network. Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
  */
@@ -524,6 +531,138 @@ function linkHarness(opts: { saveFailsAt?: number; openFails?: boolean } = {}) {
   for (const f of ["src/components/app/StarknetLinks.tsx", "src/components/app/StarknetClaimLanding.tsx", "src/components/app/ClaimPhrase.tsx", "src/lib/claimLock.ts"]) {
     const code = readFileSync(new URL(`../${f}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     ok(!code.includes("\u2014") && !/happy to/i.test(code), `${f}: no em dash, never "happy to"`);
+  }
+}
+
+// ------------------------------------------------------------------ the link kept for the tab
+
+{
+  const K = await import("../src/lib/starknetPrivacy/claimKeep");
+  const { vaultActionFromUrl } = await import("../src/lib/vaultHub");
+  const { STARKNET_VAULT_ACTIONS } = await import("../src/lib/starknetPrivacy/vaultActions");
+  const { claimFirstAfterWallet } = await import("../src/lib/claimHelp");
+  const tab = () => {
+    const mem = new Map<string, string>();
+    return { mem, store: { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) } };
+  };
+  const MIN = 60_000;
+
+  // The reported path. The prize link (100 USDC on mainnet) was already claimed by another solver.
+  {
+    const { store } = tab();
+    const prize = { network: "mainnet" as const, token: 0, amount: 100n * ONE, secret };
+    const body = L.claimBody(prize);
+    // 1. The landing's Claim it opens Receive with the link in the fragment. No private account yet.
+    const opened = new URL(L.appClaimPathFor(body), "https://www.gloam.trade");
+    eq(vaultActionFromUrl(opened.searchParams.get("tab"), opened.searchParams.get("mode"), opened.hash, STARKNET_VAULT_ACTIONS), "receive", "the link opens Receive on Starknet");
+    eq(K.starknetClaimInTab(opened.hash, store, 1_000)?.claim, prize, "Receive reads the link (its lead over the open-your-account card) and keeps it for the tab");
+    // 2. Signing in and opening the account on the way: the new wallet sheet's Claim a payment link, a
+    //    sign-in that comes back, a phone that reloads. The address bar comes back with no fragment.
+    for (const path of ["/app/vault?tab=move&mode=receive", "/app/vault", "/app"]) {
+      const back = new URL(path, "https://www.gloam.trade");
+      eq(back.hash, "", `${path}: no fragment`);
+      eq(L.linkFromHash(back.hash), null, `${path}: the address bar alone has lost the link (all Receive read before, so it showed nothing)`);
+      eq(K.starknetClaimInTab(back.hash, store, 1_000 + 6 * MIN)?.claim, prize, `${path}: the link is still there once the account is open`);
+    }
+    // 3. Now open, Receive reads the link's one-time account: open, and nothing in it.
+    const claimedFirst = { open: true, balance: 0n };
+    eq(C.holdingMessage(claimedFirst), C.LINK_EMPTY, "Receive says the link has nothing in it now, before any tap");
+    let moved = false;
+    const r = await C.claimAll({
+      read: async () => claimedFirst,
+      fee: async () => ONE / 4n,
+      move: async () => {
+        moved = true;
+        return "0x1";
+      },
+    });
+    eq([C.claimMessage(r), moved], [C.LINK_EMPTY, false], "and a claim says the same, moving nothing");
+    eq(K.starknetClaimInTab("", store, 1_000 + 7 * MIN)?.claim, prize, "an empty link stays kept: it may still be landing, and Receive keeps saying so");
+    eq(C.holdingMessage({ open: false, balance: 0n }), C.LINK_NOT_READY, "a link whose account isn't open yet: nothing has arrived");
+    eq(C.holdingMessage({ open: true, balance: 5n * ONE }), null, "a link with money in it: nothing said, the Claim button shows");
+  }
+
+  // Keeping: as it came, this tab only, 15 minutes, never anything else.
+  {
+    const { mem, store } = tab();
+    const one = L.claimBody({ network: "devnet", token: 0, amount: 7n * ONE, secret });
+    const two = L.claimBody({ network: "devnet", token: 0, amount: 9n * ONE, secret: secret.map((x) => x ^ 1) });
+    eq(K.starknetClaimInTab(`#sn=${one}`, store, 0)?.claim?.amount, 7n * ONE, "a link in the bar is read");
+    ok(mem.get(K.STARKNET_CLAIM_STORE_KEY)?.includes(one), "and kept under its key");
+    eq(K.starknetClaimInTab(`#sn=${two}`, store, 10)?.claim?.amount, 9n * ONE, "another link in the bar replaces it");
+    eq(K.keptStarknetClaim(store, 20), two, "the newer one is kept");
+    eq(K.keptStarknetClaim(store, 10 + K.STARKNET_CLAIM_KEEP_MS - 1), two, "still there just before 15 minutes");
+    eq(K.keptStarknetClaim(store, 10 + K.STARKNET_CLAIM_KEEP_MS), null, "gone after 15 minutes");
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "and dropped from the tab");
+    K.keepStarknetClaim(one, store, 100);
+    K.dropStarknetClaim(store);
+    eq(K.starknetClaimInTab("", store, 101), null, "dropped (claimed here, or signed out): nothing shows");
+    for (const bad of [`#sn=${one.slice(0, -3)}`, "#sn=0OIl", `#sol=${one}`, "#claim=gloam1=abc", `#snreq=${one}`, `#sn=${one}&x=1`]) {
+      eq(K.starknetClaimInTab(bad, store, 200), null, `${bad.slice(0, 12)}...: not a whole Starknet claim link, never kept`);
+    }
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "nothing kept from those");
+    mem.set(K.STARKNET_CLAIM_STORE_KEY, "{not json");
+    eq(K.keptStarknetClaim(store, 300), null, "an unreadable record reads as none");
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "and is dropped");
+    mem.set(K.STARKNET_CLAIM_STORE_KEY, JSON.stringify({ body: one, at: 500 }));
+    eq(K.keptStarknetClaim(store, 400), null, "a record from the future reads as none");
+    const locked = await L.lockClaimBody({ network: "devnet", token: 0, amount: 3n * ONE, secret }, "blue river");
+    const kept = K.starknetClaimInTab(`#sn=${locked}`, store, 1_000);
+    ok(kept?.locked?.body === locked && !kept.claim, "a locked link is kept locked, as it came");
+    ok(!mem.get(K.STARKNET_CLAIM_STORE_KEY)!.includes(L.hexOf(secret)), "never its secret");
+    eq(K.starknetClaimInTab("", store, 2_000)?.locked?.body, locked, "and reads back locked: the phrase is still asked for");
+    eq(K.starknetClaimInTab(`#sn=${one}`, null, 0)?.claim?.amount, 7n * ONE, "storage blocked: the link in the bar still shows");
+    const throwing = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+    eq([K.starknetClaimInTab(`#sn=${one}`, throwing, 0)?.claim?.amount, K.starknetClaimInTab("", throwing, 0)], [7n * ONE, null], "storage that throws: the bar still works, nothing breaks");
+  }
+
+  // The Vault: a Starknet claim link opens Receive like an EVM one, and the new wallet sheet goes back to it.
+  {
+    const body = L.claimBody({ network: "devnet", token: 0, amount: ONE, secret });
+    eq(
+      [null, "move"].map((t) => vaultActionFromUrl(t, null, `#sn=${body}`, STARKNET_VAULT_ACTIONS)),
+      ["receive", "receive"],
+      "/app/vault#sn=... with no tab, or Pay's tab with no mode, opens Receive"
+    );
+    eq(vaultActionFromUrl("shield", null, `#sn=${body}`, STARKNET_VAULT_ACTIONS), "shield", "a tab named on purpose stays");
+    eq(vaultActionFromUrl(null, null, "", STARKNET_VAULT_ACTIONS), null, "no link: the overview");
+    eq(
+      [
+        claimFirstAfterWallet({ waiting: true, relayUp: false, fundingAsked: false, starknet: true }),
+        claimFirstAfterWallet({ waiting: true, relayUp: false, fundingAsked: false }),
+        claimFirstAfterWallet({ waiting: true, relayUp: true, fundingAsked: false }),
+        claimFirstAfterWallet({ waiting: false, relayUp: true, fundingAsked: false, starknet: true }),
+        claimFirstAfterWallet({ waiting: true, relayUp: true, fundingAsked: true, starknet: true }),
+      ],
+      [true, false, true, false, false],
+      "a new wallet goes back to a waiting Starknet claim whatever the EVM relay says; Add funds asked for still wins"
+    );
+  }
+
+  // The screens read the tab's link, not the address bar alone.
+  {
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const links = read("src/components/app/StarknetLinks.tsx");
+    const vault = read("src/components/app/StarknetVault.tsx");
+    const account = read("src/components/app/StarknetAccount.tsx");
+    const landing = read("src/components/app/StarknetClaimLanding.tsx");
+    const home = read("src/components/app/StarknetPortfolioView.tsx");
+    const sheet = read("src/components/app/EmbeddedWalletFlow.tsx");
+    ok(/setLink\(starknetClaimInTab\(window\.location\.hash\)\)/.test(links) && !/linkFromHash\(window\.location\.hash\)/.test(links), "Receive's claim comes from the tab (bar or kept), never the bar alone");
+    ok(/const said = result \? claimMessage\(result\) : holding \? holdingMessage\(holding\) : null;/.test(links), "the claim card says what an empty link holds as soon as it is read");
+    ok(/r\.state === "claimed"\) \{[\s\S]{0,160}dropStarknetClaim\(\);/.test(links), "a claim that lands drops the kept link");
+    ok(/const link = useStarknetClaimInTab\(\);/.test(vault) && /<StarknetClaimLead claim=\{link\.claim \?\? link\.locked\}/.test(vault), "the open-your-account card leads with the kept link");
+    ok(/\{link && <StarknetClaimCard link=\{link\} \/>\}/.test(vault), "and once the account is open, Receive shows its claim card");
+    ok(/useStarknetClaimWaiting\(id === "receive" && Boolean\(link\)/.test(vault), "Receive tells the new wallet sheet a claim waits");
+    ok(/<StarknetClaimWaiting \/>/.test(vault) && /<StarknetGate lead=\{<StarknetClaimWaiting \/>\} \/>/.test(home) && /<StarknetClaimWaiting \/>\s*<section/.test(home), "Home and the Vault's overview show the way back to it");
+    ok(/if \(body\) keepStarknetClaim\(body\);/.test(account) && /onForgetClaim\(\(\) => \{[\s\S]{0,200}dropStarknetClaim\(\);/.test(account), "the account keeps the link on arrival, and forgets it on sign out");
+    ok(/onClick=\{\(\) => keepStarknetClaim\(body\)\}/.test(landing), "the landing's Claim it keeps it too");
+    ok(/claimFirstAfterWallet\(\{ waiting: claimWaitingNow, relayUp, fundingAsked, starknet \}\)/.test(sheet), "the new wallet sheet knows a Starknet claim");
+    for (const f of ["src/lib/starknetPrivacy/claimKeep.ts", "src/components/app/StarknetPortfolioView.tsx", "src/components/app/StarknetVault.tsx", "src/components/app/EmbeddedWalletFlow.tsx"]) {
+      const code = read(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      ok(!code.includes("\u2014") && !/happy to/i.test(code), `${f}: no em dash, never "happy to"`);
+    }
   }
 }
 

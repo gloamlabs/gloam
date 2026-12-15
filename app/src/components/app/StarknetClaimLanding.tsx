@@ -7,13 +7,16 @@
  * claim itself happens in the app (Vault, Receive), where the claimer opens
  * their private account on Starknet first. A link locked with a phrase shows
  * the same and says the app asks for the phrase (lib/claimLock); this page
- * never asks for it.
+ * never asks for it. Claim it keeps the link for this tab
+ * (lib/starknetPrivacy/claimKeep), so the claim is still there on Receive once
+ * the person has signed in and opened their account.
  */
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SealedField } from "@/components/ui/SealedField";
 import { TokenLogo } from "@/components/app/TokenLogo";
 import { appClaimPathFor, claimBody, linkFromHash, type StarknetLinkRead } from "@/lib/starknetPrivacy/claimLink";
+import { keepStarknetClaim } from "@/lib/starknetPrivacy/claimKeep";
 import { LOCKED_LINE } from "./ClaimPhrase";
 import { STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
 import { displayAmount } from "@/lib/amountShort";
@@ -89,7 +92,7 @@ export function StarknetClaimLanding() {
                 </p>
                 {link?.locked && <p className="mt-4 text-[14px] leading-relaxed text-soft">{LOCKED_LINE}</p>}
                 {here ? (
-                  <a href={appClaimPathFor(body)} className="btn btn-ink btn-lg btn-block mt-7">
+                  <a href={appClaimPathFor(body)} onClick={() => keepStarknetClaim(body)} className="btn btn-ink btn-lg btn-block mt-7">
                     Claim it
                   </a>
                 ) : (

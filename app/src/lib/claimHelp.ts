@@ -76,8 +76,11 @@ export function claimNeedsWalletApp(i: ClaimSignInInput): boolean {
 /**
  * After a new Gloam wallet is made: go back to the payment waiting in the claim
  * box instead of Add funds. Only while that claim is free (the relay is up and
- * on), and not when Add funds was asked for from the wallet menu.
+ * on), and not when Add funds was asked for from the wallet menu. On Starknet
+ * (`starknet`) the waiting claim is a Starknet claim link: its fee rides in the
+ * link and Gloam's relay there sends it, so Receive only says one waits while
+ * that relay can (components/app/StarknetVault), whatever this network's relay says.
  */
-export function claimFirstAfterWallet(i: { waiting: boolean; relayUp: boolean; fundingAsked: boolean }): boolean {
-  return i.waiting && i.relayUp && !i.fundingAsked;
+export function claimFirstAfterWallet(i: { waiting: boolean; relayUp: boolean; fundingAsked: boolean; starknet?: boolean }): boolean {
+  return i.waiting && (i.relayUp || i.starknet === true) && !i.fundingAsked;
 }
