@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { VaultHome } from "./VaultHome";
 import { useNetwork } from "./NetworkProvider";
@@ -22,6 +22,7 @@ import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_VAULT_ACTIONS, missingOnStarknet } from "@/lib/starknetPrivacy/vaultActions";
 import { starknetLinkKind } from "@/lib/starknetPrivacy/requestLink";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { VAULT_PATH, softVaultGo } from "@/lib/vaultSoftNav";
 
 /**
  * The Vault: every private money move, each a page of its own. With no action
@@ -101,7 +102,6 @@ const StarknetVaultPanel = dynamic(() => import("./StarknetVault").then((m) => m
 });
 
 export function VaultHub() {
-  const router = useRouter();
   const sp = useSearchParams();
   const { network, networkKey, setNetworkKey, settled, solana, starknet, selectSolana, selectStarknet } = useNetwork();
   const { address } = useAppAccount();
@@ -196,7 +196,8 @@ export function VaultHub() {
   function select(id: VaultActionId) {
     if (id === action || !actions.some((a) => a.id === id)) return;
     setHash("");
-    router.replace(`/app/vault${vaultActionSearch(id, window.location.search)}`, { scroll: false });
+    // in place, not a new request for the page (lib/vaultSoftNav)
+    softVaultGo(`${VAULT_PATH}${vaultActionSearch(id, window.location.search)}`, "replace");
   }
 
   // The network and wallet only exist in the browser; until they are read (or
@@ -217,7 +218,7 @@ export function VaultHub() {
     return (
       <div className="space-y-6">
         <div id="vault-panel" className="min-w-0">
-          <StarknetVaultPanel id={current.id} onReceive={() => select("receive")} />
+          <StarknetVaultPanel key={current.id} id={current.id} onReceive={() => select("receive")} />
         </div>
       </div>
     );
@@ -228,7 +229,7 @@ export function VaultHub() {
     return (
       <div className="space-y-6">
         <div id="vault-panel" className="min-w-0">
-          <SolanaVaultPanel id={current.id} onReceive={() => select("receive")} />
+          <SolanaVaultPanel key={current.id} id={current.id} onReceive={() => select("receive")} />
         </div>
       </div>
     );
