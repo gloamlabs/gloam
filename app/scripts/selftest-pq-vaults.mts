@@ -36,7 +36,7 @@ const nets = await import("../src/lib/networks");
 const { depositsPaused, DEPOSITS_PAUSED_MESSAGE } = await import("../src/lib/depositsPause");
 const { callTool } = await import("../src/lib/mcpRemote/tools");
 const { vaultSwapRouter, swapRouterFor } = await import("../src/lib/vaultSwap");
-const { gasFor } = await import("../src/lib/shield");
+const { gasFor, nativeGasReserve, nativeDepositGas, NATIVE_GAS_FLOOR, PQ_DEPOSIT_GAS, SHIELD_BOUND_GAS_LIMIT } = await import("../src/lib/shield");
 const { proofSystemNow } = await import("../src/lib/proveClient");
 const { PQ_VAULTS, isPqOnlyChain } = await import("@gloamtrade/sdk");
 
@@ -151,6 +151,12 @@ eq(gasFor(4663, 1_000_000n), 1_000_000n + pq.PQ_VERIFY_GAS, "a fixed-gas moved c
 ok(gasFor(4663, 2_400_000n)! >= 17_634_739n, "room for a whole post-quantum private send at the most any verifier so far needed on a fork (17.6M; 10.2M now)");
 eq(gasFor(4663, 20_000_000n), 32_000_000n, "never above the chain's per-transaction cap");
 eq(gasFor(8453, 1_000_000n), undefined, "a chain the wallet estimates stays estimated");
+eq(nativeDepositGas(4663), SHIELD_BOUND_GAS_LIMIT + pq.PQ_VERIFY_GAS, "a native deposit on a moved fixed-gas chain goes out with the post-quantum limit");
+eq(nativeGasReserve(4663, 20_000_000n), (SHIELD_BOUND_GAS_LIMIT + pq.PQ_VERIFY_GAS) * 20_000_000n * 3n, "Max keeps back gas for that limit, not the old 1.9M");
+ok(nativeGasReserve(4663, 7_600_000n) > 136_000_000_000_000n, "Max leaves more than the 0.000136 ETH a wallet asked for on 15 Dec");
+eq(nativeDepositGas(42431), SHIELD_BOUND_GAS_LIMIT, "a chain that has not moved keeps the Groth16 limit");
+eq(nativeGasReserve(4663), NATIVE_GAS_FLOOR, "price unread: the floor, as before");
+ok(PQ_DEPOSIT_GAS >= 5_700_000n, "an estimated post-quantum deposit is sized from the 5.7M a whole deposit took on a fork");
 eq(proofSystemNow({ system: "pq" }), "pq", "the prover proves post-quantum when told");
 eq(proofSystemNow({ system: "groth16" }), "groth16", "and Groth16 when told (old-vault notes)");
 const prove = readFileSync(new URL("../src/lib/proveClient.ts", import.meta.url), "utf8");

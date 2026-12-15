@@ -324,16 +324,37 @@ export const NATIVE_GAS_FLOOR = 50_000_000_000_000n;
 const ELYSIUM_GAS_PRICE_FALLBACK = 500_000_000n;
 
 /**
+ * Gas a whole post-quantum deposit took on a Base fork with the real verifiers
+ * (lib/pqVaults PQ_VERIFY_GAS: 5.7M), rounded up. Where the wallet estimates a
+ * deposit (Base, Ethereum), this is about what it asks for.
+ */
+export const PQ_DEPOSIT_GAS = 6_000_000n;
+
+/**
+ * The gas limit a native deposit is sent with, or (where the wallet estimates)
+ * about what it uses: gasFor's fixed limit, which on a chain that moved to its
+ * post-quantum vault carries the proof check (about 17.9M on Robinhood Chain);
+ * else PQ_DEPOSIT_GAS on a moved chain and SHIELD_BOUND_GAS_LIMIT on one that
+ * has not moved.
+ */
+export function nativeDepositGas(chainId: number): bigint {
+  const fixed = gasFor(chainId, SHIELD_BOUND_GAS_LIMIT);
+  if (fixed !== undefined) return fixed;
+  return movedToPq(chainId) ? PQ_DEPOSIT_GAS : SHIELD_BOUND_GAS_LIMIT;
+}
+
+/**
  * How much of the native coin a native deposit (Max, and the form's check)
  * keeps back for the deposit's own gas. A wallet only sends when it holds the
- * value plus the gas limit times its highest fee, and the deposit goes out with
- * up to SHIELD_BOUND_GAS_LIMIT, so this is that limit at three times the
- * chain's gas price now (wallets ask about 1.5x), never below NATIVE_GAS_FLOOR.
- * Elysium pays in HYPE at about 0.5 gwei, so the old fixed 0.00005 there was a
- * twentieth of what a wallet holds back and a Max deposit would be refused; it
- * now keeps about 0.003 HYPE. Robinhood Chain (0.02 gwei on 11 Nov 2026) keeps
- * about 0.0001 ETH, Base stays at the floor. With the price unread, Elysium
- * assumes its 0.5 gwei base fee and every other chain keeps the floor, as before.
+ * value plus the gas limit times its highest fee, so this is the deposit's gas
+ * (nativeDepositGas) at three times the chain's gas price now (wallets ask
+ * about 1.5x), never below NATIVE_GAS_FLOOR. It follows the limit the deposit
+ * really goes out with: after the move to the post-quantum vaults a Robinhood
+ * Chain deposit asks for about 17.9M gas, and a reserve sized for the old 1.9M
+ * left a ninth of what the wallet holds back, so a Max deposit of ETH was
+ * refused for its network fee (15 Dec 2026). With the price unread, Elysium
+ * assumes its 0.5 gwei base fee, BNB Chain its 0.1 gwei, and every other chain
+ * keeps the floor, as before.
  */
 export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): bigint {
   const price =
@@ -344,7 +365,7 @@ export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): big
         : isBnbChainId(chainId)
           ? BNB_GAS_PRICE_FALLBACK
           : 0n;
-  const need = SHIELD_BOUND_GAS_LIMIT * price * 3n;
+  const need = nativeDepositGas(chainId) * price * 3n;
   return need > NATIVE_GAS_FLOOR ? need : NATIVE_GAS_FLOOR;
 }
 
