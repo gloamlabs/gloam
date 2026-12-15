@@ -107,6 +107,41 @@ export function StarknetAddFromPicker({
         disabled={disabled}
         className="mt-2 w-full"
       />
+      {value === "account" && <BringInQuickPick sources={[...sources, ...relaySources]} onPick={onChange} disabled={disabled} />}
+    </div>
+  );
+}
+
+/** Networks shown as buttons under From before the rest stay in its list. */
+const QUICK_PICKS = 4;
+
+/**
+ * Under From while it says the Starknet account: the networks money can come in
+ * from, as buttons, so bringing it in is in sight and not only inside the list
+ * (on 15 Dec 2026 it read as not live there).
+ */
+function BringInQuickPick({ sources, onPick, disabled }: { sources: { chainId: number; name: string }[]; onPick: (v: StarknetAddFrom) => void; disabled?: boolean }) {
+  if (!sources.length) return null;
+  const shown = sources.slice(0, QUICK_PICKS);
+  const more = sources.length - shown.length;
+  return (
+    <div className="mt-4">
+      <p className="text-[13px] text-mute">Or bring USDC in from another network</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {shown.map((s) => (
+          <button
+            key={s.chainId}
+            type="button"
+            onClick={() => onPick(s.chainId)}
+            disabled={disabled}
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-line bg-panel pl-2 pr-3.5 text-[13.5px] text-foreground transition-colors duration-150 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40 disabled:opacity-50"
+          >
+            <ChainMark id={s.chainId} size={22} />
+            {s.name}
+          </button>
+        ))}
+        {more > 0 && <span className="text-[13px] text-mute">and {more} more in the list</span>}
+      </div>
     </div>
   );
 }
