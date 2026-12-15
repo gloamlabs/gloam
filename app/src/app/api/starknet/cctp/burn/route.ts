@@ -4,8 +4,8 @@ import { readCappedBody } from "@/lib/cspReport";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { starknetCctp } from "@/lib/starknetPrivacy/cctp";
 import { starknetCctpChains } from "@/lib/starknetPrivacy/cctpServer";
-import { cctpBurnSend, cctpOutRate } from "@/lib/starknetPrivacy/cctpOutServer";
-import { relayKeys, serverConfig, starknetRelayAttempt, starknetRelayRate, starknetUpstream } from "@/lib/starknetPrivacy/server";
+import { cctpBurnSend, cctpOutRate, cctpOutUnrate } from "@/lib/starknetPrivacy/cctpOutServer";
+import { relayKeys, serverConfig, starknetRelayAttempt, starknetRelayClock, starknetRelayRate, starknetRelayUnrate, starknetUpstream } from "@/lib/starknetPrivacy/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,6 +68,9 @@ export async function POST(req: Request) {
   if (attempt === "unavailable") return refuse(503, "relay_unavailable", "Gloam's Starknet relay is paused for a moment. Try again shortly.");
   if (attempt === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
 
+  // Counted under the relay's lock, once per cash out; given back if the send fails (cctpBurnSend).
+  let countedAt = 0;
+  let outAt = 0;
   const out = await cctpBurnSend({
     apply,
     proof,
@@ -77,8 +80,10 @@ export async function POST(req: Request) {
     cctp,
     relay: keys.address,
     chain: starknetCctpChains.make(starknetUpstream(cfg), keys),
-    rate: () => starknetRelayRate(req, "move"),
-    outRate: () => cctpOutRate(req, cfg.network),
+    rate: () => starknetRelayRate(req, "move", (countedAt = starknetRelayClock.now())),
+    unrate: () => starknetRelayUnrate(req, "move", countedAt),
+    outRate: () => cctpOutRate(req, cfg.network, process.env, (outAt = Date.now())),
+    outUnrate: () => cctpOutUnrate(req, outAt),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
   return NextResponse.json({ ok: true, txHash: out.txHash, domain: out.decision.domain, recipient: out.decision.recipient }, { headers: NO_STORE });

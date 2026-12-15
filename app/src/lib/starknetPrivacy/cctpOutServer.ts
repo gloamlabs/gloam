@@ -85,6 +85,11 @@ export async function cctpOutRate(req: Request, network: StarknetNetwork, env: E
   }
 }
 
+/** Gives back the one cctpOutRate counted at `now`, when nothing was sent after all. Only where the count was kept. */
+export async function cctpOutUnrate(req: Request, now: number): Promise<void> {
+  await addRateCount(clientIp(req), "sn-cctp-out", -1, now, DAY, { failClosed: true }).catch(() => 0);
+}
+
 export type CctpBurnResult =
   | { ok: true; txHash: string; decision: Extract<CctpBurnDecision, { ok: true }> }
   | { ok: false; status: number; code: string; message: string };
@@ -114,6 +119,9 @@ export async function cctpBurnSend(input: {
   rate: () => Promise<StarknetRate>;
   /** This IP's cash outs to other chains today (cctpOutRate). */
   outRate: () => Promise<CctpRate>;
+  /** Give back what rate (server starknetRelayUnrate) and outRate (cctpOutUnrate) counted, when nothing was sent after all. */
+  unrate?: () => Promise<void>;
+  outUnrate?: () => Promise<void>;
   /** A burn to Solana against Solana (cctpOutSolanaServer checkSolanaBurn); faked in tests. */
   solana?: (d: { recipient: string; setupOwner: string | null }) => Promise<SolanaBurnCheck>;
   lockWaitMs?: number;
@@ -178,23 +186,31 @@ export async function cctpBurnSend(input: {
   }
   if (cost > maxPoolFee(input.env) + settings.maxStrk) return paused("cost_high");
 
-  const out = await input.outRate();
-  if (out === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (out !== "ok") return { ok: false, status: 429, code: "rate_limited", message: "That's all the cash outs to other networks for today from here. Try again tomorrow." };
-  const refused = relayRateRefusal(await input.rate(), { dayUsed: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." });
-  if (refused) return refused;
-
   const key = `gloam:starknet:v1:cctp-out-sent:${digestOf(input.apply, input.proof)}`;
   const sent = await withRelayLock(
     input.relay,
     async (): Promise<CctpBurnResult> => {
       const fresh = await kv1(["SET", key, "1", "NX", "EX", 900]).catch(() => "OK");
       if (fresh !== "OK") return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+      const forget = () => kv1(["DEL", key]).catch(() => {});
+      // Counted here, under the lock, once per cash out: a try the busy relay turned away, or one
+      // already sent, counts nothing (the page sends the same proof again on relay_busy, up to 3 times).
+      const out = await input.outRate();
+      if (out !== "ok") {
+        await forget();
+        if (out === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
+        return { ok: false, status: 429, code: "rate_limited", message: "That's all the cash outs to other networks for today from here. Try again tomorrow." };
+      }
+      const refused = relayRateRefusal(await input.rate(), { dayUsed: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." });
+      if (refused) {
+        await Promise.all([forget(), input.outUnrate?.()]);
+        return refused;
+      }
       try {
         const txHash = await chain.send(calls, input.proof);
         return { ok: true, txHash: num.toHex(BigInt(txHash)), decision: burn };
       } catch (e) {
-        await kv1(["DEL", key]).catch(() => {});
+        await Promise.all([forget(), input.outUnrate?.(), input.unrate?.()]);
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${short(e)}` };
       }
     },

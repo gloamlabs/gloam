@@ -147,6 +147,12 @@ export async function cctpReceiveRate(req: Request, settings: CctpSettings, netw
   }
 }
 
+/** Gives back what an "ok" cctpReceiveRate counted at `now`, when nothing was sent after all. Only where the count was kept. */
+export async function cctpReceiveUnrate(req: Request, now: number): Promise<void> {
+  const back = (who: string, bucket: string) => addRateCount(who, bucket, -1, now, DAY, { failClosed: true }).catch(() => 0);
+  await Promise.all([back(clientIp(req), "sn-cctp-receive"), back("all", "sn-cctp-receive-all")]);
+}
+
 // ------------------------------------------------------------------ the receive
 
 /** What the receive reads on chain before sending, and sends: injectable for tests. */
@@ -214,6 +220,8 @@ export async function cctpReceiveSend(input: {
   env?: Env;
   now?: number;
   rate: () => Promise<CctpRate>;
+  /** Gives back what an "ok" rate counted (cctpReceiveUnrate), when nothing was sent after all. */
+  unrate?: () => Promise<void>;
   lockWaitMs?: number;
 }): Promise<CctpReceiveResult> {
   const { cfg, cctp, chain } = input;
@@ -264,20 +272,24 @@ export async function cctpReceiveSend(input: {
   }
   if (cost > settings.maxStrk) return { ok: false, status: 503, code: "cost_high", message: "Bringing money in to Starknet is paused for a moment." };
 
-  const rate = await input.rate();
-  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
-  if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has brought in all it does today. Try again tomorrow." };
-
   const out = await withRelayLock(
     input.relay,
     async (): Promise<CctpReceiveResult> => {
       if (!(await markSent(decision.nonce))) return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+      // Counted here, under the lock, once per transfer brought in: a try the busy relay turned away,
+      // or one already sent, counts nothing (the page sends it again on relay_busy, up to 3 times).
+      const rate = await input.rate();
+      if (rate !== "ok") {
+        await unmarkSent(decision.nonce);
+        if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
+        if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has brought in all it does today. Try again tomorrow." };
+        return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
+      }
       try {
         const txHash = await chain.send(calls);
         return { ok: true, txHash: num.toHex(BigInt(txHash)), decision };
       } catch (e) {
-        await unmarkSent(decision.nonce);
+        await Promise.all([unmarkSent(decision.nonce), input.unrate?.()]);
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${short(e)}` };
       }
     },

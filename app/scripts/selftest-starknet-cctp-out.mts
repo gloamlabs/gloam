@@ -357,6 +357,55 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   eq(await code(fakeChain()), "sent", "and the same one can go again after a failed send");
 }
 
+/* ------------------------------------------------------------------ counted once, under the lock */
+{
+  // The page sends the same proven cash out again on relay_busy, up to three times. Each try used
+  // to count against this IP's cash outs for the day (10 on mainnet) and the day's moves before the
+  // relay's lock was even tried, and a failed send kept its counts (15 Dec 2026 sweep).
+  const { kv1 } = await import("../src/lib/partnersKv");
+  const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+  const tally = { rate: 0, out: 0, unrate: 0, outUnrate: 0 };
+  const counting = {
+    rate: async () => (tally.rate++, "ok" as const),
+    outRate: async () => (tally.out++, "ok" as const),
+    unrate: async () => void tally.unrate++,
+    outUnrate: async () => void tally.outUnrate++,
+    lockWaitMs: 20,
+  };
+  const zero = () => Object.assign(tally, { rate: 0, out: 0, unrate: 0, outUnrate: 0 });
+  // one cash out per n: the same apply, its own proof (the relay keys "sent" on both)
+  const apply = (n: bigint) => ({ apply: applyOf([used(), to(ot0.address, AMOUNT + FEE), to(RELAY, 250_000n), write(), write()]), proof: { proofFacts: ["0x1", num.toHex(0x100n + n)], proof: "AAAA" } });
+  const chain = fakeChain();
+  await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+  const tries: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = await send(chain, { ...apply(1n), ...counting });
+    tries.push(x.ok ? "sent" : x.code);
+  }
+  eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "four tries while the relay is busy: each says busy");
+  eq([tally.rate, tally.out, chain.sent.length], [0, 0, 0], "and none is counted, nothing sent");
+  await kv1(["DEL", lock]);
+  let x = await send(chain, { ...apply(1n), ...counting });
+  ok(x.ok, `once the relay is free it is sent${x.ok ? "" : `: ${x.code}`}`);
+  eq([tally.rate, tally.out, tally.unrate, tally.outUnrate], [1, 1, 0, 0], "counted once: one cash out and one move");
+  zero();
+  x = await send(chain, { ...apply(1n), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.out], ["already_sent", 0, 0], "sent already: refused, counts nothing");
+  x = await send(fakeChain({ send: async () => Promise.reject(new Error("boom")) }), { ...apply(2n), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.out, tally.unrate, tally.outUnrate], ["send_failed", 1, 1, 1, 1], "a failed send gives both counts back");
+  zero();
+  x = await send(fakeChain(), { ...apply(3n), ...counting, rate: async () => (tally.rate++, "day_used" as const) });
+  eq([x.ok ? "sent" : x.code, tally.out, tally.outUnrate, tally.unrate], ["relay_day_used", 1, 1, 0], "the day's moves used: this IP's cash out is given back");
+  zero();
+  x = await send(fakeChain(), { ...apply(3n), ...counting });
+  ok(x.ok, "and the same cash out goes once the count allows it");
+  zero();
+  x = await send(fakeChain(), { ...apply(4n), ...counting, outRate: async () => (tally.out++, "limited" as const) });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.outUnrate], ["rate_limited", 0, 0], "this IP's cash outs used: the day's moves aren't counted");
+  x = await send(fakeChain(), { ...apply(4n), ...counting });
+  ok(x.ok, "and a refused one isn't marked sent");
+}
+
 /* ------------------------------------------------------------------ the EVM recipient, screened */
 {
   // The Ronin bridge exploiter, on OFAC's SDN list; and an address only the (stubbed) oracle names.
