@@ -221,6 +221,13 @@ export function sameStarknetAddress(a: string | bigint, b: string | bigint): boo
   }
 }
 
+/** A transaction on Starknet's explorer (Voyager), or null on a local devnet. */
+export function starknetExplorerTx(hash: string, network: StarknetNetwork = STARKNET_NETWORK): string | null {
+  if (network === "mainnet") return `https://voyager.online/tx/${hash}`;
+  if (network === "sepolia") return `https://sepolia.voyager.online/tx/${hash}`;
+  return null;
+}
+
 /** The listed token at `address` on this network, or null. */
 export function listedToken(cfg: Pick<StarknetNetworkConfig, "tokens">, address: string | bigint): StarknetToken | null {
   return cfg.tokens.find((t) => sameStarknetAddress(t.address, address)) ?? null;

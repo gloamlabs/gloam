@@ -45,7 +45,7 @@ const EMPTY =
   "Claim links you send show up here, so you can copy them again or take back one nobody used.";
 const TAKEN_BACK = "It's back in your private balance, and the link no longer works.";
 const TAKEN_BACK_OPEN =
-  "It's back in your private balance, but not secured yet, so anyone who has the link can still claim it. Tap Secure it now at the top.";
+  "It's back in your private balance, but not secured yet, so anyone who has the link can still claim it. Tap Finish now at the top.";
 /** Open on its own while the list is this short; longer lists start collapsed. */
 const OPEN_UP_TO = 3;
 
@@ -266,7 +266,7 @@ export function SentLinks({
                   <li key={rec.id} className="px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="tnum truncate text-[15px] text-foreground">
+                        <p className="tnum break-words text-[15px] text-foreground">
                           {formatAssetAmount(rec.amountWei, rec.asset)}{" "}
                           <span className="text-mute">{rec.symbol}</span>
                         </p>

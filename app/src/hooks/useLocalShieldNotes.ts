@@ -8,6 +8,7 @@ import { readDemo } from "@/lib/demoFlag";
 import { unlockNoteVault, syncFromDisk, onNotesSaved, notesKey } from "@/lib/noteVault";
 import {
   isUnsecuredClaim,
+  markSpentNote,
   reconcileClaims,
   reconcileUnfunded,
   reopenGhostEthNotes,
@@ -38,6 +39,8 @@ import { useNetwork } from "@/components/app/NetworkProvider";
 import { useShownAccount } from "@/components/app/AccountScope";
 import { shownNetworks, type GloamNetwork } from "@/lib/networks";
 import { receiveOnOtherNetworks, receiveWaitingPayments } from "@/lib/autoReceive";
+import { confirmNoteLeavesOn } from "@/lib/vaultMoveApp";
+import { markBalanceChecked } from "@/lib/balanceChecks";
 
 /**
  * How often the page syncs while a note a reverted swap left behind waits to
@@ -93,11 +96,12 @@ export function useLocalShieldNotes(address?: string | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wallet, network.key, shownAccount]);
 
-  // every note asked at once (lib/spentCheck), not one read after another
+  // every note asked at once (lib/spentCheck), not one read after another; a claimed
+  // payment found spent before it was secured is said on the page (lib/claimSweep markSpentNote)
   const reconcileSpent = useCallback(
     async (notes: LocalNote[], net: GloamNetwork) => {
       if (!net.pool) return;
-      const any = await markSpentNotes(publicClientFor(net), notes, net).catch(() => false);
+      const any = await markSpentNotes(publicClientFor(net), notes, net, markSpentNote).catch(() => false);
       if (any && shownKey.current === net.key) {
         setLocal(loadWalletNotes(address, net));
       }
@@ -129,6 +133,16 @@ export function useLocalShieldNotes(address?: string | null) {
       // cash-out splits whose move landed (or never can) since last time.
       if ((await reconcileUnfunded().catch(() => false)) && still()) setLocal(loadWalletNotes(address, net));
       if ((await reconcileClaims().catch(() => false)) && still()) setLocal(loadWalletNotes(address, net));
+      // Notes counted without their place in their vault's tree (a restore from a backup file drops
+      // it, and the deposit scan below only gives it back to the wallet's own deposits): a received
+      // payment, change, a claimed link, a swap output or a moved note, in this network's vault or
+      // its old one. Found there once, they read as ready instead of confirming (lib/vaultMove
+      // confirmNoteLeaves). Not waited on.
+      void confirmNoteLeavesOn(net)
+        .then((changed) => {
+          if (changed && still()) setLocal(loadWalletNotes(address, net));
+        })
+        .catch(() => undefined);
       // Payments to this account's Gloam address land in the balance on their own (lib/autoReceive):
       // this network first, then the others, so a payment on another network is there when you switch.
       const landed = await receiveWaitingPayments(net, address as Address, { client: publicClient }).catch(() => []);
@@ -148,6 +162,8 @@ export function useLocalShieldNotes(address?: string | null) {
       await spentP;
       if (!still()) return;
       setChain(rows);
+      // Home's total across networks reads when each was last checked here (lib/balanceChecks)
+      void markBalanceChecked(net.key);
       // Scheduled cash outs, after spent notes are retired: one that came back
       // unsent (and is unspent on its chain) makes its note spendable again.
       if ((await reconcileCashOuts().catch(() => false)) && still()) setLocal(loadWalletNotes(address, net));

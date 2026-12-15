@@ -16,7 +16,9 @@ import { useWalletState } from "@/hooks/useWalletState";
 import { usePoolDeposited } from "@/hooks/usePoolDeposited";
 import { useShieldTree } from "@/hooks/useShieldTree";
 import { getRhPublicClient, publicClientFor } from "@/lib/rhClient";
+import { stageWalletSpend } from "@/lib/stagedWallet";
 import { HASH_SCHEME, dropUnsentNote, gasFor, noteNetworkProblem, SHIELD_GAS_LIMIT, TRANSFER_GAS_LIMIT, type LocalNote, assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, formatAssetLabel, formatFeePercent, isNativeAsset, isShieldDeployed, loadLocalNotes, parseAssetAmount, saveLocalNote, SIGNED_OUT_BALANCE_MESSAGE, shieldPoolAbi, updateLocalNote, withdrawFeeOf } from "@/lib/shield";
+import { useAssetUsd, usdText } from "@/hooks/useAssetUsd";
 import {
   claimNoteId,
   isClaimedNote,
@@ -27,6 +29,7 @@ import {
 import { secureFailureOf, secureFailureReason, secureNextStep } from "@/lib/secureRetry";
 import { readDemo } from "@/lib/demoFlag";
 import { syncShieldTree } from "@/lib/treeSync";
+import { syncVaultState } from "@/lib/vaultState";
 import { buildTransferWitness } from "@/lib/proverTransfer";
 import { fieldToBytes32, proveTransferInBrowser } from "@/lib/proveClient";
 import { proveCashOut } from "@/lib/cashOutProof";
@@ -49,12 +52,19 @@ import {
 } from "@/lib/notePackage";
 import {
   getOrCreateReceiveIdentity,
+  isPayableReceiveTag,
+  isPostQuantumAddress,
+  isReceiveTag,
+  isShortAddress,
   isValidReceiveTag,
   encryptTicketForTag,
+  resolvePayAddress,
   rotateReceiveIdentity,
   shortTag,
   type ReceiveIdentity,
 } from "@/lib/receiveTag";
+import { useShortAddress } from "@/hooks/useShortAddress";
+import { walletChangeIv } from "@/lib/walletNotes";
 import {
   loadContacts,
   upsertContact,
@@ -63,14 +73,13 @@ import {
 import {
   fetchPaymentMemos,
   isPayMemoLive,
-  MEMO_GAS_LIMIT,
   payMemoAddress,
   payMemoAbi,
   ticketToMemoBytes,
   type ScannedMemo,
 } from "@/lib/payMemo";
 import { useNetwork } from "./NetworkProvider";
-import { getNetwork, isNetworkKey, type NetworkKey } from "@/lib/networks";
+import { getNetwork, isNetworkKey, networkName, type NetworkKey } from "@/lib/networks";
 import {
   relayFor,
   relayMemo,
@@ -84,7 +93,9 @@ import {
 import { gasHighMessage } from "@/lib/relay/gasCeiling";
 import { RelayGasNotice } from "./RelayGasNotice";
 import { PaymentRequestBanner, RequestPaymentCard } from "./PaymentRequest";
-import { queuePartnerJobs, registerLinkSpend, settlePartnerTx, usePartnerName } from "@/lib/partnerLinkClient";
+import { queuePartnerJobs, registerLinkSpend, settlePartnerTx, usePartnerLink } from "@/lib/partnerLinkClient";
+import { feeAssetOf, linkFee } from "@/lib/partnerFeeMath";
+import { coverProblem, feeAlreadyPaid, feeFlowKey, feeLine, payPartnerFee } from "@/lib/partnerFeeClient";
 import {
   claimNetworkProblem,
   isWalletRequest,
@@ -119,7 +130,9 @@ import {
   scheduledCashOutNotes,
   type CashOutWindow,
 } from "@/lib/cashOutLater";
-import { freshPath, networkOfNote, roundDownToWhole, spendPlanFor, spendWaitMessage, splitForCashOut } from "@/lib/cashOutSplit";
+import { freshPath, networkOfNote, spendPlanFor, spendWaitMessage, splitNote } from "@/lib/cashOutSplit";
+import { useProverWarm } from "@/hooks/useProverWarm";
+import { provingLine, stepStatus } from "@/lib/progressCopy";
 import { CASH_OUT_EMPTY_HELP, readCashOutAmount } from "@/lib/cashOutAmount";
 import {
   findCashOutLink,
@@ -148,7 +161,7 @@ import {
   aboutTime,
   PrivateCashOutToggle,
 } from "./PrivateCashOut";
-import { cashOutPrivacyWarnings, depositWallets } from "@/lib/cashOutPrivacy";
+import { CASH_OUT_LINE, PAY_PRIVATE_LINE, cashOutPrivacyWarnings, depositWallets } from "@/lib/cashOutPrivacy";
 import { CashOutPercentChips, CashOutWarnings } from "./CashOutPrivacy";
 import { BalancePicker } from "./BalancePicker";
 import { heldBalance, payCardShows, withHeld } from "@/lib/heldBalance";
@@ -173,21 +186,36 @@ import {
   type CrossChainQuote,
 } from "@/lib/cashOutCrossChain";
 import { checkSweep, sweepVerdict, type SweepCheck, type SweepReader } from "@/lib/sweepCheck";
-import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
+import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS, SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { embeddedAvailability, onEmbeddedAvailability } from "@/lib/turnkeyBridge";
 import { moveModeFromParam, searchWithMoveMode } from "@/lib/vaultNav";
 import { OWN_GLOAM_ADDRESS_NOTE, cashOutHandoff, classifyPayRecipient, isOwnGloamAddress, isWalletRecipient } from "@/lib/payRecipient";
+import { ensNormalizeLoaded, loadEnsNormalize, onEnsNormalizeLoaded } from "@/lib/ensNormalize";
 import { useEnsAddress } from "@/hooks/useEnsAddress";
 import { lookupGloamName, useGloamName } from "@/hooks/useGloamName";
 import { GloamNameCard } from "./GloamNameCard";
-import { GLOAM_NAMES_ADDRESS } from "@/lib/gloamNames";
+import { GLOAM_NAMES_ADDRESS, nameStillPays } from "@/lib/gloamNames";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
+import { FitText } from "@/components/ui/FitText";
+import {
+  appMultiPayDeps,
+  multiPayDone,
+  planPayment,
+  runMultiNotePayment,
+  startMultiPayRun,
+  type MultiPayRun,
+} from "@/lib/multiNotePay";
+import { MultiNotePlanCard, MultiNoteProgress, multiNoteShortLine } from "./MultiNotePay";
+import { SourcesElsewhere, useSourcesElsewhere } from "./PaySources";
 
 /** How securing a claim ended (lib/claimSweep), or "error" when it threw. */
 type SweepStatus = SweepResult["status"] | "error";
 
 type Mode = "send" | "cashout" | "receive";
+
+const TRANSFER_CIRCUITS = ["transfer"] as const;
+const CASH_OUT_CIRCUITS = ["transfer", "unshield"] as const;
 
 /**
  * A payment code that can never be claimed: claimed already, carrying no value,
@@ -225,18 +253,18 @@ const TO_KINDS = [
 
 const TO_PLACEHOLDER: Record<ToKind, string> = {
   name: "theirname",
-  gloam: "gloamr1…",
+  gloam: "gloamr…",
   wallet: "0x… or name.eth",
 };
 
 /**
  * The kind the text itself says, else the one picked. Only text that can be
- * nothing else switches it: a gloamr1 address, "@name", a full 0x address or
+ * nothing else switches it: a gloamr2 or gloamr1 address, "@name", a full 0x address or
  * an ENS name (it has a dot). "0xsam" could be a name, so the pick stands.
  */
 function toKindOf(text: string, picked: ToKind): ToKind {
   const t = text.trim();
-  if (t.startsWith("gloamr1.")) return "gloam";
+  if (isReceiveTag(t)) return "gloam";
   if (t.startsWith("@")) return "name";
   if (/^0x[0-9a-fA-F]{40}$/.test(t) || t.includes(".")) return "wallet";
   return picked;
@@ -292,18 +320,20 @@ export function MoveView() {
   // ?mode=receive|cashout opens a specific action (e.g. "Cash out" links).
   const searchParams = useSearchParams();
   const [mode, setMode] = useState<Mode>(() => moveModeFromParam(searchParams.get("mode")));
+  // the prover's files on hand before the button is pressed: a send and securing a claim
+  // prove a transfer; a cash out an unshield, after a transfer that sets part of a note aside
+  useProverWarm(network, mode === "cashout" ? CASH_OUT_CIRCUITS : TRANSFER_CIRCUITS, isConnected);
   // Payment request links (lib/paymentRequest, mode=pay) open Send with the
   // recipient, amount and token filled in. Read once; the payer still sends.
+  const [firstRequestParams] = useState(() =>
+    typeof window === "undefined" ? null : requestParamsFrom(window.location.search, window.location.hash)
+  );
   const [request, setRequest] = useState<PaymentRequest | null>(() =>
-    typeof window === "undefined"
-      ? null
-      : readPaymentRequest(
-          requestParamsFrom(window.location.search, window.location.hash),
-          network.key
-        )
+    firstRequestParams ? readPaymentRequest(firstRequestParams, network.key) : null
   );
   // A partner's link code (p=): their name from their Gloam account, once the server says the code is live.
-  const partnerName = usePartnerName(request?.partnerCode ?? null);
+  const partnerLink = usePartnerLink(request?.partnerCode ?? null);
+  const partnerName = partnerLink.name;
   // The first-payment nudge (FirstPaymentCard) opens Send with a small amount
   // in one stablecoin (?suggest=5&suggestAsset=0x…). A request link wins over
   // it. Read once; the URL is cleaned up below so a refresh starts blank.
@@ -324,7 +354,8 @@ export function MoveView() {
   const [sweepOkFor, setSweepOkFor] = useState<string | null>(null);
   const sweepRuns = useRef(new Map<string, Promise<SweepCheck>>());
   /** Where the last cash out went, for the "see it in your wallet" step after it lands. */
-  const [cashedOut, setCashedOut] = useState<{ to: Address; asset: Address } | null>(null);
+  /** Where a cash out sent now went and what landed there (after the fee), for the success dialog. */
+  const [cashedOut, setCashedOut] = useState<{ to: Address; asset: Address; amount: bigint } | null>(null);
   // Cash out to another chain (lib/cashOutCrossChain): where it lands (null: this chain, as
   // always), the live price for it, and the order just sent, for its status.
   const [xDestId, setXDestId] = useState<string | null>(null);
@@ -381,8 +412,10 @@ export function MoveView() {
     next?: { id: string; full: boolean; amount: string; asset: Address };
     tone?: "warn" | "danger";
     /** A claim this says is not secured yet: the message changes once it is (secured with no one asking). */
-    pending?: { id: string; label: string };
+    pending?: { id: string; label: string; asset?: Address; why?: string };
   } | null>(address, null);
+  /** A payment that just became yours (claimed and secured): the "You received" dialog. */
+  const [received, setReceived] = useState<{ amount: string; asset: Address; note?: string } | null>(null);
   /** The claimed payment being secured right now (lib/claimSweep). */
   const [securingId, setSecuringId] = useState<string | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -403,13 +436,17 @@ export function MoveView() {
   const [claimPreview, setClaimPreview] = useState<{ text: string; note?: string } | null>(null);
   const [payStyle, setPayStyle] = useState<PayStyle>("direct");
   const [recipientTag, setRecipientTag] = useState(() => request?.to ?? "");
+  // ENS normalization loads on the first text shaped like a name (lib/ensNormalize): the To
+  // field is read again once it is there.
+  const ensReady = useSyncExternalStore(onEnsNormalizeLoaded, () => ensNormalizeLoaded() !== null, () => false);
   // A 0x address or an ENS name in the To field is not paid with a note: Pay offers
   // Cash out to that wallet instead (lib/payRecipient). The name is looked up on Ethereum mainnet,
   // for the address it sets for this network (useEnsAddress).
-  const payRecipient = useMemo(() => classifyPayRecipient(recipientTag), [recipientTag]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- read again once ENS normalization has loaded (ensReady)
+  const payRecipient = useMemo(() => classifyPayRecipient(recipientTag), [recipientTag, ensReady]);
   /**
    * What the To box holds, picked in its dropdown: a Gloam name (typed without "@"),
-   * a Gloam address, or a wallet (0x or ENS). Pasting a gloamr1 or 0x address, or an
+   * a Gloam address, or a wallet (0x or ENS). Pasting a Gloam (gloamr) or 0x address, or an
    * ENS name, switches it by itself; plain text follows the pick. A name is kept as
    * "@name" underneath, so everything downstream reads it the same way.
    */
@@ -442,8 +479,11 @@ export function MoveView() {
   // showed his address and QR after Sign out), and another sign-in reads its own.
   const [myIdentity, setMyIdentity] = useWalletState<ReceiveIdentity | null>(shownAccount, null);
   /** To is the signed-in account's own Gloam address (typed, or behind an @name): still sent, with a note on why it helps. */
-  const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag(payTag) && isOwnGloamAddress(payTag, myIdentity?.tag);
+  /** The address Receive shows and shares: its short form once written on Base (NEXT_PUBLIC_SHORT_ADDRESSES), else the full one. */
+  const myShortTag = useShortAddress(myIdentity?.tag);
   const [tagCopied, setTagCopied] = useState(false);
+  const [tagShownFull, setTagShownFull] = useState(false);
   const [shareLocked, setShareLocked] = useState(false);
   // Payments to this browser's Gloam address, with their amounts: read and listed
   // only while a wallet is connected, and gone on sign out or a switch of account.
@@ -481,6 +521,12 @@ export function MoveView() {
   const [relayStatus, setRelayStatus] = useState<RelayNetworkStatus | null>(null);
   const gasHigh = Boolean(relayStatus?.gasHigh);
   const [relayHash, setRelayHash] = useState<Hex | undefined>(undefined);
+  /**
+   * A payment from more than one balance (lib/multiNotePay): its parts and how each went. It
+   * stands in for Pay's review and button until it is closed, so a second tap can't send it again.
+   */
+  const [multiRun, setMultiRun] = useState<MultiPayRun | null>(null);
+  const [multiRunning, setMultiRunning] = useState(false);
 
   // Drop the nudge's suggestion from the URL once read (it is already in the
   // form), so a refresh or a tab switch does not fill it in again.
@@ -627,6 +673,29 @@ export function MoveView() {
   useEffect(() => {
     shownRequest.current = request;
   }, [request]);
+  // A request link naming an ENS name, read before ENS normalization had loaded, is read
+  // again once it has: the name in its normalized form, or left out with its reason, as it
+  // always was. Only while that first request is still the one shown.
+  const firstRequest = useRef(request);
+  useEffect(() => {
+    const first = firstRequest.current;
+    if (!first || first.toKind !== "ens" || !firstRequestParams || ensNormalizeLoaded()) return;
+    let live = true;
+    void loadEnsNormalize()
+      .then(() => {
+        if (!live || shownRequest.current !== first) return;
+        const again = readPaymentRequest(firstRequestParams, network.key);
+        if (!again || (again.to === first.to && again.toKind === first.toKind && again.problems.join("\n") === first.problems.join("\n"))) return;
+        setRequest(again);
+        setRecipientTag((tag) => (tag === first.to ? (again.to ?? "") : tag));
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // the first request only, once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // A request link opened in a tab that already shows Pay only changes the
   // fragment, so pick it up here too.
@@ -831,33 +900,31 @@ export function MoveView() {
       }
 
       if (spentNoteId.current) {
-        updateLocalNote(spentNoteId.current, { status: "recovered" });
+        // our own spend: provable even if the sync saw it first (claimSweep markSpentNote)
+        updateLocalNote(spentNoteId.current, { status: "recovered", movedBack: false });
         spentNoteId.current = null;
       }
 
-      // Resolve leaf index from chain tree (safe if others inserted mid-flight)
-      let changeLeaf: number | undefined;
+      // The change counts as soon as the payment landed. Its leaf index (read from the
+      // chain tree, safe if others inserted mid-flight) is only needed to spend it, and a
+      // spend reads the tree when it is missing: looked up after the payment shows as
+      // done, not before.
       if (pendingChange.current) {
-        try {
-          // the change note's own network, even if the page switched while the send landed
-          const changeNet = networkOfNote(pendingChange.current);
-          const tree = changeNet ? await syncShieldTree(publicClientFor(changeNet), changeNet) : null;
-          const idx = tree?.indexByCommitment.get(
-            pendingChange.current.commitment.toLowerCase()
-          );
-          if (idx != null) changeLeaf = idx;
-        } catch {
-          /* leafIndex optional, path resolved on next sync */
-        }
-      }
-
-      if (pendingChange.current) {
-        saveLocalNote({
-          ...pendingChange.current,
-          txHash,
-          leafIndex: changeLeaf,
-        });
+        const change: LocalNote = { ...pendingChange.current, txHash };
         pendingChange.current = null;
+        const saved = saveLocalNote(change);
+        // the change note's own network, even if the page switched while the send landed
+        const changeNet = networkOfNote(change);
+        if (changeNet) {
+          void Promise.all([saved, syncShieldTree(publicClientFor(changeNet), changeNet)])
+            .then(([, tree]) => {
+              const idx = tree?.indexByCommitment.get(change.commitment.toLowerCase());
+              if (idx != null) return updateLocalNote(change.id, { leafIndex: idx }).then(refreshNotes);
+            })
+            .catch(() => {
+              /* leafIndex optional, path resolved on next sync */
+            });
+        }
       }
 
       refreshNotes();
@@ -892,7 +959,6 @@ export function MoveView() {
                 abi: payMemoAbi,
                 functionName: "postMemo",
                 args: [m.paymentCommitment, ticketToMemoBytes(m.ticket)],
-                gas: gasFor(network.chainId, MEMO_GAS_LIMIT),
                 chainId: network.chainId,
               });
               return;
@@ -919,7 +985,6 @@ export function MoveView() {
           abi: payMemoAbi,
           functionName: "postMemo",
           args: [m.paymentCommitment, ticketToMemoBytes(m.ticket)],
-          gas: gasFor(network.chainId, MEMO_GAS_LIMIT),
           chainId: network.chainId,
         });
         return;
@@ -1029,6 +1094,17 @@ export function MoveView() {
       tone: undefined,
     };
   }, [importOk, allLocal]);
+  // Secured since with no one asking (the relay came back): that is when it became theirs, so say so then.
+  const securedLater = importOk?.pending && importShown !== importOk ? importOk.pending : null;
+  const celebrated = useRef<string | null>(null);
+  useEffect(() => {
+    if (!securedLater?.asset || celebrated.current === securedLater.id) return;
+    celebrated.current = securedLater.id;
+    setReceived({ amount: securedLater.label, asset: securedLater.asset, note: importOk?.note });
+  }, [securedLater, importOk?.note]);
+  // The last try's reason, said in the one card that offers to finish (not a second message under it).
+  const finishWhy =
+    importShown?.pending?.why && unsecured.some((n) => n.id === importShown.pending!.id) ? importShown.pending.why : null;
 
   // For a request, default to a balance in the requested token: the smallest
   // one that covers the amount, else the largest. A manual pick still wins.
@@ -1066,7 +1142,8 @@ export function MoveView() {
   // A payment or cash out from its start until its result closes: proving, in the wallet, on its
   // way, confirming, the heads-up after it, and the success dialog. The balance it spends stays
   // picked the whole time, even after the list drops it (spent, its change not landed yet).
-  const inFlow = busy || isPending || confirming || (showSuccess && Boolean(txHash));
+  // A payment from several balances holds it until its progress card is closed.
+  const inFlow = busy || isPending || confirming || (showSuccess && Boolean(txHash)) || multiRun != null;
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the flow is over: the next one holds its own balance
     if (!inFlow) setFlowNote(null);
@@ -1096,6 +1173,13 @@ export function MoveView() {
     !heldNote &&
     String(selected!.asset).toLowerCase() !== request!.asset!.address.toLowerCase();
   const sendTypedWei = sendAmount.trim() && selected ? parseAssetAmount(sendAmount.trim(), selected.asset) : null;
+  // More than the balance picked holds: the same asset's balances together, as several private
+  // payments (lib/multiNotePay), or why not. Same asset only: nothing is converted.
+  const multiPlan =
+    mode === "send" && selected && sendTypedWei != null && sendTypedWei > BigInt(selected.amountWei)
+      ? planPayment(notes, network, selected.asset, sendTypedWei)
+      : null;
+  const multiParts = multiPlan?.kind === "multi" ? multiPlan.parts.length : 0;
 
   const cashOutAsset = selected?.asset as `0x${string}` | undefined;
   const { deposited: poolForCashOut } = usePoolDeposited(
@@ -1111,7 +1195,6 @@ export function MoveView() {
   /** Nothing to cash out: the field is empty, or holds something that isn't an amount up to the balance. */
   const cashOutAmountInvalid = cashOutRead.amount === null;
   const cashOutAmount = cashOutRead.amount ?? 0n;
-  const cashOutPartial = cashOutRead.partial;
   // Where it goes: the connected wallet, or another address (a fresh one is best).
   const otherToClean = otherTo.trim();
   const cashOutTo: Address | null =
@@ -1152,6 +1235,8 @@ export function MoveView() {
   const cashOutFeeUnknown =
     mode === "cashout" && !demoMode && !TESTNET_CHAIN_IDS.has(network.chainId) && typeof feeBpsRead !== "number";
   const cashOutFee = withdrawFeeOf(cashOutAmount, cashOutFeeBps);
+  // what an amount of ETH, HYPE, BNB or a marked token is worth, read only on Cash out and its result
+  const usdOf = useAssetUsd(network, mode === "cashout" || showSuccess);
   const cashOutInventoryShort =
     mode === "cashout" &&
     selected != null &&
@@ -1288,22 +1373,40 @@ export function MoveView() {
   const sweepSays = sweepVerdict(sweepNow, { ownGloamWallet: ownGloamWallet(cashOutTo) });
   const sweepHold = sweepSays === "swept" && sweepOkFor !== sweepKey;
 
-  /** What Round it starts from and gives: the amount (or the whole balance) down to whole units. */
-  const roundFrom = cashOutAmountInvalid ? noteWei : cashOutAmount;
-  const roundsTo = selected ? roundDownToWhole(roundFrom, assetDecimals(selected.asset)) : 0n;
-
-  /** Round it: the amount down to whole units, so odd cents stay in the private balance. */
-  function roundCashOut() {
-    if (!selected) return;
-    const decimals = assetDecimals(selected.asset);
-    const whole = roundDownToWhole(cashOutAmountInvalid ? noteWei : cashOutAmount, decimals);
-    if (whole > 0n) setCashOutInput(formatUnits(whole, decimals));
-  }
-
   /** Privately or all at once, remembered in this browser for next time. */
   function choosePrivately(on: boolean) {
     setPrivatePref(on);
     savePrivatePref({ on });
+  }
+
+  /**
+   * A partner's interface fee on a flow from its link (lib/partnerFeeMath): set by
+   * the partner, paid by the user on top, as one private payment to the partner
+   * before the payment or cash out. Shown in the review before anything is sent.
+   * `paid`: this browser already sent it for this flow (lib/partnerFeeClient
+   * feeAlreadyPaid), so it is never sent again.
+   */
+  function payLinkCode(): string | null {
+    return request?.partnerCode && request.toKind === "gloam" && payStyle === "direct" && payRecipient.kind !== "name" && recipientTag.trim() === request.to
+      ? request.partnerCode
+      : null;
+  }
+  function sendLinkFee(amount: bigint | null) {
+    const code = payLinkCode();
+    if (!selected || !code || amount == null || amount <= 0n) return null;
+    const f = linkFee(partnerLink.terms, "private_payment", network, feeAssetOf(network.chainId, selected.asset), amount);
+    if (!f) return null;
+    // the request's own Gloam address (payLinkCode checked the payee is it)
+    const paidKey = feeFlowKey({ chainId: network.chainId, code, kind: "private_payment", asset: selected.asset, payee: recipientTag.trim() });
+    return { ...f, code, paidKey, paid: feeAlreadyPaid(paidKey) };
+  }
+  function cashOutLinkFee(to: Address | null | undefined, amount: bigint) {
+    const from = requestPartner(to);
+    if (!selected || !from || !to || amount <= 0n) return null;
+    const f = linkFee(partnerLink.terms, "cash_out", network, feeAssetOf(network.chainId, selected.asset), amount);
+    if (!f) return null;
+    const paidKey = feeFlowKey({ chainId: network.chainId, code: from.code, kind: "cash_out", asset: selected.asset, payee: to });
+    return { ...f, code: from.code, paidKey, paid: feeAlreadyPaid(paidKey) };
   }
 
   /** The Cash out privately switch: pieces when offered, else one send at a random later time. */
@@ -1357,7 +1460,7 @@ export function MoveView() {
       return;
     }
     if (xDest && (!xShown || !address)) {
-      setError("Wait for the price from Relay, then try again.");
+      setError("Wait for the price, then try again.");
       return;
     }
     if (!to) {
@@ -1392,6 +1495,15 @@ export function MoveView() {
       void refetchFee();
       return;
     }
+    // the partner's fee from this link: the balance must cover the cash out and the fee
+    // one already sent for this flow from this browser is never sent again
+    const partnerFee = cashOutLinkFee(to, amount);
+    const feeDue = partnerFee && !partnerFee.paid ? partnerFee : null;
+    const cantCover = feeDue ? coverProblem(selected, amount, feeDue.amount, feeDue.name) : null;
+    if (cantCover) {
+      setError(cantCover);
+      return;
+    }
 
     setBusy(true);
     // the last payment's claim code (kept under Sent links) is not this cash out's success
@@ -1407,46 +1519,82 @@ export function MoveView() {
     setXSent(null);
 
     let splitDone = false;
+    let feePaid = false;
     try {
+      // The partner's fee first, as its own private payment: the rest comes back as a fresh note.
+      let base: LocalNote = selected;
+      if (feeDue) {
+        const feePath = await notePath(selected);
+        if (!feePath) throw new Error("Could not read your private balance. Refresh and try again.");
+        base = await payPartnerFee({
+          note: selected,
+          path: feePath as PoseidonMerklePath,
+          fee: feeDue.amount,
+          to: feeDue.to,
+          code: feeDue.code,
+          kind: "cash_out",
+          owner: address as Address,
+          net: network,
+          relayAvailable,
+          onStatus: setStatus,
+          paidKey: feeDue.paidKey,
+        });
+        feePaid = true;
+        refreshNotes();
+      }
+      const basePath = async () =>
+        base === selected ? await notePath(selected) : ((await freshPath(base.commitment, network))?.path ?? null);
       // A part of the balance: set it aside in its own private note first. A balance that
       // backed a proof of funds moves whole to a fresh note first, so the proof can't point
       // at this cash out, and so does one whose last swap reverted (lib/cashOutSplit spendPlanFor).
-      let target: LocalNote = selected;
+      let target: LocalNote = base;
       let path: PoseidonMerklePath | null;
-      const plan = spendPlanFor(selected, amount);
+      const plan = spendPlanFor(base, amount);
       if (plan !== "direct") {
-        const startPath = await notePath(selected);
+        const startPath = await basePath();
         if (!startPath) throw new Error("Could not read your private balance. Refresh and try again.");
-        target = await splitForCashOut({
-          note: selected,
+        const split = await splitNote({
+          note: base,
           amount,
           path: startPath as PoseidonMerklePath,
           owner: address as Address,
           relayOn,
           allowWhole: plan === "move",
-          sendWithWallet: (t) =>
-            writeContractNow(wagmiConfig, {
+          sendWithWallet: async (t) => {
+            const staged = await stageWalletSpend(wagmiConfig, {
+              chainId: network.chainId,
+              pool: network.pool!,
+              spend: { functionName: "transfer", args: [t.proof, t.root, t.nullifier, [t.commitments[0], t.commitments[1]]] },
+              account: address as Address,
+              client: publicClientFor(network),
+              onStatus: setStatus,
+            });
+            if (staged) return writeContractNow(wagmiConfig, { ...staged, chainId: network.chainId as never });
+            return writeContractNow(wagmiConfig, {
               address: network.pool!,
               abi: shieldPoolAbi,
               functionName: "transfer",
               args: [t.proof, t.root, t.nullifier, [t.commitments[0], t.commitments[1]]],
               gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
               chainId: network.chainId as never,
-            }),
-          onStatus: setStatus,
+            });
+          },
+          onStatus: stepStatus(setStatus, 1, 2),
         });
+        target = split.part;
         splitDone = true;
         refreshNotes();
-        path = (await freshPath(target.commitment, network))?.path ?? null;
+        // read as the split landed: the cash out proves against it without reading the tree again
+        path = split.partPath;
       } else {
-        path = await notePath(selected);
+        path = await basePath();
       }
       if (!path) throw new Error("Could not read your private balance. Refresh and try again.");
       // To another chain: a fresh price for exactly what the vault will pay, right before the
       // proof fixes the address and the amount. A worse price stops here and is shown instead.
       let xOrder: CrossChainQuote | null = null;
       if (xDest && xShown && address) {
-        setStatus("Getting a fresh price from Relay…");
+        setStatus("Getting a fresh price…");
         const gross = BigInt(target.amountWei);
         const fresh = await requestCrossChainQuote({
           network: network.key,
@@ -1464,14 +1612,16 @@ export function MoveView() {
         const problem = crossChainProblem(fresh, { ...binding, to: fresh.depositAddress });
         if (problem) throw new Error(problem);
         if (!(await checkCashOutTargets([fresh.depositAddress as Address], target.asset as Address, null, { sweep: false }))) {
-          throw new Error("Relay's address didn't pass the checks. Nothing was sent.");
+          throw new Error("The bridge address didn't pass the checks. Nothing was sent.");
         }
         xOrder = fresh;
         to = fresh.depositAddress as Address;
         setXQuote(fresh);
       }
       spentNoteId.current = target.id;
-      setStatus("Proving privately, this takes 10 to 30 seconds…");
+      // after a split, the cash out is its second step
+      const cashOutStep = splitDone ? stepStatus(setStatus, 2, 2) : setStatus;
+      cashOutStep(provingLine("Proving privately", network.proofSystem));
       const call = await proveCashOut(target, to, path, network.chainId);
       // the proof binds where the money goes and how much: it must be exactly Relay's order
       if (xOrder && address) {
@@ -1490,7 +1640,7 @@ export function MoveView() {
       // From a partner's link to the request's own wallet: bound to the link's code before anything is sent.
       const fromLink = requestPartner(to);
       if (later) {
-        setStatus("Scheduling with the Gloam relay…");
+        cashOutStep("Scheduling with the Gloam relay…");
         // Out of the balance while it waits; the chain settles it once it goes out. The
         // address shown is the one the relay holds, not the one asked for (and when this
         // money already has a cash out waiting, the note shows that one).
@@ -1511,11 +1661,11 @@ export function MoveView() {
       }
       partnerSend.current = fromLink ? { chainId: network.chainId } : null;
       if (relayOn) {
-        setStatus("Sending through the Gloam relay…");
+        cashOutStep("Sending through the Gloam relay…");
         // the relay registers it under the code as it sends it
         const h = await relayUnshield({ ...call, ...(fromLink ? { partnerCode: fromLink.code } : {}) });
         if (xOrder) setXSent(xOrder);
-        else setCashedOut({ to, asset: target.asset as Address });
+        else setCashedOut({ to, asset: target.asset as Address, amount: call.amount - withdrawFeeOf(call.amount, cashOutFeeBps) });
         setRelayHash(h);
         setSuccessTitle("Cashed out");
         setCashOutInput(null);
@@ -1523,17 +1673,28 @@ export function MoveView() {
       }
       // from the wallet: registered under the code now, before the wallet is asked, bound to this cash out's proof
       if (fromLink) registerLinkSpend({ code: fromLink.code, chainId: network.chainId, nullifier: call.nullifier, proof: call.proof });
-      setStatus("Confirm the cash out in your wallet…");
-      writeContract({
-        address: network.pool,
-        abi: shieldPoolAbi,
-        functionName: "unshield",
-        args: [call.proof, call.root, call.nullifier, call.asset, call.to, call.amount],
-        gas: gasFor(network.chainId, SHIELD_GAS_LIMIT),
+      cashOutStep("Confirm the cash out in your wallet…");
+      // a post-quantum proof too large for one transaction: part of it first (lib/stagedWallet)
+      const stagedCashOut = await stageWalletSpend(wagmiConfig, {
         chainId: network.chainId,
+        pool: network.pool,
+        spend: { functionName: "unshield", args: [call.proof, call.root, call.nullifier, call.asset, call.to, call.amount] },
+        account: address as Address,
+        client: publicClientFor(network),
+        onStatus: setStatus,
       });
+      if (stagedCashOut) writeContract({ ...stagedCashOut, chainId: network.chainId });
+      else
+        writeContract({
+          address: network.pool,
+          abi: shieldPoolAbi,
+          functionName: "unshield",
+          args: [call.proof, call.root, call.nullifier, call.asset, call.to, call.amount],
+          gas: gasFor(network.chainId, SHIELD_GAS_LIMIT),
+          chainId: network.chainId,
+        });
       if (xOrder) setXSent(xOrder);
-      else setCashedOut({ to, asset: target.asset as Address });
+      else setCashedOut({ to, asset: target.asset as Address, amount: call.amount - withdrawFeeOf(call.amount, cashOutFeeBps) });
       setSuccessTitle("Cashed out");
       setCashOutInput(null);
       void import("@/lib/track").then(({ track }) => {
@@ -1543,7 +1704,13 @@ export function MoveView() {
     } catch (e) {
       const msg = walletErrorForPeople(e, "The cash out didn't go through. Try again.");
       // The first step landed: the amount is its own note in the balance now.
-      setError(splitDone ? `${msg} The amount is set aside in your private balance, so you can cash it out from there.` : msg);
+      setError(
+        splitDone
+          ? `${msg} The amount is set aside in your private balance, so you can cash it out from there.`
+          : feePaid
+            ? `${msg} The partner fee is paid; the rest is in your private balance, so you can cash out from there.`
+            : msg
+      );
       setBusy(false);
       setStatus(null);
       refreshNotes();
@@ -1659,7 +1826,19 @@ export function MoveView() {
       return;
     }
 
-    const note = selected;
+    // From a partner's link: the pieces that pay the request's own wallet carry its code to the relay as they are scheduled.
+    const fromLink = requestPartner(cashOutTo);
+    const toRequest = (a: Address) => Boolean(fromLink && cashOutTo && a.toLowerCase() === cashOutTo.toLowerCase());
+    // the partner's fee from this link, on what the pieces pay the request's wallet
+    const linkedOut = pieces.reduce((t, piece, i) => (toRequest(targets[i]!) ? t + piece : t), 0n);
+    const partnerFee = fromLink ? cashOutLinkFee(cashOutTo, linkedOut) : null;
+    const feeDue = partnerFee && !partnerFee.paid ? partnerFee : null;
+    const cantCover = feeDue ? coverProblem(selected, amount, feeDue.amount, feeDue.name) : null;
+    if (cantCover) {
+      setError(cantCover);
+      return;
+    }
+    let note = selected;
     setBusy(true);
     setShareBlob(null);
     setMemoPosted(false);
@@ -1669,11 +1848,34 @@ export function MoveView() {
     pendingAction.current = "cashout";
     pendingChange.current = null;
     setCashedOut(null);
+    try {
+      if (feeDue) {
+        const feePath = await notePath(selected);
+        if (!feePath) throw new Error("Could not read your private balance. Refresh and try again.");
+        note = await payPartnerFee({
+          note: selected,
+          path: feePath as PoseidonMerklePath,
+          fee: feeDue.amount,
+          to: feeDue.to,
+          code: feeDue.code,
+          kind: "cash_out",
+          owner: address as Address,
+          net: network,
+          relayAvailable,
+          onStatus: setStatus,
+          paidKey: feeDue.paidKey,
+        });
+        refreshNotes();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The partner fee did not go out.");
+      setBusy(false);
+      setStatus(null);
+      refreshNotes();
+      return;
+    }
     setPlanRun(pieces.map((p, i) => ({ amount: p, to: targets[i]!, state: "waiting" })));
     setRunNote(note);
-    // From a partner's link: the pieces that pay the request's own wallet carry its code to the relay as they are scheduled.
-    const fromLink = requestPartner(cashOutTo);
-    const toRequest = (a: Address) => Boolean(fromLink && cashOutTo && a.toLowerCase() === cashOutTo.toLowerCase());
     try {
       const r = await runPrivateCashOut({
         note,
@@ -1756,7 +1958,7 @@ export function MoveView() {
     if (!(await checkCashOutTargets([tag.to], n.asset, null))) return;
     setLeftoverBusy(n.id);
     setBusy(true);
-    setStatus("Proving privately, this takes 10 to 30 seconds…");
+    setStatus(provingLine("Proving privately", network.proofSystem));
     try {
       const job = await schedulePiece(n, {}, liveFeeBps ?? undefined);
       setScheduledNotice({ at: job.sendAfter, label: formatAssetLabel(n.amountWei, n.asset) });
@@ -1799,6 +2001,36 @@ export function MoveView() {
       .finally(refreshNotes);
   }
 
+  /**
+   * The Gloam address a direct payment is sealed to, checked now: a mistyped one is caught
+   * before anything is proven or sent, a short one (gloamr3) is read from Base and checked, and
+   * a name is read again right before sealing (it pays whoever holds it now, not when it was
+   * typed). Throws the reason in plain words.
+   */
+  async function directTagNow(): Promise<string> {
+    if (!isPayableReceiveTag(payTag)) {
+      throw new Error(
+        payRecipient.kind === "name"
+          ? nameLookup.status === "blocked"
+            ? `@${payRecipient.name} can't be paid on Gloam. Paste their Gloam address instead.`
+            : `No one has @${payRecipient.name} yet. Check the spelling, or paste their Gloam address.`
+          : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
+      );
+    }
+    // a short address (gloamr3) is read from Base and checked now, before anything is proven
+    if (isShortAddress(payTag)) return resolvePayAddress(payTag);
+    if (payRecipient.kind !== "name") return payTag;
+    // a gloamr2 address stays sealed twice: a dropped GloamNamesPQ read is "failed", never gloamr1
+    const fresh = await lookupGloamName(payRecipient.name, { strictPostQuantum: isPostQuantumAddress(payTag) });
+    if (fresh === "failed") throw new Error(`Could not check @${payRecipient.name} just now. Try again in a moment.`);
+    const still = fresh ? nameStillPays(payTag, fresh) : null;
+    if (!still) {
+      setNameRefresh((n) => n + 1);
+      throw new Error(`@${payRecipient.name} just changed. Check who it pays, then try again.`);
+    }
+    return still;
+  }
+
   async function onPrivateSend() {
     // Whatever an earlier send kept is that send's, landed or not: a failure here must not drop it.
     keptBeforeSend.current = null;
@@ -1835,36 +2067,44 @@ export function MoveView() {
       if (amountPay > BigInt(selected.amountWei)) {
         throw new Error("That is more than this balance holds.");
       }
-      // a mistyped Gloam address is caught before anything is proven or sent
-      if (payStyle === "direct" && !isValidReceiveTag(payTag)) {
-        throw new Error(
-          payRecipient.kind === "name"
-            ? nameLookup.status === "blocked"
-              ? `@${payRecipient.name} can't be paid on Gloam. Paste their Gloam address instead.`
-              : `No one has @${payRecipient.name} yet. Check the spelling, or paste their Gloam address.`
-            : "That Gloam address is incomplete or mistyped. Copy it again from their Receive page."
-        );
-      }
-      // a name is read again right before sealing: it pays whoever holds it now, not when it was typed
-      if (payStyle === "direct" && payRecipient.kind === "name") {
-        const fresh = await lookupGloamName(payRecipient.name);
-        if (fresh === "failed") throw new Error(`Could not check @${payRecipient.name} just now. Try again in a moment.`);
-        if (!fresh || fresh.tag !== payTag) {
-          setNameRefresh((n) => n + 1);
-          throw new Error(`@${payRecipient.name} just changed. Check who it pays, then try again.`);
-        }
+      const sealTag = payStyle === "direct" ? await directTagNow() : payTag;
+
+      // From a partner's link: its fee first, as its own private payment; the payment then spends the rest.
+      // One already sent for this flow from this browser is never sent again.
+      let src: LocalNote = selected;
+      const partnerFee = sendLinkFee(amountPay);
+      if (partnerFee && !partnerFee.paid) {
+        const cantCover = coverProblem(selected, amountPay, partnerFee.amount, partnerFee.name);
+        if (cantCover) throw new Error(cantCover);
+        const feePath = await notePath(selected);
+        if (!feePath) throw new Error("Could not read your private balance. Refresh and try again.");
+        src = await payPartnerFee({
+          note: selected,
+          path: feePath as PoseidonMerklePath,
+          fee: partnerFee.amount,
+          to: partnerFee.to,
+          code: partnerFee.code,
+          kind: "private_payment",
+          owner: address as Address,
+          net: network,
+          relayAvailable,
+          onStatus: setStatus,
+          paidKey: partnerFee.paidKey,
+        });
+        spentNoteId.current = src.id;
+        refreshNotes();
       }
 
-      const path = await notePath(selected);
+      const path = src === selected ? await notePath(selected) : ((await freshPath(src.commitment, network))?.path ?? null);
       if (!path) throw new Error("Could not read your private balance. Refresh and try again.");
 
       setStatus("Proving your payment privately…");
       // The payee's secret is made from a 16-byte seed, so the claim link can be short (lib/claimLink).
       const w = await buildTransferWitness({
-        secretHex: selected.secret,
-        amountIn: BigInt(selected.amountWei),
+        secretHex: src.secret,
+        amountIn: BigInt(src.amountWei),
         amountPay,
-        asset: selected.asset,
+        asset: src.asset,
         path: path as PoseidonMerklePath,
         paySeed: randomNoteSeed().seed,
       });
@@ -1874,8 +2114,7 @@ export function MoveView() {
       // anything is sent. Through the relay, the code goes with the send. From the wallet, it is
       // registered now, before proving, bound to this payment's new note commitment, which only
       // this send has.
-      const linkCode =
-        request?.partnerCode && request.toKind === "gloam" && payStyle === "direct" && recipientTag.trim() === request.to ? request.partnerCode : null;
+      const linkCode = payLinkCode();
       partnerSend.current = linkCode ? { chainId: network.chainId } : null;
       if (linkCode && !relayOn) {
         registerLinkSpend({
@@ -1896,7 +2135,7 @@ export function MoveView() {
           id: `chg-${now}`,
           chainId: network.chainId,
           pool: network.pool,
-          asset: selected.asset,
+          asset: src.asset,
           amountWei: w.changeNote.amountWei,
           commitment: w.changeNote.commitment,
           secret: w.changeNote.secret,
@@ -1937,14 +2176,15 @@ export function MoveView() {
       let share: string;
       let locked = false;
       if (payStyle === "direct") {
-        const tag = payTag;
+        const tag = sealTag;
         if (!isValidReceiveTag(tag)) {
           throw new Error(
-            "Paste their Gloam address (it starts with gloamr1) to pay them privately."
+            "Paste their Gloam address (it starts with gloamr) to pay them privately."
           );
         }
         const plain = encodeNotePackage(pack);
-        share = await encryptTicketForTag(plain, tag);
+        // wallet notes: the ticket's IV carries the change to this wallet (random IV otherwise)
+        share = await encryptTicketForTag(plain, tag, { iv: await walletChangeIv(w, { chainId: src.chainId, pool: src.pool }) });
         locked = true; // encrypted to their key
       } else if (sendPassphrase.trim()) {
         share = await encodeNotePackageEncrypted(pack, sendPassphrase);
@@ -2028,22 +2268,31 @@ export function MoveView() {
         return;
       }
       setStatus("Confirm the payment in your wallet…");
-      writeContract({
-        address: network.pool,
-        abi: shieldPoolAbi,
-        functionName: "transfer",
-        args: [
-          proofBytes,
-          fieldToBytes32(w.publicInputs.root),
-          fieldToBytes32(w.publicInputs.nullifier),
-          [
-            fieldToBytes32(w.publicInputs.newCommitment0),
-            fieldToBytes32(w.publicInputs.newCommitment1),
-          ],
-        ],
-        gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
+      const sendArgs = [
+        proofBytes,
+        fieldToBytes32(w.publicInputs.root),
+        fieldToBytes32(w.publicInputs.nullifier),
+        [fieldToBytes32(w.publicInputs.newCommitment0), fieldToBytes32(w.publicInputs.newCommitment1)],
+      ] as const;
+      // a post-quantum proof too large for one transaction: part of it first (lib/stagedWallet)
+      const stagedSend = await stageWalletSpend(wagmiConfig, {
         chainId: network.chainId,
+        pool: network.pool,
+        spend: { functionName: "transfer", args: sendArgs },
+        account: address as Address,
+        client: publicClientFor(network),
+        onStatus: setStatus,
       });
+      if (stagedSend) writeContract({ ...stagedSend, chainId: network.chainId });
+      else
+        writeContract({
+          address: network.pool,
+          abi: shieldPoolAbi,
+          functionName: "transfer",
+          args: sendArgs,
+          gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
+          chainId: network.chainId,
+        });
       setSuccessTitle(
         payStyle === "direct" && isPayMemoLive()
           ? "Paid. Confirm the heads-up next"
@@ -2076,6 +2325,118 @@ export function MoveView() {
     }
   }
 
+  /**
+   * Pay from more than one balance (lib/multiNotePay): the same checks as one payment, then
+   * each part through the Gloam relay, one after another, each from its own balance.
+   */
+  async function onMultiNoteSend() {
+    const plan = multiPlan;
+    if (plan?.kind !== "multi" || !selected || !address || !network.pool || !poseidonMode) return;
+    const wrongNetwork = noteNetworkProblem(selected, network);
+    if (wrongNetwork || multiBlocker) {
+      setError(wrongNetwork ?? multiBlocker);
+      return;
+    }
+    setError(null);
+    setBusy(true);
+    let run: MultiPayRun;
+    try {
+      const tag = await directTagNow();
+      run = startMultiPayRun(plan, {
+        net: network,
+        asset: selected.asset,
+        tag,
+        toLabel:
+          payRecipient.kind === "name"
+            ? `@${payRecipient.name}`
+            : (contacts.find((c) => c.tag === tag)?.label ?? shortTag(tag, 8, 10)),
+        note: cleanPaymentNote(payNote) || undefined,
+        partnerCode: payLinkCode() ?? undefined,
+      });
+    } catch (e) {
+      setBusy(false);
+      setError(walletErrorForPeople(e, "The payment didn't go through. Try again."));
+      return;
+    }
+    await sendMultiRun(run, true);
+  }
+
+  /** Sends what is left of `run` (all of it the first time) and keeps its progress on screen. */
+  async function sendMultiRun(run: MultiPayRun, first = false) {
+    // the run's own network: a part's balance and its proof are of that vault only
+    if (!address || !network.pool || run.chainId !== network.chainId || run.pool.toLowerCase() !== network.pool.toLowerCase()) {
+      setBusy(false);
+      setError("This payment is on another network. Switch back to finish it.");
+      return;
+    }
+    setError(null);
+    setShareBlob(null);
+    setFlowNote(selected);
+    setBusy(true);
+    setMultiRunning(true);
+    setMultiRun(run);
+    const owner = address as Address;
+    try {
+      const end = await runMultiNotePayment(
+        run,
+        appMultiPayDeps(network, {
+          owner,
+          noteById: (id) => loadLocalNotes(owner, network).find((n) => n.id === id) ?? null,
+          pathFor: notePath,
+          onUpdate: setMultiRun,
+          onStatus: setStatus,
+        })
+      );
+      setMultiRun(end);
+      if (first) {
+        void import("@/lib/track").then(({ track }) => {
+          track("private_send_submit", { relay: true, parts: end.parts.length });
+        });
+      }
+      if (multiPayDone(end)) {
+        // all of it landed: the amount goes, so another tap can't pay it again
+        setSendAmount("");
+        markPrivatePaid(network.chainId);
+        countSendAfterClaim();
+        countPerson("send", owner, network.testnet);
+        if (request) countPerson("request", owner, network.testnet);
+        void import("@/lib/track").then(({ track }) => {
+          if (request) track("payment_request_paid", { chainId: network.chainId });
+          if (end.note) track("private_note_added", { chainId: network.chainId });
+          track("private_pay_success");
+        });
+        void import("@/lib/onboarding").then(({ markOnboardingStep }) => {
+          markOnboardingStep("move");
+          markOnboardingStep("shield");
+        });
+      }
+    } finally {
+      setMultiRunning(false);
+      setBusy(false);
+      setStatus(null);
+      refreshNotes();
+      void refreshTree();
+    }
+  }
+
+  /** Closes a payment from several balances. The amount goes too, so it is never paid again by a stray tap. */
+  function closeMultiRun() {
+    const run = multiRun;
+    setMultiRun(null);
+    setSendAmount("");
+    // back on a balance of the same asset, if one is left
+    const same = run ? notes.filter((n) => n.asset.toLowerCase() === run.asset.toLowerCase()) : [];
+    const largest = same.sort((a, b) => (BigInt(a.amountWei) > BigInt(b.amountWei) ? -1 : 1))[0];
+    if (largest) setSelectedId(largest.id);
+  }
+
+  /** A part's balance is gone: the rest as a new payment, to review and send again. */
+  function payRestOfMultiRun(rest: bigint) {
+    const run = multiRun;
+    closeMultiRun();
+    if (run) setSendAmount(formatUnits(rest, assetDecimals(run.asset)));
+  }
+
   async function scanInbox() {
     // Payments to the signed-in account's own Gloam address: read only once its account is
     // bound, so a signed-out page never lists anyone's payments.
@@ -2095,7 +2456,11 @@ export function MoveView() {
     setInbox([]);
     try {
       const client = publicClientFor(network);
-      const memos = await fetchPaymentMemos(client);
+      // the vault's spends and notes are read before any message is opened, the same
+      // read whatever the board holds: each payment below is then checked against
+      // them in this browser (lib/vaultState), so no message decides what is asked
+      const [memos, vault] = await Promise.all([fetchPaymentMemos(client), syncVaultState(client, network)]);
+      if (!vault) throw new Error("This network has no vault yet.");
       const hits: { memo: ScannedMemo; label: string; ticket: string; note?: string }[] = [];
       const seen = new Set<string>();
       for (const m of memos) {
@@ -2113,21 +2478,14 @@ export function MoveView() {
           // already in this balance: it landed on its own (lib/autoReceive) or was claimed here
           if (loadLocalNotes(address, network).some((n) => n.commitment.toLowerCase() === commitment)) continue;
           if (!network.pool || (pack.pool && pack.pool.toLowerCase() !== network.pool.toLowerCase())) continue;
-          const [inVault, spent] = await Promise.all([
-            client.readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [commitment as Hex] }),
-            client.readContract({
-              address: network.pool,
-              abi: shieldPoolAbi,
-              functionName: "isSpent",
-              args: [await paymentNullifier(pack.secret, commitment as Hex)],
-            }),
-          ]);
-          if (!inVault || spent) continue;
+          if (!vault.commitmentSeen(commitment)) continue;
+          if (vault.isSpent(await paymentNullifier(pack.secret, commitment as Hex))) continue;
           seen.add(commitment);
           hits.push({
             memo: m,
             ticket: m.ticket,
-            label: formatAssetLabel(pack.amountWei, pack.asset),
+            // a part of a payment from several of the payer's balances says which (lib/multiNotePay)
+            label: `${formatAssetLabel(pack.amountWei, pack.asset)}${pack.part ? `, part ${pack.part.index} of ${pack.part.count}` : ""}`,
             note: pack.note,
           });
         } catch {
@@ -2166,7 +2524,7 @@ export function MoveView() {
     const stillOpen = "Until it is secured, the person who sent it can still take it back.";
     // tried again with no one asking while the relay is on (lib/claimSweep secureClaimsInBackground)
     const next = secureNextStep(relayOn);
-    const pending = { id: note.id, label };
+    const pending = { id: note.id, label, asset: note.asset };
     if (report) {
       setError(null);
       setImportOk(null);
@@ -2184,15 +2542,25 @@ export function MoveView() {
       const r = await secureClaim({
         note,
         relay: relayOn,
-        sendWithWallet: ({ pool, args }) =>
-          writeContractAsync({
+        sendWithWallet: async ({ pool, args }) => {
+          const staged = await stageWalletSpend(wagmiConfig, {
+            chainId: network.chainId,
+            pool,
+            spend: { functionName: "transfer", args: [args[0], args[1], args[2], [args[3][0], args[3][1]]] },
+            account: address as Address,
+            client: publicClientFor(network),
+            onStatus: setStatus,
+          });
+          if (staged) return writeContractAsync({ ...staged, chainId: network.chainId });
+          return writeContractAsync({
             address: pool,
             abi: shieldPoolAbi,
             functionName: "transfer",
             args: [args[0], args[1], args[2], [args[3][0], args[3][1]]],
             gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
             chainId: network.chainId,
-          }),
+          });
+        },
         onStage: setStatus,
       });
       void import("@/lib/track").then(({ track }) => {
@@ -2209,6 +2577,7 @@ export function MoveView() {
       if (!report) {
         /* the caller says what happened */
       } else if (r.status === "swept") {
+        setReceived({ amount: label, asset: note.asset, note: claim?.note });
         setImportOk({
           text: `${claim ? "Claimed and secured" : "Secured"} ${label}. Only you can spend it now, and the person who sent it can no longer take it back.`,
           note: claim?.note,
@@ -2241,11 +2610,12 @@ export function MoveView() {
         });
       } else if (r.relayFailure) {
         // the relay, not the chain: unreachable, turned it away, or its reply was lost (looked for on the chain first)
+        const why = secureFailureReason({ step: "relay", ...r.relayFailure }, network.label);
         setImportOk({
-          text: `${did}, but it is not secured yet: ${secureFailureReason({ step: "relay", ...r.relayFailure }, network.label)}. ${next} ${stillOpen}`,
+          text: `${did}, but it is not secured yet: ${why}. ${next} ${stillOpen}`,
           note: claim?.note,
           tone: "warn",
-          pending,
+          pending: { ...pending, why: `${why}. ${next}` },
         });
       } else {
         const why = /reject|denied|cancel/i.test(r.reason ?? "")
@@ -2255,7 +2625,7 @@ export function MoveView() {
           text: `${did}, but it is not secured yet: ${why}. ${stillOpen}`,
           note: claim?.note,
           tone: "warn",
-          pending,
+          pending: { ...pending, why: `Last try: ${why}.` },
         });
       }
     } catch (e) {
@@ -2271,7 +2641,7 @@ export function MoveView() {
         text: `${did}, but it is not secured yet: ${msg} ${stillOpen}`,
         note: claim?.note,
         tone: "warn",
-        pending,
+        pending: { ...pending, why: msg },
       });
     }
     refreshNotes();
@@ -2296,7 +2666,7 @@ export function MoveView() {
     passphrase?: string
   ): Promise<{ label: string; note?: string; local: LocalNote; isNew: boolean; already: boolean; demo: boolean }> {
     if (!network.pool || !address) {
-      throw new Error("Connect a wallet first.");
+      throw new Error(`${SIGN_IN_WORDS} first.`);
     }
     // A claimed payment lives in this browser: ask it to keep its storage.
     keepStorage();
@@ -2589,13 +2959,58 @@ export function MoveView() {
     }
     const need = request.amount ? parseAssetAmount(request.amount, asset.address) : null;
     if (need && BigInt(selected.amountWei) < need) {
+      // several balances together can pay it (lib/multiNotePay): Pay says how, under the amount
+      const plan = planPayment(notes, network, selected.asset, need);
+      if (plan.kind === "multi" || plan.kind === "single") return null;
       return {
-        text: `Each payment comes from one balance, and your largest ${asset.symbol} balance is ${formatAssetLabel(selected.amountWei, selected.asset)}. Add more to pay it in full.`,
+        text:
+          plan.kind === "short"
+            ? `Your ${asset.symbol} balances hold ${formatAssetLabel(plan.available.toString(), selected.asset)} in all. Add more to pay it in full.`
+            : `This needs more of your ${asset.symbol} balances than one payment can use. Add more to pay it in full.`,
         addHref: "/app/vault?tab=shield",
       };
     }
     return null;
   })();
+
+  /** Why a payment from several balances can't go here (lib/multiNotePay), in plain words, or null. */
+  const multiBlocker = ((): string | null => {
+    if (multiPlan?.kind !== "multi") return null;
+    if (payStyle === "bearer") {
+      return `A claim link comes from one balance, and your largest is ${formatAssetLabel(multiPlan.parts[0]!.noteAmount.toString(), multiPlan.parts[0]!.note.asset)}. Pay their Gloam address to use more than one.`;
+    }
+    const fee = sendLinkFee(sendTypedWei);
+    if (fee && !fee.paid) return "This link's partner fee needs one balance that covers the payment and the fee.";
+    if (!memoLive) return "Paying from more than one balance needs this network's payment messages, which it doesn't have yet.";
+    if (!relayAvailable) return "Paying from more than one balance goes through the Gloam relay, which is off right now.";
+    if (!relayOn) return "Paying from more than one balance goes through the Gloam relay. Turn on Hide my wallet below.";
+    if (gasHigh) return gasHighMessage(network.label);
+    return null;
+  })();
+
+  /** Under the amount: why these balances can't pay it, or (a claim link) why not from several. */
+  const multiLine = selected
+    ? (multiNoteShortLine(multiPlan, selected.asset) ?? (payStyle === "bearer" && multiPlan?.kind === "multi" ? multiBlocker : null))
+    : null;
+
+  // The source, said before anything is confirmed: the network, the asset, and what it holds.
+  const sourceName = networkName(network);
+  const sameAsset = selected ? notes.filter((n) => n.asset.toLowerCase() === selected.asset.toLowerCase()) : [];
+  const sameAssetWei = sameAsset.reduce((sum, n) => sum + BigInt(n.amountWei), 0n);
+  /** The most these balances can pay when no one source covers the amount: all of them, or as many as one payment takes. */
+  const coverable = multiPlan?.kind === "short" ? multiPlan.available : multiPlan?.kind === "too_many" ? multiPlan.most : null;
+  // Cash out comes from one balance: another one here that covers the amount typed, if any.
+  const cashOutTypedWei =
+    mode === "cashout" && selected && cashOutRead.invalid && cashOutText.trim()
+      ? parseAssetAmount(cashOutText.trim(), selected.asset)
+      : null;
+  const cashOutCover =
+    cashOutTypedWei != null && cashOutTypedWei > noteWei
+      ? (pickable.find((n) => n.id !== selected?.id && n.asset.toLowerCase() === selected!.asset.toLowerCase() && BigInt(n.amountWei) >= cashOutTypedWei) ?? null)
+      : null;
+  // The same asset on the other networks (this device's own records; nothing is asked or signed).
+  const elsewhereSame = useSourcesElsewhere(selected ? assetLabel(selected.asset) : null);
+  const elsewhereAny = useSourcesElsewhere(null);
 
   function selectMode(id: Mode) {
     setMode(id);
@@ -2741,7 +3156,7 @@ export function MoveView() {
       <p className="text-[14px] text-mute">
         {!isConnected
           ? signInOffered
-            ? `Sign in with your email or connect a wallet to ${action}.`
+            ? `Sign in to ${action}.`
             : `Connect a wallet to ${action}.`
           : `Switch to ${network.label} to ${action}.`}
       </p>
@@ -2758,16 +3173,9 @@ export function MoveView() {
         <div id="pay-card" className="gl-card min-w-0 scroll-mt-24 p-5 sm:p-7 [&>*:first-child]:mt-0">
           <DevKeysBanner compact />
 
-          {/* A title and one line, like Add, Swap and Public send here and Pay and Cash out on Solana. Receive titles its own parts. */}
+          {/* A title with no line under it: the page titles it, and From and To say the rest, as on Add. Receive titles its own parts. */}
           {mode !== "receive" && (
-            <div className="min-w-0">
-              <h2 className="t-title text-foreground">{mode === "cashout" ? "Cash out" : "Pay privately"}</h2>
-              <p className="mt-1 text-[14px] leading-relaxed text-mute">
-                {mode === "cashout"
-                  ? "From your private balance back to any wallet."
-                  : "Send from your private balance to a Gloam address or a claim link."}
-              </p>
-            </div>
+            <h2 className="gl-action-title t-title text-foreground">{mode === "cashout" ? "Cash out" : "Pay privately"}</h2>
           )}
 
           {!poseidonMode && (
@@ -2794,20 +3202,20 @@ export function MoveView() {
           )}
 
           {unsecured.length > 0 && poseidonMode && (
-            <div className="mt-5 rounded-xl bg-warn-soft px-4 py-3.5 text-[13.5px] leading-relaxed">
-              <p className="font-medium text-warn">
+            <div className="mt-5 rounded-[18px] border border-line bg-surface px-5 py-4 text-[13.5px] leading-relaxed">
+              <p className="flex items-center gap-2 font-medium text-foreground">
+                {relayOn && <Spinner />}
                 {unsecured.length === 1
-                  ? `Secure the ${formatAssetLabel(unsecured[0]!.amountWei, unsecured[0]!.asset)} you claimed`
-                  : `Secure ${unsecured.length} payments you claimed`}
+                  ? `Finishing your ${formatAssetLabel(unsecured[0]!.amountWei, unsecured[0]!.asset)}`
+                  : `Finishing ${unsecured.length} payments you claimed`}
               </p>
-              <p className="mt-1 text-foreground">
+              <p className="mt-1 text-soft">
                 {unsecured.length === 1
-                  ? "Whoever paid you made its key, so they can still take it back until you secure it. Securing moves it into a balance only you hold."
-                  : "Whoever paid you made their keys, so they can still take them back until you secure them. Securing moves them into a balance only you hold."}
-                {relayOn
-                  ? " It goes through the Gloam relay, so your wallet stays out of it."
-                  : " With the relay off, your wallet signs it and shows as the sender."}
+                  ? "It's claimed. One last step moves it into a balance only you hold. Until then, the person who sent it can still take it back."
+                  : "They're claimed. One last step moves them into a balance only you hold. Until then, the people who sent them can still take them back."}
+                {!relayOn && " With the relay off, your wallet signs this step and shows as the sender."}
               </p>
+              {finishWhy && <p className="mt-1.5 text-[12.5px] text-mute">{finishWhy}</p>}
               {isConnected && (onProduct || relayOn) ? (
                 <button
                   type="button"
@@ -2821,13 +3229,13 @@ export function MoveView() {
                       <span className="truncate">{status || "Securing…"}</span>
                     </>
                   ) : unsecured.length === 1 ? (
-                    "Secure it now"
+                    "Finish now"
                   ) : (
-                    "Secure them now"
+                    "Finish them now"
                   )}
                 </button>
               ) : (
-                <div className="mt-3">{connectPrompt("secure it")}</div>
+                <div className="mt-3">{connectPrompt("finish it")}</div>
               )}
             </div>
           )}
@@ -2844,7 +3252,7 @@ export function MoveView() {
               onGetPaid={() => afterClaimGo("receive")}
               onCashOut={() => afterClaimGo("cashout")}
             />
-          ) : importShown && (
+          ) : importShown && !finishWhy && (
             <div
               className={`mt-5 flex items-start gap-3 rounded-xl px-4 py-3 text-[13.5px] leading-relaxed text-foreground ${
                 importShown.tone === "danger"
@@ -2885,7 +3293,7 @@ export function MoveView() {
             <>
               <section className="mt-6">
                 <BalancePicker
-                  label={mode === "cashout" ? "Cash out from" : "Pay from"}
+                  label={`${mode === "cashout" ? "Cash out from" : "Pay from"} ${sourceName}`}
                   value={selected?.id ?? null}
                   onChange={setSelectedId}
                   disabled={Boolean(heldNote)}
@@ -2917,6 +3325,13 @@ export function MoveView() {
                     };
                   })}
                 />
+              {selected && (
+                  <p className="tnum mt-2 text-[12.5px] leading-relaxed text-mute">
+                    {mode === "send" && sameAsset.length > 1
+                      ? `${formatAssetLabel(sameAssetWei, selected.asset)} on ${sourceName} in ${sameAsset.length} balances. One payment can use several of them.`
+                      : `${formatAssetLabel(noteWei, selected.asset)} available in this balance on ${sourceName}.`}
+                  </p>
+                )}
               </section>
 
               {mode === "send" && (
@@ -2931,7 +3346,7 @@ export function MoveView() {
                     <div
                       role="radiogroup"
                       aria-labelledby="pay-to"
-                      className="mt-2 grid grid-cols-2 gap-2"
+                      className="mt-2 grid grid-cols-1 gap-2 min-[400px]:grid-cols-2"
                     >
                       {(
                         [
@@ -3016,7 +3431,7 @@ export function MoveView() {
                         onChange={(e) => {
                           const v = toValue(e.target.value.trim(), pickedToKind);
                           setRecipientTag(v);
-                          if (v.startsWith("gloamr1.") || v.startsWith("@")) setPayStyle("direct");
+                          if (isReceiveTag(v) || v.startsWith("@")) setPayStyle("direct");
                           else if (v === "") setPayStyle("direct");
                         }}
                         placeholder={TO_PLACEHOLDER[toKind]}
@@ -3051,7 +3466,13 @@ export function MoveView() {
                         ) : (
                           <>
                             {payWalletTo && (
-                              <p className="text-[14.5px] leading-snug text-foreground">That&apos;s a wallet address</p>
+                              <p className="text-[14.5px] leading-snug text-foreground">
+                                That&apos;s a public wallet
+                                {/* the To field shows little of a pasted 0x on a phone: say which one, to check it */}
+                                {payRecipient.kind === "address" && (
+                                  <span className="tnum text-mute"> · {shortAddress(payWalletTo)}</span>
+                                )}
+                              </p>
                             )}
                             {payRecipient.kind === "ens" && (
                               <p aria-live="polite" className={`tnum text-[12.5px] leading-snug text-mute ${payWalletTo ? "mt-1" : ""}`}>
@@ -3087,14 +3508,14 @@ export function MoveView() {
                                   onClick={() => payThisWallet(payWalletTo)}
                                   className="btn btn-ink mt-3"
                                 >
-                                  Pay this wallet
+                                  Send to public wallet
                                 </button>
                               </>
                             )}
                           </>
                         )}
                       </div>
-                    ) : recipientTag.trim().startsWith("gloamr1.") && !isValidReceiveTag(recipientTag) ? (
+                    ) : isReceiveTag(recipientTag) && !isPayableReceiveTag(recipientTag) ? (
                       <p role="alert" className="mt-2 text-[12.5px] leading-relaxed text-danger">
                         That Gloam address looks incomplete or mistyped. Copy it again from their Receive page.
                       </p>
@@ -3125,26 +3546,23 @@ export function MoveView() {
                         {OWN_GLOAM_ADDRESS_NOTE}
                       </p>
                     )}
-                    {(contacts.length > 0 || recipientTag.trim().startsWith("gloamr1.")) && (
+                    {(contacts.length > 0 || isReceiveTag(recipientTag)) && (
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
                         {contacts.map((c) => (
                           <button
                             key={c.id}
                             type="button"
+                            aria-pressed={recipientTag === c.tag}
                             onClick={() => setRecipientTag(c.tag)}
-                            className={`h-10 rounded-full px-3.5 text-[13px] transition-colors ${
-                              recipientTag === c.tag
-                                ? "bg-ink text-on-ink"
-                                : "bg-surface text-soft hover:bg-surface-2 hover:text-foreground"
-                            }`}
+                            className="gl-chip"
                           >
                             {c.label}
                           </button>
                         ))}
-                        {recipientTag.trim().startsWith("gloamr1.") && (
+                        {isReceiveTag(recipientTag) && (
                           <button
                             type="button"
-                            className="h-10 rounded-full px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface"
+                            className="gl-chip bg-transparent! text-foreground!"
                             onClick={() => {
                               const label =
                                 window.prompt("Save contact as", request?.name ?? "Friend") ?? "";
@@ -3192,16 +3610,66 @@ export function MoveView() {
                         maxActive={sendTypedWei !== null && sendTypedWei === BigInt(selected.amountWei)}
                         onPick={setSendAmount}
                         onMax={() => setSendAmount(maxEth)}
-                        onCustom={() => {
-                          const el = sendAmountRef.current;
-                          if (!el) return;
-                          el.focus();
-                          requestAnimationFrame(() => el.select());
-                        }}
                         disabled={working}
                       />
                     )}
+                    {(() => {
+                      const amt = selected ? parseAssetAmount(sendAmount, selected.asset) : null;
+                      const f = sendLinkFee(amt);
+                      if (!f || !selected || amt == null) return null;
+                      if (f.paid)
+                        return (
+                          <p className="tnum mt-2 text-[13px] text-mute">
+                            {feeLine(f.name, f.amount, selected.asset)}: paid on an earlier try, not sent again.
+                          </p>
+                        );
+                      const short = coverProblem(selected, amt, f.amount, f.name);
+                      return (
+                        <p className={`tnum mt-2 text-[13px] ${short ? "text-warn" : "text-foreground"}`}>
+                          {feeLine(f.name, f.amount, selected.asset)}
+                          <span className="block text-[12px] text-mute">
+                            {short ? "Your balance can't cover the payment and this fee." : `Set by ${f.name} (${f.label}), paid privately before the payment.`}
+                          </span>
+                        </p>
+                      );
+                    })()}
+                    {selected && !multiRun && !payToWallet && multiLine && (
+                      <p role="alert" className="tnum mt-2 text-[13px] leading-relaxed text-warn">
+                        {multiLine}
+                      </p>
+                    )}
+                    {/* No one source covers it: change the amount, or pick another network yourself. */}
+                    {selected && !multiRun && !payToWallet && coverable != null && (
+                      <div className="mt-2">
+                        <p className="text-[13px] leading-relaxed text-foreground">
+                          No one source covers {formatAssetLabel(sendTypedWei ?? 0n, selected.asset)}. Nothing is moved between networks for you.
+                        </p>
+                        {coverable > 0n && (
+                          <button
+                            type="button"
+                            onClick={() => setSendAmount(formatUnits(coverable, assetDecimals(selected.asset)))}
+                            className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-surface focus-visible:ring-2 focus-visible:ring-foreground/50"
+                          >
+                            Pay {formatAssetLabel(coverable, selected.asset)} instead
+                          </button>
+                        )}
+                        <SourcesElsewhere
+                          rows={elsewhereSame}
+                          verb="Pay"
+                          title={`${assetLabel(selected.asset)} on your other networks, each a separate source`}
+                        />
+                      </div>
+                    )}
                   </div>
+
+                  {multiPlan && !multiRun && !payToWallet && !(payStyle === "bearer" && multiPlan.kind === "multi") && (
+                    <MultiNotePlanCard
+                      plan={multiPlan}
+                      blocker={multiBlocker}
+                      onUseBalance={setSelectedId}
+                      disabled={working}
+                    />
+                  )}
 
                   <PayNoteField
                     value={payNote}
@@ -3227,9 +3695,20 @@ export function MoveView() {
                     disabled={working}
                   />
 
+                  {multiRun && (
+                    <MultiNoteProgress
+                      run={multiRun}
+                      running={multiRunning}
+                      explorerTx={(h) => network.explorerTx(h)}
+                      onRetry={() => void sendMultiRun(multiRun)}
+                      onPayRest={payRestOfMultiRun}
+                      onDone={closeMultiRun}
+                    />
+                  )}
+
                   {!connectedOk ? (
                     connectPrompt("pay privately")
-                  ) : (
+                  ) : multiRun && !multiRunning ? null : (
                     <button
                       type="button"
                       disabled={
@@ -3243,7 +3722,9 @@ export function MoveView() {
                         payToWallet ||
                         requestAssetMismatch ||
                         (payStyle !== "bearer" && !recipientTag.trim()) ||
-                        (payStyle === "direct" && payRecipient.kind === "name" && nameLookup.status !== "found")
+                        (payStyle === "direct" && payRecipient.kind === "name" && nameLookup.status !== "found") ||
+                        // more than this balance: only as several payments, and only when nothing stands in the way
+                        (multiPlan != null && (multiPlan.kind !== "multi" || Boolean(multiBlocker)))
                       }
                       onClick={() => {
                         // a request that changed after it was read: this tap confirms it, the next one sends
@@ -3252,7 +3733,8 @@ export function MoveView() {
                           return;
                         }
                         if (recipientTag.trim()) setPayStyle("direct");
-                        void onPrivateSend();
+                        if (multiParts > 0) void onMultiNoteSend();
+                        else void onPrivateSend();
                       }}
                       className="btn btn-ink btn-lg btn-block"
                     >
@@ -3262,7 +3744,8 @@ export function MoveView() {
                         `You have no private ${request?.asset?.symbol ?? "balance for this"}`
                       ) : working &&
                       (busyAction === "send" ||
-                        busyAction === "memo") ? (
+                        busyAction === "memo" ||
+                        multiRunning) ? (
                         <>
                           <Spinner />
                           <span className="truncate">{status || "Working…"}</span>
@@ -3274,10 +3757,18 @@ export function MoveView() {
                       ) : !recipientTag.trim() ? (
                         // greyed out for one reason only: say it, as Solana's Pay does
                         "Enter who to pay"
+                      ) : multiParts > 0 ? (
+                        `Send privately as ${multiParts} payments`
                       ) : (
                         "Send privately"
                       )}
                     </button>
+                  )}
+                  {/* Before the tap: what stays hidden and who makes the proof, in one quiet line (what shows of the wallet is the Hide my wallet card's line) */}
+                  {connectedOk && !payToWallet && !(multiRun && !multiRunning) && (
+                    <p className="-mt-1 text-center text-[12.5px] text-mute">
+                      {payStyle === "bearer" && !recipientTag.trim() ? PAY_PRIVATE_LINE.bearer : PAY_PRIVATE_LINE.direct}
+                    </p>
                   )}
                   {treeError && !treeLoading && matchesChain !== false && (
                     <p className="flex flex-wrap items-center justify-center gap-x-2 text-center text-[12.5px] text-warn">
@@ -3366,23 +3857,40 @@ export function MoveView() {
                           value={cashOutText}
                           onChange={(e) => setCashOutInput(amountChars(e.target.value))}
                           placeholder="0"
-                          aria-describedby="cashout-amt-help"
+                          aria-describedby={cashOutRead.empty || cashOutRead.invalid ? "cashout-amt-help" : undefined}
                           className="tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
                         />
                         <span className="shrink-0 text-[15px] text-mute">{assetLabel(selected.asset)}</span>
                       </div>
-                      <p id="cashout-amt-help" className={`mt-1 text-[12.5px] leading-relaxed ${cashOutRead.invalid ? "text-warn" : "text-mute"}`}>
-                        {cashOutRead.empty
-                          ? CASH_OUT_EMPTY_HELP
-                          : cashOutRead.invalid
-                          ? (amountTextError(cashOutText, assetDecimals(selected.asset)) ??
-                            `Enter an amount up to ${formatAssetLabel(noteWei, selected.asset)}.`)
-                          : cashOutPartial
-                            ? planActive
-                              ? `First this sets ${formatAssetLabel(cashOutAmount, selected.asset)} aside privately in pieces, then schedules each one. The rest stays in your private balance.`
-                              : `First this sets ${formatAssetLabel(cashOutAmount, selected.asset)} aside privately, then cashes it out. The rest stays in your private balance.`
-                            : `The whole balance: ${formatAssetLabel(noteWei, selected.asset)}.`}
-                      </p>
+                      {(() => {
+                        const usd = cashOutRead.empty || cashOutRead.invalid ? null : usdOf(selected.asset, cashOutAmount);
+                        return usd == null ? null : <p className="tnum mt-0.5 text-[14px] text-mute">≈ {usdText(usd)}</p>;
+                      })()}
+                      {/* only to say what's missing or wrong: a good amount reads for itself, and You get shows what lands */}
+                      {(cashOutRead.empty || cashOutRead.invalid) && (
+                        <p id="cashout-amt-help" className={`mt-1 text-[12.5px] leading-relaxed ${cashOutRead.invalid ? "text-warn" : "text-mute"}`}>
+                          {cashOutRead.empty
+                            ? CASH_OUT_EMPTY_HELP
+                            : (amountTextError(cashOutText, assetDecimals(selected.asset)) ??
+                              `Enter an amount up to ${formatAssetLabel(noteWei, selected.asset)}. A cash out comes from one balance.`)}
+                        </p>
+                      )}
+                      {cashOutCover && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(cashOutCover.id)}
+                          className="btn btn-quiet btn-sm mt-2 h-10 cursor-pointer bg-panel focus-visible:ring-2 focus-visible:ring-foreground/50"
+                        >
+                          Use your {formatAssetLabel(cashOutCover.amountWei, cashOutCover.asset)} balance
+                        </button>
+                      )}
+                      {cashOutTypedWei != null && cashOutTypedWei > noteWei && !cashOutCover && (
+                        <SourcesElsewhere
+                          rows={elsewhereSame}
+                          verb="Cash out"
+                          title={`${assetLabel(selected.asset)} on your other networks, each a separate source`}
+                        />
+                      )}
                       <CashOutPercentChips
                         balance={noteWei}
                         decimals={assetDecimals(selected.asset)}
@@ -3391,21 +3899,7 @@ export function MoveView() {
                         onPick={setCashOutInput}
                         // the whole balance written back in, to the last unit
                         onMax={() => setCashOutInput(null)}
-                        onCustom={() => {
-                          const el = cashOutInputRef.current;
-                          if (!el) return;
-                          el.focus();
-                          requestAnimationFrame(() => el.select());
-                        }}
                         disabled={working}
-                        extra={
-                          // only where it changes something: there are cents to drop and whole units left
-                          roundsTo > 0n && roundsTo !== roundFrom ? (
-                            <button type="button" className="gl-chip min-h-10" disabled={working} onClick={roundCashOut}>
-                              Round it
-                            </button>
-                          ) : null
-                        }
                       />
                       {!privateOn && <CashOutWarnings
                         warnings={amountWarnings}
@@ -3447,22 +3941,49 @@ export function MoveView() {
                         <div className="mt-4 border-t border-line pt-3">
                           <p className="tnum text-[12.5px] leading-relaxed text-mute">
                             {cashOutFeeBps > 0
-                              ? `${formatFeePercent(cashOutFeeBps)} fee: ${formatAssetLabel(cashOutFee, selected.asset)}. Relay gets ${formatAssetLabel(xNet, selected.asset)} and sends ${xDestination.token.symbol} on ${xDestination.chain}.`
-                              : `Relay gets ${formatAssetLabel(xNet, selected.asset)} and sends ${xDestination.token.symbol} on ${xDestination.chain}.`}
+                              ? `${formatFeePercent(cashOutFeeBps)} fee: ${formatAssetLabel(cashOutFee, selected.asset)}. ${formatAssetLabel(xNet, selected.asset)} goes out and lands as ${xDestination.token.symbol} on ${xDestination.chain}.`
+                              : `${formatAssetLabel(xNet, selected.asset)} goes out and lands as ${xDestination.token.symbol} on ${xDestination.chain}.`}
                           </p>
                         </div>
                       ) : (
                       <div className="mt-4 border-t border-line pt-3">
                         <p className="text-[13px] text-mute">You get</p>
-                        <p className="tnum mt-1.5 truncate text-[22px] font-light leading-tight text-foreground">
+                        <FitText min={16} className="tnum mt-1.5 text-[22px] font-light leading-tight text-foreground">
                           {formatAssetAmount(cashOutAmount - outFee, selected.asset)}{" "}
                           <span className="text-[14px] text-mute">{assetLabel(selected.asset)}</span>
-                        </p>
+                          {(() => {
+                            const usd = usdOf(selected.asset, cashOutAmount - outFee);
+                            return usd == null ? null : <span className="text-[14px] text-mute"> · ≈ {usdText(usd)}</span>;
+                          })()}
+                        </FitText>
                         {cashOutFeeBps > 0 && (
                           <p className="tnum mt-1 text-[12.5px] text-mute">
-                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {formatAssetLabel(outFee, selected.asset)}
+                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {formatAssetAmount(outFee, selected.asset)} {assetLabel(selected.asset)}
                           </p>
                         )}
+                        {(() => {
+                          // the same base the cash out charges it on: in a plan, only the pieces paying the link's wallet
+                          const feeBase = planActive
+                            ? planPieceList.reduce((t, p, i) => (cashOutTo && pieceTargets[i]?.toLowerCase() === cashOutTo.toLowerCase() ? t + p : t), 0n)
+                            : cashOutAmount;
+                          const f = cashOutLinkFee(cashOutTo, feeBase);
+                          if (!f) return null;
+                          if (f.paid)
+                            return (
+                              <p className="tnum mt-1 text-[13px] text-mute">
+                                {feeLine(f.name, f.amount, selected.asset)}: paid on an earlier try, not sent again.
+                              </p>
+                            );
+                          const short = coverProblem(selected, cashOutAmount, f.amount, f.name);
+                          return (
+                            <p className={`tnum mt-1 text-[13px] ${short ? "text-warn" : "text-foreground"}`}>
+                              {feeLine(f.name, f.amount, selected.asset)}
+                              <span className="block text-[12px] text-mute">
+                                {short ? "Your balance can't cover the cash out and this fee." : `Set by ${f.name} (${f.label}), paid privately from your balance before the cash out.`}
+                              </span>
+                            </p>
+                          );
+                        })()}
                       </div>
                       )}
                       {/* Only when the vault really can't pay this out (rare): a balance in
@@ -3503,7 +4024,7 @@ export function MoveView() {
                     <div role="radiogroup" aria-labelledby="cashout-to" className="mt-2 grid grid-cols-2 gap-2">
                       {(
                         [
-                          ["mine", "My wallet", address ? shortAddress(address) : "Connect a wallet"],
+                          ["mine", "My wallet", address ? shortAddress(address) : SIGN_IN_WORDS],
                           ["other", "Another address", "A fresh one is best"],
                         ] as const
                       ).map(([dest, label, hint]) => {
@@ -3554,14 +4075,10 @@ export function MoveView() {
                         )}
                       </>
                     )}
+                    {/* "A fresh one is best" is said once, on the choice; a warning shows only when the address ties back to you */}
                     {selected && !privateOn && (
                       <CashOutWarnings warnings={addressWarnings} scope={selected.id} onElsewhere={cashOutElsewhere} disabled={working} />
                     )}
-                    {!privateOn && addressWarnings.length === 0 && cashOutDest === "other" && cashOutTo ? (
-                      <p className="mt-2 text-[12.5px] leading-relaxed text-mute">
-                        For privacy, a fresh wallet that never added money to Gloam is best.
-                      </p>
-                    ) : null}
                     {sweepNow?.swept && cashOutTo && sweepSays === "own-wallet" ? (
                       <p className="mt-2 text-[12.5px] leading-relaxed text-mute">
                         Money that reached this Gloam wallet left again soon after, in a transaction another account sent.
@@ -3639,10 +4156,8 @@ export function MoveView() {
                         asset={selected.asset}
                         amount={planTotal}
                         avoiding={avoiding}
-                        tailMatch={plan.tailMatch}
                         run={planRun}
                         onReroll={working ? undefined : () => setPlanSeed((v) => v + 1)}
-                        onRound={roundCashOut}
                       />
                       <div>
                         {whereLine && <p className="text-[12.5px] leading-relaxed text-warn">{whereLine}</p>}
@@ -3753,7 +4268,7 @@ export function MoveView() {
                     </button>
                   )}
                   {connectedOk && !privateOn && (
-                    <p className="-mt-1 text-center text-[12.5px] text-mute">Cashing out is public.</p>
+                    <p className="-mt-1 text-center text-[12.5px] text-mute">{CASH_OUT_LINE}</p>
                   )}
                   {planActive && connectedOk && (
                     <div className="-mt-1 text-center">
@@ -3831,12 +4346,18 @@ export function MoveView() {
               ) : (
                 <>
                   <p className="mt-4 text-[15px] text-foreground">
-                    Nothing in your private balance yet
+                    {elsewhereAny.length > 0 ? `Nothing to ${mode === "cashout" ? "cash out" : "pay"} from on ${sourceName}` : "Nothing in your private balance yet"}
                   </p>
                   <p className="mx-auto mt-1.5 max-w-[40ch] text-[13.5px] leading-relaxed text-mute">
-                    Add money first, or open Receive to claim a payment someone sent
-                    you.
+                    {elsewhereAny.length > 0
+                      ? `${mode === "cashout" ? "Cash out" : "Pay"} spends from one network at a time. Your private balance is on another one.`
+                      : "Add money first, or open Receive to claim a payment someone sent you."}
                   </p>
+                  {elsewhereAny.length > 0 && (
+                    <div className="mx-auto max-w-[26rem] text-left">
+                      <SourcesElsewhere rows={elsewhereAny} verb={mode === "cashout" ? "Cash out" : "Pay"} title="Your other networks" />
+                    </div>
+                  )}
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
                     <Link href="/app/vault?tab=shield" className="btn btn-ink">
                       Add money
@@ -3844,7 +4365,7 @@ export function MoveView() {
                     <button
                       type="button"
                       onClick={() => selectMode("receive")}
-                      className="btn btn-ghost"
+                      className="btn btn-quiet"
                     >
                       Receive
                     </button>
@@ -3884,15 +4405,31 @@ export function MoveView() {
                 {myIdentity ? (
                   <>
                     <div className="mt-3 rounded-[16px] border border-line p-[16px]">
-                      <p className="tnum break-all text-[13px] leading-relaxed text-foreground">
-                        {myIdentity.tag}
+                      {/* a post-quantum address is about 1,700 characters: its short form once its keys
+                          read back from Base (NEXT_PUBLIC_SHORT_ADDRESSES), else its ends; Copy copies what
+                          is shown, whole */}
+                      <p
+                        title={tagShownFull || myShortTag ? undefined : "Copy address copies all of it"}
+                        className={`tnum break-all text-[13px] leading-relaxed text-foreground${tagShownFull ? " max-h-[220px] overflow-y-auto" : ""}`}
+                      >
+                        {tagShownFull ? myIdentity.tag : (myShortTag ?? shortTag(myIdentity.tag, 22, 12))}
                       </p>
+                      {myIdentity.tag.length > 60 && (
+                        <button
+                          type="button"
+                          onClick={() => setTagShownFull((v) => !v)}
+                          aria-expanded={tagShownFull}
+                          className="btn btn-quiet btn-sm -ml-2 mt-1 text-mute"
+                        >
+                          {tagShownFull ? "Show less" : "Show full address"}
+                        </button>
+                      )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(myIdentity.tag);
+                              await navigator.clipboard.writeText(tagShownFull ? myIdentity.tag : (myShortTag ?? myIdentity.tag));
                               setTagCopied(true);
                               setTimeout(() => setTagCopied(false), 2000);
                             } catch {
@@ -3912,16 +4449,17 @@ export function MoveView() {
                             el?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
                             el?.focus({ preventScroll: true });
                           }}
-                          className="btn btn-ghost"
+                          className="btn btn-quiet"
                         >
                           Request a payment
                         </button>
                       </div>
                     </div>
+                    {/* a name holds the P-256 key; a post-quantum address adds its ML-KEM half in GloamNamesPQ */}
                     <GloamNameCard tag={myIdentity.tag} />
                     <div className="mt-3">
                       <PaymentTicketShare
-                        code={myIdentity.tag}
+                        code={myShortTag ?? myIdentity.tag}
                         amountLabel={null}
                         locked={false}
                       />
@@ -4059,7 +4597,7 @@ export function MoveView() {
                   <p className="mt-1 text-[13px] leading-relaxed text-mute">
                     A link with the amount and a note, like an invoice.
                   </p>
-                  <RequestPaymentCard tag={myIdentity.tag} />
+                  <RequestPaymentCard tag={myShortTag ?? myIdentity.tag} />
                 </section>
               )}
 
@@ -4073,7 +4611,8 @@ export function MoveView() {
                       type="button"
                       onClick={() => void scanInbox()}
                       disabled={scanning}
-                      className="btn btn-ghost btn-sm"
+                      // rare: payments land on their own, so a quiet action, like New address above
+                      className="btn btn-quiet btn-sm -my-2 -mr-2 text-mute"
                     >
                       {scanning ? (
                         <>
@@ -4174,6 +4713,25 @@ export function MoveView() {
       </div>
 
       <SuccessModal
+        open={Boolean(received)}
+        title="You received"
+        amount={received?.amount}
+        logo={received ? <AssetMark id={logoIdFor(received.asset)} symbol={assetLabel(received.asset)} size={56} /> : undefined}
+        body={
+          <>
+            It&apos;s in your private balance. Only you can see or spend it.
+            {received?.note && <PaymentNoteLine note={received.note} label="Their note" className="mt-2 text-[13px] text-soft" />}
+          </>
+        }
+        primaryLabel="Pay privately"
+        onPrimary={() => {
+          setReceived(null);
+          afterClaimGo("send");
+        }}
+        onClose={() => setReceived(null)}
+      />
+
+      <SuccessModal
         open={showSuccess && Boolean(txHash)}
         title={successTitle}
         // A claim link to save: one screen, the amount, the link, nothing else.
@@ -4220,7 +4778,21 @@ export function MoveView() {
             </>
           ) : (
             // A cash out sent now is public. Scheduled private ones don't end here.
-            <span className="inline-flex items-center rounded-full bg-surface px-3 py-1 text-[13px] text-soft">Public cash out</span>
+            <>
+              <span className="inline-flex items-center rounded-full bg-surface px-3 py-1 text-[13px] text-soft">Public cash out</span>
+              {cashedOut && !xSent && (
+                <p className="tnum mt-3">
+                  <span className="text-foreground">
+                    {formatAssetAmount(cashedOut.amount, cashedOut.asset)} {assetLabel(cashedOut.asset)}
+                  </span>
+                  {(() => {
+                    const usd = usdOf(cashedOut.asset, cashedOut.amount);
+                    return usd == null ? null : ` (≈ ${usdText(usd)})`;
+                  })()}{" "}
+                  to <span className="text-foreground">{shortAddress(cashedOut.to)}</span>
+                </p>
+              )}
+            </>
           )
         }
         primaryHref={txHash ? network.explorerTx(txHash) : undefined}
@@ -4442,3 +5014,4 @@ function Spinner() {
     />
   );
 }
+

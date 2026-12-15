@@ -1,5 +1,6 @@
 import { ELYSIUM, ELYSIUM_TESTNET, isElysiumChainId, isElysiumFamilyChainId, isElysiumTestnetChainId } from "./elysium";
 import { BNB, isBnbChainId } from "./bnb";
+import { ARC, isArcChainId } from "./arc";
 
 /**
  * Robinhood Chain testnet stock tokens (from public explorer / faucet).
@@ -16,6 +17,8 @@ export type OnchainToken = {
   kind: "stock" | "stablecoin" | "token";
   /** CoinGecko's id, for a live USD price where the markets feed has none. */
   coingecko?: string;
+  /** No CoinGecko listing yet: priced by DEX Screener alone, from its deepest pool (lib/tokenMarksServer). */
+  dexOnly?: true;
   /** A stablecoin pegged to another currency (EURC: the euro), so never counted as $1. */
   peg?: "EUR";
   /**
@@ -31,6 +34,15 @@ export type OnchainToken = {
    * sends and cash-outs never depend on the limit.
    */
   opensWithLimit?: true;
+  /**
+   * No longer takes new deposits: AI, ORBIO, PONS and CASHCAT on Robinhood Chain
+   * mainnet, delisted so Gloam can focus on the stablecoins people pay with. It
+   * stays listed (shieldTokensFor, knownTokens) so a balance in it still shows,
+   * sends privately, cashes out, moves to the new vault and swaps out to USDG or
+   * ETH. Add, payment requests, payroll and swaps INTO it leave it out
+   * (addableTokensFor, lib/paymentRequest, lib/vaultSwap isSwapSellOnly).
+   */
+  delisted?: true;
 };
 
 /** Worth one dollar each: a dollar stablecoin. EURC is a stablecoin, but not one of these. */
@@ -112,34 +124,36 @@ export const PAXOS_FAUCET_URL = "https://faucet.paxos.com/";
 
 /**
  * $PONS and $CASHCAT: launcher ERC-20s the vault has held limits for since they
- * opened as swap assets on 2026-10-27. Listed in Add and still swap tokens, so
- * one record serves both lists.
+ * opened as swap assets on 2026-10-27. Delisted (no new deposits): a balance in
+ * either still shows, sends, cashes out and swaps out. One record serves both lists.
  */
-const PONS: OnchainToken = { id: "pons", symbol: "PONS", name: "Pons", address: "0x39dBED3a2bd333467115dE45665cC57F813C4571", decimals: 18, yahoo: "", kind: "token", coingecko: "pons" };
-const CASHCAT: OnchainToken = { id: "cashcat", symbol: "CASHCAT", name: "Cash Cat", address: "0x020bfC650A365f8BB26819deAAbF3E21291018b4", decimals: 18, yahoo: "", kind: "token", coingecko: "cash-cat" };
+const PONS: OnchainToken = { id: "pons", symbol: "PONS", name: "Pons", address: "0x39dBED3a2bd333467115dE45665cC57F813C4571", decimals: 18, yahoo: "", kind: "token", coingecko: "pons", delisted: true };
+const CASHCAT: OnchainToken = { id: "cashcat", symbol: "CASHCAT", name: "Cash Cat", address: "0x020bfC650A365f8BB26819deAAbF3E21291018b4", decimals: 18, yahoo: "", kind: "token", coingecko: "cash-cat", delisted: true };
 
 /**
- * Robinhood Chain mainnet (4663): exactly what the mainnet pool lists. USDG and
- * $GLOAM, PONS, CASHCAT, AI and ORBIO (AI and ORBIO open since 2026-11-03). Native ETH is listed too
- * (supportsNativeShield) and opened with AI and ORBIO (isNativeAddable). The app reads every limit from the pool
- * (see ShieldView); the values are in RH_MAINNET_ASSETS (packages/sdk).
+ * Robinhood Chain mainnet (4663): exactly what the mainnet pool lists. Add takes
+ * USDG and $GLOAM; native ETH is listed too (supportsNativeShield) and opened on
+ * 2026-11-03 (isNativeAddable). AI, ORBIO, PONS and CASHCAT are delisted: they stay
+ * here so a balance in one still shows and can leave, and Add leaves them out
+ * (addableTokensFor). The app reads every limit from the pool (see ShieldView);
+ * the values are in RH_MAINNET_ASSETS (packages/sdk).
  */
 export const RH_MAINNET_TOKENS: OnchainToken[] = [
   { id: "usdg", symbol: "USDG", name: "Global Dollar", address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", decimals: 6, yahoo: "", kind: "stablecoin" },
   { id: "gloam", symbol: "GLOAM", name: "Gloam", address: "0xDcD885F5c60b3aD49F6D58718696417314e8724d", decimals: 18, yahoo: "", kind: "token", coingecko: "gloam" },
   PONS,
   CASHCAT,
-  // Artificial Inu: a clone of Doppler's DopplerERC20V1, no mint, no transfer fee, no rebasing. Its
-  // limit goes through the timelock (QueueRobinhoodAssets), so Add offers it only once that lands.
-  { id: "ai", symbol: "AI", name: "Artificial Inu", address: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18", decimals: 18, yahoo: "", kind: "token", coingecko: "artificial-inu-3", opensWithLimit: true },
+  // Artificial Inu: a clone of Doppler's DopplerERC20V1, no mint, no transfer fee, no rebasing. Delisted;
+  // opensWithLimit still lets a swap out of it follow the vault's live limit (its refund note lands there).
+  { id: "ai", symbol: "AI", name: "Artificial Inu", address: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18", decimals: 18, yahoo: "", kind: "token", coingecko: "artificial-inu-3", opensWithLimit: true, delisted: true },
   // Orbio.so: a plain OpenZeppelin ERC-20 (Pons v2 launcher, Sourcify exact match), no owner. Same as AI.
-  { id: "orbio", symbol: "ORBIO", name: "Orbio.so", address: "0xAa07A0e9209e16aC99708C3EC70159c6eF3128A3", decimals: 18, yahoo: "", kind: "token", coingecko: "orbio-so", opensWithLimit: true },
+  { id: "orbio", symbol: "ORBIO", name: "Orbio.so", address: "0xAa07A0e9209e16aC99708C3EC70159c6eF3128A3", decimals: 18, yahoo: "", kind: "token", coingecko: "orbio-so", opensWithLimit: true, delisted: true },
 ];
 
 /**
  * Robinhood Chain mainnet tokens a private swap can land in past USDG and $GLOAM
  * (lib/vaultSwap RH_SWAP_ASSETS_V2): named here so a note in one shows with its
- * symbol and decimals everywhere. Add lists only PONS and CASHCAT of these. WETH is the chain's canonical
+ * symbol and decimals everywhere. Add takes none of these. WETH is the chain's canonical
  * wrapped ETH (Arbitrum's aeWETH), the form ETH takes in the vault. The stock
  * tokens are Robinhood's: balances never rebase, but each has a uiMultiplier
  * (splits, dividends) that wallets show balances with, so one raw token is
@@ -304,12 +318,21 @@ export const NATIVE_HYPE_TOKEN: OnchainToken = { id: "hype", symbol: "HYPE", nam
 export const NATIVE_BNB_TOKEN: OnchainToken = { id: "bnb", symbol: "BNB", name: "BNB", address: "0x0000000000000000000000000000000000000000", decimals: 18, yahoo: "", kind: "token", coingecko: "binancecoin" };
 
 /**
+ * USDC as Arc counts it natively (18 decimals): its gas coin. The same money as
+ * the ERC-20 0x3600...0000 the vault lists, so the vault never lists it this way
+ * (supportsNativeShield is false on Arc) and the wallet card shows it once.
+ */
+export const NATIVE_ARC_USDC_TOKEN: OnchainToken = { id: "usdc", symbol: "USDC", name: "USD Coin", address: "0x0000000000000000000000000000000000000000", decimals: 18, yahoo: "", kind: "stablecoin" };
+
+/**
  * The chain's native coin as the app names, draws and prices it: HYPE on
  * Elysium, BNB on BNB Chain, ETH everywhere else that holds one (Tempo holds
  * none: supportsNativeShield). Its id is the TokenLogo id and the market feed's.
  */
 export function nativeTokenFor(chainId: number): OnchainToken {
   if (isElysiumFamilyChainId(chainId)) return NATIVE_HYPE_TOKEN;
+  // 5042 whether Arc is on or not: its gas coin is USDC, never ETH.
+  if (chainId === 5042) return NATIVE_ARC_USDC_TOKEN;
   // 56 whether BNB Chain is on or not: a wallet on BNB Chain holds BNB, never ETH.
   if (chainId === 56) return NATIVE_BNB_TOKEN;
   return NATIVE_ETH_TOKEN;
@@ -334,6 +357,15 @@ export const BNB_MAINNET_TOKENS: OnchainToken[] = BNB
   : [];
 
 /**
+ * Arc mainnet, behind NEXT_PUBLIC_ARC_ENABLED (lib/arc.ts): USDC alone, through
+ * its ERC-20 0x3600...0000 with 6 decimals, listed with no deposit limit in the
+ * deploy itself (DEPLOY-ARC.md). The native coin is the same USDC and is not listed.
+ */
+export const ARC_MAINNET_TOKENS: OnchainToken[] = ARC
+  ? [{ id: "usdc", symbol: "USDC", name: "USD Coin", address: ARC.usdc.address, decimals: ARC.usdc.decimals, yahoo: "", kind: "stablecoin" }]
+  : [];
+
+/**
  * Elysium mainnet, behind NEXT_PUBLIC_ELYSIUM_ENABLED (lib/elysium.ts): USDC from
  * launch (500 per deposit, 25,000 in total; address and decimals from lib/elysium.ts),
  * and KNTQ, Kinetiq's token as bridged through Elysium's canonical gateway
@@ -341,11 +373,18 @@ export const BNB_MAINNET_TOKENS: OnchainToken[] = BNB
  * (1,400 per deposit, 70,000 in total; queued 9 Nov 2026, executable 12 Nov
  * 15:06 UTC). HYPE, the gas coin, is the vault's native asset (supportsNativeShield),
  * opened the same way (12 per deposit, 600 in total; executable 12 Nov 14:19 UTC).
+ *
+ * CLOAK (Cloak, "the primal privacy protocol on Elysium"), launched 1 Dec 2026: an
+ * 18-decimal token whose Uniswap v4 hook taxes pool trades 2% and streams HYPE to
+ * holders; plain transfers are not taxed. Opens once its queued limit lands
+ * (10,000,000 per deposit, 100,000,000 in total, a tenth of the supply). No
+ * CoinGecko listing yet, so DEX Screener prices it.
  */
 export const ELYSIUM_MAINNET_TOKENS: OnchainToken[] = ELYSIUM
   ? [
       { id: "usdc", symbol: "USDC", name: "USD Coin", address: ELYSIUM.usdc, decimals: ELYSIUM.usdcDecimals, yahoo: "", kind: "stablecoin" },
       { id: "kntq", symbol: "KNTQ", name: "Kinetiq", address: "0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0", decimals: 18, yahoo: "", kind: "token", coingecko: "kinetiq", opensWithLimit: true },
+      { id: "cloak", symbol: "CLOAK", name: "Cloak", address: "0x5Ded55d1B995088658fd9Cd7C4df7d7005a8d877", decimals: 18, yahoo: "", kind: "token", dexOnly: true, opensWithLimit: true },
     ]
   : [];
 
@@ -361,6 +400,7 @@ export const ELYSIUM_TESTNET_TOKENS: OnchainToken[] = ELYSIUM_TESTNET
 export function shieldTokensFor(chainId: number): OnchainToken[] {
   if (isElysiumChainId(chainId)) return ELYSIUM_MAINNET_TOKENS;
   if (isBnbChainId(chainId)) return BNB_MAINNET_TOKENS;
+  if (isArcChainId(chainId)) return ARC_MAINNET_TOKENS;
   if (isElysiumTestnetChainId(chainId)) return ELYSIUM_TESTNET_TOKENS;
   if (chainId === 11155111) return ETHEREUM_SEPOLIA_TOKENS;
   if (chainId === 4663) return RH_MAINNET_TOKENS;
@@ -446,12 +486,27 @@ export function openGatedFromReads(
 }
 
 /**
- * What Add offers on a chain now: shieldTokensFor, less any opensWithLimit token
- * whose live limit is not known to be open. `open` holds the lowercase
- * addresses read as open (useOpenGatedTokens); missing, nothing gated is offered.
+ * What Add offers on a chain now: shieldTokensFor, less the delisted tokens and
+ * any opensWithLimit token whose live limit is not known to be open. `open`
+ * holds the lowercase addresses read as open (useOpenGatedTokens); missing,
+ * nothing gated is offered. Payment requests and payroll pick from this too.
  */
 export function addableTokensFor(chainId: number, open?: ReadonlySet<string>): OnchainToken[] {
-  return shieldTokensFor(chainId).filter((t) => !t.opensWithLimit || Boolean(open?.has(t.address.toLowerCase())));
+  return shieldTokensFor(chainId).filter((t) => !t.delisted && (!t.opensWithLimit || Boolean(open?.has(t.address.toLowerCase()))));
+}
+
+/**
+ * The delisted token at `address` on a chain (OnchainToken.delisted), or null: one
+ * Gloam no longer takes new deposits of, though a balance in it still leaves.
+ */
+export function delistedTokenFor(chainId: number, address: string): OnchainToken | null {
+  const a = address.toLowerCase();
+  return shieldTokensFor(chainId).find((t) => t.delisted && t.address.toLowerCase() === a) ?? null;
+}
+
+/** The one sentence the app and the API use when someone picks a delisted token to bring in. */
+export function delistedMessage(symbol: string): string {
+  return `Gloam no longer takes new deposits of ${symbol}. A balance you already hold still sends, cashes out and swaps to USDG.`;
 }
 
 /**
@@ -495,6 +550,8 @@ export function knownTokens(chainId?: number): OnchainToken[] {
     // BNB Chain's, while it is on: its USDT and USDC addresses are its own (18 decimals),
     // so a lookup by address finds the right decimals whichever network is open.
     ...BNB_MAINNET_TOKENS,
+    // Arc's, while it is on.
+    ...ARC_MAINNET_TOKENS,
   ];
   return chainId === undefined ? all : [...shieldTokensFor(chainId), ...all];
 }
@@ -508,6 +565,8 @@ export function knownTokens(chainId?: number): OnchainToken[] {
 export function supportsNativeShield(chainId: number): boolean {
   // Elysium testnet's vault does not list HYPE; mainnet's does, from its live limit.
   if (isElysiumTestnetChainId(chainId)) return false;
+  // Arc: the native coin is the USDC the vault lists through its ERC-20, never as address(0).
+  if (chainId === 5042) return false;
   return chainId !== 42431 && chainId !== 4217;
 }
 

@@ -16,6 +16,7 @@ import { STARKNET_NETWORK, type StarknetToken } from "@/lib/starknetPrivacy/conf
 import { STARKNET_PRIVACY_NOTE } from "@/lib/starknetPrivacy/vaultActions";
 import { CashOutPercentChips } from "./CashOutPrivacy";
 import { SolanaSteps } from "./SolanaParts";
+import { RouteStream } from "./RouteStream";
 import { TokenLogo } from "./TokenLogo";
 import { WalletMenu } from "./WalletMenu";
 import { GloamRootOpen, type GloamRootCodes } from "./GloamAccountParts";
@@ -30,8 +31,12 @@ export function starkAmount(v: bigint, token: Pick<StarknetToken, "decimals">): 
   return displayAmount(v, token.decimals);
 }
 
-/** The wait, step by step. */
+/** The wait: a move between networks as its route (RouteStream), anything else step by step. */
 export function StarknetSteps({ task, className = "" }: { task: StarknetTask | null; className?: string }) {
+  if (task?.route) {
+    const { stops, where } = task.route;
+    return <RouteStream key={task.kind} stops={stops} where={where[task.at] ?? 0} step={task.steps[task.at] ?? ""} detail={task.detail} className={className} />;
+  }
   // SolanaSteps draws only the steps; Starknet's own kinds (restore) don't matter to it.
   return <SolanaSteps task={task ? { ...task, kind: "setup" } : null} className={className} />;
 }
@@ -227,11 +232,14 @@ export function StarknetAmountCard({
   problem,
   disabled,
   balanceText,
+  fee = 0n,
 }: {
   id: string;
   label: string;
   balanceLabel: string;
   balance: bigint | null;
+  /** Gloam's fee, taken from the same balance on top of the amount: Max and the shares leave it out. */
+  fee?: bigint;
   /** Says the balance in its own words (another token than the one typed); the quick shares are left out then. */
   balanceText?: string;
   token: StarknetToken;
@@ -241,13 +249,15 @@ export function StarknetAmountCard({
   disabled?: boolean;
 }) {
   const typed = parseStarkAmount(amount, token.decimals);
+  // What can go out once the fee is kept back (Max typed the whole balance before, and the fee made it too much).
+  const spendable = balance === null ? null : balance > fee ? balance - fee : 0n;
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
       <div className="flex items-center justify-between gap-3 text-[13px]">
         <label htmlFor={id} className="text-mute">
           {label}
         </label>
-        <span className="tnum min-w-0 truncate text-mute">{balanceText ?? `${balanceLabel} ${balance === null ? "..." : starkAmount(balance, token)} ${token.symbol}`}</span>
+        <span className="tnum min-w-0 break-words text-mute">{balanceText ?? `${balanceLabel} ${balance === null ? "..." : starkAmount(balance, token)} ${token.symbol}`}</span>
       </div>
       <div className="mt-2 flex items-center gap-3">
         <input
@@ -268,19 +278,14 @@ export function StarknetAmountCard({
       <p className={`tnum mt-1 min-h-5 text-[13px] ${problem ? "text-danger" : "text-mute"}`} role={problem ? "alert" : undefined}>
         {problem ?? " "}
       </p>
-      {balanceText === undefined && balance !== null && balance > 0n && (
+      {balanceText === undefined && spendable !== null && spendable > 0n && (
         <CashOutPercentChips
-          balance={balance}
+          balance={spendable}
           decimals={token.decimals}
           current={typed}
-          maxActive={typed !== null && typed === balance}
+          maxActive={typed !== null && typed === spendable}
           onPick={onAmount}
-          onMax={() => onAmount(plainStarkAmount(balance, token.decimals))}
-          onCustom={() => {
-            const el = document.getElementById(id) as HTMLInputElement | null;
-            el?.focus();
-            requestAnimationFrame(() => el?.select());
-          }}
+          onMax={() => onAmount(plainStarkAmount(spendable, token.decimals))}
           disabled={disabled}
         />
       )}
@@ -296,7 +301,10 @@ export function starkAmountProblem(text: string, token: StarknetToken, balance: 
   const v = parseStarkAmount(t, token.decimals);
   if (v === null) return "Enter a valid amount";
   if (balance !== null && v + fee > balance) {
-    return fee > 0n ? `More than you have with Gloam's fee: ${starkAmount(balance, token)} ${token.symbol}` : `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    if (fee === 0n) return `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    // Say what can go out, with the fee kept back, not the whole balance (which reads as enough).
+    if (balance <= fee) return `Gloam's fee is ${starkAmount(fee, token)} ${token.symbol}, more than your balance`;
+    return `At most ${starkAmount(balance - fee, token)} ${token.symbol} with Gloam's ${starkAmount(fee, token)} ${token.symbol} fee`;
   }
   return null;
 }
@@ -304,6 +312,7 @@ export function starkAmountProblem(text: string, token: StarknetToken, balance: 
 /** A Starknet address field (0x and up to 64 hex digits). */
 export function StarknetAddressField({ label, value, onChange, placeholder, disabled }: { label: string; value: string; onChange: (v: string) => void; placeholder: string; disabled?: boolean }) {
   const id = useId();
+  const evm = isEvmShapedAddress(value);
   const bad = value.trim() !== "" && !isStarkAddress(value);
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={bad || undefined}>
@@ -321,10 +330,30 @@ export function StarknetAddressField({ label, value, onChange, placeholder, disa
         className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
       />
       <p className={`mt-1 min-h-5 text-[13px] ${bad ? "text-danger" : "text-mute"}`} role={bad ? "alert" : undefined}>
-        {bad ? "That isn't a Starknet address" : " "}
+        {evm ? EVM_ON_STARKNET : bad ? "That isn't a Starknet address" : " "}
       </p>
     </div>
   );
+}
+
+/** Said when an EVM address is typed where a Starknet one goes. */
+export const EVM_ON_STARKNET = "That's an address on an EVM network (Base, Ethereum and others), not Starknet. Nobody can use it on Starknet: pick its network.";
+
+/**
+ * An address that fits in 20 bytes: an EVM address, never a Starknet one. A
+ * Starknet address is a hash below 2^251, so one this small is never anyone's
+ * account, and money sent there can't be moved again (15 Dec 2026: two cash
+ * outs went to EVM addresses on Starknet).
+ */
+export function isEvmShapedAddress(v: string): boolean {
+  const t = v.trim();
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
+  try {
+    const n = BigInt(t);
+    return n > 0n && n < 1n << 160n;
+  } catch {
+    return false;
+  }
 }
 
 export function isStarkAddress(v: string): boolean {
@@ -332,7 +361,7 @@ export function isStarkAddress(v: string): boolean {
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
   try {
     const n = BigInt(t);
-    return n > 0n && n < 1n << 251n;
+    return n >= 1n << 160n && n < 1n << 251n;
   } catch {
     return false;
   }

@@ -10,6 +10,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
+import { ARC_ENABLED } from "@/lib/arc";
 import { joinNames } from "@/lib/mainnet";
 import { CASH_OUT_FEE_BPS } from "@gloamtrade/sdk";
 import { isAddress, type Address } from "viem";
@@ -72,11 +73,13 @@ import { checkSweep, type SweepReader } from "@/lib/sweepCheck";
 import { shieldTokensFor } from "@/lib/tokens";
 import { CashOutWarnings } from "./CashOutPrivacy";
 import { useNetwork } from "./NetworkProvider";
+import { provingLine } from "@/lib/progressCopy";
 import { CashOutLinkNote } from "./PrivateCashOut";
 import { RelayGasNotice } from "./RelayGasNotice";
 import { TokenLogo } from "./TokenLogo";
 import { WalletMenu } from "./WalletMenu";
 import { amountChars } from "@/lib/amountText";
+import { signInTo } from "@/lib/embeddedWallet";
 
 /** The older testnet pools carry no cash-out fee; every other network must report its fee first. */
 const NO_FEE_CHAINS = new Set<number>([46630, 42431]);
@@ -433,7 +436,7 @@ export function AgentTopUpsView() {
     if (!(await checkAgent(tag.to, n.asset))) return;
     setBusy(true);
     setProgress({ done: 0, of: 1 });
-    setStatus("Proving privately, this takes 10 to 30 seconds…");
+    setStatus(provingLine("Proving privately", network.proofSystem));
     try {
       const job = await schedulePiece(n, {}, liveFeeBps ?? undefined);
       setNotice(`Top-up scheduled for ${topUpDayLabel(job.sendAfter)}.`);
@@ -470,9 +473,9 @@ export function AgentTopUpsView() {
   if (datedOff(network.chainId)) {
     return (
       <div className="gl-card max-w-[640px] p-5 sm:p-7">
-        <h2 className="t-title">Agent top-ups</h2>
+        <h2 className="gl-action-title t-title">Agent top-ups</h2>
         <p className="mt-2 text-[14px] leading-relaxed text-soft">{DATED_OFF_MESSAGE}</p>
-        <p className="mt-2 text-[14px] leading-relaxed text-mute">They work on {joinNames(["Robinhood Chain", "Tempo", "Base", ...(ELYSIUM_ENABLED ? ["Elysium"] : []), ...(BNB_ENABLED ? ["BNB Chain"] : [])])}.</p>
+        <p className="mt-2 text-[14px] leading-relaxed text-mute">They work on {joinNames(["Robinhood Chain", "Tempo", "Base", ...(ELYSIUM_ENABLED ? ["Elysium"] : []), ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ARC_ENABLED ? ["Arc"] : [])])}.</p>
         <button type="button" className="btn btn-ghost mt-5" onClick={() => setNetworkKey("base-mainnet")}>
           Switch to Base
         </button>
@@ -483,7 +486,7 @@ export function AgentTopUpsView() {
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
       <div className="gl-card min-w-0 p-5 sm:p-7">
-        <h2 className="t-title">Agent top-ups</h2>
+        <h2 className="gl-action-title t-title">Agent top-ups</h2>
         <p className="mt-1.5 max-w-[52ch] text-[14px] leading-relaxed text-mute">
           Refill an agent&apos;s wallet from your private balance on a schedule, even with Gloam closed.
         </p>
@@ -694,7 +697,7 @@ export function AgentTopUpsView() {
             </>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-surface px-4 py-3">
-              <p className="text-[14px] text-mute">Connect a wallet to set up top-ups.</p>
+              <p className="text-[14px] text-mute">{signInTo("set up top-ups")}</p>
               <WalletMenu />
             </div>
           )}
@@ -804,7 +807,7 @@ function Upcoming({
         <h3 id="topups-upcoming" className="text-[15px] font-medium text-foreground">
           Upcoming
         </h3>
-        {setAside && <p className="tnum min-w-0 truncate text-right text-[13px] text-mute">{setAside} set aside</p>}
+        {setAside && <p className="tnum min-w-0 break-words text-right text-[13px] text-mute">{setAside} set aside</p>}
       </div>
       {oneAgent && <p className="mt-0.5 text-[12.5px] text-mute">{`To ${shortAddress(oneAgent)}`}</p>}
       {rows.length === 0 ? (

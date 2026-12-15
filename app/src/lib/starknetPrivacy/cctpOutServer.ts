@@ -4,7 +4,9 @@ import "server-only";
  * A cash out from Starknet to another chain, server side
  * (lib/starknetPrivacy/cctpOut says the whole transaction): checked against the
  * pool's own rules (relayPolicy checkRelayCall on the proven apply) and the
- * burn's (cctpOut checkCctpBurn), then against the chain, then sent as one
+ * burn's (cctpOut checkCctpBurn), an EVM recipient screened (screenAddresses: the
+ * OFAC list and Chainalysis's sanctions oracle) or a Solana one with its owner
+ * (screenOtherChainAddresses: OFAC's Solana addresses), then against the chain, then sent as one
  * transaction: [STRK.approve(pool, its fee), apply_actions, STRK.approve(pool,
  * 0), the one-time account's deploy, its outside execution].
  *
@@ -21,6 +23,8 @@ import { createHash } from "crypto";
 import { num, type Call } from "starknet";
 import { SharedCountUnavailable, addRateCount, clientIp } from "@/lib/mcpRemote/rateLimit";
 import { kv1 } from "@/lib/partnersKv";
+import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
+import { screenAddresses, screenOtherChainAddresses } from "@/lib/screeningServer";
 import { deployAccountCall } from "./account";
 import { CCTP_STARKNET_DOMAIN, type StarknetCctp } from "./cctp";
 import { CCTP_DESTINATIONS, cctpDestinationByDomain, checkCctpBurn, forwardFeeFrom, type CctpBurnDecision, type ForwardFee } from "./cctpOut";
@@ -28,7 +32,7 @@ import { checkSolanaBurn, type SolanaBurnCheck } from "./cctpOutSolanaServer";
 import { cctpSettings, irisGet, type CctpChain, type CctpRate } from "./cctpServer";
 import { sameStarknetAddress, starknetCashOutSolana, type StarknetNetwork, type StarknetNetworkConfig } from "./config";
 import { checkRelayCall, type RelayProof } from "./relayPolicy";
-import { maxPoolFee, relayContext, relayMoves, withPoolFee, withRelayLock, type StarknetRate } from "./server";
+import { maxPoolFee, relayContext, relayMoves, relayRateRefusal, withPoolFee, withRelayLock, type StarknetRate } from "./server";
 
 type Env = Record<string, string | undefined>;
 
@@ -81,6 +85,11 @@ export async function cctpOutRate(req: Request, network: StarknetNetwork, env: E
   }
 }
 
+/** Gives back the one cctpOutRate counted at `now`, when nothing was sent after all. Only where the count was kept. */
+export async function cctpOutUnrate(req: Request, now: number): Promise<void> {
+  await addRateCount(clientIp(req), "sn-cctp-out", -1, now, DAY, { failClosed: true }).catch(() => 0);
+}
+
 export type CctpBurnResult =
   | { ok: true; txHash: string; decision: Extract<CctpBurnDecision, { ok: true }> }
   | { ok: false; status: number; code: string; message: string };
@@ -110,6 +119,9 @@ export async function cctpBurnSend(input: {
   rate: () => Promise<StarknetRate>;
   /** This IP's cash outs to other chains today (cctpOutRate). */
   outRate: () => Promise<CctpRate>;
+  /** Give back what rate (server starknetRelayUnrate) and outRate (cctpOutUnrate) counted, when nothing was sent after all. */
+  unrate?: () => Promise<void>;
+  outUnrate?: () => Promise<void>;
   /** A burn to Solana against Solana (cctpOutSolanaServer checkSolanaBurn); faked in tests. */
   solana?: (d: { recipient: string; setupOwner: string | null }) => Promise<SolanaBurnCheck>;
   lockWaitMs?: number;
@@ -126,13 +138,22 @@ export async function cctpBurnSend(input: {
   if (pool.kind !== "apply" || pool.setup || pool.deposits > 0 || pool.attestedAt !== null) return { ok: false, status: 422, code: "not_relayable", message: "Gloam's relay doesn't send this: not_a_cash_out." };
   const burn = checkCctpBurn({ apply: input.apply, deploy: input.deploy, outside: input.outside }, { cctp, relay: input.relay, now: Math.floor(now / 1000), minFee: settings.fee, accountClassHash: cfg.accountClassHash });
   if (!burn.ok) return { ok: false, status: 422, code: "not_relayable", message: `Gloam's relay doesn't send this: ${burn.reason}.` };
+  // An EVM recipient is screened like every public address Gloam's relays pay (lib/screeningServer:
+  // the OFAC list and Chainalysis's sanctions oracle), before anything is read or counted, with the
+  // same neutral refusal. A CCTP burn names no refund address: the recipient is the only one it pays.
+  if (cctpDestinationByDomain(burn.domain)?.kind === "evm" && !(await screenAddresses([burn.recipient])).allowed) {
+    return { ok: false, status: 403, code: "screened", message: SCREEN_BLOCKED_MESSAGE };
+  }
   // To Solana: Circle mints into a USDC token account, so the recipient is checked against Solana itself.
   if (cctpDestinationByDomain(burn.domain)?.kind === "svm") {
     if (!starknetCashOutSolana(input.env)) return { ok: false, status: 503, code: "solana_off", message: "Cashing out to Solana isn't on yet." };
     if (cfg.network !== "mainnet") return { ok: false, status: 422, code: "not_relayable", message: "Gloam's relay doesn't send this: solana_mainnet_only." };
     const sol = await (input.solana ?? checkSolanaBurn)({ recipient: burn.recipient, setupOwner: burn.setupOwner });
     if (sol === "unavailable") return { ok: false, status: 502, code: "upstream_unavailable", message: "Solana is slow to answer. Try again." };
-    if (sol !== "ok") return { ok: false, status: 422, code: "not_relayable", message: `Gloam's relay doesn't send this: ${sol.refused}.` };
+    if ("refused" in sol) return { ok: false, status: 422, code: "not_relayable", message: `Gloam's relay doesn't send this: ${sol.refused}.` };
+    // The USDC account and the wallet that owns it, screened as the Solana paths screen
+    // (screenOtherChainAddresses: OFAC's Solana addresses), with the same neutral refusal.
+    if (!(await screenOtherChainAddresses([sol.recipient, sol.owner]))) return { ok: false, status: 403, code: "screened", message: SCREEN_BLOCKED_MESSAGE };
   }
 
   const unavailable: CctpBurnResult = { ok: false, status: 502, code: "upstream_unavailable", message: "Starknet is slow to answer. Try again." };
@@ -165,25 +186,31 @@ export async function cctpBurnSend(input: {
   }
   if (cost > maxPoolFee(input.env) + settings.maxStrk) return paused("cost_high");
 
-  const out = await input.outRate();
-  if (out === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (out !== "ok") return { ok: false, status: 429, code: "rate_limited", message: "That's all the cash outs to other networks for today from here. Try again tomorrow." };
-  const rate = await input.rate();
-  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
-  if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." };
-
   const key = `gloam:starknet:v1:cctp-out-sent:${digestOf(input.apply, input.proof)}`;
   const sent = await withRelayLock(
     input.relay,
     async (): Promise<CctpBurnResult> => {
       const fresh = await kv1(["SET", key, "1", "NX", "EX", 900]).catch(() => "OK");
       if (fresh !== "OK") return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+      const forget = () => kv1(["DEL", key]).catch(() => {});
+      // Counted here, under the lock, once per cash out: a try the busy relay turned away, or one
+      // already sent, counts nothing (the page sends the same proof again on relay_busy, up to 3 times).
+      const out = await input.outRate();
+      if (out !== "ok") {
+        await forget();
+        if (out === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
+        return { ok: false, status: 429, code: "rate_limited", message: "That's all the cash outs to other networks for today from here. Try again tomorrow." };
+      }
+      const refused = relayRateRefusal(await input.rate(), { dayUsed: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." });
+      if (refused) {
+        await Promise.all([forget(), input.outUnrate?.()]);
+        return refused;
+      }
       try {
         const txHash = await chain.send(calls, input.proof);
         return { ok: true, txHash: num.toHex(BigInt(txHash)), decision: burn };
       } catch (e) {
-        await kv1(["DEL", key]).catch(() => {});
+        await Promise.all([forget(), input.outUnrate?.(), input.unrate?.()]);
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${short(e)}` };
       }
     },

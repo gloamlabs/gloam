@@ -47,8 +47,9 @@
 import { isAddress, keccak256, toBytes } from "viem";
 import { bindSlot, boundAccount, boundSlot, keyInSlot, setAccountSignedIn } from "./accountSlot";
 import { isSealedValue, notesSettled, openJson, sealJson } from "./noteVault";
-import { RECEIVE_TAG_PREFIX } from "./receiveTag";
+import { RECEIVE_TAG_PREFIX, tagOfStored } from "./receiveTag";
 import type { LocalNote } from "./shield";
+import { walletNotesOn } from "./walletNotesFlag";
 
 /** The sealed record of who an account's data belongs to, in each account's own keys. */
 export const OWNER_KEY = "gloam.account.owner.v1";
@@ -74,6 +75,10 @@ export const PRIVATE_KEYS = {
   sentLinksUnreadable: "gloam.sentlinks.unreadable.v1",
   contacts: "gloam.contacts.v1",
   names: "gloam.names.mine.v1",
+  /** lib/walletNotes: the account's wallet-notes root and indices (only with NEXT_PUBLIC_WALLET_NOTES). */
+  walletNotes: "gloam.walletnotes.v1",
+  /** lib/accounting/client: the key that opens the account's QuickBooks or Xero connection, and what it posted. */
+  books: "gloam.books.key.v1",
 } as const;
 
 /** Lists: present but empty is no data. */
@@ -220,8 +225,14 @@ export async function firstAccountFacts(): Promise<FirstAccountFacts> {
 
 /** The first account's Gloam address, for the question. Null when it has none (or it doesn't open). */
 export async function firstAccountTag(): Promise<string | null> {
-  const value = (await readValue(PRIVATE_KEYS.receive)) as { publicSpkiB64?: unknown } | null | undefined;
-  return typeof value?.publicSpkiB64 === "string" ? RECEIVE_TAG_PREFIX + value.publicSpkiB64 : null;
+  const value = (await readValue(PRIVATE_KEYS.receive)) as
+    | { publicSpkiB64?: unknown; privateJwk?: JsonWebKey; mlkemSeed?: unknown }
+    | null
+    | undefined;
+  if (typeof value?.publicSpkiB64 !== "string") return null;
+  const mlkemSeed = typeof value.mlkemSeed === "string" ? value.mlkemSeed : undefined;
+  if (mlkemSeed && value.privateJwk) return tagOfStored({ publicSpkiB64: value.publicSpkiB64, privateJwk: value.privateJwk, mlkemSeed });
+  return RECEIVE_TAG_PREFIX + value.publicSpkiB64;
 }
 
 /* ---------------------------------------------------------------- records */
@@ -407,6 +418,8 @@ export async function signInAs(address: string | null | undefined, opts: { demo?
 async function bindAs(me: string, slot: string) {
   if (slot !== "" && !(await ownerOf(slot))) await writeOwner(slot, me, "own");
   await bindSlot(me, slot);
+  // wallet notes (off by default): new notes from the account's root once it has one
+  if (walletNotesOn()) void import("./walletNotes").then((m) => m.startWalletNotes()).catch(() => undefined);
 }
 
 /**

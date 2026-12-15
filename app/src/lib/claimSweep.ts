@@ -11,8 +11,8 @@
  * Securing moves it: a private transfer of the whole amount into a fresh note
  * whose secret only this browser knows (with a zero change note). Once that
  * lands, the claimed note's nullifier is spent by the payee and the money is
- * theirs alone. If the payer spends it first, the move cannot land and the
- * claim is dropped.
+ * theirs alone. If the payer spends it first, the move cannot land, the claim
+ * is dropped, and the page tells the payee (announceMovedBack).
  *
  * The move is the SDK's sweep (packages/sdk/src/sweep.ts), the same one x402
  * and MPP payees settle with. This file supplies the app's side: the browser
@@ -43,8 +43,9 @@ import {
   type SweepResult,
 } from "@gloamtrade/sdk";
 import type { Address, Hex, PublicClient } from "viem";
-import { networkOfNote, splitMaybeSent } from "./cashOutSplit";
+import { inOldVault, networkOfNote, splitMaybeSent } from "./cashOutSplit";
 import { NETWORK_KEYS, getActiveNetwork, getNetwork, type GloamNetwork } from "./networks";
+import { oldVaultNetwork } from "./pqVaults";
 import { noteNullifierPoseidon } from "./notePoseidon";
 import { fieldToHex, hexToField } from "./poseidon";
 import { proveTransferInBrowser } from "./proveClient";
@@ -54,7 +55,7 @@ import {
   relayFor,
   relayPreferred,
   relayTransfer,
-  waitForTx,
+  waitForReceipt,
 } from "./relay/client";
 import { publicClientFor } from "./rhClient";
 import { dataKeyLocked, getAllNotes, noteOwnerProblem, syncFromDisk, unlockNoteVault } from "./noteVault";
@@ -73,6 +74,7 @@ import {
   activeSpendableNotes,
   dropUnsentNote,
   isNativeAsset,
+  markNoteRecovered,
   notesToMove,
   saveLocalNote,
   shieldPoolAbi,
@@ -84,6 +86,7 @@ import {
 import { syncShieldTree } from "./treeSync";
 import { escrowHolds } from "./vaultSwap";
 import { nameEscrowHolds } from "./nameClaim";
+import { montraEscrowHolds } from "./montra";
 import { supportsNativeShield } from "./tokens";
 
 /** Claimed payments are saved under this id prefix (MoveView). */
@@ -116,6 +119,28 @@ export function isSecuredClaim(n: LocalNote): boolean {
   return Boolean(n.sweptFrom?.id.startsWith(CLAIM_PREFIX));
 }
 
+/**
+ * Fired on window with claimed payments found spent before they were secured,
+ * by a spend that was not one of this browser's: most often the sender moved
+ * the payment back. ReceivedNotice says so, so the payment does not just leave
+ * the balance with no word. A secure someone asked for says so on its own screen.
+ */
+export const PAYMENTS_MOVED_BACK_EVENT = "gloam:payments-moved-back";
+
+export type MovedBackPayment = Pick<LocalNote, "chainId" | "pool" | "asset" | "amountWei" | "note">;
+
+/** Tells the page about payments moved back before they were secured (PAYMENTS_MOVED_BACK_EVENT). */
+export function announceMovedBack(payments: MovedBackPayment[]): void {
+  if (typeof window === "undefined" || payments.length === 0) return;
+  const detail = payments.map(({ chainId, pool, asset, amountWei, note }) => ({ chainId, pool, asset, amountWei, ...(note ? { note } : {}) }));
+  window.dispatchEvent(new CustomEvent<MovedBackPayment[]>(PAYMENTS_MOVED_BACK_EVENT, { detail }));
+}
+
+/** A move out of this note by this browser (a secure, a cash-out split) still on its way or landed. */
+function ownMoveOf(id: string): boolean {
+  return getAllNotes().some((n) => n.sweptFrom?.id === id && n.status !== "recovered");
+}
+
 type Transfer = { chainId: number; proof: Hex; root: Hex; nullifier: Hex; commitments: readonly [Hex, Hex] };
 
 /** What securing reads and calls: the app's own below, a test's own in scripts/. */
@@ -128,6 +153,12 @@ export type ClaimEnv = {
   relay: (t: Transfer) => Promise<Hex>;
   /** Where a commitment sits in the vault tree, once it is there. */
   leafIndexOf: (commitment: Hex) => Promise<number | undefined>;
+  /**
+   * Look up a landed note's leaf index after the secure returns, not before it
+   * (the app: a spend reads the tree itself while it is missing). Left out: the
+   * secure waits for it.
+   */
+  leafIndexLater?: boolean;
   /**
    * A spend and a commitment read at one block, so two answers from nodes a
    * block apart can't call a move that landed dead. Null fields: unread.
@@ -224,7 +255,8 @@ export function appClaimEnv(onStage?: (text: string) => void, net: GloamNetwork 
       },
       waitForReceipt: async (hash) => {
         onStage?.("Waiting for it to land…");
-        return { status: await waitForTx(hash, undefined, client) };
+        // with its logs: the vault's own event for the fresh note settles it without one more read
+        return waitForReceipt(hash, undefined, client);
       },
     },
     prove: async (input) => {
@@ -233,6 +265,8 @@ export function appClaimEnv(onStage?: (text: string) => void, net: GloamNetwork 
     },
     relay: relayTransfer,
     leafIndexOf: async (commitment) => (await findLeaf(client, net, commitment).catch(() => null))?.idx,
+    // a secure shows as done once it landed: the tree is read for its leaf after that
+    leafIndexLater: true,
     stateAt: (nullifier, commitment) => readStateAt(client, pool!, nullifier, commitment),
     escrowWaiting: async (n, block) => {
       if (!n.sweptFrom) return false;
@@ -240,6 +274,9 @@ export function appClaimEnv(onStage?: (text: string) => void, net: GloamNetwork 
         return nameEscrowHolds(client, n.nameClaim, n.sweptFrom.nullifier, n.commitment, BigInt(n.amountWei), block).catch(
           () => null
         );
+      }
+      if (n.montra) {
+        return montraEscrowHolds(client, n.montra, n.sweptFrom.nullifier, n.commitment, BigInt(n.amountWei), block).catch(() => null);
       }
       if (!n.vaultSwap) return false;
       return escrowHolds(client, n.vaultSwap, n.sweptFrom.nullifier, n.commitment, BigInt(n.amountWei), block).catch(
@@ -250,6 +287,10 @@ export function appClaimEnv(onStage?: (text: string) => void, net: GloamNetwork 
       if (n.nameClaim) {
         const { finishNameClaimRefund } = await import("./nameClaimRun");
         return finishNameClaimRefund(n);
+      }
+      if (n.montra) {
+        const { finishMontraRefund } = await import("./montraRun");
+        return finishMontraRefund(n);
       }
       const { finishVaultSwapRefund } = await import("./vaultSwapRun");
       return finishVaultSwapRefund(n);
@@ -296,16 +337,20 @@ async function nullifierOf(n: LocalNote): Promise<Hex> {
 
 /** The move landed: count the fresh note and retire the claimed one. */
 async function finalize(env: ClaimEnv, fresh: LocalNote, txHash: Hex | null) {
-  const leafIndex = await env.leafIndexOf(fresh.commitment);
   // on disk before this returns: a restore or another tab that reads the store next must see the move
   await updateLocalNote(fresh.id, {
     // counted again even if an earlier sync gave it up (a refund that landed late)
     status: "open",
     sweepPending: false,
-    ...(leafIndex != null ? { leafIndex } : {}),
     ...(txHash ? { txHash } : {}),
   });
   if (fresh.sweptFrom) await updateLocalNote(fresh.sweptFrom.id, { status: "recovered", secured: true });
+  // where it sits in the tree: only needed to spend it, which reads the tree while it is missing
+  const leaf = env
+    .leafIndexOf(fresh.commitment)
+    .then((leafIndex) => (leafIndex != null ? updateLocalNote(fresh.id, { leafIndex }) : undefined))
+    .catch(() => {});
+  if (!env.leafIndexLater) await leaf;
 }
 
 /**
@@ -335,7 +380,7 @@ async function settlePending(env: ClaimEnv, fresh: LocalNote): Promise<"landed" 
     return "landed";
   }
   if (seen === false && spent === true) {
-    if (fresh.vaultSwap || fresh.nameClaim) {
+    if (fresh.vaultSwap || fresh.nameClaim || fresh.montra) {
       // The escrow is read at the same block, or a refund landing in between
       // would read as "spent, not seen, escrow empty" and be given up.
       if (block == null) return "pending";
@@ -559,6 +604,10 @@ async function secureOnce(p: SecureParams, env: ClaimEnv): Promise<SecureResult>
     // Spent by someone else, unless one of our own moves landed: ask the chain.
     const ours = (await settleEarlier(env, note.id)) ?? landedMoveOf(note.id);
     if (ours) return securedResult(ours, ours.id === out?.id ? result.hash : null);
+    // spent by someone else: no longer provable (proofUtils isReceivedPayment)
+    if (isClaimedNote(note)) await updateLocalNote(note.id, { movedBack: true });
+    // found with no one asking: the payee is told, instead of the payment just leaving the balance
+    if (p.background && isClaimedNote(note)) announceMovedBack([note]);
   }
   const relayFailure = result.status !== "swept" ? relayFailureOf(send) : null;
   // The relay's reply was lost, so the move may be on its way: look for it on
@@ -684,11 +733,30 @@ export async function moveRevertedNotes(env?: ClaimEnv): Promise<void> {
   if (typeof window === "undefined" || dataKeyLocked()) return;
   const due = notesToMove(getAllNotes());
   for (const n of due) {
+    // a note left in the vault its network moved from goes to the new one (lib/vaultMove), not here
+    if (!env && inOldVault(n)) continue;
     const net = env ? null : networkOfNote(n);
     const e = env ?? (net ? withSecureRetries(appClaimEnv(undefined, net)) : null);
     if (!e?.pool || n.chainId !== e.chainId || n.pool.toLowerCase() !== e.pool.toLowerCase()) continue;
     await moveInBackground(n.id, e, (m) => notesToMove([m]).length > 0).catch(() => {});
   }
+}
+
+/**
+ * Marks a note the vault shows spent (the page's sync, lib/spentCheck). A
+ * claimed payment not secured yet, with no move of this browser's on its way
+ * and no secure of it running here, was spent by someone else: most often the
+ * sender moved it back. The page is told (announceMovedBack); a secure running
+ * here tells it itself when it finds the same. Every other note is marked as before.
+ */
+export function markSpentNote(id: string): void {
+  const n = getAllNotes().find((x) => x.id === id);
+  // marked already (another view's sync): nothing new to say
+  if (n?.status === "recovered") return;
+  const movedBack = Boolean(n && isUnsecuredClaim(n) && !securing.has(id) && !ownMoveOf(id));
+  if (movedBack) updateLocalNote(id, { status: "recovered", movedBack: true });
+  else markNoteRecovered(id);
+  if (movedBack && n) announceMovedBack([n]);
 }
 
 /** Claimed payments the payer can still take back, counted in the balance, with nothing else waiting on them. */
@@ -711,6 +779,8 @@ export function claimsToSecure(notes: LocalNote[]): LocalNote[] {
 export async function secureClaimsInBackground(env?: ClaimEnv, opts: { now?: boolean } = {}): Promise<void> {
   if (typeof window === "undefined" || readDemo() || dataKeyLocked() || !relayPreferred()) return;
   for (const n of claimsToSecure(getAllNotes())) {
+    // a claim left in the vault its network moved from goes to the new one (lib/vaultMove), not here
+    if (!env && inOldVault(n)) continue;
     const net = env ? null : networkOfNote(n);
     const e = env ?? (net ? withSecureRetries(appClaimEnv(undefined, net)) : null);
     if (!e?.pool || n.chainId !== e.chainId || n.pool.toLowerCase() !== e.pool.toLowerCase()) continue;
@@ -735,7 +805,7 @@ export const SWAP_UNSEEN_MS = 60 * 60_000;
  * SWAP_UNSEEN_MS with the vault showing that note unspent. True when it marked one.
  */
 async function markRevertedSwap(env: ClaimEnv, refund: LocalNote): Promise<boolean> {
-  const info = refund.vaultSwap ?? refund.nameClaim;
+  const info = refund.vaultSwap ?? refund.nameClaim ?? refund.montra;
   const from = refund.sweptFrom;
   const spent = from && getAllNotes().find((n) => n.id === from.id);
   if (!info || !from || !spent || spent.swapProofAt || spent.status === "recovered") return false;
@@ -752,7 +822,7 @@ async function markRevertedSwap(env: ClaimEnv, refund: LocalNote): Promise<boole
 }
 
 /** Refusals that mean the vault won't take the refund for now, not that the relay had a bad moment. */
-const REFUND_BLOCKED = new Set(["OverDepositLimit", "FeeOnTransferNotSupported", "swap_asset", "swap_router", "no_swap", "BadRoute"]);
+const REFUND_BLOCKED = new Set(["OverDepositLimit", "FeeOnTransferNotSupported", "swap_asset", "swap_router", "no_swap", "BadRoute", "no_montra", "montra_launcher"]);
 
 /** Tries to finish a held refund and says on the note if the vault won't take it. The note stays pending either way. */
 async function finishHeldRefund(env: ClaimEnv, n: LocalNote): Promise<void> {
@@ -918,6 +988,16 @@ function remarkSecured(): boolean {
 }
 
 /**
+ * The vaults the sync settles pending notes in: the network's own and, once it moved to
+ * its post-quantum vault, the old one too. A swap made before the move went through a
+ * router bound to the old vault, so its refund note lands (or waits) there.
+ */
+export function claimEnvsFor(net: GloamNetwork = getActiveNetwork()): ClaimEnv[] {
+  const old = oldVaultNetwork(net);
+  return old ? [appClaimEnv(undefined, net), appClaimEnv(undefined, old)] : [appClaimEnv(undefined, net)];
+}
+
+/**
  * Settle secured claims whose move was sent but not confirmed here (a closed
  * tab, a lost reply, another device's backup), mark claims secured again where
  * a restore unmarked them (remarkSecured), and start moving any note a reverted
@@ -927,9 +1007,9 @@ export async function reconcileClaims(env?: ClaimEnv): Promise<boolean> {
   if (typeof window === "undefined") return false;
   let changed = remarkSecured();
   const pending = getAllNotes().filter((n) => n.sweepPending && n.status !== "recovered");
-  const e = pending.length ? (env ?? appClaimEnv()) : null;
-  const pool = e?.pool;
-  if (e && pool) {
+  for (const e of pending.length ? (env ? [env] : claimEnvsFor()) : []) {
+    const pool = e.pool;
+    if (!pool) continue;
     for (const fresh of pending) {
       if (fresh.chainId !== e.chainId || fresh.pool.toLowerCase() !== pool.toLowerCase()) continue;
       const state = await settlePending(e, fresh);

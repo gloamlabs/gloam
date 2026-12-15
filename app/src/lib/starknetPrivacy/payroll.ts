@@ -250,7 +250,7 @@ export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken,
     const link = !error && !typed && opts.links === true;
     if (!error && !typed && !link) error = "Add their private account on Starknet.";
     else if (!error && typed && !address) {
-      error = typed.startsWith("gloamr1") ? "That is a Gloam address for the other networks. Use their private account on Starknet." : "Not a Starknet address. Copy their private account again from Gloam.";
+      error = typed.startsWith("gloamr") ? "That is a Gloam address for the other networks. Use their private account on Starknet." : "Not a Starknet address. Copy their private account again from Gloam.";
     }
     const read = readPayrollAmount(amountInput, token.decimals);
     const amount = !error && "amount" in read ? read.amount : null;
@@ -382,8 +382,13 @@ export type RunRow = {
   /** Why it was skipped, or the last error on it. */
   reason?: string;
   txHash?: string;
-  /** Paid by a claim link: its Sent links id once kept (`address` is its one-time account then), and whether that account is open. */
-  link?: { id?: string; open?: boolean };
+  /**
+   * Paid by a claim link: its Sent links id once kept (`address` is its one-time
+   * account then), and whether that account is open. `lock`: the link is to be
+   * locked with a phrase (never kept here), so a resumed run asks for it again
+   * before the link is made (components/app/StarknetLinks).
+   */
+  link?: { id?: string; open?: boolean; lock?: boolean };
 };
 
 /** A proof handed (or about to be handed) to the relay. */

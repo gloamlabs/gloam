@@ -35,7 +35,63 @@ type Detail = {
   chains: { chainId: number; key: string; name: string }[];
   migration: string | null;
   notMatched: { privatePayments: string; swaps: string };
+  /** Interface fees charged (lib/partnerFees): amounts as reported with each fee's own private payment. */
+  feesCharged?: { count: number; usd: number; byToken: { network: string; chainId: number; asset: string; symbol: string; kind: string; amount: string; count: number; usd: number | null }[] };
+  feeLog?: { id: string; network: string; kind: string; symbol: string; amount: string; decimals: number; txHash: string; source: string; ts: number }[];
 };
+
+const FEE_KIND: Record<string, string> = { private_payment: "Private payment", cash_out: "Cash out", deposit: "Deposit" };
+
+/** Whole units of a token from its smallest units, as text, so a big amount keeps every digit: ("1234500", 6) is "1.2345". */
+function unitsText(raw: string, decimals: number): string {
+  if (!/^\d+$/.test(raw) || decimals <= 0) return raw;
+  const s = raw.padStart(decimals + 1, "0");
+  const frac = s.slice(-decimals).replace(/0+$/, "");
+  return `${s.slice(0, -decimals)}${frac ? `.${frac}` : ""}`;
+}
+
+/** The partner's interface fees charged, by token, and the latest ones (admin sees the transactions). */
+function FeesCharged({ d }: { d: Detail }) {
+  const f = d.feesCharged;
+  if (!f) return null;
+  return (
+    <Box title="Fees charged">
+      <p className="mb-3 text-[12.5px] leading-relaxed text-mute">
+        Paid by users on top, as one private payment to the partner&apos;s Gloam address. Counted once that payment landed, with the
+        amount reported beside it: a private payment&apos;s amount is hidden on chain.
+      </p>
+      {f.byToken.length === 0 ? (
+        <p className="text-[13px] text-mute">None yet.</p>
+      ) : (
+        <ul className="divide-y divide-line text-[13.5px]">
+          {f.byToken.map((r) => (
+            <li key={`${r.chainId}-${r.asset}-${r.kind}`} className="tnum flex items-center justify-between gap-3 py-2">
+              <span className="text-soft">
+                {r.symbol} · {FEE_KIND[r.kind] ?? r.kind} · chain {r.chainId}
+              </span>
+              <span className="text-foreground">
+                {fmtAmount(r.amount)} ({r.count})
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.feeLog && d.feeLog.length > 0 && (
+        <details className="mt-3 text-[12.5px] text-mute">
+          <summary className="cursor-pointer select-none underline decoration-line-strong underline-offset-4 hover:text-foreground">Latest fees</summary>
+          <ul className="mt-2 space-y-1">
+            {d.feeLog.map((x) => (
+              <li key={x.id} className="tnum">
+                {new Date(x.ts).toLocaleString("en-US")} · {FEE_KIND[x.kind] ?? x.kind} · {fmtAmount(unitsText(x.amount, x.decimals))} {x.symbol} · {x.source === "api" ? "API key" : "link"} ·{" "}
+                {x.txHash.slice(0, 10)}…
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Box>
+  );
+}
 
 type Envelope<T> = { ok?: boolean; data?: T; error?: { message?: string } };
 
@@ -52,12 +108,16 @@ async function call<T>(url: string, init?: { method: string; body: unknown }): P
   return json.data;
 }
 
-function Box({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+/**
+ * A part of a partner's panel: a heading over a hairline, flat inside the
+ * panel; on its own (the on-chain match) it is a card like every other panel.
+ */
+function Box({ title, children, action, card = false }: { title: string; children: ReactNode; action?: ReactNode; card?: boolean }) {
   return (
-    <section className="min-w-0 rounded-[18px] border border-line bg-panel p-4 shadow-card sm:p-6">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[15px] font-medium text-foreground">{title}</h3>
-        {action}
+    <section className={card ? "gl-card min-w-0 p-5 sm:p-6" : "min-w-0 border-t border-line pt-5"}>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h3 className={card ? "text-[16px] leading-snug tracking-[-0.01em] text-foreground" : "text-[15px] font-medium text-foreground"}>{title}</h3>
+        {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
       </div>
       {children}
     </section>
@@ -106,7 +166,7 @@ export function AdminPartnerDetail({ id, tier, onChanged }: { id: string; tier: 
     onChanged();
   };
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {d.migration && (
         <p className="rounded-xl bg-warn-soft px-4 py-3 text-[13px] text-warn">
           {d.migration.slice("partial:".length)} older transactions of this partner fell out of its activity list before mainnet and
@@ -120,9 +180,11 @@ export function AdminPartnerDetail({ id, tier, onChanged }: { id: string; tier: 
         csv={{
           daily: `/api/partners/admin/export?id=${encodeURIComponent(d.partner.id)}&type=daily&tier=${tier}`,
           transactions: `/api/partners/admin/export?id=${encodeURIComponent(d.partner.id)}&type=transactions&tier=${tier}`,
+          relay: `/api/partners/admin/export?id=${encodeURIComponent(d.partner.id)}&type=relay&tier=${tier}`,
         }}
       />
-      <div className="grid gap-4 lg:grid-cols-2">
+      <FeesCharged d={d} />
+      <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
         <Codes id={d.partner.id} codes={d.codes} onChanged={changed} />
         <Addresses id={d.partner.id} addresses={d.addresses} count={d.addressCount} chains={d.chains} onChanged={changed} />
       </div>
@@ -452,6 +514,7 @@ export function AdminBackfill({ onDone }: { onDone: () => void }) {
   const label = (m: BackfillResult["matches"][number]) => LABEL[m.result] ?? m.reason ?? "Left out";
   return (
     <Box
+      card
       title="Match past cash outs on chain"
       action={
         <span className="flex flex-wrap items-center gap-2">
@@ -472,7 +535,7 @@ export function AdminBackfill({ onDone }: { onDone: () => void }) {
       <HowItWorks
         title="How the match works"
         items={[
-          "Reads every mainnet vault's cash outs.",
+          "Reads the cash outs of every mainnet vault, the old one too where a network moved to its new vault.",
           "A cash out to a proven address counts as matched on chain. One a link counted elsewhere moves to that partner.",
           "Also counts link cash outs whose tie is still kept: a wallet registration for an hour, the relay's tie for a week.",
           "A transaction is never counted twice.",
@@ -524,8 +587,9 @@ export function AdminBackfill({ onDone }: { onDone: () => void }) {
           )}
           <ul className="tnum space-y-0.5">
             {r.chains.map((c) => (
-              <li key={c.chainId}>
-                {c.network}: blocks {c.from} to {c.scannedTo} of {c.to}, {c.queries} queries, {c.logs} cash outs, {c.matches} matched,{" "}
+              <li key={`${c.chainId}-${c.vault}`}>
+                {c.network}
+                {c.oldVault ? " (old vault)" : ""}: blocks {c.from} to {c.scannedTo} of {c.to}, {c.queries} queries, {c.logs} cash outs, {c.matches} matched,{" "}
                 {(c.ms / 1000).toFixed(1)}s{c.error ? `, failed: ${c.error}` : c.done ? "" : ", not finished"}
               </li>
             ))}

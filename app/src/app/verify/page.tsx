@@ -32,6 +32,7 @@ import { CheckMark } from "@/components/verify/VerifyBits";
 import { GLOAM_OWNER } from "@/lib/contractDirectory";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
+import { FINAL_KEY_TESTNET_NAMES, MAINNET_PROOFS_SENTENCE, PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 type Result =
   | { kind: "idle" }
@@ -100,13 +101,19 @@ const FACTS: Fact[] = [
   },
   {
     title: "An owner guard, run by a 2 of 3 Safe",
-    body: `${short(GLOAM_OWNER)} owned the first mainnet vaults at launch. Since 12 November 2026 each is held by the owner guard, a contract that forwards only deposit limit and fee changes and the sweep of coin sent by mistake, so it can never get a new proof checker or a new owner. The guard is run by the Gloam Owner Safe, which needs 2 of 3 signatures${ELYSIUM_ENABLED ? " (on Elysium, by the owner wallet until Safe runs there)" : ""}. The checks above show which holds each vault.`,
+    body: `${short(GLOAM_OWNER)} owned the first mainnet vaults at launch. Since 12 November 2026 each is held by the owner guard, a contract that forwards only deposit limit and fee changes and the sweep of coin sent by mistake, so it can never get a new proof checker or a new owner.${PQ_MAINNET ? " Each post-quantum vault has had its own owner guard, on the same terms, since its deploy." : ""} The guards are run by the Gloam Owner Safe, which needs 2 of 3 signatures${ELYSIUM_ENABLED ? " (on Elysium, by the owner wallet until Safe runs there)" : ""}. The checks above show which holds each vault.`,
   },
-  {
-    title: "Keys from a public ceremony",
-    body: "Mainnet proofs use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.",
-    link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
-  },
+  PQ_MAINNET
+    ? {
+        title: "Post-quantum vault proofs",
+        body: `${MAINNET_PROOFS_SENTENCE} Notes made before the move stay in the old vaults until their owner moves them, and the old vaults and the proofs this page checks still use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.`,
+        link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
+      }
+    : {
+        title: "Keys from a public ceremony",
+        body: "Mainnet proofs use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.",
+        link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
+      },
   {
     title: "The relay cannot redirect",
     body: "Private sends and cash outs can go through the Gloam relay, and swaps always do. The proofs fix where the money goes, so the relay can only submit or refuse.",
@@ -117,7 +124,7 @@ const FACTS: Fact[] = [
   },
   {
     title: "Deposit limits",
-    body: "On mainnet each stablecoin takes up to 50,000 per deposit and 2,500,000 in total, and $GLOAM 2,500,000 and 25,000,000. Cash outs and private payments are never limited. Raising a limit waits the same three days; lowering one is instant.",
+    body: "On mainnet each vault sets a deposit limit per asset, read live from the vault; most stablecoins have none today. Cash outs and private payments are never limited. Raising a limit waits the same three days; lowering one is instant.",
   },
 ];
 
@@ -515,9 +522,21 @@ export default function VerifyPage() {
             <div>
               <h2 className="t-display-l max-w-[10ch]">No middlemen</h2>
               <p className="mt-5 max-w-[34ch] text-[15px] leading-relaxed text-mute">
-                Mainnet proofs use the final keys from the trusted setup, which
-                closed on 17 October with 13 contributors, and Base Sepolia and
-                Ethereum Sepolia use them too. The Robinhood Chain and Tempo
+                {PQ_MAINNET ? (
+                  <>
+                    {MAINNET_PROOFS_SENTENCE} The old vaults, and the proofs this
+                    page checks, use the final keys from the trusted setup, which
+                    closed on 17 October with 13 contributors
+                    {FINAL_KEY_TESTNET_NAMES ? <>, as does {FINAL_KEY_TESTNET_NAMES}</> : null}.
+                  </>
+                ) : (
+                  <>
+                    Mainnet proofs use the final keys from the trusted setup, which
+                    closed on 17 October with 13 contributors, and Base Sepolia and
+                    Ethereum Sepolia use them too.
+                  </>
+                )}{" "}
+                The Robinhood Chain and Tempo
                 testnets keep development keys. Gloam was reviewed internally
                 before launch, and Kann Audits has since reviewed the vault
                 contracts (
@@ -525,6 +544,8 @@ export default function VerifyPage() {
                   report, 1 November 2026
                 </Link>
                 ) and found no Critical, High or Medium issues.
+                {PQ_MAINNET &&
+                  " The post-quantum vaults run the same vault code. Their verifiers, the move routers and GloamProofStage came later, were not part of it and have not had an outside review yet."}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-10 sm:grid-cols-2">

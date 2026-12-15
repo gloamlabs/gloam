@@ -21,7 +21,7 @@
 
 import type { Address, Hex, PublicClient } from "viem";
 import { HASH_SCHEME, shieldPoolAbi } from "./shield";
-import { getActiveNetwork, type GloamNetwork } from "./networks";
+import { getActiveNetwork, getNetwork, type GloamNetwork } from "./networks";
 import { IncrementalMerkleTree } from "./merkle";
 import { IncrementalMerkleTreePoseidon } from "./merklePoseidon";
 import type { MerklePath } from "./merkle";
@@ -189,7 +189,9 @@ async function fetchLeafSnapshot(net: GloamNetwork, pool: Address): Promise<Pool
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), SNAPSHOT_TIMEOUT_MS);
   try {
-    const res = await fetch(`/api/vault-leaves?network=${net.key}`, {
+    // a network's old vault (lib/pqVaults) has its own list
+    const old = getNetwork(net.key).legacyVault?.pool.toLowerCase() === pool.toLowerCase();
+    const res = await fetch(`/api/vault-leaves?network=${net.key}${old ? "&vault=old" : ""}`, {
       signal: ctrl.signal,
       credentials: "omit",
       headers: { Accept: "application/json" },
@@ -395,6 +397,20 @@ async function syncOnce(
   memCache.set(key, cache);
   writePersisted(key, cache);
   return tree;
+}
+
+/**
+ * The root of the tree `items` build, and the root after their first
+ * `checkpointAt` leaves: for checking another copy of the vault's inserts
+ * against the pool the way a saved leaf list is checked here
+ * (lib/walletScanSource, the server's copy of the vault's history).
+ */
+export async function rootsOfInserts(
+  items: RawInsert[],
+  checkpointAt = -1
+): Promise<{ root: Hex; checkpointRoot: Hex | null; leafCount: number }> {
+  const { tree, checkpointRoot } = await buildTree(items, checkpointAt);
+  return { root: tree.root, checkpointRoot, leafCount: tree.leafCount };
 }
 
 /**

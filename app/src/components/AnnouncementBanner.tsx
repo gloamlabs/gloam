@@ -1,11 +1,13 @@
 "use client";
 
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import { usePathname } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { SolanaMark } from "./SolanaMark";
+
+/* eslint-disable @next/next/no-img-element -- small static logos with their WebP copies (lib/logoImage), not the image service */
 
 /** Which note shows: Solana once it is on (NEXT_PUBLIC_SOLANA_RINGS_ENABLED), else BNB Chain while that is on. */
 const NOTE: "solana" | "bnb" | null = SOLANA_RINGS_ENABLED ? "solana" : BNB_ENABLED ? "bnb" : null;
@@ -82,7 +84,7 @@ export function AnnouncementBanner() {
           </>
         ) : (
           <>
-            <Image src="/brand/chains/56.png" alt="" width={16} height={16} className="shrink-0 rounded-full" />
+            <img {...logoImg("/brand/chains/56.png", 16)} alt="" width={16} height={16} loading="lazy" decoding="async" className="shrink-0 rounded-full" />
             <p className="min-w-0 truncate text-[13px] leading-tight">
               <span className="font-medium">Gloam is live on BNB Chain.</span>{" "}
               <span className="text-white/60 max-sm:hidden">Private USDT and USDC payments.</span>

@@ -23,8 +23,10 @@ import {
   NATIVE_ASSET,
   RH_TESTNET_CHAIN_ID,
   assertDepositAllowed,
+  assertNotDelisted,
   cashOutTargetProblem,
   isPaymentsPoolChainId,
+  networkForChainId,
   networkName,
   poolForChainId,
 } from "./constants.js";
@@ -46,6 +48,10 @@ import {
 
 const isNativeAsset = (a: Address) =>
   a.toLowerCase() === NATIVE_ASSET.toLowerCase();
+
+/** The plan label for an asset: the chain's own coin symbol (ETH, HYPE, BNB) for native, else the address. */
+const planAsset = (chainId: number, a: Address): string =>
+  isNativeAsset(a) ? (networkForChainId(chainId)?.chain.nativeCurrency.symbol ?? "ETH") : a;
 
 const isMainnetVault = (pool: Address) =>
   Object.values(MAINNET_POOLS).some((m) => m.pool?.toLowerCase() === pool.toLowerCase());
@@ -117,13 +123,13 @@ export async function buildShieldIntent(
     chainId,
     agentAddress: params.agentAddress ?? null,
     plan: {
-      asset: isNative ? "ETH" : asset,
+      asset: planAsset(chainId, asset),
       amountWei: params.amountWei,
     },
     privacy:
       "Shielding is a public deposit: the amount and asset are visible on-chain. The note commitment hides who can later spend it, so future private sends and trades are unlinkable to this deposit.",
     execution:
-      `Unsigned. Sign and broadcast shield(asset, amount, commitment) on ${networkName(chainId)}; attach msg.value for native ETH. Persist note.secret to spend later.`,
+      `Unsigned. Sign and broadcast shield(asset, amount, commitment) on ${networkName(chainId)}; attach msg.value for the native coin. Persist note.secret to spend later.`,
     exec: {
       poolAddress,
       fn: "shield",
@@ -175,6 +181,8 @@ export async function buildShieldBoundIntent(
   const asset = params.asset ?? NATIVE_ASSET;
   const isNative = isNativeAsset(asset);
   const poolAddress = params.poolAddress ?? poolForChainId(chainId);
+  // A delisted asset takes no new deposit, whatever its limit on chain still says.
+  assertNotDelisted(chainId, asset);
   // The vault's own answer when it can be read: it also covers an asset added after this release.
   const live = params.client
     ? await assertDepositWithinLiveLimit(params.client, chainId, asset, params.amountWei, poolAddress)
@@ -195,13 +203,13 @@ export async function buildShieldBoundIntent(
     chainId,
     agentAddress: params.agentAddress ?? null,
     plan: {
-      asset: isNative ? "ETH" : asset,
+      asset: planAsset(chainId, asset),
       amountWei: params.amountWei,
     },
     privacy:
       "Shielding is a public deposit: the amount and asset are visible on-chain. The note commitment hides who can later spend it, so future private sends and trades are unlinkable to this deposit.",
     execution: `Unsigned. Sign and broadcast shieldBound(asset, amount, commitment, proof) on ${networkName(chainId)}${
-      isNative ? "; attach msg.value for native ETH" : ", after approving the pool to pull the token"
+      isNative ? "; attach msg.value for the native coin" : ", after approving the pool to pull the token"
     }. Persist note.secret to spend later.`,
     exec: {
       poolAddress,
@@ -260,7 +268,7 @@ export async function buildUnshieldIntent(
     chainId,
     agentAddress: params.agentAddress ?? null,
     plan: {
-      asset: isNativeAsset(asset) ? "ETH" : asset,
+      asset: planAsset(chainId, asset),
       amountWei: params.amountWei,
       to: params.to,
       ...(fee ? { feeBps: fee.feeBps, feeWei: fee.fee, receivesWei: fee.receives } : {}),
@@ -306,6 +314,8 @@ export interface PrivateSendIntentParams {
    * is random and the payment needs a full claim link.
    */
   paySeed?: `0x${string}`;
+  /** The payment stays with the sender (a sweep, a move): see buildTransferWitness's toSelf. */
+  toSelf?: boolean;
 }
 
 export interface PrivateSendIntent extends GloamIntent<"private_send"> {
@@ -329,6 +339,9 @@ export async function buildPrivateSendIntent(
     asset,
     path: params.path,
     ...(params.paySeed ? { paySeed: params.paySeed } : {}),
+    ...(params.toSelf ? { toSelf: true } : {}),
+    // the vault the caller named, for a note secret source (one left to the default may look it up itself)
+    ...(params.poolAddress ? { chainId, pool: params.poolAddress } : {}),
   });
   if (w.blocker) throw new Error(w.blocker);
   const { proofBytes } = await params.prove(w.circomInput);
@@ -337,7 +350,7 @@ export async function buildPrivateSendIntent(
     intent: "private_send",
     chainId,
     agentAddress: params.agentAddress ?? null,
-    plan: { asset: isNativeAsset(asset) ? "ETH" : asset, amountWei: params.amountPayWei },
+    plan: { asset: planAsset(chainId, asset), amountWei: params.amountPayWei },
     privacy:
       "Private send stays inside the vault: no public transfer, no visible amount. The recipient opens the payment note; the change note stays with you.",
     execution: `Unsigned. Sign and broadcast transfer(proof, root, nullifier, [c0, c1]) on ${networkName(chainId)}, then hand the payment note to the recipient (or post it via GloamPayMemo where the network has one).`,

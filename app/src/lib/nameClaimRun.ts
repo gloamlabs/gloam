@@ -23,15 +23,19 @@ import { noteNullifierPoseidon } from "./notePoseidon";
 import { fieldToHex, hexToField } from "./poseidon";
 import { prepareBridgeNote } from "./bridgePrivate";
 import { moveRevertedNotes } from "./claimSweep";
-import { freshPath, networkOfNote, spendPlanFor, spendWaitMessage, splitForCashOut } from "./cashOutSplit";
+import { freshPath, networkOfNote, spendPlanFor, spendWaitMessage, splitNote } from "./cashOutSplit";
+import type { PoseidonMerklePath } from "./merklePoseidon";
+import { provingLine, stepStatus } from "./progressCopy";
 import { RelaySubmitError, relayNameClaim, waitForTx } from "./relay/client";
 import { publicClientFor } from "./rhClient";
 import { assertNoteOnNetwork, saveLocalNote, shieldPoolAbi, updateLocalNote, type LocalNote } from "./shield";
 import { getNetwork } from "./networks";
 import { GLOAM_TOKEN } from "./buybacks";
 import { GLOAM_NAMES_ADDRESS, gloamNamesAbi } from "./gloamNames";
+import { movedToPq } from "./pqVaults";
 import {
   NAMES_REGISTRAR_ADDRESS,
+  NAME_CLAIM_CHAIN_ID,
   claimEscrowKey,
   nameClaimRefundAmount,
   nameEscrowAddress,
@@ -74,6 +78,8 @@ export async function runPrivateNameClaim(args: {
   const registrar = NAMES_REGISTRAR_ADDRESS;
   const names = GLOAM_NAMES_ADDRESS;
   if (!registrar || !names) throw new Error("Private name claims are not live yet.");
+  // The registrar spends notes of the old vault only; after the move it waits for its own move.
+  if (movedToPq(NAME_CLAIM_CHAIN_ID)) throw new Error("Private name claims are paused while balances move to the new vault.");
   const network = getNetwork("robinhood-mainnet");
   if (!network.pool) throw new Error("The Robinhood Chain vault isn't set up here.");
   const client = publicClientFor(network);
@@ -88,11 +94,14 @@ export async function runPrivateNameClaim(args: {
 
   // 1. A note of exactly what the claim needs (the rest stays a note of its own).
   let target = note;
+  // the split's own read of the new note's path, once it landed: step 2 proves against it
+  let splitPath: PoseidonMerklePath | null = null;
   const plan = spendPlanFor(note, amount);
+  const steps = plan === "direct" ? 1 : 2;
   if (plan !== "direct") {
     const start = await freshPath(note.commitment, network);
     if (!start) throw new Error("Could not read your private balance. Refresh and try again.");
-    target = await splitForCashOut({
+    const split = await splitNote({
       note,
       amount,
       path: start.path,
@@ -100,13 +109,15 @@ export async function runPrivateNameClaim(args: {
       relayOn: true,
       allowWhole: plan === "move",
       sendWithWallet: () => Promise.reject(new Error("Private claims go through the Gloam relay.")),
-      onStatus: args.onStatus,
+      onStatus: stepStatus(args.onStatus, 1, 2),
     });
+    target = split.part;
+    splitPath = split.partPath;
   }
   const targetWei = BigInt(target.amountWei);
 
   // 2. The price again: the claim pays exactly what the registry asks when it lands.
-  args.onStatus("Proving privately, this takes 10 to 30 seconds…");
+  stepStatus(args.onStatus, steps, steps)(provingLine("Proving privately", network.proofSystem));
   const price = await client.readContract({ address: names, abi: gloamNamesAbi, functionName: "priceOf", args: [args.claim.name, years] });
   if (price !== args.price) throw new Error("The price of this name just changed. Check it and try again.");
   if (targetWei < noteForPrice(price, args.feeBps)) throw new Error("This balance no longer covers the name. Refresh and try again.");
@@ -129,7 +140,7 @@ export async function runPrivateNameClaim(args: {
   if (registrarSays.toLowerCase() !== escrow.toLowerCase()) {
     throw new Error("This claim's address didn't check out, so nothing was sent. Refresh and try again.");
   }
-  const at = await freshPath(target.commitment, network);
+  const at = splitPath ? { path: splitPath } : await freshPath(target.commitment, network);
   if (!at) throw new Error("Could not read your private balance. Refresh and try again.");
   const w = await buildPoseidonUnshieldWitness({ secretHex: target.secret, amount: targetWei, asset: target.asset, to: escrow, path: at.path });
   if (!w.checks.commitmentMatches) throw new Error(w.blocker ?? "This balance does not match the vault.");
@@ -201,7 +212,7 @@ export async function runPrivateNameClaim(args: {
     .readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [refundNote.commitment] })
     .catch(() => null);
   // either way the note is spent
-  updateLocalNote(target.id, { status: "recovered", txHash: hash });
+  updateLocalNote(target.id, { status: "recovered", movedBack: false, txHash: hash });
   // unread: the refund note stays pending until a sync sees which it was
   if (refunded === null) throw new Error(CLAIM_MAYBE_SENT);
   if (refunded) {

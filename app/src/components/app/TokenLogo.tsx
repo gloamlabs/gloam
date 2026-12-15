@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { logoImg } from "@/lib/logoImage";
 
 /**
  * Ticker/token logo. Renders a real image from /brand/logos/<id>.png when one is
@@ -96,6 +97,8 @@ const SPECIAL_LOGOS: Record<string, string> = {
   // BNB, BNB Chain's gas coin (the mark the bridge list already uses)
   bnb: "/brand/tokens/bnb.png",
   kntq: "/brand/tokens/kntq.png",
+  // Cloak's CLOAK (Elysium): the logo its token contract points at (logo(), on IPFS)
+  cloak: "/brand/tokens/cloak.png",
   // Circle's USDC, Tether's USDT and PayPal's PYUSD, the marks the bridge list uses
   usdc: "/brand/tokens/usdc.png",
   // Circle's EURC, on Base and Ethereum (from the Trust Wallet assets list)
@@ -151,6 +154,8 @@ export function TokenLogo({
   className?: string;
 }) {
   const [broken, setBroken] = useState(false);
+  // The small WebP copies first (lib/logoImage); if one fails, the PNG alone, then the monogram.
+  const [plain, setPlain] = useState(false);
   const ticker = symbol.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   const label = ticker.slice(0, 4);
   const bg = tileShade(symbol || id);
@@ -159,16 +164,18 @@ export function TokenLogo({
     label.length <= 2 ? 0.38 : label.length === 3 ? 0.3 : 0.25;
   const tile = network ? NETWORK_TILES[id.toLowerCase()] : undefined;
   const src = logoSrc ?? tile ?? resolveLogo(id);
+  const img = src ? (plain ? { src } : logoImg(src, size)) : null;
+  const failed = () => (img?.srcSet ? setPlain(true) : setBroken(true));
 
   if (src && !broken && !tile && DISC_LOGO_IDS.has(id.toLowerCase())) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={src}
+        {...img}
         alt={`${symbol} logo`}
         width={size}
         height={size}
-        onError={() => setBroken(true)}
+        onError={failed}
         className={`shrink-0 rounded-full object-cover ${className}`}
         style={{ width: size, height: size }}
       />
@@ -179,11 +186,11 @@ export function TokenLogo({
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={src}
+        {...img}
         alt={`${symbol} logo`}
         width={size}
         height={size}
-        onError={() => setBroken(true)}
+        onError={failed}
         className={`shrink-0 rounded-[22%] object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10 ${className}`}
         style={{ width: size, height: size }}
       />
@@ -197,11 +204,11 @@ export function TokenLogo({
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={src}
+        {...img}
         alt={`${symbol} logo`}
         width={size}
         height={size}
-        onError={() => setBroken(true)}
+        onError={failed}
         className={`shrink-0 rounded-[22%] border border-line object-cover ${
           INK_PLATE_LOGO_IDS.has(id.toLowerCase()) ? "bg-[#0b0c0e]" : "bg-white"
         } ${className}`}

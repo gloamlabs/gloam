@@ -16,7 +16,18 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, addFeePayer, ringsAssets, ringsExplorerTx, type RingsAsset } from "@/lib/solanaRings/config";
+import { SOLANA_CASH_OUT_FEE_BPS, cashOutSplit } from "@/lib/solanaRings/cashOutFee";
+import { bpsPercent } from "@/lib/cashOutFee";
+import {
+  RINGS_PRIVACY_NOTE,
+  SOLANA_CLAIM_LINKS_ENABLED,
+  SOLANA_NOT_A_WALLET_MESSAGE,
+  addFeePayer,
+  isSolanaProgramOrMint,
+  ringsAssets,
+  ringsExplorerTx,
+  type RingsAsset,
+} from "@/lib/solanaRings/config";
 import { canSignOnly } from "@/lib/solanaWallet";
 import { ADD_FIRST, addAssetHref, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
@@ -43,6 +54,8 @@ import { SolanaArrivals, SolanaBridgeIn } from "./SolanaBridgeIn";
 import { solanaBridgeVisible } from "@/lib/solanaRings/bridgeIn";
 import { claimLinkUrl, decodeClaim, decodeRequest, requestBodyFromHash, type SolanaRequest } from "@/lib/solanaRings/claimLink";
 import { SolanaClaimCard, SolanaLinkShare, SolanaRequestBanner, SolanaRequestCard, SolanaSentLinks, useSolanaClaimFromUrl } from "./SolanaLinks";
+import { LockPhraseField } from "./ClaimPhrase";
+import { FitText } from "@/components/ui/FitText";
 
 /** What a claim link shows on Solana, said where one is made. */
 const LINK_PRIVACY_NOTE =
@@ -200,8 +213,9 @@ export function SolanaVaultPanel({ id, onReceive }: { id: VaultActionId; onRecei
 /** Above the connect card when a claim link opened the app: what waits, and that the account comes first. */
 function ClaimWaiting({ body }: { body: string }) {
   const read = decodeClaim(body);
-  if (!read.ok) return null;
-  const { asset, amount } = read.claim;
+  const shown = read.ok ? read.claim : read.why === "locked" ? read.head : null;
+  if (!shown) return null;
+  const { asset, amount } = shown;
   return (
     <section className="gl-card flex items-center gap-4 p-5 sm:p-6" aria-label="A payment for you">
       <TokenLogo id={asset.id} symbol={asset.symbol} size={40} />
@@ -209,7 +223,9 @@ function ClaimWaiting({ body }: { body: string }) {
         <p className="text-[15px] text-foreground">
           Someone sent you <span className="tnum font-medium">{formatSolAmount(amount, asset.decimals)} {asset.symbol}</span>
         </p>
-        <p className="mt-0.5 text-[13px] leading-relaxed text-mute">Open your private account below, then claim it. It waits in the link until you do.</p>
+        <p className="mt-0.5 text-[13px] leading-relaxed text-mute">
+          Open your private account below, then claim it. It waits in the link until you do.{read.ok ? "" : " It is locked, so you need the phrase too."}
+        </p>
       </div>
     </section>
   );
@@ -284,8 +300,8 @@ export function SolanaAddView() {
   return (
     <div className="grid items-start gap-6">
       <section className="gl-card min-w-0 p-5 sm:p-7">
-        <h2 className="t-title text-foreground">Add privately</h2>
-        <p className="mt-1 text-[14px] leading-relaxed text-mute">Move money from your Solana wallet into your private balance.</p>
+        {/* titled by the page, and the form says from where to where itself, as on EVM */}
+        <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
 
         <div className="mt-6">
           <SolanaAmountCard
@@ -321,9 +337,9 @@ export function SolanaAddView() {
                 Only you
               </span>
             </div>
-            <p className="tnum mt-3 truncate text-[28px] font-light leading-none tracking-[-0.02em] text-foreground">
+            <FitText min={18} className="tnum mt-3 text-[28px] font-light leading-none tracking-[-0.02em] text-foreground">
               {value !== null ? typedAmount(amount) : displayAmountText("0")} <span className="text-[15px] tracking-normal text-mute">{asset.symbol}</span>
-            </p>
+            </FitText>
           </div>
         </div>
 
@@ -437,7 +453,9 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   const [to, setTo] = useState(kind === "cashout" ? own : "");
   // Pay to a private address, or make a claim link anyone can claim (as on the other chains).
   const [style, setStyle] = useState<"direct" | "link">("direct");
-  const [made, setMade] = useState<{ url: string; label: string; asset: RingsAsset; amount: bigint } | null>(null);
+  const [made, setMade] = useState<{ url: string; label: string; asset: RingsAsset; amount: bigint; locked: boolean } | null>(null);
+  // A claim link's phrase (lib/claimLock): used to lock the link, never kept.
+  const [phrase, setPhrase] = useState("");
   const { show, modal } = useSuccess();
   const fromUrl = useSolanaRequestFromUrl(sol.network);
   const [request, setRequest] = useState<SolanaRequest | null>(null);
@@ -469,7 +487,15 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   const working = sol.task?.kind === (byLink ? "link" : kind);
   const target = byLink ? "" : to.trim();
   const shape = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(target);
-  const toProblem = !target ? null : !shape ? "That isn't a Solana address." : kind === "pay" && target === sol.address ? "That is your own private account." : null;
+  const toProblem = !target
+    ? null
+    : !shape
+      ? "That isn't a Solana address."
+      : kind === "pay" && target === sol.address
+        ? "That is your own private account."
+        : kind === "cashout" && isSolanaProgramOrMint(target)
+          ? SOLANA_NOT_A_WALLET_MESSAGE
+          : null;
   const funded = sol.relay?.funded !== false;
   const stop = !funded
     ? "Paused for a moment"
@@ -491,17 +517,13 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   const empty = sol.balances !== null && Object.values(sol.balances).every((v) => v === 0n);
   const title = kind === "pay" ? "Pay privately" : "Cash out";
   const toMine = kind === "cashout" && target === own;
+  // The cash-out fee (lib/solanaRings/cashOutFee), 0 while it is off or for a pay.
+  const fee = kind === "cashout" && value !== null && !problem ? cashOutSplit(value, target).fee : 0n;
 
   return (
     <section className="gl-card min-w-0 p-5 sm:p-7">
-      <h2 className="t-title text-foreground">{title}</h2>
-      <p className="mt-1 text-[14px] leading-relaxed text-mute">
-        {kind === "pay"
-          ? SOLANA_CLAIM_LINKS_ENABLED
-            ? "Send from your private balance to a Gloam private account on Solana, or to anyone by claim link."
-            : "Send from your private balance to another Gloam private account on Solana."
-          : "From your private balance back to any Solana address."}
-      </p>
+      {/* titled by the page; To and the amount say the rest, as on EVM */}
+      <h2 className="gl-action-title t-title text-foreground">{title}</h2>
 
       {kind === "pay" && request && <SolanaRequestBanner request={request} onDismiss={() => setRequest(null)} />}
       {kind === "pay" && fromUrl.problem && (
@@ -537,6 +559,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                       onClick={() => {
                         setStyle(s);
                         setMade(null);
+                        setPhrase("");
                         sol.clearError();
                       }}
                       className={`flex min-h-[60px] min-w-0 items-start gap-3 rounded-[14px] border px-3.5 py-3 text-left transition-colors ${
@@ -555,9 +578,14 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                 })}
               </div>
               {byLink && (
-                <p className="mt-3 text-[12.5px] leading-relaxed text-mute">
-                  You get a link to send any way you like. They tap it and claim in Gloam. Anyone with the link can claim it, and you can take it back until they do.
-                </p>
+                <>
+                  <p className="mt-3 text-[12.5px] leading-relaxed text-mute">
+                    You get a link to send any way you like. They tap it and claim in Gloam. Anyone with the link can claim it, so add a phrase to lock it. You can take it back until they do.
+                  </p>
+                  <div className="mt-4">
+                    <LockPhraseField id="sol-link-phrase" value={phrase} onChange={setPhrase} disabled={working} />
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -612,6 +640,17 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
               disabled={working}
             />
           </div>
+          {kind === "cashout" && fee > 0n && value !== null && (
+            <div className="mt-4 border-t border-line pt-3">
+              <p className="text-[13px] text-mute">{toMine ? "You get" : "They get"}</p>
+              <FitText min={16} className="tnum mt-1.5 text-[22px] font-light leading-tight text-foreground">
+                {formatSolAmount(value - fee, asset.decimals)} <span className="text-[14px] text-mute">{asset.symbol}</span>
+              </FitText>
+              <p className="tnum mt-1 text-[12.5px] text-mute">
+                {bpsPercent(SOLANA_CASH_OUT_FEE_BPS)} fee: {formatSolAmount(fee, asset.decimals)} {asset.symbol}
+              </p>
+            </div>
+          )}
 
           <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
             {byLink ? LINK_PRIVACY_NOTE : kind === "pay" ? RINGS_PRIVACY_NOTE : "A cash out shows the address it goes to, the token and the amount. Gloam pays the network fee."}
@@ -626,10 +665,11 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
               onClick={() => {
                 if (value === null) return;
                 if (byLink) {
-                  void sol.makeLink(asset, value).then((r) => {
+                  void sol.makeLink(asset, value, phrase).then((r) => {
                     if (!r) return;
-                    setMade({ url: claimLinkUrl(r.body, window.location.origin), label: `${formatSolAmount(value, asset.decimals)} ${asset.symbol}`, asset, amount: value });
+                    setMade({ url: claimLinkUrl(r.shared, window.location.origin), label: `${formatSolAmount(value, asset.decimals)} ${asset.symbol}`, asset, amount: value, locked: r.shared !== r.body });
                     setAmount("");
+                    setPhrase("");
                   });
                   return;
                 }
@@ -644,7 +684,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                         ? `To ${shortSol(target)}. The token and the amount stay hidden on Solana.${dollars != null ? ` About ${usd(dollars)}.` : ""}`
                         : `To ${toMine ? "your Solana wallet" : shortSol(target)}. It shows on Solana like any transfer.`,
                     asset,
-                    amount: value,
+                    amount: kind === "cashout" ? value - fee : value,
                     sig,
                   });
                   setAmount("");
@@ -665,7 +705,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
         body={null}
         logo={made ? <TokenLogo id={made.asset.id} symbol={made.asset.symbol} size={56} /> : undefined}
         amount={made?.label}
-        detail={made ? <SolanaLinkShare url={made.url} kind="claim" label={made.label} stacked /> : undefined}
+        detail={made ? <SolanaLinkShare url={made.url} kind="claim" label={made.label} locked={made.locked} stacked /> : undefined}
         secondaryLabel="Done"
         onClose={() => setMade(null)}
       />
@@ -752,7 +792,7 @@ function SolanaReceiveView({ claim }: { claim: string | null }) {
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-[15px] font-medium text-foreground">Payments to you</h3>
             {/* -my-2: the button doesn't push this title below the one beside it */}
-            <button type="button" aria-busy={refreshing || undefined} onClick={() => !sol.task && void sol.refresh()} className="btn btn-ghost btn-sm -my-2 h-10">
+            <button type="button" aria-busy={refreshing || undefined} onClick={() => !sol.task && void sol.refresh()} className="btn btn-quiet btn-sm -my-2 -mr-2 h-10 text-mute">
               Check now
             </button>
           </div>

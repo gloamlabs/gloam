@@ -2,11 +2,14 @@
  * Gloam relay, browser side. See lib/relay/server.ts for what the relay will
  * and will not do. Everything here degrades to "send from your wallet".
  */
-import type { Address, Hex, PublicClient } from "viem";
+import type { Address, Hex, Log, PublicClient } from "viem";
+import { PQ_PROOF_MAX_BYTES, postRelayBody } from "@gloamtrade/sdk";
 import { getRhPublicClient } from "@/lib/rhClient";
+import { receiptPollMs } from "@/lib/receiptPoll";
 import { readDemo } from "@/lib/demoFlag";
 import { demoRelay, demoRelayStatus, demoWaitForTx } from "@/lib/demo/chain";
 import type { EscrowKey, PoolKey } from "@/lib/vaultSwap";
+import type { MontraBuyJson, MontraEscrowKey, MontraLaunchJson } from "@/lib/montra";
 
 export type RelayNetworkStatus = {
   chainId: number;
@@ -86,18 +89,22 @@ export const RELAY_UNREACHABLE_MESSAGE = "Could not reach the relay. Check your 
 type RelayReply = { hash: Hex; memoTicket?: string | null };
 
 async function post(body: Record<string, unknown>): Promise<RelayReply> {
+  if (typeof body.proof === "string") assertProofSize(body.proof as Hex);
   if (readDemo()) return { hash: await demoRelay(body) };
   let res: Response;
+  let answer: unknown;
   try {
-    res = await fetch("/api/relay", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
-    });
+    // a long body (a post-quantum swap's proofs) goes gzipped, sent again as it is if refused unread
+    ({ res, json: answer } = await postRelayBody(
+      (input, init) => fetch(input, init),
+      "/api/relay",
+      JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+      { "Content-Type": "application/json" }
+    ));
   } catch {
     throw new RelaySubmitError(RELAY_UNREACHABLE_MESSAGE, "network");
   }
-  const json = (await res.json().catch(() => ({}))) as {
+  const json = (answer ?? {}) as {
     ok?: boolean;
     hash?: Hex;
     memoTicket?: string | null;
@@ -137,6 +144,8 @@ export async function relayTransfer(p: {
   commitments: readonly [Hex, Hex];
   /** A partner's link code: the relay counts the payment to them once it lands (lib/partnerAttribution). */
   partnerCode?: string;
+  /** This transfer is a partner's interface fee (lib/partnerFees): counted as charged once it lands. */
+  partnerFee?: { code: string; kind: "private_payment" | "cash_out" | "deposit"; asset: Address; amount: string };
 }): Promise<Hex> {
   const { hash, memoTicket } = await post({ action: "transfer", ...p });
   // commitments[0] is the payment, the one its heads-up is for
@@ -154,8 +163,41 @@ export async function relayUnshield(p: {
   amount: bigint;
   /** A partner's link code: the relay counts the cash out to them once it lands. */
   partnerCode?: string;
+  /** The vault the proof is for, when it is not the network's own: the old vault of a network that moved (lib/pqVaults). */
+  pool?: Address;
 }): Promise<Hex> {
   return (await post({ action: "unshield", ...p })).hash;
+}
+
+/**
+ * Moves one note from the network's old vault into its new one (lib/vaultMove):
+ * the old vault's unshield proof (to the move router) and the new vault's shield
+ * proof for a fresh note, sent together by the relay in one router call.
+ */
+export async function relayMove(p: {
+  chainId: number;
+  unshieldProof: Hex;
+  root: Hex;
+  nullifier: Hex;
+  asset: Address;
+  amount: bigint;
+  newCommitment: Hex;
+  newAmount: bigint;
+  shieldProof: Hex;
+}): Promise<Hex> {
+  assertProofSize(p.unshieldProof);
+  assertProofSize(p.shieldProof);
+  return (await post({ action: "move", ...p })).hash;
+}
+
+/**
+ * Post-quantum proofs are tens of KB (Groth16 is 256 bytes). Anything past the
+ * SDK's limit is refused here, before it is sent; the relay has its own cap.
+ */
+function assertProofSize(proof: Hex) {
+  if ((proof.length - 2) / 2 > PQ_PROOF_MAX_BYTES) {
+    throw new RelaySubmitError("This proof is too large to send.", "proof_too_large");
+  }
 }
 
 /** One gas station step for a fresh wallet (lib/relay/gasStation): only the wallet and the step go to the relay. */
@@ -194,6 +236,33 @@ export async function relayNameClaim(p: {
   return (await post({ action: "nameClaim", ...p })).hash;
 }
 
+/** A private launch or buy on Montra (lib/montraRun): one note in the Elysium vault pays Montra through the launcher. */
+export async function relayMontra(
+  p: {
+    chainId: number;
+    launcher: Address;
+    spend: { proof: Hex; root: Hex; nullifier: Hex; asset: Address; amount: bigint };
+    refund: { proof: Hex; commitment: Hex; amount: bigint };
+    exitKey: Address;
+    deadline: bigint;
+  } & ({ kind: "launch"; launch: MontraLaunchJson } | { kind: "buy"; buy: MontraBuyJson })
+): Promise<Hex> {
+  const { kind, ...rest } = p;
+  return (await post({ action: kind === "launch" ? "montraLaunch" : "montraBuy", ...rest })).hash;
+}
+
+/** Sends a launch's or a buy's waiting money to the address its exit key signed for (lib/montraRun exitMontra). */
+export async function relayMontraExit(p: {
+  chainId: number;
+  launcher: Address;
+  asset: Address;
+  key: MontraEscrowKey;
+  to: Address;
+  signature: Hex;
+}): Promise<Hex> {
+  return (await post({ action: "montraExit", ...p })).hash;
+}
+
 /** Sends a swap's waiting money to the address its exit key signed for (lib/vaultSwapRun exitVaultSwap). */
 export async function relayVaultSwapExit(p: {
   chainId: number;
@@ -206,6 +275,31 @@ export async function relayVaultSwapExit(p: {
   unshieldTx: Hex;
 }): Promise<Hex> {
   return (await post({ action: "swapExit", ...p })).hash;
+}
+
+/**
+ * Asks the relay to write a post-quantum Gloam address's keys on Base for its short
+ * form (lib/relay/server relayShortAddress). `hash` is null when they were written
+ * already. Never in the recording demo.
+ */
+export async function relayShortAddress(p: { chainId: number; tag: string }): Promise<{ hash: Hex | null; part: Address; short: string }> {
+  if (readDemo()) throw new RelaySubmitError("Short addresses are not made in the demo.", "demo");
+  let res: Response;
+  let json: { ok?: boolean; hash?: Hex | null; part?: Address; short?: string; error?: string; code?: string };
+  try {
+    res = await fetch("/api/relay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "address", chainId: p.chainId, tag: p.tag }),
+    });
+    json = (await res.json().catch(() => ({}))) as typeof json;
+  } catch {
+    throw new RelaySubmitError(RELAY_UNREACHABLE_MESSAGE, "network");
+  }
+  if (!res.ok || !json.ok || !json.part || !json.short) {
+    throw new RelaySubmitError(json.error ?? "The relay could not write this address.", json.code ?? "error");
+  }
+  return { hash: json.hash ?? null, part: json.part, short: json.short };
 }
 
 /**
@@ -227,10 +321,23 @@ export async function relayMemo(p: { chainId: number; paymentCommitment: Hex; me
   }
 }
 
+/**
+ * Wait for a relayed tx: how it ended, and its logs. `client` is the chain the
+ * transaction went to; the active network's when left out. Looked for at the
+ * chain's pace (lib/receiptPoll: every 250 ms where blocks come every 0.1 to 0.5 s).
+ */
+export async function waitForReceipt(
+  hash: Hex,
+  timeoutMs = 120_000,
+  client: PublicClient = getRhPublicClient()
+): Promise<{ status: "success" | "reverted"; logs?: readonly Log[] }> {
+  if (readDemo()) return { status: await demoWaitForTx(hash, timeoutMs) };
+  const receipt = await client.waitForTransactionReceipt({ hash, timeout: timeoutMs, pollingInterval: receiptPollMs(client.chain?.id) });
+  return { status: receipt.status === "success" ? "success" : "reverted", logs: receipt.logs };
+}
+
 /** Wait for a relayed tx on the active network. */
 /** `client` is the chain the transaction went to; the active network's when left out. */
 export async function waitForTx(hash: Hex, timeoutMs = 120_000, client: PublicClient = getRhPublicClient()): Promise<"success" | "reverted"> {
-  if (readDemo()) return demoWaitForTx(hash, timeoutMs);
-  const receipt = await client.waitForTransactionReceipt({ hash, timeout: timeoutMs, pollingInterval: 1_000 });
-  return receipt.status === "success" ? "success" : "reverted";
+  return (await waitForReceipt(hash, timeoutMs, client)).status;
 }

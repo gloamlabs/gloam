@@ -321,6 +321,8 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   f = fakeChain();
   r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "limited" });
   ok(!r.ok && r.status === 429 && f.sent.length === 0, "over the limit: 429, nothing sent");
+  // A deploy or an open over this IP's count waits for the next UTC day: it says so, not "a little while".
+  ok(!r.ok && r.code === "rate_limited" && /opened from here today\. Try again after 00:00 UTC/.test(r.message), "a deploy over this IP's day says it lifts at 00:00 UTC");
   r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "unavailable" });
   ok(!r.ok && r.status === 503 && f.sent.length === 0, "no shared count: 503, nothing sent");
   f = fakeChain({ sendThrows: `RPC: starknet_addInvokeTransaction failed ${"x".repeat(400)}` });
@@ -385,14 +387,58 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   r = await server.relaySend({ calls: [account.deployAccountCall(ec.starkCurve.getStarkKey("0x78"))], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate, lockWaitMs: 300 });
   ok(r.ok && f.sent.length === 1, "once it is free, the send goes");
 
+  // A send told "busy" counts nothing: the page sends the same proof again up to three times, and each
+  // try used one of the IP's five opens for the day before (15 Dec 2026 sweep). The count is taken once
+  // the lock is held, and given back when the send doesn't go out.
+  {
+    resetMemoryKv();
+    const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+    const day = Date.UTC(2036, 0, 1, 12);
+    const req = post("/api/starknet/relay", {}, { "x-forwarded-for": "203.0.113.50" });
+    const counts = { rate: 0, unrate: 0 };
+    let at = 0;
+    // as the route wires them: counted at a moment, given back in the same windows
+    const rate = (k: import("../src/lib/starknetPrivacy/server").RelayRateKind) => (counts.rate++, server.starknetRelayRate(req, k, (at = day), "mainnet", {}));
+    const unrate = (k: import("../src/lib/starknetPrivacy/server").RelayRateKind) => (counts.unrate++, server.starknetRelayUnrate(req, k, at));
+    const write = (slot: string) => new CairoCustomEnum({ WriteOnce: { storage_address: slot, value: ["0x1", "0x2"] } });
+    const open = applyCall([write("0x91"), write("0x92")]);
+    const g = fakeChain();
+    await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+    const tries: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const x = await server.relaySend({ calls: [open], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+      tries.push(x.ok ? "sent" : x.code);
+    }
+    eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "an open tried four times while the relay is busy: busy each time");
+    eq([counts.rate, g.sent.length], [0, 0], "and none of the four is counted, nothing sent");
+    await kv1(["DEL", lock]);
+    const refused = fakeChain({ sendThrows: "nonce" });
+    const other = applyCall([write("0x93"), write("0x94")]);
+    let x = await server.relaySend({ calls: [other], proof: PROOF, cfg, relay: RELAY, chain: refused.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(!x.ok && x.code === "send_failed" && counts.rate === 1 && counts.unrate === 1, "an open the node refused is counted, then given back");
+    x = await server.relaySend({ calls: [open], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(x.ok && g.sent.length === 1 && counts.rate === 2 && counts.unrate === 1, "once the relay is free, the open goes and is counted once");
+    const left: string[] = [];
+    for (let i = 0; i < 5; i++) left.push(await server.starknetRelayRate(req, "open", day, "mainnet", {}));
+    eq(left, ["ok", "ok", "ok", "ok", "limited"], "so the IP keeps four of its five opens for the day");
+    x = await server.relaySend({ calls: [other], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(!x.ok && x.code === "rate_limited" && /00:00 UTC/.test(x.message) && g.sent.length === 1, "with all five used, the next open is refused until 00:00 UTC");
+    // a move held by the IP's 200 a day says when it lifts, not "in a little while"
+    x = await server.relaySend({ calls: [applyCall([to("0x01260000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: async () => "limited_today" as const });
+    ok(!x.ok && x.code === "rate_limited" && x.status === 429 && /from here today\. Try again after 00:00 UTC\./.test(x.message), "a move past the IP's 200 for the day: refused until 00:00 UTC");
+    x = await server.relaySend({ calls: [applyCall([to("0x01270000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: async () => "limited" as const });
+    ok(!x.ok && x.code === "rate_limited" && /a little while/.test(x.message), "past the minute's count: in a little while, as before");
+    resetMemoryKv();
+  }
+
   // The same call twice is sent once: under the lock a second copy would land and revert, paid by the relay.
   resetMemoryKv();
   f = fakeChain();
-  const cashOut = applyCall([to("0x0123", 250_000), to(RELAY, 10_000)]);
+  const cashOut = applyCall([to("0x01230000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)]);
   const both = await Promise.all([0, 1].map(() => server.relaySend({ calls: [cashOut], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate })));
   ok(both.filter((x) => x.ok).length === 1 && both.some((x) => !x.ok && x.code === "already_sent" && x.status === 409) && f.sent.length === 1, "the same proven call sent twice at once goes out once");
   f = fakeChain({ sendThrows: "refused" });
-  const again = applyCall([to("0x0124", 250_000), to(RELAY, 10_000)]);
+  const again = applyCall([to("0x01240000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)]);
   r = await server.relaySend({ calls: [again], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate });
   const g = fakeChain();
   const r2 = await server.relaySend({ calls: [again], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: okRate });
@@ -409,7 +455,7 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   const f = fakeChain();
   let r = await server.relaySend({ calls: [open], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async (k) => (kinds.push(k), "ok") });
   ok(r.ok && r.decision.kind === "apply" && r.decision.setup && f.sent.length === 1, "with the relay's fee on (0.01 USDC here), an open is still sent");
-  r = await server.relaySend({ calls: [applyCall([to("0x0123", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async (k) => (kinds.push(k), "ok") });
+  r = await server.relaySend({ calls: [applyCall([to("0x01230000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)])], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async (k) => (kinds.push(k), "ok") });
   eq(kinds, ["open", "move"], "an open is counted as an open, a move as a move");
   const day = Date.UTC(2033, 0, 1, 12);
   const openReq = post("/api/starknet/relay", {}, { "x-forwarded-for": "198.51.100.77" });
@@ -426,7 +472,7 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   delete noFee.STARKNET_RELAY_FEE;
   const write = () => new CairoCustomEnum({ WriteOnce: { storage_address: "0x77", value: ["0x1", "0x2"] } });
   const open = applyCall([write(), write()]);
-  const cashOut = applyCall([to("0x0125", 250_000)]);
+  const cashOut = applyCall([to("0x01250000000000000000000000000000000000000000000000000000000000ab", 250_000)]);
   const acctKey = num.toHex(BigInt(acct));
   const kinds: string[] = [];
   const rate = async (k: string) => (kinds.push(k), "ok" as const);
@@ -483,15 +529,45 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
 
 /* ------------------------------------------------------------------ mainnet: what a day of opens and moves can cost */
 {
-  eq(server.relayCaps("mainnet", {}), { opensPerIpPerDay: 5, opensPerDay: 20, appliesPerDay: 200, sponsoredPerDay: 0 }, "mainnet: 20 opens a day (5 per IP), 200 moves, none sponsored");
-  eq(server.relayCaps("devnet", {}), { opensPerIpPerDay: 5, opensPerDay: 300, appliesPerDay: 5_000, sponsoredPerDay: 0 }, "elsewhere, as before");
+  eq(server.relayCaps("mainnet", {}), { opensPerIpPerDay: 5, opensPerDay: 20, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 200, sponsoredPerDay: 0 }, "mainnet: 20 opens a day (5 per IP), 200 moves, none sponsored");
+  eq(server.relayCaps("devnet", {}), { opensPerIpPerDay: 5, opensPerDay: 300, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 5_000, sponsoredPerDay: 0 }, "elsewhere, as before");
   eq(server.relayCaps("sepolia", { STARKNET_SPONSORED_MOVES_PER_DAY: "9" }).sponsoredPerDay, 0, "a sponsored budget is mainnet only");
   eq(
-    server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "3", STARKNET_OPENS_PER_IP_PER_DAY: "1", STARKNET_APPLIES_PER_DAY: "50", STARKNET_SPONSORED_MOVES_PER_DAY: "4" }),
-    { opensPerIpPerDay: 1, opensPerDay: 3, appliesPerDay: 50, sponsoredPerDay: 4 },
+    server.relayCaps("mainnet", {
+      STARKNET_OPENS_PER_DAY: "3",
+      STARKNET_OPENS_PER_IP_PER_DAY: "1",
+      STARKNET_DEPLOYS_PER_DAY: "7",
+      STARKNET_DEPLOYS_PER_IP_PER_DAY: "2",
+      STARKNET_APPLIES_PER_DAY: "50",
+      STARKNET_SPONSORED_MOVES_PER_DAY: "4",
+    }),
+    { opensPerIpPerDay: 1, opensPerDay: 3, deploysPerIpPerDay: 2, deploysPerDay: 7, appliesPerDay: 50, sponsoredPerDay: 4 },
     "each from the environment"
   );
-  eq(server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "lots", STARKNET_APPLIES_PER_DAY: "-1" }), { opensPerIpPerDay: 5, opensPerDay: 20, appliesPerDay: 200, sponsoredPerDay: 0 }, "a value that isn't a whole number keeps the default");
+  eq(server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "lots", STARKNET_APPLIES_PER_DAY: "-1" }), { opensPerIpPerDay: 5, opensPerDay: 20, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 200, sponsoredPerDay: 0 }, "a value that isn't a whole number keeps the default");
+
+  const deploys: string[] = [];
+  const d0 = Date.UTC(2035, 1, 3, 12);
+  for (let i = 0; i < 3; i++) deploys.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "192.0.2.200" }), "deploy", d0, "mainnet", { STARKNET_DEPLOYS_PER_IP_PER_DAY: "2" }));
+  eq(deploys, ["ok", "ok", "limited"], "STARKNET_DEPLOYS_PER_IP_PER_DAY holds one IP");
+  // No deploy without an open to follow it today: none of this IP's or everyone's opens left, or no proofs.
+  {
+    const at = Date.UTC(2035, 1, 5, 12);
+    const one = (ip: string, kind: "open" | "deploy", env: Record<string, string>) => server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": ip }), kind, at, "mainnet", env);
+    const e1 = { STARKNET_OPENS_PER_IP_PER_DAY: "1" };
+    eq([await one("192.0.2.210", "open", e1), await one("192.0.2.210", "deploy", e1), await one("192.0.2.211", "deploy", e1)], ["ok", "limited", "ok"], "this IP's opens used: its next deploy waits, another IP's goes");
+    const e2 = { STARKNET_OPENS_PER_DAY: "1" };
+    const at2 = Date.UTC(2035, 1, 6, 12);
+    const two = (ip: string, kind: "open" | "deploy") => server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": ip }), kind, at2, "mainnet", e2);
+    eq([await two("192.0.2.212", "open"), await two("192.0.2.213", "deploy")], ["ok", "day_used"], "everyone's opens used: no deploy today");
+    const at3 = Date.UTC(2035, 1, 7, 12);
+    const admit = server.starkscanAdmit(post("/api/starknet/prove", {}, { "x-forwarded-for": "192.0.2.214" }), () => at3, "mainnet", { STARKSCAN_DAILY_PROOFS: "1" });
+    eq(await admit("job-a"), "ok", "the day's one proof is taken");
+    eq(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "192.0.2.215" }), "deploy", at3, "mainnet", { STARKSCAN_DAILY_PROOFS: "1" }), "day_used", "the day's proofs used: no deploy today");
+    const f = fakeChain();
+    const r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "day_used" });
+    ok(!r.ok && r.code === "relay_day_used" && /new private accounts on Starknet are all opened/.test(r.message) && f.sent.length === 0, "a deploy refused for the day says so, nothing sent");
+  }
 
   const opens: string[] = [];
   const d1 = Date.UTC(2035, 1, 1, 12);
@@ -506,6 +582,11 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   const moves: string[] = [];
   for (let i = 0; i < 201; i++) moves.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": `198.18.${Math.floor(i / 200)}.${(i % 200) + 1}` }), "move", d2 + i * 60_000, "mainnet", {}));
   ok(moves.slice(0, 200).every((x) => x === "ok") && moves[200] === "day_used", "the 201st move of the day is refused");
+  // one IP's 200 moves a day, spread over the day: the 201st waits for 00:00 UTC ("limited_today", not the minute's "limited")
+  const d3 = Date.UTC(2035, 3, 1, 0, 0, 30);
+  const mine: string[] = [];
+  for (let i = 0; i < 201; i++) mine.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "198.18.9.9" }), "move", d3 + i * 60_000, "mainnet", { STARKNET_APPLIES_PER_DAY: "1000" }));
+  ok(mine.slice(0, 200).every((x) => x === "ok") && mine[200] === "limited_today", "one IP's 201st move of the day is held until 00:00 UTC");
   const set: string[] = [];
   for (let i = 0; i < 4; i++) set.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": `198.19.0.${i + 1}` }), "move", d2 + 86_400_000 + i * 60_000, "mainnet", { STARKNET_APPLIES_PER_DAY: "3" }));
   eq(set, ["ok", "ok", "ok", "day_used"], "STARKNET_APPLIES_PER_DAY sets it");
@@ -608,7 +689,7 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
     eq(server.relayMoves(cfg, noFee), "off", "relayMoves: mainnet, no fee");
     eq(server.relayMoves(cfg, { ...noFee, STARKNET_SPONSORED_MOVES_PER_DAY: "1" }), "on", "relayMoves: a sponsored budget");
     eq([server.relayMoves({ ...cfg, network: "sepolia" }, noFee), server.relayMoves({ ...cfg, network: "devnet" }, noFee)], ["on", "on"], "relayMoves: Sepolia and devnet send moves with no fee");
-    const cashOut = applyCall([to("0x0126", 250_000)]);
+    const cashOut = applyCall([to("0x01260000000000000000000000000000000000000000000000000000000000ab", 250_000)]);
     const off = await relaySend({ calls: [cashOut], proof: PROOF, cfg, relay: RELAY, chain: fakeChain().chain, env: noFee, now: NOW, rate: okRate });
     ok(!off.ok && off.code === "fee_unset", "and relaySend refuses the move GET called off");
   } finally {

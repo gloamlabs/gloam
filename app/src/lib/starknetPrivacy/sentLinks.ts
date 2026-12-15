@@ -8,8 +8,11 @@
  *
  * A link's secret is the one-time account's key, so it is a bearer secret:
  * sealed at rest, never sent anywhere, shown only when the sender copies it.
+ * A link locked with a phrase (lib/claimLock) keeps both: the secret, so Take
+ * back never needs the phrase, and `locked`, the link as it was shared, so
+ * Copy gives that one again. The phrase itself is never kept.
  */
-import { claimLinkUrl, bytesOf, type StarknetClaim } from "./claimLink";
+import { claimLinkUrl, bytesOf, lockedLinkUrl, readLockedBody, type StarknetClaim, type StarknetLinkKey } from "./claimLink";
 import type { StarknetNetwork } from "./config";
 import { sealedList, type RunCipher, type RunStorage } from "./payrollStore";
 
@@ -35,6 +38,8 @@ export type StarknetSentLink = {
   owner: string;
   /** The link's secret, hex (16 bytes). */
   secret: string;
+  /** 2: its account's seed names its network (claimLink claimSeedV2). Absent on links kept before. */
+  seed?: 2;
   /** The one-time account's address. */
   address: string;
   /** What the person gets, base units (the link shows it). */
@@ -51,14 +56,45 @@ export type StarknetSentLink = {
   runId?: string;
   /** The sender took it back. */
   takenBack?: boolean;
+  /** The link as shared, locked with a phrase (a version 2 body), when it was locked. */
+  locked?: string;
+  /**
+   * Its one-time account was opened ahead (a spare, lib/starknetPrivacy/spareLink):
+   * the block its open landed in (or a later one). The payment into it proves after it.
+   */
+  openBlock?: number;
 };
 
-export function sentLinkClaim(l: Pick<StarknetSentLink, "network" | "amount" | "secret">): StarknetClaim {
-  return { network: l.network, token: 0, amount: BigInt(l.amount), secret: bytesOf(l.secret) };
+export function sentLinkClaim(l: Pick<StarknetSentLink, "network" | "amount" | "secret" | "seed">): StarknetClaim {
+  const claim: StarknetClaim = { network: l.network, token: 0, amount: BigInt(l.amount), secret: bytesOf(l.secret) };
+  return l.seed === 2 ? { ...claim, seed: 2 } : claim;
 }
 
-export function sentLinkUrl(l: Pick<StarknetSentLink, "network" | "amount" | "secret">, origin?: string): string {
-  return claimLinkUrl(sentLinkClaim(l), origin);
+/** What opens this link's one-time account (claimSession linkSession). */
+export function sentLinkKey(l: Pick<StarknetSentLink, "secret" | "seed">): StarknetLinkKey {
+  return l.seed === 2 ? { secret: bytesOf(l.secret), seed: 2 } : { secret: bytesOf(l.secret) };
+}
+
+/** Whether `locked` is this link (network, token, amount and account seed) locked with a phrase. */
+export function lockedMatches(locked: string, l: Pick<StarknetSentLink, "network" | "amount" | "seed">): boolean {
+  const r = readLockedBody(locked);
+  return Boolean(r && r.network === l.network && r.token === 0 && r.amount === BigInt(l.amount) && r.seed === l.seed);
+}
+
+/** Whether the sender shared this link locked with a phrase. */
+export function isLockedLink(l: Pick<StarknetSentLink, "network" | "amount" | "seed" | "locked">): boolean {
+  return Boolean(l.locked && lockedMatches(l.locked, l));
+}
+
+/** The link the sender shares (Copy): the locked one when it was locked. */
+export function sentLinkUrl(l: Pick<StarknetSentLink, "network" | "amount" | "secret" | "seed" | "locked">, origin?: string): string {
+  return l.locked && isLockedLink(l) ? lockedLinkUrl(l.locked, origin) : claimLinkUrl(sentLinkClaim(l), origin);
+}
+
+/** The block a link opened ahead (a spare) was opened in, or null for a link opened by its run (or a bad value). */
+export function sentLinkOpenBlock(l: Pick<StarknetSentLink, "state" | "openBlock">): number | null {
+  const b = l.openBlock;
+  return l.state !== "new" && typeof b === "number" && Number.isSafeInteger(b) && b > 0 ? b : null;
 }
 
 const STATES: ReadonlySet<string> = new Set(["new", "open", "paid", "used"]);
@@ -73,6 +109,7 @@ export function isSentLink(v: unknown): v is StarknetSentLink {
     typeof l!.owner === "string" &&
     typeof l!.secret === "string" &&
     /^[0-9a-f]{32}$/.test(l!.secret) &&
+    (l!.seed === undefined || l!.seed === 2) &&
     typeof l!.address === "string" &&
     /^0x[0-9a-f]{1,64}$/.test(l!.address) &&
     typeof l!.amount === "string" &&
@@ -82,7 +119,10 @@ export function isSentLink(v: unknown): v is StarknetSentLink {
     typeof l!.name === "string" &&
     typeof l!.createdAt === "number" &&
     typeof l!.state === "string" &&
-    STATES.has(l!.state)
+    STATES.has(l!.state) &&
+    // a locked copy that isn't this link is ignored (sentLinkUrl, isLockedLink), never a reason to drop the record: it holds the money
+    (l!.locked === undefined || typeof l!.locked === "string")
+    // `openBlock` is read where it is used (sentLinkOpenBlock): a bad one is ignored, never a reason to drop the money's record
   );
 }
 

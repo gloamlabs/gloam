@@ -3,7 +3,9 @@
  * server. Server only (no client component may import this file).
  *
  * The prize is a Gloam claim link the founder makes himself (HUNT_PRIZE_LINK,
- * the short gloam.trade/c#... form or the long #claim= one). The first three
+ * the short gloam.trade/c#... form, the long #claim= one, or a Starknet or
+ * Solana one, gloam.trade/c#sn=... or /c#sol=...; for those the admin's
+ * "claimed yet?" check stays off: HUNT_PRIZE_NULLIFIER is for a vault note). The first three
  * steps (the home page source, the hidden page's riddle, Glim's passphrase)
  * each hand out a piece with their clue (HUNT_FRAGMENT_1 to 3). A piece is a
  * short random code, not a part of the link, so pieces say nothing about the
@@ -274,6 +276,8 @@ export function huntPrizeLink(): string | null {
   const link = env("HUNT_PRIZE_LINK");
   if (!/^https:\/\/[^\s#]+$/.test(link.split("#")[0] ?? "") || /\s/.test(link)) return null;
   if (/\/c#[0-9A-Za-z]{20,}$/.test(link)) return link;
+  // a Starknet or Solana claim link (gloam.trade/c#sn=<base58>, /c#sol=<base58>): a one-time account whose key rides in the link
+  if (/\/c#(?:sn|sol)=[1-9A-HJ-NP-Za-km-z]{20,}$/.test(link)) return link;
   if (/#claim=gloam[0-9a-z]*[.=-][A-Za-z0-9_\-.=%]{20,}$/.test(link)) return link;
   return null;
 }

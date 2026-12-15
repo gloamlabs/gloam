@@ -25,6 +25,7 @@ import type { StarknetToken } from "@/lib/starknetPrivacy/config";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
+import { logoImg } from "@/lib/logoImage";
 
 /** "account" adds what sits on the Starknet account; a chain id brings it in from there. */
 export type StarknetAddFrom = "account" | number;
@@ -38,9 +39,9 @@ function ChainMark({ id, size = 22 }: { id: number; size?: number }) {
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(id)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogoSrc(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(id, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogoSrc(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }
@@ -85,12 +86,12 @@ export function StarknetAddFromPicker({
   const options = useMemo<SelectOption<string>[]>(
     () => [
       { value: "account", label: `Your ${STARKNET_NAME} account`, description: "USDC already on Starknet" },
-      ...sources.map((s) => ({ value: String(s.chainId), label: s.name, icon: <ChainMark id={s.chainId} />, description: `USDC on ${s.name}, through Circle` })),
+      ...sources.map((s) => ({ value: String(s.chainId), label: s.name, icon: <ChainMark id={s.chainId} />, description: `USDC on ${s.name}` })),
       ...relaySources.map((s) => ({
         value: String(s.chainId),
         label: s.name,
         icon: <ChainMark id={s.chainId} />,
-        description: `${s.tokens.map((t) => t.symbol).join(" or ")} on ${s.name}, through Relay and Circle`,
+        description: `${s.tokens.map((t) => t.symbol).join(" or ")} on ${s.name}`,
       })),
     ],
     [sources, relaySources]
@@ -106,6 +107,41 @@ export function StarknetAddFromPicker({
         disabled={disabled}
         className="mt-2 w-full"
       />
+      {value === "account" && <BringInQuickPick sources={[...sources, ...relaySources]} onPick={onChange} disabled={disabled} />}
+    </div>
+  );
+}
+
+/** Networks shown as buttons under From before the rest stay in its list. */
+const QUICK_PICKS = 4;
+
+/**
+ * Under From while it says the Starknet account: the networks money can come in
+ * from, as buttons, so bringing it in is in sight and not only inside the list
+ * (on 15 Dec 2026 it read as not live there).
+ */
+function BringInQuickPick({ sources, onPick, disabled }: { sources: { chainId: number; name: string }[]; onPick: (v: StarknetAddFrom) => void; disabled?: boolean }) {
+  if (!sources.length) return null;
+  const shown = sources.slice(0, QUICK_PICKS);
+  const more = sources.length - shown.length;
+  return (
+    <div className="mt-4">
+      <p className="text-[13px] text-mute">Or bring USDC in from another network</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {shown.map((s) => (
+          <button
+            key={s.chainId}
+            type="button"
+            onClick={() => onPick(s.chainId)}
+            disabled={disabled}
+            className="inline-flex h-10 items-center gap-2 rounded-full border border-line bg-panel pl-2 pr-3.5 text-[13.5px] text-foreground transition-colors duration-150 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40 disabled:opacity-50"
+          >
+            <ChainMark id={s.chainId} size={22} />
+            {s.name}
+          </button>
+        ))}
+        {more > 0 && <span className="text-[13px] text-mute">and {more} more in the list</span>}
+      </div>
     </div>
   );
 }
@@ -172,7 +208,7 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
     : !canPay
       ? "Connect a browser wallet"
       : bps === null && source.fast
-        ? "Circle's fee isn't available right now"
+        ? "The transfer fee isn't available right now"
         : !amount.trim() || !value
           ? "Enter an amount"
           : (problem ??
@@ -191,6 +227,7 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
     const act = wagmiPayActions(config);
     void sn
       .bringIn({
+        from: source.chainId,
         sourceSteps: [`Approving on ${source.name}`, `Sending from ${source.name}`],
         burn: async (step) => {
           step(0, "Confirm in your wallet");
@@ -242,7 +279,7 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
         </div>
         {source.fast && (
           <div className="flex min-h-11 items-center justify-between gap-3">
-            <dt className="text-mute">Circle&apos;s fee</dt>
+            <dt className="text-mute">Transfer fee</dt>
             <dd className="tnum text-right text-foreground">{circleText}</dd>
           </div>
         )}
@@ -265,7 +302,7 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
-        Your wallet sends USDC on {source.name} to your {STARKNET_NAME} account through Circle. That transfer is public. It becomes private once it is added.
+        Your wallet sends USDC on {source.name} to your {STARKNET_NAME} account. That transfer is public. It becomes private once it is added.
       </p>
     </>
   );
@@ -355,7 +392,7 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
       : !canPay
         ? "Connect a browser wallet"
         : bps === null
-          ? "Circle's fee isn't available right now"
+          ? "The transfer fee isn't available right now"
           : !amount.trim() || !value
             ? "Enter an amount"
             : value < MIN_BRING_IN
@@ -381,6 +418,7 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
     const lands = costs?.lands ?? 0n;
     const act = wagmiPayActions(config);
     const hash = await sn.bringIn({
+      from: source.chainId,
       sourceSteps: [`Approving on ${source.name}`, `Sending from ${source.name}`],
       burn: async (step, keep) => {
         step(q.txs.length > 1 ? 0 : 1, "Confirm in your wallet");
@@ -436,10 +474,10 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
         </div>
         <div className="flex min-h-11 items-center justify-between gap-3">
           <dt className="text-mute">Bridge fee</dt>
-          <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}, Relay to Base` : "..."}</dd>
+          <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}` : "..."}</dd>
         </div>
         <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Circle&apos;s fee</dt>
+          <dt className="text-mute">Transfer fee</dt>
           <dd className="tnum text-right text-foreground">
             {bps === null ? "Not available right now" : value !== null ? `${starkAmount(circleFee(value, bps), token)} ${token.symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`}
           </dd>
@@ -463,8 +501,8 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
-        Your wallet pays {pay.symbol} on {source.name}. Relay delivers USDC on Base and sends it to your {STARKNET_NAME} account through Circle. Those transfers are public. It becomes
-        private once it is added.
+        Your wallet pays {pay.symbol} on {source.name}, and it arrives as USDC on your {STARKNET_NAME} account. Those transfers are public. It becomes private once it is
+        added.
       </p>
     </>
   );

@@ -125,6 +125,8 @@ export async function cashOut(t: PrivateTransfersInterface, input: Common & { to
   checkAmount(input.amount);
   checkFee(input.fee);
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(input.to)) throw new Error("Invalid address.");
+  // fits in 20 bytes: an EVM address, never a Starknet account (the relay refuses it too, relayPolicy)
+  if (BigInt(input.to) < 1n << 160n) throw new Error("That's an EVM address, not a Starknet one. Nothing was sent.");
   const tb = t.build(opts(input, { autoSelectNotes: "naive" })).with(input.token).withdraw({ recipient: input.to, amount: input.amount });
   if (input.fee) tb.withdraw({ recipient: input.fee.recipient, amount: input.fee.amount });
   return tb.surplusTo(input.self).execute();

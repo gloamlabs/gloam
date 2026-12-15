@@ -24,16 +24,26 @@
  * through either still finishes.
  *
  * v3 (GloamVaultSwapV4c, and GloamVaultSwapTempo2 on Tempo) adds native ETH notes,
- * Base and Ethereum, and an exit for money a refund can't bring back. It is off
+ * Base, Ethereum and Elysium, and an exit for money a refund can't bring back. It is off
  * until a router address is filled into VAULT_SWAP_V3_LIVE, chain by chain
  * (DEPLOY-ROUTER.md). Its escrow key has two more fields, so a swap is built for the
  * router it goes through.
  *
+ * The post-quantum routers are v3's contracts, unchanged, bound to each chain's
+ * post-quantum vault (PQ_VAULTS) instead of the old one. A swap through one carries an
+ * unshield proof of about 150 KB, so it goes out through GloamProofStage
+ * (swapStagePlan), and its refund proof rides as a placeholder until a refund needs it.
+ * On for Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain (VAULT_SWAP_PQ_LIVE,
+ * DEPLOY-ROUTER.md). On a chain where it is on, new swaps go through it, and the routers on
+ * the old vault stay known for their refunds. BNB Chain never had a router on its old vault:
+ * its post-quantum router is the first there, with its own pools (BNB_SWAP_POOLS).
+ *
  * The switches here are read on every call, so a test (or a fork) that fills one in
  * sees it at once. A switch only turns on the address pinned for that chain.
  *
- * Elysium (mainnet and testnet) and BNB Chain have no swap router: private swaps are not on
- * either yet, and a swap asked for there is refused by name (planVaultSwap).
+ * Elysium testnet and Arc have no swap router (Elysium mainnet and BNB Chain have their
+ * post-quantum ones): private swaps are not on them yet, and a swap asked for there is
+ * refused by name (planVaultSwap).
  */
 import {
   concatHex,
@@ -50,6 +60,8 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import { ELYSIUM_TESTNET_CHAIN_ID, elysiumChainId } from "./elysium.js";
 import { BNB_MAINNET_CHAIN_ID } from "./bnb.js";
+import { ARC_MAINNET_CHAIN_ID } from "./arc.js";
+import { pqVaultFor } from "./pq.js";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -77,10 +89,11 @@ export const VAULT_SWAP_V2_ROUTER: Record<number, Address | null> = {
  * and contracts/launch/router-fixture.mjs writes it). Any edit to the contracts moves them.
  */
 export const VAULT_SWAP_V3_ADDRESS: Record<number, Address> = {
-  4663: "0x9CdA89fA6E6f796a1623C2086b2C710DCa64486d",
-  8453: "0x3A99f461bdbfc86fbd4e84ee80Bfb2fd73f3576a",
-  1: "0x2E0c06Ac42Cc6f0ecC3eDc86bC0d67F3c2DC7E6A",
-  4217: "0x991efFC6cA44BD578000d32C1351d78298BdBC0a",
+  4663: "0xfB347F6Fc7f9069E8B1463E5543beCF0c61A7f3a",
+  8453: "0xFb899A696cc4B82D6fDCE2387e0C8B98A864BA42",
+  1: "0xe2d8A6f4A64B8Bd204DBDeD1887671686a63D634",
+  4217: "0x7D5F25A78757F15E86CEF14D7b244c8d9C4d87f7",
+  99901: "0x48a5bc3A0B8195Fc5495642A636cb410999AeBD1",
 };
 
 /**
@@ -92,12 +105,55 @@ export const VAULT_SWAP_V3_ADDRESS: Record<number, Address> = {
  * there, so a refund or an exit of a swap made through it is refused. To stop swaps on a
  * chain, take its pools off instead.
  */
-export const VAULT_SWAP_V3_LIVE: Record<number, Address | null> = { 4663: null, 8453: null, 1: null, 4217: null };
+export const VAULT_SWAP_V3_LIVE: Record<number, Address | null> = { 4663: null, 8453: null, 1: null, 4217: null, 99901: null };
 
 function v3On(chainId: number): boolean {
   const at = VAULT_SWAP_V3_LIVE[chainId];
   return Boolean(at) && same(at!, VAULT_SWAP_V3_ADDRESS[chainId] ?? "");
 }
+
+/**
+ * Where the post-quantum routers land, known before they deploy: v3's contracts with the
+ * chain's post-quantum vault in place of the old one, owned by the Gloam Owner Safe (the
+ * owner wallet on Elysium, where that Safe is not deployed; none on Tempo), through the
+ * CREATE2 factory with the salt "gloam.vault-swap.pq.v1" (contracts/test/fixtures/router-pq.json pins these, and
+ * contracts/script/DeployVaultSwapPQ.s.sol refuses a compile that lands elsewhere). BNB
+ * Chain's is GloamVaultSwapV4c too, over BNB_SWAP_POOLS, owned by the Safe.
+ */
+export const VAULT_SWAP_PQ_ADDRESS: Record<number, Address> = {
+  4663: "0x48d21225443146A7614978B24fbf29325c6d99A7",
+  4217: "0x743396D7961c58a142cCC8454F2e00423338c1c3",
+  8453: "0x5a247cA472021d3C1DB876795072C71F459053f0",
+  1: "0x14508a97617Fd9b0ac8909F5d09cB98A12911935",
+  99901: "0x1983Ae1eF9310C0E75E75f6cDcaEd68AC286189c",
+  56: "0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC",
+};
+
+/**
+ * The switch for the post-quantum routers, chain by chain: null until the router is
+ * deployed and its read-backs passed (DEPLOY-ROUTER.md), then its address. On for
+ * Robinhood Chain, Tempo, Base, Ethereum and Elysium (deployed 11 December 2026) and BNB
+ * Chain (deployed 11 December 2026, block 138800078); new swaps there go through them. An address that isn't the one pinned in
+ * VAULT_SWAP_PQ_ADDRESS counts as off, and so does a chain with no post-quantum vault in
+ * PQ_VAULTS. Like v3's, it only goes one way: back to null, a refund or an exit of a swap
+ * made through it is refused.
+ */
+export const VAULT_SWAP_PQ_LIVE: Record<number, Address | null> = {
+  4663: "0x48d21225443146A7614978B24fbf29325c6d99A7",
+  4217: "0x743396D7961c58a142cCC8454F2e00423338c1c3",
+  8453: "0x5a247cA472021d3C1DB876795072C71F459053f0",
+  1: "0x14508a97617Fd9b0ac8909F5d09cB98A12911935",
+  99901: "0x1983Ae1eF9310C0E75E75f6cDcaEd68AC286189c",
+  56: "0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC",
+};
+
+function pqOn(chainId: number): boolean {
+  const at = VAULT_SWAP_PQ_LIVE[chainId];
+  return Boolean(at) && same(at!, VAULT_SWAP_PQ_ADDRESS[chainId] ?? "") && pqVaultFor(chainId) !== null;
+}
+
+/** Whether new swaps on a chain go through its post-quantum router. */
+export const swapPqLive = pqOn;
 
 /**
  * Every router Gloam has on a chain or will have, whatever the switches say: a router
@@ -108,6 +164,7 @@ export const EVERY_SWAP_ROUTER: readonly Address[] = [
   RH_ROUTER_V1,
   TEMPO_ROUTER, // also GloamVaultSwapV4b on Robinhood Chain
   ...Object.values(VAULT_SWAP_V3_ADDRESS),
+  ...Object.values(VAULT_SWAP_PQ_ADDRESS),
 ];
 
 /** Whether v3 is what new swaps use on a chain. */
@@ -115,17 +172,45 @@ export const swapV3Live = v3On;
 
 const v3Address = (chainId: number): Address | null => (v3On(chainId) ? VAULT_SWAP_V3_ADDRESS[chainId]! : null);
 
-/** The router new swaps go through on a chain, or null while swaps are off there (the app's VAULT_SWAP_ROUTERS). */
-export function vaultSwapRouter(chainId: number): Address | null {
+/** The newest router bound to a chain's old vault, whatever moved since (the app's VAULT_SWAP_ROUTERS). */
+function oldVaultRouter(chainId: number): Address | null {
   if (chainId === 4663) return v3Address(4663) ?? VAULT_SWAP_V2_ROUTER[4663] ?? RH_ROUTER_V1;
   if (chainId === 4217) return v3Address(4217) ?? TEMPO_ROUTER;
-  if (chainId === 8453 || chainId === 1) return v3Address(chainId);
+  if (chainId === 8453 || chainId === 1 || chainId === 99901) return v3Address(chainId);
   return null;
+}
+
+/** Whether a chain's vault moved to its post-quantum one (PQ_VAULTS), so its old vault takes no new swaps. */
+function movedToPq(chainId: number): boolean {
+  return pqVaultFor(chainId) !== null;
+}
+
+/**
+ * Whether a new swap may go through `r` on `chainId`. Once the chain's vault moved to its
+ * post-quantum one (PQ_VAULTS), only the post-quantum router takes new swaps: a router
+ * bound to the old vault stays for the refunds and exits of swaps made through it, as the
+ * relay has it (swap_router_old).
+ */
+export function takesNewSwaps(chainId: number, r: Pick<SwapRouter, "pq">): boolean {
+  return r.pq === true || !movedToPq(chainId);
+}
+
+/** What a new swap through a router that takes none now is told (the relay's swap_router_old). */
+export const SWAP_ROUTER_OLD_MESSAGE = "This quote was for an earlier swap router. Get a new quote and try again.";
+
+/**
+ * The router new swaps go through on a chain, or null while swaps are off there: the
+ * post-quantum router once it is live, else, on a chain whose vault has not moved, the
+ * old vault's newest router.
+ */
+export function vaultSwapRouter(chainId: number): Address | null {
+  if (pqOn(chainId)) return VAULT_SWAP_PQ_ADDRESS[chainId]!;
+  return movedToPq(chainId) ? null : oldVaultRouter(chainId);
 }
 
 /** The chains where a new private swap can be made right now. */
 export function swapChainIds(): number[] {
-  return [4663, 4217, 8453, 1].filter((id) => vaultSwapRouter(id) !== null);
+  return [4663, 4217, 8453, 1, 99901, 56].filter((id) => vaultSwapRouter(id) !== null);
 }
 
 // ---------------------------------------------------------------- Robinhood Chain (Uniswap v4)
@@ -135,6 +220,10 @@ export const RH_V4_QUOTER: Address = "0x8dc178efb8111bb0973dd9d722ebeff267c98f94
 /** Uniswap's V4Quoter on Base and Ethereum: its poolManager() names the PoolManager v3 is fixed to (checked 2026-10-31). */
 const BASE_V4_QUOTER: Address = "0x0d5e0f971ed27fbff6c2837bf31316121532048d";
 const ETHEREUM_V4_QUOTER: Address = "0x52f0e24d1c21c8a0cb1e5a5dd6198556bd9e1203";
+/** Uniswap's V4Quoter on Elysium (Uniswap/contracts deployments/99901.md): its poolManager() names the PoolManager v3 is fixed to (checked 2026-12-02). */
+const ELYSIUM_V4_QUOTER: Address = "0x379f556c5a748bd7cc9baf0f7a344094ac1814f5";
+/** Uniswap's V4Quoter on BNB Chain: its poolManager() names the PoolManager BNB Chain's router is fixed to (checked 2026-12-11). */
+const BNB_V4_QUOTER: Address = "0x9F75dD27D6664c475B90e105573E550ff69437B0";
 
 export const RH_MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
 
@@ -341,6 +430,28 @@ export const RH_SWAP_ASSETS_V2: readonly Address[] = [
  */
 export const RH_SWAP_ASSETS_V2_QUEUED: readonly Address[] = [RH_AI, RH_ORBIO];
 
+/**
+ * Robinhood Chain tokens Gloam no longer takes new deposits of: AI, ORBIO, PONS,
+ * CASHCAT and GRIFT, delisted to focus on the stablecoins people pay with. A swap
+ * can still start from one the router lists, so whoever holds one sells it for
+ * USDG or ETH, but never lands in one (isSwapTarget). They stay in the router
+ * lists above, so a swap out and its refund note find them. No router lists
+ * GRIFT; it is here so none ever lands in it. The vault's own limit for each is
+ * the last word.
+ */
+export const RH_SWAP_SELL_ONLY: readonly Address[] = [
+  "0x39dBED3a2bd333467115dE45665cC57F813C4571", // PONS
+  "0x020bfC650A365f8BB26819deAAbF3E21291018b4", // CASHCAT
+  RH_AI,
+  RH_ORBIO,
+  "0x9f4BA41F91a59A34e17eE8C9EB3A51363B11aBD5", // GRIFT
+];
+
+/** True for an asset a new swap on `chainId` may pay with but never get (RH_SWAP_SELL_ONLY). */
+export function isSwapSellOnly(chainId: number, asset: string): boolean {
+  return chainId === 4663 && RH_SWAP_SELL_ONLY.some((a) => same(a, asset));
+}
+
 // ---------------------------------------------------------------- Base and Ethereum (Uniswap v4, v3 only)
 
 const BASE_USDC: Address = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -352,6 +463,15 @@ const ETH_USDT: Address = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
 const ETH_USDG: Address = "0xe343167631d89B6Ffc58B88d6b7fB0228795491D";
 const ETH_EURC: Address = "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c";
 const ETH_WETH: Address = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+const ELY_USDC: Address = "0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65";
+const ELY_KNTQ: Address = "0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0";
+/** WHYPE, the PositionManager's WETH9() on Elysium. No vault asset: every Elysium pool holds native HYPE. */
+const ELY_WHYPE: Address = "0xbA876237B0F021A6c6D852d6c26E107997cC5E81";
+/** USDT and USDC on BNB Chain: 18 decimals each there, not 6. */
+const BNB_USDT: Address = "0x55d398326f99059fF775485246999027B3197955";
+const BNB_USDC: Address = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d";
+/** WBNB, the PositionManager's WETH9() on BNB Chain. No vault asset: every BNB Chain pool holds native BNB. */
+const BNB_WBNB: Address = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
 
 const hookless = (currency0: Address, currency1: Address, fee: number, tickSpacing: number): PoolKey => ({
   currency0,
@@ -397,8 +517,40 @@ export const ETHEREUM_SWAP_POOLS: readonly PoolKey[] = [
   hookless(ETH_EURC, ETH_USDC, 300, 6),
 ];
 
-/** The dollar stablecoins, whose pairs barely move, so a swap between two asks a thinner buffer. 6 decimals each. */
-export const DOLLARS: readonly Address[] = [RH_USDG, BASE_USDC, BASE_USDT, ETH_USDC, ETH_USDT, ETH_USDG];
+/**
+ * v3's pools on Elysium, the same way, quoted on chain 2026-12-02: the two HYPE / USDC pools
+ * within 1% at $500 both ways, and HYPE / KNTQ 0.3% (KNTQ reaches USDC through HYPE). Left out:
+ * the thinner HYPE / USDC pools, CLOAK (its hookless pools charge 50% to 85%) and WHYPE (every
+ * deep pool of it has a hook).
+ */
+export const ELYSIUM_SWAP_POOLS: readonly PoolKey[] = [
+  hookless(NATIVE, ELY_USDC, 3000, 60),
+  hookless(NATIVE, ELY_USDC, 1500, 15),
+  hookless(NATIVE, ELY_KNTQ, 3000, 60),
+];
+
+/**
+ * BNB Chain's post-quantum router's pools, in DeployVaultSwapV4c.s.sol's order (bnbPools();
+ * contracts/test/fixtures/router-pq.json pins the router they land in). Hookless only,
+ * quoted on chain 2026-12-11: BNB / USDT at 0.05% (the hub) and 0.3%, within 3% at $500
+ * both ways, and USDT / USDC at 0.0006%, 0.0002% and 0.0001%, within 0.1% to $10,000.
+ * USDC reaches BNB through USDT. Left out: BNB / USDC (its pools lose 5% to 33% at $100 to
+ * $500), the near-empty pools, every pool with a hook, and BDX (about $290 in v4).
+ */
+export const BNB_SWAP_POOLS: readonly PoolKey[] = [
+  hookless(NATIVE, BNB_USDT, 500, 10),
+  hookless(NATIVE, BNB_USDT, 3000, 60),
+  hookless(BNB_USDT, BNB_USDC, 6, 1),
+  hookless(BNB_USDT, BNB_USDC, 2, 1),
+  hookless(BNB_USDT, BNB_USDC, 1, 1),
+];
+
+/**
+ * The dollar stablecoins, whose pairs barely move, so a swap between two asks a thinner
+ * buffer. The two sides of a pair always share decimals (6 each, 18 each on BNB Chain):
+ * pegGapBps compares raw amounts.
+ */
+export const DOLLARS: readonly Address[] = [RH_USDG, BASE_USDC, BASE_USDT, ETH_USDC, ETH_USDT, ETH_USDG, ELY_USDC, BNB_USDT, BNB_USDC];
 
 // ---------------------------------------------------------------- Tempo (Stablecoin DEX)
 
@@ -415,15 +567,23 @@ const TEMPO_SWAP_ASSETS: readonly Address[] = [
 const RH_SWAP_ASSETS_V3: readonly Address[] = [RH_USDG, NATIVE, ...RH_SWAP_ASSETS_V2.slice(1), ...RH_SWAP_ASSETS_V2_QUEUED];
 const BASE_SWAP_ASSETS: readonly Address[] = [BASE_USDC, BASE_USDT, BASE_EURC, NATIVE];
 const ETHEREUM_SWAP_ASSETS: readonly Address[] = [ETH_USDC, ETH_USDT, ETH_USDG, ETH_EURC, NATIVE];
+/** Elysium: native HYPE is address(0). */
+const ELYSIUM_SWAP_ASSETS: readonly Address[] = [ELY_USDC, NATIVE, ELY_KNTQ];
+/** BNB Chain: native BNB is address(0). BDX has no pool deep enough to swap through. */
+const BNB_SWAP_ASSETS: readonly Address[] = [BNB_USDT, BNB_USDC, NATIVE];
 
 /** The assets a new swap can go between on a chain (the current router's list; the app's VAULT_SWAP_ASSETS). */
 export function vaultSwapAssets(chainId: number): readonly Address[] {
+  if (pqOn(chainId)) return routerPq(chainId)?.assets ?? [];
+  // a chain whose vault moved takes new swaps through its post-quantum router alone
+  if (movedToPq(chainId)) return [];
   if (chainId === 4663) {
     return v3On(4663) ? RH_SWAP_ASSETS_V3 : VAULT_SWAP_V2_ROUTER[4663] ? [...RH_SWAP_ASSETS_V2, ...RH_SWAP_ASSETS_V2_QUEUED] : RH_SWAP_ASSETS_V1;
   }
   if (chainId === 4217) return TEMPO_SWAP_ASSETS;
   if (chainId === 8453) return v3On(8453) ? BASE_SWAP_ASSETS : [];
   if (chainId === 1) return v3On(1) ? ETHEREUM_SWAP_ASSETS : [];
+  if (chainId === 99901) return v3On(99901) ? ELYSIUM_SWAP_ASSETS : [];
   return [];
 }
 
@@ -446,6 +606,12 @@ export type SwapRouter = {
   quoter?: Address | null;
   /** Assets offered only once they open on chain (offeredSwapAssets). */
   gated?: readonly Address[];
+  /**
+   * Set on a router bound to the chain's post-quantum vault: its proofs are post-quantum, a
+   * swap through it goes out through GloamProofStage (swapStagePlan) with a placeholder
+   * refund proof, and its notes, spends and escrows are read on that vault.
+   */
+  pq?: true;
 };
 
 /** v3 on a chain, deployed or not: the switches decide when anything uses it. */
@@ -455,6 +621,7 @@ function routerV3(chainId: number): SwapRouter | null {
   if (chainId === 4217) return { address, venue: "tempo", version: 3, pools: [], maxHops: 0, weth: null, assets: TEMPO_SWAP_ASSETS, quoter: null };
   if (chainId === 8453) return { address, venue: "v4", version: 3, pools: BASE_SWAP_POOLS, maxHops: 3, weth: BASE_WETH, assets: BASE_SWAP_ASSETS, quoter: BASE_V4_QUOTER };
   if (chainId === 1) return { address, venue: "v4", version: 3, pools: ETHEREUM_SWAP_POOLS, maxHops: 3, weth: ETH_WETH, assets: ETHEREUM_SWAP_ASSETS, quoter: ETHEREUM_V4_QUOTER };
+  if (chainId === 99901) return { address, venue: "v4", version: 3, pools: ELYSIUM_SWAP_POOLS, maxHops: 3, weth: ELY_WHYPE, assets: ELYSIUM_SWAP_ASSETS, quoter: ELYSIUM_V4_QUOTER };
   return {
     address,
     venue: "v4",
@@ -469,10 +636,24 @@ function routerV3(chainId: number): SwapRouter | null {
   };
 }
 
+/**
+ * The post-quantum router on a chain, deployed or not: v3's, bound to the post-quantum vault.
+ * BNB Chain has no v3: its router is GloamVaultSwapV4c over its own pools.
+ */
+function routerPq(chainId: number): SwapRouter | null {
+  const address = VAULT_SWAP_PQ_ADDRESS[chainId];
+  if (address && chainId === 56) {
+    return { address, venue: "v4", version: 3, pools: BNB_SWAP_POOLS, maxHops: 3, weth: BNB_WBNB, assets: BNB_SWAP_ASSETS, quoter: BNB_V4_QUOTER, pq: true };
+  }
+  const v3 = routerV3(chainId);
+  return address && v3 ? { ...v3, address, pq: true } : null;
+}
+
 /** Every router on a chain, the newest first. */
 function routerList(chainId: number): SwapRouter[] {
+  const pq = pqOn(chainId) ? [routerPq(chainId)!] : [];
   const v3 = v3On(chainId) ? [routerV3(chainId)!] : [];
-  return [...v3, ...olderRouters(chainId)];
+  return [...pq, ...v3, ...olderRouters(chainId)];
 }
 
 function olderRouters(chainId: number): SwapRouter[] {
@@ -497,10 +678,15 @@ function olderRouters(chainId: number): SwapRouter[] {
  * swap used). null while swaps are off on the chain, or for an unknown address.
  */
 export function swapRouterFor(chainId: number, address?: string | null): SwapRouter | null {
-  const current = vaultSwapRouter(chainId);
+  const pq = pqOn(chainId) ? routerPq(chainId) : null;
+  // the post-quantum router: by its address, or for new swaps while it is on
+  if (pq && (!address || same(address, pq.address))) return pq;
+  const current = oldVaultRouter(chainId);
   if (!current) return null;
-  const all = routerList(chainId);
+  const all = routerList(chainId).filter((r) => !r.pq);
   if (!all.length) return null;
+  // The old vault's routers take no new swaps once the chain's vault moved; a refund or an exit names its router.
+  if (!address && movedToPq(chainId)) return null;
   if (!address || same(address, current)) return { ...all[0]!, address: current };
   return all.find((r) => same(r.address, address)) ?? null;
 }
@@ -511,10 +697,10 @@ export function swapRouterFor(chainId: number, address?: string | null): SwapRou
  * swaps are off there. For the contract list on /verify.
  */
 export function swapRoutersOn(chainId: number): SwapRouter[] {
-  const current = vaultSwapRouter(chainId);
-  if (!current) return [];
-  const all = routerList(chainId);
-  return all.map((r, i) => (i === 0 ? { ...r, address: current } : r));
+  const current = oldVaultRouter(chainId);
+  const pq = pqOn(chainId) ? routerPq(chainId) : null;
+  const old = current ? routerList(chainId).filter((r) => !r.pq).map((r, i) => (i === 0 ? { ...r, address: current } : r)) : [];
+  return pq ? [pq, ...old] : old;
 }
 
 export function isSwapAsset(chainId: number, asset: string, router?: string | null): boolean {
@@ -522,15 +708,30 @@ export function isSwapAsset(chainId: number, asset: string, router?: string | nu
   return list.some((a) => same(a, asset));
 }
 
+/** Whether a new swap may land in `asset`: a swap asset that is not sell-only (isSwapSellOnly). */
+export function isSwapTarget(chainId: number, asset: string, router?: string | null): boolean {
+  return isSwapAsset(chainId, asset, router) && !isSwapSellOnly(chainId, asset);
+}
+
 /**
  * How far below the quote the swap asks, in basis points. The trade must
  * cost no more than what arrives, or it reverts whole and nothing moves; the
  * part it does not use goes to the treasury. GLOAM moves, stablecoins barely.
  * Off Robinhood Chain, a swap between two dollars asks the thinner buffer too.
+ * On Robinhood Chain, ETH to or from USDG asks 0.2%: they trade in one deep
+ * pool (0.0087% fee). GLOAM and the other tokens there keep 0.5%.
  */
 export function swapBufferBps(chainId: number, assetIn?: Address, assetOut?: Address): number {
   if (chainId === 4217) return 10;
-  return chainId !== 4663 && isDollar(assetIn) && isDollar(assetOut) ? 10 : 50;
+  if (chainId === 4663) return rhEthUsdg(assetIn, assetOut) ? 20 : 50;
+  return isDollar(assetIn) && isDollar(assetOut) ? 10 : 50;
+}
+
+/** ETH (native or WETH) to or from USDG on Robinhood Chain. */
+function rhEthUsdg(a?: Address, b?: Address): boolean {
+  const eth = (x?: Address) => Boolean(x) && (same(x!, NATIVE) || same(x!, RH_WETH));
+  const usdg = (x?: Address) => Boolean(x) && same(x!, RH_USDG);
+  return (eth(a) && usdg(b)) || (usdg(a) && eth(b));
 }
 
 // ---------------------------------------------------------------- contract
@@ -1287,7 +1488,8 @@ export function valueGapBps(payUsd: number, getUsd: number): number | null {
   return Math.max(0, Math.round((1 - getUsd / payUsd) * 10_000));
 }
 
-const CHECKED_CHAINS: readonly number[] = [8453, 1];
+/** Base, Ethereum, Elysium and BNB Chain: pools there run thin past a few hundred dollars. */
+const CHECKED_CHAINS: readonly number[] = [8453, 1, 99901, 56];
 
 /** Whether quotes on a chain are held to IMPACT_STOP_BPS and PEG_STOP_BPS. */
 export function swapChecked(chainId: number): boolean {
@@ -1314,6 +1516,7 @@ export class SwapQuoteRefused extends Error {
   }
 }
 
+export const SWAP_SELL_ONLY_MESSAGE = "Gloam no longer takes new deposits of that token, so a swap can't land in it. Swap out of it to USDG or ETH.";
 export const SWAP_TOO_THIN = "This pool is too thin for that amount.";
 export const SWAP_OFF_PEG = "These two are too far apart right now. Nothing was swapped.";
 
@@ -1333,12 +1536,15 @@ export type SwapAsk = {
 
 export async function planVaultSwap(client: PublicClient, chainId: number, p: SwapAsk): Promise<SwapPlan> {
   const r = swapRouterFor(chainId, p.router);
+  if (r && !takesNewSwaps(chainId, r)) throw new Error(SWAP_ROUTER_OLD_MESSAGE);
   if (!r) {
     const id = elysiumChainId();
     if ((id !== null && chainId === id) || chainId === ELYSIUM_TESTNET_CHAIN_ID) throw new Error("Private swaps are not on Elysium yet.");
     if (chainId === BNB_MAINNET_CHAIN_ID) throw new Error("Private swaps are not on BNB Chain yet.");
+    if (chainId === ARC_MAINNET_CHAIN_ID) throw new Error("Private swaps are not on Arc yet.");
     throw new Error("Private swaps are not live on this network yet.");
   }
+  if (isSwapSellOnly(chainId, p.assetOut)) throw new Error(SWAP_SELL_ONLY_MESSAGE);
   if (!isSwapAsset(chainId, p.assetIn, r.address) || !isSwapAsset(chainId, p.assetOut, r.address)) {
     throw new Error("There is no swap between these two yet.");
   }
@@ -1507,24 +1713,35 @@ export function hasSwapFloor(chainId: number): boolean {
 
 const SWAP_GAS_FIRST_HOP = 1_700_000n;
 const SWAP_GAS_NEXT_HOP = 60_000n;
+/**
+ * A swap through a post-quantum router on Ethereum, measured on a fork with real proofs
+ * (contracts/test/fork/PQSwapStageFork.t.sol): two writes of two parts each, about 10.8M
+ * gas apiece, then forward() at about 14.4M in one hop. A little over the 36.0M seen.
+ */
+const PQ_SWAP_GAS_FIRST_HOP = 36_500_000n;
 
-/** Gas one swap costs the relay, by hops. */
-export function swapGasUnits(hops: number): bigint {
-  return SWAP_GAS_FIRST_HOP + SWAP_GAS_NEXT_HOP * BigInt(Math.max(0, hops - 1));
+/** Gas one swap costs the relay, by hops; `pq` for one through a post-quantum router (written in parts first). */
+export function swapGasUnits(hops: number, pq = false): bigint {
+  return (pq ? PQ_SWAP_GAS_FIRST_HOP : SWAP_GAS_FIRST_HOP) + SWAP_GAS_NEXT_HOP * BigInt(Math.max(0, hops - 1));
 }
 
 /** The private send that sets part of a note aside before a swap. */
 export const SPLIT_GAS_UNITS = 1_800_000n;
+/**
+ * The same on a post-quantum vault: a private send (about 10.2M on an Ethereum fork,
+ * DEPLOY-PQ.md) with one part written first (about 5.3M).
+ */
+export const PQ_SPLIT_GAS_UNITS = 16_000_000n;
 
 /** What a swap's vault fee is weighed against: the swap, and the split when there is one. */
-export function swapFloorGas(hops: number, split: boolean): bigint {
-  return swapGasUnits(hops) + (split ? SPLIT_GAS_UNITS : 0n);
+export function swapFloorGas(hops: number, split: boolean, pq = false): bigint {
+  return swapGasUnits(hops, pq) + (split ? (pq ? PQ_SPLIT_GAS_UNITS : SPLIT_GAS_UNITS) : 0n);
 }
 
 /** The smallest swap, in dollars, whose vault fee covers its gas. Infinity while the vault takes no fee. */
-export function smallestSwapUsd(p: { gasPriceWei: bigint; ethUsd: number; feeBps: number; hops: number }): number {
+export function smallestSwapUsd(p: { gasPriceWei: bigint; ethUsd: number; feeBps: number; hops: number; pq?: boolean }): number {
   if (p.feeBps <= 0) return Number.POSITIVE_INFINITY;
-  const gasUsd = (Number(swapGasUnits(p.hops) * p.gasPriceWei) / 1e18) * p.ethUsd;
+  const gasUsd = (Number(swapGasUnits(p.hops, p.pq ?? false) * p.gasPriceWei) / 1e18) * p.ethUsd;
   return (gasUsd * 10_000) / p.feeBps;
 }
 

@@ -1,14 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
-import { VAULT_SWAP_V2_ROUTER, swapV3Live } from "@/lib/vaultSwap";
+import { VAULT_SWAP_V2_ROUTER, pqSwapsLiveAnywhere, swapNewestLive } from "@/lib/vaultSwap";
+import { ELYSIUM_ENABLED } from "@/lib/elysium";
+import { BNB_ENABLED } from "@/lib/bnb";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 /** Private swaps v2 on Robinhood Chain (lib/vaultSwap VAULT_SWAP_V2_ROUTER): the page follows the switch. */
 const V2 = Boolean(VAULT_SWAP_V2_ROUTER[4663]);
-/** Private swaps v3 (lib/vaultSwap VAULT_SWAP_V3_LIVE): the page follows each chain's switch. */
-const V3_NEW_CHAINS = [...(swapV3Live(8453) ? ["Base"] : []), ...(swapV3Live(1) ? ["Ethereum"] : [])];
-const V3 = swapV3Live(4663) || swapV3Live(4217) || V3_NEW_CHAINS.length > 0;
+/**
+ * The newest routers (lib/vaultSwap swapNewestLive: v3, or v3 bound to the post-quantum vault
+ * once NEXT_PUBLIC_PQ_SWAPS is on): the page follows each chain's switch.
+ */
+const V3_NEW_CHAINS = [...(swapNewestLive(8453) ? ["Base"] : []), ...(swapNewestLive(1) ? ["Ethereum"] : []), ...(ELYSIUM_ENABLED && swapNewestLive(99901) ? ["Elysium"] : []), ...(BNB_ENABLED && swapNewestLive(56) ? ["BNB Chain"] : [])];
+const and = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const V3 = swapNewestLive(4663) || swapNewestLive(4217) || V3_NEW_CHAINS.length > 0;
+/** New swaps go through a router bound to a post-quantum vault somewhere: they are sent in parts. */
+const PQ_SWAPS = pqSwapsLiveAnywhere();
 
 export const metadata: Metadata = {
   title: "Threat model",
@@ -30,7 +39,7 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   {
     who: "Anyone posting to the payment board",
     can: "Post any message under any payment from their own wallet, up to the board's 8 KB limit, as often as they pay gas for. The relay's caps (2 KB a message, and limits per sender, per payment and per IP address) only cover messages the relay sends. The board has no owner and keeps every message, so junk makes your inbox scan read and try more of them.",
-    cannot: "Make a message count as a payment. The app and the SDK count one only when its code opens the commitment it names, and that note is in the vault and unspent. Anything else is skipped.",
+    cannot: "Make a message count as a payment. The app and the SDK count one only when its code opens the commitment it names, and that note is in the vault and unspent. Anything else is skipped. That check is made in your browser, so a message, real or made up, changes nothing your app asks an RPC.",
   },
   {
     who: "The swap routers",
@@ -51,8 +60,8 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   },
   {
     who: "RPC providers",
-    can: "See the reads the app makes through them, including a check on whether one specific payment has been spent.",
-    cannot: "See note secrets, or anything the chain does not already show.",
+    can: "See your IP address read the vault's and the payment board's logs, which every visitor's app reads the same way, and the transactions you send or wait on, such as your own deposit or a payment you just made.",
+    cannot: "Learn which notes are yours from a balance sync or a payment check. Your browser keeps each vault's spends and notes from its public logs and checks your notes against them itself, so it never asks an RPC about one note. They never see note secrets.",
   },
   {
     who: "The Gloam team and contract owner",
@@ -61,8 +70,8 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   },
   {
     who: "Someone who pays you",
-    can: "Spend the payment back before you claim it, since they made its secret.",
-    cannot: "Take it back once you have claimed it. Claiming moves it into a new note only you know.",
+    can: "Spend the payment back before you secure it, since they made its secret. Securing runs while the app is open. A payroll sender keeps the secret to each payment until its payee secures it.",
+    cannot: "Take it back once you have secured it. Securing moves it into a new note only you know.",
   },
   {
     who: "Anyone holding a claim link",
@@ -87,7 +96,9 @@ const ACTORS: { who: string; can: string; cannot: string }[] = [
   {
     who: "Whoever ran the trusted setup",
     can: "On the Robinhood Chain and Tempo testnets, where the dev keys had one contributor, forge proofs if they kept its secret, and so drain the test pool.",
-    cannot: "Do the same on mainnet, provided one of the 13 contributors to the mainnet ceremony destroyed their secret.",
+    cannot: PQ_MAINNET
+      ? "Forge proofs for the new mainnet vaults, which use no trusted setup. Or for the old mainnet vaults, which hold the notes not yet moved, provided one of the 13 contributors to the mainnet ceremony destroyed their secret."
+      : "Do the same on mainnet, provided one of the 13 contributors to the mainnet ceremony destroyed their secret.",
   },
 ];
 
@@ -175,14 +186,16 @@ export default function DocsThreatModelPage() {
         a one-time escrow, the router trades it on a public DEX for an exact amount, and
         the output goes back into the vault as a new note. The relay sends it, so no
         wallet shows. The tokens, the amounts and the timing are public.
+        {PQ_SWAPS &&
+          " On a post-quantum vault the swap's proof is too large for one transaction, so the relay first writes part of the call through GloamProofStage, which holds no funds and moves nothing. A wrong, missing or reordered part only makes a call the vault refuses, and a part on its own does nothing."}
       </p>
       {V2 ? (
         <p>
           <strong>What a router trusts.</strong>{" "}
-          No router can be upgraded, and no owner function moves money. On {["Robinhood Chain", ...V3_NEW_CHAINS].join(" and ")} the router trades only
+          No router can be upgraded, and no owner function moves money. On {and(["Robinhood Chain", ...V3_NEW_CHAINS])} the router trades only
           on Uniswap v4 pools on its allowlist. Its owner can add one only by queueing it, usable 3 days later and public on
           chain from the start, and can take one off at once; the owner can do nothing else. A swap names its route in its
-          escrow address, so no pool added later can enter it. {swapV3Live(4663) ? "A note can be ETH or WETH, and the router converts at a route's ends exactly what a pool holding the other form trades." : "ETH sits in the vault as WETH, and the router unwraps or wraps exactly what a pool holding ETH trades."}{" "}
+          escrow address, so no pool added later can enter it. {swapNewestLive(4663) ? "A note can be ETH or WETH, and the router converts at a route's ends exactly what a pool holding the other form trades." : "ETH sits in the vault as WETH, and the router unwraps or wraps exactly what a pool holding ETH trades."}{" "}
           On Tempo it trades only on Tempo&apos;s stablecoin exchange. These
           venues, and a pool&apos;s hook, are outside code. The router checks that it received the full output and paid no
           more than arrived from the vault, so the worst a venue or hook can do is make a swap fail or keep its buffer,
@@ -201,7 +214,7 @@ export default function DocsThreatModelPage() {
       )}
       <p>
         <strong>Price moves.</strong> The swap asks a little below the quote (0.5% on
-        Robinhood Chain, 0.1% on Tempo{V3_NEW_CHAINS.length > 0 ? `, and on ${V3_NEW_CHAINS.join(" and ")} 0.1% between two dollar stablecoins and 0.5% otherwise` : ""}). The app prices the swap again just before it goes
+        Robinhood Chain, 0.1% on Tempo{V3_NEW_CHAINS.length > 0 ? `, and on ${and(V3_NEW_CHAINS)} 0.1% between two dollar stablecoins and 0.5% otherwise` : ""}). The app prices the swap again just before it goes
         and binds the new note to an exact amount: the better of that price and the quote
         the person saw. The router delivers exactly that amount or nothing. A trader who
         moves the price before the swap lands can take up to the buffer, which would
@@ -210,12 +223,12 @@ export default function DocsThreatModelPage() {
       {V3_NEW_CHAINS.length > 0 && (
         <p>
           <strong>Thin pools and stablecoin pegs.</strong> A pool that runs out of liquidity near the market price keeps
-          filling further and further from it. On {V3_NEW_CHAINS.join(" and ")} the app refuses a quote that moves its pool by
+          filling further and further from it. On {and(V3_NEW_CHAINS)} the app refuses a quote that moves its pool by
           more than 2%, or that gives under 98 cents on the dollar between two dollar stablecoins, and it warns before that.
           These checks are in the app, not the router: the router only holds a swap to the amount the person agreed to.
         </p>
       )}
-      {swapV3Live(1) && (
+      {swapNewestLive(1) && (
         <p>
           <strong>Ethereum before a swap lands.</strong> A swap can be seen before it lands, by searchers at the least,
           so a trader can take its buffer, and anyone can send its first step on its own for a few cents. Neither can change
@@ -251,8 +264,11 @@ export default function DocsThreatModelPage() {
       <p>
         <strong>Limits and blocks.</strong> The new note and the refund note are deposits,
         so the deposit limits apply. If the vault is full for that token, a refund
-        waits at the escrow until there is room. The app shows it as held, outside the
-        balance, and keeps trying on each sync. If a token issuer blocks the treasury,
+        waits at the escrow until there is room. The vault&apos;s owner can lower a limit
+        at once (raising one waits on the timelock), so a lowered limit can hold a refund
+        too. The relay sends a new swap only while its refund note fits the limit as it
+        stands. The app shows a held refund as held, outside the balance, and keeps
+        trying on each sync. If a token issuer blocks the treasury,
         what it cannot take stays in the router; it never stops a swap or a refund.
       </p>
       {V3 && (
@@ -276,18 +292,25 @@ export default function DocsThreatModelPage() {
         adding an asset. A harmful change, such as a bad verifier, gives everyone three
         days to cash out first. On the mainnet vault the owner can also lower deposit
         limits at once, down to zero. That can stop new deposits during an incident,
-        never withdrawals or private sends. The owner is a single wallet (
-        <code>0x76b7E410a227c888aBD2Bdc24Ee32E094B0FD4D8</code>); since 24 October
-        cash-out fees go to a separate treasury wallet. A multisig is planned.
+        never withdrawals or private sends. On mainnet the owner is the owner guard below,
+        run by the Gloam Owner Safe, which needs 2 of 3 signatures
+        {ELYSIUM_ENABLED ? (
+          <>
+            {" "}(on Elysium, by the owner wallet <code>0x76b7E410a227c888aBD2Bdc24Ee32E094B0FD4D8</code> until
+            Safe runs there)
+          </>
+        ) : null}
+        . Since 24 October cash-out fees go to a separate treasury wallet.
       </p>
       <p>
-        <strong>The owner guard.</strong> Each mainnet vault&apos;s ownership moves to
-        VaultOwnerGuard, a small contract with no upgrade path that forwards deposit limit
-        and fee changes and the sweep of coin sent by mistake, and nothing else. On a vault
-        the guard holds, limits and fees work as above, but its proof checkers can never be replaced and its ownership can never
-        move again, by anyone, the team included. The paragraph above describes a vault the
-        guard does not hold yet. To see which applies, read <code>owner()</code> on the
-        vault, or check <Link href="/verify">Verify</Link>.
+        <strong>The owner guard.</strong> A VaultOwnerGuard holds each mainnet vault
+        {PQ_MAINNET ? ", the original and post-quantum vaults alike" : ""}: a small contract
+        with no upgrade path that forwards deposit limit and fee changes and the sweep of coin
+        sent by mistake, and nothing else. On a vault the guard holds, limits and fees work as
+        above, but its proof checkers can never be replaced and its ownership can never move
+        again, by anyone, the team included. A testnet vault can still be held by the owner
+        wallet directly, as the paragraph above describes. To see which applies, read{" "}
+        <code>owner()</code> on the vault, or check <Link href="/verify#contracts">Verify</Link>.
       </p>
       <p>
         That has a cost. A bug in a proof checker could not be patched in place on such a
@@ -336,8 +359,30 @@ export default function DocsThreatModelPage() {
 
       <h2 id="assumptions">What we assume</h2>
       <ul>
-        <li>Groth16 and the Poseidon hash are sound, and our circuits enforce what we say they do.</li>
-        <li>At least one contributor to the mainnet trusted setup destroys their secret.</li>
+        {PQ_MAINNET ? (
+          <>
+            <li>
+              The post-quantum proof system (Spartan sumchecks and a hiding Reed-Solomon commitment,
+              hashed with Keccak, over the BN254 scalar field) and the Poseidon hash are sound, and our
+              circuits enforce what we say they do. The new vaults need no trusted setup.
+            </li>
+            <li>
+              For notes still in the old vaults: Groth16 is sound, and at least one contributor to the
+              mainnet trusted setup destroyed their secret. The Ethereum Foundation said on 6 December
+              2026 that BN254, the curve under these proofs, should be treated as insecure, which is why
+              new deposits go to the new vaults and old notes can move across.
+            </li>
+            <li>
+              Shareable proofs (funds, payment, payroll total) are still Groth16 on BN254 with the
+              ceremony&apos;s final keys, checked off chain, so they rest on the same two assumptions.
+            </li>
+          </>
+        ) : (
+          <>
+            <li>Groth16 and the Poseidon hash are sound, and our circuits enforce what we say they do.</li>
+            <li>At least one contributor to the mainnet trusted setup destroys their secret.</li>
+          </>
+        )}
         <li>Tempo, Robinhood Chain and the stablecoin contracts behave as documented.</li>
         <li>The browser&apos;s built-in cryptography is correct, and the device is not compromised.</li>
       </ul>
@@ -351,8 +396,11 @@ export default function DocsThreatModelPage() {
         <li>
           <strong>External review covers the vault only.</strong> Kann Audits reviewed the vault
           contracts (<Link href="/security">report, 1 November 2026</Link>) and found no Critical, High or Medium issues.
-          Its findings are acknowledged and not fixed; changes land in the next vault.
-          The swap routers, circuits, app and relay were not part of it. Before that
+          {PQ_MAINNET
+            ? " The new vaults run the same vault code with new verifiers, so none of its findings is fixed in them; some no longer apply because an owner guard holds each vault, and the security page gives each one's status. The post-quantum verifiers, the move routers and GloamProofStage came later and were not part of it, and no outside firm has reviewed them yet."
+            : " Its findings are acknowledged and not fixed; changes land in the next vault."}{" "}
+          The swap routers, circuits, app and relay were not part of it.{" "}
+          Before that
           came several internal rounds, with fixes deployed. The pre-mainnet review
           finished on 20 October 2026 with no Critical or High findings open.
         </li>
@@ -361,18 +409,23 @@ export default function DocsThreatModelPage() {
           few notes to hide among at first. Few people use the testnet vaults either.
         </li>
         <li>
-          <strong>Dev-ceremony keys on testnet.</strong> Testnet proving keys had one
-          contributor, so testnet is for practice only. Mainnet uses the final keys
-          from the 13-contributor ceremony.
+          <strong>Dev-ceremony keys on testnet.</strong> The Robinhood Chain and Tempo
+          testnets&apos; proving keys had one contributor, so they are for practice only.{" "}
+          {PQ_MAINNET
+            ? "The new mainnet vaults have no proving keys; the old ones use the final keys from the 13-contributor ceremony."
+            : "Mainnet uses the final keys from the 13-contributor ceremony."}
         </li>
         <li>
-          <strong>Read metadata.</strong> Checking whether a specific payment was spent
-          goes through a public RPC, which can tie your IP address to that payment.
+          <strong>Read metadata.</strong> The public RPCs see your IP address wait on
+          the transactions you send, which can tie it to a deposit or a payment you make.
+          Balance syncs and payment checks name no note: your browser checks them
+          against the vault&apos;s logs it keeps.
         </li>
         <li>
-          <strong>Single-wallet owner.</strong> One wallet is the owner. Cash-out
-          fees go to a separate treasury wallet since 24 October. A multisig is
-          planned.
+          <strong>A team-run owner.</strong> The Gloam Owner Safe, 2 of 3, runs the
+          owner guards{ELYSIUM_ENABLED ? ", and the owner wallet on Elysium until Safe runs there" : ""}.
+          Through them it can change deposit limits and the fee, never a proof checker
+          or a balance. Cash-out fees go to a separate treasury wallet since 24 October.
         </li>
         <li>
           <strong>Team-run relayer.</strong> The Gloam team runs the relayer at launch.

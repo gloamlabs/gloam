@@ -45,6 +45,7 @@ env.NEXT_PUBLIC_SOLANA_RINGS_NETWORK = "mainnet";
 env.NEXT_PUBLIC_SOLANA_BRIDGE_IN = "1";
 env.NEXT_PUBLIC_SOLANA_ZCASH_IN = "1";
 delete env.CHAINALYSIS_API_KEY;
+env.SCREENING_CHAINALYSIS_ORACLE = "0"; // no live Ethereum read: selftest-screening-oracle covers the oracle
 delete env.NEAR_INTENTS_API_KEY;
 
 const addr = await import("../src/lib/zcashAddress");
@@ -159,7 +160,7 @@ const askedDry = { ...askedReal, dry: true, refundTo: String(fx.dryQuote.quoteRe
 // ---------------------------------------------------------------- refusals and status words
 
 {
-  ok(zc.zcashRefusal(fx.refusals.tooLow.body.message) === "That's under NEAR Intents' minimum from Zcash. Send at least 0.00132 ZEC.", "under 1Click's minimum: says the exact least, never rounded down");
+  ok(zc.zcashRefusal(fx.refusals.tooLow.body.message) === "That's under the minimum from Zcash. Send at least 0.00132 ZEC.", "under 1Click's minimum: says the exact least, never rounded down");
   ok(/transparent one, starting with t1 or t3/.test(zc.zcashRefusal(fx.refusals.refundSapling.body.message) ?? "") && zc.zcashRefusal(fx.refusals.refundUnified.body.message) === zc.zcashRefusal(fx.refusals.refundSapling.body.message), "a refund address 1Click won't take: asks for a transparent one");
   ok(/minimum of \$1,000/.test(zc.zcashRefusal("Temporary swap limits: minimum swap amount is $1,000") ?? "") && /no route/.test(zc.zcashRefusal("No quotes found") ?? ""), "its other limits and no route, in words");
   ok(zc.zcashRefusal("Internal server error") === null, "no reason worth naming: the caller says try again");
@@ -209,8 +210,7 @@ const askedDry = { ...askedReal, dry: true, refundTo: String(fx.dryQuote.quoteRe
   store.setItem(key, JSON.stringify({ ...t, via: undefined }));
   ok(bridgeIn.loadTracked(store, key) === null, "without its mark, a correlation id isn't Relay's id: no transfer");
 
-  ok(bridgeIn.providerName(t) === "NEAR Intents" && bridgeIn.providerName(relayT) === "Relay", "who returns a refund is named");
-  ok(bridgeIn.refundPlace(t) === "your Zcash address", "and where it goes back to");
+  ok(bridgeIn.refundPlace(t) === "your Zcash address", "where a refund goes back to");
 
   const R = bridgeIn.flowReducer;
   type F = import("../src/lib/solanaRings/bridgeIn").Flow;
@@ -383,8 +383,11 @@ const realFetch = globalThis.fetch;
   const lib = readFileSync(new URL("../src/lib/solanaRings/zcashIn.ts", import.meta.url), "utf8");
   const form = sheet.slice(sheet.indexOf("function ZcashForm("), sheet.indexOf("function Tracking("));
   ok(form.length > 1000 && !/\bbridged\b/i.test(form) && !/\bbridged\b/i.test(note), "\"bridged\" is no label in the Zcash form or its note");
+  // Comments may name the carrier; the words on screen never do.
+  const copyOf = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   for (const [name, text] of [["sheet", sheet], ["zcashIn", lib]] as const) {
     ok(!/—/.test(text) && !/happy to/i.test(text), `no em dash and no stock phrases (${name})`);
+    ok(!/\b(NEAR|Relay|1Click)\b/.test(copyOf(text)), `no provider named on screen (${name})`);
   }
   ok(/zcashInVisible\(session\.network\) && ready\.zec === true/.test(sheet), "the sheet offers Zcash only with its flag on and ZEC set up");
   ok(/\/api\/bridge\/solana-zcash\?depositAddress=/.test(sheet) && /t\.via === "near"/.test(sheet), "a NEAR Intents transfer is followed through its own status route");

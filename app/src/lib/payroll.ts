@@ -40,7 +40,8 @@ import { buildNotePackage, decodeNotePackage, encodeNotePackage } from "@/lib/no
 import type { PayrollNote } from "@/lib/proofs";
 import { readAmountText } from "@/lib/amountText";
 import { walletErrorForPeople } from "@/lib/walletErrors";
-import { encryptTicketForTag, isReceiveTag, isValidReceiveTag } from "@/lib/receiveTag";
+import { encryptTicketForTag, isPayableReceiveTag, isReceiveTag, isShortAddress, isValidReceiveTag, resolvePayAddress } from "@/lib/receiveTag";
+import { walletChangeIv } from "@/lib/walletNotes";
 import { nameFromPayInput } from "@/lib/gloamNames";
 import { ticketToMemoBytes } from "@/lib/payMemo";
 import { cleanPaymentNote } from "@/lib/paymentNote";
@@ -63,6 +64,7 @@ import {
   type LocalNote,
 } from "@/lib/shield";
 import { accountShown, SIGNED_OUT_MESSAGE } from "@/lib/accountSlot";
+import type { StoredApproval } from "@/lib/payrollApproval";
 
 // ------------------------------------------------------------------ types
 
@@ -82,7 +84,7 @@ export type PayrollRowStatus =
 export type PayrollRow = {
   id: string;
   name: string;
-  /** Gloam address (gloamr1…) or "" for a claim link */
+  /** Gloam address (gloamr2… or gloamr1…) or "" for a claim link */
   recipient: string;
   kind: PayeeKind;
   /** The Gloam name the list gave ("ada" for "@ada"); `recipient` is the address it held when the run was made. */
@@ -132,6 +134,8 @@ export type PayrollBatch = {
   /** Set when the run pays a saved schedule (lib/payrollSchedule): which one, and for which payday. */
   scheduleId?: string;
   payday?: string;
+  /** A second person's signed approval of this exact run (lib/payrollApproval), when approvals are on. */
+  approval?: StoredApproval;
 };
 
 export type DraftRow = {
@@ -350,7 +354,8 @@ export function parsePayrollCsv(text: string, asset: Address): { rows: DraftRow[
     let kind: PayeeKind = "link";
     let payName: string | undefined;
     if (!error && recipient) {
-      if (isValidReceiveTag(recipient)) {
+      if (isPayableReceiveTag(recipient)) {
+        // a short address (gloamr3) is read from Base and checked before the run proves anything
         kind = "gloam";
       } else if (nameFromPayInput(recipient)) {
         // a Gloam name: paid like a Gloam address once it is looked up
@@ -363,7 +368,7 @@ export function parsePayrollCsv(text: string, asset: Address): { rows: DraftRow[
       } else if (/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
         error = "That is a public wallet, paying it would show the amount. Use their Gloam address, or leave it blank for a claim link.";
       } else {
-        error = "Not a Gloam address or name (they start with gloamr1 or @). Leave it blank to send a claim link.";
+        error = "Not a Gloam address or name (they start with gloamr or @). Leave it blank to send a claim link.";
       }
     }
     // the same reader as every amount field: "1,25" or "-1" is a row error, never 125 or 1
@@ -591,6 +596,13 @@ export type PayrollEngineDeps = {
   /** The vault tree and the prover: the app's own unless a test passes its own (scripts/selftest-payroll.mts). */
   syncTree?: () => Promise<SyncedTree | null>;
   prove?: (input: TransferWitness["circomInput"]) => Promise<{ proofBytes: Hex }>;
+  /**
+   * Approvals (lib/payrollApproval approvalGate): why this run may not build a
+   * new payment, or null when it may. Asked once per run, before the first
+   * payment is proven; a payment already on record still settles or goes out
+   * again as it was. Left out when approvals are off, so nothing changes.
+   */
+  approval?: (batch: PayrollBatch) => Promise<string | null>;
 };
 
 export class PayrollStop extends Error {}
@@ -726,6 +738,24 @@ export function runNetworkProblem(batch: Pick<PayrollBatch, "chainId" | "pool">,
   return null;
 }
 
+/**
+ * Reads every short Gloam address (gloamr3) the run still has to pay, so a payment is
+ * never proven for one that doesn't lead to a whole address. Throws a plain message
+ * naming the first person whose address doesn't resolve. Each read is cached, so
+ * sealing their payment later reads nothing again.
+ */
+export async function resolveShortRecipients(batch: Pick<PayrollBatch, "rows">): Promise<void> {
+  for (const row of batch.rows) {
+    if (row.status === "paid" || row.status === "failed" || !isShortAddress(row.recipient)) continue;
+    try {
+      await resolvePayAddress(row.recipient);
+    } catch (e) {
+      const why = e instanceof Error ? e.message : "It could not be read.";
+      throw new Error(`${row.name}'s short Gloam address didn't check out. Nothing was sent. ${why}`);
+    }
+  }
+}
+
 async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<PayrollBatch> {
   const { client } = deps;
   // before anything is read: a resume checks its sent payments on the run's own chain
@@ -743,9 +773,16 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
       const s = byId.get(row.id);
       if (s) takeStored(row, s);
     }
+    // an approval saved since this copy was read (lib/payrollApprovalStore attachApproval)
+    if (stored.approval) batch.approval = stored.approval;
   }
+  // Short addresses (gloamr3) still to be paid are read from Base and checked first: one
+  // that doesn't resolve stops the run here, before anything is approved, proven or sent.
+  await resolveShortRecipients(batch);
   batch.status = "running";
   await emit();
+  /** The approval checked out for this run (deps.approval): asked once, before the first new payment. */
+  let approved = !deps.approval;
 
   try {
     for (const row of batch.rows) {
@@ -767,6 +804,14 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
         }
         if (outcome === "dead") discardDead(row);
         // Still pending past its window: payRow sends that same payment again.
+      }
+
+      // Nothing new is proven or sent until the run's approval checks out. A payment on
+      // record goes out again as it was: it can only land once, and it was built approved.
+      if (!approved && !row.spendNullifier) {
+        const refused = await deps.approval!(batch);
+        if (refused) throw new Error(refused);
+        approved = true;
       }
 
       await payRow(batch, row, deps, emit);
@@ -1058,7 +1103,11 @@ async function payRow(
           seed: w.paymentNote.seed,
         });
         const plain = encodeNotePackage(pack);
-        const ticket = row.kind === "gloam" ? await encryptTicketForTag(plain, row.recipient) : plain;
+        // wallet notes: the ticket's IV carries the change to the employer's wallet (random IV otherwise)
+        const ticket =
+          row.kind === "gloam"
+            ? await encryptTicketForTag(plain, row.recipient, { iv: await walletChangeIv(w, { chainId: batch.chainId, pool: batch.pool }) })
+            : plain;
 
         // Persist the change note and the row BEFORE submitting (crash safety).
         // The change is out of the balance until the payment lands (the note it
@@ -1189,7 +1238,7 @@ async function finalizeTransfer(batch: PayrollBatch, row: PayrollRow, deps: Payr
   markPrivatePaid(batch.chainId);
   // A payee paid by link got a claim link, which the claim-link counts include (lib/funnel).
   if (row.kind === "link") countLinkCreated();
-  if (row.spendNoteId) updateLocalNote(row.spendNoteId, { status: "recovered", txHash: row.txHash });
+  if (row.spendNoteId) updateLocalNote(row.spendNoteId, { status: "recovered", movedBack: false, txHash: row.txHash });
   if (row.changeNoteId) {
     const notes = loadLocalNotes(batch.employer, batch);
     const change = notes.find((n) => n.id === row.changeNoteId);

@@ -10,7 +10,7 @@ const STATE_LABEL: Record<LinkCodeView["state"], string> = { live: "Live", revok
 function examples(origin: string, code: string) {
   const o = origin || "https://gloam.trade";
   return {
-    pay: `${o}/app/vault?tab=move&mode=pay#to=<0x… or gloamr1…>&amount=25&asset=USDG&chain=robinhood-mainnet&p=${code}`,
+    pay: `${o}/app/vault?tab=move&mode=pay#to=<0x… or gloamr…>&amount=25&asset=USDG&chain=robinhood-mainnet&p=${code}`,
     swap: `${o}/app/vault?tab=swap#from=USDG&to=GLOAM&amount=100&chain=robinhood-mainnet&p=${code}`,
   };
 }
@@ -27,7 +27,8 @@ function CodeRow({ c, origin, onChanged }: { c: LinkCodeView; origin: string; on
     setBusy(true);
     setErr(null);
     try {
-      await portal(`/link-codes/${c.code}`, { method: "DELETE" });
+      // a JSON body, as every change in the portal sends: the route refuses a change without one
+      await portal(`/link-codes/${c.code}`, { method: "DELETE", body: {} });
       setConfirm(false);
       onChanged();
     } catch (e) {
@@ -209,6 +210,7 @@ export function LinksPanel({
         <p className="mt-4 max-w-[80ch] text-[12.5px] leading-relaxed text-mute">
           Gloam counts what a link brings in once it lands, checked on its chain, and keeps only public facts: hash, chain, kind,
           token, amount and time. Private payments show only as counts per day. A name in a link (name=, ref=) counts for nothing.
+          Your fee is added by the Gloam app and shown before the payer confirms.
         </p>
       </section>
 

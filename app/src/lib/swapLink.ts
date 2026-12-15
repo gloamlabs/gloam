@@ -6,7 +6,7 @@
  *     &chain=robinhood-mainnet&p=<partner link code>
  *
  * `from` and `to` are a token's symbol or address on that network. Only tokens
- * the swap router lists there are filled in (lib/vaultSwap VAULT_SWAP_ASSETS);
+ * the swap router lists there are filled in (lib/vaultSwap vaultSwapAssets);
  * any other is left out and the person is told why. `amount` is in whole
  * tokens of `from` (100 is 100 USDG), not base units. `chain` is a network key,
  * the same keys a payment request link takes (lib/paymentRequest). `ref` is a
@@ -34,7 +34,7 @@ import { REQUEST_NAME_MAX, cleanRequestText, normalizeRequestAmount } from "./pa
 import { isLinkCodeShape, readLinkCode } from "./partnerCode";
 import { looksLikeGloam } from "./paymentNote";
 import { NATIVE_ETH_TOKEN, knownTokens } from "./tokens";
-import { VAULT_SWAP_ASSETS, swapMainnets, vaultSwapRouter } from "./vaultSwap";
+import { isSwapSellOnly, swapMainnets, vaultSwapAssets, vaultSwapRouter, SWAPS_PAUSED_SENTENCE, swapsPausedForMove } from "./vaultSwap";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -77,7 +77,7 @@ export type SwapLink = {
 /** Whether new private swaps run on a network now: a router, and tokens it swaps between. */
 export function swapsOn(key: NetworkKey): boolean {
   const chainId = getNetwork(key).chainId;
-  return vaultSwapRouter(chainId) !== null && (VAULT_SWAP_ASSETS[chainId]?.length ?? 0) > 0;
+  return vaultSwapRouter(chainId) !== null && vaultSwapAssets(chainId).length > 0;
 }
 
 /** The networks a swap link can open on now, mainnets first. */
@@ -90,7 +90,7 @@ export function swapLinkTokensFor(key: NetworkKey): SwapLinkToken[] {
   if (!swapsOn(key)) return [];
   const chainId = getNetwork(key).chainId;
   const known = knownTokens(chainId);
-  return (VAULT_SWAP_ASSETS[chainId] ?? []).flatMap((a): SwapLinkToken[] => {
+  return vaultSwapAssets(chainId).flatMap((a): SwapLinkToken[] => {
     const t = same(a, NATIVE_ETH_TOKEN.address) ? NATIVE_ETH_TOKEN : known.find((k) => same(k.address, a));
     return t ? [{ id: t.id, symbol: t.symbol, address: a, decimals: t.decimals }] : [];
   });
@@ -170,7 +170,7 @@ export function readSwapLink(params: Params, fallback: NetworkKey): SwapLink | n
   } else if (swapsOn(fallback)) {
     on = fallback;
   } else {
-    problems.push(`This link names no network, and private swaps run on ${swapMainnets()}. Switch to one of them.`);
+    problems.push(swapsPausedForMove() ? SWAPS_PAUSED_SENTENCE : `This link names no network, and private swaps run on ${swapMainnets()}. Switch to one of them.`);
   }
 
   let from: SwapLinkToken | null = null;
@@ -188,6 +188,10 @@ export function readSwapLink(params: Params, fallback: NetworkKey): SwapLink | n
     if (rawTo) {
       to = findSwapToken(on, rawTo);
       if (!to) problems.push(`The token to get is not one Gloam can swap on ${where}, so it was left out.`);
+      else if (isSwapSellOnly(getNetwork(on).chainId, to.address)) {
+        problems.push(`Gloam no longer takes new deposits of ${to.symbol}, so the token to get was left out.`);
+        to = null;
+      }
     }
     if (from && to && same(from.address, to.address)) {
       to = null;
@@ -245,9 +249,13 @@ export function swapsElsewhereNote(key: NetworkKey, hash: string): string | null
   const c = p.get("chain");
   if (isSwapLink(p) && c) {
     if (!isNetworkKey(c)) return "This swap link names a network Gloam does not run on. Check it with whoever sent it.";
-    if (!swapsOn(c)) return `This swap link is for ${networkName(getNetwork(c))}, where private swaps are not open. They run on ${swapMainnets()}.`;
+    if (!swapsOn(c)) {
+      return swapsPausedForMove()
+        ? SWAPS_PAUSED_SENTENCE
+        : `This swap link is for ${networkName(getNetwork(c))}, where private swaps are not open. They run on ${swapMainnets()}.`;
+    }
   }
-  return `Private swaps run on ${swapMainnets()}. Switch to one of them to swap.`;
+  return swapsPausedForMove() ? SWAPS_PAUSED_SENTENCE : `Private swaps run on ${swapMainnets()}. Switch to one of them to swap.`;
 }
 
 /** "Swap 100 USDG for TSLA", "Swap USDG for TSLA", "Get TSLA", "Swap 100 USDG", or "Swap" when nothing was filled in. */

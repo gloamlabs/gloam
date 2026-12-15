@@ -22,7 +22,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Four jobs run side by side, so a run takes as long as the slowest one, not all of them.
+  # Seven jobs run side by side, so a run takes as long as the slowest one, not all of them.
+  # The app's self-tests are four of them (Solana, Starknet and the rest of the app's
+  # self-tests each on their own), so a run is about 9 minutes, not 20.
   app:
     name: App self-tests
     runs-on: ubuntu-latest
@@ -54,19 +56,317 @@ jobs:
         working-directory: app
         run: |
           ../mcp/node_modules/.bin/tsx scripts/selftest-csp.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-hunt.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
           NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
           NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134300000 NEXT_PUBLIC_BNB_LIVE_SINCE="21 November 2026" ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
 
+      # Reads: each chain's public RPCs as one list, the history RPC split, and
+      # gloam.trade's RPC proxy (/api/rpc/[chainId]): what it serves, the node's own
+      # answers passed on, a log range the public RPC refused split without a proxy
+      # round trip, and a batched upstream's whole-request error read as the node said
+      # it (a 429 as rate limited, not a 502 with no reason). Fetch is stubbed.
+      - name: App RPC self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-list.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-read-transport.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-rpc-proxy-logs.mts
+
       # The relay's revert limits (one sender's share, one note's two tries an hour on
       # every network) and screening on the bridge and cross-chain cash-out routes (a
-      # Solana recipient or payer screened too), against fake chains. No network.
+      # Solana recipient or payer screened too), against fake chains; private Montra
+      # launches and buys against the compiled launcher's own vectors; the relay's gas
+      # limit held under each chain's per-transaction cap; a post-quantum send written in
+      # parts whose own transaction never goes out counted as a revert against the hour's
+      # cap, the swap gas budget, the sender and the note; Chainalysis's sanctions
+      # oracle in server screening against a stub (listed, clear, hangs or fails: the
+      # OFAC snapshot's answer stands) and its kill switch. No network: the oracle
+      # test's live read of Ethereum runs locally, without GLOAM_SELFTEST_OFFLINE.
       - name: App relay and screening self-tests
         working-directory: app
         run: |
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-review.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-txgas.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-stage.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-staged-abort.mts
+          # short Gloam addresses (gloamr3): parity with the SDK, refused before proving when
+          # they don't resolve, payroll and requests, the Receive card's flag, and the relay's
+          # one write of an address's keys to GloamProofStage on Base, against a stand-in chain
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-short-address.mts
+          # relay requests gzipped: a zip bomb and a body over the cap refused, other codings
+          # refused, a swap's body read back the same, the clients' one retry as it is
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-gzip.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-screening-routes.mts
+          GLOAM_SELFTEST_OFFLINE=1 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-screening-oracle.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-sweep-web.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-montra.mts
+
+      # Private swaps through the routers bound to the post-quantum vaults (lib/vaultSwap
+      # VAULT_SWAP_PQ_*, lib/relay/server): off unless the pinned address is in and
+      # NEXT_PUBLIC_PQ_SWAPS is on; a swap written in parts inside its unshield proof, then
+      # forward() to GloamProofStage, every transaction under the chain's size limit; its
+      # refund and exit in one transaction, the flag off or on; the proofs the router never
+      # reads held to the 64-byte placeholder, and a refund that would need parts refused;
+      # the old routers still bound to the old vault. Real proof fixtures, a fake chain, no network.
+      - name: App post-quantum swap self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-swap.mts
+          # how soon the flows see a receipt, step counts and proof times in the copy, a split's
+          # path reused, a swap's reads and proofs run together with its escrow check still first
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-flow-speed.mts
+          # the read-back of the routers on chain (scripts/check-pq-routers-live.mts) against a stand-in chain
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-check-pq-routers.mts
+          # AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain: no way in (Add, requests, the
+          # API and hosted MCP, a swap or swap link landing in one), every way out kept; and the
+          # app's swap tables, sell-only list included, matching the SDK's
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-delist.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-swap-parity.mts
+          # a post-quantum proof the worker never answers (shield, transfer, unshield) and a deposit's
+          # note save that never settles stop in time: nothing sent, the worker restarted, the form's words
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-timeout.mts
+
+      # Partners: accounts, keys, fees, link codes, attribution bound before the send, the
+      # on-chain match, swaps, removal, the admin's Approve and delete for good (nothing left
+      # that names the account), and the admin's batched reads, against the in-process
+      # store and fake chains. The networks the dashboard asks for fee addresses on follow the
+      # app's own list (Elysium on, as production builds it, and off; BNB Chain and the testnets
+      # shown), and partner counts read both vaults of a network that moved to its
+      # post-quantum one. No network.
+      - name: App partner self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partners.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-attribution.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-fees.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-swaps.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-remove.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-delete.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-admin-batch.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-profile.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-sent.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-networks.mts
+          NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-networks.mts
+          NEXT_PUBLIC_SHOW_TESTNETS=1 NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134431196 NEXT_PUBLIC_BNB_LIVE_SINCE="19 November 2026" ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-partner-networks.mts
+
+      # Moving notes to the post-quantum vault (lib/vaultMove) against an in-memory chain and
+      # store: which notes move, the fresh note on disk before the send, nothing left behind,
+      # held and failed moves, a move whose unshield landed alone, and each moved note's place
+      # in the new vault (recorded as it lands, or found on the next load, so it never reads
+      # as confirming for good), and the same for any note counted without its place (a
+      # restored payment, change, claimed link or swap output, in the new vault or the old
+      # one), each from its own vault's tree. A note left in the old vault (a swap's refund
+      # from before the move) is read on that vault, and the sync settles it there. No network.
+      - name: App vault move self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-move.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-old-vault-notes.mts
+
+      # Home's private balance across networks (lib/unifiedBalance): the shown mainnets only (no
+      # testnet, no network off by its flag), each network's old and new vault together, EURC at
+      # the markets feed's euro rate (never $1; left out and named, like any asset with no dollar
+      # price, while there is no rate), networks never checked on this device listed,
+      # the record of checks sealed, and the background check one network at a time with retries.
+      # Run with Elysium off, and with BNB Chain and the testnets on. Stubbed chain; no network.
+      - name: App unified balance self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+          NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+          NEXT_PUBLIC_SHOW_TESTNETS=1 NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134431196 NEXT_PUBLIC_BNB_LIVE_SINCE="19 November 2026" ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-unified-balance.mts
+
+      # A network's figures (admin, /stats, /api/v1/stats, the MCP's vault stats and
+      # /transparency) count its old and new vault together: deposits, cash-outs, volume,
+      # fees and holdings from both, a wallet in both once, a move from the old vault to the
+      # new one in no count, and a network with no old vault read as before. Stubbed chain
+      # and Redis; no network. The admin Overview's fees waiting to collect: every mainnet's
+      # post-quantum and old vault read, with the switch to the new vaults off and on, each
+      # asset in its own decimals (18 for USDT and USDC on BNB Chain), and a vault whose read
+      # fails unavailable, never 0; and its Recent activity, 25 a page after a cursor, every
+      # row once, private payments still Hidden.
+      - name: App vault figures self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-figures.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-holdings.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-public-stats.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-pricing.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-view.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
+          NEXT_PUBLIC_PQ_VAULTS=1 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-fees-owed.mts
+
+      # Restoring a notes backup file (lib/shield importNotesBackup): made-up notes left out,
+      # one the vault has not seen kept out of the balance, each rebuilt under a new id with
+      # nothing the file says about its state, and the leaf index the restore drops found
+      # again in the vault's tree on the next sync (lib/vaultMove confirmNoteLeaves). No network.
+      - name: App backup restore self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-backup-import.mts
+
+      # Pay-run import (lib/payrollImport): Deel, Gusto, Rippling, Remote and Request Finance
+      # exports (made-up sample files in scripts/fixtures/payroll-import) read into the payroll
+      # list, net pay as the amount; byte order marks, UTF-16, title lines, quoted commas and
+      # line breaks, totals rows; dollars and euros never converted, other currencies left out;
+      # addresses from contacts and past runs by exact name. Nothing reaches the network.
+      - name: App payroll import self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-import.mts
+
+      # Payroll for the books (lib/accountingExport, lib/accounting, app/api/accounting): the
+      # QuickBooks and Xero journal files to the byte; with NEXT_PUBLIC_ACCOUNTING_CONNECT off,
+      # every route a 404; sign-in state and cookie checks; tokens encrypted at rest; refresh;
+      # posting against mocked sandbox APIs; disconnect. No network.
+      - name: App accounting self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-accounting.mts
+
+      # Every token amount the app shows: two places, cut down and never rounded up,
+      # "<0.01" for dust, "0.00" for zero, thousands separators, 6- and 18-decimal
+      # tokens and bigints (lib/amountShort, lib/shield formatAssetAmount), and the
+      # exact formatter that what is sent, copied, exported or proved keeps.
+      - name: App amount display self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-amount-display.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-amount-short.mts
+
+      # Each sign-in's own private account in a browser: signed out shows nothing, a second
+      # wallet sees and spends none of the first's, the first account goes to its owner on
+      # evidence only, backups stay per account. In-memory storage and a stand-in backup service.
+      # The Turnkey kit loads only for a stored sign-in or a Sign in tap, and what needs it
+      # (the create-a-wallet sheet, the Solana sync behind its flag) renders inside it; on
+      # the partner portal too, where a Sign out waits for it to say who is signed in.
+      # ENS normalization loads only for a name: Pay and a request link read it again then.
+      - name: App account self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-account-scope.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-kit-load.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-pay-recipient.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-request-wallet.mts
+          # wallet notes (NEXT_PUBLIC_WALLET_NOTES): off changes nothing, refused signers, the
+          # check, and a fresh browser's rebuild from a stand-in chain. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes.mts
+          # where a rebuild gets the vault's history: the server's kept copy (/api/vault-history)
+          # when it checks out against the pool, the walk here when it is missing or wrong, rate
+          # limits slowing the walk instead of ending it, and progress. A stand-in chain behind
+          # the app's own transports, on every network with a vault. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-scan-source.mts
+          # a server copy too long to read in one request (BNB Chain's original vault): read in
+          # parts over several, "warming" until done, no block read twice, a kept part with a
+          # gap dropped, and an old copy answered after a short wait. A stand-in chain. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-walk-in-parts.mts
+          # no note leaves the browser: the balance sync and a payment pass check each note
+          # against the vault's logs kept here (lib/vaultState), a made-up payment message makes
+          # the app ask nothing it wouldn't ask anyway, and a read naming a note that went around
+          # the read client is refused before it is sent. A stand-in chain. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-state.mts
+
+      # Paying from more than one balance (lib/multiNotePay): the fewest notes, largest
+      # first, the change on the last; other assets, networks and busy balances never used;
+      # 18 decimals to the wei. Each part sent once from its own balance against a fake chain
+      # and a stubbed relay: a refused part 2 after part 1 landed says what was sent and sends
+      # the rest from the same balance, a lost reply is looked up on chain before anything is
+      # sent again, and a balance spent elsewhere is never replaced. From a partner's link the
+      # code goes with the first part only (every try of it), so the partner counts one payment
+      # and one flat fee, not one per part. No network.
+      - name: App pay from several balances self-tests
+        working-directory: app
+        run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts
+
+      # BNB Chain (off by default): off, no pool, on, and bad values; the pruned-logs check
+      # end to end through the app's own transports; a payment to a Gloam address landing
+      # in a fresh browser through the vault client. Fake RPCs only, nothing reaches a host.
+      - name: App BNB Chain self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb-everywhere.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb-receive.mts
+
+      # Public activity on a mainnet: the first read covers the last week (a day on
+      # BNB Chain), newest blocks first, rows show as each span returns, Show older
+      # reads one more window, a call answers at its time limit while the read goes
+      # on, and nothing read in time is an error with Retry, never a skeleton. On
+      # Base and on BNB Chain; a stand-in chain, nothing reaches a host.
+      # Robinhood Chain: every read within its limits (one value per position past
+      # 100,000 blocks), so the week comes back in time; a range refusal naming a
+      # block like 133429067 splits, never waits as a rate limit; with the
+      # post-quantum vaults on and off, the list reaches past the move, with the
+      # old vault's ETH, and the BNB Chain proxy takes a read of the old vault.
+      - name: App activity self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-activity-window.mts
+          NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134300000 NEXT_PUBLIC_BNB_LIVE_SINCE="21 November 2026" ../mcp/node_modules/.bin/tsx scripts/selftest-activity-window.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-activity-eth.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-activity-robinhood.mts
+          GLOAM_SELFTEST_PQ=off ../mcp/node_modules/.bin/tsx scripts/selftest-activity-robinhood.mts
+
+      # The public site, from its source: every page that sets its own openGraph still
+      # shares with a picture, next/link only points at Next pages (a static page
+      # there is prefetched into a 404), and every table scrolls inside itself on a phone.
+      # Every token, network and chain logo has its small WebP copies, which the app draws.
+      - name: App site self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-share-cards.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-site-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-logo-webp.mts
+
+      # The /transparency ledger: a lagging node's older head never moves the scan back
+      # or counts an event twice. On Robinhood Chain (mainnet and testnet) each vault is
+      # read by its address alone, 10,000,000 blocks at a time, so no read is one the
+      # chain refuses (several values in one position past 100,000 blocks); a read with
+      # more than 10,000 logs splits; a refresh reads only the new blocks; Tempo keeps
+      # the one query with the four events. With the post-quantum vaults off and on
+      # (both vaults read). A stand-in chain, nothing reaches a host.
+      - name: App transparency ledger self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-ledger.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-ledger-robinhood.mts
+          NEXT_PUBLIC_PQ_VAULTS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-ledger-robinhood.mts
+
+      # Email updates: the list (subscribe, unsubscribe, admin CSV) and sending it
+      # (markdown escaping, one message per person, one-click unsubscribe, never
+      # twice across a crash). A fake Resend and the in-process store: no email is sent.
+      - name: App email updates self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-updates-list.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-updates-mail.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-team-mail.mts
+
+  app-solana:
+    name: App Solana self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The app's dependencies are installed too: some package tests check
+      # byte compatibility against the app's own source (claim links, receive
+      # tags). The app itself is not built here.
+      - name: Install
+        run: pnpm install --frozen-lockfile
 
       # Solana (off by default): account derivation, the proxy allowlist and the relay
       # policy; money from another chain made private (the relay's deposit rule, the
@@ -97,6 +397,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
           NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-csv.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-approvals.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-site.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-opened.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zec.mts
@@ -107,71 +408,6 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-prove-solana.mts
-
-      # Starknet (off by default): the core library behind NEXT_PUBLIC_STARKNET_ENABLED.
-      # Config (pools only from the environment), private-account keys from a wallet
-      # signature or a Gloam root (never a Solana account's), matching the devnet run
-      # that sent real transactions; what the relay will send (account deploy, the
-      # token approve, the pool's apply_actions) and every way each is refused, on the
-      # pool's real encoding; add, pay and cash out on the SDK's in-memory pool. The
-      # routes (/api/starknet/rpc, relay, prove) with the node and Starkscan faked: the
-      # proxy's read-only allowlist, the relay's checks on the chain and its limits,
-      # Starkscan's job API (key, Idempotency-Key, submit then poll) and its adapter as
-      # the SDK's prover. Payroll: the list, the account checks, proofs sized to the
-      # relay's cap, and every way a proof is left in flight against a fake chain, the
-      # sealed store and schedules. Claim links: the link format (no collision with EVM
-      # or Solana links), claiming once, take back, link rows in a run, sent links sealed.
-      # Payment requests: the link format (no other link reads it, it reads no other),
-      # Pay filled from it, what its banner says, and Receive's Request a payment.
-      # @gloamtrade/sdk/starknet against the app byte for byte (the account from a wallet
-      # signature or a Gloam root, keys, claim links, the calls the relay sends). The public
-      # site's Starknet copy (docs, llms.txt, the hosted MCP, Glim), off and on. Prove:
-      # the payments in one channel, read and signed on the in-memory pool, every
-      # tamper and wrong chain refused. Starknet Quest: the link hash, the account's own
-      # signature (every wrong key, account and wallet refused), open and deposit read from
-      # the pool's events counting only the relay's transactions, first link wins, the
-      # check's answer and its caches.
-      # No network. The devnet end to ends (scripts/e2e-starknet-devnet.mts,
-      # scripts/e2e-starknet-sdk-devnet.mts for the SDK, scripts/e2e-starknet-prove-devnet.mts
-      # for Prove) run locally.
-      - name: App Starknet self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-core.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-routes.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-payroll.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-requests.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-sdk.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-site.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-starknet.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-relay.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-solana.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-out.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-quest.mts
-
-      # Every token amount the app shows: two places, cut down and never rounded up,
-      # "<0.01" for dust, "0.00" for zero, thousands separators, 6- and 18-decimal
-      # tokens and bigints (lib/amountShort, lib/shield formatAssetAmount), and the
-      # exact formatter that what is sent, copied, exported or proved keeps.
-      - name: App amount display self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-amount-display.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-amount-short.mts
-
-      # Each sign-in's own private account in a browser: signed out shows nothing, a second
-      # wallet sees and spends none of the first's, the first account goes to its owner on
-      # evidence only, backups stay per account. In-memory storage and a stand-in backup service.
-      # The Turnkey kit loads only for a stored sign-in or a Sign in tap, and what needs it
-      # (the create-a-wallet sheet, the Solana sync behind its flag) renders inside it.
-      - name: App account self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-account-scope.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-kit-load.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
 
       # A Gloam wallet's Solana account (lib/turnkeySolana): made in the same Turnkey
       # wallet at Turnkey's first Solana path, transactions signed in their own slot,
@@ -187,45 +423,241 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-turnkey-solana.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-gloam-solana-root.mts
 
-      # BNB Chain (off by default): off, no pool, on, and bad values; the pruned-logs check
-      # end to end through the app's own transports; a payment to a Gloam address landing
-      # in a fresh browser through the vault client. Fake RPCs only, nothing reaches a host.
-      - name: App BNB Chain self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb-everywhere.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-bnb-receive.mts
+  app-starknet:
+    name: App Starknet self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      # Public activity on a mainnet: the first read covers the last week (a day on
-      # BNB Chain), newest blocks first, rows show as each span returns, Show older
-      # reads one more window, a call answers at its time limit while the read goes
-      # on, and nothing read in time is an error with Retry, never a skeleton. On
-      # Base and on BNB Chain; a stand-in chain, nothing reaches a host.
-      - name: App activity self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-activity-window.mts
-          NEXT_PUBLIC_BNB_ENABLED=1 NEXT_PUBLIC_BNB_POOL=0x89d3042390204f57b8b4F8949D3c2203E4002164 NEXT_PUBLIC_BNB_DEPLOY_BLOCK=134300000 NEXT_PUBLIC_BNB_LIVE_SINCE="21 November 2026" ../mcp/node_modules/.bin/tsx scripts/selftest-activity-window.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-activity-eth.mts
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
 
-      # The public site, from its source: every page that sets its own openGraph still
-      # shares with a picture, next/link only points at Next pages (a static page
-      # there is prefetched into a 404), and every table scrolls inside itself on a phone.
-      - name: App site self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-share-cards.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-site-links.mts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
 
-      # Email updates: the list (subscribe, unsubscribe, admin CSV) and sending it
-      # (markdown escaping, one message per person, one-click unsubscribe, never
-      # twice across a crash). A fake Resend and the in-process store: no email is sent.
-      - name: App email updates self-tests
+      # The app's dependencies are installed too: some package tests check
+      # byte compatibility against the app's own source (claim links, receive
+      # tags). The app itself is not built here.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Starknet (off by default): the core library behind NEXT_PUBLIC_STARKNET_ENABLED.
+      # Config (pools only from the environment), private-account keys from a wallet
+      # signature or a Gloam root (never a Solana account's), matching the devnet run
+      # that sent real transactions; what the relay will send (account deploy, the
+      # token approve, the pool's apply_actions) and every way each is refused, on the
+      # pool's real encoding; add, pay and cash out on the SDK's in-memory pool. The
+      # routes (/api/starknet/rpc, relay, prove) with the node and Starkscan faked: the
+      # proxy's read-only allowlist, the relay's checks on the chain and its limits,
+      # Starkscan's job API (key, Idempotency-Key, submit then poll) and its adapter as
+      # the SDK's prover. Payroll: the list, the account checks, proofs sized to the
+      # relay's cap, and every way a proof is left in flight against a fake chain, the
+      # sealed store and schedules. Claim links: the link format (no collision with EVM
+      # or Solana links), claiming once, take back, link rows in a run, sent links sealed.
+      # Spare links: one made ahead only for an account that sent a link, kept before it
+      # opens, taken by one tab only, Create paying it in one proof, half made finished or
+      # dropped, failures waiting longer each time, and no spare falling back to the full way.
+      # Payment requests: the link format (no other link reads it, it reads no other),
+      # Pay filled from it, what its banner says, and Receive's Request a payment.
+      # @gloamtrade/sdk/starknet against the app byte for byte (the account from a wallet
+      # signature or a Gloam root, keys, claim links, the calls the relay sends). The public
+      # site's Starknet copy (docs, llms.txt, the hosted MCP, Glim), off and on. Prove:
+      # the payments in one channel, read and signed on the in-memory pool, every
+      # tamper and wrong chain refused. Starknet Quest: the link hash, the account's own
+      # signature (every wrong key, account and wallet refused), open and deposit read from
+      # the pool's events counting only the relay's transactions, first link wins, the
+      # check's answer and its caches. /admin: the relay's real mainnet history (fixtures),
+      # each kind of relay transaction read from its receipt (adds, payments never summed,
+      # cash-outs, Circle bring-ins and burns, fees as charged), the figures and net in,
+      # the mainnet totals with Starknet in, reading the relay over reads, and the page.
+      # Activity: each move's line sealed in the browser, the rows from it, claim links,
+      # payroll runs and mainnet's history (the SDK's classifier on fixtures), never a
+      # time or a row twice, and no block read through Gloam's node proxy.
+      # No network. The devnet end to ends (scripts/e2e-starknet-devnet.mts,
+      # scripts/e2e-starknet-sdk-devnet.mts for the SDK, scripts/e2e-starknet-prove-devnet.mts
+      # for Prove) run locally.
+      - name: App Starknet self-tests
         working-directory: app
         run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-updates-list.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-updates-mail.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-core.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-routes.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-first-add.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-payroll.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-spare-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-requests.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-sdk.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-site.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-starknet.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-keep.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-relay.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-solana.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-out.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-quest.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-metrics.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-activity.mts
+
+  app-more:
+    name: App more self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      # Node 24: some of these run the app's browser code against Web Locks (navigator.locks,
+      # one tab at a time), which Node 22 doesn't have (selftest-swap-revert).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Every other app self-test (app/scripts/selftest-*.mts) that needs no network: bringing
+      # money over privately to a post-quantum vault (selftest-bridge-private-pq), deposits,
+      # cash outs, recovery and backups, names and claim links, payroll, the relay's moves and
+      # volume, admin sign-in, swaps, the wallet and the site's pages. About 7 minutes. Left
+      # out: selftest-sweep-check, which reads Robinhood Chain live.
+      - name: App more self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-add-privately.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-auth.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-admin-login-limit.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-after-claim.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-agent-topups.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-amount-text.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-analytics-clean.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-approvals.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-arc-everywhere.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-asset-matrix.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-auto-restore.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-backup-gate.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-backup-tabs.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-base.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-blocktronics.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-balance.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-cost.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-private-max.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-private-pq.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-reason.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-wallet.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-cross-chain.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-later.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-privacy.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-reprove.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-claim-codes.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-claim-share.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-claim-sweep.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-contest.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-contract-directory.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-contract-directory-pq.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-deposit-scan.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-deposits-pause.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-elysium.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-elysium-everywhere.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-elysium-hype-kntq.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-email-claim.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-embedded-flow.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-embedded-recovery.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-eth-for-gloam.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-ethereum.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-ethereum-sepolia.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-fresh-wallet.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-funnel.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gas-ceiling.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gas-station.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gloam-names.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-hide-testnets.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-holder-rebates.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-home-overview.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-job-seal.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-log-safe.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-market-change.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-mcp-batch.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-move-guards.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-name-claim.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-names-any-chain.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-names-draw.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-note-scope.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-note-vault.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-passkey-wrap.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pay-no-empty-flash.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-payroll.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-payroll-schedules.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-people.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-portfolio-value.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-prove.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-vaults.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-private-cashout.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-proof-claims.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-proof-privacy.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-public-send.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-public-send-max.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-raeto-route.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-rate-buckets.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-rate-keys.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-receive-keys.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-receive-tag.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-fresh-load.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-route.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-store.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-sync.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-v2.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-move.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-volume.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-request-network.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-restore-message.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-route-guards.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-screening.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-playground.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-request-link.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-secure-retry.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-select-keys.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sent-links.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-short-links.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-signed-out-notes.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-signin-sheet.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-starknet-proxy-rate.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-status.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-link.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-revert.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-stable.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-tab-keys.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-telegram.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-testers-paid.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-tip403.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-token-marks.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-topup-webhook.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-traction-dims.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-turnkey-connector.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-tx-never-reached.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-hub.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-nav.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-swap.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-verify-amounts.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vote.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vote-feedback.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-error-text.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-in-body.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes-passkey.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-tokens.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-total.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-xray.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-xray-card-limit.mts
 
   sdk:
     name: SDK and mppx-gloam

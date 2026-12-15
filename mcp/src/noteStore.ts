@@ -22,8 +22,9 @@
  * note keeps its secret, in case that read was wrong, and a refresh brings it
  * back if it shows up. An unspent note whose private swap reverted is held
  * (moveFirst): no tool spends it until it has moved to a fresh note. The server
- * also keeps its receive key here, the private half of the gloamr1. tag that
- * x402 payments to this server are sealed to.
+ * also keeps its receive key here, the private halves (P-256 and, since the
+ * post-quantum upgrade, ML-KEM-768) of the tag that x402 payments to this
+ * server are sealed to.
  */
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -45,8 +46,9 @@ export type NoteStatus = "unspent" | "pending" | "spent" | "dead";
  * marked spent (handed over). "swap" is the new note a private swap makes, and
  * "swap_refund" the refund note made with it: one of the two lands, the other
  * never does, and the refund note keeps what finishes the swap any way it ends.
+ * "move" is the fresh note in a network's new vault that a note in its old vault moved into.
  */
-export type NoteOrigin = "shield" | "change" | "received" | "payment" | "swap" | "swap_refund";
+export type NoteOrigin = "shield" | "change" | "received" | "payment" | "swap" | "swap_refund" | "move";
 export type KeySource = "GLOAM_NOTE_KEY" | "signer";
 
 /**
@@ -131,6 +133,12 @@ export type StoredNote = {
    * on it until it is spent. `swap` is the swap's refund note; `tries` and `triedAt` space out the moves.
    */
   moveFirst?: { at: string; swap: string; tries: number; triedAt?: string };
+  /**
+   * A note made by moving one from a network's old vault to its new vault (gloam_move_to_new_vault):
+   * the old note's nullifier and amount. If the old note's spend lands without the deposit, the
+   * money waits at the move's escrow and only this same note can take it, so these finish it.
+   */
+  movedFrom?: { nullifier: Hex; amountIn: string };
   createdAt: string;
   updatedAt: string;
 };
@@ -261,7 +269,8 @@ export class NoteStore {
     if (file?.format !== "gloam-note-store" || file.version !== 1) throw unusable("it is not a Gloam note store");
     if (file.agent !== this.agent) throw unusable(`it belongs to agent "${file.agent}", not "${this.agent}"`);
     try {
-      const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(file.iv, "base64"));
+      // A whole 16-byte tag only: Node takes a cut-down one unless told its length.
+      const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(file.iv, "base64"), { authTagLength: 16 });
       decipher.setAAD(this.aad());
       decipher.setAuthTag(Buffer.from(file.tag, "base64"));
       const plain = Buffer.concat([decipher.update(Buffer.from(file.data, "base64")), decipher.final()]);
@@ -561,6 +570,18 @@ export class NoteStore {
 
   receiveKey(): ReceiveKey | null {
     return this.read().receiveKey;
+  }
+
+  /**
+   * Give the stored receive key its ML-KEM half when it has none (the SDK's
+   * upgradeReceiveKey): the same P-256 key, so payments to the old gloamr1 tag
+   * still open. Returns the key in the store.
+   */
+  upgradeReceiveKey(upgrade: (key: ReceiveKey) => ReceiveKey): ReceiveKey | null {
+    return this.mutate((d) => {
+      if (d.receiveKey && !d.receiveKey.mlkemSeed) d.receiveKey = upgrade(d.receiveKey);
+      return d.receiveKey;
+    });
   }
 
   /** Save a receive key unless one is already there; returns the one in the store. */

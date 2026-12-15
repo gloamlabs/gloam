@@ -32,12 +32,19 @@ import {
   fieldToHex,
   FIELD_PRIME,
   hexToField,
+  classicReceiveTag,
+  generateReceiveKey,
   openGloamPaymentNote,
   sealToReceiveTag,
+  isPostQuantumTicket,
+  upgradeReceiveKey,
   GloamRelayError,
   GLOAM_NETWORKS,
   GLOAM_VS_ZONE,
   TEMPO_PATHUSD,
+  shortAddressKeyBytes,
+  shortReceiveTag,
+  parseShortReceiveTag,
 } from "@gloamtrade/sdk";
 import { createGloamServer, type ServerDeps } from "../src/server.js";
 import type { Signer } from "../src/signer.js";
@@ -283,6 +290,11 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     const tampered = { ...file, data: Buffer.from("x".repeat(40)).toString("base64") };
     writeFileSync(env.GLOAM_NOTE_STORE!, JSON.stringify(tampered));
     assert.throws(() => openNoteStore(env).list(), /cannot be opened/);
+    // A tag cut short does not decrypt either: Node checks only as many tag bytes as it is handed, unless told 16.
+    for (const n of [4, 8, 12]) {
+      writeFileSync(env.GLOAM_NOTE_STORE!, JSON.stringify({ ...file, tag: Buffer.from(file.tag, "base64").subarray(0, n).toString("base64") }));
+      assert.throws(() => openNoteStore(env).list(), /cannot be opened/, `a ${n}-byte tag`);
+    }
     writeFileSync(env.GLOAM_NOTE_STORE!, raw);
 
     // The store is bound to its agent.
@@ -498,6 +510,7 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
       for (const n of data.list()) out.push(n.secret.slice(2).toLowerCase(), hexToField(n.secret).toString());
       const rk = data.receiveKey();
       if (rk?.privateJwk.d) out.push(rk.privateJwk.d);
+      if (rk?.mlkemSeed) out.push(rk.mlkemSeed);
     }
     return out.filter((s) => s.length >= 20);
   }
@@ -538,7 +551,7 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
 
     // The payee prices a resource to its own receive tag.
     const tag = await S.call("gloam_receive_tag");
-    assert.match(tag.tag, /^gloamr1\./);
+    assert.match(tag.tag, /^gloamr2\./); // new keys are post-quantum
     const priced = await S.call("gloam_payment_requirements", {
       amount: 3, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource: "https://api.example/answer", network: "tempo",
     });
@@ -653,6 +666,50 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     delete (old.payload as { binding?: string }).binding;
     const legacy = await A.call("gloam_verify_payment", { requirements: priced.encoded, payment: encodePaymentHeader(old) });
     assert.equal(legacy.status, "settled", JSON.stringify(legacy));
+  });
+
+  test("a classic receive key upgrades in place, and payments to its old gloamr1 tag still settle", async () => {
+    const dir = tmp();
+    const chain = mockChain();
+    const payerEnv = partyEnv("payer", dir, PAYER_LIMITS);
+    const payeeEnv = partyEnv("payee", dir, { GLOAM_LIMITS: "off" });
+    const old = openNoteStore(payeeEnv).keepReceiveKey(await generateReceiveKey({ postQuantum: false }));
+    assert.match(old.tag, /^gloamr1\./);
+    const P = await connect(makeDeps(chain, payerEnv).deps);
+    const S = await connect(makeDeps(chain, payeeEnv).deps);
+
+    const tag = (await S.call("gloam_receive_tag")).tag as string;
+    assert.match(tag, /^gloamr2\./);
+    assert.equal(classicReceiveTag(tag), old.tag, "the same P-256 key, with an ML-KEM half added");
+    const kept = openNoteStore(payeeEnv).receiveKey()!;
+    assert.equal(kept.privateJwk.d, old.privateJwk.d);
+    assert.ok(kept.mlkemSeed);
+    assert.equal((await S.call("gloam_receive_tag")).tag, tag, "upgraded once, then stable");
+
+    // A payer still holding the old tag pays to it; the server takes it as its own.
+    await P.call("gloam_execute_shield", { amount: 5, network: "tempo" });
+    const priced = await S.call("gloam_payment_requirements", {
+      amount: 1, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource: "answer", network: "tempo", payTo: old.tag,
+    });
+    assert.equal(priced.requirements.payTo, old.tag);
+    const paid = await P.call("gloam_execute_private_pay", { requirements: priced.encoded });
+    assert.equal(paid.status, "paid", JSON.stringify(paid));
+    assert.equal(isPostQuantumTicket(decodePaymentHeader(paid.paymentHeader).payload.paymentNote), false, "sealed to the classic tag: a classic ticket");
+    const ok = await S.call("gloam_verify_payment", { requirements: priced.encoded, payment: paid.paymentHeader });
+    assert.equal(ok.status, "settled", JSON.stringify(ok));
+    assert.equal(ok.grantAccess, true);
+
+    // Another post-quantum tag on the same P-256 key (another device's ML-KEM half) is not this server's.
+    const twin = await upgradeReceiveKey(old);
+    assert.notEqual(twin.tag, tag);
+    const foreign = await S.call("gloam_payment_requirements", {
+      amount: 1, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource: "answer", network: "tempo", payTo: twin.tag,
+    });
+    const paidTwin = await P.call("gloam_execute_private_pay", { requirements: foreign.encoded });
+    assert.equal(paidTwin.status, "paid", JSON.stringify(paidTwin));
+    const no = await S.call("gloam_verify_payment", { requirements: foreign.encoded, payment: paidTwin.paymentHeader });
+    assert.equal(no.grantAccess, false, JSON.stringify(no));
+    assert.match(JSON.stringify(no), /not this server's receive tag/);
   });
 
   test("a payment note claiming amount + p is refused, not settled", async () => {
@@ -1884,6 +1941,53 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     const badReq = await S.call("gloam_payment_requirements", { amount: 1, payTo: "gloam:rcpt:x", resource: "r" });
     assert.equal(badReq.status, "error");
     assert.match(badReq.error, /must be a Gloam receive tag/);
+  });
+
+  test("a short payTo (gloamr3) is read and checked before anything is proved, and one that resolves pays", async () => {
+    const dir = tmp();
+    const chain = mockChain();
+    const payeeEnv = partyEnv("payee", dir, { GLOAM_LIMITS: "off" });
+    const S = await connect(makeDeps(chain, payeeEnv).deps);
+    const priced = await S.call("gloam_payment_requirements", {
+      amount: 2, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource: "r", network: "tempo",
+    });
+    const req = decodeRequirements(priced.encoded);
+    const short = shortReceiveTag(String(req.payTo))!;
+    assert.equal(short.length, 36);
+    const part = parseShortReceiveTag(short)!.part.toLowerCase();
+    // a stand-in for Base: the payee's keys are written, or not yet
+    const base = { written: false, reads: 0 };
+    const shortAddressReader = () => ({
+      getCode: async ({ address }: { address: Address }) => {
+        base.reads++;
+        return base.written && address.toLowerCase() === part ? (`0x00${shortAddressKeyBytes(String(req.payTo))!.slice(2)}` as Hex) : ("0x" as Hex);
+      },
+    });
+    const payerEnv = partyEnv("payer", dir, PAYER_LIMITS);
+    const p = makeDeps(chain, payerEnv, { shortAddressReader });
+    const P = await connect(p.deps);
+    const shield = await P.call("gloam_execute_shield", { amount: 10, network: "tempo" });
+    const proofsBefore = p.proofs.count;
+    const asShort = encodeRequirements({ ...req, payTo: short });
+
+    const plan = await P.call("gloam_pay_x402", { requirements: asShort });
+    assert.match(plan.payTo, /^A receive tag/, "the plan takes a short address as a receive tag");
+
+    const refused = await P.call("gloam_execute_private_pay", { requirements: asShort });
+    assert.equal(refused.status, "refused", JSON.stringify(refused));
+    assert.equal(refused.code, "payto_unresolved");
+    assert.match(refused.message, /not on chain.*Not paying\./);
+    assert.equal(p.proofs.count, proofsBefore, "refused before proving");
+    assert.equal(openNoteStore(payerEnv).get(shield.note.handle)?.status, "unspent", "the note stays spendable");
+
+    base.written = true;
+    const paid = await P.call("gloam_execute_private_pay", { requirements: asShort });
+    assert.equal(paid.status, "paid", JSON.stringify(paid));
+    assert.ok(p.proofs.count > proofsBefore);
+    // the note is sealed to the payee's full key: the payee opens it and checks it is its own
+    const v = await S.call("gloam_verify_payment", { requirements: asShort, payment: paid.paymentHeader });
+    assert.notEqual(v.status, "rejected", JSON.stringify(v));
+    assert.ok(["verified_not_final", "settled"].includes(v.status), JSON.stringify(v));
   });
 
   test("a payee that cannot sweep says the payment is not final; with the relay it settles", async () => {

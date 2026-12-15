@@ -23,10 +23,13 @@ import {
 } from "@/lib/mainnet";
 import { ELYSIUM, ELYSIUM_FLAG, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB, BNB_LIVE_SINCE } from "@/lib/bnb";
+import { ARC, ARC_LIVE_SINCE } from "@/lib/arc";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE } from "@gloamtrade/sdk";
 import { STARKNET_CASHOUT_SOLANA, STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
-import { VAULT_SWAP_V2_ROUTER, swapV3Live } from "@/lib/vaultSwap";
+import { VAULT_SWAP_V2_ROUTER, liveSwapMainnets, pqSwapsLiveAnywhere, swapNewestLive, swapPqLive, swapsPausedForMove } from "@/lib/vaultSwap";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
+import { movedToPq } from "@/lib/pqVaults";
 import { voteFacts } from "@/lib/vote/glim";
 import {
   CONTEST,
@@ -43,6 +46,19 @@ import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { BUYBACKS, buybackBurnedUnits } from "@/lib/buybacks";
 import { EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { huntEnabled } from "@/lib/hunt";
+
+/**
+ * The swap chains whose quotes are held to the 2% impact and dollar-peg stops and a 10-minute
+ * deadline (lib/vaultSwap swapChecked): Base, Ethereum, Elysium and BNB Chain, where swaps run.
+ */
+function checkedSwapChains(): string[] {
+  return [
+    ...(swapNewestLive(8453) ? ["Base"] : []),
+    ...(swapNewestLive(1) ? ["Ethereum"] : []),
+    ...(ELYSIUM && swapNewestLive(99901) ? ["Elysium"] : []),
+    ...(BNB && swapNewestLive(56) ? ["BNB Chain"] : []),
+  ];
+}
 
 /** Private swaps v2 on Robinhood Chain (lib/vaultSwap VAULT_SWAP_V2_ROUTER): the facts follow the switch. */
 const SWAPS_V2 = Boolean(VAULT_SWAP_V2_ROUTER[4663]);
@@ -145,10 +161,10 @@ WHAT GLOAM IS
 - Gloam is private money on public chains: private stablecoin payments, payroll and proofs. You add money to a shared vault, pay people privately inside it, and cash out with a real zero-knowledge proof. What you hold and how much you move stays private instead of sitting on a public wallet.
 - The Robinhood Chain and Tempo testnets (any other testnet has its own part above): Tempo Moderato testnet (chain ID 42431), a payments chain where you use test stablecoins such as PathUSD and OUSD and fees are paid in stablecoins, and Robinhood Chain testnet (chain ID 46630), with test ETH, sample stock tokens (TSLA, AMZN, PLTR, NFLX, AMD) and USDG. The network selector in the app header switches between them.
 - Network details, if someone wants to add a chain by hand (the app's Add to wallet button does this for them): Robinhood Chain testnet: RPC https://rpc.testnet.chain.robinhood.com, chain ID 46630, currency ETH, explorer https://explorer.testnet.chain.robinhood.com. Tempo testnet (Moderato): RPC https://rpc.moderato.tempo.xyz, chain ID 42431, currency USD, explorer https://explore.testnet.tempo.xyz. Give these exactly when asked; never make up any other URL.
-- Gloam is live on ${liveMainnetsSummary()}, with the trusted setup's final keys (13 contributors). ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and on X @gloamtrade.
-- No middlemen: the vaults have no admin withdraw. Money leaves only through a cash out with a valid proof. The owner wallet can change the rules, the proof verifier included, and every change is queued on-chain in public for three days before it applies. Never say nobody can touch the money.
+- Gloam is live on ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and on X @gloamtrade.
+- No middlemen: the vaults have no admin withdraw. Money leaves only through a cash out with a valid proof. An owner guard holds each mainnet vault: nobody, the Gloam team included, can replace its proof checker or hand it on. Raising a deposit limit or the fee is queued on-chain in public for three days before it applies; lowering one is instant. Never say nobody can touch the money.
 - Fees on mainnet: adding money directly from a wallet and private payments are free. A cash out has a fee: ${CASH_OUT_FEE_PERCENT} of the amount goes to Gloam, and a private swap pays the same fee (see PRIVATE SWAPS). The app shows what you receive and the fee before you confirm. The contract caps the fee at 1%, and raising it is queued on-chain three days ahead. Gloam currently puts half of its protocol fees toward buying back $GLOAM, a treasury decision that can change or stop (rounds so far are in BUYBACKS; half of each future round burned, half to the treasury); never give a buyback amount in dollars or tokens. Cash outs on testnet have no fee.
-- Proofs are made in your browser and take about 10 to 30 seconds. Keep the tab open. A desktop or laptop is best for first proofs.
+- Proofs are made in your browser. ${PQ_MAINNET ? "On the post-quantum vaults each takes a second or two, and the first one in a visit also loads the proving files (about 1 MB each)." : "Each takes about 10 to 30 seconds."} Keep the tab open until it says done.
 
 WHAT STAYS PRIVATE AND WHAT IS PUBLIC
 - Private: how much you hold in the vault, who paid whom and how much on a private payment, and the link between a deposit and anything you do later.
@@ -158,16 +174,16 @@ WHAT STAYS PRIVATE AND WHAT IS PUBLIC
 
 WHAT YOU CAN DO (ON MAINNET AND TESTNET; STOCKS AND TEST FUNDS ARE TESTNET ONLY)
 - Add privately: move money from your wallet into your private balance (the docs call this shield).
-- Private payments: in Vault > Pay > Send privately, pay someone's Gloam address (it starts with gloamr1) or make a claim link for someone without one. Paying a Gloam address seals the payment to that person: only they can open it. A claim link or plain payment code is bearer: anyone who has it can claim it, so send it only to that person; you can lock it with a phrase. Both are fine for testing in the group on testnet. A payment to a Gloam address (or a Gloam name) lands in the payee's private balance on its own: whenever their app is open and signed in, it finds payments sealed to their address on every network and adds them, with a "Received" notice, then secures each one, moving it into a balance only they hold (through the Gloam relay, so no wallet prompt and no gas), because until then the sender, who made the payment's key, could still take it back. A claim link still needs claiming: paste it under Vault > Pay > Receive. A claimed payment marked "not secured yet" has a Secure it now button at the top of Pay, and with the relay on the app keeps trying on its own while the page is open.
+- Private payments: in Vault > Pay > Send privately, pay someone's Gloam address (it starts with gloamr) or make a claim link for someone without one. Paying a Gloam address seals the payment to that person: only they can open it. A claim link or plain payment code is bearer: anyone who has it can claim it, so send it only to that person; you can lock it with a phrase. Both are fine for testing in the group on testnet. A payment to a Gloam address (or a Gloam name) lands in the payee's private balance on its own: whenever their app is open and signed in, it finds payments sealed to their address on every network and adds them, with a "Received" notice, then secures each one, moving it into a balance only they hold (through the Gloam relay, so no wallet prompt and no gas), because until then the sender, who made the payment's key, could still take it back. A claim link still needs claiming: paste it under Vault > Pay > Receive. A claimed payment marked "not secured yet" has a Finish now button at the top of Pay, and with the relay on the app keeps trying on its own while the page is open.
 - Cash out: Vault > Pay > Cash out, back to a public wallet. This part is public: the asset, the amount and the wallet it goes to show on the explorer. On mainnet it shows "You get" with the ${CASH_OUT_FEE_PERCENT} fee before you confirm; on the Robinhood Chain and Tempo testnets there is no fee line. Three choices make a cash out much harder to link back to you:
-  - Amount: the field opens with the whole balance written in, to the last unit (Max), or type a smaller amount (Round it rounds down to whole dollars). An empty field cashes out nothing: type an amount or pick Max. A smaller amount is first set aside privately in its own balance, then cashed out; the rest stays private. If the amount is within 1% of money you added or were paid in the last 30 days, or you added money in the last few hours, a calm note says so (it reads only that browser's own history).
+  - Amount: the field opens with the whole balance written in, to the last unit (Max), or type a smaller amount. An empty field cashes out nothing: type an amount or pick Max. A smaller amount is first set aside privately in its own balance, then cashed out; the rest stays private. If the amount is within 1% of money you added or were paid in the last 30 days, or you added money in the last few hours, a calm note says so (it reads only that browser's own history).
   - To: "My wallet" or "Another address". A fresh wallet that never added money to Gloam is best; the app warns when the address is the connected wallet or one that added money, because that links the cash out back to you.
   - How: a cash out goes out Now (all at once) by default. For a stablecoin above 5, with the relay on, you can switch on Privately (the app suggests it when the amount matches money you added): 2 to 4 pieces of ordinary sizes (none matching money you added or were paid recently) that add up to exactly the amount, each sent later at its own random time over about an hour, 6 hours (the default) or a day. The same ${CASH_OUT_FEE_PERCENT} fee in total. Pieces that all land at one address can be added up there, so a busy address or a different address for each piece hides more. The app remembers the choice. Each piece shows under Scheduled cash outs with its time and its own Cancel; a piece that was set aside but not scheduled (the relay was down, the tab closed) stays in the balance with Schedule it or Keep it.
   - When (All at once): Now, Within an hour, Within 6 hours or Within a day. Later sends it at a random time inside the window, so it doesn't go out right after a payment. Its proof still shows roughly when it was made; while the app is open Gloam swaps in a fresh proof of the same cash out now and then and shortly before it goes, and one that goes out while the app is closed shows when its proof was last made. Never say a cash out can't be linked or matched by timing. The proof is made in your browser right away and the Gloam relay sends it then; you can close the app. The relay can't change the amount or where it goes, it can only send it or not. Until then it shows as "Cash out scheduled for about" a time, is not in the balance, and can be cancelled; once it starts going out it can't be, and it shows as on its way until it lands. The vault accepts the proof however long it waits, so the longer window is just as safe. If the relay can't send it (it refuses it, or it keeps failing), nothing moves and the money shows in the balance again with a note to cash out again. Later needs the relay to be on. The fee is the same ${CASH_OUT_FEE_PERCENT}, taken when it goes out.
   - Lands on: on Robinhood Chain (USDG), Base (USDC, USDT)${BNB ? ", Ethereum (USDC, USDT, USDG, PYUSD) and BNB Chain (USDT, USDC)" : " and Ethereum (USDC, USDT, USDG, PYUSD)"} mainnet, a cash out can land on another chain in the same step (never the chain it leaves): as USDC on Base, Ethereum, Arbitrum or Solana, as USDT or USDC on BNB Chain, or as USDC or USDG on X Layer. Relay (relay.link) does the move: the vault pays a one-time Relay address for exactly the amount after the ${CASH_OUT_FEE_PERCENT} fee, and Relay sends the stablecoin to the address the person picked (a Solana address for Solana, a 0x address otherwise). Before confirming, the app shows what arrives, the least that arrives, Relay's fee and roughly how long; right before the proof it checks the price once more and stops if it got worse. Relay's own fee comes on top of Gloam's ${CASH_OUT_FEE_PERCENT}. If Relay can't deliver it, it sends the money back to the person's connected wallet on the chain they cashed out from, which shows that wallet in public. The success screen tracks it and links to Relay's page for the order. It goes out now and all at once: Privately (pieces) and Later stay on the same chain. Not from Tempo yet, and not on testnets. The default, the same token on the same chain, works as before. The amount, Relay's address and the destination are public on both chains, like any cash out.
 - Private payroll: in Payroll, pick an asset (the network's stablecoins first: USDG on Robinhood Chain, pathUSD or USDC.e on Tempo${usdc.length ? `, USDC on ${joinNames(usdc)}` : ""}; other vault assets under More) and upload a CSV with name, gloam_address, amount, and an optional note column. Up to 200 people per run. A blank address gets a claim link; a public 0x address is refused on purpose. About 8 seconds per person, keep the tab open; if it closes, open Payroll and press Resume. Schedules (monthly, every two weeks, weekly or one time) with a cap per run show a "Payroll due" reminder that runs in one click. Gloam never holds your keys, so it never pays on its own.
 - Payment requests: Vault > Pay > Receive > Request a payment. Pick a token, an optional amount, note (80 characters) and "Your name", then Create request link; share it with Copy link, Share or the QR. Nothing about a request goes on-chain.
-- Proofs, in Prove (tabs: Exact balance, At least, Payment): Exact balance (one balance, exactly; code starts gloambal1), At least (proof of funds: at least an amount, backed by up to four balances in the same asset; gloamfunds1; it stops verifying once a backing balance is spent), Payment (a private payment of an exact or minimum amount was made into a note the prover holds; gloampay1; needs a payment you claimed under Receive; it does not show who paid whom, and the payer could make the same proof). Payroll total is not in Prove: make it from Payroll > Past runs > Prove (gloamroll1; N payments adding up to a total, funded by the prover, up to 256 payments; only once every payment in the run is settled). "Who is this for?" is required. Share with Copy proof or Copy link; a proof too long for a link is pasted at gloam.trade/verify. The older gloamdisc1 balance proof is no longer accepted: anyone could copy one from a public deposit. Proofs name who they are for and expire after 1, 7 or 30 days. Anyone checks one at gloam.trade/verify with no wallet. Proofs can never move money. An expired proof is not a false one; ask for a fresh one.
+- Proofs, in Prove (tabs: Exact balance, At least, Payment): Exact balance (one balance, exactly; code starts gloambal1), At least (proof of funds: at least an amount, backed by up to four balances in the same asset; gloamfunds1; it stops verifying once a backing balance is spent), Payment (a private payment of an exact or minimum amount was made into a note the prover holds; gloampay1; needs a payment you claimed under Receive; it does not show who paid whom, and the payer could make the same proof). Payroll total is not in Prove: make it from Payroll > Past runs > Prove (gloamroll1; N payments adding up to a total, funded by the prover, up to 256 payments; only once every payment in the run is settled). "Who is this for?" is required. Share with Copy proof or Copy link; a proof too long for a link is pasted at gloam.trade/verify. The older gloamdisc1 balance proof is no longer accepted: anyone could copy one from a public deposit. Proofs name who they are for and expire after 1, 7 or 30 days. Anyone checks one at gloam.trade/verify with no wallet. Proofs can never move money. An expired proof is not a false one; ask for a fresh one. Every proof is a snapshot, never a hold on the money: Exact balance and Payment show the note was made in the vault ("Balance was in the vault", "Payment landed in the vault"), not that it is still unspent, and the payer can move a payment back until the payee secures it; At least checks its balances are unspent only at the moment it is checked. Anyone lending, shipping or advancing money against a proof should take the money into their own Gloam balance first or use an escrow. Never say a proof locks, reserves or guarantees money.
 - Recovery, in Settings: gets your private balance back on any device just by signing in. Gloam keeps an encrypted copy that only your wallet or passkey can open, and the team cannot read it. Turn it on With your wallet (it asks you to sign twice, free, sends nothing) or With a passkey. A Tempo Wallet (passkey sign-in) account cannot sign a recovery key, so it uses the passkey option. On a new device, choose Restore from your backup and sign in the same way.
 - Backups: private balances live in your browser. Clearing site data loses them unless Recovery is on or you exported a backup in Settings. An optional passkey lock protects the balance on that browser. Without Recovery or a backup, a lost balance cannot be brought back by anyone.
 - Transparency: gloam.trade/transparency shows what anyone can see about each vault, live from the chain.
@@ -193,7 +209,7 @@ $GLOAM, THE GLOAM TOKEN (from gloam.trade/token)
 - Staking: not for yield. Later, relayers that help run Gloam stake $GLOAM to take part.
 - The full token Q&A is at gloam.trade/token#questions.
 - What it does: (1) Governance: holders vote on what Gloam does next (new assets, new chains, deposit limits and fees). The first votes run in the open; private voting, proving your balance without showing your wallet, comes after. (2) Buybacks: on mainnet, adding money directly and private payments are free and cash outs carry a ${CASH_OUT_FEE_PERCENT} fee; Gloam currently puts half of its protocol fees toward buying $GLOAM from the market (a treasury decision that can change or stop), half of what is bought is burned and half goes to the treasury. (3) Private holding: the Robinhood Chain mainnet pool lists $GLOAM next to USDG, so you can hold it privately and still prove it when you need to. (4) First access: holders get new Gloam features first, from agent tools to payroll upgrades.
-- Roadmap. Done: $GLOAM live on Robinhood Chain with a fixed supply and locked liquidity; private payments live on Tempo and Robinhood Chain testnet; trusted setup closed with 13 contributors; $GLOAM listed in the mainnet pool; Gloam live on ${liveMainnetCountWords()} (${liveMainnetNames()}); shield $GLOAM in the Robinhood Chain pool (2,500,000 per deposit, 25,000,000 in total); private swaps from the private balance on Robinhood Chain and Tempo; fees on, paid to a dedicated treasury wallet; $GLOAM listed on CoinGecko. Next: the first buyback is done; the first holder vote, in the open. Then: private voting with a proof of your balance; holders get new features first. Later: relayers stake $GLOAM to help run Gloam.
+- Roadmap. Done: $GLOAM live on Robinhood Chain with a fixed supply and locked liquidity; private payments live on Tempo and Robinhood Chain testnet; trusted setup closed with 13 contributors; $GLOAM listed in the mainnet pool; Gloam live on ${liveMainnetCountWords()} (${liveMainnetNames()}); shield $GLOAM in the Robinhood Chain pool; private swaps from the private balance on Robinhood Chain and Tempo; fees on, paid to a dedicated treasury wallet; $GLOAM listed on CoinGecko. Next: the first buyback is done; the first holder vote, in the open. Then: private voting with a proof of your balance; holders get new features first. Later: relayers stake $GLOAM to help run Gloam.
 - Where it trades: Uniswap pools on Robinhood Chain. The chart is on DEX Screener at ${GLOAM_TOKEN.chart} (GeckoTerminal has it too).
 - "Update dex", "dex paid" or "DEX update" means the team paying DEX Screener to add the logo, links and banner to the token's page there. DEX is paid: the team paid for the DEX Screener profile on Oct 19, DEX Screener approved it, and the logo, links and banner are on the chart page. Answer "yes, DEX is paid" and give the chart link.
 - Never give or guess a price, market cap, holder count or prediction, never tell anyone to buy or sell, and never promise gains. For live numbers, point to the chart or ${GLOAM_TOKEN.orynth}. It is not financial advice.
@@ -225,7 +241,7 @@ THE APP, SCREEN BY SCREEN (exact names)
 - Portfolio: balances, the test funds button on a testnet ("Get testnet funds" on Tempo, "Get test funds" on Robinhood Chain), and a Public activity card that only shows what the explorer shows for the connected wallet. Private adds, payments and proofs never appear there. Its Move button opens Vault > Pay.
 - Vault tabs: Add (Add privately), Pay, Swap (mainnet only: swap inside your private balance, see PRIVATE SWAPS), Trade (only on Robinhood Chain testnet, for the sample stock tokens; a trade there is public on the explorer) and Public send (a normal public transfer from the wallet: ETH where the chain has it, and every token listed on that network).
 - Vault > Pay has three parts: Send privately, Receive and Cash out.
-- Send privately: under "To", pick Gloam address or Claim link. Gloam address takes only a gloamr1... address; a 0x address cannot be paid privately. Claim link is for anyone, even someone who has never used Gloam: there is no address to fill in, an optional phrase locks it, and the button reads "Make the claim link". "Pay from" picks ONE balance (Added, Claimed or Change from a payment); a payment cannot combine balances. "Add a note" is optional, up to 80 characters; without a phrase, anyone with the claim link can read it. "+ Save to contacts" keeps up to 50 addresses in this browser.
+- Send privately: under "To", pick Gloam address or Claim link. Gloam address takes only a gloamr2... or gloamr1... address; a 0x address cannot be paid privately. Claim link is for anyone, even someone who has never used Gloam: there is no address to fill in, an optional phrase locks it, and the button reads "Make the claim link". "Pay from" picks ONE balance (Added, Claimed or Change from a payment); a payment cannot combine balances. "Add a note" is optional, up to 80 characters; without a phrase, anyone with the claim link can read it. "+ Save to contacts" keeps up to 50 addresses in this browser.
 - A claim link or code shows in the "Sent privately" screen right after you send, with Copy link (the easiest way to send it), Copy code, Download and Share; that screen stays open until it is copied, downloaded or shared. The QR code holds the link too, so a phone camera opens it.
 - Sent links, below the Send privately form, keeps every claim link you send (and a payment to a Gloam address whose private heads-up did not post). It lives only in that browser, encrypted like the private balance, so the passkey lock covers it; the backup does not include it. Each row shows the amount, the date, Locked if it has a phrase, and a status: Not used yet (the money has not moved; a claim that is still being secured has not moved it yet), Used (the money moved), Taken back, or Couldn't check (press Refresh). Every row has Copy code. A claim link that is Not used yet has Take back, which claims it into your own private balance like Receive does (a locked one asks for its phrase; the phrase is never saved). Take back is then secured like any claim, so once that move lands the link stops working; until it lands, whoever has the link could still claim it first. A payment to a Gloam address cannot be taken back. Remove clears a Used or Taken back row from the list. Nothing comes back on its own: an unused link stays claimable until someone moves the money, so Take back is how a sender gets it back. Payroll keeps its own links under Past runs.
 - Receive: your Gloam address with its QR, Payments to you (payments to your address land in your balance on their own; Check now looks again), Claim a payment (paste a code or claim link; claiming puts nothing on-chain), and Request a payment. "New address" makes a fresh Gloam address; payments to the old one still open in this browser.
@@ -256,12 +272,13 @@ TESTER REWARDS
 
 const CODES = `
 CODES, LINKS AND ADDRESSES (what people paste in the group)
-- gloamr1.<long string> is a Gloam address. It is made to be shared, like an account number. It is never a claim link or a payment code, so never call it one. Paying it seals the payment to its owner.
+- gloamr2.<long string> or gloamr1.<long string> is a Gloam address. It is made to be shared, like an account number. It is never a claim link or a payment code, so never call it one. Paying it seals the payment to its owner.
+- A gloamr2 address is post-quantum: a payment to it is sealed twice, with ML-KEM-768 (the NIST post-quantum standard, FIPS 203) and with P-256, and opening it takes both keys. A gloamr1 address is the older, P-256-only form of the same key: it keeps working, and payments to it still open. Addresses upgrade on their own in the app; nothing to do. A gloamr2 address is much longer (about 1,700 characters), so copy it with the Copy button or share its QR rather than typing it. @names still point at the gloamr1 form for now. Never call Gloam quantum-proof: payment notes move to post-quantum encryption, the proofs come later.
 - gloam2t.<long string> is a payment sealed to someone's Gloam address. Only that address's owner can open it, so it is safe to share.
 - gloam1.<long string> is a plain payment code, and gloam3.<about 30 letters and digits> is the same kind of code written short. Both are bearer, like cash: anyone who has one can claim the money.
 - gloam1e.<long string> is a payment code locked with a phrase. The code plus its phrase lets anyone claim it. Capitals, extra spaces and curly quotes in the phrase do not matter ("Gloam" and "gloam" both work), but the words must be the same.
 - A claim link looks like gloam.trade/c#<letters and digits> (longer ones: gloam.trade/claim?net=...#claim=<code>, and older ones gloam.trade/app/vault?...#claim=<code>). It is bearer, the same as a plain code. Tapping it opens a page showing the amount (or that it is locked) with a Claim it button that opens the app. ${claimLinkHow()} After claiming, the app offers Send one back.
-- A payment request link (gloam.trade/app/vault?tab=move&mode=pay#to=gloamr1...&amount=...) and the app's QR for an address or a request ("Scan to pay privately", "Scan to receive funds") only say where to pay. They are safe to share.
+- A payment request link (gloam.trade/app/vault?tab=move&mode=pay#to=gloamr2...&amount=...) and the app's QR for an address or a request ("Scan to pay privately", "Scan to receive funds") only say where to pay. They are safe to share.
 - On testnet, posting codes and links in the group to test payments is fine. On mainnet, a plain code or claim link should go privately to the one person, or pay their Gloam address instead so the payment is sealed to them.
 - "Wrong passphrase or corrupt payment" means the words of the phrase differ from the sender's (capitals and spacing are fine) or the code got cut off when it was copied. Re-copy the whole code or link and check the phrase with the sender.
 - You cannot open links, codes or wallets. In chat you only see codes as labels like [plain payment code] or [Gloam address], never the code itself, so never ask anyone to paste one. A label means the person DID post the real code and everyone else in the group can see it; never tell them it is missing or did not come through. To troubleshoot, ask for the exact error text, a screenshot or a transaction link.
@@ -292,7 +309,7 @@ COMMON ISSUES (from the app)
 - Passkeys do not work inside a wallet app's built-in browser (MetaMask, Trust, Coinbase Wallet, OKX and the like): the prompt never opens. There, use "With your wallet" for Recovery, or open gloam.trade in Safari or Chrome to use a passkey. The app now hides the passkey buttons in those browsers and says why.
 - "The passkey prompt was closed. Nothing changed.": the passkey window was dismissed or timed out. Tap the button again and finish the Face ID, Touch ID or security key step. If it keeps happening instantly, they are probably in a wallet app's browser (see above).
 - "The passkey prompt didn't open in this browser.": the browser refused passkeys outright, usually a wallet app's browser. Use With your wallet, or Safari or Chrome.
-- "Paste their Gloam address (it starts with gloamr1)": the To field is empty or holds a 0x address. Private payments go to Gloam addresses only; to pay someone without one, pick Claim link under To.
+- "Paste their Gloam address (it starts with gloamr)": the To field is empty or holds a 0x address. Private payments go to Gloam addresses only; to pay someone without one, pick Claim link under To.
 - "That is more than this balance holds.": the amount is bigger than the one balance picked under Pay from. Pick a bigger balance or send less.
 - "This payment is for a different vault or network.": switch the app's network to the one the payment was made on, then claim.
 - "This payment is on a different network. Switch network, then claim it again.": the code is for another network, a different mainnet or a testnet. Switch the app's network to the one it was sent on and claim it there.
@@ -363,7 +380,7 @@ function baseFacts(): string | null {
   const lines = ["BASE (overrides any line below that names only two testnets or two mainnets)"];
   if (mainnet) {
     lines.push(
-      "- Base mainnet (chain ID 8453): live, joined after the 21 October launch. The vault takes USDC, EURC, USDT (Tether bridged from Ethereum) and ETH: 50,000 per deposit and 2,500,000 in total for each stablecoin, 20 ETH per deposit and 1,000 ETH in total. Same fees as the other mainnets, same final keys. Details, if someone adds the chain by hand: RPC https://mainnet.base.org, chain ID 8453, currency ETH, explorer https://basescan.org."
+      "- Base mainnet (chain ID 8453): live, joined after the 21 October launch. The vault takes USDC, EURC, USDT (Tether bridged from Ethereum) and ETH, with no deposit limit on any of them today. Same fees as the other mainnets, same final keys. Details, if someone adds the chain by hand: RPC https://mainnet.base.org, chain ID 8453, currency ETH, explorer https://basescan.org."
     );
   }
   if (testnet) {
@@ -372,7 +389,7 @@ function baseFacts(): string | null {
     );
   }
   lines.push(
-    (swapV3Live(8453)
+    (swapNewestLive(8453)
       ? "- Bring money over (the bridge) brings USDC into Base mainnet."
       : "- Bring money over (the bridge) brings USDC into Base mainnet. There are no private swaps on Base yet; they are planned, never give a date.") +
       " Passkey sign-in is not on Base: connect a browser wallet or a wallet app. In the network selector Base shows as Base, with Mainnet or Testnet beside it."
@@ -389,10 +406,10 @@ function ethereumFacts(): string | null {
   if (mainnetPool(1) === null) return null;
   return [
     "ETHEREUM (overrides any line below that names fewer mainnets)",
-    "- Ethereum mainnet (chain ID 1): live, joined after the 21 October launch. The vault takes USDC, USDT, USDG, PYUSD, EURC and ETH: 50,000 per deposit and 2,500,000 in total for each stablecoin, 20 ETH per deposit and 1,000 ETH in total. Same fees as the other mainnets, same final keys. " + (ethereumSepoliaPool() ? "Its testnet is Ethereum Sepolia (see ETHEREUM SEPOLIA)." : "Ethereum has no Gloam testnet; Base Sepolia is the place to practise.") + " EURC is a euro stablecoin, never count it as dollars. Details, if someone asks: chain ID 1, currency ETH, explorer https://etherscan.io.",
+    "- Ethereum mainnet (chain ID 1): live, joined after the 21 October launch. The vault takes USDC, USDT, USDG, PYUSD, EURC and ETH, with no deposit limit on any of them today. Same fees as the other mainnets, same final keys. " + (ethereumSepoliaPool() ? "Its testnet is Ethereum Sepolia (see ETHEREUM SEPOLIA)." : "Ethereum has no Gloam testnet; Base Sepolia is the place to practise.") + " EURC is a euro stablecoin, never count it as dollars. Details, if someone asks: chain ID 1, currency ETH, explorer https://etherscan.io.",
     "- Gas on Ethereum costs far more than on the other chains. The Gloam relay pays it for private payments and cash outs, so while Ethereum gas is above the relay's limit (3 gwei unless the team changes it) the relay waits and the app says \"Ethereum gas is high right now; try again shortly\". A cash out for later still schedules and goes out once gas is back under the limit. Turning off Hide my wallet sends from the wallet instead, which pays its own gas and shows the wallet as the sender.",
     "- Depositing USDT on Ethereum can take two approvals in the wallet: Tether's token makes an old approval go to zero before a new one. That is expected.",
-    (swapV3Live(1)
+    (swapNewestLive(1)
       ? "- Bring money over (the bridge) brings USDC into Ethereum mainnet."
       : "- Bring money over (the bridge) brings USDC into Ethereum mainnet. There are no private swaps on Ethereum yet; never give a date.") +
       " Passkey sign-in is not on Ethereum: connect a browser wallet or a wallet app. In the network selector it shows as Ethereum, with Mainnet beside it.",
@@ -424,9 +441,9 @@ export function elysiumFacts(): string | null {
   const e = ELYSIUM;
   return [
     head,
-    `- Elysium mainnet (chain ID ${e.chainId}): live, joined after the 21 October launch. Elysium is Kinetiq's Hyperliquid L2. The vault takes USDC: 500 per deposit and 25,000 in total. HYPE (12 per deposit, 600 in total) and KNTQ (1,400 per deposit, 70,000 in total) are queued through the vault's 3-day public notice; each can be added privately once its change runs, and Add shows it from then. Gas on Elysium is paid in HYPE, not ETH. Same ${CASH_OUT_FEE_PERCENT} cash-out fee as the other mainnets, same final keys. ${noTie}`,
+    `- Elysium mainnet (chain ID ${e.chainId}): live, joined after the 21 October launch. Elysium is Kinetiq's Hyperliquid L2. The vault takes USDC: 500 per deposit and 25,000 in total. HYPE (12 per deposit, 600 in total) and KNTQ (1,400 per deposit, 70,000 in total) can be added privately too. So can CLOAK, Cloak's token on Elysium (10,000,000 per deposit, 100,000,000 in total). Gas on Elysium is paid in HYPE, not ETH. Same ${CASH_OUT_FEE_PERCENT} cash-out fee as the other mainnets, same final keys. ${noTie}`,
     "- Elysium's vault is owned by a guard contract from the day it was deployed: nobody, the Gloam team included, can ever change its proof checkers. Limits and the fee still change only with three days of public notice, and can be lowered at once.",
-    `- There are no private swaps on Elysium yet; never give a date. Bring money over (the bridge) brings USDC into Elysium from other chains through Relay, and swaps HYPE into USDC on Elysium. In the network selector it shows as Elysium, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${ELYSIUM_RPC_DISPLAY}, chain ID ${e.chainId}, currency HYPE, explorer ${e.explorerUrl}.`,
+    `- ${swapNewestLive(99901) ? "Private swaps run on Elysium between HYPE, USDC and KNTQ, on Uniswap v4, like on the other swap chains." : "There are no private swaps on Elysium yet; never give a date."} Bring money over (the bridge) brings USDC into Elysium from other chains through Relay, and swaps HYPE into USDC on Elysium. In the network selector it shows as Elysium, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${ELYSIUM_RPC_DISPLAY}, chain ID ${e.chainId}, currency HYPE, explorer ${e.explorerUrl}.`,
     ...(testnet ? [testnet] : []),
   ].join("\n");
 }
@@ -445,7 +462,24 @@ export function bnbFacts(): string | null {
     `- BDX on BNB Chain is Beldex's own BEP-20, ${b.bdx.address}. Beldex's BDX exists only on BNB Chain; Gloam does not offer BDX on Base or Ethereum. Gloam has no partnership with BNB Chain, Binance or Beldex; never say or suggest one.`,
     "- BNB Chain's vault is owned by a guard contract from the day it was deployed: nobody, the Gloam team included, can ever change its proof checkers. A 2 of 3 multisig runs the guard. Limits and the fee still change only with three days of public notice, and can be lowered at once.",
     "- Bring money over works on BNB Chain and lands as USDT (18 decimals there). From an EVM wallet on another chain, or a Solana wallet, with Land in private balance on, Relay makes the private deposit into the BNB Chain vault when the money arrives. From an exchange, Bitcoin or Tron it lands in the wallet, and the person adds it privately from there. BNB already in the wallet on BNB Chain can be swapped into USDT and added privately in one transaction. Relay's fee shows before anything is sent; bridging is public, like any deposit.",
-    `- There are no private swaps on BNB Chain yet; never give a date. In the network selector it shows as BNB Chain, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${b.rpcUrls[0]}, chain ID ${b.chainId}, currency BNB, explorer ${b.explorerUrl}.`,
+    `- ${swapPqLive(56) ? "Private swaps run on BNB Chain between USDT, USDC and BNB, on Uniswap v4, like on the other swap chains (since 11 December 2026; BNB Chain had no swap router before). USDC reaches BNB through USDT. BDX can be held and sent, not swapped. Who swapped stays private; the tokens and the amounts are public." : "There are no private swaps on BNB Chain yet; never give a date."} In the network selector it shows as BNB Chain, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${b.rpcUrls[0]}, chain ID ${b.chainId}, currency BNB, explorer ${b.explorerUrl}.`,
+  ].join("\n");
+}
+
+/**
+ * What Glim knows about Arc, only while it is on (NEXT_PUBLIC_ARC_ENABLED and
+ * its pool, lib/arc.ts). Off, Glim says nothing about Arc at all: no "coming",
+ * no date, no plan. The RPC is the public one, never a keyed one.
+ */
+export function arcFacts(): string | null {
+  const a = ARC;
+  if (!a) return null;
+  return [
+    "ARC (overrides any line below that names fewer mainnets)",
+    `- Arc mainnet (chain ID ${a.chainId}): live since ${ARC_LIVE_SINCE}. Arc is Circle's stablecoin chain, and its gas is paid in USDC, not ETH. The vault takes USDC only, through USDC's token contract on Arc, ${a.usdc.address} (6 decimals). A wallet's USDC on Arc is also its gas, so the app keeps a little back when someone adds the most they can. Same ${CASH_OUT_FEE_PERCENT} cash-out fee as the other mainnets, same final keys.`,
+    "- Arc's vault is owned by a guard contract from the day it was deployed: nobody, the Gloam team included, can ever change its proof checkers. A 2 of 3 multisig runs the guard. Limits and the fee still change only with three days of public notice, and can be lowered at once. Arc's guard has no way to sweep coins out of the vault at all.",
+    "- Bring money over works on Arc and lands as USDC. A cash out from Arc can also land on another chain in the same step (USDC on Base, Ethereum, Arbitrum or Solana, through Relay), and a cash out from another chain can land as USDC on Arc. Relay's fee shows before anything is sent; bridging is public, like any deposit. Gloam has no partnership with Circle or Arc; never say or suggest one.",
+    `- There are no private swaps on Arc yet; never give a date. In the network selector it shows as Arc, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${a.rpcUrls[0]}, chain ID ${a.chainId}, currency USDC, explorer ${a.explorerUrl}.`,
   ].join("\n");
 }
 
@@ -484,6 +518,13 @@ export function solanaFacts(): string | null {
  * payment to someone shows their private account, so Glim must never say a
  * payment there always hides who was paid.
  */
+/** Whether the relay gives an account's first Starknet add free (lib/starknetPrivacy/server firstAddRule), and the least it must move. */
+const starknetFirstAddFree = () => STARKNET_NETWORK === "mainnet" && Number(process.env.STARKNET_FIRST_ADD_FREE_PER_DAY ?? 0) > 0;
+const starknetFirstAddMin = () => {
+  const v = (process.env.STARKNET_FIRST_ADD_MIN_USDC ?? "").trim();
+  return /^\d+(\.\d+)?$/.test(v) ? v : "5";
+};
+
 export function starknetFacts(): string | null {
   if (!STARKNET_ENABLED) return null;
   const name = STARKNET_NETWORK === "mainnet" ? "Starknet" : STARKNET_NETWORK === "sepolia" ? "Starknet Sepolia" : "Starknet devnet";
@@ -496,6 +537,11 @@ export function starknetFacts(): string | null {
     `- ${STARKNET_PRIVACY.auditor}`,
     `- ${STARKNET_PRIVACY.prover} ${STARKNET_PRIVACY.screening}`,
     "- Fees: Gloam's relay pays Starknet's fees. On mainnet each add, payment and cash out pays Gloam's relay fee (0.25 USDC), shown in the app before each move. Opening an account is free, with a daily cap.",
+    ...(starknetFirstAddFree()
+      ? [
+          `- First private deposit on us: an account's first add on Starknet mainnet pays no relay fee, once per account, when it moves at least ${starknetFirstAddMin()} USDC, while the day's free adds last. The add screen shows "Free" when it applies, or how much makes it free. After that, the usual fee. Never promise a free add the app doesn't show.`,
+        ]
+      : []),
     "- Proofs come from a few a day for now. When they are used, the app says Starknet is busy and nothing is sent: try again later. Each move waits about 10 blocks before its proof.",
     "- A Starknet payment request is a link that fills in Pay with the private account and the amount. It never goes on chain. Starknet payments carry no note, so its note is only shown to the payer. Paying it is like any payment there: a first payment shows the payee's private account.",
     "- A Starknet claim link (gloam.trade/c#sn=...) is a one-time private account whose key rides in the link. Paying it shows that one-time account. Claiming it moves the money into the claimer's own private account, which shows that account. Whoever made it can take back one nobody claimed. A payroll row with no account gets one.",
@@ -519,7 +565,7 @@ const LAUNCH_DAY = MAINNET_CHAINS.find((c) => c.chainId === 4663)!.liveSince;
 
 /** The mainnets that joined after the 21 October launch, with a pool in: "Base", "Base and Ethereum". */
 export function laterMainnets(): string[] {
-  return [mainnetPool(8453) ? "Base" : null, mainnetPool(1) ? "Ethereum" : null, ELYSIUM ? "Elysium" : null, BNB ? "BNB Chain" : null].filter(
+  return [mainnetPool(8453) ? "Base" : null, mainnetPool(1) ? "Ethereum" : null, ELYSIUM ? "Elysium" : null, BNB ? "BNB Chain" : null, ARC ? "Arc" : null].filter(
     (n): n is string => n !== null,
   );
 }
@@ -580,6 +626,33 @@ function ethereumSepoliaFacts(): string | null {
   ].join("\n");
 }
 
+/**
+ * What Glim knows about the post-quantum vaults, once a live mainnet has moved
+ * (lib/pqVaults). It comes first, so it overrides the older lines on proofs, keys
+ * and private swaps below it.
+ */
+export function pqVaultFacts(): string | null {
+  const live = MAINNET_CHAINS.filter((c) => mainnetChainPool(c.chainId));
+  const moved = live.filter((c) => movedToPq(c.chainId));
+  if (!moved.length) return null;
+  const where =
+    moved.length === live.length
+      ? `Every Gloam vault on an EVM mainnet (${joinNames(moved.map((c) => c.name))}) now checks`
+      : `The Gloam vaults on ${joinNames(moved.map((c) => c.name))} now check`;
+  return [
+    "POST-QUANTUM VAULTS (the current state; overrides any line below about proofs, proving keys, the trusted setup, private swaps or the Kann review)",
+    `- ${where} post-quantum proofs: hash-based, with no trusted setup and no proving keys. Call it post-quantum, never quantum-proof.`,
+    "- Why now: on 6 December 2026 the Ethereum Foundation said BN254, the curve the old vaults' Groth16 proofs use, should be treated as insecure even against ordinary computers. Someone who broke it could forge new proofs. Old proofs hold nothing about anyone to pull out.",
+    "- New deposits go to the new vaults. Money added before the move stays in the old vault until its owner moves it: the Vault home shows Move to the new vault, which moves each note to a fresh note in the new vault in one transaction. The old vault's cash-out fee comes off on the way. A move needs the note's own proof, so only its owner can start one.",
+    "- Proofs are still made in the browser. They are bigger now: about 61 KB for a deposit and 152 KB for a payment or cash out.",
+    pqSwapsLiveAnywhere()
+      ? `- Private swaps are back on ${liveSwapMainnets()} mainnet, through new swap routers bound to the post-quantum vaults. A swap's proof is about 150 KB, too big for one transaction, so the relay first writes part of it on chain through GloamProofStage (a few transactions that move no money), then sends the swap itself in one transaction. A swap takes a little longer than before. The earlier routers only finish refunds of swaps made through them.`
+      : "- Private swaps are paused on the moved mainnets while balances move: the earlier swap routers are bound to the old vaults, and new ones bound to the post-quantum vaults are deployed and not open for new swaps yet. Say they will come back, and never give a date.",
+    "- The trusted setup (13 contributors) made the old vaults' keys. It still covers notes in the old vaults and nothing in the new ones.",
+    `- Review: Kann Audits reviewed the original vault contracts, the ones the old vaults run. The new vaults run that same vault code with new proof checkers, so none of Kann's findings is fixed in them; I-02 and I-04 no longer apply because an owner guard holds each vault, and the rest are still open. The post-quantum verifiers, the move routers and GloamProofStage (which sends a large cash out or payment in parts) were not part of Kann's review and have not had an outside review yet; the team tested them, including fork tests against the live vaults with real proofs.${pqSwapsLiveAnywhere() ? " The post-quantum swap routers had two internal reviews on 10 December 2026 and no outside review; never call them audited." : ""} Never say Kann reviewed the new vaults, and never call a finding fixed. Each finding's status is on gloam.trade/security.`,
+  ].join("\n");
+}
+
 /** What Glim knows about the live mainnets. Only the chains with a pool are named. */
 function mainnetLiveFacts(): string {
   const rh = mainnetPool(4663) !== null;
@@ -591,7 +664,7 @@ function mainnetLiveFacts(): string {
     "MAINNET IS LIVE (this overrides any line below that says the app is testnet only, that mainnet is coming, or that names fewer mainnets)",
     `- Gloam is live on ${liveMainnetsSummary()}. It went live on mainnet on Wednesday 21 October 2026 at 13:00 UTC, on ${launchNames()}.${joined} ${BNB ? "The vault has one address on Robinhood Chain, Tempo, Base and Ethereum, and its own on each newer chain" : "The vault has the same address on every mainnet"}; it is listed on gloam.trade/docs/chain, so point there instead of writing it out. Say so plainly when asked, and point to gloam.trade/app.`,
     ...(rh
-      ? ["- Robinhood Chain mainnet (chain ID 4663): the vault takes USDG, $GLOAM, PONS, CASHCAT, ETH, AI and ORBIO (ETH, AI and ORBIO opened on 3 November 2026, and AI and ORBIO also swap privately with USDG). Details, if someone adds the chain by hand: RPC https://rpc.mainnet.chain.robinhood.com, chain ID 4663, currency ETH, explorer RobinScan https://robin.etherscan.io (a transaction is at robin.etherscan.io/tx/ and its hash, an address at robin.etherscan.io/address/ and the address)."]
+      ? ["- Robinhood Chain mainnet (chain ID 4663): the vault takes USDG, $GLOAM and ETH (ETH opened on 3 November 2026). Gloam no longer takes new deposits of AI, ORBIO, PONS or CASHCAT, to focus on the stablecoins people pay with: anyone who holds one keeps it, private, and can still send it privately, cash it out, or swap it to USDG or ETH in Vault > Swap at any time. Details, if someone adds the chain by hand: RPC https://rpc.mainnet.chain.robinhood.com, chain ID 4663, currency ETH, explorer RobinScan https://robin.etherscan.io (a transaction is at robin.etherscan.io/tx/ and its hash, an address at robin.etherscan.io/address/ and the address)."]
       : []),
     ...(tempo
       ? ["- Tempo mainnet (chain ID 4217): the vault takes USDC.e, pathUSD, USDT0 and OUSD, and fees are paid in stablecoins. Details, if someone adds the chain by hand: RPC https://rpc.tempo.xyz, chain ID 4217, currency USD, explorer https://explore.tempo.xyz."]
@@ -599,15 +672,17 @@ function mainnetLiveFacts(): string {
     ...(usdc.length
       ? [`- USDC is in the vault: on ${joinNames(usdc)} mainnet as USDC${tempo ? ", and on Tempo as USDC.e (USDC bridged to Tempo)" : ""}. On Robinhood Chain the dollar stablecoin is USDG. Never say Gloam has no USDC.`]
       : []),
-    "- Deposit limits on mainnet: 50,000 per deposit and 2,500,000 in total for each stablecoin; $GLOAM 2,500,000 per deposit and 25,000,000 in total. The app shows the room left before you sign.",
-    "- Mainnet proofs use the trusted setup's final keys (13 contributors). Private stock swaps are live on Robinhood Chain mainnet (see PRIVATE SWAPS); only the sample stock tokens on Robinhood Chain testnet cannot be swapped. The old private trade (sealed swaps) is retired and stays off; private swaps replaced it on mainnet (see PRIVATE SWAPS).",
+    `- Deposit limits on mainnet are set for each asset. Today the stablecoins and $GLOAM have no deposit limit on Robinhood Chain, Tempo, Base and Ethereum, and neither has ETH on Base and Ethereum. The assets with a limit: on Robinhood Chain, ETH (11 per deposit, 110 in total)${ELYSIUM ? "; on Elysium, USDC (500 and 25,000), HYPE (12 and 600), KNTQ (1,400 and 70,000) and CLOAK (10,000,000 and 100,000,000)" : ""}${BNB ? "; on BNB Chain, BDX (100,000 and 2,000,000)" : ""}. Where an asset has a limit, the app shows it before you sign, and the room left when a deposit would pass it.`,
+    PQ_MAINNET
+      ? "- Mainnet vault proofs are post-quantum (see POST-QUANTUM VAULTS); notes still in the original vaults use the trusted setup's final keys (13 contributors). The old private trade (sealed swaps) is retired and stays off; private swaps replaced it on mainnet (see PRIVATE SWAPS)."
+      : "- Mainnet proofs use the trusted setup's final keys (13 contributors). Private stock swaps are live on Robinhood Chain mainnet (see PRIVATE SWAPS); only the sample stock tokens on Robinhood Chain testnet cannot be swapped. The old private trade (sealed swaps) is retired and stays off; private swaps replaced it on mainnet (see PRIVATE SWAPS).",
     "- In the app, the network selector marks every network Mainnet or Testnet. The testnets stay open for trying things first, and test funds never move to mainnet.",
     "- Passkey sign-in (Tempo Wallet) is on Tempo testnet. On mainnet, connect a browser wallet or a wallet app.",
     "- On mainnet, a plain payment code or claim link works like cash: anyone who sees it can claim it. Send it privately to the one person, or pay their Gloam address so the payment is sealed to them.",
-    `- Fees on mainnet: adding money directly from a wallet on the vault's chain and private payments are free; a cash out costs ${CASH_OUT_FEE_PERCENT} of its amount, shown before you confirm. A private swap pays the same ${CASH_OUT_FEE_PERCENT} plus its price buffer (see PRIVATE SWAPS). Money brought over from another chain is not free: Relay charges for the route, and Gloam may add a fee of its own, up to 1%; both show before the person sends anything. Partner API fees are not charged yet. Cash outs and private payments are never limited.`,
+    `- Fees on mainnet: adding money directly from a wallet on the vault's chain and private payments are free; a cash out costs ${CASH_OUT_FEE_PERCENT} of its amount, shown before you confirm. A private swap pays the same ${CASH_OUT_FEE_PERCENT} plus its price buffer (see PRIVATE SWAPS). Money brought over from another chain is not free: Relay charges for the route, and Gloam may add a fee of its own, up to 1%; both show before the person sends anything. Partners can set their own interface fee (up to $1 per private payment on stablecoins, up to 1% per cash out or deposit): the user pays it on top as one private payment to the partner, shown before they confirm, added by the app, not enforced by the vault. Cash outs and private payments are never limited.`,
     "- The cash-out fee went from 0.25% to 0.5% on all four mainnets on 3 November 2026, after the public three-day wait. A proof fixes the amount and the address, not the fee: the vault takes the fee when a cash out lands, at the rate that day. So a cash out for later or an agent top-up set up before the rise still goes out, and the person or agent gets a little less than the screen showed then. The app says so on each one and on the Vault home, and each can be cancelled until it goes; the money stays in the private balance. Base Sepolia and Ethereum Sepolia stay at 0.25%.",
-    "- Security: Gloam had an internal review before launch, finished on 20 October 2026 with no Critical or High findings open. Kann Audits then reviewed the vault contracts (report dated 1 November 2026, at gloam.trade/security) and found no Critical, High or Medium issues. That review covered the vault contracts only: the swap routers, circuits, app and relay were not part of it. Its findings are acknowledged, not fixed, and changes land in the next vault. Say it that way, and never say Gloam is audited or fully audited. When someone asks if it is safe, say plainly what was reviewed and what was not, that deposit limits apply, and that a review lowers risk but does not remove it. Never call Gloam beta.",
-    "- The owner is one wallet (a multisig is planned). Since 24 October the cash-out fees go to Gloam's own treasury wallet, a change that waited out the public three-day timelock. The Gloam team runs the relay. The relay only submits payments already proven in the browser and pays their network fee; it cannot move or redirect money. Raising limits, adding assets or changing where fees go waits a public three-day timelock; the owner can lower limits or close deposits at once.",
+    "- Security: Gloam had an internal review before launch, finished on 20 October 2026 with no Critical or High findings open. Kann Audits then reviewed the vault contracts (report dated 1 November 2026, at gloam.trade/security) and found no Critical, High or Medium issues. That review covered the vault contracts only: the swap routers, circuits, app and relay were not part of it. Its findings were acknowledged; the vault cannot be upgraded, so a fix needs a new vault. Say it that way, and never say Gloam is audited or fully audited. When someone asks if it is safe, say plainly what was reviewed and what was not, that deposit limits apply, and that a review lowers risk but does not remove it. Never call Gloam beta.",
+    `- Each mainnet vault's owner is an owner guard contract, run by the Gloam Owner Safe, which needs 2 of 3 signatures${ELYSIUM ? " (on Elysium, by the owner wallet until Safe runs there)" : ""}. The guard can only pass deposit limit and fee changes and sweep coin sent by mistake: it can never replace a proof checker, hand the vault on or take a balance. Since 24 October the cash-out fees go to Gloam's own treasury wallet, a change that waited out the public three-day timelock. The Gloam team runs the relay. The relay only submits payments already proven in the browser and pays their network fee; it cannot move or redirect money. Raising limits, adding assets or changing where fees go waits a public three-day timelock; the owner can lower limits or close deposits at once.`,
     "- The mainnet vaults are new, so their crowd is still small: treat privacy there as weaker for now too.",
     "",
     "MAINNET QUICK START",
@@ -626,36 +701,42 @@ function mainnetLiveFacts(): string {
     "- Getting onto Robinhood Chain from nothing: bridge from another chain or an exchange with Bring money over. The app's wallet button offers Switch to Robinhood Chain, which adds the chain to the wallet.",
     "",
     "PRIVATE SWAPS (mainnet only, Vault > Swap; overrides any line below that says private trading is off or underway)",
+    ...(swapsPausedForMove()
+      ? ["- Right now private swaps are paused while balances move to the post-quantum vaults: the earlier swap routers are bound to the original vaults, and new ones bound to the post-quantum vaults are deployed and not open for new swaps yet. Say they will come back, and never give a date. The lines below describe how swaps work when they run."]
+      : []),
     SWAPS_V2
       ? "- Private swaps are live on Robinhood Chain mainnet and Tempo mainnet, in Vault > Swap: swap straight from your private balance. They are not on the testnets (there is no swap router there)."
       : "- Private swaps are live on Robinhood Chain mainnet and Tempo mainnet, in Vault > Swap: swap straight from your private balance. They are not on the testnets (there is no swap router there). Stock tokens can't be swapped yet: swaps into 28 more Robinhood Chain tokens, stock tokens and ETH included, are coming, and the vault limits for them are already queued on-chain behind the public 3-day timelock. Never give a date.",
     SWAPS_V2
-      ? "- Pairs: on Robinhood Chain, USDG, $GLOAM, ETH (the vault holds it as WETH), USDe, U, cbBTC, VIRTUAL, PONS, CASHCAT and 20 Robinhood stock tokens (SPY, NVDA, TSLA, AMZN, SPCX, CRCL, META, MSTR, GOOGL, AAPL, MSFT, PLTR, AMD, COIN, AMC, HIMS, INTC, TSM, GLD, MU), any one for another, on Uniswap v4: the app takes the route that pays the most, up to three hops. Thin pools move the price; the app warns when a swap moves it by 1% or more. On Tempo, USDC.e, pathUSD, USDT0 and OUSD, any one for another, on Tempo's stablecoin exchange."
+      ? "- Pairs: on Robinhood Chain, USDG, $GLOAM, ETH (the vault holds it as WETH), USDe, U, cbBTC, VIRTUAL and 20 Robinhood stock tokens (SPY, NVDA, TSLA, AMZN, SPCX, CRCL, META, MSTR, GOOGL, AAPL, MSFT, PLTR, AMD, COIN, AMC, HIMS, INTC, TSM, GLD, MU), any one for another, on Uniswap v4 (AI, ORBIO, PONS and CASHCAT swap out to USDG or ETH, never in): the app takes the route that pays the most, up to three hops. Thin pools move the price; the app warns when a swap moves it by 1% or more. On Tempo, USDC.e, pathUSD, USDT0 and OUSD, any one for another, on Tempo's stablecoin exchange."
       : "- Pairs: on Robinhood Chain, USDG and $GLOAM, either way, on Uniswap v4 (usually two hops through ETH, or the direct USDG and $GLOAM pool when it pays more). On Tempo, USDC.e, pathUSD, USDT0 and OUSD, any one for another, on Tempo's stablecoin exchange.",
     "- How it works, in one transaction the Gloam relay sends: the vault releases one private note to a one-time escrow made for that swap, the swap router buys an exact amount of the other token on the DEX, and the output goes back into the vault as a new private note only you know. If any step fails, nothing moves.",
     "- Private: who swapped (the relay sends it, so the wallet never shows), which balance it came from, and where the output goes next. Public: the two tokens and the two amounts, like any DEX trade. Never say a swap hides the amounts, and never call it anonymous or fully private.",
     "- Privacy tips: don't swap exactly what you deposited (a swap the same size as a recent deposit links back to it), and don't cash out exactly what a swap gave you. Send it on, or cash out a different amount.",
     "- One note per swap: a swap spends one private note, so Max is the largest single part of the balance, not the whole balance. When the balance is in several parts, the app says how much one swap can take; swap the rest in a second swap. A smaller amount is set aside privately first, and the rest stays in the private balance.",
     `- Costs: the vault's ${CASH_OUT_FEE_PERCENT} cash-out fee on the amount swapped, plus a price buffer, 0.5% on Robinhood Chain and 0.1% on Tempo. The swap asks a little below the quote so a small price move doesn't make it fail, and what the trade doesn't use goes to the Gloam treasury. The amount shown is the least you get: the quote refreshes every 15 seconds, and the app prices the swap once more right before it goes and uses whichever gives you more. Pool fees are already in the price, and the relay pays the network fee. Details, under the rate, shows each part before you swap.`,
-    "- Deposit limits apply to what lands, because the new note is a deposit: one swap brings in at most 50,000 of a stablecoin or 2,500,000 $GLOAM, and only while the vault has room. \"Too large for the vault right now\" means swap a smaller amount.",
+    "- Deposit limits apply to what lands, because the new note is a deposit: the stablecoins and $GLOAM have no deposit limit today, and a token with a limit brings in at most that in one swap, and only while the vault has room. \"Too large for the vault right now\" means swap a smaller amount.",
     "- Prices: with a wallet connected, Vault > Swap prices any amount, even before you have a private balance. To swap, add one of the swap tokens in Vault > Add first. An example on Tempo: 1 pathUSD gets about 0.9937 USDC.e. Never give a $GLOAM swap price or rate; point to Vault > Swap for the live quote.",
     "- If a swap can't finish: once a swap is sent, anyone can make it fail on purpose by sending its first step on its own. The money can't go anywhere else. It comes back to the private balance by itself as a refund, less 1%: the vault's cash-out fee and a safety margin that goes to the Gloam treasury. If a swap just didn't go through (the price moved), nothing moved: refresh in a minute, then get a new quote. That swap isn't cancelled, though: anyone can send it again, and it lands if the price comes back within the buffer, exactly as the user made it, and the app counts it when it does. Spending the same money on anything else first ends the old swap.",
     "- Swaps only go through the Gloam relay, never from the wallet. If the button says The Gloam relay is off, try again a bit later.",
     "- Swap links: a trading app can link to gloam.trade/app/vault?tab=swap#from=USDG&to=TSLA&amount=100&chain=robinhood-mainnet&p=<their link code>. It opens Vault > Swap with that swap filled in and, with a live partner code, the partner's name as Gloam approved it (From Motion); only tokens the swap router lists on that chain are filled in, and nothing swaps until the person checks the quote and taps Swap privately. Like any swap it hides who swapped, not the tokens or the amounts. Guide: gloam.trade/docs/partners#swap-link.",
-    "- Partner link codes: a partner puts p=<code> in their pay and swap links. The Gloam app ties each payment, cash out or swap from the link to the code before it is sent (through the relay, or registered from the payer's wallet), and Gloam counts it to that partner once it lands, checked on chain, keeping only public transaction facts (hash, chain, kind, token, amount, time), never the payer's wallet or IP. Partners see private payments only as counts for days that have ended. Nothing is charged. Guide: gloam.trade/docs/partners#link-codes.",
-    ...(swapV3Live(4663) ? ["- On Robinhood Chain a swap can use a native ETH note as well as a WETH note, on either side, wherever the vault takes ETH."] : []),
-    ...(swapV3Live(8453) ? ["- Private swaps are live on Base mainnet too: USDC, USDT, EURC and ETH, any one for another, on Uniswap v4. The price buffer there is 0.1% between two dollar stablecoins and 0.5% otherwise."] : []),
-    ...(swapV3Live(1)
+    "- Partner link codes: a partner puts p=<code> in their pay and swap links. The Gloam app ties each payment, cash out or swap from the link to the code before it is sent (through the relay, or registered from the payer's wallet), and Gloam counts it to that partner once it lands, checked on chain, keeping only public transaction facts (hash, chain, kind, token, amount, time), never the payer's wallet or IP. Partners see private payments only as counts for days that have ended. If the partner set a fee, the app shows it as Partner fee to <name> before the payer confirms and sends it privately to the partner. Guide: gloam.trade/docs/partners#link-codes.",
+    ...(swapNewestLive(4663) ? ["- On Robinhood Chain a swap can use a native ETH note as well as a WETH note, on either side, wherever the vault takes ETH."] : []),
+    ...(swapNewestLive(8453) ? ["- Private swaps are live on Base mainnet too: USDC, USDT, EURC and ETH, any one for another, on Uniswap v4. The price buffer there is 0.1% between two dollar stablecoins and 0.5% otherwise."] : []),
+    ...(swapNewestLive(1)
       ? [
           "- Private swaps are live on Ethereum mainnet too: USDC, USDT, USDG, EURC and ETH, any one for another, on Uniswap v4. The price buffer there is 0.1% between two dollar stablecoins and 0.5% otherwise. PYUSD can be held and sent but not swapped: its plain Uniswap v4 pools return about $10 for $100.",
           "- On Ethereum a swap has a smallest size. The relay pays the gas, so a swap's vault fee has to cover it, and the step that sets part of a note aside when there is one. The swap tab shows the smallest one right now. It moves with gas, so never give a number; point to the swap tab. \"Smallest swap right now\" means swap more, or wait for gas to fall. A refund isn't held to it, though a small one can wait for the next hour when the relay's hourly budget for small refunds is used up.",
         ]
       : []),
-    ...(swapV3Live(8453) || swapV3Live(1)
-      ? ["- On Base and Ethereum the app won't send a swap that moves its pool by more than 2%, or that gives less than 98 cents on the dollar between two dollar stablecoins. \"This pool is too thin for that amount\" comes with a size that fits. EURC's pool on Base is thin, so large EURC swaps there are refused."]
+    ...(BNB && swapPqLive(56)
+      ? ["- Private swaps are live on BNB Chain mainnet too: USDT, USDC and BNB, any one for another, on Uniswap v4 (USDC reaches BNB through USDT). The price buffer there is 0.1% between USDT and USDC and 0.5% otherwise. USDT and USDC have 18 decimals there; the app handles it. The BNB pools there are thin: a swap between BNB and a dollar past a few hundred dollars is refused, with a size that fits. USDT to USDC is fine far beyond that."]
       : []),
-    ...(swapV3Live(4663) || swapV3Live(4217) || swapV3Live(8453) || swapV3Live(1)
-      ? ["- A refund through the newest routers comes back less the vault's cash-out fee and 0.1%, not the 1% it can be through an earlier one.", "- If the vault's limit keeps a refund from landing, the money waits at the swap's escrow and comes back privately once there is room. The person can also take it out now, from the held line in Portfolio, to a wallet they pick. That pays a public address, so that money stops being private. Only they can do it. A swap through an earlier router has no exit.", `- A swap through the newest routers carries a deadline, ${swapV3Live(8453) || swapV3Live(1) ? "10 minutes after it is made on Base and Ethereum and 30 minutes elsewhere" : "30 minutes after it is made"}, and can't land after that. A refund and an exit have no deadline.`]
+    ...(checkedSwapChains().length
+      ? [`- On ${joinNames(checkedSwapChains())} the app won't send a swap that moves its pool by more than 2%, or that gives less than 98 cents on the dollar between two dollar stablecoins. "This pool is too thin for that amount" comes with a size that fits.${swapNewestLive(8453) ? " EURC's pool on Base is thin, so large EURC swaps there are refused." : ""}`]
+      : []),
+    ...(swapNewestLive(4663) || swapNewestLive(4217) || checkedSwapChains().length
+      ? ["- A refund through the newest routers comes back less the vault's cash-out fee and 0.1%, not the 1% it can be through an earlier one.", "- If the vault's limit keeps a refund from landing, the money waits at the swap's escrow and comes back privately once there is room. The person can also take it out now, from the held line in Portfolio, to a wallet they pick. That pays a public address, so that money stops being private. Only they can do it. A swap through an earlier router has no exit.", `- A swap through the newest routers carries a deadline, ${checkedSwapChains().length ? `10 minutes after it is made on ${joinNames(checkedSwapChains())} and 30 minutes elsewhere` : "30 minutes after it is made"}, and can't land after that. A refund and an exit have no deadline.`]
       : []),
     SWAPS_V2
       ? "- The swap routers cannot be upgraded and have no function that moves money, and the vault itself did not change. On Robinhood Chain the router's owner can add a pool only with 3 days of public notice and can take one off at once, and can do nothing else. They were reviewed internally, not externally audited. Their addresses are on gloam.trade/docs/private-swaps; point there instead of writing them out. Full guide: gloam.trade/docs/private-swaps."
@@ -762,6 +843,7 @@ export function knowledgeBlock(): string {
   const sepolia = ethereumSepoliaFacts();
   const elysium = elysiumFacts();
   const bnb = bnbFacts();
+  const arc = arcFacts();
   const solana = solanaFacts();
   const starknet = starknetFacts();
   const block = [
@@ -771,6 +853,7 @@ export function knowledgeBlock(): string {
     ...(sepolia ? [sepolia] : []),
     ...(elysium ? [elysium] : []),
     ...(bnb ? [bnb] : []),
+    ...(arc ? [arc] : []),
     ...(solana ? [solana] : []),
     ...(starknet ? [starknet] : []),
     TOKEN.trim(),
@@ -786,5 +869,6 @@ export function knowledgeBlock(): string {
     ISSUES.trim(),
     `OFFICIAL LINKS (the only ones you may share)\n${OFFICIAL_LINKS.map((l) => `- ${l}`).join("\n")}`,
   ].join("\n\n");
-  return `${mainnetLiveFacts()}\n\n${block}`;
+  const pq = pqVaultFacts();
+  return `${pq ? `${pq}\n\n` : ""}${mainnetLiveFacts()}\n\n${block}`;
 }

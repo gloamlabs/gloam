@@ -14,10 +14,14 @@ import { accountScopeOn, boundAccount, SIGNED_OUT_MESSAGE } from "./accountSlot"
 import { readDemo } from "./demoFlag";
 import type { VaultSwapRefundInfo } from "./vaultSwap";
 import type { NameClaimRefundInfo } from "./nameClaim";
+import { montraInfoOf, type MontraRefundInfo } from "./montra";
 import type { DelayWindow } from "./relay/scheduled";
 import { scanDeposits } from "./depositScan";
 import { isElysiumFamilyChainId } from "./elysium";
 import { BNB_GAS_PRICE_FALLBACK, isBnbChainId } from "./bnb";
+import { ARC_CHAIN_ID, ARC_GAS_PRICE_FALLBACK, isArcChainId } from "./arc";
+import { PQ_VERIFY_GAS, movedToPq } from "./pqVaults";
+import { chainTxGasCap } from "./relay/txGasCap";
 import {
   activeHashScheme,
   activePoolAddress,
@@ -282,9 +286,32 @@ export const APPROVE_GAS_LIMIT = 120_000n;
  * the vault's very first deposit, the dearest one, used about 1.69M gas (limit 1.9M),
  * a private send about 1.89M (limit 2.4M). Gas is about 0.05 gwei there, so the
  * headroom costs nothing: a wallet pays for the gas used.
+ *
+ * Arc too, while it is on: blocks every 0.51 s, and a wallet pays for the gas used.
  */
 export function gasFor(chainId: number, limit: bigint): bigint | undefined {
-  return chainId === 46630 || chainId === 4663 || isElysiumFamilyChainId(chainId) || isBnbChainId(chainId) ? limit : undefined;
+  if (!fixedGasChain(chainId)) return undefined;
+  // A post-quantum vault checks a hash-based proof: millions of gas more than Groth16 (lib/pqVaults),
+  // never past what one transaction on the chain may ask for (a node refuses a limit above it).
+  if (!movedToPq(chainId)) return limit;
+  const pq = limit + PQ_VERIFY_GAS;
+  const cap = chainTxGasCap(chainId);
+  return pq > cap ? cap : pq;
+}
+
+function fixedGasChain(chainId: number): boolean {
+  return chainId === 46630 || chainId === 4663 || isElysiumFamilyChainId(chainId) || isBnbChainId(chainId) || isArcChainId(chainId);
+}
+
+/**
+ * The gas limit for a token's approve(): APPROVE_GAS_LIMIT where the app fixes
+ * limits (gasFor's chains), else the wallet estimates. An approve checks no proof,
+ * so it never takes the post-quantum check's gas: a wallet only sends when it
+ * holds the limit times its highest fee, and 16M gas of headroom would ask a
+ * wallet on BNB Chain or Arc for far more gas coin than an approve costs.
+ */
+export function approveGasFor(chainId: number): bigint | undefined {
+  return fixedGasChain(chainId) ? APPROVE_GAS_LIMIT : undefined;
 }
 
 /** The least a native deposit leaves in the wallet for its gas: 0.00005, the fixed buffer every chain kept before. */
@@ -297,16 +324,37 @@ export const NATIVE_GAS_FLOOR = 50_000_000_000_000n;
 const ELYSIUM_GAS_PRICE_FALLBACK = 500_000_000n;
 
 /**
+ * Gas a whole post-quantum deposit took on a Base fork with the real verifiers
+ * (lib/pqVaults PQ_VERIFY_GAS: 5.7M), rounded up. Where the wallet estimates a
+ * deposit (Base, Ethereum), this is about what it asks for.
+ */
+export const PQ_DEPOSIT_GAS = 6_000_000n;
+
+/**
+ * The gas limit a native deposit is sent with, or (where the wallet estimates)
+ * about what it uses: gasFor's fixed limit, which on a chain that moved to its
+ * post-quantum vault carries the proof check (about 17.9M on Robinhood Chain);
+ * else PQ_DEPOSIT_GAS on a moved chain and SHIELD_BOUND_GAS_LIMIT on one that
+ * has not moved.
+ */
+export function nativeDepositGas(chainId: number): bigint {
+  const fixed = gasFor(chainId, SHIELD_BOUND_GAS_LIMIT);
+  if (fixed !== undefined) return fixed;
+  return movedToPq(chainId) ? PQ_DEPOSIT_GAS : SHIELD_BOUND_GAS_LIMIT;
+}
+
+/**
  * How much of the native coin a native deposit (Max, and the form's check)
  * keeps back for the deposit's own gas. A wallet only sends when it holds the
- * value plus the gas limit times its highest fee, and the deposit goes out with
- * up to SHIELD_BOUND_GAS_LIMIT, so this is that limit at three times the
- * chain's gas price now (wallets ask about 1.5x), never below NATIVE_GAS_FLOOR.
- * Elysium pays in HYPE at about 0.5 gwei, so the old fixed 0.00005 there was a
- * twentieth of what a wallet holds back and a Max deposit would be refused; it
- * now keeps about 0.003 HYPE. Robinhood Chain (0.02 gwei on 11 Nov 2026) keeps
- * about 0.0001 ETH, Base stays at the floor. With the price unread, Elysium
- * assumes its 0.5 gwei base fee and every other chain keeps the floor, as before.
+ * value plus the gas limit times its highest fee, so this is the deposit's gas
+ * (nativeDepositGas) at three times the chain's gas price now (wallets ask
+ * about 1.5x), never below NATIVE_GAS_FLOOR. It follows the limit the deposit
+ * really goes out with: after the move to the post-quantum vaults a Robinhood
+ * Chain deposit asks for about 17.9M gas, and a reserve sized for the old 1.9M
+ * left a ninth of what the wallet holds back, so a Max deposit of ETH was
+ * refused for its network fee (15 Dec 2026). With the price unread, Elysium
+ * assumes its 0.5 gwei base fee, BNB Chain its 0.1 gwei, and every other chain
+ * keeps the floor, as before.
  */
 export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): bigint {
   const price =
@@ -317,8 +365,30 @@ export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): big
         : isBnbChainId(chainId)
           ? BNB_GAS_PRICE_FALLBACK
           : 0n;
-  const need = SHIELD_BOUND_GAS_LIMIT * price * 3n;
+  const need = nativeDepositGas(chainId) * price * 3n;
   return need > NATIVE_GAS_FLOOR ? need : NATIVE_GAS_FLOOR;
+}
+
+/**
+ * Arc's gas coin is USDC itself: the ERC-20 the vault lists (6 decimals) and the
+ * native balance that pays gas (18) are the same money. Before a deposit runs,
+ * the chain takes its whole gas limit at the price paid out of that balance (the
+ * unused part comes back after), so the USDC the vault pulls must fit beside it.
+ * The vault on Arc checks post-quantum proofs, so a deposit goes out with the
+ * limit gasFor gives it (16,777,216, Arc's per-transaction cap; it uses about
+ * 5.7M). A Max deposit keeps back the approval's and the deposit's limits at
+ * twice the gas price now (Arc's 40 gwei fallback while unread; the base fee can
+ * double before it lands), in the ERC-20's 6 decimals, rounded up: about 0.85
+ * USDC at 25 gwei. Elsewhere a token keeps nothing back for gas.
+ */
+export function arcUsdcGasReserve(gasPrice?: bigint | null): bigint {
+  const price = gasPrice && gasPrice > 0n ? gasPrice : ARC_GAS_PRICE_FALLBACK;
+  const pq = SHIELD_BOUND_GAS_LIMIT + PQ_VERIFY_GAS;
+  const cap = chainTxGasCap(ARC_CHAIN_ID);
+  const deposit = pq > cap ? cap : pq;
+  const wei = (APPROVE_GAS_LIMIT + deposit) * price * 2n;
+  const step = 1_000_000_000_000n;
+  return (wei + step - 1n) / step;
 }
 
 export function isShieldDeployed(): boolean {
@@ -649,6 +719,13 @@ export type LocalNote = {
    */
   secured?: boolean;
   /**
+   * A claimed payment found spent before it was secured, by no move of this
+   * browser's: most often the sender moved it back (lib/claimSweep). It can't
+   * back a payment proof. The payee's own spend of a payment not secured yet
+   * clears it, so that payment stays provable.
+   */
+  movedBack?: boolean;
+  /**
    * A claimed payment the vault has not shown yet (its commitment is not in the
    * pool): someone may have made the code without paying it, or the payment is
    * still on its way. Kept, out of the balance until the vault shows it;
@@ -716,6 +793,12 @@ export type LocalNote = {
    * pending, and a sync sends the claim again to put it back.
    */
   nameClaim?: NameClaimRefundInfo;
+  /**
+   * On a private Montra launch's or buy's refund note (lib/montraRun): the launch or buy
+   * it was made for, the same way: while the money waits at its escrow the note stays
+   * pending, and a sync sends it again to put the money back.
+   */
+  montra?: MontraRefundInfo;
   /**
    * On a private swap's (or name claim's) refund note, once a sync has found its money at the
    * swap's escrow: "returning" while the refund is on its way, "blocked" while
@@ -1089,6 +1172,7 @@ async function restoredNote(
   }
   const swap = linked ? swapInfoOf(n.vaultSwap) : undefined;
   const nameClaim = linked ? nameClaimInfoOf(n.nameClaim) : undefined;
+  const montra = linked ? montraInfoOf(n.montra) : undefined;
   const memo = typeof n.note === "string" && n.note.trim() ? n.note.slice(0, 500) : undefined;
   const marks = {
     ...(timeOrNone(n.fundsProofAt) ? { fundsProofAt: n.fundsProofAt } : {}),
@@ -1115,7 +1199,7 @@ async function restoredNote(
     ...(state.waiting ? { unfunded: true } : {}),
     ...(memo ? { note: memo } : {}),
     ...marks,
-    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(nameClaim ? { nameClaim } : {}) } : {}),
+    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(nameClaim ? { nameClaim } : {}), ...(montra ? { montra } : {}) } : {}),
   };
 }
 
@@ -1361,6 +1445,7 @@ export function updateLocalNote(
       | "txHash"
       | "status"
       | "secured"
+      | "movedBack"
       | "sweepPending"
       | "unfunded"
       | "cashOut"
@@ -1371,6 +1456,7 @@ export function updateLocalNote(
       | "handoverUntil"
       | "vaultSwap"
       | "nameClaim"
+      | "montra"
       | "refundHeld"
     >
   >

@@ -3,7 +3,7 @@
 import { HowItWorks } from "@/components/ui/HowItWorks";
 import type { ReactNode } from "react";
 import { partnerNet } from "@/lib/partnerNetworks";
-import type { ActivityKind, ActivitySource, PartnerStats } from "@/lib/partners";
+import type { ActivityKind, ActivitySource, PartnerNetworkKey, PartnerStats } from "@/lib/partners";
 import { displayAmountText } from "@/lib/amountShort";
 
 /**
@@ -54,13 +54,16 @@ function fmtDay(day: string): string {
 
 function Table({ headers, rows, empty, minWidth = 560 }: { headers: string[]; rows: ReactNode[][]; empty: string; minWidth?: number }) {
   if (rows.length === 0) return <p className="px-5 py-6 text-[13.5px] text-mute sm:px-6">{empty}</p>;
+  // more than a dozen rows scroll inside the card, the head staying in view
+  const tall = rows.length > 12;
+  const scroller = tall ? { tabIndex: 0, role: "region", "aria-label": "Table, scrolls" } : {};
   return (
-    <div className="overflow-x-auto">
+    <div {...scroller} className={`overflow-x-auto ${tall ? "max-h-[min(600px,72vh)] overflow-y-auto overscroll-contain" : ""}`}>
       <table className="tnum w-full text-left text-[14px]" style={{ minWidth }}>
-        <thead className="border-b border-line">
+        <thead className={`border-b border-line ${tall ? "sticky top-0 z-[1]" : ""}`}>
           <tr>
             {headers.map((h, i) => (
-              <th key={`${h}-${i}`} className="whitespace-nowrap px-4 pb-2.5 pt-3.5 text-[12px] font-normal text-mute first:pl-5 sm:first:pl-6">
+              <th key={`${h}-${i}`} className={`whitespace-nowrap px-4 pb-2.5 pt-3.5 text-[12px] font-normal text-mute first:pl-5 sm:first:pl-6 ${tall ? "bg-panel shadow-[inset_0_-1px_0_var(--line)]" : ""}`}>
                 {h}
               </th>
             ))}
@@ -95,20 +98,24 @@ function Section({ title, action, foot, children }: { title: string; action?: Re
   );
 }
 
-export type BreakdownStats = Pick<PartnerStats, "tier" | "totals" | "byKind" | "bySource" | "byAsset" | "daily">;
+export type BreakdownStats = Pick<PartnerStats, "tier" | "totals" | "byKind" | "bySource" | "byAsset" | "daily"> &
+  Partial<Pick<PartnerStats, "byNetwork" | "byNetworkValue">>;
 
 export function PartnerBreakdown({
   stats,
   csv,
   notMatched,
   days,
+  dayTitle,
 }: {
   stats: BreakdownStats;
   /** Download links for this partner's CSV files. */
-  csv: { daily: string; transactions: string };
+  csv: { daily: string; transactions: string; relay?: string };
   /** Why past private payments and swaps can't be matched on chain, from the server. */
   notMatched?: { privatePayments: string; swaps: string };
   days: number;
+  /** The By day table's title, when its days are not simply the last `days` (the portal's Reports range). */
+  dayTitle?: string;
 }) {
   const t = stats.totals;
   const testnet = stats.tier === "testnet";
@@ -116,6 +123,11 @@ export function PartnerBreakdown({
   const money = (n: number) => (testnet ? "Not priced" : fmtUsd(n));
   const sources: ActivitySource[] = ["api", "link", "chain"];
   const active = stats.daily.filter((d) => d.privatePayments + d.cashOuts + d.deposits + d.swaps > 0).reverse();
+  // networks that brought anything in, the busiest first
+  const networks = (Object.entries(stats.byNetwork ?? {}) as [PartnerNetworkKey, Record<ActivityKind, number>][])
+    .map(([net, counts]) => ({ net, counts, total: KINDS.reduce((n, [kind]) => n + counts[kind], 0), value: stats.byNetworkValue?.[net] }))
+    .filter((x) => x.total > 0)
+    .sort((a, b) => b.total - a.total);
 
   return (
     <div className="space-y-4">
@@ -129,11 +141,16 @@ export function PartnerBreakdown({
             <a href={csv.transactions} className="btn btn-ghost btn-sm" download>
               Transactions CSV
             </a>
+            {csv.relay && (
+              <a href={csv.relay} className="btn btn-ghost btn-sm" download title="What the relay sent with this partner's keys, this month (UTC)">
+                Relay CSV
+              </a>
+            )}
           </span>
         }
         foot={
           <>
-            {testnet ? "Testnet: counted, never valued." : "Nothing is charged to partners."} Private payments show only as counts.
+            {testnet ? "Testnet: counted, never valued." : "Gloam charges partners nothing."} Private payments show only as counts.
             <HowItWorks
               items={[
                 testnet ? "Test tokens have no price." : "Volume: the dollar value of deposits, cash outs and each swap's input.",
@@ -168,6 +185,21 @@ export function PartnerBreakdown({
         />
       </Section>
 
+      {stats.byNetwork && (
+        <Section title="By network" foot="All time. Volume is deposits, cash outs and swap inputs; private payments never show an amount.">
+          <Table
+            headers={["Network", ...KINDS.map(([, label]) => label), "Volume"]}
+            rows={networks.map((x) => [
+              partnerNet(x.net).name,
+              ...KINDS.map(([kind]) => int.format(x.counts[kind])),
+              testnet ? "Not priced" : `${fmtUsd(x.value?.volumeUsd ?? 0)}${x.value?.unpriced ? ` (${int.format(x.value.unpriced)} not priced)` : ""}`,
+            ])}
+            empty="Nothing on any network yet."
+            minWidth={720}
+          />
+        </Section>
+      )}
+
       <Section title="By kind" foot={t.vaultFeeUnpriced ? `${int.format(t.vaultFeeUnpriced)} vault fees have no dollar price (a stock token, say); they are in the token CSV.` : undefined}>
         <Table
           headers={["Kind", "Count", "Volume", "Vault fee", "Not priced"]}
@@ -180,7 +212,7 @@ export function PartnerBreakdown({
       </Section>
 
       <Section
-        title={`By day, last ${days} days (UTC)`}
+        title={dayTitle ?? `By day, last ${days} days (UTC)`}
         foot="Days with no activity are left out. API, link and chain are counts by source. A partner's own view counts private payments only once their day has ended."
       >
         <Table
@@ -199,7 +231,7 @@ export function PartnerBreakdown({
               `${by("api")} · ${by("link")} · ${by("chain")}`,
             ];
           })}
-          empty={`No activity in the last ${days} days.`}
+          empty={dayTitle ? "No activity on these days." : `No activity in the last ${days} days.`}
           minWidth={900}
         />
       </Section>

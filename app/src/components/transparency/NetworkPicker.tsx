@@ -1,8 +1,10 @@
 "use client";
 
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { SHOWN_NETWORK_KEYS, getNetwork, type ChainFamily, type NetworkKey } from "@/lib/networks";
+
+/* eslint-disable @next/next/no-img-element -- small static logos with their WebP copies (lib/logoImage), not the image service */
 
 /**
  * The transparency page's network choice: Mainnets or Testnets, then the chain.
@@ -21,6 +23,8 @@ const LOGOS: Record<ChainFamily, string> = {
   ethereum: "/brand/networks/ethereum.svg",
   elysium: "/brand/networks/elysium.png",
   bnb: "/brand/networks/bnb.png",
+  // Arc (behind NEXT_PUBLIC_ARC_ENABLED): its tile goes in before the flag is turned on (DEPLOY-ARC.md).
+  arc: "/brand/networks/arc.png",
 };
 
 const sideOf = (k: NetworkKey): Side => (getNetwork(k).testnet ? "testnet" : "mainnet");
@@ -97,7 +101,7 @@ function SideSwitch({ value, onChange }: { value: NetworkKey; onChange: (k: Netw
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(keyFor(side, family))}
             onKeyDown={onKey}
-            className={`flex h-11 items-center justify-center whitespace-nowrap rounded-full px-5 text-[14px] transition-colors duration-200 max-sm:flex-1 ${
+            className={`gl-tap flex h-8 items-center justify-center whitespace-nowrap rounded-full px-4 text-[13px] transition-colors duration-200 max-sm:flex-1 ${
               active ? "bg-panel font-medium text-foreground shadow-card dark:bg-surface-2" : "text-mute hover:text-foreground"
             }`}
           >
@@ -189,7 +193,7 @@ function ChainMenu({ value, onChange }: { value: NetworkKey; onChange: (k: Netwo
         onKeyDown={onButtonKey}
         className="flex h-[52px] w-full items-center gap-2.5 rounded-full bg-surface-2 pl-2.5 pr-4 text-[14px] font-medium text-foreground transition-colors duration-200 hover:bg-surface dark:bg-panel dark:ring-1 dark:ring-line dark:hover:bg-surface-2 sm:min-w-[208px]"
       >
-        <Image src={LOGOS[current.family]} alt="" width={28} height={28} className="h-7 w-7 rounded-lg object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
+        <img {...logoImg(LOGOS[current.family], 28)} alt="" width={28} height={28} loading="lazy" decoding="async" className="h-7 w-7 rounded-lg object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
         <span className="flex-1 whitespace-nowrap text-left">{current.label}</span>
         <Chevron open={open} />
       </button>
@@ -219,7 +223,7 @@ function ChainMenu({ value, onChange }: { value: NetworkKey; onChange: (k: Netwo
                   i === cursor ? "bg-surface-2 text-foreground dark:bg-surface" : "text-soft"
                 }`}
               >
-                <Image src={LOGOS[n.family]} alt="" width={24} height={24} className="h-6 w-6 rounded-md object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
+                <img {...logoImg(LOGOS[n.family], 24)} alt="" width={24} height={24} loading="lazy" decoding="async" className="h-6 w-6 rounded-md object-cover outline outline-1 -outline-offset-1 outline-black/5 dark:outline-white/10" />
                 <span className="flex-1 whitespace-nowrap">{n.label}</span>
                 {selected && <Check />}
               </li>

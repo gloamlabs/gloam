@@ -248,7 +248,7 @@ export function SolanaAmountCard({
         <label htmlFor={id} className="text-mute">
           {label}
         </label>
-        <span className="tnum min-w-0 truncate text-mute">
+        <span className="tnum min-w-0 break-words text-mute">
           {balanceLabel} {balance === null ? "..." : formatSolAmount(balance, asset.decimals)} {asset.symbol}
         </span>
       </div>
@@ -276,11 +276,6 @@ export function SolanaAmountCard({
           maxActive={typed !== null && typed === spend}
           onPick={onAmount}
           onMax={() => onAmount(plainSolAmount(spend, asset.decimals))}
-          onCustom={() => {
-            const el = document.getElementById(id) as HTMLInputElement | null;
-            el?.focus();
-            requestAnimationFrame(() => el?.select());
-          }}
           disabled={disabled}
         />
       )}

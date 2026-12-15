@@ -1,9 +1,10 @@
 /**
- * Which of this browser's notes the vault already shows spent. Every note is
- * asked at once, so the reads go out together (one Multicall3 call where the
- * chain has it, lib/rhClient) instead of one round trip per note: with 20
- * notes on Ethereum Sepolia that was 20 reads back to back before the balance
- * dropped a note spent from another browser.
+ * Which of this browser's notes the vault already shows spent. Through the
+ * app's read client (lib/rhClient) each note is looked up in the vault's
+ * spends kept in this browser (lib/vaultState): the notes asked about at once
+ * share one read of the vault's recent logs, and no nullifier is sent to an
+ * RPC. (It used to send every unspent note's nullifier in one Multicall3 call,
+ * on every sync: the whole set, to whoever ran the RPC.)
  *
  * The rule is the one the vault view always used: a note with a secret and a
  * nullifier that is not already marked spent here is asked about; one the
@@ -25,8 +26,9 @@ export function spentCheckCandidates(notes: readonly LocalNote[], net: Pick<Gloa
 }
 
 /**
- * Ask the vault of `net` about each candidate note at once and mark the spent
- * ones. True when any was marked.
+ * Look up each candidate note of `net`'s vault at once and mark the spent
+ * ones. True when any was marked. `client` is the app's read client, which
+ * answers isSpent from this browser (a self-test passes its own).
  */
 export async function markSpentNotes(
   client: Pick<PublicClient, "readContract">,

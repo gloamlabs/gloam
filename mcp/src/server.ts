@@ -35,7 +35,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { TransactionNotFoundError, formatUnits, isAddress, parseEther, parseUnits, type Address, type Hex, type PublicClient } from "viem";
+import { TransactionNotFoundError, createPublicClient, fallback, formatUnits, http, isAddress, parseEther, parseUnits, type Address, type Hex, type PublicClient } from "viem";
 import {
   approveNeedsReset,
   buildShieldBoundIntent,
@@ -55,7 +55,11 @@ import {
   openGloamPaymentNote,
   sweepReceivedNote,
   generateReceiveKey,
-  isReceiveTag,
+  upgradeReceiveKey,
+  isOwnReceiveTag,
+  isPayableReceiveTag,
+  isShortReceiveTag,
+  resolveReceiveTag,
   isSealedTicket,
   noteCommitmentPoseidon,
   noteNullifierPoseidon,
@@ -73,27 +77,35 @@ import {
   findGloamCashoutRequirement,
   relayIntent,
   relaySwapCall,
+  relayVaultMove,
+  type VaultMove,
   relayStatus as readRelayStatus,
   GloamRelayError,
   assertDepositAllowed,
   assertDepositWithinLiveLimit,
+  planMultiNotePayment,
+  assertNotDelisted,
   type GloamIntent,
   type GloamPaymentPayload,
   type GloamPaymentRequirements,
   type NoteExport,
   type Prover,
+  type ReceiveKey,
   type ReceiptProver,
   type RelayNetworkStatus,
   type RelayOptions,
   type SwapRelayCall,
   type SweepChain,
+  type ShortAddressReader,
+  BASE_MAINNET_CHAIN,
 } from "@gloamtrade/sdk";
 import { CHAIN, PRIVACY_STATUS } from "./data.js";
 import { getPublicClient, getSigner, signerSetup, type Signer } from "./signer.js";
 import { checkAccessKey } from "./accessKey.js";
 import { packageVersion } from "./version.js";
-import { receiptArtifacts, shieldArtifacts, transferArtifacts, unshieldArtifacts } from "./artifacts.js";
+import { pqCircuitProver, receiptArtifacts, shieldArtifacts, transferArtifacts, unshieldArtifacts } from "./artifacts.js";
 import { SWAP_PRIVACY, refreshSwapNotes, registerSwapTools, type SwapToolContext } from "./swaps.js";
+import { registerMoveTool } from "./vaultMove.js";
 import { payGloamCashoutQuote } from "./x402Cashout.js";
 import { SOLANA_AGENT_PRIVACY, registerSolanaTools } from "./solana.js";
 import { STARKNET_AGENT_PRIVACY, STARKNET_NOT_OPEN, registerStarknetTools } from "./starknet.js";
@@ -103,6 +115,9 @@ import {
   describeNetwork,
   networkByKey,
   networkByChainId,
+  networkForNote,
+  networkForPool,
+  inOldVault,
   tempoAccessNetwork,
   MCP_MAINNETS,
   MCP_NETWORKS,
@@ -127,7 +142,7 @@ import {
 import { guardedFetch } from "./safeFetch.js";
 import { readTextCapped } from "./guardCall.js";
 import { keptPoolTrees, poolTreeParams, type PoolTree } from "./poolTree.js";
-import { WalletSendUnclear, walletSend } from "./walletSend.js";
+import { WalletSendUnclear, walletSend, walletTransfer } from "./walletSend.js";
 import { checkBeforePay } from "./wormholeGuard.js";
 import { checkVeyaBudget } from "./veyaGuard.js";
 import { plannedReceipt, settleReceiptInTime, settleReceiptLater, type ReceiptContext, type ReceiptOutcome } from "./veyaReceipt.js";
@@ -174,7 +189,10 @@ export interface ServerDeps {
   env: Env;
   signer(net: McpNetwork): Signer | null;
   publicClient(net: McpNetwork): ChainClient;
-  /** The prover for `net`'s key set: dev keys on testnet, the ceremony's final keys on mainnet. */
+  /**
+   * The prover for `net`'s vault: Groth16 with its key set (dev keys on testnet, the ceremony's final keys on
+   * mainnet), or the hash-based prover on a network moved to its post-quantum vault (oldVaultNetwork for the old one).
+   */
   shieldProver(net?: McpNetwork): Promise<Prover>;
   transferProver(net?: McpNetwork): Promise<Prover>;
   receiptProver(net?: McpNetwork): Promise<ReceiptProver>;
@@ -188,11 +206,18 @@ export interface ServerDeps {
   relay(intent: GloamIntent, opts: RelayOptions): Promise<Hex>;
   /** A private swap, its refund or its exit, through the relay. */
   relaySwap(call: SwapRelayCall, opts: RelayOptions): Promise<Hex>;
+  /** A move from a network's old vault to its new vault, through the relay. */
+  relayMove(chainId: number, call: VaultMove["call"], opts: RelayOptions): Promise<Hex>;
   /** The relay's state per network (whether it is on, gas over its ceiling). */
   relayStatus(opts: RelayOptions): Promise<RelayNetworkStatus[]>;
   fetch: typeof fetch;
   /** Hears about each VEYA receipt left to finish after a payment's answer, by the payment's note (tests, embedders). */
   receiptWork?(note: string, work: Promise<ReceiptOutcome>): void;
+  /**
+   * Where a short Gloam address (gloamr3.…) is read: Base mainnet, through GLOAM_RPC_URL_8453 when set,
+   * else Base's public RPCs. The read and its checks are the SDK's (resolveReceiveTag).
+   */
+  shortAddressReader?(): ShortAddressReader;
 }
 
 function defaultDeps(env: Env): ServerDeps {
@@ -200,19 +225,38 @@ function defaultDeps(env: Env): ServerDeps {
     env,
     signer: (net) => getSigner(net, env),
     publicClient: (net) => getPublicClient(net),
-    shieldProver: async (net) => artifactProver(await shieldArtifacts(net?.ceremony ?? "dev")),
-    transferProver: async (net) => artifactProver(await transferArtifacts(net?.ceremony ?? "dev")),
+    shieldProver: async (net) =>
+      net?.proofSystem === "pq" ? pqCircuitProver("shield", net.ceremony) : artifactProver(await shieldArtifacts(net?.ceremony ?? "dev")),
+    transferProver: async (net) =>
+      net?.proofSystem === "pq" ? pqCircuitProver("transfer", net.ceremony) : artifactProver(await transferArtifacts(net?.ceremony ?? "dev")),
     receiptProver: async (net) => {
       const { wasm, zkey } = await receiptArtifacts(net?.ceremony ?? "dev");
       return (input) => proveGroth16(input, wasm, zkey);
     },
-    unshieldProver: async (net) => artifactProver(await unshieldArtifacts(net?.ceremony ?? "dev")),
+    unshieldProver: async (net) =>
+      net?.proofSystem === "pq" ? pqCircuitProver("unshield", net.ceremony) : artifactProver(await unshieldArtifacts(net?.ceremony ?? "dev")),
     syncTree: keptPoolTrees(),
     relay: relayIntent,
     relaySwap: relaySwapCall,
+    relayMove: relayVaultMove,
     relayStatus: readRelayStatus,
     fetch: guardedFetch(env),
+    shortAddressReader: () => baseShortAddressReader(env),
   };
+}
+
+let baseReader: { url: string; client: ShortAddressReader } | null = null;
+
+/** Base mainnet, where short Gloam addresses are written: GLOAM_RPC_URL_8453 when set, else Base's public RPCs. */
+function baseShortAddressReader(env: Env): ShortAddressReader {
+  const url = env.GLOAM_RPC_URL_8453?.trim() ?? "";
+  if (baseReader && baseReader.url === url) return baseReader.client;
+  const client = createPublicClient({
+    chain: BASE_MAINNET_CHAIN,
+    transport: url ? http(url, { timeout: 10_000 }) : fallback(BASE_MAINNET_CHAIN.rpcUrls.default.http.map((u) => http(u, { timeout: 10_000, retryCount: 1 }))),
+  });
+  baseReader = { url, client };
+  return client;
 }
 
 const erc20Abi = [
@@ -396,6 +440,7 @@ function mainnetChainNames(): string {
     "Ethereum",
     ...(MCP_MAINNETS.some((n) => n.family === "elysium") ? ["Elysium"] : []),
     ...(MCP_MAINNETS.some((n) => n.family === "bnb") ? ["BNB Chain"] : []),
+    ...(MCP_MAINNETS.some((n) => n.family === "arc") ? ["Arc"] : []),
   ];
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
@@ -506,7 +551,11 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
             network: describeNetwork(n),
             chainId: n.chainId,
             pool: n.pool,
-            keys: n.ceremony === "production" ? "the trusted setup's final keys" : "dev keys",
+            keys: n.proofSystem === "pq" ? "none: hash-based proofs need no trusted setup" : n.ceremony === "production" ? "the trusted setup's final keys" : "dev keys",
+            proofs: n.proofSystem === "pq" ? "post-quantum (hash-based)" : "Groth16",
+            ...(n.legacyVault
+              ? { oldVault: n.legacyVault.pool, moveRouter: n.moveRouter, move: "Notes in the old vault move with gloam_move_to_new_vault." }
+              : {}),
           })),
           {
             key: "solana-mainnet",
@@ -536,6 +585,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           "gloam_execute_shield: REAL private deposit. Mints a note, proves, and broadcasts shieldBound; returns a note handle (execution; needs a signer)",
           "gloam_execute_transfer: sign and broadcast a public transfer of test ETH on Robinhood Chain testnet, for funding (execution; needs a signer)",
           "gloam_list_notes: this server's private notes as handles, and the private balance per asset (read; with refresh it also moves a note a reverted swap left held)",
+          "gloam_move_to_new_vault: on a network moved to its post-quantum vault, move this server's notes from the old vault to fresh notes in the new one; the old vault keeps its cash-out fee (execution; not a payment)",
           "gloam_receive_tag: this server's receive tag, for others to pay it privately (read)",
           "gloam_payment_requirements: price an agent resource in a private payment, as x402 requirements and an MPP challenge (server side)",
           "gloam_pay_x402: plan the private payment for a 402 challenge, x402 or MPP (agent side)",
@@ -599,6 +649,23 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
   };
   registerSwapTools(server, swapCtx);
 
+  // Networks moved to a post-quantum vault: notes in the old vault move across (src/vaultMove.ts).
+  registerMoveTool(server, {
+    env,
+    text,
+    networkArg,
+    openStore,
+    tryStore,
+    errMsg,
+    signer: (net) => deps.signer(net),
+    client: swapCtx.client,
+    shieldProver: (net) => deps.shieldProver(net),
+    unshieldProver: (net) => deps.unshieldProver(net),
+    syncTree: deps.syncTree,
+    relayUrl,
+    relayMove: (chainId, call, opts) => deps.relayMove(chainId, call, opts),
+  });
+
   // Solana (src/solana.ts): its own tools, on Helius Solana Privacy Rings, under the same limits.
   registerSolanaTools(server, { env, text, errMsg });
   // Starknet (src/starknet.ts): its own tools, on Starknet's privacy pool, under the same limits. Not open yet.
@@ -644,7 +711,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           .string()
           .optional()
           .describe(
-            "ERC-20 token address to shield; omit to use the network default (USDG on Robinhood Chain mainnet, USDC.e on Tempo mainnet, USDC on Base and Ethereum, PathUSD on Tempo testnet, native ETH on Robinhood Chain testnet). On Base and Ethereum, the zero address shields ETH."
+            "ERC-20 token address to shield; omit to use the network default (USDG on Robinhood Chain mainnet, USDC.e on Tempo mainnet, USDC on Base and Ethereum, PathUSD on Tempo testnet, native ETH on Robinhood Chain testnet). On Base and Ethereum, the zero address shields ETH; on Elysium, HYPE."
           ),
         decimals: z
           .number()
@@ -669,6 +736,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // Mainnet pools list their assets and cap each deposit: say so before anything is reserved or signed.
       // The caps are read live from the vault (they change through its timelock); a vault that can't be read refuses nothing here.
       try {
+        assertNotDelisted(net.chainId, assetAddr);
         assertDepositAllowed(net.chainId, assetAddr, amountWei);
         await assertDepositWithinLiveLimit(deps.publicClient(net), net.chainId, assetAddr, amountWei, net.pool);
       } catch (e) {
@@ -917,7 +985,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           ...listed.filter((x) => x.status === "dead"),
         ]) {
           if (n.status === "dead" && !woke && !deadCheckDue(n)) continue;
-          const net = networkByChainId(n.chainId);
+          // a note in a moved network's old vault is read there
+          const net = networkForNote(n);
           if (!net) continue;
           try {
             const client = deps.signer(net)?.publicClient ?? deps.publicClient(net);
@@ -976,14 +1045,15 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
               notes.markDead(n.handle);
               refreshed.push(`${n.handle}: dead, its payment was taken by another transaction`);
             } else if (
-              (n.origin === "change" || n.origin === "payment") &&
+              (n.origin === "change" || n.origin === "payment" || n.origin === "move") &&
               n.createdTx &&
               stuck &&
               !notes.list().some((x) => x.status === "pending" && x.pending === "spend" && x.spentTx?.toLowerCase() === n.createdTx!.toLowerCase()) &&
               (await tx.unknown(n.createdTx))
             ) {
               // The send that makes this change or payment never showed up, and its input no longer waits on it
-              // (made spendable again, or spent by another transaction): it can never land.
+              // (made spendable again, or spent by another transaction): it can never land. (A move's note whose old
+              // note's unshield went out on its own still can: gloam_move_to_new_vault finishes it, dead or not.)
               notes.markDead(n.handle);
               refreshed.push(`${n.handle}: dead, its transaction never landed`);
             }
@@ -993,9 +1063,15 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         }
       }
       const all = notes.list().filter((n) => !network || n.network === network);
+      // notes still in a moved network's old vault: listed apart, and moved with gloam_move_to_new_vault
+      const inOld = all.filter((n) => inOldVault(n));
+      const view = (n: StoredNote) => (inOldVault(n) ? { ...noteView(n), vault: "old" as const } : noteView(n));
       return text({
-        balances: balances(all),
-        notes: all.filter((n) => includeSpent || (n.status !== "spent" && n.status !== "dead")).map(noteView),
+        balances: balances(all.filter((n) => !inOldVault(n))),
+        ...(inOld.some((n) => n.status !== "spent" && n.status !== "dead")
+          ? { oldVault: { balances: balances(inOld), move: "These sit in the old vault. Move them with gloam_move_to_new_vault." } }
+          : {}),
+        notes: all.filter((n) => includeSpent || (n.status !== "spent" && n.status !== "dead")).map(view),
         ...(refresh ? { refreshed } : {}),
         ...(legacy ? { warning: LEGACY_WARNING } : {}),
         secrets: "Kept encrypted inside this server. Pay with a handle; nobody needs the secret.",
@@ -1003,8 +1079,12 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     }
   );
 
+  /** This server's receive key, made on first use and upgraded to post-quantum (gloamr2) when it is older. */
   async function ownReceiveKey(notes: NoteStore) {
-    return notes.receiveKey() ?? notes.keepReceiveKey(await generateReceiveKey());
+    const kept = notes.receiveKey();
+    if (!kept) return notes.keepReceiveKey(await generateReceiveKey());
+    if (!kept.mlkemSeed) return notes.upgradeReceiveKey(upgradeReceiveKey) ?? kept;
+    return kept;
   }
 
   server.registerTool(
@@ -1012,7 +1092,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     {
       title: "This server's receive tag",
       description:
-        "The receive tag (gloamr1.…) others pay this server to. Payments sealed to it open only with the key this server keeps. Created on first use. Share it freely: it is a public key, not a secret.",
+        "The receive tag (gloamr2.…, post-quantum) others pay this server to. Payments sealed to it open only with the key this server keeps. Created on first use. Share it freely: it is a public key, not a secret.",
     },
     async () => {
       const opened = openStore();
@@ -1055,7 +1135,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         payTo: z
           .string()
           .optional()
-          .describe("Payee receive tag (gloamr1.…). Omit to be paid to this server's own tag, which gloam_verify_payment can open."),
+          .describe("Payee receive tag (gloamr2.… or gloamr1.…). Omit to be paid to this server's own tag, which gloam_verify_payment can open."),
         resource: z.string().describe("What is being paid for: a URL or an MCP tool id."),
         network: networkArg("Which Gloam network the payer settles on:"),
         realm: z
@@ -1150,7 +1230,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       if ("error" in priced) return text({ status: "error", error: priced.error });
       const { req, mpp } = priced;
       const netForReq = networkByChainId(Number(req.network));
-      const tagOk = isReceiveTag(String(req.payTo ?? ""));
+      const tagOk = isPayableReceiveTag(String(req.payTo ?? ""));
       const guardsBeforePay = [
         ...(env.GLOAM_WORMHOLE_KEY?.trim() ? ["Agent Wormhole checks this payment request first (GLOAM_WORMHOLE_KEY). Only an allow pays."] : []),
         ...(env.GLOAM_VEYA_KEY?.trim()
@@ -1177,7 +1257,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           ? "A receive tag: the payment note will be sealed so only the payee can open it."
           : legacy
             ? "Not a receive tag. With GLOAM_EXPOSE_NOTE_SECRETS=1 the note would go in the header unsealed, readable by anyone who sees it."
-            : "Not a receive tag, so this payment would be refused. Ask the payee for its gloamr1. tag.",
+            : "Not a receive tag, so this payment would be refused. Ask the payee for its receive tag (gloamr2.…, gloamr3.… or gloamr1.…).",
         poolStatus: netForReq
           ? `Live: pool ${netForReq.pool} on ${describeNetwork(netForReq)}, chain ${netForReq.chainId}.${
               String(req.poolAddress).toLowerCase() === netForReq.pool.toLowerCase() ? "" : ` These requirements name ${req.poolAddress} instead, so this server will refuse to pay.`
@@ -1277,6 +1357,9 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         message: `This price settles on chain ${req.network}, which this server has no Gloam pool for. It pays on: ${NETWORK_KEYS.join(", ")}.`,
       });
     }
+    // The vault the price names: on a network moved to its new vault, a price in the old one is paid from notes
+    // there, with Groth16; everything else proves for the network's own vault.
+    const vnet = networkForPool(net, String(req.poolAddress));
     let spend: Spend & { pool?: Address };
     try {
       spend = {
@@ -1293,13 +1376,22 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     }
     // Zero or less is never a payment, whatever the limits mode: with GLOAM_LIMITS=off nothing else stops it before the checks.
     if (spend.amountWei <= 0n) return fail({ status: "refused", code: "bad_amount", message: "The amount must be above zero. Not paying." });
-    const sealed = isReceiveTag(String(req.payTo ?? ""));
+    const sealed = isPayableReceiveTag(String(req.payTo ?? ""));
     if (!sealed && !legacy) {
       return fail({
         status: "refused",
         code: "payto_not_receive_tag",
-        message: `payTo "${shortTag(String(req.payTo ?? ""))}" is not a Gloam receive tag (gloamr1.…). The payment note must be sealed to the payee so only the payee can open it. Ask the payee for its receive tag.`,
+        message: `payTo "${shortTag(String(req.payTo ?? ""))}" is not a Gloam receive tag (gloamr2.…, gloamr3.… or gloamr1.…). The payment note must be sealed to the payee so only the payee can open it. Ask the payee for its receive tag.`,
       });
+    }
+    // A short address (gloamr3) is read from Base and checked now, before a note is picked or anything is proved.
+    const shortReader = sealed && isShortReceiveTag(String(req.payTo)) ? (deps.shortAddressReader ?? (() => baseShortAddressReader(env)))() : undefined;
+    if (shortReader) {
+      try {
+        await resolveReceiveTag(String(req.payTo), { client: shortReader, what: "payTo" });
+      } catch (e) {
+        return fail({ status: "refused", code: "payto_unresolved", message: `${errMsg(e)} Not paying.` });
+      }
     }
     const signer = deps.signer(net);
     if (!signer) {
@@ -1336,7 +1428,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // A note whose nullifier the chain already reads as spent (an earlier send of it landed after
       // all) is never picked: it is marked spent. An unreadable answer leaves the note to the send.
       const spentOnChain = async (n: StoredNote) => {
-        const spent = await (async () => sweepChain(signer.publicClient, net).isSpent(n.nullifier))().catch(() => false);
+        const spent = await (async () => sweepChain(signer.publicClient, vnet).isSpent(n.nullifier))().catch(() => false);
         if (spent) {
           tryStore(() => {
             notes.update(n.handle, { status: "spent", recheck: false });
@@ -1368,9 +1460,27 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           }
         }
         if (!chosen) {
+          // Several notes together may hold it, but this payment is one transfer from one note: said plainly.
+          const plan = planMultiNotePayment(
+            notes
+              .list()
+              .filter(
+                (n) =>
+                  n.status === "unspent" &&
+                  !isHeld(n) &&
+                  n.chainId === net.chainId &&
+                  n.pool.toLowerCase() === String(req.poolAddress).toLowerCase()
+              )
+              .map((n) => ({ id: n.handle, amountWei: n.amountWei, asset: n.asset })),
+            { asset: spend.asset, amount: spend.amountWei }
+          );
+          const together =
+            plan.kind === "multi" || plan.kind === "too_many"
+              ? ` Your ${symbol} notes there hold ${formatUnits(plan.available, decimals)} together, but an x402 or MPP payment is one transfer from one note, and notes never merge.`
+              : " A payment spends one note; notes are not combined.";
           return fail({
             status: "error",
-            error: `No single private note on ${net.name} holds ${formatUnits(spend.amountWei, decimals)} ${symbol}. Shield more first (gloam_execute_shield). A payment spends one note; notes are not combined.`,
+            error: `No single private note on ${net.name} holds ${formatUnits(spend.amountWei, decimals)} ${symbol}.${together} Shield more first (gloam_execute_shield).`,
             balances: balances(notes.list().filter((n) => n.chainId === net.chainId)),
           });
         }
@@ -1429,7 +1539,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     try {
       const asset = spend.asset;
       const commitment = fieldToHex(await noteCommitmentPoseidon(hexToField(input.secret), input.amountWei, asset));
-      const synced = await deps.syncTree(signer.publicClient, { ...poolTreeParams(net), pool: req.poolAddress as Address });
+      const synced = await deps.syncTree(signer.publicClient, { ...poolTreeParams(vnet), pool: req.poolAddress as Address });
       const path = await synced.pathForCommitment(commitment);
       if (!path) {
         settleSpend(gate, "failed", { reason: "note not in the pool tree" });
@@ -1441,9 +1551,10 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         senderSecretHex: input.secret,
         senderNoteAmountWei: input.amountWei,
         path,
-        prove: await deps.transferProver(net),
+        prove: await deps.transferProver(vnet),
         issuerTag: opts.issuerTag,
         legacyUnsealed: legacy && !sealed,
+        ...(shortReader ? { resolve: { client: shortReader } } : {}),
       });
       if (BigInt(payment.changeNote.amountWei) > 0n) {
         change = notes.add({
@@ -1495,21 +1606,14 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       sending = true;
       hash = relay
         ? await deps.relay(payment.intent, { url: relay })
-        : await walletSend(signer, (wallet) =>
-            wallet.writeContract({
-              address: payment.intent.exec.poolAddress,
-              abi: POOL_TRANSFER_ABI,
-              functionName: "transfer",
-              args: transferCallArgs(payment.intent),
-            })
-          );
+        : await walletTransfer(signer, payment.intent.exec.poolAddress, transferCallArgs(payment.intent));
       const sentHash = hash;
       const storeWarnings = noteSent(sentHash);
       const receipt = await signer.publicClient.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") {
         // A revert usually means nothing moved, unless the note was already spent elsewhere.
         const nullifier = fieldToHex(await noteNullifierPoseidon(hexToField(input.secret), hexToField(commitment)));
-        const spentElsewhere = await sweepChain(signer.publicClient, net).isSpent(nullifier).catch(() => null);
+        const spentElsewhere = await sweepChain(signer.publicClient, vnet).isSpent(nullifier).catch(() => null);
         // Spent elsewhere may be an earlier copy of this same payment that went through: it still counts.
         settleSpend(gate, spentElsewhere === false ? "reverted" : "unconfirmed", { hash });
         if (spentElsewhere === true) {
@@ -1570,7 +1674,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // challenge can expire meanwhile and the agent would pay again. It never throws, and gloam_retry_veya_receipts joins it.
       let veyaReceipt: ReceiptOutcome | undefined;
       if (sent?.receipt) {
-        const later = settleReceiptLater({ ...sent, receipt: sent.receipt, createdTx: sentHash }, receiptContext(net, notes));
+        // The vault the payment went into (an old-vault price is paid there): its tree is the one the receipt reads.
+        const later = settleReceiptLater({ ...sent, receipt: sent.receipt, createdTx: sentHash }, receiptContext(vnet, notes));
         veyaReceipt = later.now;
         deps.receiptWork?.(sent.handle, later.work);
       }
@@ -1666,7 +1771,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         if (note && !listed.length) return text({ status: "error", error: `There is no payment with a receipt under "${note}".` });
         const receipts: (ReceiptOutcome | { status: "not_landed"; note: string; checkId: string; leaf: null; message: string })[] = [];
         for (const n of listed) {
-          const net = networkByChainId(n.chainId);
+          const net = networkForNote(n);
           if (!net || n.status !== "spent" || !n.createdTx) {
             receipts.push({
               status: "not_landed",
@@ -1729,7 +1834,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
   async function sendsOutcome(sends: PaymentSendState[]): Promise<{ landed: PaymentSendState } | { payFrom: string | null } | undefined> {
     const known = sends.find((s) => s.payment.status === "spent");
     if (known) return { landed: known };
-    const net = networkByChainId(sends[0]!.payment.chainId);
+    const net = networkForNote(sends[0]!.payment);
     if (!net || sends.some((s) => !s.funding)) return undefined;
     try {
       const chain = sweepChain(deps.signer(net)?.publicClient ?? deps.publicClient(net), net);
@@ -1752,7 +1857,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
   /** The credential for a payment already made, for `challenge`, which may be newer than the one it was paid against. */
   async function credentialForPaid(challenge: PaymentChallenge, send: PaymentSendState): Promise<string | undefined> {
     try {
-      const net = networkByChainId(send.payment.chainId);
+      const net = networkForNote(send.payment);
       if (!net) return undefined;
       // A relay's resend can leave a reverted copy's hash on the note, though another copy landed.
       const reverted = await txReads(deps.signer(net)?.publicClient ?? deps.publicClient(net)).reverted(send.payment.createdTx);
@@ -2051,7 +2156,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     {
       title: "Fetch a paid resource (x402 or MPP, paid privately)",
       description:
-        "AGENT side, REAL execution. Request a URL; if it answers 402 with a Gloam private price, pay it privately from this server's notes (same limits as gloam_execute_private_pay), retry, and return the response. Understands both dialects: an MPP challenge (WWW-Authenticate: Payment with method gloam, answered with Authorization: Payment) is preferred when offered, else x402 (X-PAYMENT). Also pays x402 scheme gloam-cashout (a gateway on Robinhood Chain that pays out to a public address): a cash out of exactly the quoted USDG from this server's notes to that address, sent through the Gloam relay. The payee and the amount are public there; this server's wallet and balance are not. gloam-cashout needs maxAmount. With gloam-private and gloam-cashout both offered, gloam-private is paid unless prefer says gloam-cashout. The agent never handles a note secret or the payment header unless a retry is needed. A call whose answer never arrived is not paid twice: the same call again gets that answer, presents the first payment, or answers payment_in_progress while it is running. Requires GLOAM_AGENT_PRIVATE_KEY to pay.",
+        "AGENT side, REAL execution. Request a URL; if it answers 402 with a Gloam private price, pay it privately from this server's notes (same limits as gloam_execute_private_pay), retry, and return the response. Understands both dialects: an MPP challenge (WWW-Authenticate: Payment with method gloam, answered with Authorization: Payment) is preferred when offered, else x402 (X-PAYMENT). Also pays x402 scheme gloam-cashout (a gateway on Robinhood Chain that pays out to a public address): a cash out of exactly the quoted USDG from this server's notes to that address, sent through the Gloam relay. The payee and the amount are public there; this server's wallet and balance are not. gloam-cashout needs maxAmount. With VEYA on (GLOAM_VEYA_KEY), VEYA checks a gloam-cashout payment too, before any note moves. With gloam-private and gloam-cashout both offered, gloam-private is paid unless prefer says gloam-cashout. The agent never handles a note secret or the payment header unless a retry is needed. A call whose answer never arrived is not paid twice: the same call again gets that answer, presents the first payment, or answers payment_in_progress while it is running. Requires GLOAM_AGENT_PRIVATE_KEY to pay.",
       inputSchema: {
         url: z.string().url().describe("http(s) URL of the resource."),
         method: z.enum(["GET", "POST"]).default("GET"),
@@ -2459,14 +2564,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     const submit = (intent: GloamIntent) =>
       relay
         ? deps.relay(intent, { url: relay })
-        : walletSend(signer!, (wallet) =>
-            wallet.writeContract({
-              address: net.pool,
-              abi: POOL_TRANSFER_ABI,
-              functionName: "transfer",
-              args: transferCallArgs(intent as Parameters<typeof transferCallArgs>[0]),
-            })
-          );
+        : walletTransfer(signer!, net.pool, transferCallArgs(intent as Parameters<typeof transferCallArgs>[0]));
 
     // MPP pull: the payer handed over its proven transfer; it has to land before the note can be swept.
     let paymentHash: Hex | null = null;
@@ -2672,7 +2770,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     const notes = opened.store;
     const receiveKey = notes.receiveKey();
     if (!receiveKey) return reject("This server has no receive tag yet, so a sealed payment cannot be for it.");
-    if (request.recipient.trim() !== receiveKey.tag) {
+    if (!isOwnReceiveTag(request.recipient, receiveKey)) {
       return reject("The charge pays a receive tag that is not this server's, so this server cannot open the payment.");
     }
     // A challenge settles one payment: another payment for a challenge already used is refused before it is swept.
@@ -2808,7 +2906,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       const receiveKey = notes.receiveKey();
       const sealed = isSealedTicket(pay.payload.paymentNote);
       if (sealed && !receiveKey) return reject("This server has no receive tag yet, so a sealed payment cannot be for it.");
-      if (sealed && receiveKey && String(req.payTo).trim() !== receiveKey.tag) {
+      if (sealed && receiveKey && !isOwnReceiveTag(String(req.payTo), receiveKey)) {
         return reject("payTo in these requirements is not this server's receive tag, so this server cannot open the payment.");
       }
       let note: NoteExport;

@@ -23,6 +23,7 @@ import {
 import { useNetwork } from "./NetworkProvider";
 import { useAccountScope } from "./AccountScope";
 import { getActiveNetwork } from "@/lib/networks";
+import { walletDepositSecret } from "@/lib/walletNotes";
 import { safeParseEther, safeParseUnits } from "@/lib/amount";
 import { amountTextError, amountChars } from "@/lib/amountText";
 import { erc20Abi } from "@/lib/dex";
@@ -36,9 +37,22 @@ import { lacksGasFunds, surelyNotSent, walletErrorForPeople } from "@/lib/wallet
 import { publicClientFor } from "@/lib/rhClient";
 
 import { isNoLimit } from "@gloamtrade/sdk";
-import { APPROVE_GAS_LIMIT, gasFor, HASH_SCHEME, NATIVE_ASSET, SHIELD_GAS_LIMIT, SHIELD_BOUND_GAS_LIMIT, type LocalNote, assetLabel, dropUnsentNote, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
+import { approveGasFor, arcUsdcGasReserve, gasFor, HASH_SCHEME, NATIVE_ASSET, SHIELD_GAS_LIMIT, SHIELD_BOUND_GAS_LIMIT, type LocalNote, assetLabel, dropUnsentNote, isNativeAsset, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
 import { makeBoundNotePoseidon } from "@/lib/notePoseidon";
-import { createTxLog, depositAfterLostApproval, depositCall, networkMovedMessage, type DepositCall } from "@/lib/depositFlow";
+import {
+  createTxLog,
+  depositAfterLostApproval,
+  depositCall,
+  depositTimedOutMessage,
+  isDepositTimeout,
+  networkMovedMessage,
+  readSentTx,
+  saveWithin,
+  txNeverReachedChain,
+  txNeverReachedMessage,
+  UNSEEN_TX_POLL_MS,
+  type DepositCall,
+} from "@/lib/depositFlow";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenWallets } from "@/lib/screeningClient";
 import { useVaultStatus } from "@/lib/passkey";
@@ -57,6 +71,9 @@ import { faucetFor } from "@/lib/faucet";
 import { TempoFaucetButton } from "./TempoFaucetButton";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
+import { DEPOSITS_PAUSED_MESSAGE, DEPOSITS_PAUSED_TITLE, depositsPaused } from "@/lib/depositsPause";
+import { signInTo } from "@/lib/embeddedWallet";
+import { FitText } from "@/components/ui/FitText";
 
 type TxKind = "shield" | "approve" | "pull" | null;
 type AssetChoice = "eth" | string; // eth | token id
@@ -74,6 +91,8 @@ export const DEPOSIT_MAYBE_SENT =
 export function ShieldView() {
   const { address, isConnected, chainId, demo } = useAppAccount();
   const { network } = useNetwork();
+  // Deposits paused from the app (lib/depositsPause); a demo runs as before.
+  const paused = !demo && depositsPaused(network);
   // the wallet keeps switching accounts and the page can't reload yet (lib/accountScope "leaving")
   const scopeLeaving = useAccountScope().phase === "leaving";
   // The network the page shows now. Work that outlives the render it started in
@@ -146,9 +165,11 @@ export function ShieldView() {
   // (lib/shield nativeGasReserve): about 0.003 HYPE on Elysium.
   const { data: gasPrice } = useGasPrice({
     chainId: network.chainId,
-    query: { enabled: Boolean(address && nativeOk && !demo), refetchInterval: 60_000 },
+    // On Arc too: its gas is paid out of the same USDC the deposit takes (lib/shield arcUsdcGasReserve).
+    query: { enabled: Boolean(address && (nativeOk || network.family === "arc") && !demo), refetchInterval: 60_000 },
   });
   const gasReserve = nativeGasReserve(network.chainId, gasPrice);
+  const arcGasReserve = network.family === "arc" ? arcUsdcGasReserve(gasPrice) : BigInt(0);
 
   // Every asset the vault takes, read once, so the form opens on one this
   // wallet holds rather than on one it has none of.
@@ -355,8 +376,6 @@ export function ShieldView() {
   const approvalsLeft = useRef<{ token: `0x${string}`; values: bigint[] } | null>(null);
   /** The approval in the wallet now only clears an old allowance (USDT on Ethereum). */
   const [clearingAllowance, setClearingAllowance] = useState(false);
-  /** The approval has landed and the deposit is on its way: the button says so. */
-  const [approved, setApproved] = useState(false);
   /**
    * The deposit's proof, started at the click so it is made while the approval
    * is mined instead of after it. Keyed by the note's commitment.
@@ -463,7 +482,7 @@ export function ShieldView() {
           abi: erc20Abi,
           functionName: "approve",
           args: [network.pool, nextApproval],
-          gas: gasFor(network.chainId, APPROVE_GAS_LIMIT),
+          gas: approveGasFor(network.chainId),
           chainId: network.chainId,
         });
         return;
@@ -474,7 +493,6 @@ export function ShieldView() {
       // auto continue shield
       if (pending && network.pool && autoShieldAfterApprove.current) {
         autoShieldAfterApprove.current = false;
-        setApproved(true);
         // Keep handledHash on the approval: the deposit has its own hash, and
         // clearing it here let this approval's receipt count as the deposit.
         // Route through executeShield so the shieldBound (C1) branch applies
@@ -516,7 +534,6 @@ export function ShieldView() {
     }
     setPendingNote(null);
     setPendingKind(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
     refreshNotes();
@@ -580,7 +597,7 @@ export function ShieldView() {
     const leave = selectedToken
       ? network.family === "tempo"
         ? BigInt(2) * BigInt(10) ** BigInt(Math.max(0, decimals - 2)) // ~0.02 of the token
-        : BigInt(0)
+        : arcGasReserve // Arc: USDC pays the gas, so its approve and deposit are kept back
       : gasReserve;
     return walletBalance > leave ? walletBalance - leave : BigInt(0);
   })();
@@ -619,6 +636,7 @@ export function ShieldView() {
   }
 
   function validate(): string | null {
+    if (paused) return DEPOSITS_PAUSED_MESSAGE;
     if (!deployed) return "Pool not configured.";
     if (!isConnected || !onProduct) return network.testnet ? "Connect and switch to testnet." : `Connect and switch to ${network.label}.`;
     const value = parseAmount();
@@ -629,6 +647,10 @@ export function ShieldView() {
     }
     const overLimit = limitProblem(value);
     if (overLimit) return overLimit;
+    if (selectedToken && arcGasReserve > BigInt(0) && walletBalance !== undefined && value > walletBalance - arcGasReserve) {
+      // Arc pays gas in the same USDC: the whole balance would leave nothing for the approve and the deposit.
+      return `Leave a little ${symbol} for gas.`;
+    }
     if (!selectedToken && ethBal) {
       // value is at most the balance here (checked above), so this also catches the whole balance
       if (value > ethBal.value - gasReserve) {
@@ -691,7 +713,6 @@ export function ShieldView() {
     if (saved) dropUnsentNote(saved.id);
     setPendingKind(null);
     setPendingNote(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
   }
@@ -706,7 +727,8 @@ export function ShieldView() {
     // The note's secret is the money: keep it in the browser before anything is
     // sent, out of the balance until the chain shows it (lib/claimSweep settles it
     // if this tab never hears back). A refused wallet prompt drops it again.
-    const keepUntilLanded = () => saveLocalNote({ ...note, status: "open", sweepPending: true });
+    // A save that never settles stops the deposit before the wallet is asked (saveWithin), and the note is dropped.
+    const keepUntilLanded = () => saveWithin(saveLocalNote({ ...note, status: "open", sweepPending: true }));
 
     // C1 (audit): a hardened pool requires a proof that commitment ==
     // Poseidon(secret, amount, asset), submitted via shieldBound(). On legacy
@@ -730,10 +752,13 @@ export function ShieldView() {
         } as Parameters<typeof writeContract>[0]);
       } catch (err) {
         // The note store's own words say what to do; a prover or chunk-load error is no use to read.
+        // A proof or a save that took too long (the prover was restarted): nothing went out, Add starts again.
         setFormError(
-          err instanceof Error && (err.name === "NoteSaveError" || err.name === "SignedOutError")
-            ? err.message
-            : "Could not prepare your private deposit. Try again."
+          isDepositTimeout(err)
+            ? depositTimedOutMessage(!isNativeAsset(note.asset))
+            : err instanceof Error && (err.name === "NoteSaveError" || err.name === "SignedOutError")
+              ? err.message
+              : "Could not prepare your private deposit. Try again."
         );
         stopDeposit(note);
       }
@@ -743,6 +768,10 @@ export function ShieldView() {
     try {
       await keepUntilLanded();
     } catch (err) {
+      if (isDepositTimeout(err)) {
+        setFormError(depositTimedOutMessage(!isNativeAsset(note.asset)));
+        return stopDeposit(note);
+      }
       setFormError(err instanceof Error ? err.message : "Could not save your private deposit. Try again.");
       setPendingKind(null);
       setPendingNote(null);
@@ -813,7 +842,6 @@ export function ShieldView() {
     setFormError(null);
     reset();
     setShowSuccess(false);
-    setApproved(false);
     handledHash.current = null;
     txLog.clear();
     // the success dialog's amount: two places, never rounded up
@@ -878,7 +906,7 @@ export function ShieldView() {
     let commitment: `0x${string}`;
     let nullifier: `0x${string}`;
     if (HASH_SCHEME === "poseidon") {
-      const n = await makeBoundNotePoseidon(value, assetAddress);
+      const n = await makeBoundNotePoseidon(value, assetAddress, await walletDepositSecret(network));
       secret = n.secret;
       commitment = n.commitment;
       nullifier = n.nullifier;
@@ -929,7 +957,7 @@ export function ShieldView() {
       // Exactly this deposit, never an open-ended allowance: a standing
       // approval would let any key on this account move more than it meant to.
       args: [network.pool, value],
-      gas: gasFor(network.chainId, APPROVE_GAS_LIMIT),
+      gas: approveGasFor(network.chainId),
       chainId: network.chainId,
     });
   }
@@ -948,7 +976,6 @@ export function ShieldView() {
     if (pendingKind === "shield" || pendingKind === "approve") {
       setPendingNote(null);
       setPendingKind(null);
-      setApproved(false);
       pendingShieldArgs.current = null;
       depositProof.current = null;
       autoShieldAfterApprove.current = false;
@@ -965,7 +992,6 @@ export function ShieldView() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the receipt wait gave up on a busy network: stop waiting and say the deposit may still land
     setPendingNote(null);
     setPendingKind(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
     setFormError(DEPOSIT_SLOW);
@@ -1014,7 +1040,6 @@ export function ShieldView() {
       if (carryOn && pending) {
         // Drop the approval's hash and lost wait first: the deposit gets its own.
         reset();
-        setApproved(true);
         void executeShield(pending.value, pending.note, pending.commitment);
         return;
       }
@@ -1028,6 +1053,59 @@ export function ShieldView() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- executeShield reads this render's form; the effect runs once per lost receipt
   }, [receiptLost, hash, pendingKind, refetchAllow]);
+
+  // The wallet handed back a hash the network never got (15 Dec 2026, Base: "Submitted" and
+  // "Adding privately…" for good, the account's nonce unmoved, the money still in the wallet). The
+  // receipt wait never ends for a transaction the chain never saw, so while it runs the hash and the
+  // account's pending nonce are read here too; past UNSEEN_TX_TIMEOUT with the hash unknown and the
+  // nonce unmoved (lib/depositFlow txNeverReachedChain), the form stops and says nothing moved.
+  //
+  // A deposit's note stays saved (sweepPending): if the transaction turns up after all, the note
+  // settles when it lands (lib/claimSweep reconcileClaims). Add again makes a new deposit, and the
+  // two can't both take the money: Gloam approves exactly one deposit's amount (approve sets it
+  // outright), so if both land, the second transferFrom reverts and moves nothing. A native coin
+  // deposit has no allowance; if both of those land, both are the person's own, two notes in the
+  // private balance.
+  const sentWatch = useRef<{ hash: Hex; at: number; nonce: number | null; looked: number } | null>(null);
+  useEffect(() => {
+    if (demo || !hash || !address || isSuccess || receiptLost || (pendingKind !== "shield" && pendingKind !== "approve")) return;
+    const kind = pendingKind;
+    if (sentWatch.current?.hash !== hash) sentWatch.current = { hash, at: Date.now(), nonce: null, looked: 0 };
+    const watch = sentWatch.current;
+    const client = publicClientFor(network);
+    let live = true;
+    let looking = false;
+    const look = async () => {
+      // one read per poll, however often this effect runs again
+      if (looking || Date.now() - watch.looked < UNSEEN_TX_POLL_MS - 1_000) return;
+      looking = true;
+      watch.looked = Date.now();
+      const seen = await readSentTx(client, hash, address).finally(() => (looking = false));
+      if (!live) return;
+      // the nonce when the hash came back: the first read that answers
+      if (watch.nonce === null) watch.nonce = seen.pendingNonce;
+      if (!txNeverReachedChain({ sentAt: watch.at, now: Date.now(), known: seen.known, nonceAtSend: watch.nonce, pendingNonce: seen.pendingNonce, contract: seen.contract })) return;
+      live = false;
+      const token = kind === "shield" ? (pendingNote ? !isNativeAsset(pendingNote.asset) : false) : true;
+      autoShieldAfterApprove.current = false;
+      approvalsLeft.current = null;
+      pendingShieldArgs.current = null;
+      depositProof.current = null;
+      setClearingAllowance(false);
+      setPendingKind(null);
+      setPendingNote(null);
+      // drop the hash so the receipt wait and "Submitted" stop; the note is never dropped here
+      reset();
+      setFormError(txNeverReachedMessage(kind, network, token));
+    };
+    void look();
+    const t = window.setInterval(() => void look(), UNSEEN_TX_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one watch per handed-back hash; pendingNote and reset are read when it stops
+  }, [demo, hash, address, isSuccess, receiptLost, pendingKind, network]);
 
   const amtNum = Number(amount);
   // "1,25" or "-1" is refused out loud, never quietly turned into 125 or 1
@@ -1056,7 +1134,8 @@ export function ShieldView() {
 
   const busy = isPending || confirming;
   // The browser is building the proof that binds the deposit (hardened pools)
-  // before the wallet prompt opens.
+  // or saving its note, before the wallet prompt opens: nothing is on chain yet,
+  // approved or not ("Adding privately…" is only the deposit's own transaction).
   const proving =
     pendingKind === "shield" && !isPending && !confirming && !formError;
 
@@ -1072,6 +1151,8 @@ export function ShieldView() {
   const liveLimit = typedValue !== null && typedValue > BigInt(0) ? limitProblem(typedValue) : null;
   const ctaStop: string | null = working
     ? null
+    : paused
+      ? "Deposits are paused"
     : scopeLeaving
       ? "Reload the page to add money"
     : walletBalance === BigInt(0)
@@ -1105,9 +1186,7 @@ export function ShieldView() {
           ? "Clearing the old approval…"
           : "Approving…"
         : proving
-          ? approved
-            ? "Adding privately…"
-            : "Preparing your private deposit…"
+          ? "Preparing your private deposit…"
           : isPending && pendingKind === "shield"
             ? "Confirm in your wallet…"
             : confirming && pendingKind === "shield"
@@ -1125,18 +1204,21 @@ export function ShieldView() {
         <form onSubmit={onSubmit} className="gl-card min-w-0 p-5 sm:p-7">
           <DevKeysBanner compact />
 
-          <div className="min-w-0">
-            <h2 className="t-title text-foreground">Add privately</h2>
-            <p className="mt-1 text-[14px] leading-relaxed text-mute">
-              Move money from your wallet into your private balance.
+          {/* titled by the page (Add funds), and the form says from where to where itself */}
+          <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
+          {paused && (
+            <p role="status" className="mt-3 text-[13.5px] text-mute">
+              <span className="font-medium text-foreground">{DEPOSITS_PAUSED_TITLE}.</span> Your private balance,
+              payments and cash out work as usual.
             </p>
-          </div>
+          )}
 
           <div className="mt-6">
             {/* from: your wallet */}
             <div className="gl-inputcard p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-3 text-[13px]">
-                <label htmlFor="shield-amount" className="text-mute">
+              {/* the balance is never cut: on the narrowest phones "In wallet" goes, then the row wraps */}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[13px]">
+                <label htmlFor="shield-amount" className="shrink-0 whitespace-nowrap text-mute">
                   You add
                 </label>
                 <span className="flex min-w-0 items-center gap-1">
@@ -1152,10 +1234,9 @@ export function ShieldView() {
                     <RefreshIcon />
                   </span>
                 </button>
-                <span className="tnum -my-2 inline-flex min-h-10 min-w-0 items-center text-mute">
-                  <span className="truncate">
-                    In wallet {maxDisplay} {symbol}
-                  </span>
+                <span className="tnum -my-2 inline-flex min-h-10 items-center whitespace-nowrap text-mute">
+                  <span className="max-[359px]:sr-only">In wallet&nbsp;</span>
+                  {maxDisplay} {symbol}
                 </span>
                 </span>
               </div>
@@ -1210,12 +1291,6 @@ export function ShieldView() {
                   maxActive={typedAdd !== null && typedAdd === maxPick}
                   onPick={setAmount}
                   onMax={() => setAmount(formatUnits(maxPick, decimals))}
-                  onCustom={() => {
-                    const el = document.getElementById("shield-amount") as HTMLInputElement | null;
-                    if (!el) return;
-                    el.focus();
-                    requestAnimationFrame(() => el.select());
-                  }}
                   disabled={working}
                 />
               )}
@@ -1233,16 +1308,16 @@ export function ShieldView() {
             {/* to: private balance */}
             <div className="rounded-[16px] bg-surface p-[16px] sm:p-5">
               <div className="flex items-center justify-between gap-3 text-[13px]">
-                <span className="text-mute">Into your private balance</span>
-                <span className="inline-flex items-center gap-1.5 font-medium text-sealed">
+                <span className="min-w-0 text-mute">Into your private balance</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-sealed">
                   <span className="h-1.5 w-1.5 rounded-full bg-sealed" aria-hidden />
                   Only you
                 </span>
               </div>
-              <p className="tnum mt-3 truncate text-[28px] font-light leading-none tracking-[-0.02em] text-foreground">
+              <FitText min={18} className="tnum mt-3 text-[28px] font-light leading-none tracking-[-0.02em] text-foreground">
                 {amtNum > 0 ? typedAmount(amount) : displayAmountText("0")}{" "}
                 <span className="text-[15px] tracking-normal text-mute">{symbol}</span>
-              </p>
+              </FitText>
             </div>
           </div>
 
@@ -1260,7 +1335,7 @@ export function ShieldView() {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-surface px-4 py-3">
                 <p className="text-[14px] text-mute">
                   {!isConnected
-                    ? "Connect a wallet to add money."
+                    ? signInTo("add money")
                     : `Switch to ${network.label} to add money.`}
                 </p>
                 <WalletMenu />
@@ -1351,7 +1426,7 @@ export function ShieldView() {
           <p className="mt-4 text-center text-[12.5px] text-mute">Adding money is public. What you do after stays private.</p>
         </form>
 
-          {bridgeVisible(network) && (!demo || process.env.NEXT_PUBLIC_BRIDGE_PREVIEW === "1") && (
+          {!paused && bridgeVisible(network) && (!demo || process.env.NEXT_PUBLIC_BRIDGE_PREVIEW === "1") && (
             <BridgeInCard
               recipient={address ?? undefined}
               startOpen={searchParams.get("bridge") === "open"}

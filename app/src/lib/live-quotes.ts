@@ -224,7 +224,14 @@ export async function loadLiveMarkets() {
  * here left ETH, HYPE or BNB out of every dollar total ("no dollar price").
  * Null only when all three have nothing. Never another coin's price.
  */
-const BINANCE_PAIR: Record<string, string> = { ethereum: "ETHUSDT", hyperliquid: "HYPEUSDT", binancecoin: "BNBUSDT", solana: "SOLUSDT", zcash: "ZECUSDT" };
+const BINANCE_PAIR: Record<string, string> = {
+  ethereum: "ETHUSDT",
+  hyperliquid: "HYPEUSDT",
+  binancecoin: "BNBUSDT",
+  solana: "SOLUSDT",
+  zcash: "ZECUSDT",
+  "euro-coin": "EURUSDT",
+};
 const LAST_GOOD_MS = 60 * 60_000;
 const lastGood = new Map<string, { mark: number; at: number }>();
 
@@ -282,6 +289,23 @@ export async function loadSolUsd(): Promise<number | null> {
  */
 export async function loadZecUsd(): Promise<number | null> {
   return coinUsd("zcash");
+}
+
+/**
+ * What a euro is worth in dollars, within bounds no real rate leaves: a price
+ * outside them is a bad read, so EURC is left unpriced rather than valued at it.
+ */
+export function usableEurUsd(v: number | null | undefined): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0.5 && v <= 2 ? v : null;
+}
+
+/**
+ * A euro in USD, for EURC (a euro stablecoin) in Home's dollar total: EURC's own
+ * price, else the euro's against Tether. Null when unknown or out of bounds
+ * (usableEurUsd), never $1.
+ */
+export async function loadEurUsd(): Promise<number | null> {
+  return usableEurUsd(await coinUsd("euro-coin"));
 }
 
 /** ETH in USD, for the portfolio's dollar figures. */

@@ -1,5 +1,118 @@
 # Changelog
 
+## Unreleased
+
+- Solana: `cashOutSolana` refuses a token mint or a program (the system program, the token programs) as `to`, before anything is sent. A cash out pays into the token account of the address it names as the owner, so one opened for a mint or a program could never be moved. `isSolanaProgramOrMint` says which addresses those are. It also reads `to` from Solana first (`getMultipleAccounts`, through Gloam's RPC) and refuses a token account, a mint or a program there, the same rule Gloam's app and relay apply; a program's account held for someone (a Squads vault) still passes. If Solana doesn't answer, nothing is sent (fail closed). `solanaAccountNotAWallet` is the rule.
+- Starknet: a payment or cash out to an address that fits in 20 bytes (an EVM address) is refused before anything is proved or sent. A Starknet address is a hash below 2^251, so such an address is never anyone's account there and money sent to it could never be moved.
+
+## 0.16.0 (13 December 2026)
+
+**Paying from more than one note.** A private payment spends one note, so a payment larger than any one note goes as several private payments to the same payee, one per note. `planMultiNotePayment(notes, { asset, amount })` picks the notes: the fewest that cover the amount (the largest ones), each paid whole but the last, which pays the rest and keeps the change. It says `single` (with the smallest note that covers it) when one note is enough, `short` (and by how much) when the notes together hold less, and `too_many` past `MULTI_NOTE_MAX_PARTS` (5) notes. Notes of other assets are left out: nothing is converted. Payments sent together can be linked by their timing on chain; the amounts and the payee stay hidden.
+
+- A note package can say which part of such a payment it is: `NotePackage.part` (`{ id, index, count }`), written as `pt` (`"1a2b3c4d.1.2"`) after the other keys. A package without it keeps its bytes, and a reader that doesn't know `pt` skips it. New exports: `PaymentPart`, `paymentPartText`, `readPaymentPart`, `newPaymentPartId`, `PAYMENT_PART_MAX`.
+
+**Short Gloam addresses (`gloamr3.…`).** A post-quantum address (`gloamr2.…`, about 1,700 characters) has a 36-character short form: a store byte (1, Base mainnet) and the address where its 1,249 key bytes are written through `GloamProofStage` (`0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2`), the CREATE2 address of those bytes. No new contract. `shortReceiveTag(tag)` works it out from the address alone; `shortReceiveTagStageCall(tag)` is the call that writes it (about 331,000 gas on a fork of Base, under a cent); `shortReceiveTagWritten(short)` says whether it is written.
+
+Paying one works wherever the SDK takes a payee: `buildGloamPayment`, `buildGloamPaymentRequirements`, `buildPrivatePaymentWithReceipt`, `sealToReceiveTag`, `buildPaymentRequestLink` and `parsePaymentRequestLink`. `resolveReceiveTag(input, { client?, rpcUrls? })` reads the part's code with one `eth_getCode` on Base (Base's public RPCs by default), checks it is `0x00` and then exactly the bytes whose CREATE2 address the short form names, and that those bytes are a whole `gloamr2` address (a point on P-256, a well-formed ML-KEM-768 key), and caches the answer. A short payTo that is not written, holds anything else, or can't be read throws a `ShortAddressError` (`not_found`, `bad_keys`, `unreachable`) before anything is proved. The x402 binding keeps the payTo as the seller wrote it. `isOwnReceiveTag` knows a key's own short form, with no read. `isReceiveTag` still means a whole `gloamr1` or `gloamr2` address; `isPayableReceiveTag` and `isShortReceiveTag` take the short form too. Short request links (`/r#…`) carry a whole address only, so a request to a short address uses the long link, which is still under 200 characters.
+
+Writing a short address puts the full address on Base for good, readable by anyone, as a name does. Resolving one tells the RPC you read through which address you looked up.
+
+New exports: `SHORT_RECEIVE_TAG_PREFIX`, `SHORT_ADDRESS_STORE`, `SHORT_ADDRESS_STORES`, `ShortAddressError`, `SHORT_ADDRESS_NOT_FOUND_MESSAGE`, `SHORT_ADDRESS_BAD_KEYS_MESSAGE`, `SHORT_ADDRESS_UNREACHABLE_MESSAGE`, `shortReceiveTag`, `parseShortReceiveTag`, `isShortReceiveTag`, `isPayableReceiveTag`, `assertPayableReceiveTag`, `shortAddressKeyBytes`, `receiveTagFromPartCode`, `resolveReceiveTag`, `shortReceiveTagStageCall`, `shortReceiveTagWritten`, and the types `ShortReceiveTag`, `ShortAddressReader`, `ResolveReceiveTagOptions`.
+
+**AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. Their entries in `RH_MAINNET_ASSETS` stay, with `delisted: true`, and the exported constants (`RH_MAINNET_AI`, `RH_MAINNET_ORBIO`, `RH_MAINNET_PONS`, `RH_MAINNET_CASHCAT`) are unchanged, so a note already held in one still sends, cashes out, moves to the new vault and swaps out.
+
+- `buildShieldBoundIntent` refuses a delisted asset before it proves (`assertNotDelisted`), and `assertDepositAllowed` lists only what the vault takes a new deposit of. A move of a note already held (`buildVaultMove`) is not refused: the new vault's live limit decides.
+- `buildPaymentRequestLink` and `buildShortPaymentRequestLink` refuse a delisted asset; `parsePaymentRequestLink` still reads a link made before.
+- `agentSigningAllowlist` gives no approve entry for a delisted token by default.
+- No swap lands in one: `quoteSwap` and `buildSwapIntent` refuse it as `sell_only`, and `planVaultSwap` throws `SWAP_SELL_ONLY_MESSAGE`. Swapping out of one, to USDG or ETH, still goes, and the routers keep listing them for that and for refunds.
+- New exports: `depositableAssets`, `assertNotDelisted`, `delistedAssetMessage`, `RH_SWAP_SELL_ONLY`, `isSwapSellOnly`, `isSwapTarget`, `SWAP_SELL_ONLY_MESSAGE`; `GloamAsset.delisted`; `SwapStopCode` gains `"sell_only"`.
+
+**GRIFT delisted on Robinhood Chain mainnet too.** It never opened (nothing was ever deposited). Its entry in `RH_MAINNET_ASSETS` stays, with `delisted: true`, and `RH_MAINNET_GRIFT` stays exported. Every refusal above now covers it: `buildShieldBoundIntent`, both request builders, the default `agentSigningAllowlist` (no GRIFT approval) and swaps, where it joins `RH_SWAP_SELL_ONLY` so no swap lands in it. No router lists it, so there is no swap out of it either. `depositableAssets` on Robinhood Chain mainnet is now USDG, GLOAM and ETH.
+
+## 0.15.1 (13 December 2026)
+
+**Post-quantum cash outs and sends on Elysium fit its nodes.** `txMaxBytes` gave Elysium mainnet and testnet 95,000 bytes, Arbitrum Nitro's default, but Elysium's nodes refuse a transaction over about 85,000 ("oversized data"), so every post-quantum cash out or send there that went in parts failed at the node (the relay answered 502 `rpc`) and nothing moved. Both are 85,000 now: `stagePlan` and `swapStagePlan` cut smaller parts there (a swap takes six parts, not five). Reported by Cloak.
+
+**Private swaps on BNB Chain.** BNB Chain's post-quantum swap router is deployed (`GloamVaultSwapV4c` at `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, block 138800078, 11 December 2026), owned by the Gloam Owner Safe and bound to BNB Chain's post-quantum vault, and switched on in `VAULT_SWAP_PQ_LIVE` on 12 December 2026 (0.15.0 had it off). `quoteSwap`, `buildSwapIntent` and `sendSwap` swap there: USDT, USDC and BNB, any one for another, over five hookless Uniswap v4 pools (`BNB_SWAP_POOLS`), USDC through USDT. USDT and USDC have 18 decimals there; the peg check compares raw amounts, and both sides of a pair match. BNB Chain's quotes are held to the 2% impact and dollar-peg stops and a 10-minute deadline, as on Base and Ethereum. BDX is not swappable. BNB Chain had no swap router before (none on its old vault); this one has had internal review only.
+
+**A thinner price buffer for ETH and USDG on Robinhood Chain.** `swapBufferBps` gives 20 (0.2%) for ETH or WETH to or from USDG there, which trade in one deep pool; GLOAM and the other Robinhood Chain tokens keep 50. Less of a swap's unused buffer goes to the treasury.
+
+**Relay requests gzipped.** A relay body of 8 kB or more (`RELAY_GZIP_MIN_BYTES`) goes with `Content-Encoding: gzip` when the runtime has `CompressionStream` (Node 18 and later, Deno, Bun, current browsers): a post-quantum private swap's 420 kB of JSON goes as about 228 kB. This covers `relayIntent`, `relayVaultMove`, `relayMemo`, `relaySwapCall` and `GloamApiClient`'s `relay`, `relaySwap` and `relayMemo`. A relay that refuses the gzipped body without reading it (a 415, or the 400 a relay from before gzip gives a body it can't parse) is sent the same body once more as it is, so a self-hosted relay keeps working; nothing else is ever sent twice. `RelayOptions.gzip: false` sends every body as it is. New exports: `postRelayBody`, `relayRefusedGzip`, `RELAY_GZIP_MIN_BYTES`.
+
+## 0.15.0 (11 December 2026)
+
+**Private swaps on the post-quantum vaults.** The post-quantum swap routers are deployed and switched on in `VAULT_SWAP_PQ_LIVE`: `GloamVaultSwapV4c` on Robinhood Chain (`0x48d21225443146A7614978B24fbf29325c6d99A7`), Base (`0x5a247cA472021d3C1DB876795072C71F459053f0`) and Ethereum (`0x14508a97617Fd9b0ac8909F5d09cB98A12911935`), each owned by the Gloam Owner Safe, on Elysium (`0x1983Ae1eF9310C0E75E75f6cDcaEd68AC286189c`, owned by the owner wallet), and `GloamVaultSwapTempo2` on Tempo (`0x743396D7961c58a142cCC8454F2e00423338c1c3`, no owner), each bound to its chain's post-quantum vault. `quoteSwap`, `buildSwapIntent` and `sendSwap` swap there (again on Robinhood Chain and Tempo, for the first time on Base, Ethereum and Elysium), from a note in the post-quantum vault: the swap is sent in parts through `GloamProofStage` (the unshield proof is about 150 KB), and `intent.wallet.staged` carries the plan for a swap sent from your own wallet. Refunds and exits through them are one transaction each. The routers have had internal review only.
+
+The Gloam relay sends new swaps through these routers once Gloam opens them; until then it refuses one before anything moves.
+
+- Once a chain's vault moved (`PQ_VAULTS`), the old vault's routers take no new swaps, as the relay has it (`swap_router_old`). `vaultSwapRouter` and `swapRouterFor` with no address give the post-quantum router or nothing, and `vaultSwapAssets` is empty while it is off. `planVaultSwap` and `buildSwapIntent` refuse a quote through an old router (`router_old`). A refund or an exit names its router and still goes. New exports: `takesNewSwaps` and `SWAP_ROUTER_OLD_MESSAGE`.
+
+**Elysium lists CLOAK.** The Elysium post-quantum vault takes CLOAK (`0x5Ded55d1B995088658fd9Cd7C4df7d7005a8d877`, 18 decimals) with 10,000,000 per deposit and 100,000,000 in total, read on chain on 11 December 2026, but the SDK's Elysium list stopped at KNTQ, so a CLOAK deposit built without a `client` was refused and an agent's limits could not name it by symbol. `elysiumMainnetAssets` now lists it after KNTQ, exported as `ELYSIUM_MAINNET_CLOAK`. It has no short-link id yet, so its claim links are written out in full, like HYPE's. Private swaps on Elysium stay HYPE, USDC and KNTQ.
+
+**Wallet notes (off by default).** A private balance the wallet itself can rebuild. `setUpWalletNotes` signs a fixed Sign-In with Ethereum message twice and makes a root from the signature (refused for a wallet that signs differently each time, or whose signature is not its own key's); `passkeyWalletNotes` makes one from a passkey's PRF output. `walletNoteKeys` derives from the root each deposit's note secret (by index), each spend's outputs (by the spent note's nullifier), the receive key and its ML-KEM seed, and a check value that catches a later sign-in that makes a different root. `installWalletNotes` (or `setNoteSecretSource`) makes new notes from those keys; with nothing installed every secret is random as before. `scanWalletNotes` and `readWalletScanEvents` rebuild the balance from the vault's events and the payment-message board.
+
+- `buildTransferWitness` and `buildPrivateSendIntent` take `toSelf` (a payment that stays with the sender) and `chainId` / `pool`; `sweepReceivedNote` sends with `toSelf`. `makeBoundNotePoseidon` takes an optional secret.
+- `sealToReceiveTag` takes `opts.iv`; `sealedTicketIv` reads a ticket's IV. Wallet notes put the payer's change amount there, masked (`changeMemoIv`).
+- New: `readAllPoolLogs`, `readPayMemos`.
+
+## 0.14.1 (10 December 2026)
+
+**Elysium lists HYPE and KNTQ.** The Elysium mainnet vault has taken native HYPE (12 per deposit, 600 in total) and KNTQ (1,400 / 70,000) since 12 November 2026, but the SDK's Elysium config still listed USDC alone with `nativeShield: false`, so a HYPE or KNTQ deposit built without a `client` was refused before it reached the chain. `elysiumMainnetAssets` now lists USDC, HYPE (`NATIVE_ASSET`) and KNTQ (`ELYSIUM_MAINNET_KNTQ`, 18 decimals), and Elysium mainnet has `nativeShield: true`. The same holds for `pqNetwork(mainnetNetwork("elysium"))`. Elysium testnet is unchanged.
+
+The intent builders' `plan.asset` for a native deposit, cash out or send now names the chain's own coin (`HYPE` on Elysium, `BNB` on BNB Chain) instead of always `ETH`, and the execution text says "the native coin".
+
+HYPE on Elysium has no short-link id yet, so its claim links are written out in full, like BNB Chain's.
+
+## 0.14.0 (10 December 2026)
+
+**Post-quantum cash outs and private sends in parts.** A post-quantum unshield or transfer carries a proof of about 152 KB, over the 131,072 bytes most nodes take in one transaction (95,000 on Robinhood Chain and Elysium). The new `proofStage` module sends it through `GloamProofStage` (`PROOF_STAGE_ADDRESS`, `0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2`, the same address on every chain): the start of the call is written as data contracts first, then `forward()` rebuilds the call and sends it to the vault.
+
+- `stagePlan(chainId, target, call)` returns null when the call fits one transaction, else the parts to write, grouped per transaction for the chain (`PARTS_PER_TX`), and the `forward()` call. `txMaxBytes` and `fitsOneTx` give each chain's limit.
+- `writtenParts` and `remainingWrites` skip parts already on chain, so a retry writes only what is missing. `writeStagedParts(send, client, plan)` sends them from any wallet and waits for each.
+- `proofStageReady(client)` checks the contract is deployed; on a chain without it, `PROOF_STAGE_NOT_READY_MESSAGE`.
+- `proofPartAddress(data)` follows the contract's CREATE2 rule.
+
+## 0.13.2 (9 December 2026)
+
+**Agent signing allowlists follow the new vaults.** `agentSigningAllowlist` now points the approvals and the vault's shieldBound, transfer and unshield at the post-quantum vault on a chain that moved. It adds two entries for money still in the old vault: `gloam.move.migrate` (the move router's `migrate`, one note across in one transaction) and `gloam.vault.legacy.unshield` (cash it out instead). The old vault gets no deposit and no private send. Before this, an allowlist built from 0.13.1 named only the old vault, so a signer enforcing it refused every deposit into the new one. Signatures with tuples are now written out in full (`migrate((bytes,bytes32,bytes32,address,uint256),(bytes,bytes32,uint256))`).
+
+The README and the package header no longer say mainnet runs on the trusted setup's final keys: every mainnet vault checks post-quantum proofs, and the final keys cover the old vaults, the dev-key testnets and shareable proofs.
+
+## 0.13.1 (9 December 2026)
+
+**The new vaults on every EVM mainnet.** `PQ_VAULTS` names the post-quantum vault, its deploy block and its move router on Ethereum, Base, BNB Chain, Tempo and Elysium (all deployed 9 December 2026), next to Robinhood Chain's. Each of those networks moves to its new vault with this release: `networkVaults` and `pqNetwork` point it there and keep the old vault as `legacyPool`. Arc and the testnets other than Base Sepolia are unchanged.
+
+## 0.13.0 (9 December 2026)
+
+**Post-quantum vaults.** Each EVM chain gets a new vault whose proofs are hash-based instead of Groth16 on BN254. Same circuits, notes, tree and public inputs; only the proof system changes.
+
+- `PQ_VAULTS` (empty until each new vault is deployed), `pqVaultFor(chainId)` and `proofSystemOf(chainId, pool)`: a vault's proof system follows its address.
+- `networkVaults(net)` and `pqNetwork(net)` point a network at its new vault and keep the old one as `legacyPool`, with the move router.
+- `pqProver({ backend, circuit, load })` binds a hash-based prover (`PqBackend`) to a `Prover`, and refuses a proof whose public inputs differ from the witness's or that is over `PQ_PROOF_MAX_BYTES`. `load` gives the circuit's `.pqc` blob (`blob`, never the `.r1cs`) and its circom witness generator. `PQ_ARTIFACTS` pins pq-core's files (pq/core 242c9133: `pq_prover.wasm` and each circuit's `.pqc` blob, from its `SHA256SUMS`). `stubPqBackend()` is for tests: no vault accepts its proofs.
+- `pqWasmBackend(proverWasm)`: the real prover and verifier from pq-core's WebAssembly build, in the browser and in node. Each proof's 32-byte seed comes from `crypto.getRandomValues` inside the backend; no caller passes one, a source that repeats itself or gives zeros makes no proof, and the seed and witness are wiped from the module's memory after use. `pqCircomWitness` runs a circuit's witness generator. Proofs are about 61 KB (shield) and 152 KB (transfer, unshield).
+- `planVaultMove` and `buildVaultMove`: move a note from the old vault to the new one in one call to the move router (`VAULT_MOVE_ROUTER_ABI`, `migrate`). The old note's unshield pays the move's own escrow (`router.escrowFor`, read before the proof), never the router, so a copied proof can't be sent with another new note, and the router deposits what arrived under a fresh secret in the same transaction. The old vault's cash-out fee comes off on the way; a note of 0 is skipped.
+- `buildVaultMoveFinish`: when an old note's unshield landed on its own, its money waits at the escrow, and the same new note takes it with a fresh shield proof and no old-vault proof. Anyone can send the finish. `VAULT_MOVE_ROUTER_ABI` carries the router's errors, `EscrowNotOpened` included (the asset refused the escrow's transfer; nothing moved).
+- `relayVaultMove(chainId, call)` sends a move through the relay. Relay sends and cash outs (`relayIntent`) now name their vault, so a note in the old vault is spent there.
+- `cashOutTargetProblem` refuses a cash out to a new vault or its move router.
+- x402 `gloam-cashout` on Robinhood Chain takes either vault: `gloamCashoutVaults()` lists the old vault (`GLOAM_CASHOUT_VAULT`, kept as it was) and the post-quantum one once `PQ_VAULTS` names it. `buildGloamCashoutIntent` and `payGloamCashout` take `vault`, the vault the note is in (default the old one), and refuse a vault that is not Gloam's or that differs from the one a quote names. `verifyGloamCashout` takes an `Unshielded` log from either vault, with the USDG `Transfer` to `payTo` from that same vault; a quote's `vault` must be one of them. `quoteGross` and `reserveCashoutGross` price at the higher of the two vaults' fees (`readGloamCashoutFeeBps`), so `payTo` gets at least the price from either.
+
+- Starknet claim links can be version 3: the link's one-time account comes from `starknetClaimSeedV2(secret, network)` (HKDF-SHA256, salt `gloam/starknet-claim/v2`, info `account/<network>`), so a link's secret holds an account on its own network only. Before, one secret held the same account on mainnet, Sepolia and devnet. This release reads both: `readStarknetLink` and `claimStarknetLink` open version 1 and 3 links (`starknetClaimAccountSeed(claim)` picks the seed, `StarknetClaim.seed` is `2` on a version 3 link). `makeStarknetClaimLink` still makes version 1 links: `STARKNET_CLAIM_WRITES_V3` is off, and turns on in a later release once readers have this one (an SDK before it reads a version 3 link as cut short or mistyped). `starknetNewClaimSeed(secret, network, v3?)` gives a new link's seed under that switch.
+- `ApiProofReport` (from `GloamApiClient.verifyProof`) types the fields `POST /api/v1/proofs/verify` returns: `unspent`, `checkedAt`, and now `final` (always false) and `finality`, a sentence on why a passing check is not settlement. All optional, so results from an older server still fit.
+
+## 0.12.0 (3 December 2026)
+
+**Post-quantum receive keys.** Payments to a Gloam address are sealed twice, with ML-KEM-768 (FIPS 203) and P-256, so opening one takes both. A payment recorded today stays closed to anyone who later breaks P-256 but not ML-KEM-768.
+
+- `generateReceiveKey()` makes a post-quantum key by default. Its tag is `gloamr2.…` (the P-256 point and the ML-KEM-768 encapsulation key, 1,674 characters) and it carries `mlkemSeed`: 64 random bytes, as secret as `privateJwk`. Store the whole key. `generateReceiveKey({ postQuantum: false })` still makes a classic `gloamr1.…` key.
+- `sealToReceiveTag` seals to a `gloamr2.…` tag with both: the AES-GCM key comes from HKDF-SHA256 over the ML-KEM and P-256 shared secrets, bound to both public keys and the ML-KEM ciphertext. Tickets stay `gloam2t.…`; a post-quantum one starts with a marker that an older SDK refuses as corrupt instead of misreading. Padding is as before; the largest ticket is 3,155 bytes (classic 1,739).
+- `upgradeReceiveKey(key)` adds an ML-KEM half to a classic key. The P-256 key stays, so payments to its old `gloamr1.…` tag still open. `classicReceiveTag(tag)` gives that form. `isOwnReceiveTag(payTo, key)` accepts a key's tag or its old `gloamr1.…` form, never another `gloamr2.…` tag.
+- `settleGloamPayment` settles a payment priced to the payee's old `gloamr1.…` tag with the upgraded key. Before, a key whose tag changed refused it.
+- `openSealedTicket` needs the whole key, `mlkemSeed` included, for a post-quantum ticket. A bare `privateJwk` is refused with a message that says so.
+- `isReceiveTag`, `assertReceiveTag` and the new `isPostQuantumReceiveTag` check that the P-256 point is on the curve and that the ML-KEM key passes the FIPS 203 modulus check.
+- A short request link carries the P-256 point only, so a `gloamr2.…` request keeps its long link.
+- **Payers need 0.12.0 or later to pay a `gloamr2.…` address.** Older SDKs refuse the tag before anything moves. `gloamr1.…` addresses work with every version.
+- New dependency: `@noble/post-quantum` 0.7.1.
+
 ## 0.11.1 (30 November 2026)
 
 Security fixes from Gloam's 30 November review.

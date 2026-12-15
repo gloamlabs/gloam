@@ -1,9 +1,18 @@
 /**
- * On-chain traction for /admin, read from both networks' current vaults. This
- * is the source of truth for deposits, private transfers, cash-outs, payment
- * messages, depositor wallets and value held. Server only.
+ * On-chain traction for /admin, read from every network's vaults. This is the
+ * source of truth for deposits, private transfers, cash-outs, payment messages,
+ * depositor wallets and value held. Server only.
  *
- * What it reads, per network (lib/networks):
+ * A network that moved to a post-quantum vault (lib/pqVaults) has two: the new
+ * one (`pool`) and the old one (`legacyVault`), where notes not moved yet still
+ * sit. Its figures are both vaults together (mergedView): each vault is read on
+ * its own, with its own saved state, and their events, holdings and fees are
+ * added up. A move (lib/vaultMove) is one transaction that unshields a note from
+ * the old vault to an escrow and shields it into the new one: no money comes in
+ * or goes out, so both legs are left out of every count and volume. A network
+ * with no old vault reads one vault, as before.
+ *
+ * What it reads, per vault (lib/networks):
  * - Every log of the vault since its deploy block. Queries are address-only and
  *   decoded here: Robinhood's RPC caps queries with several event topics at 100k
  *   blocks but takes an address-only query over millions; Tempo caps every
@@ -43,10 +52,14 @@ import { readCreatorFees, type CreatorFees } from "./creatorFees";
 import { MAINNET_LAUNCH_MS } from "./mainnet";
 import { errText, getLogsSafe } from "./logRange";
 import { EVERY_SWAP_ROUTER } from "./vaultSwap";
+import { RELAY_DEPOSIT_ROUTERS } from "./bridge";
 import { addChainPeople } from "./peopleStore";
 import { hasUiMultiplier, holdableTokens, SWAP_LANDABLE, swapTokenPrice } from "./vaultAssets";
 import { dailyMeans, priceAt, usdSeries } from "./priceHistory";
 import { SOLANA_ADMIN_ON, type SolanaMetrics } from "./solanaRings/metrics";
+import { STARKNET_ADMIN_ON, type AdminFeedRow, type StarknetMetrics } from "./starknetPrivacy/metrics";
+import { sortFeed } from "./adminFeed";
+import { oldVaultNetwork } from "./pqVaults";
 
 // Moved to lib/vaultAssets so the browser's read on /transparency uses them too.
 export { holdableTokens, swapTokenPrice };
@@ -87,7 +100,20 @@ export type RecentRow = {
   ts: number;
   /** Depositor or cash-out recipient; transfers and trades have none. */
   wallet: string | null;
+  /**
+   * The log's index in its block: two rows of one transaction (a payroll's
+   * cash-outs) keep apart in the feed's order and its pages (lib/adminFeed).
+   * Absent on snapshots from before.
+   */
+  i?: number;
   detail: string;
+  /** A deposit's or cash-out's asset symbol; absent on private rows (and on snapshots from before). */
+  asset?: string;
+  /**
+   * A deposit's or cash-out's dollars: at the time when that price is known,
+   * else today's; null with no price. Absent on private rows (and on snapshots from before).
+   */
+  usd?: number | null;
 };
 
 /**
@@ -157,7 +183,19 @@ export type NetworkMetrics = {
   label: string;
   testnet: boolean;
   chainId: number;
+  /** The vault in use now (the new one on a network that moved). */
   pool: string;
+  /**
+   * The network's old vault, counted together with `pool` in every figure here;
+   * absent on a network that has not moved (and on snapshots from before).
+   */
+  legacyPool?: string;
+  /**
+   * Moves from the old vault into the new one in the counted period: each is
+   * one transaction, left out of every count and volume (it is not new money).
+   * Absent on a network with no old vault.
+   */
+  moves?: number;
   memo: string | null;
   deployBlock: string;
   scannedTo: string;
@@ -252,6 +290,12 @@ export type OnchainMetrics = {
    * mainnet totals (withSolana). Absent while Solana is off.
    */
   solana?: SolanaMetrics;
+  /**
+   * Gloam on Starknet (lib/starknetPrivacy/metrics), kept apart the same way:
+   * the admin page adds it to its mainnet totals (withStarknet). Absent while
+   * Starknet is off or not on mainnet.
+   */
+  starknet?: StarknetMetrics;
   /** Both networks, newest first. */
   recent: RecentRow[];
 };
@@ -269,13 +313,20 @@ const MAX_SPANS_PER_PASS = 40n;
 /** Timestamps fetched per pass where the RPC does not put them on the log. */
 const MAX_BLOCK_FETCH = 250;
 const DAILY_WINDOW = 14;
-/** Days of revenue rows kept in a snapshot. */
+/** Days of revenue rows kept in a snapshot, at least: every day since mainnet launch once that is longer (readAll). */
 export const REVENUE_DAYS = 30;
 const RECENT_KEEP = 25;
+/**
+ * Rows of the latest-activity feed kept per side (mainnet, the testnets) for
+ * /admin's Show more (api/admin/activity), beside the snapshot and not in it,
+ * so the metrics payload stays the size it was.
+ */
+export const FEED_KEEP = 500;
 
 const SNAPSHOT_FRESH_MS = 60_000;
 const FORCE_MIN_GAP_MS = 15_000;
 const SNAPSHOT_KEY = "gloam:onchain:snapshot:v1";
+const FEED_KEY = "gloam:onchain:feed:v1";
 const STATE_PREFIX = "gloam:onchain:state:v1";
 const STATE_TTL_SEC = 14 * 86_400;
 const PRICE_TTL_MS = 5 * 60_000;
@@ -331,6 +382,10 @@ export type ChainEvent = {
   p?: number;
   /** `p` is provisional: the flow is too new for the hour to be settled; priced again on a later read. */
   pq?: 1;
+  /** View only, never stored (mergedView): a leg of a move from the old vault into the new one. */
+  m?: 1;
+  /** View only, never stored (mergedView): read from the network's old vault. */
+  o?: 1;
 };
 
 export type ScanState = {
@@ -348,43 +403,54 @@ export type ScanState = {
   collected?: Record<string, string>;
   /** Set once the scan marks private swap legs (`r`); a mainnet state without it is read again from the start. */
   sw?: 1;
+  /**
+   * View only, never stored (mergedView): the moves' legs out of the old vault
+   * that kept its cash-out fee. Not a cash-out, but the fee is earned like one.
+   */
+  moveFees?: ChainEvent[];
 };
 
-const states = new Map<NetworkKey, ScanState>();
+/** By stateKey: a network that moved keeps one state per vault. */
+const states = new Map<string, ScanState>();
 /**
  * Block times from a state that is read again from the start (a mainnet state
  * from before `sw`), so the new read does not have to fetch them again.
  */
-const carriedTs = new Map<NetworkKey, Map<number, number>>();
+const carriedTs = new Map<string, Map<number, number>>();
 
 /** A state this version can build on: a mainnet one must have every cash-out fee and swap leg marked. */
 function usable(n: GloamNetwork, s: ScanState): boolean {
   return n.testnet || Boolean(s.fee && s.sw);
 }
 
+/**
+ * Per network and vault: an old vault's state is the one saved while it was the
+ * network's only vault, so it goes on from there.
+ */
 function stateKey(n: GloamNetwork) {
   return `${STATE_PREFIX}:${n.key}:${(n.pool ?? "").toLowerCase()}`;
 }
 
 async function loadState(n: GloamNetwork): Promise<ScanState | null> {
   const pool = (n.pool ?? "").toLowerCase();
-  const m = states.get(n.key);
+  const key = stateKey(n);
+  const m = states.get(key);
   if (m && m.pool === pool && usable(n, m)) return m;
-  const r = await cacheGetJson<ScanState>(stateKey(n));
+  const r = await cacheGetJson<ScanState>(key);
   // Testnet states keep their history (their fees are not revenue); a mainnet one is
   // read again so every cash-out fee and private swap is counted right.
   if (r && r.v === 1 && r.pool === pool && Array.isArray(r.events)) {
     if (usable(n, r)) {
-      states.set(n.key, r);
+      states.set(key, r);
       return r;
     }
-    carriedTs.set(n.key, new Map(r.events.filter((e) => e.ts).map((e) => [e.b, e.ts])));
+    carriedTs.set(key, new Map(r.events.filter((e) => e.ts).map((e) => [e.b, e.ts])));
   }
   return null;
 }
 
 async function saveState(n: GloamNetwork, s: ScanState) {
-  states.set(n.key, s);
+  states.set(stateKey(n), s);
   await cacheSetJson(stateKey(n), s, STATE_TTL_SEC);
 }
 
@@ -392,7 +458,8 @@ async function saveState(n: GloamNetwork, s: ScanState) {
 
 const clients = new Map<number, PublicClient>();
 
-function clientFor(n: GloamNetwork): PublicClient {
+/** One client per chain for every server read of the vaults (lib/feesOwed reads through it too). */
+export function clientFor(n: GloamNetwork): PublicClient {
   const hit = clients.get(n.chainId);
   if (hit) return hit;
   const c = createPublicClient({
@@ -433,17 +500,18 @@ async function gated<T>(chainId: number, call: () => Promise<T>): Promise<T> {
 
 /**
  * Relay's router makes every private-bridge deposit (lib/bridge
- * privateBridgeable), so its address is not a person's wallet: such a deposit
- * counts as money in, but not as a wallet or a depositor. The same goes for a
- * private swap (lib/vaultSwap): its router puts the new note in, and the note
- * it spends goes out to a one-time escrow in the same transaction. Every router
- * counts, not only the one in use: its past deposits are still a router's.
+ * privateBridgeable, RELAY_DEPOSIT_ROUTERS), so its address is not a person's
+ * wallet: such a deposit counts as money in, but not as a wallet or a
+ * depositor. The same goes for a private swap (lib/vaultSwap): its router puts
+ * the new note in, and the note it spends goes out to a one-time escrow in the
+ * same transaction. Every router counts, not only the one in use: its past
+ * deposits are still a router's.
  */
-const RELAY_ROUTER = "0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f";
+const RELAY_ROUTERS = new Set(RELAY_DEPOSIT_ROUTERS);
 const SWAP_ROUTERS = new Set(EVERY_SWAP_ROUTER.map((a) => a.toLowerCase()));
 function depositor(from: string | undefined): string | undefined {
   const w = from?.toLowerCase();
-  return w === RELAY_ROUTER || (w && SWAP_ROUTERS.has(w)) ? undefined : w;
+  return w && (RELAY_ROUTERS.has(w) || SWAP_ROUTERS.has(w)) ? undefined : w;
 }
 
 function ranges(from: bigint, to: bigint, step: bigint): [bigint, bigint][] {
@@ -728,7 +796,7 @@ async function readHoldings(n: GloamNetwork, vault: Address): Promise<Holding[]>
   return Promise.all(rows);
 }
 
-type FeeSettings = { bps: number | null; recipient: string | null; owed: Map<string, bigint | null> };
+export type FeeSettings = { bps: number | null; recipient: string | null; owed: Map<string, bigint | null> };
 
 /**
  * The vault's cash-out fee and what it holds for collectFees(). Mainnet only; each
@@ -762,10 +830,20 @@ async function readFeeSettings(n: GloamNetwork, vault: Address): Promise<FeeSett
   };
 }
 
-/** Reads the blocks since the last pass into the network's state. */
+const isMemo = (l: Log) => Boolean(l.topics[0] && MEMO_TOPICS.has(l.topics[0]));
+
+/**
+ * Reads the blocks since the last pass into one vault's state. `memoUntil`: the
+ * last block whose payment messages this vault counts. A network's old vault
+ * stops the block before its new vault's deploy, from where the new vault's
+ * state counts them (the board is the network's, not a vault's). An old state
+ * that already counted past it (read while it was the only vault) drops those
+ * blocks' messages once, so none is counted twice.
+ */
 async function scan(
   n: GloamNetwork,
-  prev: ScanState | null
+  prev: ScanState | null,
+  memoUntil?: bigint
 ): Promise<{ state: ScanState; blocksRead: bigint; latest: bigint }> {
   if (!n.pool || n.deployBlock == null) throw new Error(`${n.label} has no vault yet`);
   const c = clientFor(n);
@@ -776,15 +854,22 @@ async function scan(
   const from = prev ? BigInt(prev.scannedTo) + 1n : deploy;
   const memo = n.payMemo;
   const memoStart = memo ? (memo.deployBlock > deploy ? memo.deployBlock : deploy) : 0n;
-  const memoFrom = prev && prev.memoScannedTo > 0 ? BigInt(prev.memoScannedTo) + 1n : memoStart;
+  let memoFrom = prev && prev.memoScannedTo > 0 ? BigInt(prev.memoScannedTo) + 1n : memoStart;
+  let memosBefore = prev?.memos ?? 0;
+  if (memo && memoUntil !== undefined && prev && BigInt(prev.memoScannedTo) > memoUntil) {
+    const over = await addressLogs(n, memo.address, memoUntil + 1n, BigInt(prev.memoScannedTo));
+    memosBefore = Math.max(0, memosBefore - over.filter(isMemo).length);
+    memoFrom = memoUntil + 1n;
+  }
+  const memoEnd = memoUntil !== undefined && memoUntil < latest ? memoUntil : latest;
   // A long backlog is read over several passes so one request stays well inside its time limit.
   const span = SPAN[n.chainId] ?? n.logRange;
-  const capTo = (start: bigint) => {
+  const capTo = (start: bigint, last: bigint) => {
     const end = start + span * MAX_SPANS_PER_PASS - 1n;
-    return end < latest ? end : latest;
+    return end < last ? end : last;
   };
-  const poolTo = capTo(from);
-  const memoTo = capTo(memoFrom);
+  const poolTo = capTo(from, latest);
+  const memoTo = capTo(memoFrom, memoEnd);
 
   const [poolLogs, memoLogs, startTs] = await Promise.all([
     addressLogs(n, vault, from, poolTo),
@@ -860,14 +945,14 @@ async function scan(
         break;
     }
   }
-  const memos = memoLogs.filter((l) => l.topics[0] && MEMO_TOPICS.has(l.topics[0])).length;
+  const memos = memoLogs.filter(isMemo).length;
 
   const events = [...(prev?.events ?? []), ...fresh].sort((x, y) => x.b - y.b || x.i - y.i);
   // Read again from the start: the old state's block times still hold.
-  const carry = prev ? undefined : carriedTs.get(n.key);
+  const carry = prev ? undefined : carriedTs.get(stateKey(n));
   if (carry) {
     for (const e of events) if (!e.ts) e.ts = carry.get(e.b) ?? 0;
-    carriedTs.delete(n.key);
+    carriedTs.delete(stateKey(n));
   }
 
   // Robinhood leaves blockTimestamp at 0 on logs; read those blocks (newest first, capped per pass).
@@ -890,7 +975,7 @@ async function scan(
       pool: vault.toLowerCase(),
       scannedTo: Number(poolTo < from ? from - 1n : poolTo),
       memoScannedTo: memo ? Number(memoTo < memoFrom ? memoFrom - 1n : memoTo) : 0,
-      memos: (prev?.memos ?? 0) + memos,
+      memos: memosBefore + memos,
       startTs,
       events,
       fee: 1,
@@ -936,17 +1021,30 @@ export function daysSince(startMs: number, now = Date.now()): string[] {
   return out;
 }
 
-function recentRows(n: GloamNetwork, events: ChainEvent[]): RecentRow[] {
+function recentRows(n: GloamNetwork, events: ChainEvent[], prices: Prices, keep = RECENT_KEEP): RecentRow[] {
   return events
-    .slice(-RECENT_KEEP)
+    .slice(-keep)
     .reverse()
     .map((e) => {
-      let detail = e.k === "transfer" ? "Private transfer" : "Private trade";
+      const row: RecentRow = {
+        network: n.key,
+        kind: e.k,
+        tx: e.tx,
+        block: String(e.b),
+        ts: e.ts,
+        wallet: e.w ?? null,
+        i: e.i,
+        detail: e.k === "transfer" ? "Private transfer" : "Private trade",
+      };
       if ((e.k === "deposit" || e.k === "cashout") && e.a) {
         const info = assetInfo(n, e.a);
-        detail = `${fmtUnits(BigInt(e.v ?? "0"), info)} ${info.symbol}`;
+        const raw = BigInt(e.v ?? "0");
+        const units = Number(formatUnits(raw, info.decimals));
+        row.detail = `${fmtUnits(raw, info)} ${info.symbol}`;
+        row.asset = info.symbol;
+        row.usd = info.stable ? units : e.p != null ? units * e.p : usdOf(n, e.a, units, info, prices);
       }
-      return { network: n.key, kind: e.k, tx: e.tx, block: String(e.b), ts: e.ts, wallet: e.w ?? null, detail };
+      return row;
     });
 }
 
@@ -997,6 +1095,20 @@ function revenueOf(n: GloamNetwork, s: ScanState, prices: Prices, settings: FeeS
     days.map((d) => [d, { day: d, feesUsd: 0, depositUsd: 0, cashoutUsd: 0, txs: 0, wallets: new Set<string>() }])
   );
   const feeRaw = new Map<string, { raw: bigint; count: number; usd: number | null }>();
+  const addFee = (e: ChainEvent, day: { feesUsd: number } | undefined) => {
+    const fu = usdAt(e, BigInt(e.f!));
+    add(fees, e.ts, fu ?? 0);
+    if (day) day.feesUsd += fu ?? 0;
+    const r = feeRaw.get(e.a!) ?? { raw: 0n, count: 0, usd: 0 };
+    r.raw += BigInt(e.f!);
+    r.count++;
+    r.usd = r.usd == null || fu == null ? null : r.usd + fu;
+    feeRaw.set(e.a!, r);
+  };
+  // A move's leg out of the old vault kept the cash-out fee: earned, though the move is no cash-out.
+  for (const e of s.moveFees ?? []) {
+    if (e.a && e.f) addFee(e, e.ts ? byDay.get(utcDay(e.ts * 1000)) : undefined);
+  }
   for (const e of s.events) {
     add(txs, e.ts, 1);
     const day = e.ts ? byDay.get(utcDay(e.ts * 1000)) : undefined;
@@ -1015,16 +1127,7 @@ function revenueOf(n: GloamNetwork, s: ScanState, prices: Prices, settings: FeeS
       if (day) day.cashoutUsd += u;
     }
     // A cash-out keeps its fee, and so does a private swap's leg out (`counted` makes it a trade).
-    if (e.f && (e.k === "cashout" || e.k === "trade")) {
-      const fu = usdAt(e, BigInt(e.f));
-      add(fees, e.ts, fu ?? 0);
-      if (day) day.feesUsd += fu ?? 0;
-      const r = feeRaw.get(e.a) ?? { raw: 0n, count: 0, usd: 0 };
-      r.raw += BigInt(e.f);
-      r.count++;
-      r.usd = r.usd == null || fu == null ? null : r.usd + fu;
-      feeRaw.set(e.a, r);
-    }
+    if (e.f && (e.k === "cashout" || e.k === "trade")) addFee(e, day);
   }
 
   // Fees are small: shown to six decimals, stablecoins included.
@@ -1186,7 +1289,7 @@ export function figures(
       .map(([address, d]) => ({ address, ...d }))
       .sort((x, y) => y.deposits - x.deposits || y.lastTs - x.lastTs)
       .slice(0, 25),
-    recent: recentRows(n, s.events),
+    recent: recentRows(n, s.events, prices),
     blocksRead: String(extra.blocksRead),
     readMs: extra.readMs,
     error: extra.error,
@@ -1218,7 +1321,6 @@ export function swapsAsTrades(events: ChainEvent[]): ChainEvent[] {
   return out;
 }
 
-/** Scans one network and reads its holdings. On failure keeps the last state read, with the error. */
 /**
  * What a network's figures count. A mainnet counts from the public launch
  * (21 Oct 2026, 13:00 UTC), not from its deploy, so the team's own checks
@@ -1282,32 +1384,193 @@ export async function priceFlows(n: GloamNetwork, events: ChainEvent[], series =
   );
 }
 
-async function readNetwork(n: GloamNetwork, days: string[], revenueDays: string[]) {
-  const started = Date.now();
+/* ------------------------------------------------------------------ two vaults */
+
+const legKey = (e: ChainEvent) => `${e.tx}:${e.b}:${e.i}`;
+
+/**
+ * One network's figures across its new vault (`cur`) and its old one (`old`),
+ * as counted() counts a single vault, with each move (lib/vaultMove) left out.
+ *
+ * A move is the router's one transaction: the old vault's Unshielded pays the
+ * whole note to a one-time escrow, and the new vault's Shielded names the
+ * router (`router`, the network's moveRouter) as `from`. Neither is money in or
+ * out, so both legs leave every count, volume, wallet and day:
+ *  - a leg in: a deposit into the new vault whose depositor is the router;
+ *  - a leg out: a cash-out from the old vault in a leg in's transaction. If
+ *    someone sent the unshield alone first (the proof is public once sent), the
+ *    router opens the escrow later in a transaction of its own: such a leg in
+ *    takes the latest earlier cash-out of the same asset that paid exactly what
+ *    the new note holds (amount less its fee), never a wallet's cash-out of
+ *    another amount.
+ * The old vault kept its cash-out fee on each leg out, so that fee stays in the
+ * fees earned (`moveFees`). Each wallet counts once across both vaults: the
+ * events are one list. Events from the old vault carry `o` (the people count
+ * keeps a place per vault), and the view's `scannedTo` is the vault read least far.
+ */
+export function mergedView(
+  n: Pick<GloamNetwork, "testnet">,
+  cur: ScanState,
+  old: ScanState,
+  router: string | null
+): { view: ScanState; moves: number } {
+  const r = router?.toLowerCase() ?? null;
+  const legIn = new Set<string>();
+  const inTx = new Set<string>();
+  for (const e of cur.events) {
+    if (r && e.k === "deposit" && !e.r && e.w === r) {
+      legIn.add(legKey(e));
+      inTx.add(e.tx);
+    }
+  }
+  const legOut = new Set<string>();
+  const outTx = new Set<string>();
+  for (const e of old.events) {
+    if (e.k === "cashout" && !e.r && inTx.has(e.tx)) {
+      legOut.add(legKey(e));
+      outTx.add(e.tx);
+    }
+  }
+  // A leg in with no leg out beside it: its unshield landed alone, earlier.
+  for (const e of cur.events) {
+    if (!legIn.has(legKey(e)) || outTx.has(e.tx)) continue;
+    for (let j = old.events.length - 1; j >= 0; j--) {
+      const x = old.events[j]!;
+      if (x.b > e.b || x.k !== "cashout" || x.r || x.a !== e.a || legOut.has(legKey(x))) continue;
+      if (BigInt(x.v ?? "0") - BigInt(x.f ?? "0") === BigInt(e.v ?? "0")) {
+        legOut.add(legKey(x));
+        break;
+      }
+    }
+  }
+  const mark = (e: ChainEvent, fromOld: boolean): ChainEvent => {
+    const leg = fromOld ? legOut.has(legKey(e)) : legIn.has(legKey(e));
+    return leg || fromOld ? { ...e, ...(leg ? { m: 1 as const, w: undefined } : {}), ...(fromOld ? { o: 1 as const } : {}) } : e;
+  };
+  const collected: Record<string, string> = { ...(cur.collected ?? {}) };
+  for (const [a, v] of Object.entries(old.collected ?? {})) collected[a] = String(BigInt(collected[a] ?? "0") + BigInt(v));
+  const both: ScanState = {
+    ...cur,
+    scannedTo: Math.min(cur.scannedTo, old.scannedTo),
+    memos: cur.memos + old.memos,
+    startTs: old.startTs && cur.startTs ? Math.min(old.startTs, cur.startTs) : old.startTs || cur.startTs,
+    events: [...cur.events.map((e) => mark(e, false)), ...old.events.map((e) => mark(e, true))].sort((x, y) => x.b - y.b || x.i - y.i),
+    collected,
+  };
+  const view = counted(n, both);
+  const legs = view.events.filter((e) => e.m);
+  return {
+    view: {
+      ...view,
+      events: view.events.filter((e) => !e.m),
+      moveFees: legs.filter((e) => e.k === "cashout" && e.a && e.f && BigInt(e.f) > 0n),
+    },
+    moves: legs.filter((e) => e.k === "deposit").length,
+  };
+}
+
+/** Both vaults' balances, asset by asset. Unknown (null) where either read failed, never half a sum. */
+export function sumHoldings(a: Holding[] | null, b: Holding[] | null): Holding[] | null {
+  if (!a || !b) return null;
+  const out = new Map<string, bigint | null>(a.map((h) => [h.asset, h.raw]));
+  for (const h of b) {
+    const x = out.has(h.asset) ? out.get(h.asset)! : 0n;
+    out.set(h.asset, x == null || h.raw == null ? null : x + h.raw);
+  }
+  return [...out].map(([asset, raw]) => ({ asset, raw }));
+}
+
+/**
+ * Both vaults' fees: the rate and recipient are the vault in use now; what waits
+ * for collectFees() is both vaults' together (null for an asset either could not read).
+ */
+export function mergeFeeSettings(cur: FeeSettings | null, old: FeeSettings | null): FeeSettings | null {
+  if (!cur && !old) return null;
+  const keys = new Set([...(cur?.owed.keys() ?? []), ...(old?.owed.keys() ?? [])]);
+  const owed = new Map<string, bigint | null>();
+  for (const k of keys) {
+    const x = cur?.owed.get(k);
+    const y = old?.owed.get(k);
+    owed.set(k, x == null || y == null ? null : x + y);
+  }
+  return { bps: cur?.bps ?? null, recipient: cur?.recipient ?? null, owed };
+}
+
+type VaultRead = {
+  state: ScanState;
+  holdings: Holding[] | null;
+  settings: FeeSettings | null;
+  blocksRead: bigint;
+  latest: bigint | null;
+  error: string | null;
+};
+
+/** Scans one vault and reads its holdings and fees. On failure keeps the last state read, with the error. */
+async function readVault(n: GloamNetwork, memoUntil?: bigint): Promise<VaultRead> {
   const prev = await loadState(n);
   try {
     const [{ state, blocksRead, latest }, holdings, settings] = await Promise.all([
-      scan(n, prev),
+      scan(n, prev, memoUntil),
       readHoldings(n, n.pool as Address),
       readFeeSettings(n, n.pool as Address),
     ]);
     // Mainnet flows priced at their time; what is not priced yet is tried on the next read.
     await withTimeout(priceFlows(n, state.events), 12_000, undefined);
     await saveState(n, state);
-    const readMs = Date.now() - started;
-    const extra = { blocksRead, latest, readMs, error: null };
-    const money = { settings, days: revenueDays };
-    const view = counted(n, state);
-    return { state: view, holdings, metrics: (p: Prices) => figures(n, view, holdings, p, days, extra, money) };
+    return { state, holdings, settings, blocksRead, latest, error: null };
   } catch (e) {
-    const state = counted(n, prev ?? emptyState(n));
     const msg = errText(e).split("\n")[0].slice(0, 160);
-    console.warn("gloam_onchain_read", n.key, msg);
-    const readMs = Date.now() - started;
-    const extra = { blocksRead: 0n, latest: null, readMs, error: msg };
-    const money = { settings: null, days: revenueDays };
-    return { state, holdings: null, metrics: (p: Prices) => figures(n, state, null, p, days, extra, money) };
+    console.warn("gloam_onchain_read", n.key, (n.pool ?? "").slice(0, 10), msg);
+    return { state: prev ?? emptyState(n), holdings: null, settings: null, blocksRead: 0n, latest: null, error: msg };
   }
+}
+
+/** A vault's public wallets for the people count (lib/peopleStore), which keeps its place per vault. */
+type VaultWallets = { pool: string; events: ChainEvent[] };
+
+/**
+ * One network's figures: its vault, and on a network that moved its old vault
+ * too, read side by side (each with its own saved state) and counted together
+ * (mergedView). A network with no old vault reads nothing more. Exported for
+ * scripts/selftest-vault-figures.
+ */
+export async function readNetwork(n: GloamNetwork, days: string[], revenueDays: string[]) {
+  const started = Date.now();
+  const oldNet = oldVaultNetwork(n);
+  const [cur, old] = await Promise.all([
+    readVault(n),
+    oldNet && n.deployBlock != null ? readVault(oldNet, n.deployBlock - 1n) : Promise.resolve(null),
+  ]);
+  const readMs = Date.now() - started;
+  if (!old || !oldNet) {
+    const view = counted(n, cur.state);
+    const extra = { blocksRead: cur.blocksRead, latest: cur.latest, readMs, error: cur.error };
+    const money = { settings: cur.settings, days: revenueDays };
+    const vaults: VaultWallets[] = [{ pool: n.pool ?? "", events: view.events }];
+    return { state: view, vaults, metrics: (p: Prices) => figures(n, view, cur.holdings, p, days, extra, money) };
+  }
+  const { view, moves } = mergedView(n, cur.state, old.state, n.moveRouter);
+  const holdings = sumHoldings(cur.holdings, old.holdings);
+  const settings = mergeFeeSettings(cur.settings, old.settings);
+  const latest = cur.latest != null && old.latest != null ? (cur.latest > old.latest ? cur.latest : old.latest) : null;
+  const error = cur.error ?? (old.error ? `Old vault: ${old.error}` : null);
+  const extra = { blocksRead: cur.blocksRead + old.blocksRead, latest, readMs, error };
+  const money = { settings, days: revenueDays };
+  const behind = (v: VaultRead) => v.latest != null && BigInt(v.state.scannedTo) < v.latest;
+  const vaults: VaultWallets[] = [
+    { pool: n.pool ?? "", events: view.events.filter((e) => !e.o) },
+    { pool: oldNet.pool ?? "", events: view.events.filter((e) => e.o) },
+  ];
+  return {
+    state: view,
+    vaults,
+    metrics: (p: Prices): NetworkMetrics => ({
+      ...figures(n, view, holdings, p, days, extra, money),
+      legacyPool: oldNet.pool ?? "",
+      moves,
+      catchingUp: behind(cur) || behind(old),
+    }),
+  };
 }
 
 /** Fees and volume over some networks; a wallet used on several of them counts once. */
@@ -1389,19 +1652,25 @@ function combine(networks: NetworkMetrics[], allEvents: ChainEvent[][], days: st
   };
 }
 
-async function readAll(): Promise<OnchainMetrics> {
+/** The latest-activity feed per side, newest first, FEED_KEEP rows at most: what Show more pages through. */
+export type OnchainFeed = { at: number; mainnet: AdminFeedRow[]; testnet: AdminFeedRow[] };
+
+async function readAll(): Promise<{ data: OnchainMetrics; feed: Omit<OnchainFeed, "at"> }> {
   const days = lastDays(DAILY_WINDOW);
-  const revenueDays = lastDays(REVENUE_DAYS);
+  // Money by day: every day since mainnet launch (the admin overview's All), at least the last 30.
+  const last30 = lastDays(REVENUE_DAYS);
+  const launchDays = daysSince(MAINNET_LAUNCH_MS);
+  const revenueDays = launchDays.length > last30.length ? launchDays : last30;
   const nets = NETWORK_KEYS.map(getNetwork).filter((n) => n.status === "live" && n.pool && n.deployBlock != null);
   const pricing = loadPrices();
   // $GLOAM creator fees live on Robinhood Chain mainnet; read beside the vaults once it is live.
   const creatorRead = nets.some((n) => n.key === "robinhood-mainnet")
     ? readCreatorFees(
-        revenueDays,
+        last30,
         () => pricing.then((p) => p.ethUsd),
         // each day's creator fees at that day's ETH price, not today's
         async () => {
-          const pts = await usdSeries("ethereum", Math.floor(Date.parse(`${revenueDays[0]}T00:00:00Z`) / 1000));
+          const pts = await usdSeries("ethereum", Math.floor(Date.parse(`${last30[0]}T00:00:00Z`) / 1000));
           return pts ? dailyMeans(pts) : null;
         }
       ).catch((e: unknown) => {
@@ -1412,9 +1681,18 @@ async function readAll(): Promise<OnchainMetrics> {
   // Solana beside the vaults; it never throws and waits on Solana at most a set time (metricsServer).
   const solanaRead = SOLANA_ADMIN_ON
     ? import("./solanaRings/metricsServer")
-        .then((m) => m.readSolanaMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS)))
+        .then((m) => m.readSolanaMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS), FEED_KEEP))
         .catch((e: unknown) => {
           console.warn("gloam_solana_metrics", errText(e).split("\n")[0].slice(0, 120));
+          return null;
+        })
+    : Promise.resolve(null);
+  // Starknet the same way: read from its relay's history, never throws, waits a set time at most.
+  const starknetRead = STARKNET_ADMIN_ON
+    ? import("./starknetPrivacy/metricsServer")
+        .then((m) => m.readStarknetMetrics(days, revenueDays, daysSince(MAINNET_LAUNCH_MS), FEED_KEEP))
+        .catch((e: unknown) => {
+          console.warn("gloam_starknet_metrics", errText(e).split("\n")[0].slice(0, 120));
           return null;
         })
     : Promise.resolve(null);
@@ -1422,14 +1700,16 @@ async function readAll(): Promise<OnchainMetrics> {
   // People counts (lib/peopleStore): the public depositor and cash-out wallets, one-way. Never holds up the figures.
   await withTimeout(
     addChainPeople(
-      nets.map((n, i) => ({
-        network: n.key,
-        pool: n.pool ?? "",
-        testnet: n.testnet,
-        wallets: reads[i]!.state.events.flatMap((e) =>
-          e.w && (e.k === "deposit" || e.k === "cashout") ? [{ kind: e.k, wallet: e.w, ts: e.ts, block: e.b }] : []
-        ),
-      }))
+      nets.flatMap((n, i) =>
+        reads[i]!.vaults.map((v) => ({
+          network: n.key,
+          pool: v.pool,
+          testnet: n.testnet,
+          wallets: v.events.flatMap((e) =>
+            e.w && (e.k === "deposit" || e.k === "cashout") ? [{ kind: e.k, wallet: e.w, ts: e.ts, block: e.b }] : []
+          ),
+        }))
+      )
     ).catch((e: unknown) => console.warn("gloam_people_chain", errText(e).split("\n")[0].slice(0, 120))),
     5_000,
     undefined
@@ -1437,7 +1717,17 @@ async function readAll(): Promise<OnchainMetrics> {
   const prices = await pricing;
   const networks = reads.map((r) => r.metrics(prices));
   const creator = await creatorRead;
-  const solana = await solanaRead;
+  // Solana and Starknet come back with FEED_KEEP rows of activity: all of them go in the feed, their newest in the snapshot.
+  const solanaFull = await solanaRead;
+  const starknetFull = await starknetRead;
+  const solana = solanaFull ? { ...solanaFull, recent: solanaFull.recent.slice(0, RECENT_KEEP) } : null;
+  const starknet = starknetFull ? { ...starknetFull, recent: starknetFull.recent.slice(0, RECENT_KEEP) } : null;
+  // Each side's feed: the same rows as the snapshot's `recent`, from the same events, only more of them.
+  const feedOf = (testnet: boolean): AdminFeedRow[] =>
+    sortFeed([
+      ...nets.flatMap((n, i) => (n.testnet === testnet ? recentRows(n, reads[i]!.state.events, prices, FEED_KEEP) : [])),
+      ...(testnet ? [] : [...(solanaFull?.recent ?? []), ...(starknetFull?.recent ?? [])]),
+    ]).slice(0, FEED_KEEP);
 
   const all = combine(networks, reads.map((r) => r.state.events), days, revenueDays);
   const part = (testnet: boolean) => {
@@ -1450,7 +1740,7 @@ async function readAll(): Promise<OnchainMetrics> {
     );
   };
 
-  return {
+  const data: OnchainMetrics = {
     asOf: new Date().toISOString(),
     source: "fresh",
     ageSec: 0,
@@ -1467,16 +1757,19 @@ async function readAll(): Promise<OnchainMetrics> {
     testnet: part(true),
     ...(creator ? { creator } : {}),
     ...(solana ? { solana } : {}),
+    ...(starknet ? { starknet } : {}),
     recent: networks
       .flatMap((m) => m.recent)
       .sort((a, b) => b.ts - a.ts || Number(b.block) - Number(a.block))
       .slice(0, RECENT_KEEP),
   };
+  return { data, feed: { mainnet: feedOf(false), testnet: feedOf(true) } };
 }
 
 /* ------------------------------------------------------------------ cache */
 
 let snapshot: { at: number; data: OnchainMetrics } | null = null;
+let feedSnapshot: OnchainFeed | null = null;
 let inflight: Promise<OnchainMetrics> | null = null;
 
 function aged(data: OnchainMetrics, source: OnchainMetrics["source"], at: number): OnchainMetrics {
@@ -1516,14 +1809,40 @@ export async function fetchOnchainMetrics(opts: { force?: boolean } = {}): Promi
   if (inflight) return inflight;
   inflight = (async () => {
     try {
-      const data = await readAll();
+      const { data, feed } = await readAll();
       const at = Date.now();
       snapshot = { at, data };
-      await cacheSetJson(SNAPSHOT_KEY, snapshot, 3_600);
+      feedSnapshot = { at, ...feed };
+      await Promise.all([cacheSetJson(SNAPSHOT_KEY, snapshot, 3_600), cacheSetJson(FEED_KEY, feedSnapshot, 3_600)]);
       return data;
     } finally {
       inflight = null;
     }
   })();
   return inflight;
+}
+
+/**
+ * The latest-activity feed kept with the last snapshot (memory, then Redis), or
+ * null when none is kept yet. Never reads a chain.
+ */
+export async function lastOnchainFeed(): Promise<OnchainFeed | null> {
+  if (feedSnapshot) return feedSnapshot;
+  const r = await cacheGetJson<OnchainFeed>(FEED_KEY);
+  // a read may have kept a newer one in memory while Redis answered
+  const mem = feedSnapshot as OnchainFeed | null;
+  if (!r || !Array.isArray(r.mainnet) || !Array.isArray(r.testnet)) return mem;
+  if (!mem || mem.at < r.at) feedSnapshot = r;
+  return feedSnapshot;
+}
+
+/**
+ * The feed for /admin's Show more: the one kept with the snapshot, and when
+ * there is none yet (the first request after a deploy) one chain read to make it.
+ */
+export async function onchainFeed(): Promise<OnchainFeed | null> {
+  const kept = await lastOnchainFeed();
+  if (kept) return kept;
+  await fetchOnchainMetrics({ force: true });
+  return lastOnchainFeed();
 }

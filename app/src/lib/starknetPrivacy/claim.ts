@@ -52,6 +52,15 @@ export function claimMessage(r: ClaimResult): string | null {
 }
 
 /**
+ * What Receive says about a link from its holding, before anyone taps Claim:
+ * the same words as an empty claim (LINK_EMPTY, or LINK_NOT_READY while its
+ * account isn't open), and nothing while it holds money to claim.
+ */
+export function holdingMessage(h: LinkHolding): string | null {
+  return !h.open || h.balance === 0n ? claimMessage({ state: "empty", open: h.open }) : null;
+}
+
+/**
  * Move everything the link holds, less the fee. A move that fails is read
  * back: when the link is empty by then, the money went (this claim's answer
  * was lost, or someone else's claim landed first), and that is said, never a

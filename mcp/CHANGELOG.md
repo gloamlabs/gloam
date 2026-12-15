@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.17.0 (13 December 2026)
+
+**A clearer answer when no one note covers a payment.** `gloam_execute_private_pay` still pays from one note (an x402 or MPP payment is one transfer, and notes never merge). When no single note covers the amount but the notes in that vault do together, the error now says what they hold together and why they can't be combined for it, instead of saying that one note falls short (`planMultiNotePayment`, from `@gloamtrade/sdk`).
+
+**Paying short Gloam addresses (`gloamr3.…`).** `gloam_pay_x402`, `gloam_execute_private_pay` and `gloam_fetch_paid` take a short payTo. Before a note is picked or anything is proved, its key is read from Base (`GLOAM_RPC_URL_8453` when set, else Base's public RPCs) and checked; one that is not written or holds anything else is refused (`payto_unresolved`), and the note stays spendable. `gloam_verify_payment` knows this server's own short form. This server's own receive tag stays the full `gloamr2.…` address.
+
+- Built with `@gloamtrade/sdk` 0.16.0.
+
+**AI, ORBIO, PONS and CASHCAT delisted on Robinhood Chain mainnet.** Gloam no longer takes new deposits of them. `gloam_execute_shield` refuses one before anything is reserved or signed, and `gloam_swap_quote` and `gloam_execute_private_swap` refuse a swap into one (`sell_only`). A note already held in one still sends, cashes out, moves to the new vault (`gloam_move_to_new_vault`) and swaps out to USDG or ETH. The network and limits text says so.
+
+- Needs `@gloamtrade/sdk` 0.16.0 (`delisted` assets, `isSwapSellOnly`).
+
+**GRIFT delisted on Robinhood Chain mainnet too.** It never opened. `gloam_execute_shield` refuses it, and no swap quote or private swap lands in it. Needs the same SDK, 0.16.0.
+
+## 0.16.1 (13 December 2026)
+
+**Post-quantum cash outs and sends on Elysium go through.** Elysium's nodes refuse a transaction over about 85,000 bytes, and the parts were cut for 95,000, so a post-quantum cash out or send there failed before anything moved. Fixed in `@gloamtrade/sdk` 0.15.1.
+
+**Private swaps on BNB Chain.** `gloam_swap_quote`, `gloam_execute_private_swap` and `gloam_finish_swap` work on BNB Chain mainnet through its post-quantum swap router (`GloamVaultSwapV4c`, `0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC`, deployed 11 December 2026, owned by the Gloam Owner Safe; internal review only): USDT, USDC and BNB, any one for another, on Uniswap v4. BDX is not swappable. The network text lists BNB Chain among the swap networks.
+
+**Relay requests gzipped.** A post-quantum private swap or payment sent through the Gloam relay goes gzipped, about half the bytes (from `@gloamtrade/sdk` 0.15.1). A relay that refuses gzip gets the plain body.
+
+**A thinner price buffer for ETH and USDG on Robinhood Chain.** `gloam_swap_quote` and `gloam_execute_private_swap` ask 0.2% there, not 0.5%; GLOAM and the other Robinhood Chain tokens keep 0.5%.
+
+- Built with `@gloamtrade/sdk` 0.15.1.
+
+## 0.16.0 (11 December 2026)
+
+**Private swaps on the post-quantum vaults.** `gloam_swap_quote`, `gloam_execute_private_swap` and `gloam_finish_swap` work on Robinhood Chain, Tempo, Base, Ethereum and Elysium mainnet (again on the first two), through the post-quantum swap routers (`GloamVaultSwapV4c` and `GloamVaultSwapTempo2`, bound to the post-quantum vaults; internal review only). A swap spends a note in the post-quantum vault and goes through the relay in parts (`GloamProofStage`). With `GLOAM_PQ_VAULTS=0` a swap there says it needs the new vault.
+
+- On a moved network where no router takes new swaps, the swap tools say swaps are paused for the move (`gloam_move_to_new_vault`), not that swaps are not live there.
+
+**On Elysium, only USDC counts as a stablecoin in the spending limits.** Every asset the SDK lists for Elysium mainnet was marked a stablecoin, which was right while that was USDC alone. Since HYPE and KNTQ were listed (0.14.1), one agent-wide `maxPerPayment` / `maxPerDay` could cover USDC and HYPE together, and `"50"` then meant 50 HYPE. Now only USDC is a stablecoin there: HYPE, KNTQ and anything listed later count as themselves, so a config that puts them under one number with a stablecoin is refused with the reason, as ETH beside USDC is. Caps set on each asset's own entry work as before.
+
+**VEYA checks x402 `gloam-cashout` payments too.** `gloam_fetch_paid` paying a `gloam-cashout` price (a cash out to a public payee on Robinhood Chain) went through the spending limits but never asked VEYA, since it was added in 0.8.0. With `GLOAM_VEYA_KEY` set it now asks VEYA as a private payment does, after the spending limits and before any note is split or sent, with the cash out's chain, asset (USDG), amount and public payee. Only an allow pays; anything else answers `veya_refused` and leaves the note as it was. A cash out has no receipt, so with VEYA receipts on (`GLOAM_VEYA_ANCHOR_URL`) a `gloam-cashout` price is refused before VEYA is asked.
+
+- A payment priced in a moved network's old vault builds its VEYA receipt from the old vault's tree read from that vault's own deploy block, as `gloam_retry_veya_receipts` already did. The kept tree hid this in a running server; a tree that is not kept would have read from the new vault's deploy block and missed the payment.
+- New test `test-veya-pq.mts`: on Robinhood Chain mainnet's post-quantum vault, VEYA is asked once, with the agreed fields and the payee's `gloamr2` tag, before the proof, the `GloamProofStage` writes and `forward()`, or the relay, for x402 and MPP; a refusal or no clear answer proves, writes and sends nothing; the leaf VEYA gets is for the new vault and the `forward()` transaction, and `checkPaymentReceipt` takes it.
+- Built with `@gloamtrade/sdk` 0.15.0.
+
+## 0.15.0 (10 December 2026)
+
+**Post-quantum private sends from the agent's wallet.** A post-quantum private send carries a proof too large for one transaction, so a private send from the agent's own wallet (not through the relay) now writes part of it through `GloamProofStage` first and then sends the rest with `forward()`, waiting for each step. Through the relay, the relay does the same. On a chain where the contract is not deployed the send is refused before anything is sent.
+
+- Built with `@gloamtrade/sdk` 0.14.0.
+
+## 0.14.1 (9 December 2026)
+
+**Every EVM mainnet moves.** Ethereum, Base, BNB Chain, Tempo and Elysium now have their post-quantum vaults (deployed 9 December 2026), so on each of them deposits and new notes go to the new vault, `gloam_move_to_new_vault` moves notes across, and `gloam_info` names the old vault and the move router. `GLOAM_PQ_VAULTS=0` still keeps every network on its old vault.
+
+- `gloam_info` gives a moved network's keys as none (hash-based proofs need no trusted setup), not the trusted setup's final keys.
+- Built with `@gloamtrade/sdk` 0.13.1.
+
+## 0.14.0 (9 December 2026)
+
+**Post-quantum vaults.** Once the SDK names a network's new vault, that network moves to it: deposits and new notes go there, and its proofs are post-quantum (hash-based). Every network stays on its vault until then, and `GLOAM_PQ_VAULTS=0` keeps every network on its old vault.
+
+- New tool `gloam_move_to_new_vault`: moves this server's notes from a network's old vault to fresh notes in its new vault, one whole note per transaction through the network's move router. The old note's proof is Groth16, the new note's post-quantum; the fresh note is kept before anything is sent. The old vault keeps its cash-out fee on the way out. Each note comes back moved, held (the new vault does not take it now), retired (empty or already spent) or failed (nothing moved). A move whose old note was spent without its deposit is finished into the same fresh note on the next call. Through the relay with `GLOAM_USE_RELAY=1` or `GLOAM_RELAY_URL`, else from the agent's wallet. A move is not a payment, so it does not pass the spending limits.
+- `gloam_list_notes` lists notes still in an old vault apart (`vault: "old"`, and `oldVault` balances), and reads them there on refresh. A swap, held note or payment from the old vault finishes there, with Groth16.
+- `gloam_info` gives each network's proofs, and on a moved network its old vault and move router.
+- Private swaps pause on a moved network, since they run through the old vault's router.
+- `gloam_fetch_paid` pays an x402 `gloam-cashout` price on a moved Robinhood Chain from the vault the note is in: an old-vault note splits and cashes out there with Groth16, a new-vault note with the post-quantum proof, each at its own vault's fee. A quote that names a vault is paid only from a note in it. Before, a build with Robinhood Chain's new vault refused every `gloam-cashout` price.
+- Post-quantum proofs are made in node with pq-core's prover (its WebAssembly build). Its files (`pq/pq_prover.wasm` and each circuit's `.pqc` blob) download once into the artifacts cache next to the circuits and are checked against the SDK's pins before use. Each proof draws its own randomness; a build without the pins refuses before anything is kept or sent.
+- Built with `@gloamtrade/sdk` 0.13.0.
+
+## 0.13.0 (3 December 2026)
+
+**Post-quantum receive tag.** Payments to this server are sealed with ML-KEM-768 and P-256.
+
+- `gloam_receive_tag` gives a `gloamr2.…` tag. A server whose stored key is classic gains the ML-KEM half on its next use: the same P-256 key, so payments priced to its old `gloamr1.…` tag still settle. The seed is kept in the encrypted note store with the rest of the key.
+- x402 and MPP payments to this server accept its tag or the old `gloamr1.…` form of the same key. Another `gloamr2.…` tag, even one on the same P-256 key, is refused before anything is swept.
+- Pays `gloamr2.…` addresses as well as `gloamr1.…` ones.
+- Built with `@gloamtrade/sdk` 0.12.0.
+
 ## 0.12.1 (30 November 2026)
 
 - **`gloam_fetch_paid` reads at most 256 KB of an answer.** The body is streamed and cut there, after decoding, so an endpoint the agent is pointed at can't send a small compressed body that inflates into gigabytes and runs the server out of memory (it used to read the whole answer before cutting it to 20,000 characters for the agent). The agent still sees up to 20,000 characters, with a note when the rest was cut.

@@ -2,16 +2,20 @@
  * Self-test: the admin's view helpers (components/admin). The week's change
  * is only shown when both weeks are really there, daily counts land on the
  * right UTC day, big figures keep their sign and size, a donut never shows
- * more than four slices, and the mainnet/testnet split of product events
- * gives each side only its own events.
+ * more than four slices, the mainnet/testnet split of product events
+ * gives each side only its own events, the overview's money chart adds days
+ * into weeks without losing or making up a dollar, and its table by network
+ * puts the most held first.
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-admin-view.mts
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { claimSide, splitProduct, weekChange } from "../src/components/admin/data";
-import { fmtUsdBig, fmtUsdShort, lastDays, pctText, utcDay } from "../src/components/admin/format";
+import { fmtUsd, fmtUsdBig, fmtUsdShort, lastDays, pctText, utcDay } from "../src/components/admin/format";
 import { countPoints, dayPoints, markDays } from "../src/components/admin/series";
 import { topSegments } from "../src/components/admin/charts";
+import { addCents, byHeld, movedBuckets, movedTotal, rowMoved, type NetworkRow } from "../src/components/admin/AdminCharts";
 
 let checks = 0;
 const ok = (cond: unknown, msg: string) => {
@@ -103,5 +107,116 @@ ok(main.dims["app_view|network=robinhood-mainnet"] === 6 && !main.dims["app_view
 // claimSide: a day stored before the split is all testnet
 const before = { day: "2026-10-10", link_created: 3, link_opened: 4, link_claimed: 2, claimer_sent: 1 } as never;
 ok(claimSide(before, "mainnet").link_created === 0 && claimSide(before, "testnet").link_created === 3, "old days are testnet");
+
+// movedBuckets: the last 30 days one a day, or every day by UTC week (Monday to Sunday)
+{
+  // Wed 21 Oct 2026 (launch) to Thu 10 Dec 2026: 51 days
+  const days = Array.from({ length: 51 }, (_, i) => ({ day: utcDay(Date.UTC(2026, 9, 21) + i * 86_400_000), inUsd: i + 1, outUsd: i % 2 ? 0.5 : 0 }));
+  const d30 = movedBuckets(days, "30d");
+  ok(d30.length === 30 && d30[0]!.from === "2026-11-11" && d30.at(-1)!.to === "2026-12-10", "30 days is the last 30, one bar a day");
+  ok(d30.every((b) => b.from === b.to), "a day's bar covers its own day");
+  const weeks = movedBuckets(days, "all");
+  ok(weeks[0]!.from === "2026-10-21" && weeks[0]!.to === "2026-10-25", "the first week starts on launch day and ends on Sunday");
+  ok(weeks[1]!.from === "2026-10-26" && weeks[1]!.to === "2026-11-01", "the next is Monday to Sunday");
+  ok(weeks.at(-1)!.from === "2026-12-07" && weeks.at(-1)!.to === "2026-12-10", "this week runs to today");
+  ok(weeks.length === 8, "51 days from a Wednesday fill 8 weeks, the first and last cut short");
+  const sum = (xs: { inUsd: number; outUsd: number }[]) => xs.reduce((a, x) => a + x.inUsd + x.outUsd, 0);
+  ok(Math.abs(sum(weeks) - sum(days)) < 1e-9, "weeks add up to every day, no dollar lost or added");
+  ok(weeks[0]!.inUsd === 1 + 2 + 3 + 4 + 5, "a week's in is its days' in");
+  ok(movedBuckets([], "all").length === 0 && movedBuckets([], "30d").length === 0, "no days, no bars");
+}
+
+// byHeld: most held first, a pool that can't be read after the rest, then by money moved
+{
+  const row = (key: string, held: number | null, moved: number): NetworkRow => ({
+    key,
+    mark: "solana",
+    name: key,
+    held,
+    inUsd: moved,
+    outUsd: 0,
+    deposits: 0,
+    cashouts: 0,
+    payments: 0,
+    revenue: 0,
+  });
+  const sorted = [row("a", 10, 0), row("sol", null, 900), row("b", 500, 1), row("sn", null, 1000), row("c", 10, 5)].sort(byHeld).map((r) => r.key);
+  ok(sorted.join(",") === "b,c,a,sn,sol", "held first, a tie by money moved, unreadable pools last by money moved");
+}
+
+// Cash in and cash out: the overview's two volume figures read the same totals as the network table's Total row
+{
+  const src = readFileSync(new URL("../src/components/admin/tabs/Overview.tsx", import.meta.url), "utf8");
+  ok(/const cashIn = rev \? rev\.depositVolume : null;/.test(src) && /const cashOut = rev \? rev\.cashoutVolume : null;/.test(src), "cash in is deposits, cash out is cash-outs");
+  ok(/label: `Cash in, \$\{since\}`, value: cashIn \? fmtUsd\(cashIn\.all\)/.test(src), "the Cash in figure is the all-time deposits, to the cent");
+  ok(/label: `Cash out, \$\{since\}`, value: cashOut \? fmtUsd\(cashOut\.all\)/.test(src), "the Cash out figure is the all-time cash-outs, to the cent");
+  ok(/inUsd: rev \? rev\.depositVolume\.all : null,\s*outUsd: rev \? rev\.cashoutVolume\.all : null,/.test(src), "the Total row reads the same two totals");
+  ok(/Last 30 days \$\{fmtUsd\(w\.d30\)\} · last 24 hours \$\{fmtUsd\(w\.d1\)\}/.test(src), "under each: the last 30 days and the last 24 hours");
+  ok(/const moved = cashIn && cashOut \? movedTotal\(cashIn, cashOut\) : null;/.test(src), "money moved is cash in plus cash out");
+  ok(/label: `Money moved, \$\{since\}`, value: moved \? fmtUsd\(moved\.all\) : null, sub: recentLine\(moved\)/.test(src), "the Money moved figure, to the cent, with its 30 days and 24 hours");
+  const order = ["Money moved", "Cash in", "Cash out", "Held now", "People"].map((l) => src.indexOf(`label: ${l === "Held now" || l === "People" ? `"${l}"` : `\`${l}, `}`));
+  ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1]!)), "money moved, cash in, cash out, then held now and people");
+  const charts = readFileSync(new URL("../src/components/admin/AdminCharts.tsx", import.meta.url), "utf8");
+  ok(/"Held now", "Money moved", "Cash in", "Cash out", "Deposits"/.test(charts), "the table: Money moved, then Cash in and Cash out");
+  ok(/<td className=\{cell\}>\{usd\(rowMoved\(f\)\)\}<\/td>\s*<td className=\{cell\}>\{usd\(f\.inUsd\)\}<\/td>\s*<td className=\{cell\}>\{usd\(f\.outUsd\)\}<\/td>/.test(charts), "each row and the total show money moved before cash in and cash out");
+  ok(/fmtUsd\(addCents\(h\.inUsd, h\.outUsd\)\)/.test(charts) && /fmtUsd\(addCents\(b\.inUsd, b\.outUsd\)\)/.test(charts), "the chart's tooltip and table add Moved the same way");
+  ok(/Cash in, deposits<\/Key>/.test(charts) && /Cash out, cash-outs<\/Key>/.test(charts), "the chart's legend matches");
+}
+
+// movedTotal: money moved is exactly the two shown figures added, window by window, to the cent
+{
+  const usd = (v: number) => fmtUsd(v);
+  const cents = (txt: string) => Math.round(Number(txt.replace(/[$,]/g, "")) * 100);
+  // under a cent shows as "<$0.01", not a number to add, so those parts are left out of the exact check
+  const shown = (v: number) => v === 0 || v >= 0.01;
+  const cases: [number, number][] = [
+    [17052.86, 17211.64],
+    [1.005, 2.005],
+    [1.115, 2.675],
+    [0.1, 0.2],
+    [12278.064999, 12736.614999],
+    [0, 0],
+    [999999.995, 0.5],
+    [0.07, 0.07],
+  ];
+  for (let i = 0; i < 400; i++) cases.push([Math.round(Math.random() * 1e8) / 1000, Math.round(Math.random() * 1e8) / 1000]);
+  for (const [a, b] of cases) {
+    if (![a, b, a / 3, b / 7].every(shown)) continue;
+    const m = movedTotal({ all: a, d30: b, d1: a / 3 }, { all: b, d30: a, d1: b / 7 });
+    ok(cents(usd(m.all)) === cents(usd(a)) + cents(usd(b)), `all: ${usd(a)} + ${usd(b)} shows as ${usd(m.all)}`);
+    ok(cents(usd(m.d30)) === cents(usd(b)) + cents(usd(a)), `30 days: ${usd(b)} + ${usd(a)}`);
+    ok(cents(usd(m.d1)) === cents(usd(a / 3)) + cents(usd(b / 7)), `24 hours: ${usd(a / 3)} + ${usd(b / 7)}`);
+  }
+  ok(movedTotal({ all: 17052.86, d30: 1, d1: 0 }, { all: 17211.64, d30: 2, d1: 0 }).all === 34264.5, "the fixture's figures: $34,264.50");
+}
+
+// rowMoved: each network row's money moved, and the Total row's, which is exactly the top figure
+{
+  const cents = (txt: string) => Math.round(Number(txt.replace(/[$,]/g, "")) * 100);
+  const fig = (inUsd: number | null, outUsd: number | null) => ({ inUsd, outUsd });
+  ok(rowMoved(fig(null, 5)) === null && rowMoved(fig(5, null)) === null, "a row with no dollar price has none");
+  ok(rowMoved(fig(0, 0)) === 0, "nothing moved is $0");
+  const rows: [number, number][] = [
+    [2046.34, 1376.93],
+    [12278.064999, 12736.614999],
+    [1534.76, 1721.16],
+    [852.645, 1032.705],
+    [341.06, 344.23],
+    [1.005, 1.115],
+  ];
+  for (let i = 0; i < 300; i++) rows.push([Math.round(Math.random() * 1e8) / 1000, Math.round(Math.random() * 1e8) / 1000]);
+  for (const [a, b] of rows) {
+    const m = rowMoved(fig(a, b))!;
+    ok(cents(fmtUsd(m)) === cents(fmtUsd(a)) + cents(fmtUsd(b)), `row: ${fmtUsd(a)} + ${fmtUsd(b)} shows as ${fmtUsd(m)}`);
+  }
+  // the Total row reads the same two totals as the top figures, so its money moved is the top figure, to the cent
+  for (const [a, b] of rows) {
+    const top = movedTotal({ all: a, d30: 0, d1: 0 }, { all: b, d30: 0, d1: 0 }).all;
+    ok(rowMoved(fig(a, b)) === top && fmtUsd(rowMoved(fig(a, b))!) === fmtUsd(top), `Total row ${fmtUsd(top)} is the top Money moved`);
+  }
+  ok(addCents(17052.86, 17211.64) === 34264.5, "the fixture's total: $34,264.50");
+  const src = readFileSync(new URL("../src/components/admin/tabs/Overview.tsx", import.meta.url), "utf8");
+  ok(/inUsd: rev \? rev\.depositVolume\.all : null,\s*outUsd: rev \? rev\.cashoutVolume\.all : null,/.test(src) && /const cashIn = rev \? rev\.depositVolume : null;/.test(src), "the Total row and the top figures read the same two totals");
+}
 
 console.log(`selftest-admin-view: ${checks} checks passed`);

@@ -22,6 +22,17 @@
  *    proof; refuses what the pool's rule refuses, a used one-time account, a
  *    changed pool or minter, a transaction that wouldn't run, a cost over the
  *    cap, the day's counts; the route refuses malformed bodies.
+ *  - screening: an EVM recipient on the OFAC list or named by Chainalysis's
+ *    sanctions oracle (stubbed, no Ethereum read) is refused by the relay with
+ *    the neutral line (403 "screened") before anything is counted or sent; the
+ *    oracle down leaves the list's answer standing; a Solana burn never reaches
+ *    the EVM screen; the browser asks /api/screen before it proves or signs.
+ *    To Solana, against OFAC's Solana addresses: the check against Solana
+ *    hands back the USDC account and its owner (from the hook, or the
+ *    account's own owner field), and the relay refuses a listed owner or
+ *    account the same way; Gloam's look at the address refuses a listed
+ *    wallet before Solana is asked, and the browser stops there, before it
+ *    proves anything.
  *  - Circle's answer about a cash out: pending, signed, delivered.
  *  - to Solana: the recipient is the wallet's USDC token account (derived as
  *    @solana/web3.js derives it), Circle's hook in its 32-byte form or the
@@ -38,6 +49,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import Module from "node:module";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CairoCustomEnum, CairoOption, CairoOptionVariant, CallData, hash, num, type Call } from "starknet";
 import type { CctpBurnDecision } from "../src/lib/starknetPrivacy/cctpOut";
@@ -58,6 +70,7 @@ env.NEXT_PUBLIC_STARKNET_NETWORK = "mainnet";
 env.NEXT_PUBLIC_STARKNET_CASHOUT_SOLANA = "1";
 env.STARKNET_RPC_URL = "https://node.selftest/rpc";
 env.STARKNET_RELAY_FEE = "0.25";
+env.GLOAM_RATE_LIMIT_KEY = "ab".repeat(32); // the Solana look counts per IP
 const RELAY = "0x25a6c9f0c15ef30c139065096b4b8e563e6b86191fd600a4f0616df8f22fb77";
 env.GLOAM_STARKNET_RELAYER_ADDRESS = RELAY;
 env.GLOAM_STARKNET_RELAYER_SECRET = "0x0" + randomBytes(30).toString("hex");
@@ -72,6 +85,21 @@ const { PublicKey } = await import("@solana/web3.js");
 const config = await import("../src/lib/starknetPrivacy/config");
 const account = await import("../src/lib/starknetPrivacy/account");
 const { PrivacyPoolABI } = await import("@starkware-libs/starknet-privacy-sdk/abi");
+const { SCREEN_BLOCKED_MESSAGE } = await import("../src/lib/screening");
+const { setSanctionsOracleReader } = await import("../src/lib/sanctionsOracle");
+const ofacSol = (await import("../src/lib/solanaRings/ofacSolana.json", { with: { type: "json" } })).default.addresses as string[];
+
+// Chainalysis's sanctions oracle, answered here (no Ethereum read): what `says` decides. Each
+// call forgets the answers kept so far.
+delete env.CHAINALYSIS_API_KEY;
+delete env.SCREENING_CHAINALYSIS_ORACLE;
+const oracleAsked: string[] = [];
+const oracle = (says: (a: string) => Promise<boolean>) =>
+  setSanctionsOracleReader(async (a) => {
+    oracleAsked.push(a.toLowerCase());
+    return says(a.toLowerCase());
+  });
+oracle(async () => false);
 
 let pass = 0;
 const ok = (c: unknown, msg: string) => {
@@ -142,6 +170,55 @@ const ot0 = await out.oneTimeKeys(keys.accountKey, 0);
   const flaky = { ...fakeSession, provider: { getClassHashAt: async () => Promise.reject(Object.assign(new Error("down"), { code: -32000 })) } };
   await assert.rejects(outClient.nextOneTime(flaky as never), /down/);
   pass++;
+  // Many cash outs behind an account: read several at once, decided in index order, the same answer as one by one.
+  {
+    const many = await account.keysFromSeed(new Uint8Array(32).fill(9), 0);
+    const addrs = await Promise.all(Array.from({ length: 24 }, (_, i) => out.oneTimeKeys(many.accountKey, i).then((k) => BigInt(k.address))));
+    const on = new Set(addrs.slice(0, 11));
+    let reads = 0;
+    let inFlight = 0;
+    let most = 0;
+    const node = {
+      getClassHashAt: async (a: string) => {
+        reads++;
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 2));
+        inFlight--;
+        if (on.has(BigInt(a))) return config.STARKNET_ACCOUNT_CLASS_HASH;
+        throw Object.assign(new Error("Contract not found"), { code: 20 });
+      },
+    };
+    eq((await outClient.nextOneTime({ keys: many, provider: node } as never)).index, 11, "eleven used: the twelfth");
+    ok(most > 1 && reads <= 16, `read several at once (${most} at a time, ${reads} reads, not 12 one after another)`);
+    // The next look this visit starts where the last one found a free one: those below stay deployed.
+    reads = 0;
+    on.add(addrs[11]!);
+    eq((await outClient.nextOneTime({ keys: many, provider: node } as never)).index, 12, "after that one is used: the next");
+    ok(reads <= 8, `without reading the used ones again (${reads} reads)`);
+    // A failed cash out leaves its one-time account free: it is picked again.
+    reads = 0;
+    eq((await outClient.nextOneTime({ keys: many, provider: node } as never)).index, 12, "a one-time account a failed cash out left free is picked again");
+  }
+  {
+    // In one round: a node error at an index after the first free one doesn't matter; one before it stops the look.
+    const mixed = await account.keysFromSeed(new Uint8Array(32).fill(10), 0);
+    const addrs = await Promise.all(Array.from({ length: 8 }, (_, i) => out.oneTimeKeys(mixed.accountKey, i).then((k) => BigInt(k.address))));
+    const look = (deployedBelow: number, errorAt: number) => ({
+      keys: mixed,
+      provider: {
+        getClassHashAt: async (a: string) => {
+          const i = addrs.findIndex((x) => x === BigInt(a));
+          if (i === errorAt) throw Object.assign(new Error("down"), { code: -32000 });
+          if (i < deployedBelow) return config.STARKNET_ACCOUNT_CLASS_HASH;
+          throw Object.assign(new Error("Contract not found"), { code: 20 });
+        },
+      },
+    });
+    await assert.rejects(outClient.nextOneTime(look(3, 2) as never), /down/, "an index before the first free one can't be read: the look stops");
+    pass++;
+    eq((await outClient.nextOneTime(look(3, 5) as never)).index, 3, "one after the first free one can't be read: the first free one still");
+  }
 }
 
 /* ------------------------------------------------------------------ the relay's burn rule */
@@ -267,12 +344,103 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   eq(await code(fakeChain({ estimate: async () => 21n * 10n ** 18n })), "cost_high", "over the cap: paused");
   eq(await code(fakeChain(), { outRate: async () => "limited" }), "rate_limited", "this IP's cash outs to other chains today");
   eq(await code(fakeChain(), { rate: async () => "day_used" }), "relay_day_used", "the day's moves");
+  {
+    // this IP's 200 moves for the day: it says when the count lifts
+    const x = await send(fakeChain(), { apply: applyOf([used(), to(ot0.address, AMOUNT + FEE), to(RELAY, 250_000n), write(), write()]), rate: async () => "limited_today" });
+    ok(!x.ok && x.code === "rate_limited" && x.status === 429 && /Try again after 00:00 UTC\./.test(x.message), "this IP's moves for the day: refused until 00:00 UTC");
+  }
   eq(await code(fakeChain(), { env: { ...ENV, STARKNET_CCTP_FEE: "", STARKNET_RELAY_FEE: "" } }), "fee_unset", "mainnet with no fee");
   eq(await code(fakeChain(), { apply: applyOf([used(), to(ot0.address, AMOUNT + FEE)]) }), "not_relayable", "the pool's rule: no relay fee in the proof");
   eq(await code(fakeChain(), { apply: applyOf([write(), write()]) }), "not_relayable", "an open is not a cash out");
   eq(await code(fakeChain(), { proof: { proofFacts: ["0x1"], proof: "" } }), "not_relayable", "no proof on mainnet");
   eq(await code(fakeChain({ send: async () => Promise.reject(new Error("boom")) })), "send_failed", "a failed send says so");
   eq(await code(fakeChain()), "sent", "and the same one can go again after a failed send");
+}
+
+/* ------------------------------------------------------------------ counted once, under the lock */
+{
+  // The page sends the same proven cash out again on relay_busy, up to three times. Each try used
+  // to count against this IP's cash outs for the day (10 on mainnet) and the day's moves before the
+  // relay's lock was even tried, and a failed send kept its counts (15 Dec 2026 sweep).
+  const { kv1 } = await import("../src/lib/partnersKv");
+  const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+  const tally = { rate: 0, out: 0, unrate: 0, outUnrate: 0 };
+  const counting = {
+    rate: async () => (tally.rate++, "ok" as const),
+    outRate: async () => (tally.out++, "ok" as const),
+    unrate: async () => void tally.unrate++,
+    outUnrate: async () => void tally.outUnrate++,
+    lockWaitMs: 20,
+  };
+  const zero = () => Object.assign(tally, { rate: 0, out: 0, unrate: 0, outUnrate: 0 });
+  // one cash out per n: the same apply, its own proof (the relay keys "sent" on both)
+  const apply = (n: bigint) => ({ apply: applyOf([used(), to(ot0.address, AMOUNT + FEE), to(RELAY, 250_000n), write(), write()]), proof: { proofFacts: ["0x1", num.toHex(0x100n + n)], proof: "AAAA" } });
+  const chain = fakeChain();
+  await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+  const tries: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = await send(chain, { ...apply(1n), ...counting });
+    tries.push(x.ok ? "sent" : x.code);
+  }
+  eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "four tries while the relay is busy: each says busy");
+  eq([tally.rate, tally.out, chain.sent.length], [0, 0, 0], "and none is counted, nothing sent");
+  await kv1(["DEL", lock]);
+  let x = await send(chain, { ...apply(1n), ...counting });
+  ok(x.ok, `once the relay is free it is sent${x.ok ? "" : `: ${x.code}`}`);
+  eq([tally.rate, tally.out, tally.unrate, tally.outUnrate], [1, 1, 0, 0], "counted once: one cash out and one move");
+  zero();
+  x = await send(chain, { ...apply(1n), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.out], ["already_sent", 0, 0], "sent already: refused, counts nothing");
+  x = await send(fakeChain({ send: async () => Promise.reject(new Error("boom")) }), { ...apply(2n), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.out, tally.unrate, tally.outUnrate], ["send_failed", 1, 1, 1, 1], "a failed send gives both counts back");
+  zero();
+  x = await send(fakeChain(), { ...apply(3n), ...counting, rate: async () => (tally.rate++, "day_used" as const) });
+  eq([x.ok ? "sent" : x.code, tally.out, tally.outUnrate, tally.unrate], ["relay_day_used", 1, 1, 0], "the day's moves used: this IP's cash out is given back");
+  zero();
+  x = await send(fakeChain(), { ...apply(3n), ...counting });
+  ok(x.ok, "and the same cash out goes once the count allows it");
+  zero();
+  x = await send(fakeChain(), { ...apply(4n), ...counting, outRate: async () => (tally.out++, "limited" as const) });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.outUnrate], ["rate_limited", 0, 0], "this IP's cash outs used: the day's moves aren't counted");
+  x = await send(fakeChain(), { ...apply(4n), ...counting });
+  ok(x.ok, "and a refused one isn't marked sent");
+}
+
+/* ------------------------------------------------------------------ the EVM recipient, screened */
+{
+  // The Ronin bridge exploiter, on OFAC's SDN list; and an address only the (stubbed) oracle names.
+  const OFAC = "0x098b716b8aaf21512996dc57eb0615e2383e2f96";
+  const NAMED = "0x" + "cd".repeat(20);
+  oracle(async (a) => a === NAMED);
+  oracleAsked.length = 0;
+  for (const [r, why] of [
+    [OFAC, "on the OFAC list"],
+    [NAMED, "named by Chainalysis's sanctions oracle"],
+  ] as const) {
+    const chain = fakeChain();
+    let counted = 0;
+    const x = await send(chain, {
+      outside: outside(calls({ recipient: r })),
+      rate: async () => (counted++, "ok"),
+      outRate: async () => (counted++, "ok"),
+    });
+    eq(x.ok ? "sent" : [x.status, x.code, x.message], [403, "screened", SCREEN_BLOCKED_MESSAGE], `a recipient ${why}: refused with the neutral line`);
+    eq([chain.sent.length, counted], [0, 0], `${why}: nothing sent, nothing counted`);
+  }
+  eq(oracleAsked, [NAMED], "an OFAC hit never asks the oracle");
+  // The oracle can't be read: the OFAC list's answer stands, so a clean recipient is sent.
+  oracle(async () => Promise.reject(new Error("rpc down")));
+  const warn = console.warn;
+  const warned: string[] = [];
+  console.warn = (...a: unknown[]) => void warned.push(a.map(String).join(" "));
+  try {
+    const x = await send(fakeChain(), { outside: outside(calls({ recipient: NAMED })), proof: { proofFacts: ["0x1", "0x3"], proof: "AAAA" } });
+    ok(x.ok, `the oracle down: the list's answer stands and it is sent${x.ok ? "" : `: ${x.code} ${x.message}`}`);
+    ok(warned.some((l) => l.startsWith("gloam_screen_oracle_unavailable")) && !warned.some((l) => l.includes(NAMED.slice(2))), "the miss is logged, without the address");
+  } finally {
+    console.warn = warn;
+  }
+  oracle(async () => false);
 }
 
 /* ------------------------------------------------------------------ to Solana */
@@ -336,7 +504,11 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
 
   // Against Solana: a faked node.
   type Acc = { owner: string; executable: boolean; data: unknown } | null;
-  const usdcAccount = (mint = USDC_MINT.toBase58()): Acc => ({ owner: TOKEN.toBase58(), executable: false, data: { parsed: { type: "account", info: { mint } } } });
+  const usdcAccount = (mint = USDC_MINT.toBase58(), holder: string | null = owner.toBase58()): Acc => ({
+    owner: TOKEN.toBase58(),
+    executable: false,
+    data: { parsed: { type: "account", info: { mint, ...(holder ? { owner: holder } : {}) } } },
+  });
   const rpcOf = (state: Record<string, Acc>, fail = false) =>
     (async <T,>(method: string, params: unknown[]): Promise<T> => {
       if (fail) throw new Error("node down");
@@ -344,11 +516,16 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
       return { value: (params[0] as string[]).map((k) => state[k] ?? null) } as T;
     }) as never;
   const wallet = owner.toBase58();
-  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: OWNER32 }, rpcOf({})), "ok", "a new wallet: Circle opens its account");
+  // What passes comes back as the two addresses the relay screens: the USDC account and its owner.
+  const paid = { recipient: ata, owner: wallet as typeof ata };
+  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: OWNER32 }, rpcOf({})), paid, "a new wallet: Circle opens its account");
   eq(await outSolServer.checkSolanaBurn({ recipient: outSol.solanaToBytes32(web3Ata(offCurve) as never), setupOwner: OWNER32 }, rpcOf({})), { refused: "solana_not_owners_account" }, "an account that isn't the owner's");
   eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: OWNER32 }, rpcOf({ [wallet]: usdcAccount() })), { refused: "solana_owner_not_a_wallet" }, "a token account named as the owner");
   eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: OWNER32 }, rpcOf({ [wallet]: { owner: "BPFLoaderUpgradeab1e11111111111111111111111", executable: true, data: null } })), { refused: "solana_owner_not_a_wallet" }, "a program named as the owner"); // ggignore
-  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({ [ata]: usdcAccount() })), "ok", "an existing USDC account");
+  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({ [ata]: usdcAccount() })), paid, "an existing USDC account, with the wallet that owns it");
+  const otherHolder = offCurve.toBase58();
+  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({ [ata]: usdcAccount(undefined, otherHolder) })), { recipient: ata, owner: otherHolder as typeof ata }, "its owner as Solana says, whoever that is");
+  eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({ [ata]: usdcAccount(undefined, null) })), { refused: "solana_no_usdc_account" }, "a token account with no owner to screen: not sent");
   eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({})), { refused: "solana_no_usdc_account" }, "no account and none asked for: Circle couldn't deliver");
   eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({ [ata]: usdcAccount("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB") })), { refused: "solana_no_usdc_account" }, "a token account of another mint"); // ggignore
   eq(await outSolServer.checkSolanaBurn({ recipient: ATA32, setupOwner: null }, rpcOf({}, true)), "unavailable", "a node that doesn't answer refuses");
@@ -367,20 +544,44 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   };
   eq(await solSend(async () => ({ refused: "solana_no_usdc_account" })), "not_relayable", "Solana says no: not sent");
   {
-    const r = await send(fakeChain(), { apply: solApply, outside: outside(solCalls()), solana: async () => "ok", env: { ...ENV, NEXT_PUBLIC_STARKNET_CASHOUT_SOLANA: "" } });
+    const r = await send(fakeChain(), { apply: solApply, outside: outside(solCalls()), solana: async () => paid, env: { ...ENV, NEXT_PUBLIC_STARKNET_CASHOUT_SOLANA: "" } });
     eq(r.ok ? "sent" : r.code, "solana_off", "cashing out to Solana switched off: not sent");
   }
   eq(await solSend(async () => "unavailable"), "upstream_unavailable", "Solana doesn't answer: not sent");
+
+  // Screened like the Solana paths (OFAC's Solana addresses): the account's owner, from the hook or from Solana.
+  {
+    const listed = ofacSol[0]!;
+    const listedAta = await outSol.solanaUsdcAta(listed as never);
+    const listedHook = out.forwardHook(new PublicKey(listed).toBytes());
+    const toListed = outside(calls({ domain: 5, recipient: outSol.solanaToBytes32(listedAta), hook: listedHook }));
+    for (const [why, o, check] of [
+      ["a listed wallet whose USDC account Circle would open", toListed, (d: Parameters<typeof outSolServer.checkSolanaBurn>[0]) => outSolServer.checkSolanaBurn(d, rpcOf({}))],
+      ["an existing USDC account a listed wallet owns", outside(solCalls()), (d: Parameters<typeof outSolServer.checkSolanaBurn>[0]) => outSolServer.checkSolanaBurn(d, rpcOf({ [ata]: usdcAccount(undefined, listed) }))],
+      ["a listed address as the account itself", outside(solCalls()), async () => ({ recipient: listed, owner: wallet })],
+    ] as const) {
+      const chain = fakeChain();
+      let counted = 0;
+      const x = await send(chain, { apply: solApply, outside: o, solana: check as never, rate: async () => (counted++, "ok"), outRate: async () => (counted++, "ok") });
+      eq(x.ok ? "sent" : [x.status, x.code, x.message], [403, "screened", SCREEN_BLOCKED_MESSAGE], `to Solana, ${why}: refused with the neutral line`);
+      eq([chain.sent.length, counted], [0, 0], `${why}: nothing sent, nothing counted`);
+    }
+  }
   let seen: unknown = null;
+  // An oracle that names everything: a Solana burn has no EVM address, so it isn't asked (OFAC's Solana list allows these).
+  oracle(async () => true);
+  oracleAsked.length = 0;
   eq(
     await solSend(async (d) => {
       seen = d;
-      return "ok";
+      return paid as never;
     }, outside(solCalls(out.forwardHook(ownerBytes)))),
     "sent",
     "Solana agrees: sent"
   );
   eq(seen, { recipient: ATA32, setupOwner: OWNER32 }, "with what the burn names");
+  eq(oracleAsked, [], "a Solana recipient never reaches the EVM screen");
+  oracle(async () => false);
 
   // The browser: derives the account itself and refuses a server answer that differs.
   const realFetch = globalThis.fetch;
@@ -401,6 +602,9 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
     await assert.rejects(outClient.solanaBurnRecipient(ata), /not a wallet/);
     pass++;
     await assert.rejects(outClient.solanaBurnRecipient("0x" + "ab".repeat(20)), /isn't an address on Solana/);
+    pass++;
+    answer({ ok: false, error: { code: "screened", message: SCREEN_BLOCKED_MESSAGE } }, 403);
+    await assert.rejects(outClient.solanaBurnRecipient(wallet), (e: Error & { code?: string }) => e.code === "screened" && e.message === SCREEN_BLOCKED_MESSAGE);
     pass++;
   } finally {
     globalThis.fetch = realFetch;
@@ -444,7 +648,27 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   eq(await post({ ...good, deploy: "nope" }), 400, "a key or null");
   eq(await post(good, { "sec-fetch-site": "cross-site" }), 403, "same site only");
   const solRoute = await import("../src/app/api/starknet/cctp/solana-recipient/route");
-  eq((await solRoute.GET(new Request("https://www.gloam.trade/api/starknet/cctp/solana-recipient?to=0xabc"))).status, 400, "the Solana look refuses what isn't an address");
+  const solLook = (to: unknown, headers: Record<string, string> = {}) =>
+    solRoute.POST(new Request("https://www.gloam.trade/api/starknet/cctp/solana-recipient", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ to }) }));
+  eq((await solLook("0xabc")).status, 400, "the Solana look refuses what isn't an address");
+  eq((await solLook("11111111111111111111111111111111", { "sec-fetch-site": "cross-site" })).status, 403, "the Solana look: same site only");
+  eq((await solRoute.GET()).status, 405, "the Solana look takes the address in a body, never the URL");
+  {
+    // A listed Solana wallet: refused with the neutral line before Solana is asked (no network here).
+    const realFetch = globalThis.fetch;
+    let asked = 0;
+    globalThis.fetch = (async () => {
+      asked++;
+      throw new Error("no network in this self-test");
+    }) as typeof fetch;
+    try {
+      const r = await solLook(ofacSol[1]!);
+      eq([r.status, ((await r.json()) as { error?: { code?: string; message?: string } }).error], [403, { code: "screened", message: SCREEN_BLOCKED_MESSAGE }], "the Solana look screens the address: a listed wallet is refused");
+      eq(asked, 0, "and Solana isn't asked about it");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
 
   eq(out.irisOutboundFrom({ messages: [{ status: "pending_confirmations", decodedMessage: { sourceDomain: "25", destinationDomain: "6" } }] }), { status: "pending" }, "not signed yet");
   eq(
@@ -459,6 +683,171 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   );
   eq(out.irisOutboundFrom({ messages: [{ status: "complete", decodedMessage: { sourceDomain: "6" } }] }), null, "a burn from somewhere else");
   eq(out.irisOutboundFrom({ messages: [] }), null, "nothing");
+}
+
+/* ------------------------------------------------------------------ the browser's cash out, end to end (node, relay and Circle faked) */
+{
+  const { RpcProvider } = await import("starknet");
+  const mine = await account.keysFromSeed(new Uint8Array(32).fill(11), 0);
+  const used = await out.oneTimeKeys(mine.accountKey, 0);
+  const fresh1 = await out.oneTimeKeys(mine.accountKey, 1);
+  const log: string[] = [];
+  // The node, answered here: its chain id (for the burn's signature) and which one-time accounts are deployed.
+  const node = (async (_u: unknown, init?: RequestInit) => {
+    const { method, params, id } = JSON.parse(String(init?.body)) as { method: string; params: unknown; id: unknown };
+    const answer = (result: unknown) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "starknet_chainId") return answer("0x534e5f4d41494e");
+    if (method === "starknet_specVersion") return answer("0.10.0");
+    if (method === "starknet_getClassHashAt") {
+      log.push("look");
+      const p = params as { contract_address?: string } | string[];
+      const addr = BigInt(Array.isArray(p) ? p[1]! : p.contract_address!);
+      if (addr === BigInt(used.address)) return answer(config.STARKNET_ACCOUNT_CLASS_HASH);
+      return Response.json({ jsonrpc: "2.0", id, error: { code: 20, message: "Contract not found" } });
+    }
+    throw new Error(`no network in this self-test: ${method}`);
+  }) as typeof fetch;
+  const provider = new RpcProvider({ nodeUrl: "https://node.selftest/rpc", baseFetch: node });
+  const proven = { call: { contractAddress: POOL, entrypoint: "apply_actions", calldata: ["0x1"] }, proof: { proofFacts: ["0x2"], data: "AA==" } };
+  const session = {
+    cfg: { network: "mainnet", pool: POOL },
+    keys: mine,
+    provider,
+    relayer: RELAY,
+    feeFor: () => ({ recipient: RELAY, amount: 250_000n }),
+    // The session's own cash out: it reads the relay and waits for its block first, then needs the address to prove.
+    cashOut: async (to: string | Promise<string>, _t: unknown, _a: bigint, step: (at: number) => void, opts: { send: (p: typeof proven) => Promise<string> }) => {
+      log.push("relay and block");
+      step(0);
+      log.push(`prove to ${BigInt(await to) === BigInt(fresh1.address) ? "one-time 1" : "another"}`);
+      step(1);
+      return opts.send(proven);
+    },
+  };
+  let burn: { deploy?: string; outside?: { contractAddress?: string } } | null = null;
+  let looks = 0;
+  const screened: unknown[] = [];
+  let screenAllows = true;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u === "https://gloam.test/api/starknet/cctp/solana-recipient") {
+      return Response.json({ ok: false, error: { code: "screened", message: SCREEN_BLOCKED_MESSAGE } }, { status: 403 });
+    }
+    if (u === "https://gloam.test/api/screen") {
+      screened.push(JSON.parse(String(init?.body)));
+      return Response.json(screenAllows ? { ok: true, allowed: true } : { ok: true, allowed: false, message: SCREEN_BLOCKED_MESSAGE });
+    }
+    if (u === "https://gloam.test/api/starknet/cctp/burn") {
+      burn = JSON.parse(String(init?.body));
+      return Response.json({ ok: true, txHash: "0xabc" });
+    }
+    if (u.startsWith("https://gloam.test/api/starknet/cctp/message?domain=25&tx=0xabc")) {
+      ok(init?.signal instanceof AbortSignal, "each look at Circle's answer has its own time limit");
+      return Response.json(++looks < 3 ? { ok: true, status: "pending" } : { ok: true, status: "complete", forwardState: "COMPLETE", destinationMintTxHash: "0x93cd", destinationDomain: 6 });
+    }
+    throw new Error(`no network in this self-test: ${u}`);
+  }) as typeof fetch;
+  try {
+    const steps: number[] = [];
+    const info = { on: true, fee: "250000", destinations: [{ domain: 6, fastBps: 12, forward: { low: "53448", med: "54072", high: "55121" } }] };
+    const r = await outClient.cashOutToChain({
+      session: session as never,
+      token: cfg.tokens[0]!,
+      info: info as never,
+      dest: out.cctpDestinationByChain(8453)!,
+      recipient: "0x" + "ab".repeat(20),
+      amount: 5_000_000n,
+      step: (at) => steps.push(at),
+      origin: "https://gloam.test",
+      pollMs: 1,
+    });
+    eq(log[0], "relay and block", "the relay check and the block wait start before the one-time account is found, not after");
+    ok(log.includes("prove to one-time 1"), "the proof withdraws to the first one-time account not yet deployed");
+    eq(BigInt(burn!.deploy!), BigInt(fresh1.publicKey), "and the relay deploys that one");
+    eq(BigInt(burn!.outside!.contractAddress!), BigInt(fresh1.address), "whose own signed burn follows");
+    eq([r.txHash, r.delivered, looks], ["0xabc", true, 3], "Circle's answer is followed until it delivers");
+    eq(steps, [0, 1, 2, 3], "every step, in order");
+    eq(screened, [{ addresses: ["0x" + "ab".repeat(20)] }], "the recipient was screened at /api/screen first");
+
+    // A recipient /api/screen refuses: stopped before anything is proved, signed or sent.
+    screenAllows = false;
+    burn = null;
+    log.length = 0;
+    await assert.rejects(
+      outClient.cashOutToChain({
+        session: session as never,
+        token: cfg.tokens[0]!,
+        info: info as never,
+        dest: out.cctpDestinationByChain(8453)!,
+        recipient: "0x" + "cd".repeat(20),
+        amount: 5_000_000n,
+        step: () => {},
+        origin: "https://gloam.test",
+        pollMs: 1,
+      }),
+      (e: Error & { code?: string }) => e.code === "screened" && e.message === SCREEN_BLOCKED_MESSAGE
+    );
+    pass++;
+    eq([log, burn], [[], null], "a screened recipient: no proof, no burn sent");
+    // An OFAC-listed recipient is stopped by the list in the browser, before /api/screen.
+    const asked = screened.length;
+    await assert.rejects(
+      outClient.cashOutToChain({
+        session: session as never,
+        token: cfg.tokens[0]!,
+        info: info as never,
+        dest: out.cctpDestinationByChain(8453)!,
+        recipient: "0x098B716B8Aaf21512996dC57EB0615e2383E2f96",
+        amount: 5_000_000n,
+        step: () => {},
+        origin: "https://gloam.test",
+        pollMs: 1,
+      }),
+      (e: Error & { code?: string }) => e.code === "screened"
+    );
+    pass++;
+    eq(screened.length, asked, "the OFAC list stops it in the browser");
+    // To Solana: Gloam's look at the address screens it, and a listed one stops before anything is proved.
+    log.length = 0;
+    await assert.rejects(
+      outClient.cashOutToChain({
+        session: session as never,
+        token: cfg.tokens[0]!,
+        info: info as never,
+        dest: out.cctpDestinationByDomain(5)!,
+        recipient: ofacSol[0]!,
+        amount: 5_000_000n,
+        step: () => {},
+        origin: "https://gloam.test",
+        pollMs: 1,
+      }),
+      (e: Error & { code?: string }) => e.code === "screened" && e.message === SCREEN_BLOCKED_MESSAGE
+    );
+    pass++;
+    eq([log, burn], [[], null], "a screened Solana recipient: no proof, no burn sent");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+// The cash out form (source): Max keeps Gloam's fee back, the too-much line says what can go
+// out, and an EVM destination starts on the connected wallet (15 Dec 2026: Max typed the whole
+// 2,102.47 balance and then refused it).
+{
+  const src = (f: string) => readFileSync(new URL(`../src/components/app/${f}`, import.meta.url), "utf8");
+  const parts = src("StarknetParts.tsx");
+  const cashOutTo = src("StarknetCashOutTo.tsx");
+  ok(/const spendable = balance === null \? null : balance > fee \? balance - fee : 0n/.test(parts), "the amount card keeps the fee back");
+  ok(/onMax=\{\(\) => onAmount\(plainStarkAmount\(spendable, token\.decimals\)\)\}/.test(parts), "Max types the balance less the fee");
+  ok(!/More than you have with Gloam's fee/.test(parts), "the old too-much line is gone");
+  ok(/At most \$\{starkAmount\(balance - fee, token\)\}/.test(parts), "the too-much line says the most that can go out");
+  ok(/fee=\{gloamFee\}/.test(cashOutTo), "the cash out to another network passes its fee to the card");
+  ok(/fee=\{sn\.fee\}/.test(src("StarknetVault.tsx")), "pay and the Starknet cash out pass their fee");
+  ok(/fee=\{cost\}/.test(src("StarknetLinks.tsx")), "a send link passes its cost");
+  ok(/n >= 1n << 160n && n < 1n << 251n/.test(parts), "a Starknet address is never one that fits in 20 bytes (an EVM address)");
+  ok(/evm \? EVM_ON_STARKNET/.test(parts) && /isEvmShapedAddress\(to\)\s*\?\s*"Not a Starknet address"/.test(src("StarknetVault.tsx")), "an EVM address on a Starknet cash out says so and stops the button");
+  ok(/const mine = !svm && wallet\.isConnected/.test(cashOutTo) && /useState\(\(\) => mine \?\? ""\)/.test(cashOutTo), "an EVM cash out starts on the connected wallet");
 }
 
 console.log(`\nselftest-starknet-cctp-out: ${pass} checks passed`);

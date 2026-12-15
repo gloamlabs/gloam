@@ -2,6 +2,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { isNetworkKey } from "@/lib/networks";
 import { getLeafSnapshot } from "@/lib/leafIndexServer";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
+import { WalkUnfinishedError } from "@/lib/walkInParts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const PER_IP_PER_MIN = 120;
 
 /**
- * GET /api/vault-leaves?network=robinhood|tempo
+ * GET /api/vault-leaves?network=robinhood|tempo[&vault=old]
  *
  * The live vault's public leaf list (every commitment in insertion order, with
  * leaf index, block and tx), so the app can rebuild the Merkle tree from one
@@ -33,9 +34,11 @@ export async function GET(req: NextRequest) {
       { status: 429, headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) } },
     );
   }
+  // "old": the network's vault before its post-quantum one, while notes move out of it
+  const vault = req.nextUrl.searchParams.get("vault") === "old" ? "old" : "live";
   try {
     // A refresh of the kept copy runs after the response is sent.
-    const snap = await getLeafSnapshot(key, (task) => after(task));
+    const snap = await getLeafSnapshot(key, (task) => after(task), vault);
     if (!snap) return NextResponse.json({ error: "no_live_pool" }, { status: 404, headers: NO_STORE });
     return NextResponse.json(snap, {
       headers: {
@@ -44,7 +47,11 @@ export async function GET(req: NextRequest) {
         "Cache-Control": "public, max-age=0, s-maxage=3, stale-while-revalidate=30",
       },
     });
-  } catch {
+  } catch (e) {
+    // a long first read, kept in parts: the next request carries on from where this one stopped
+    if (e instanceof WalkUnfinishedError) {
+      return NextResponse.json({ error: "warming" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "15" } });
+    }
     return NextResponse.json({ error: "unavailable" }, { status: 503, headers: NO_STORE });
   }
 }

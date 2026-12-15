@@ -239,6 +239,22 @@ const bobProof = await receiptProof({ secret: S(3), amount: bobAmt, leafIndex: s
   assert(r2.ok, "a recent payment with no tx hash is found by the scan");
 }
 
+// ── a field written any other way than 0x hex is not the field ─────────────
+// BigInt reads "" as 0 and takes decimals and padded text, so a passing proof could
+// hand back an asset of "" (native) or a commitment in decimal to whoever reads claims.
+{
+  for (const [label, edit] of [
+    ["the asset written in decimal", { asset: BigInt(USD).toString() }],
+    ["the asset with a space in front", { asset: ` ${USD}` }],
+    ["the commitment written in decimal", { commitment: BigInt(bobProof.commitment).toString() }],
+    ["an empty commitment", { commitment: "" }],
+  ]) {
+    const { r, calls } = await run({ ...bobProof, ...edit });
+    assert(!r.ok && check(r, "Asset and amount match")?.state === "fail", `${label} fails the field check`);
+    assert(calls === 0, `${label}: nothing read from the chain`);
+  }
+}
+
 // ── N-1 A: the prover's own change ─────────────────────────────────────────
 {
   const p = await receiptProof({ secret: S(4), amount: changeAmt, leafIndex: send.i1, txHash: send.hash });
@@ -463,7 +479,7 @@ async function balanceProof({ secret, amount, leafIndex, verifier = "Acme Bank" 
   const { r } = await run(p);
   show("exact balance: one deposit, amount shown, sealed for a verifier", r);
   assert(r.ok && r.kind === "balance", "an exact balance verifies (any note, deposits included)");
-  assert(check(r, "Balance is in the vault")?.state === "pass", "checks the note is in the vault");
+  assert(check(r, "Balance was in the vault")?.state === "pass", "checks the note is in the vault");
 
   const { r: r2, calls } = await run({ ...p, amount: (D_AMT + 1n).toString() });
   assert(!r2.ok && check(r2, "Asset and amount")?.state === "fail" && calls === 0, "a changed amount fails with no chain reads");

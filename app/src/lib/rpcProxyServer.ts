@@ -10,9 +10,10 @@
  *  - only the read methods in RPC_PROXY_METHODS, never a send;
  *  - a log read names the contracts it reads, as every read the app makes does;
  *  - on BNB Chain (a network with a logCanary, whose server RPC is a paid archive
- *    plan) a log read names only the vault, its memo board, its listed tokens and
- *    the canary, over at most the network's logRange blocks; a token read that no
- *    wallet topic narrows (the canary check) over at most the canary's few blocks;
+ *    plan) a log read names only the vault (and the one it moved from), its memo
+ *    board, its listed tokens and the canary, over at most the network's logRange
+ *    blocks; a token read that no wallet topic narrows (the canary check) over at
+ *    most the canary's few blocks;
  *  - each call in a batch counts towards a per-IP limit, and the calls that
  *    pass it towards one limit for everyone, so the proxy is no free public RPC.
  *
@@ -105,17 +106,22 @@ const numberedBlock = (v: unknown): bigint | null => (typeof v === "string" && /
  * Why a log read is refused on a network with a logCanary (BNB Chain), or null.
  * There the proxy reads through the server's paid archive RPC, which the relay
  * and the leaf list need too, so it takes only the reads the app makes: the
- * vault and its board over at most `logRange` blocks, a listed token narrowed
- * to a wallet (an activity read) over as many, and a token read that no wallet
- * narrows (the pruned-logs canary) over at most the canary's blocks. A range
- * refusal says "maximum block range is N", which a log walk splits on.
+ * vault (and the one it moved from) and its board over at most `logRange`
+ * blocks, a listed token narrowed to a wallet (an activity read) over as many,
+ * and a token read that no wallet narrows (the pruned-logs canary) over at most
+ * the canary's blocks. A range refusal says "maximum block range is N", which a
+ * log walk splits on.
  */
-export function bnbLogReadProblem(filter: unknown, net: Pick<GloamNetwork, "chainId" | "pool" | "payMemo" | "logRange" | "logCanary">): RpcError | null {
+export function bnbLogReadProblem(
+  filter: unknown,
+  net: Pick<GloamNetwork, "chainId" | "pool" | "payMemo" | "logRange" | "logCanary"> & { legacyVault?: GloamNetwork["legacyVault"] }
+): RpcError | null {
   const canary = net.logCanary;
   if (!canary) return null;
   const f = filter as { address?: unknown; fromBlock?: unknown; toBlock?: unknown; topics?: unknown; blockHash?: unknown };
   const addresses = (typeof f.address === "string" ? [f.address] : (f.address as string[])).map((a) => a.toLowerCase());
-  const vault = [net.pool, net.payMemo?.address].filter((a): a is `0x${string}` => Boolean(a)).map((a) => a.toLowerCase());
+  // the vault, the one it moved from (lib/pqVaults: a wallet's history reads both) and the memo board
+  const vault = [net.pool, net.legacyVault?.pool, net.payMemo?.address].filter((a): a is `0x${string}` => Boolean(a)).map((a) => a.toLowerCase());
   const tokens = [...shieldTokensFor(net.chainId).map((t) => t.address), canary.address].map((a) => a.toLowerCase());
   if (!addresses.every((a) => vault.includes(a) || tokens.includes(a))) {
     return { code: -32602, message: "eth_getLogs here reads only the Gloam vault, its memo board and its listed tokens" };
@@ -136,7 +142,10 @@ export function bnbLogReadProblem(filter: unknown, net: Pick<GloamNetwork, "chai
 }
 
 /** One call checked against the rules above: the call to make, or the error to answer. */
-export function checkCall(item: unknown, net?: Pick<GloamNetwork, "chainId" | "pool" | "payMemo" | "logRange" | "logCanary">): { call: RpcCall } | { reply: RpcReply } {
+export function checkCall(
+  item: unknown,
+  net?: Pick<GloamNetwork, "chainId" | "pool" | "payMemo" | "logRange" | "logCanary"> & { legacyVault?: GloamNetwork["legacyVault"] }
+): { call: RpcCall } | { reply: RpcReply } {
   if (!item || typeof item !== "object" || Array.isArray(item)) return { reply: fail(null, INVALID_REQUEST) };
   const o = item as { id?: unknown; method?: unknown; params?: unknown };
   const id = typeof o.id === "number" || typeof o.id === "string" ? o.id : null;
@@ -162,10 +171,16 @@ function nodeAnswer(e: unknown): RpcError | null {
   return found.data === undefined ? { code: found.code, message } : { code: found.code, message, data: found.data };
 }
 
+/** The HTTP status the node answered with, where the error carries one. */
+function httpStatus(e: unknown): number | null {
+  const hit = (x: unknown) => x instanceof HttpRequestError && typeof x.status === "number";
+  const found = hit(e) ? e : e instanceof BaseError ? e.walk(hit) : null;
+  return found instanceof HttpRequestError ? (found.status ?? null) : null;
+}
+
 /** The node answered HTTP 429: it is busy, not down. */
 function rateLimited(e: unknown): boolean {
-  const hit = (x: unknown) => x instanceof HttpRequestError && x.status === 429;
-  return hit(e) || (e instanceof BaseError && e.walk(hit) !== null);
+  return httpStatus(e) === 429;
 }
 
 /**
@@ -176,9 +191,10 @@ export async function answerCalls(
   request: EIP1193RequestFn,
   chainId: number,
   calls: RpcCall[],
-): Promise<{ replies: RpcReply[]; failed: number; firstError: string | null }> {
+): Promise<{ replies: RpcReply[]; failed: number; firstError: string | null; firstStatus: number | null }> {
   let failed = 0;
   let firstError: string | null = null;
+  let firstStatus: number | null = null;
   const replies = await Promise.all(
     calls.map(async (c): Promise<RpcReply> => {
       // the proxy's own chain: no node needed
@@ -188,8 +204,10 @@ export async function answerCalls(
       } catch (e) {
         const answer = nodeAnswer(e);
         if (answer) return fail(c.id, answer);
-        failed++;
-        firstError ??= e instanceof Error ? e.name : "error";
+        if (failed++ === 0) {
+          firstError = e instanceof Error ? e.name : "error";
+          firstStatus = httpStatus(e);
+        }
         // -32005 is what a busy node says: the browser rests the proxy and a log walk waits, not splits
         return fail(
           c.id,
@@ -198,7 +216,54 @@ export async function answerCalls(
       }
     }),
   );
-  return { replies, failed, firstError };
+  return { replies, failed, firstError, firstStatus };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * fetch for a batched upstream. viem reads a batch's answer as a list, one
+ * reply per call, and fails on any other shape with a TypeError it wraps as
+ * UnknownRpcError: the node's code, words and HTTP status are lost, the proxy
+ * answers 502 "unavailable", and viem's fallback asks both RPCs again. A node
+ * can answer a batch with one JSON-RPC error for the whole request (a rate
+ * limit, a gateway with no node behind it), or leave calls out. Here:
+ *  - a whole-request JSON-RPC error with HTTP 200 is each call's answer;
+ *  - any other answer with an HTTP error status is an HttpRequestError with
+ *    that status and the node's own words (a 429 reaches the browser as rate
+ *    limited, -32005; dRPC's 400 says which range it refused);
+ *  - with HTTP 200, a list that leaves a call out is an HttpRequestError;
+ *  - a full list, a body that is not JSON, and a single call pass as they came.
+ * On 13 Dec 2026 the Robinhood Chain proxy answered 62 log reads with a 502
+ * this way in eleven minutes, and the logs could say only "UnknownRpcError".
+ */
+export async function batchReplyFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, init);
+  const sent = typeof init?.body === "string" ? parseJson(init.body) : undefined;
+  if (!Array.isArray(sent) || sent.length === 0) return res;
+  const text = await res.text();
+  const headers = new Headers(res.headers);
+  // the text is already decoded
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  const got = parseJson(text);
+  const ids = sent.map((c) => (c as { id?: unknown } | null)?.id);
+  const full = Array.isArray(got) && ids.every((id) => got.some((r) => (r as { id?: unknown } | null)?.id === id));
+  if (got === undefined || full) return new Response(text, { status: res.status, statusText: res.statusText, headers });
+  const whole = !Array.isArray(got) && got !== null && typeof got === "object" ? (got as { error?: { code?: unknown } }).error : undefined;
+  if (res.ok && typeof whole?.code === "number") {
+    return new Response(JSON.stringify(ids.map((id) => ({ jsonrpc: "2.0", id, error: whole }))), { status: res.status, headers });
+  }
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const details = res.ok ? "The node did not answer every call in the batch" : JSON.stringify(whole ?? got).slice(0, 300);
+  // no headers: viem would wait out a Retry-After before its one retry, past the proxy's deadline
+  throw new HttpRequestError({ body: sent as { [x: string]: unknown }[], url, status: res.status, details });
 }
 
 const upstreams = new Map<number, EIP1193RequestFn>();
@@ -210,8 +275,8 @@ function upstreamFor(net: GloamNetwork): EIP1193RequestFn {
   const transport = serverTransport(net, {
     timeout: UPSTREAM_TIMEOUT_MS,
     retryCount: 1,
-    // one upstream request for a browser's batch, not one per call
-    ...(BATCH_UPSTREAM.has(net.key) ? { batch: { batchSize: RPC_PROXY_MAX_BATCH, wait: 0 } } : {}),
+    // one upstream request for a browser's batch, not one per call, read whatever shape the node answers in
+    ...(BATCH_UPSTREAM.has(net.key) ? { batch: { batchSize: RPC_PROXY_MAX_BATCH, wait: 0 }, fetchFn: batchReplyFetch } : {}),
   });
   const request = transport({ chain: net.chain, retryCount: 1 }).request;
   upstreams.set(net.chainId, request);
@@ -282,7 +347,10 @@ export async function rpcProxyResponse(req: Request, chainId: string): Promise<N
     return answer(replies, parsed.batch, 504);
   }
   if (done.failed) {
-    console.warn("gloam_rpc_proxy_upstream", JSON.stringify({ chainId: net.chainId, calls: calls.length, failed: done.failed, error: done.firstError }));
+    console.warn(
+      "gloam_rpc_proxy_upstream",
+      JSON.stringify({ chainId: net.chainId, calls: calls.length, failed: done.failed, error: done.firstError, status: done.firstStatus }),
+    );
   }
   // the node answers in the calls' order; refusals keep their own place
   const byCall = new Map(calls.map((c, i) => [c, done.replies[i]!]));

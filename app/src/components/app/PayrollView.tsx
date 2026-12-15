@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { useWriteContract } from "wagmi";
+import { useConfig, useWriteContract } from "wagmi";
 import type { Address, Hex } from "viem";
 import { demoHistory, simulatePayroll, useAppAccount } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
@@ -17,7 +17,13 @@ import { ScheduleEditor } from "./payroll/ScheduleEditor";
 import { ScheduleList } from "./payroll/ScheduleList";
 import { ScheduleIcon } from "./payroll/scheduleUi";
 import { useSchedules } from "./payroll/useSchedules";
+import { ApprovalBox, approvalState, askLink } from "./payroll/ApprovalBox";
+import { ApprovalsCard } from "./payroll/ApprovalsCard";
+import { useApprovalCheck, usePayrollApprovals } from "./payroll/usePayrollApprovals";
+import type { ApprovalAsk } from "@/lib/payrollApprovalStore";
 import { nameChangeMessage, usePayrollNames } from "./payroll/usePayrollNames";
+import { PayrollImport, type ImportedList } from "./payroll/PayrollImport";
+import { BooksDialog } from "./payroll/BooksDialog";
 import { RelayToggle } from "./RelayToggle";
 import { TokenLogo } from "./TokenLogo";
 import { Select } from "@/components/ui/Select";
@@ -26,9 +32,11 @@ import { SealedField } from "@/components/ui/SealedField";
 import { useLocalShieldNotes } from "@/hooks/useLocalShieldNotes";
 import { useShieldTree } from "@/hooks/useShieldTree";
 import { getRhPublicClient, publicClientFor } from "@/lib/rhClient";
+import { stageWalletSpend } from "@/lib/stagedWallet";
 import { track } from "@/lib/track";
 import { countPerson } from "@/lib/people";
-import { addableTokensFor, isNativeAddable } from "@/lib/tokens";
+import { addableTokensFor, isNativeAddable, nativeTokenFor } from "@/lib/tokens";
+import { fiatOfToken, importBlocker, type Fiat } from "@/lib/payrollImport";
 import { useOpenGatedTokens } from "@/hooks/useOpenGatedTokens";
 import {
   NATIVE_ASSET,
@@ -42,7 +50,7 @@ import {
   SIGNED_OUT_BALANCE_MESSAGE,
   summaryDecimals,
 } from "@/lib/shield";
-import { MEMO_GAS_LIMIT, isPayMemoLive, payMemoAbi, payMemoAddress } from "@/lib/payMemo";
+import { isPayMemoLive, payMemoAbi, payMemoAddress } from "@/lib/payMemo";
 import {
   relayFor,
   relayMemo,
@@ -74,6 +82,7 @@ import {
 } from "@/lib/payroll";
 import { holdsPendingPayment } from "@/lib/payrollStore";
 import { walletErrorForPeople } from "@/lib/walletErrors";
+import { useProverWarm } from "@/hooks/useProverWarm";
 import {
   cadenceLabel,
   dayLabel,
@@ -88,6 +97,7 @@ import {
   sortSchedules,
   type PayrollSchedule,
 } from "@/lib/payrollSchedule";
+import { signInTo } from "@/lib/embeddedWallet";
 
 // ------------------------------------------------------------------ bits
 
@@ -339,16 +349,22 @@ function Rail({
 
 const NO_BATCHES: PayrollBatch[] = [];
 
+/** What a payroll run proves: one private payment per person. */
+const PAYROLL_CIRCUITS = ["transfer"] as const;
+
 export function PayrollView() {
   const reduce = useReducedMotion();
   const { address, isConnected, chainId: walletChainId, demo } = useAppAccount();
   const { network, networkKey } = useNetwork();
+  // the prover's files on hand before a run starts
+  useProverWarm(network, PAYROLL_CIRCUITS, isConnected && !demo);
   const pool = network.pool;
   const { open, refresh: refreshNotes } = useLocalShieldNotes(address);
   // Runs are the signed-in account's own (lib/accountScope): read once its account is bound, gone on sign out.
   const shownAccount = useShownAccount();
   const { loading: treeLoading, leafIndexForCommitment, refresh: refreshTree } = useShieldTree();
   const { writeContractAsync } = useWriteContract();
+  const wagmiConfig = useConfig();
   const openGated = useOpenGatedTokens();
 
   // ---------------------------------------------------------------- assets
@@ -373,6 +389,14 @@ export function PayrollView() {
   const token: AssetOption = assetOptions.find((o) => o.address === assetChoice) ??
     assetOptions[0] ?? { address: NATIVE_ASSET, symbol: "ETH", logoId: "eth" };
   const asset = token.address;
+  /** What each currency is paid as (USD, EUR or neither), so an imported pay run is never converted. */
+  const fiatByAsset = useMemo(() => {
+    const m = new Map<string, Fiat | null>();
+    for (const t of addableTokensFor(network.chainId, openGated)) m.set(t.address.toLowerCase(), fiatOfToken(t));
+    m.set(NATIVE_ASSET.toLowerCase(), fiatOfToken(nativeTokenFor(network.chainId)));
+    return m;
+  }, [network.chainId, openGated]);
+  const payIn = fiatByAsset.get(asset.toLowerCase()) ?? null;
 
   /** Spendable private balance per asset (only entries the vault tree knows). */
   const balances = useMemo(() => {
@@ -398,6 +422,9 @@ export function PayrollView() {
   const [reading, setReading] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
+  /** A pay run imported from a payroll provider: where from, and the one currency it can be paid in. */
+  const [imported, setImported] = useState<{ label: string; currency: Fiat; file: string } | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [view, setViewMode] = useState<"you" | "public">("you");
   const [title, setTitle] = useState(
     () => `Payroll ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
@@ -441,6 +468,7 @@ export function PayrollView() {
       setFile({ name: f.name, size: f.size });
       setPasteOpen(false);
       setFromSchedule(null);
+      setImported(null);
     } finally {
       setReading(null);
     }
@@ -456,6 +484,7 @@ export function PayrollView() {
     setCsv("");
     setFile(null);
     setFromSchedule(null);
+    setImported(null);
     if (fileRef.current) fileRef.current.value = "";
   }
 
@@ -499,6 +528,11 @@ export function PayrollView() {
     };
   }, [network.chainId, demo]);
 
+  // ---------------------------------------------------------------- approvals
+  // A second person approves each run before it pays (lib/payrollApproval), behind
+  // NEXT_PUBLIC_PAYROLL_APPROVALS. Off, in the demo, or with no approvers, nothing here changes a run.
+  const approvals = usePayrollApprovals({ demo });
+
   // ---------------------------------------------------------------- runs
   const [batches, setBatches] = useWalletState<PayrollBatch[]>(demo ? "demo" : shownAccount, NO_BATCHES);
   const [active, setActive] = useState<PayrollBatch | null>(null);
@@ -511,6 +545,29 @@ export function PayrollView() {
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   /** The finished run whose total is being proven (the Prove the total dialog). */
   const [proving, setProving] = useState<PayrollBatch | null>(null);
+  /** The finished run going to QuickBooks or Xero (the For your books dialog). */
+  const [booksFor, setBooksFor] = useState<PayrollBatch | null>(null);
+  /** How connecting QuickBooks or Xero went, after its sign-in sends the browser back. */
+  const [booksNote, setBooksNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Back from QuickBooks or Xero (lib/accounting): say how it went, once, and tidy the URL.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const outcome = url.searchParams.get("books");
+    if (!outcome) return;
+    const name = url.searchParams.get("with") === "xero" ? "Xero" : "QuickBooks";
+    const lines: Record<string, string> = {
+      connected: `${name} is connected. Open a paid run and choose For your books to post it.`,
+      denied: `${name} wasn't connected: the sign-in was cancelled.`,
+      expired: `${name} wasn't connected: the sign-in ran out, or finished in another browser. Try again.`,
+      failed: `${name} wasn't connected. Try again.`,
+    };
+    url.searchParams.delete("books");
+    url.searchParams.delete("with");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    const line = Object.hasOwn(lines, outcome) ? lines[outcome] : undefined;
+    if (line) queueMicrotask(() => setBooksNote({ ok: outcome === "connected", text: line }));
+  }, []);
   const stopRef = useRef(false);
 
   // An open run belongs to its network: its claim links, explorer links and labels are
@@ -522,6 +579,7 @@ export function PayrollView() {
     shownChain.current = network.chainId;
     setActive(null);
     setProving(null);
+    setBooksFor(null);
   }, [network.chainId, running]);
 
   const reloadBatches = useCallback(() => {
@@ -553,14 +611,18 @@ export function PayrollView() {
   }, [network.chainId, pool, demo, assetOptions, shownAccount, setBatches]);
 
   const walletOnChain = walletChainId === network.chainId;
+  // an imported list is in one currency: paying it in another would convert it without a word
+  const importProblem = importBlocker(imported, payIn);
   const blocker = !isConnected
-    ? "Connect your wallet to pay."
+    ? signInTo("pay")
     : !pool
       ? "Payroll is not available on this network."
       : validRows.length === 0
         ? null
         : namesPending
           ? "Looking up the @names in your list…"
+        : importProblem
+          ? importProblem
         : loaded && wrongAsset
           ? `${loaded.name} pays in ${loadedSymbol}. Switch back to ${loadedSymbol} to run it.`
           : loaded && capOver > 0n
@@ -573,6 +635,39 @@ export function PayrollView() {
             ? "Syncing your private balance…"
             : null;
   const canRun = !blocker && validRows.length > 0 && plan.shortfall === 0n && !running;
+
+  // The list as a run, to match it against the one sent for approval. Only while approvals are required.
+  const draftSchedule = loaded && fromSchedule ? fromSchedule : undefined;
+  const draftRun = useMemo(
+    () =>
+      approvals.required && address && pool && validRows.length > 0
+        ? newBatch({
+            title: title.trim() || "Payroll",
+            chainId: network.chainId,
+            pool,
+            asset,
+            employer: address,
+            relay: relayOn,
+            rows: parsed.rows,
+            schedule: draftSchedule,
+          })
+        : null,
+    [approvals.required, address, pool, validRows.length, title, network.chainId, asset, relayOn, parsed.rows, draftSchedule]
+  );
+  const draftAsk = approvals.askForDraft(draftRun);
+  const draftApproval = draftAsk?.ask.reply ? { salt: draftAsk.ask.salt, reply: draftAsk.ask.reply } : undefined;
+  const draftCheck = useApprovalCheck(approvals, draftAsk?.ask.batch ?? null, draftApproval);
+  const draftState = approvalState(draftAsk?.ask ?? null, draftAsk?.matches ?? false, draftAsk?.matches ? draftCheck : null, Boolean(draftApproval));
+  /** The list is exactly what a listed approver signed, and it hasn't expired. */
+  const draftApproved = approvals.required && draftAsk?.matches === true && draftCheck?.ok === true;
+  const needsApproval = approvals.required && !draftApproved;
+  const canAsk =
+    isConnected && Boolean(pool) && validRows.length > 0 && !namesPending && !(loaded && (wrongAsset || capOver > 0n)) && !importProblem && !running;
+
+  // A paused run and its approval: kept with the run, or asked for again.
+  const runAsk = active ? approvals.askForRun(active.id) : null;
+  const runApproval = runAsk?.reply ? { salt: runAsk.salt, reply: runAsk.reply } : active?.approval;
+  const runCheck = useApprovalCheck(approvals, active, runApproval);
 
   async function execute(batch: PayrollBatch) {
     if (!address || !pool) return;
@@ -603,20 +698,35 @@ export function PayrollView() {
     // receipts stay there if the page switches (runPayroll refuses a run of another network)
     const runNet = runNetwork(batch);
     const runClient = runNet ? publicClientFor(runNet) : getRhPublicClient();
+    // From the wallet: a post-quantum proof too large for one transaction goes in parts (lib/stagedWallet).
+    const sendPayrollFromWallet = async (a: { proof: Hex; root: Hex; nullifier: Hex; commitments: readonly [Hex, Hex] }) => {
+      const args = [a.proof, a.root, a.nullifier, [a.commitments[0], a.commitments[1]]] as const;
+      const staged = pool
+        ? await stageWalletSpend(wagmiConfig, {
+            chainId: network.chainId,
+            pool,
+            spend: { functionName: "transfer", args },
+            account: address as Address,
+            client: runClient,
+          })
+        : null;
+      if (staged) return writeContractAsync({ ...staged, chainId: network.chainId });
+      return writeContractAsync({
+        address: pool!,
+        abi: shieldPoolAbi,
+        functionName: "transfer",
+        args,
+        gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
+        chainId: network.chainId,
+      });
+    };
     try {
       const done = await runPayroll(batch, {
         client: runClient,
         submitTransfer: (a) =>
           useRelay
             ? relayTransfer({ chainId: network.chainId, ...a })
-            : writeContractAsync({
-                address: pool,
-                abi: shieldPoolAbi,
-                functionName: "transfer",
-                args: [a.proof, a.root, a.nullifier, [a.commitments[0], a.commitments[1]]],
-                gas: gasFor(network.chainId, TRANSFER_GAS_LIMIT),
-                chainId: network.chainId,
-              }),
+            : sendPayrollFromWallet(a),
         submitMemo: memoOn
           ? (m) => {
               const fromWallet = () =>
@@ -625,7 +735,6 @@ export function PayrollView() {
                   abi: payMemoAbi,
                   functionName: "postMemo",
                   args: [m.paymentCommitment, m.memo],
-                  gas: gasFor(network.chainId, MEMO_GAS_LIMIT),
                   chainId: network.chainId,
                 });
               // Heads-ups go through the relay whenever it is up: no wallet prompt per person. A run sent
@@ -637,8 +746,11 @@ export function PayrollView() {
         waitForTx: (h: Hex) => waitForTx(h, undefined, runClient),
         onUpdate: (b) => setActive(b),
         shouldStop: () => stopRef.current,
+        // approvals on: nothing new is proven or sent without a listed approver's signature on this run
+        ...(approvals.gate ? { approval: approvals.gate } : {}),
       });
       setActive({ ...done });
+      if (done.status === "done" && approvals.on) void approvals.cancelAsk(done.id).catch(() => undefined);
       if (done.status === "done") {
         if (done.rows.some((r) => r.status === "paid")) countPerson("payroll", address, network.testnet);
         // How many and where, never amounts or names.
@@ -681,17 +793,28 @@ export function PayrollView() {
           return;
         }
       }
-      batch = newBatch({
-      title: title.trim() || "Payroll",
-      chainId: network.chainId,
-      pool,
-      asset,
-      employer: address,
-      relay: relayOn,
-      rows: parsed.rows,
-      schedule: loaded && fromSchedule ? fromSchedule : undefined,
-      });
+      if (approvals.required) {
+        // The run that pays is the one the approver signed, never a fresh copy of the list.
+        const approved = draftAsk?.ask;
+        if (!draftApproved || !approved?.reply) {
+          setStartError("This run needs an approval before anything is sent.");
+          return;
+        }
+        batch = { ...approved.batch, relay: relayOn, approval: { salt: approved.salt, reply: approved.reply } };
+      } else {
+        batch = newBatch({
+          title: title.trim() || "Payroll",
+          chainId: network.chainId,
+          pool,
+          asset,
+          employer: address,
+          relay: relayOn,
+          rows: parsed.rows,
+          schedule: loaded && fromSchedule ? fromSchedule : undefined,
+        });
+      }
       if (!demo) await saveBatch(batch);
+      if (batch.approval) await approvals.cancelAsk(batch.id).catch(() => undefined);
     } catch {
       setStartError("Couldn't save this run in the browser, so nothing was paid. Free up some space or leave private browsing, then try again.");
       return;
@@ -702,6 +825,109 @@ export function PayrollView() {
     track("payroll_run_started", { people: batch.rows.length, chainId: batch.chainId, relay: batch.relay && relayAvailable });
     if (batch.scheduleId) track("schedule_run", { people: batch.rows.length, chainId: batch.chainId });
     await execute(batch);
+  }
+
+  /** Approvals: keep the list as a run and make the link for an approver. Nothing is paid. */
+  async function askForApproval() {
+    if (!address || !pool || !canAsk || startGate.current) return;
+    startGate.current = true;
+    setStarting(true);
+    setStartError(null);
+    try {
+      // the approver signs the Gloam addresses the names hold now
+      const changes = await names.confirm(parsed.rows);
+      if (changes.length) {
+        setStartError(nameChangeMessage(changes));
+        return;
+      }
+      await approvals.ask(
+        newBatch({
+          title: title.trim() || "Payroll",
+          chainId: network.chainId,
+          pool,
+          asset,
+          employer: address,
+          relay: relayOn,
+          rows: parsed.rows,
+          schedule: loaded && fromSchedule ? fromSchedule : undefined,
+        }),
+        "draft"
+      );
+    } catch {
+      setStartError("Couldn't save the request in this browser. Free up some space or leave private browsing, then try again.");
+    } finally {
+      startGate.current = false;
+      setStarting(false);
+    }
+  }
+
+  const [askingRun, setAskingRun] = useState(false);
+  /** A paused run asking again (its approval expired, or approvals came on after it started). */
+  async function askForRun(b: PayrollBatch) {
+    if (askingRun) return;
+    setAskingRun(true);
+    try {
+      // only what the approval covers: the run's payment records stay with the run
+      await approvals.ask(
+        {
+          ...b,
+          rows: b.rows.map((r) => ({
+            id: r.id,
+            name: r.name,
+            recipient: r.recipient,
+            kind: r.kind,
+            amount: r.amount,
+            status: "queued" as const,
+            ...(r.payName ? { payName: r.payName } : {}),
+            ...(r.note ? { note: r.note } : {}),
+          })),
+        },
+        "run"
+      );
+    } catch {
+      setRunError("Couldn't save the request in this browser. Try again.");
+    } finally {
+      setAskingRun(false);
+    }
+  }
+
+  /** A list sent for approval, back in the draft (opened in another tab, or after a reload): as it was asked. */
+  function openAsk(a: ApprovalAsk) {
+    const b = a.batch;
+    setAsset(b.asset);
+    // a Gloam name goes back as the name, so the list reads the address it holds now, as when it was asked
+    setCsv(
+      scheduleCsv(
+        b.rows.map((r) => ({
+          name: r.name,
+          recipient: r.payName ? `@${r.payName}` : r.recipient,
+          kind: r.kind,
+          amount: r.amount,
+          ...(r.note ? { note: r.note } : {}),
+        })),
+        b.asset
+      )
+    );
+    setFile(null);
+    setPasteOpen(false);
+    setViewMode("you");
+    setTitle(b.title);
+    setFromSchedule(b.scheduleId && b.payday ? { id: b.scheduleId, payday: b.payday } : null);
+    setImported(null);
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  /** An imported pay run goes into the normal list, so it is checked and paid like a typed one. */
+  function takeImported(list: ImportedList) {
+    setCsv(list.csv);
+    setFile(null);
+    setPasteOpen(false);
+    setFromSchedule(null);
+    setViewMode("you");
+    setTitle(list.title);
+    setImported({ label: list.label, currency: list.currency, file: list.file });
+    setImportOpen(false);
+    if (fileRef.current) fileRef.current.value = "";
   }
 
   /** Run now: put the schedule's list in the normal run flow, linked so the cap applies. */
@@ -724,6 +950,7 @@ export function PayrollView() {
     setAsset(s.asset);
     setCsv(scheduleCsv(s.people, s.asset));
     setFile(null);
+    setImported(null);
     setPasteOpen(false);
     setViewMode("you");
     setTitle(runTitle(s, st.payday, today));
@@ -824,6 +1051,18 @@ export function PayrollView() {
     />
   ) : null;
 
+  const booksNode = booksFor ? (
+    <BooksDialog
+      key={booksFor.id}
+      batch={booksFor}
+      symbol={assetOptions.find((o) => o.address === booksFor.asset)?.symbol ?? token.symbol}
+      decimals={assetDecimals(booksFor.asset)}
+      fiat={fiatByAsset.get(booksFor.asset.toLowerCase()) ?? null}
+      demo={demo}
+      onClose={() => setBooksFor(null)}
+    />
+  ) : null;
+
   const editorNode = editor ? (
     <ScheduleEditor
       key={editor.base.id}
@@ -853,7 +1092,7 @@ export function PayrollView() {
     const runNext = runSched ? scheduleState(runSched, today) : null;
 
     return (
-      <div className="grid max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
         <section className="gl-card min-w-0 overflow-hidden">
           <header className="relative overflow-hidden border-b border-line max-sm:px-5 pb-6 max-sm:pt-6 sm:px-7 sm:pt-7">
             {done && <SealedField tone="soft" />}
@@ -971,6 +1210,9 @@ export function PayrollView() {
             <dl className="mt-5 divide-y divide-line border-y border-line text-[13.5px]">
               <Line k="Paid" v={`${paid.length} of ${b.rows.length}`} />
               <Line k="Sent by" v={b.relay ? "Gloam, wallet hidden" : "Your wallet"} />
+              {approvals.on && b.approval?.reply.decision === "approve" && (
+                <Line k="Approved by" v={approvals.labelFor(b.approval.reply.approver)} />
+              )}
               {runSched && (
                 <Line
                   k="Schedule"
@@ -1006,6 +1248,22 @@ export function PayrollView() {
               </div>
             )}
 
+            {approvals.required && !done && !running && remaining > 0 && (
+              <div className="mt-4">
+                <ApprovalBox
+                  approvals={approvals}
+                  state={approvalState(runAsk, true, runCheck, Boolean(runApproval))}
+                  ask={runAsk}
+                  check={runCheck}
+                  actions
+                  asking={askingRun}
+                  onAsk={() => void askForRun(b)}
+                  copied={copied}
+                  onCopy={copy}
+                />
+              </div>
+            )}
+
             <div className="mt-5 space-y-2">
               {running ? (
                 <button
@@ -1033,6 +1291,10 @@ export function PayrollView() {
                   <button type="button" onClick={() => exportBatch(b)} className="btn btn-ghost btn-block">
                     <Icon name="download" />
                     Download results
+                  </button>
+                  <button type="button" onClick={() => setBooksFor(b)} aria-haspopup="dialog" className="btn btn-ghost btn-block">
+                    <Icon name="file" />
+                    For your books
                   </button>
                   {!runSched && (
                     <button type="button" onClick={() => repeatRun(b)} className="btn btn-ghost btn-block">
@@ -1084,6 +1346,7 @@ export function PayrollView() {
         )}
         {editorNode}
         {proveNode}
+        {booksNode}
       </div>
     );
   }
@@ -1097,6 +1360,67 @@ export function PayrollView() {
 
   return (
     <div className="space-y-5 lg:space-y-6">
+      {booksNote && (
+        <div
+          role="status"
+          className={`flex items-start gap-2.5 rounded-[14px] py-1.5 pl-4 pr-1.5 text-[13px] leading-relaxed ${
+            booksNote.ok ? "bg-sealed-soft text-sealed" : "bg-warn-soft text-warn"
+          }`}
+        >
+          <Icon name={booksNote.ok ? "check" : "alert"} className="mt-[11px] h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 break-words py-2">{booksNote.text}</span>
+          <button
+            type="button"
+            onClick={() => setBooksNote(null)}
+            aria-label="Dismiss"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <ScheduleIcon name="x" />
+          </button>
+        </div>
+      )}
+      {approvals.linkResult && (
+        <div
+          role="status"
+          className={`flex items-start gap-2.5 rounded-[14px] px-4 py-3 text-[13px] leading-relaxed ${
+            approvals.linkResult.ok ? "bg-sealed-soft text-sealed" : "bg-warn-soft text-warn"
+          }`}
+        >
+          <Icon name={approvals.linkResult.ok ? "check" : "alert"} className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 break-words">{approvals.linkResult.message}</span>
+          {(() => {
+            const id = approvals.linkResult.runId;
+            const run = approvals.linkResult.source === "run" ? batches.find((x) => x.id === id) : undefined;
+            // a list already on screen needs no button to open it
+            const asked =
+              approvals.linkResult.source === "draft" && !(draftAsk?.matches && draftAsk.ask.batch.id === id)
+                ? approvals.asks.find((x) => x.batch.id === id)
+                : undefined;
+            if (!run && !asked) return null;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (run) setActive(run);
+                  else if (asked) openAsk(asked);
+                  approvals.clearLinkResult();
+                }}
+                className="-my-2 inline-flex min-h-10 shrink-0 items-center font-medium underline underline-offset-2"
+              >
+                Open the run
+              </button>
+            );
+          })()}
+          <button
+            type="button"
+            onClick={approvals.clearLinkResult}
+            aria-label="Dismiss"
+            className="-my-2 -mr-2 grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/5"
+          >
+            <Icon name="x" className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
       {!bannerHidden && dueItems.length > 0 && (
         <DueBanner
           items={dueItems}
@@ -1106,7 +1430,7 @@ export function PayrollView() {
           onDismiss={() => setBannerHidden(true)}
         />
       )}
-      <div className="grid max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
         <div className="min-w-0 space-y-5">
           {/* currency */}
           <section className="gl-card max-sm:p-5 sm:p-6">
@@ -1139,14 +1463,25 @@ export function PayrollView() {
           <section className="gl-card max-sm:p-5 sm:p-6">
             <div className="mb-4 flex items-baseline justify-between gap-3">
               <h2 className="text-[17px] text-foreground">Your team</h2>
-              <button
-                type="button"
-                onClick={() => download("gloam-payroll-template.csv", PAYROLL_TEMPLATE)}
-                className="btn btn-quiet btn-sm -mr-3 text-mute hover:text-foreground"
-              >
-                <Icon name="download" className="h-3.5 w-3.5" />
-                Template
-              </button>
+              <div className="-mr-3 flex items-center">
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  aria-haspopup="dialog"
+                  className="btn btn-quiet btn-sm text-mute hover:text-foreground"
+                >
+                  <Icon name="upload" className="h-3.5 w-3.5" />
+                  Import from…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => download("gloam-payroll-template.csv", PAYROLL_TEMPLATE)}
+                  className="btn btn-quiet btn-sm text-mute hover:text-foreground"
+                >
+                  <Icon name="download" className="h-3.5 w-3.5" />
+                  Template
+                </button>
+              </div>
             </div>
 
             {(file || (pasted && !pasteOpen)) && !reading ? (
@@ -1155,17 +1490,18 @@ export function PayrollView() {
                   {loaded && !file ? (
                     <ScheduleIcon name="calendar" className="h-5 w-5" />
                   ) : (
-                    <Icon name={file ? "file" : "paste"} className="h-5 w-5" />
+                    <Icon name={file || imported ? "file" : "paste"} className="h-5 w-5" />
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14px] text-foreground">
-                    {file ? file.name : loaded ? loaded.name : "Pasted list"}
+                    {file ? file.name : loaded ? loaded.name : imported ? imported.file : "Pasted list"}
                   </p>
                   <p className="mt-0.5 truncate text-[12.5px] text-mute">
                     {people(validRows.length)} ready
                     {badCount > 0 && <span className="text-warn">, {badCount} to fix</span>}
                     {loaded && fromSchedule && !file && `, from your schedule`}
+                    {imported && !file && `, from ${imported.label}`}
                   </p>
                 </div>
                 <button
@@ -1525,22 +1861,26 @@ export function PayrollView() {
                       {formatAssetAmount(bal.total, asset)} {token.symbol}
                     </span>
                   </div>
-                  <div className="mt-3">
-                    <Rail value={total > 0n ? coverage : 0} reduce={reduce} tone={covered ? "sealed" : "ink"} />
-                  </div>
-                  <p
-                    className={`mt-2.5 flex items-center gap-1.5 text-[12.5px] ${
-                      covered ? "text-sealed" : plan.shortfall > 0n && total > 0n ? "text-foreground" : "text-mute"
-                    }`}
-                  >
-                    {covered && <Icon name="check" className="h-3.5 w-3.5" />}
-                    {total === 0n
-                      ? "Payments come out of your private balance."
-                      : plan.shortfall === 0n
-                        ? "Covers this run."
-                        : // a deposit to make, so every unit: two places cut down reads less than the run needs (0.019 ETH read "0.01")
-                          `${formatAssetAmountExact(plan.shortfall, asset)} ${token.symbol} short. Add it as one deposit.`}
-                  </p>
+                  {/* the rail and its line say how far the balance covers a run: with no one added yet there is no run to cover
+                      (Pay in already says the money comes out of the private balance) */}
+                  {total > 0n && (
+                    <>
+                      <div className="mt-3">
+                        <Rail value={coverage} reduce={reduce} tone={covered ? "sealed" : "ink"} />
+                      </div>
+                      <p
+                        className={`mt-2.5 flex items-center gap-1.5 text-[12.5px] ${
+                          covered ? "text-sealed" : plan.shortfall > 0n ? "text-foreground" : "text-mute"
+                        }`}
+                      >
+                        {covered && <Icon name="check" className="h-3.5 w-3.5" />}
+                        {plan.shortfall === 0n
+                          ? "Covers this run."
+                          : // a deposit to make, so every unit: two places cut down reads less than the run needs (0.019 ETH read "0.01")
+                            `${formatAssetAmountExact(plan.shortfall, asset)} ${token.symbol} short. Add it as one deposit.`}
+                      </p>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1565,8 +1905,51 @@ export function PayrollView() {
               </label>
             )}
 
+            {approvals.required && validRows.length > 0 && isConnected && (
+              <div className="mt-4">
+                <ApprovalBox
+                  approvals={approvals}
+                  state={draftState}
+                  ask={draftAsk?.ask ?? null}
+                  check={draftAsk?.matches ? draftCheck : null}
+                  actions={false}
+                  copied={copied}
+                  onCopy={copy}
+                />
+              </div>
+            )}
+
             <div className="mt-5">
-              {validRows.length > 0 && plan.shortfall > 0n && isConnected ? (
+              {needsApproval && validRows.length > 0 && isConnected ? (
+                draftState === "waiting" && draftAsk ? (
+                  <button
+                    type="button"
+                    onClick={() => void copy("approval-link", askLink(draftAsk.ask))}
+                    className="btn btn-ink btn-lg btn-block"
+                  >
+                    <Icon name={copied === "approval-link" ? "check" : "link"} />
+                    {copied === "approval-link" ? "Copied" : "Copy approval link"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!canAsk || starting || draftState === "checking"}
+                    onClick={() => void askForApproval()}
+                    className="btn btn-ink btn-lg btn-block"
+                  >
+                    {starting ? (
+                      <>
+                        <Spinner className="h-4 w-4" />
+                        Saving…
+                      </>
+                    ) : draftState === "none" ? (
+                      "Ask for approval"
+                    ) : (
+                      "Ask again"
+                    )}
+                  </button>
+                )
+              ) : validRows.length > 0 && plan.shortfall > 0n && isConnected ? (
                 <Link href="/app/vault?tab=shield" className="btn btn-ink btn-lg btn-block">
                   Add {formatAssetAmountExact(plan.shortfall, asset)} {token.symbol} privately
                 </Link>
@@ -1593,6 +1976,23 @@ export function PayrollView() {
               {!blocker && validRows.length === 0 && (
                 <p className="mt-2.5 text-center text-[12.5px] text-mute">Add your team first, from a CSV or a pasted list.</p>
               )}
+              {approvals.on && validRows.length === 0 && address && pool && (() => {
+                const asked = approvals.latestDraftAsk({ chainId: network.chainId, pool, employer: address });
+                if (!asked) return null;
+                return (
+                  <div className="mt-4 flex items-center justify-between gap-3 rounded-[14px] border border-line py-2 pl-4 pr-2">
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13.5px] text-foreground">{asked.batch.title}</span>
+                      <span className="block text-[12.5px] text-mute">
+                        {!asked.reply ? "Sent for approval" : asked.reply.decision === "approve" ? "Approval back" : "Rejected"}
+                      </span>
+                    </span>
+                    <button type="button" onClick={() => openAsk(asked)} className="btn btn-ghost btn-sm h-10 shrink-0">
+                      Open
+                    </button>
+                  </div>
+                );
+              })()}
               {badCount > 0 && validRows.length > 0 && (
                 <p className="mt-2 text-center text-[12.5px] text-warn">
                   {badCount} {badCount === 1 ? "line" : "lines"} will be skipped until fixed.
@@ -1636,6 +2036,7 @@ export function PayrollView() {
               onNew={newScheduleFromDraft}
             />
           )}
+          {approvals.on && pool && <ApprovalsCard approvals={approvals} payer={address} />}
 
           {batches.length > 0 && (
             <section className="gl-card max-sm:p-5 sm:p-6">
@@ -1664,7 +2065,7 @@ export function PayrollView() {
                         )}
                         <span className="min-w-0">
                           <span className="block truncate text-[14px] text-foreground">{b.title}</span>
-                          <span className="tnum mt-0.5 block truncate text-[12px] text-mute">
+                          <span className="tnum mt-0.5 block break-words text-[12px] text-mute">
                             {paid.length} of {b.rows.length} paid, {formatAssetAmount(sum, b.asset)} {opt?.symbol ?? ""}
                           </span>
                         </span>
@@ -1704,6 +2105,16 @@ export function PayrollView() {
       </div>
       {editorNode}
       {proveNode}
+      {importOpen && (
+        <PayrollImport
+          payIn={payIn}
+          assetOptions={assetOptions.map((o) => ({ address: o.address, symbol: o.symbol, fiat: fiatByAsset.get(o.address.toLowerCase()) ?? null }))}
+          pastRuns={batches}
+          onSwitchAsset={setAsset}
+          onUse={takeImported}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
     </div>
   );
 }

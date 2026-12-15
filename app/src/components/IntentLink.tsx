@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ComponentProps } from "react";
+import { softVaultGo, softVaultTarget } from "@/lib/vaultSoftNav";
 
 type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string };
 
@@ -13,7 +14,7 @@ type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: st
  * pages and their scripts, downloaded while the page itself is still starting.
  * The click itself works exactly like a Link.
  */
-export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, ...rest }: Props) {
+export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, onClick, ...rest }: Props) {
   const router = useRouter();
   const warm = () => router.prefetch(href);
   return (
@@ -32,6 +33,16 @@ export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, ...rest 
       onTouchStart={(e) => {
         warm();
         onTouchStart?.(e);
+      }}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented) return;
+        // From one of the Vault's actions to another: change the address in place (lib/vaultSoftNav)
+        const to = softVaultTarget(href, window.location, e, rest.target);
+        if (!to) return;
+        e.preventDefault();
+        softVaultGo(to);
+        window.scrollTo({ top: 0 });
       }}
     />
   );

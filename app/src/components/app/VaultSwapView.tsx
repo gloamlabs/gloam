@@ -40,12 +40,12 @@ import {
   type LocalNote,
 } from "@/lib/shield";
 import {
-  NATIVE_ETH_TOKEN,
+  addableTokensFor,
   isAddableToken,
   isDollarStable,
   isNativeAddable,
   knownTokens,
-  shieldTokensFor,
+  nativeTokenFor,
   type OnchainToken,
 } from "@/lib/tokens";
 import {
@@ -55,9 +55,10 @@ import {
   SwapQuoteRefused,
   VALUE_STOP_BPS,
   VALUE_WARN_BPS,
-  VAULT_SWAP_ASSETS,
+  vaultSwapAssets,
   livePools,
   offeredSwapAssets,
+  isSwapSellOnly,
   type PoolKey,
   depositRoom,
   maxSwapInForRefund,
@@ -75,6 +76,7 @@ import {
 import { amountTextError, amountChars } from "@/lib/amountText";
 import { displayAmount, displayAmountNumber } from "@/lib/amountShort";
 import { SWAP_REFUNDED, runVaultSwap } from "@/lib/vaultSwapRun";
+import { useProverWarm } from "@/hooks/useProverWarm";
 import type { PoseidonMerklePath } from "@/lib/merklePoseidon";
 import { countPerson } from "@/lib/people";
 import type { GloamNetwork } from "@/lib/networks";
@@ -135,7 +137,8 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 
 /** The token record for an asset on this chain (logo id, name). */
 function tokenFor(chainId: number, asset: string): OnchainToken | undefined {
-  if (same(asset, NATIVE_ETH_TOKEN.address)) return NATIVE_ETH_TOKEN;
+  // The chain's own coin: BNB on BNB Chain, HYPE on Elysium, ETH elsewhere.
+  if (same(asset, ZERO)) return nativeTokenFor(chainId);
   return knownTokens(chainId).find((t) => same(t.address, asset));
 }
 
@@ -199,7 +202,11 @@ function useUsdMarks(
           ? 1
           : t.id === "weth" || t.id === "eth"
             ? (marketData?.ethUsd ?? null)
-            : (serverMarks.get(key) ?? null);
+            : t.id === "bnb"
+              ? (marketData?.bnbUsd ?? null)
+              : t.id === "hype"
+                ? (marketData?.hypeUsd ?? null)
+                : (serverMarks.get(key) ?? null);
     });
     stocks.forEach((a, i) => {
       const t = tokenFor(chainId, a);
@@ -220,10 +227,15 @@ function pickSwapNote(notes: readonly LocalNote[] | undefined, amount: bigint | 
   return covering.length ? covering[covering.length - 1]! : null;
 }
 
+/** What a swap proves: setting part of a note aside (transfer), the new note (shield), the note's unshield. */
+const SWAP_CIRCUITS = ["transfer", "shield", "unshield"] as const;
+
 export function VaultSwapView() {
   const { network, networkKey, setNetworkKey } = useNetwork();
   const { address, isConnected } = useAppAccount();
   const router = vaultSwapRouter(network.chainId);
+  // the prover's files on hand before Swap is pressed
+  useProverWarm(network, SWAP_CIRCUITS, Boolean(router) && isConnected);
   const openGated = useOpenGatedTokens();
   // A queued asset (lib/vaultSwap offeredSwapAssets) shows once the router says one of its pools is live.
   const [livePool, setLivePool] = useState<{ chainId: number; is: (k: PoolKey) => boolean } | null>(null);
@@ -245,7 +257,7 @@ export function VaultSwapView() {
   const assets = useMemo(
     () =>
       offeredSwapAssets(
-        VAULT_SWAP_ASSETS[network.chainId] ?? [],
+        vaultSwapAssets(network.chainId),
         swapRouterFor(network.chainId),
         openGated,
         livePool?.chainId === network.chainId ? livePool.is : null
@@ -301,6 +313,14 @@ export function VaultSwapView() {
   const [payPinned, setPayPinned] = useState(() => Boolean(link?.from));
   const [busy, setBusy] = useState(false);
   const offered = (a: Address) => assets.some((x) => same(x, a));
+  // A delisted token (lib/vaultSwap isSwapSellOnly) can be paid with while there is a
+  // private balance in it, and is never offered as the token to get.
+  const payAssets = useMemo(
+    () => assets.filter((a) => !isSwapSellOnly(network.chainId, a) || holdings.has(a.toLowerCase())),
+    [assets, holdings, network.chainId]
+  );
+  const getAssets = useMemo(() => assets.filter((a) => !isSwapSellOnly(network.chainId, a)), [assets, network.chainId]);
+  const gettable = (a: Address) => getAssets.some((x) => same(x, a));
   // Mid-swap the balance it spends can leave the list before the new one lands (a split, a
   // sync): the tokens picked when it started stay picked until it is over.
   const payAsset: Address | null =
@@ -308,11 +328,11 @@ export function VaultSwapView() {
     // The first held token in the list's order (the dollar first), not the
     // largest raw amount: 18-decimal GLOAM would always outrank 6-decimal USDG.
     assets.find((a) => holdings.has(a.toLowerCase())) ??
-    assets[0] ??
+    payAssets[0] ??
     null;
   const toAsset: Address | null =
-    (toPick && payAsset && !same(toPick, payAsset) && offered(toPick) ? toPick : null) ??
-    assets.find((a) => payAsset && !same(a, payAsset)) ??
+    (toPick && payAsset && !same(toPick, payAsset) && gettable(toPick) ? toPick : null) ??
+    getAssets.find((a) => payAsset && !same(a, payAsset)) ??
     null;
   const [amountInput, setAmountInput] = useState(() => link?.amount ?? "");
   const marks = useUsdMarks(network.chainId, assets, [payAsset, toAsset]);
@@ -635,8 +655,9 @@ export function VaultSwapView() {
     setDone(null);
     setReceipt(null);
   }
-  // Flip: what you receive becomes what you pay, when there is a private balance in it.
-  const canFlip = Boolean(toAsset && holdings.has(toAsset.toLowerCase())) && !busy;
+  // Flip: what you receive becomes what you pay, when there is a private balance in it
+  // and what you pay can be got (never a delisted token).
+  const canFlip = Boolean(toAsset && holdings.has(toAsset.toLowerCase()) && payAsset && gettable(payAsset)) && !busy;
   function flip() {
     if (!canFlip || !toAsset || !payAsset) return;
     const next = shownPlan ? plainAmount(shownPlan.amountOut, toAsset) : "";
@@ -658,8 +679,8 @@ export function VaultSwapView() {
   }
 
   const venue = network.chainId === 4217 ? "Tempo's stablecoin exchange" : `Uniswap on ${network.label}`;
-  // What Add takes of the swap tokens (WETH, say, arrives only by swapping into it).
-  const addable = assets.filter((a) => shieldTokensFor(network.chainId).some((t) => same(t.address, a)));
+  // What Add takes of the swap tokens (WETH, say, arrives only by swapping into it; a delisted one not at all).
+  const addable = assets.filter((a) => addableTokensFor(network.chainId, openGated).some((t) => same(t.address, a)));
 
   // A swap link's next step (lib/swapLink): sign in, or add the token it pays
   // with when the private balance in it is none or too little. Bring money over
@@ -705,7 +726,7 @@ export function VaultSwapView() {
   const splits = Boolean(note && amount !== null && amount < BigInt(note.amountWei));
   const floorUsd =
     relayNow?.swapFloorUsd != null
-      ? (swapFloorShown(relayNow.swapFloorUsd) * Number(swapFloorGas(hops, splits))) / Number(swapGasUnits(1))
+      ? (swapFloorShown(relayNow.swapFloorUsd) * Number(swapFloorGas(hops, splits, swapRouterFor(network.chainId)?.pq === true))) / Number(swapGasUnits(1))
       : null;
   const paidFace =
     payAsset && typed !== null && typed > 0n
@@ -775,7 +796,7 @@ export function VaultSwapView() {
     <div className="grid items-start gap-6">
       <div className="gl-card min-w-0 p-5 sm:p-7">
         <div className="min-w-0 pb-6">
-          <h2 className="t-title text-foreground">Swap</h2>
+          <h2 className="gl-action-title t-title text-foreground">Swap</h2>
           <p className="mt-1 text-[14px] leading-relaxed text-mute">
             Who swapped stays private. The tokens and amounts show, like any trade.
           </p>
@@ -812,7 +833,7 @@ export function VaultSwapView() {
                   You pay
                 </label>
                 {held && payAsset && (
-                  <span className="tnum truncate text-[12.5px] text-mute">
+                  <span className="tnum break-words text-[12.5px] text-mute">
                     Private balance {formatAssetAmount(held.total, payAsset)}
                   </span>
                 )}
@@ -847,31 +868,18 @@ export function VaultSwapView() {
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                 <span className="tnum text-[13px] text-mute">{payUsd != null ? fmtUsd(payUsd) : " "}</span>
-                <div className="flex gap-2" role="group" aria-label="Amount presets">
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Amount presets">
                   {[25, 50, 75, 100].map((p) => (
                     <button
                       key={p}
                       type="button"
                       disabled={busy || !held}
                       onClick={() => setShare(p)}
-                      className="gl-chip min-h-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/15"
+                      className="gl-chip gl-chip-raised"
                     >
                       {p === 100 ? "Max" : `${p}%`}
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      const el = document.getElementById("swap-amount") as HTMLInputElement | null;
-                      if (!el) return;
-                      el.focus();
-                      requestAnimationFrame(() => el.select());
-                    }}
-                    className="gl-chip min-h-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/15"
-                  >
-                    Custom
-                  </button>
                 </div>
               </div>
               {held && payAsset && refundCap != null && refundCap < held.largest ? (
@@ -918,7 +926,7 @@ export function VaultSwapView() {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-mute">You receive</span>
                 {toAsset && holdings.get(toAsset.toLowerCase()) && (
-                  <span className="tnum truncate text-[12.5px] text-mute">
+                  <span className="tnum break-words text-[12.5px] text-mute">
                     Private balance {formatAssetAmount(holdings.get(toAsset.toLowerCase())!.total, toAsset)}
                   </span>
                 )}
@@ -1110,7 +1118,7 @@ export function VaultSwapView() {
       {picker && (
         <TokenPicker
           chainId={network.chainId}
-          assets={assets}
+          assets={picker === "pay" ? payAssets : getAssets}
           mode={picker}
           current={picker === "pay" ? payAsset : toAsset}
           other={picker === "pay" ? toAsset : payAsset}
@@ -1224,7 +1232,7 @@ function routeLine(chainId: number, assetIn: Address, assetOut: Address, plan: S
   const r = swapRouterFor(chainId, plan.router);
   const path = r ? routeCurrencies(r, assetIn, assetOut, plan.route) : null;
   if (!path) return `On ${venue}`;
-  const name = (a: string) => (same(a, ZERO) ? "ETH" : (tokenFor(chainId, a)?.symbol ?? assetLabel(a)));
+  const name = (a: string) => tokenFor(chainId, a)?.symbol ?? assetLabel(a);
   const names = path.map((a, i) => name(i === 0 ? assetIn : i === path.length - 1 ? assetOut : a));
   return `${names.join(" → ")} on ${venue}`;
 }

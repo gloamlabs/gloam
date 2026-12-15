@@ -9,7 +9,12 @@
  *    the person's wallet, no app fee on top of the vault's;
  *  - readCrossChainQuote takes a real strict quote (fixture captured from
  *    api.relay.link on 2026-11-09) and refuses one whose deposit address,
- *    amount, token, recipient, refund address, deadline or shape differ;
+ *    amount, token, recipient, refund address, deadline or shape differ.
+ *    The three strict-quote fixtures were recorded from POST /quote and
+ *    rewritten into the POST /quote/v3 shape on 2026-12-11
+ *    (scripts/relay-quote-v3-fixture.mjs: flat steps, the deposit address as
+ *    { address, type: "strict", ... }, v3 fees); Relay's signed order in them
+ *    is as recorded. A v2-shaped answer is refused;
  *  - BNB Chain: USDT and USDC land there with 18 decimals, read from a real
  *    strict quote (captured 2026-11-19), and an 18-decimal answer read as 6
  *    is refused instead of shown a trillion times too big;
@@ -17,11 +22,15 @@
  *    destination; the dollar bounds, the Relay request, the order's exact
  *    amount and the fee split all in 18 decimals, read from a real strict quote
  *    from BNB Chain USDT into Base USDC (captured 2026-11-22), one wei off refused;
+ *  - Elysium: only its USDC leaves (HYPE, KNTQ and CLOAK have no strict
+ *    deposit addresses at Relay);
  *  - crossChainProblem refuses a proof call that isn't bound to the quote:
  *    another address, another amount, a moved fee, another chain or asset;
  *  - the copy carries no em dashes.
  *
- * XCHAIN_LIVE=1 also asks Relay for a live strict quote and reads it (no funds move).
+ * XCHAIN_LIVE=1 also asks Relay's /quote/v3 for live strict quotes and reads
+ * them (no funds move). v3 takes no call without a key: it reads RELAY_API_KEY
+ * from the environment, sends it as x-api-key and never prints it.
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-cashout-cross-chain.mts
  */
@@ -54,6 +63,7 @@ async function test(name: string, fn: () => void | Promise<void>) {
 const USDG_RH = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 const USDC_TEMPO = "0x20c000000000000000000000b9537d11c60e8b50";
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const USDC_ELY = "0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65";
 const RECIPIENT = "0x1111111111111111111111111111111111111111";
 const REFUND = "0x2222222222222222222222222222222222222222";
 const NOW = Date.UTC(2026, 10, 9, 12, 0, 0);
@@ -63,7 +73,7 @@ const bnbFixture = JSON.parse(readFileSync(new URL("./fixtures/relay-xchain-stri
 const fromBnbFixture = JSON.parse(readFileSync(new URL("./fixtures/relay-xchain-strict-quote-from-bnb.json", import.meta.url), "utf8"));
 const USDT_BNB = "0x55d398326f99059fF775485246999027B3197955";
 const USDC_BNB = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d";
-const DEPOSIT: string = fixture.steps[0].depositAddress;
+const DEPOSIT: string = fixture.steps[0].depositAddress.address;
 const base = crossChainDestination("base-usdc")!;
 const ask = { sourceChainId: 4663, asset: USDG_RH, amount: 9_950_000n, destination: base, recipient: RECIPIENT, refundTo: REFUND };
 const padAddr = (a: string) => a.toLowerCase().replace(/^0x/, "").padStart(64, "0");
@@ -104,6 +114,15 @@ await test("Tempo, testnets, ETH and unknown assets get no cross-chain option", 
   assert.deepEqual(crossChainDestinations(8453, "0x0000000000000000000000000000000000000000"), []);
   assert.deepEqual(crossChainDestinations(4663, "0xDcD80000000000000000000000000000000724d0"), []);
   assert.equal(crossChainSource(4663, USDG_RH)?.symbol, "USDG");
+});
+
+await test("Elysium: USDC leaves for any destination, HYPE and its other coins stay", () => {
+  assert.deepEqual(crossChainSource(99901, USDC_ELY), { symbol: "USDC", address: USDC_ELY.toLowerCase(), decimals: 6 });
+  assert.equal(crossChainDestinations(99901, USDC_ELY).length, CROSS_CHAIN_DESTINATIONS.length);
+  assert.deepEqual(crossChainDestinations(99901, "0x0000000000000000000000000000000000000000"), []);
+  assert.deepEqual(crossChainDestinations(99901, "0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0"), []);
+  assert.deepEqual(crossChainDestinations(99901, "0x5Ded55d1B995088658fd9Cd7C4df7d7005a8d877"), []);
+  assert.deepEqual(crossChainDestinations(99801, USDC_ELY), []);
 });
 
 await test("every destination is USDC, USDT or USDG with an id the API can look up, 6 decimals or 18 on BNB Chain", () => {
@@ -169,6 +188,9 @@ await test("recipients: a 0x wallet for EVM chains, a Solana address for Solana"
   assert.ok(validCrossChainRecipient(sol, "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"));
   assert.ok(!validCrossChainRecipient(sol, RECIPIENT));
   assert.ok(!validCrossChainRecipient(sol, "0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl"));
+  // like the zero address and the token contract on an EVM chain: the token's account would be opened for no one
+  assert.ok(!validCrossChainRecipient(sol, "11111111111111111111111111111111"), "Solana's system program (its zero address)");
+  assert.ok(!validCrossChainRecipient(sol, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "the USDC mint itself");
 });
 
 // ------------------------------------------------------------- amounts
@@ -223,8 +245,7 @@ await test("the request is a strict deposit address, exact input, refunded to th
   assert.equal(body.destinationChainId, 8453);
   assert.equal(body.slippageTolerance, XCHAIN_SLIPPAGE_BPS);
   assert.equal("appFees" in body, false);
-  assert.equal("referrer" in body, false, "Relay refuses a referrer without a key");
-  assert.equal(crossChainRelayBody(ask, { apiKey: true }).referrer, "gloam.trade");
+  assert.equal(body.referrer, "gloam.trade", "v3 is always asked with the key, so the order is always tagged");
 });
 
 // ------------------------------------------------------------- reading Relay's answer
@@ -243,6 +264,8 @@ await test("a real strict quote is read and bound to what was asked", () => {
   assert.ok(BigInt(q.receive.minimumRaw) <= BigInt(q.receive.amountRaw));
   assert.ok(BigInt(q.receive.minimumRaw) * 10_000n >= 9_950_000n * 9_800n, "a stablecoin route keeps most of it");
   assert.ok(q.deadline * 1000 > NOW);
+  // Relay's side of v3's fees: execution 0.035438 + swap 0.002947 + platform 0.000994
+  assert.equal(q.feeUsd, 0.04);
 });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the fixture is Relay JSON, bent field by field
@@ -255,16 +278,18 @@ function refused(mutate: (d: any) => void, a = ask, now = NOW, source: unknown =
 }
 
 await test("refused: another deposit address in the transfer than the step names", () => {
-  refused((d) => (d.steps[0].items[0].data.data = transferData(RECIPIENT, 9_950_000n)));
-  refused((d) => (d.steps[0].depositAddress = RECIPIENT));
-  refused((d) => (d.steps[0].depositAddress = "0x0000000000000000000000000000000000000000"));
+  refused((d) => (d.steps[0].data.data = transferData(RECIPIENT, 9_950_000n)));
+  refused((d) => (d.steps[0].depositAddress.address = RECIPIENT));
+  refused((d) => (d.steps[0].depositAddress.address = "0x0000000000000000000000000000000000000000"));
   refused((d) => delete d.steps[0].depositAddress);
+  // v2's shape, a bare string, is not v3's
+  refused((d) => (d.steps[0].depositAddress = DEPOSIT));
 });
 
 await test("refused: an amount that isn't exactly what the vault will pay", () => {
   // Relay's transfer for one unit more or less
-  refused((d) => (d.steps[0].items[0].data.data = transferData(DEPOSIT, 9_950_001n)));
-  refused((d) => (d.steps[0].items[0].data.data = transferData(DEPOSIT, 9_949_999n)));
+  refused((d) => (d.steps[0].data.data = transferData(DEPOSIT, 9_950_001n)));
+  refused((d) => (d.steps[0].data.data = transferData(DEPOSIT, 9_949_999n)));
   // the signed order for another amount
   refused((d) => (d.protocol.v2.orderData.inputs[0].payment.amount = "9950001"));
   // the fixture read against another ask (the fee moved, say)
@@ -273,11 +298,11 @@ await test("refused: an amount that isn't exactly what the vault will pay", () =
 });
 
 await test("refused: another token or chain on the paying side", () => {
-  refused((d) => (d.steps[0].items[0].data.to = USDC_BASE));
-  refused((d) => (d.steps[0].items[0].data.chainId = 8453));
-  refused((d) => (d.steps[0].items[0].data.value = "1"));
+  refused((d) => (d.steps[0].data.to = USDC_BASE));
+  refused((d) => (d.steps[0].data.chainId = 8453));
+  refused((d) => (d.steps[0].data.value = "1"));
   refused((d) => (d.protocol.v2.orderData.inputs[0].payment.currency = USDC_BASE));
-  refused((d) => (d.steps[0].items[0].data.data = "0x095ea7b3" + d.steps[0].items[0].data.data.slice(10)), ask);
+  refused((d) => (d.steps[0].data.data = "0x095ea7b3" + d.steps[0].data.data.slice(10)), ask);
 });
 
 await test("refused: another recipient, output token, refund address or extra calls", () => {
@@ -300,6 +325,14 @@ await test("refused: an order that ends too soon, odd shapes and odd amounts out
   refused((d) => d.steps.push(d.steps[0]));
   refused((d) => (d.steps[0].id = "swap"));
   refused((d) => (d.steps[0].requestId = "0x1234"));
+  // v3: the request id is top-level
+  refused((d) => delete d.requestId);
+  refused((d) => (d.requestId = "0x1234"));
+  // v2's shape: the transaction in items[], not on the step
+  refused((d) => {
+    d.steps[0].items = [{ status: d.steps[0].status, data: d.steps[0].data, check: d.steps[0].check }];
+    delete d.steps[0].data;
+  });
   refused((d) => delete d.protocol);
   refused((d) => (d.protocol.v2.orderData.output.payments[0].minimumAmount = "99999999999"));
   refused((d) => (d.protocol.v2.orderData.output.payments[0].minimumAmount = "0"));
@@ -316,7 +349,7 @@ await test("a real strict quote into BNB Chain USDT reads in 18 decimals", () =>
   const r = readCrossChainQuote(bnbFixture, bnbAsk, NOW);
   assert.ok(r.ok, r.ok ? "" : r.reason);
   const q = r.quote;
-  assert.equal(q.depositAddress, bnbFixture.steps[0].depositAddress);
+  assert.equal(q.depositAddress, bnbFixture.steps[0].depositAddress.address);
   assert.equal(q.amountIn, "9950000", "what the vault pays stays in USDG's 6 decimals");
   assert.equal(q.destination.id, "bnb-usdt");
   assert.equal(q.destination.chain, "BNB Chain");
@@ -383,14 +416,14 @@ await test("a real strict quote from BNB Chain USDT to Base USDC reads clean, 18
   assert.equal(q.receive.amountRaw, "9894150");
   assert.equal(q.receive.amount, "9.89415");
   assert.equal(q.receive.minimum, "9.844679");
-  assert.equal(q.depositAddress, fromBnbFixture.steps[0].depositAddress);
+  assert.equal(q.depositAddress, fromBnbFixture.steps[0].depositAddress.address);
 });
 
 await test("refused from BNB Chain: one wei more or less, the other stablecoin, or the amount in 6 decimals", () => {
-  const D = fromBnbFixture.steps[0].depositAddress as string;
+  const D = fromBnbFixture.steps[0].depositAddress.address as string;
   // Relay's transfer, or the signed order, one wei off
-  assert.equal(refused((d) => (d.steps[0].items[0].data.data = transferData(D, FROM_BNB_AMOUNT + 1n)), fromBnbAsk, NOW, fromBnbFixture), "transfer amount");
-  assert.equal(refused((d) => (d.steps[0].items[0].data.data = transferData(D, FROM_BNB_AMOUNT - 1n)), fromBnbAsk, NOW, fromBnbFixture), "transfer amount");
+  assert.equal(refused((d) => (d.steps[0].data.data = transferData(D, FROM_BNB_AMOUNT + 1n)), fromBnbAsk, NOW, fromBnbFixture), "transfer amount");
+  assert.equal(refused((d) => (d.steps[0].data.data = transferData(D, FROM_BNB_AMOUNT - 1n)), fromBnbAsk, NOW, fromBnbFixture), "transfer amount");
   assert.equal(refused((d) => (d.protocol.v2.orderData.inputs[0].payment.amount = "9950000000000000001"), fromBnbAsk, NOW, fromBnbFixture), "order amount");
   // the fixture read against another ask
   assert.equal(readCrossChainQuote(fromBnbFixture, { ...fromBnbAsk, amount: FROM_BNB_AMOUNT - 1n }, NOW).ok, false);
@@ -431,8 +464,8 @@ await test("a proof call for Relay's address and the exact amount passes", () =>
 });
 
 await test("a proof call to any other address is refused", () => {
-  assert.match(crossChainProblem(q, { ...call, to: RECIPIENT }, NOW) ?? "", /address Relay gave/);
-  assert.match(crossChainProblem(q, { ...call, to: REFUND }, NOW) ?? "", /address Relay gave/);
+  assert.match(crossChainProblem(q, { ...call, to: RECIPIENT }, NOW) ?? "", /bridge address it was priced for/);
+  assert.match(crossChainProblem(q, { ...call, to: REFUND }, NOW) ?? "", /bridge address it was priced for/);
 });
 
 await test("a proof call whose amount, after the fee, isn't the order's is refused", () => {
@@ -460,6 +493,104 @@ await test("a fresh price within 0.5% of the one shown goes ahead, a worse one i
   assert.ok(!requoteStillFine(at("10000000"), at("9949999")));
 });
 
+// ------------------------------------------------------------- the route: a Solana wallet, read from Solana
+
+{
+  // The route's server-only imports load here as in the other route self-tests; Solana is faked.
+  const { default: Module } = await import("node:module");
+  const { fileURLToPath } = await import("node:url");
+  const M = Module as unknown as { _resolveFilename: (r: string, ...rest: unknown[]) => string };
+  const resolve = M._resolveFilename;
+  const stub = fileURLToPath(new URL("./server-only-stub.cjs", import.meta.url));
+  M._resolveFilename = function (r: string, ...rest: unknown[]) {
+    return r === "server-only" ? stub : resolve.call(this, r, ...rest);
+  };
+  const env = process.env as Record<string, string | undefined>;
+  const kept = { RELAY_API_KEY: env.RELAY_API_KEY, CHAINALYSIS_API_KEY: env.CHAINALYSIS_API_KEY, SCREENING_CHAINALYSIS_ORACLE: env.SCREENING_CHAINALYSIS_ORACLE, HELIUS_API_KEY: env.HELIUS_API_KEY };
+  delete env.RELAY_API_KEY; // the route stops just after the Solana read: no Relay call
+  delete env.CHAINALYSIS_API_KEY;
+  env.SCREENING_CHAINALYSIS_ORACLE = "0";
+  env.HELIUS_API_KEY = "poc-helius-key-00000";
+  const realFetch = globalThis.fetch;
+  let at: "nothing" | "wallet" | "token_account" | "mint" | "program" | "squads" | "down" = "nothing";
+  const asked: string[][] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}")) as { id: unknown; method: string; params: unknown[] };
+    if (body.method !== "getMultipleAccounts") throw new Error(`unexpected ${body.method}`);
+    asked.push(body.params[0] as string[]);
+    if (at === "down") return new Response("bad gateway", { status: 502 });
+    const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"; // ggignore
+    const one =
+      at === "nothing"
+        ? null
+        : at === "wallet"
+          ? { owner: "11111111111111111111111111111111", executable: false, lamports: 5_000_000, data: ["", "base64"] }
+          : at === "token_account"
+            ? { owner: TOKEN, executable: false, lamports: 2_039_280, data: [Buffer.alloc(165).toString("base64"), "base64"] }
+            : at === "mint"
+              ? { owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", executable: false, lamports: 1_461_600, data: [Buffer.alloc(82).toString("base64"), "base64"] } // ggignore
+              : at === "program"
+                ? { owner: "BPFLoaderUpgradeab1e11111111111111111111111", executable: true, lamports: 1, data: ["", "base64"] }
+                : { owner: "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", executable: false, lamports: 1, data: ["", "base64"] };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { context: { slot: 1 }, value: [one] } }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const route = await import("../src/app/api/cashout/cross-chain/route");
+  const WALLET = "Recipient11111111111111111111111111111111111"; // made up for this test
+  let ip = 0;
+  const post = async (recipient: string, destination = "solana-usdc") => {
+    const res = await route.POST(
+      new Request("http://localhost/api/cashout/cross-chain", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": `198.51.100.${++ip}` },
+        body: JSON.stringify({ network: "robinhood-mainnet", asset: USDG_RH, amount: "9950000", destination, recipient, refundTo: REFUND }),
+      }),
+    );
+    return { status: res.status, message: ((await res.json()) as { error?: { message?: string } }).error?.message ?? "" };
+  };
+  const OFF = "Cashing out to another chain isn't switched on right now.";
+  try {
+    for (const [state, want] of [
+      ["token_account", 400],
+      ["mint", 400],
+      ["program", 400],
+    ] as const) {
+      await test(`the route refuses a Solana ${state.replace("_", " ")} pasted as the wallet`, async () => {
+        at = state;
+        const r = await post(WALLET);
+        assert.equal(r.status, want);
+        assert.match(r.message, /token account or a program, not a wallet/);
+      });
+    }
+    await test("Solana not answering stops the quote (fail closed)", async () => {
+      at = "down";
+      const r = await post(WALLET);
+      assert.equal(r.status, 502);
+      assert.equal(r.message, "Solana is slow to answer. Try again.");
+    });
+    for (const state of ["nothing", "wallet", "squads"] as const) {
+      await test(`a Solana address with ${state === "nothing" ? "nothing at it yet" : state === "wallet" ? "a wallet" : "a program's account for someone (a Squads vault)"} goes on`, async () => {
+        at = state;
+        const r = await post(WALLET);
+        assert.equal(r.status, 503);
+        assert.equal(r.message, OFF);
+      });
+    }
+    await test("the read names the recipient alone, and a 0x destination never asks Solana", async () => {
+      assert.ok(asked.length > 0 && asked.every((k) => k.length === 1 && k[0] === WALLET));
+      const n = asked.length;
+      const r = await post(RECIPIENT, "base-usdc");
+      assert.equal(r.status, 503);
+      assert.equal(asked.length, n);
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(kept)) {
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    }
+  }
+}
+
 // ------------------------------------------------------------- copy
 
 await test("no em dashes in the new copy", () => {
@@ -475,6 +606,20 @@ await test("no em dashes in the new copy", () => {
 // ------------------------------------------------------------- live (opt-in)
 
 if (process.env.XCHAIN_LIVE === "1") {
+  const { RELAY_QUOTE_URL, fetchRelayQuote } = await import("../src/lib/relayQuote");
+  // Read from the environment and sent as x-api-key only; never printed.
+  const KEY = process.env.RELAY_API_KEY?.trim() ?? "";
+  await test("live: /quote/v3 refuses a call with no key (why a route with no key refuses before it asks)", async () => {
+    const res = await fetch(RELAY_QUOTE_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(crossChainRelayBody(ask)),
+    });
+    const body = (await res.json()) as { errorCode?: string };
+    assert.equal(res.status, 401);
+    assert.equal(body.errorCode, "UNAUTHORIZED_QUOTE");
+  });
+  if (!KEY) throw new Error("the rest of XCHAIN_LIVE=1 needs RELAY_API_KEY: /quote/v3 takes no call without it");
   for (const [id, chainId, asset] of [
     // from BNB Chain, 18 decimals in
     ["base-usdc", 56, USDT_BNB],
@@ -488,6 +633,8 @@ if (process.env.XCHAIN_LIVE === "1") {
     ["bnb-usdt", 1, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
     ["xlayer-usdg", 4663, USDG_RH],
     ["xlayer-usdc", 8453, USDC_BASE],
+    ["base-usdc", 99901, USDC_ELY],
+    ["solana-usdc", 99901, USDC_ELY],
   ] as const) {
     await test(`live: a strict quote ${chainId} to ${id} reads clean`, async () => {
       const destination = crossChainDestination(id)!;
@@ -495,25 +642,21 @@ if (process.env.XCHAIN_LIVE === "1") {
       // 9.95 in the source's own decimals (18 on BNB Chain)
       const amount = 995n * 10n ** BigInt(crossChainSource(chainId, asset)!.decimals - 2);
       const a = { sourceChainId: chainId, asset, amount, destination, recipient, refundTo: REFUND };
-      const res = await fetch("https://api.relay.link/quote", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(crossChainRelayBody(a)),
-      });
-      const r = readCrossChainQuote(await res.json(), a);
+      const answer = await fetchRelayQuote(crossChainRelayBody(a), KEY);
+      const r = readCrossChainQuote(answer.data, a);
       assert.ok(r.ok, r.ok ? "" : r.reason);
       console.log(`    ${r.quote.receive.amount} ${r.quote.destination.symbol} on ${r.quote.destination.chain}, at least ${r.quote.receive.minimum}, deposit ${r.quote.depositAddress}`);
     });
   }
+  await test("live: Elysium HYPE has no strict deposit addresses (why only its USDC leaves)", async () => {
+    const answer = await fetchRelayQuote(crossChainRelayBody({ sourceChainId: 99901, asset: "0x0000000000000000000000000000000000000000", amount: 10n ** 18n, destination: base, recipient: RECIPIENT, refundTo: REFUND }), KEY);
+    assert.equal(answer.ok, false);
+    assert.match(String(answer.data?.message), /deposit address/i);
+  });
   await test("live: Tempo has no strict deposit addresses (why it is left out)", async () => {
-    const res = await fetch("https://api.relay.link/quote", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(crossChainRelayBody({ sourceChainId: 4217, asset: USDC_TEMPO, amount: 9_950_000n, destination: base, recipient: RECIPIENT, refundTo: REFUND })),
-    });
-    const body = (await res.json()) as { message?: string };
-    assert.equal(res.ok, false);
-    assert.match(String(body.message), /strict/i);
+    const answer = await fetchRelayQuote(crossChainRelayBody({ sourceChainId: 4217, asset: USDC_TEMPO, amount: 9_950_000n, destination: base, recipient: RECIPIENT, refundTo: REFUND }), KEY);
+    assert.equal(answer.ok, false);
+    assert.match(String(answer.data?.message), /strict/i);
   });
 }
 

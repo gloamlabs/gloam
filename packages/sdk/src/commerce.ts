@@ -58,20 +58,23 @@ import {
   parseEventLogs,
   stringToHex,
   toFunctionSelector,
+  toFunctionSignature,
   type AbiFunction,
   type Address,
   type Hex,
   type PublicClient,
 } from "viem";
 import { buildPrivateSendIntent, type PrivateSendIntent } from "./builders.js";
-import { FIELD_PRIME, NATIVE_ASSET, RH_MAINNET_CHAIN_ID, networkForChainId, poolForChainId, type GloamNetworkKey } from "./constants.js";
+import { FIELD_PRIME, NATIVE_ASSET, RH_MAINNET_CHAIN_ID, depositableAssets, networkForChainId, poolForChainId, type GloamNetworkKey } from "./constants.js";
 import { payMemoBoardFor } from "./incoming.js";
 import type { PoseidonMerklePath } from "./merkle.js";
 import { fieldToHex } from "./poseidon.js";
 import { RECEIPT_PUBLIC_SIGNALS, buildReceiptWitness, proofContext, readReceiptSignals } from "./proofs.js";
 import type { Prover } from "./prove.js";
-import { assertReceiveTag, encodeNotePackage, sealToReceiveTag } from "./receiveTag.js";
+import { encodeNotePackage, resolveReceiveTag, sealToReceiveTag, type ResolveReceiveTagOptions } from "./receiveTag.js";
+import { networkVaults, pqVaultFor } from "./pq.js";
 import { POOL_TRANSFER_ABI } from "./sweep.js";
+import { VAULT_MOVE_ROUTER_ABI } from "./vaultMove.js";
 import type { NoteExport } from "./witness.js";
 
 // ── the leaf ─────────────────────────────────────────────────────────────────
@@ -201,8 +204,10 @@ export interface PaymentReceiptPlan {
 }
 
 export interface PrivatePaymentWithReceiptParams {
-  /** The payee's receive tag (gloamr1.…). The payment note is sealed to it. */
+  /** The payee's receive tag (gloamr2.…, its short form gloamr3.…, or gloamr1.…). The payment note is sealed to it. */
   payTo: string;
+  /** How a short payTo (gloamr3.…) is read: a client on its chain, or RPCs. Default: Base's public RPCs. */
+  resolve?: ResolveReceiveTagOptions;
   chainId: number;
   /** Defaults to Gloam's vault on `chainId`. */
   poolAddress?: Address;
@@ -252,9 +257,10 @@ export interface PrivatePaymentWithReceipt {
  * sealToReceiveTag; it signs and sends nothing.
  */
 export async function buildPrivatePaymentWithReceipt(p: PrivatePaymentWithReceiptParams): Promise<PrivatePaymentWithReceipt> {
-  assertReceiveTag(p.payTo, "payTo");
   if (p.amountWei <= 0n) throw new Error("The payment must be above zero.");
   if (p.from.amountWei < p.amountWei) throw new Error("The funding note does not cover the payment.");
+  // a short payTo (gloamr3.…) is read and checked before anything is proved
+  const payTo = await resolveReceiveTag(p.payTo, { ...p.resolve, what: "payTo" });
   const pool = p.poolAddress ?? poolForChainId(p.chainId);
   const verifier = cleanReceiptLabel(p.receipt.verifier);
   const now = Math.floor(Date.now() / 1000);
@@ -286,7 +292,7 @@ export async function buildPrivatePaymentWithReceipt(p: PrivatePaymentWithReceip
       chainId: p.chainId,
       ...(p.note ? { note: p.note } : {}),
     }),
-    p.payTo
+    payTo
   );
   const board = payMemoBoardFor(p.chainId);
   return {
@@ -439,13 +445,8 @@ const KNOWN_ROOT_ABI = [
 /** The chain reads a full check needs: a viem PublicClient fits. */
 export type ReceiptChainReader = Pick<PublicClient, "getChainId" | "readContract" | "getTransactionReceipt">;
 
-const sameField = (hex: string, field: bigint) => {
-  try {
-    return BigInt(hex) === field;
-  } catch {
-    return false;
-  }
-};
+/** A field as written (0x hex only, never "" or decimal, which BigInt also reads) is the signal. */
+const sameField = (hex: unknown, field: bigint) => typeof hex === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(hex) && BigInt(hex) === field;
 
 /**
  * Check one record end to end:
@@ -528,7 +529,10 @@ export async function checkPaymentReceipt(
     contextOk ? `Made for "${record.verifier}", sealed with its expiry, chain and vault.` : "The label, expiry, chain or vault was changed after the proof was made."
   );
 
-  const vaultMatch = Boolean(net && typeof record.pool === "string" && net.pool.toLowerCase() === record.pool.toLowerCase());
+  // Gloam's vault on that chain: the one it launched with, or its post-quantum vault once deployed (PQ_VAULTS).
+  const named = typeof record.pool === "string" ? record.pool.toLowerCase() : null;
+  const pqPool = pqVaultFor(record.chainId)?.pool.toLowerCase() ?? null;
+  const vaultMatch = Boolean(net && named && (net.pool.toLowerCase() === named || pqPool === named));
   const testnetRefused = vaultMatch && net!.testnet && opts.allowTestnet !== true;
   const official = vaultMatch && !testnetRefused;
   add(
@@ -670,7 +674,7 @@ export interface AgentSigningEntry {
 }
 
 function signatureOf(fn: AbiFunction): string {
-  return `${fn.name}(${fn.inputs.map((i) => i.type).join(",")})`;
+  return toFunctionSignature(fn);
 }
 
 function entry(
@@ -691,13 +695,23 @@ function entry(
  * the payment board's postMemo where the chain has one. Selectors come from
  * the ABIs the SDK signs with. Native value is 0 on every entry: tokens only.
  *
- * `assets` defaults to every token the vault lists on that chain. Robinhood
- * Chain mainnet by default.
+ * On a chain whose vault moved to post-quantum proofs (PQ_VAULTS), the approve
+ * and vault calls go to the new vault, and two more entries cover money still
+ * in the old one: the move router's migrate (one note across, in one
+ * transaction) and the old vault's unshield (cash it out instead). The old
+ * vault gets no deposit and no private send.
+ *
+ * `assets` defaults to every token the vault takes a new deposit of on that
+ * chain (depositableAssets: the delisted ones are left out). Robinhood Chain
+ * mainnet by default.
  */
 export function agentSigningAllowlist(opts: { chainId?: number; assets?: { symbol: string; address: Address }[] } = {}): AgentSigningEntry[] {
   const chainId = opts.chainId ?? RH_MAINNET_CHAIN_ID;
-  const pool = poolForChainId(chainId);
-  const tokens = (opts.assets ?? networkForChainId(chainId)?.assets ?? []).filter(
+  const net = networkForChainId(chainId);
+  const vaults = net ? networkVaults(net) : null;
+  const pool = vaults ? vaults.current.pool : poolForChainId(chainId);
+  // a delisted asset (GloamAsset.delisted) takes no new deposit, so it gets no approve entry
+  const tokens = (opts.assets ?? (net ? depositableAssets(net) : [])).filter(
     (a) => a.address.toLowerCase() !== NATIVE_ASSET.toLowerCase()
   );
   const [shieldBound, transfer, unshield] = GLOAM_VAULT_AGENT_ABI as unknown as [AbiFunction, AbiFunction, AbiFunction];
@@ -719,6 +733,18 @@ export function agentSigningAllowlist(opts: { chainId?: number; assets?: { symbo
       "to should be a wallet the business controls",
     ])
   );
+  if (vaults?.legacy && vaults.router) {
+    const migrate = (VAULT_MOVE_ROUTER_ABI as unknown as AbiFunction[]).find((f) => f.type === "function" && f.name === "migrate")!;
+    out.push(
+      entry("gloam.move.migrate", chainId, vaults.router, migrate, "Move a note from the old vault to the new one, in one transaction.", [
+        "no value; the proofs bind every argument",
+        "the old note's cash out pays this move's escrow (router.escrowFor), never another address",
+      ]),
+      entry("gloam.vault.legacy.unshield", chainId, vaults.legacy.pool, unshield, "Cash out a note still in the old vault to a public address (amount and recipient are public).", [
+        "to should be a wallet the business controls",
+      ])
+    );
+  }
   const board = payMemoBoardFor(chainId);
   if (board) {
     out.push(

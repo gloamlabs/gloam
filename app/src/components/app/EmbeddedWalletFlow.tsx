@@ -107,7 +107,7 @@ function Sheet({ signedIn }: { signedIn: boolean }) {
   // while the claim is free (the relay is up here and this browser leaves it on). A new
   // wallet holds no gas, so with the relay off it needs Add funds first.
   const claimWaitingNow = useSyncExternalStore(onClaimWaiting, claimWaiting, () => false);
-  const { network } = useNetwork();
+  const { network, starknet } = useNetwork();
   const [relayStatus, setRelayStatus] = useState<{ chainId: number; up: boolean } | null>(null);
   useEffect(() => {
     let live = true;
@@ -256,7 +256,7 @@ function Sheet({ signedIn }: { signedIn: boolean }) {
       updatesEmail={signInEmail}
       updates={updates}
       onUpdates={setUpdates}
-      claimNext={claimFirstAfterWallet({ waiting: claimWaitingNow, relayUp, fundingAsked })}
+      claimNext={claimFirstAfterWallet({ waiting: claimWaitingNow, relayUp, fundingAsked, starknet })}
     />
   );
 }
@@ -424,7 +424,7 @@ export function WalletSheet({
   /** A payment waits in the claim box on this page: funding goes back to it. */
   claimNext?: boolean;
 }) {
-  const { network } = useNetwork();
+  const { network, starknet } = useNetwork();
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const dialog = useRef<HTMLDivElement>(null);
   const nameField = useRef<HTMLInputElement>(null);
@@ -493,6 +493,7 @@ export function WalletSheet({
             backup={backup}
             onBackup={onBackup}
             claimNext={claimNext}
+            claimOn={starknet ? "Starknet" : where}
           />
         ) : step === "backup" ? (
           <div className="mt-2">
@@ -673,6 +674,7 @@ function FundingStep({
   backup,
   onBackup,
   claimNext = false,
+  claimOn = where,
 }: {
   address: string | undefined;
   where: string;
@@ -685,13 +687,15 @@ function FundingStep({
   backup: BackupView | null;
   onBackup: (how: "passkey-create" | "passkey-use" | "signature") => void;
   claimNext?: boolean;
+  /** Where the waiting claim is: the network shown, or Starknet for a Starknet claim link. */
+  claimOn?: string;
 }) {
   // Signed in to claim a link: one way on, back to that payment. Add funds stays in the wallet menu.
   if (claimNext) {
     return (
       <div className="mt-2">
         <p className="text-[13.5px] leading-relaxed text-mute">
-          Your wallet is ready on {where}. Your payment is waiting: claim it next.
+          Your wallet is ready on {claimOn}. Your payment is waiting: claim it next.
         </p>
         <button
           type="button"

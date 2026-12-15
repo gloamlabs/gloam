@@ -400,6 +400,36 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof server.cctpRecei
   // a mint with no expiration (a standard transfer) never expires
   eq(await code(fakeChain({ blockNumber: async () => 99_000_000 }), { message: burn({ nonce: "0x" + "ce".repeat(32), body: { expirationBlock: 0n } }) }), "sent", "no expiration");
 }
+{
+  // Counted once, under the relay's lock. The page sends it again on relay_busy, up to three times;
+  // each try used to count against this IP's and the day's transfers brought in before the lock was
+  // tried, and a failed send kept its count (15 Dec 2026 sweep).
+  const { kv1 } = await import("../src/lib/partnersKv");
+  const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+  const tally = { rate: 0, unrate: 0 };
+  const counting = { rate: async () => (tally.rate++, "ok" as const), unrate: async () => void tally.unrate++, lockWaitMs: 20 };
+  const m = (b: string) => burn({ nonce: "0x" + b.repeat(32) });
+  const chain = fakeChain();
+  await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+  const tries: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = await send(chain, { message: m("d1"), ...counting });
+    tries.push(x.ok ? "sent" : x.code);
+  }
+  eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "four tries while the relay is busy: each says busy");
+  eq([tally.rate, chain.sent.length], [0, 0], "and none is counted, nothing sent");
+  await kv1(["DEL", lock]);
+  let x = await send(chain, { message: m("d1"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.unrate], ["sent", 1, 0], "once the relay is free: sent, counted once");
+  x = await send(chain, { message: m("d1"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate], ["already_sent", 1], "sent already: counts nothing");
+  x = await send(fakeChain({ send: async () => Promise.reject(new Error("boom")) }), { message: m("d2"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.unrate], ["send_failed", 2, 1], "a failed send gives its count back");
+  x = await send(fakeChain(), { message: m("d3"), ...counting, rate: async () => "limited" });
+  eq(x.ok ? "sent" : x.code, "rate_limited", "refused by the count");
+  x = await send(fakeChain(), { message: m("d3"), ...counting });
+  eq(x.ok ? "sent" : x.code, "sent", "and a refused one isn't marked sent");
+}
 
 /* ------------------------------------------------------------------ the routes */
 const route = await import("../src/app/api/starknet/cctp/route");

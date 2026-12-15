@@ -5,9 +5,17 @@ import { STARKNET_PRIVACY } from "@gloamtrade/sdk";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { BNB_ENABLED } from "@/lib/bnb";
+import { ELYSIUM } from "@/lib/elysium";
 import { STARKNET_CASHOUT_SOLANA, STARKNET_ENABLED, starknetConfig } from "@/lib/starknetPrivacy/config";
 import { PAYROLL_MAX_ROWS, PAYROLL_PROOF_MAX } from "@/lib/starknetPrivacy/payroll";
 import { STARKNET_DOCS_NAME } from "./starknetDocs";
+
+/** "A, B and C". */
+const listOf = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** The relay's free first add (lib/starknetPrivacy/server firstAddRule): shown only while it is on. */
+const FIRST_ADD_FREE = Number(process.env.STARKNET_FIRST_ADD_FREE_PER_DAY ?? 0) > 0;
+const FIRST_ADD_MIN = /^\d+(\.\d+)?$/.test((process.env.STARKNET_FIRST_ADD_MIN_USDC ?? "").trim()) ? process.env.STARKNET_FIRST_ADD_MIN_USDC!.trim() : "5";
 
 export const metadata: Metadata = {
   title: "Starknet",
@@ -127,7 +135,16 @@ export default function DocsStarknetPage() {
           </li>
         )}
         <li>
-          <strong>Screening.</strong> {STARKNET_PRIVACY.screening}
+          <strong>Screening.</strong> {STARKNET_PRIVACY.screening} A cash out
+          to another network is screened by Gloam as well: before your device
+          proves it, and again before Gloam&apos;s relay sends it, an EVM
+          recipient is checked against the OFAC list and Chainalysis&apos;s
+          sanctions oracle
+          {STARKNET_CASHOUT_SOLANA
+            ? ", and a Solana one, with the wallet that owns its USDC account, against OFAC's Solana addresses"
+            : ""}
+          . A listed one is refused. A cash out to a Starknet address isn&apos;t
+          screened by Gloam: it relies on the pool&apos;s own screening.
         </li>
       </ul>
       <p>
@@ -148,6 +165,14 @@ export default function DocsStarknetPage() {
           nothing is sent and the app asks again.
         </li>
         <li>Opening an account is free, with a daily cap.</li>
+        {FIRST_ADD_FREE ? (
+          <li>
+            Your first private deposit on Starknet is on us: an account&apos;s
+            first add pays no relay fee when it moves at least {FIRST_ADD_MIN}{" "}
+            USDC, while the day&apos;s free deposits last. The add screen shows
+            Free when it applies.
+          </li>
+        ) : null}
         <li>
           Bringing USDC in from another network adds Gloam&apos;s fee for
           receiving it on Starknet, shown before you sign. Cashing out to
@@ -214,7 +239,7 @@ export default function DocsStarknetPage() {
           Starknet and adds it.
         </li>
         <li>
-          {BNB_ENABLED ? "From Robinhood Chain, Tempo, BNB Chain and Elysium" : "From Robinhood Chain, Tempo and Elysium"}, one
+          {`From ${listOf(["Robinhood Chain", "Tempo", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ELYSIUM ? ["Elysium"] : [])])}`}, one
           Relay order takes the USDC through Base first. You still sign once.
         </li>
         <li>From a Solana wallet.</li>

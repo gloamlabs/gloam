@@ -25,7 +25,9 @@
  *    mint a listed asset and its token program that asset's (classic SPL
  *    Token for every listed asset, so no Token-2022 account sizes). When that
  *    account does not exist yet the relay pays its rent (about 0.002 SOL), so
- *    the route counts it with registrations (ataAccounts names it). Without
+ *    the route counts it with registrations (ataAccounts names it), and reads
+ *    the wallet it is for (ataHolders): a token account, a mint or a program
+ *    there is refused (fail closed when Solana doesn't answer). Without
  *    these rules a cash out could carry three token accounts of anyone's
  *    choosing, at up to twice the rent with Token-2022 extensions, counted as
  *    one rent event (reported 2026-11-24).
@@ -57,7 +59,7 @@ import {
   getTransactionDecoder,
   type Address,
 } from "@solana/kit";
-import { ringsAssets, RINGS_SOL_MINT, SOLANA_RINGS_NETWORK, type RingsNetwork } from "./config";
+import { isSolanaProgramOrMint, ringsAssets, RINGS_SOL_MINT, SOLANA_RINGS_NETWORK, type RingsNetwork } from "./config";
 
 export const SHIELDED_POOL_PROGRAM = "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW";
 export const USER_REGISTRY_PROGRAM = "regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ";
@@ -136,6 +138,12 @@ export type RelayVerdict =
       accounts: string[];
       /** Token accounts the transaction creates if missing (the relay pays their rent). */
       ataAccounts: string[];
+      /**
+       * The wallets those token accounts are for, one each: the route reads each from Solana and
+       * refuses a token account, a mint or a program there (lib/solanaRecipient), whose token
+       * account no one could sign for.
+       */
+      ataHolders: string[];
       /** A deposit's depositor (the account whose money goes in, which signs): the route counts deposits by it too. */
       depositor?: string;
     }
@@ -219,6 +227,7 @@ export function checkSponsoredTransaction(wire: Uint8Array, relayer: string, lim
   let depositor: string | undefined;
   let ata = false;
   const ataAccounts: string[] = [];
+  const ataHolders: string[] = [];
   // Every account a pool transact names: a token account the relay creates must be one of them.
   const transactAccounts = new Set<string>();
   const listed = new Map<string, string>();
@@ -248,13 +257,17 @@ export function checkSponsoredTransaction(wire: Uint8Array, relayer: string, lim
       const accts = ix.accounts ?? [];
       const funder = accts[0]?.address as string | undefined;
       const created = accts[1]?.address as string | undefined;
+      const holder = accts[2]?.address as string | undefined;
       const mint = accts[3]?.address as string | undefined;
       const tokenProgram = accts[5]?.address as string | undefined;
-      if (accts.length !== 6 || funder !== relayer || !created || !mint) return no("token account instruction not allowed");
+      if (accts.length !== 6 || funder !== relayer || !created || !holder || !mint) return no("token account instruction not allowed");
+      // a token account for a mint or a program is no one's: the cash out paid into it could never be moved
+      if (isSolanaProgramOrMint(holder)) return no("a token account for a token or a program, not a wallet");
       const program = listed.get(mint);
       if (!program) return no("token account for an asset Gloam doesn't list");
       if (tokenProgram !== program) return no("token account under the wrong token program");
       ataAccounts.push(created);
+      ataHolders.push(holder);
       ata = true;
     } else {
       return no(`program not allowed: ${program}`);
@@ -266,7 +279,7 @@ export function checkSponsoredTransaction(wire: Uint8Array, relayer: string, lim
   if (deposit && ixs.length !== 1) return no("a deposit goes alone in its transaction");
 
   const accounts = screenedAccounts(statics, ixs, relayer);
-  return { ok: true, kind: registry ? "register" : deposit ? "deposit" : "transact", accounts, ataAccounts, ...(depositor ? { depositor } : {}) };
+  return { ok: true, kind: registry ? "register" : deposit ? "deposit" : "transact", accounts, ataAccounts, ataHolders, ...(depositor ? { depositor } : {}) };
 }
 
 /** Every account the transaction names, but the programs and the relay: what the relay screens. */
@@ -368,7 +381,7 @@ function checkWalletDeposit(
   const priorityFee = ((price ?? 0n) * priced + 999_999n) / 1_000_000n;
   if (priorityFee > limits.maxPriorityFeeLamports) return no("priority fee too high");
 
-  return { ok: true, kind: "deposit", accounts: screenedAccounts(statics, ixs, relayer), ataAccounts: [], depositor };
+  return { ok: true, kind: "deposit", accounts: screenedAccounts(statics, ixs, relayer), ataAccounts: [], ataHolders: [], depositor };
 }
 
 export type { Address };

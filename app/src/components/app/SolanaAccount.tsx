@@ -134,9 +134,11 @@ type SolanaCtx = {
   /**
    * Make a claim link for `amount` of `asset`: kept here (sealed, under Sent
    * links) before it is paid, then paid privately to its one-time account.
-   * The link's body, or null with the error kept.
+   * With a phrase, the link is shared locked (lib/claimLock) and kept both
+   * ways, so Take back never needs the phrase. The link's body (never locked)
+   * and the one to share, or null with the error kept.
    */
-  makeLink(asset: RingsAsset, amount: bigint): Promise<{ body: string; signature: string } | null>;
+  makeLink(asset: RingsAsset, amount: bigint, phrase?: string): Promise<{ body: string; shared: string; signature: string } | null>;
   /** Read a claim link (its body): what its one-time account holds now. Throws with plain words. */
   readLink(body: string): Promise<SolanaLinkRead>;
   /** Read several links' one-time accounts, one at a time: null for one that couldn't be read. */
@@ -153,6 +155,9 @@ type SolanaCtx = {
 };
 
 const Ctx = createContext<SolanaCtx | null>(null);
+
+/** A locked link reached a read or a claim before its phrase opened it (Receive opens it first). */
+const LOCKED_FIRST = "This link is locked with a phrase. Enter the phrase first.";
 
 /** The Solana account, or null outside the app (or while Solana is off). */
 export function useSolana(): SolanaCtx | null {
@@ -484,8 +489,8 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           try {
             s = await l.reopenRingsAccount({ wallet: watchedWallet(m.wallet, hook), account: m.account, index, network, seed });
           } catch {
-            // A kept seed that no longer opens: forget it, and the wallet signs as usual.
-            await forgetAccount(db).catch(() => {});
+            // A kept seed that no longer opens: forget this wallet's record, and the wallet signs as usual.
+            await forgetAccount(db, { network, owner, index }).catch(() => {});
             return false;
           }
           step(1);
@@ -497,6 +502,11 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
             throw e;
           }
           setSession(s);
+          // Sealed again from today: an account in use never runs out.
+          const again = seed.slice();
+          void keepAccount(db, { network, owner, index, seed: again })
+            .catch(() => {})
+            .finally(() => again.fill(0));
           return true;
         });
         return Boolean(ok);
@@ -507,17 +517,10 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     [demo, network, run]
   );
 
-  /** Remember `account` of wallet `w` as the one to reconnect; another account than the last one's drops what was kept for it. */
-  const keepMain = useCallback(
-    async (w: SolanaWallet, account: SolanaAccount) => {
-      const storage = browserStorage();
-      const last = keptWallet(storage);
-      const db = browserKeepDb();
-      if (db && last && last.address !== account.address) await forgetAccount(db).catch(() => {});
-      keepWallet(storage, { name: w.name, address: account.address });
-    },
-    []
-  );
+  /** Remember `account` of wallet `w` as the one to reconnect. Each wallet's kept account stays for when it comes back. */
+  const keepMain = useCallback(async (w: SolanaWallet, account: SolanaAccount) => {
+    keepWallet(browserStorage(), { name: w.name, address: account.address });
+  }, []);
 
   const connect = useCallback(
     async (w: SolanaWallet) => {
@@ -650,7 +653,11 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   /** A sign out asked for while a wait ran (the wallet switched accounts mid-send): it runs once the wait ends. */
   const signOutLater = useRef<boolean | null>(null);
 
-  /** Close the account and forget this device's sign-in: the kept wallet and the kept account. */
+  /**
+   * Close the account and forget the wallet to reconnect. Sign out (`tellWallet`)
+   * also forgets every account kept on this device; a wallet switching accounts
+   * keeps them, so coming back to one opens it with no new signature.
+   */
   const signOut = useCallback((tellWallet: boolean) => {
     if (busy.current) {
       signOutLater.current = (signOutLater.current ?? false) || tellWallet;
@@ -665,7 +672,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     // a claim link this tab held goes too, so the next person here never sees it
     void import("@/lib/solanaRings/claimKeep").then((k) => k.dropSolanaClaim()).catch(() => undefined);
     const db = browserKeepDb();
-    if (db) void forgetAccount(db).catch(() => {});
+    if (db && tellWallet) void forgetAccount(db).catch(() => {});
     restoreTried.current = true;
     setSession(null);
     setDemoOpen(false);
@@ -686,7 +693,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     signOut(signOutLater.current);
   }, [task, signOut]);
 
-  // The wallet switching to another account signs this one out: its kept account is not the new one's.
+  // The wallet switching to another account signs this one out (its kept account stays for when it comes back).
   useEffect(() => {
     if (!main || demo) return;
     const mine = main.account.address;
@@ -793,13 +800,22 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   }, [demo, demoOpen, demoLinks, session]);
 
   const makeLink = useCallback(
-    (asset: RingsAsset, amount: bigint) =>
+    (asset: RingsAsset, amount: bigint, phrase?: string) =>
       run("link", ["Making the link", "Paying it privately", "Updating your private balance"], async (step, detail) => {
         // claiming stays open either way; making a new link waits on its flag
         if (!SOLANA_CLAIM_LINKS_ENABLED) throw new Error("Claim links are not on Solana yet.");
-        const [{ newClaim, encodeClaim }, { makeSolanaSentLink }] = await Promise.all([import("@/lib/solanaRings/claimLink"), import("@/lib/solanaRings/sentLinks")]);
-        const body = encodeClaim(newClaim(network, asset, amount));
-        const rec = makeSolanaSentLink({ body });
+        const [{ newClaim, encodeClaim, lockClaim }, { makeSolanaSentLink }, { hasPhrase }] = await Promise.all([
+          import("@/lib/solanaRings/claimLink"),
+          import("@/lib/solanaRings/sentLinks"),
+          import("@/lib/claimLock"),
+        ]);
+        const claim = newClaim(network, asset, amount);
+        const body = encodeClaim(claim);
+        // Locked before anything is kept or sent, so a closed tab never leaves only an unlocked copy to share.
+        const locked = hasPhrase(phrase) ? await lockClaim(claim, phrase) : undefined;
+        claim.secret.fill(0);
+        const rec = makeSolanaSentLink({ body, locked });
+        const shared = locked ?? body;
         if (demo) {
           await demoLinks.store.add(rec);
           await sleep(900);
@@ -809,7 +825,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           demoBal.set({ ...demoBal.get(), [asset.id]: (demoBal.get()[asset.id] ?? 0n) - amount });
           setBalancesState({ ...demoBal.get() });
           bumpLinks();
-          return { body, signature: demoSig() };
+          return { body, shared, signature: demoSig() };
         }
         const s = sessionRef.current;
         if (!s) throw new Error("Open your private account first.");
@@ -829,7 +845,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           });
           step(2);
           setBalancesState(l.ringsBalances(s));
-          return { body, signature };
+          return { body, shared, signature };
         } finally {
           bumpLinks();
         }
@@ -841,7 +857,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     async (body: string): Promise<SolanaLinkRead> => {
       const { decodeClaim } = await import("@/lib/solanaRings/claimLink");
       const read = decodeClaim(body);
-      if (!read.ok) throw new Error(read.why === "unknown" ? "This link is from a newer Gloam. Reload the page and try again." : "This link is cut off or damaged. Ask the sender to send it again.");
+      if (!read.ok) throw new Error(read.why === "locked" ? LOCKED_FIRST : read.why === "unknown" ? "This link is from a newer Gloam. Reload the page and try again." : "This link is cut off or damaged. Ask the sender to send it again.");
       if (read.claim.network !== network) throw new Error(`This link is for Solana ${read.claim.network}, and this is Gloam on Solana ${network}.`);
       if (demo) {
         await sleep(700);
@@ -876,7 +892,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       run(takeBack ? "takeback" : "claim", [takeBack ? "Opening your link" : "Opening the link", takeBack ? "Taking it back privately" : "Claiming it privately", "Updating your private balance"], async (step, detail) => {
         const { decodeClaim } = await import("@/lib/solanaRings/claimLink");
         const read = decodeClaim(body);
-        if (!read.ok) throw new Error("This link is cut off or damaged. Ask the sender to send it again.");
+        if (!read.ok) throw new Error(read.why === "locked" ? LOCKED_FIRST : "This link is cut off or damaged. Ask the sender to send it again.");
         if (read.claim.network !== network) throw new Error(`This link is for Solana ${read.claim.network}, and this is Gloam on Solana ${network}.`);
         let result: ClaimResult;
         if (demo) {

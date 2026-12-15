@@ -23,7 +23,9 @@
  *    transfer, Relay's word never moving backwards;
  *  - the quote route with Relay faked: what it asks Relay for, what it refuses,
  *    and what lands priced in dollars, so SOL or ZEC is never read as a 99%
- *    cost (costedQuote).
+ *    cost (costedQuote). Relay is asked at /quote/v3 with the key, its fake
+ *    answers in v3's shape (lib/relayQuote), and with no key the route refuses
+ *    before asking.
  *
  * No network. Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-solana-bridge-in.mts
  */
@@ -68,7 +70,9 @@ env.NEXT_PUBLIC_SOLANA_RINGS_NETWORK = "mainnet";
 env.NEXT_PUBLIC_SOLANA_BRIDGE_IN = "1";
 env.HELIUS_API_KEY = "selftest-helius-key-0000";
 delete env.CHAINALYSIS_API_KEY;
-delete env.RELAY_API_KEY;
+env.SCREENING_CHAINALYSIS_ORACLE = "0"; // no live Ethereum read: selftest-screening-oracle covers the oracle
+// A stand-in: /quote/v3 takes no call without a key, and the fake Relay below checks one is sent.
+env.RELAY_API_KEY = "selftest-relay-key";
 delete env.BRIDGE_FEE_BPS;
 // The relay's key: a throwaway made here, in this process only.
 {
@@ -640,7 +644,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   ok(b({ amount: "0.5", stable: false, symbol: "ETH" }).ready, "a chain's own coin has no dollar floor here (Relay prices it)");
   ok(!b({ overSource: true }).ready && b({ overSource: true }).label === "Not enough USDG in your wallet", "more than the wallet holds: says so");
   ok(b({ busy: true }).label === "Getting a price…" && b({ route: "address", busy: true }).label === "Getting an address…" && !b({ busy: true }).ready, "while it asks Relay: says what it's doing");
-  ok(b({ onMainnet: false }).label === "Relay delivers to Solana mainnet only" && !b({ onMainnet: false }).ready, "a devnet build: says why");
+  ok(b({ onMainnet: false }).label === "Works on Solana mainnet only" && !b({ onMainnet: false }).ready, "a devnet build: says why");
   ok(b({ landingReady: false }).label === "Pick what it lands as", "the landing asset not set up: says so");
   ok(
     !b({ route: "connect", refundOk: false }).ready && b({ route: "connect", refundOk: false }).label === "Connect a wallet or enter your Robinhood Chain address",
@@ -657,7 +661,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   const { relayRefusal, PREVIEW_STAND_IN } = bridgeIn;
   const { validRefundAddress } = await import("../src/lib/bridge");
   const r = (code: string, message = "") => relayRefusal({ code, message }, { symbol: "ETH", chain: "Robinhood Chain", lands: "USDC" });
-  ok(/under Relay's minimum for ETH on Robinhood Chain/.test(r("AMOUNT_TOO_LOW") ?? "") && /minimum/.test(r("", "Amount is too low") ?? ""), "under Relay's minimum: says so, with the token and chain");
+  ok(/under the minimum for ETH on Robinhood Chain/.test(r("AMOUNT_TOO_LOW") ?? "") && /minimum/.test(r("", "Amount is too low") ?? ""), "under the minimum: says so, with the token and chain");
   ok(/no route from ETH on Robinhood Chain to USDC on Solana/.test(r("NO_SWAP_ROUTES_FOUND", "no routes found") ?? "") && r("UNSUPPORTED_CHAIN") !== null && r("", "Origin chain 81457 not supported") !== null, "no route right now: says which route");
   ok(/smaller amount/.test(r("INSUFFICIENT_LIQUIDITY") ?? "") && /smaller amount/.test(r("SWAP_IMPACT_TOO_HIGH") ?? ""), "too large for the liquidity there: says to try less");
   ok(/doesn't hold enough ETH on Robinhood Chain/.test(r("INSUFFICIENT_FUNDS") ?? ""), "a wallet short of the amount: says so");
@@ -670,6 +674,10 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     validRefundAddress("evm", PREVIEW_STAND_IN.evm) && validRefundAddress("tvm", PREVIEW_STAND_IN.tvm) && validRefundAddress("bvm", PREVIEW_STAND_IN.bvm),
     "a price's stand-in address is well formed for each kind of chain Relay is asked about"
   );
+  ok(
+    !validRefundAddress("evm", "0x0000000000000000000000000000000000000000") && validRefundAddress("evm", "0x0000000000000000000000000000000000000001"),
+    "the zero address is never a refund address (a refund there would be gone); any other one is"
+  );
 
   // The refund address used last time, per private account and kind of chain.
   const mem = new Map<string, string>();
@@ -679,6 +687,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   saveRefund(kv, key, "evm", WALLET);
   saveRefund(kv, key, "tvm", "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf");
   saveRefund(kv, key, "evm", "0xnot-an-address");
+  saveRefund(kv, key, "evm", "0x0000000000000000000000000000000000000000");
   saveRefund(kv, key, "svm", "So11111111111111111111111111111111111111112");
   {
     const r = loadRefunds(kv, key);
@@ -705,7 +714,12 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     log: string[];
     fail?: Partial<Record<"switch" | "approve" | "deposit", unknown>>;
     reverted?: boolean;
+    /** What the wallet left approved after its approve (default: what it was asked). */
     allowance?: bigint | null;
+    /** Approved before anything is sent (default: nothing). */
+    before?: bigint;
+    sent?: string[];
+    approvedNow?: bigint;
   };
   const wallet = (f: Fake) => ({
     chainId: () => f.chain,
@@ -718,11 +732,13 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     send: async (tx: { data: string }) => {
       const which = tx.data.startsWith("0x095ea7b3") ? "approve" : "deposit";
       f.log.push(`send ${which}`);
+      (f.sent ??= []).push(tx.data);
       if (f.fail?.[which]) throw f.fail[which];
+      if (which === "approve") f.approvedNow = BigInt(`0x${tx.data.slice(74, 138)}`);
       return (which === "approve" ? `0x${"a".repeat(64)}` : `0x${"d".repeat(64)}`) as `0x${string}`;
     },
     receipt: async () => ({ status: (f.reverted ? "reverted" : "success") as "success" | "reverted" }),
-    allowance: async () => (f.allowance === undefined ? 25_000_000n : f.allowance),
+    allowance: async () => (f.approvedNow === undefined ? (f.before ?? 0n) : f.allowance === undefined ? f.approvedNow : f.allowance),
     wait: async (ms: number) => void f.log.push(`wait ${ms}`),
   });
   const declined = Object.assign(new Error("User rejected the request."), { name: "UserRejectedRequestError", code: 4001 });
@@ -765,7 +781,34 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   {
     const f: Fake = { chain: RH, log: [], allowance: 10_000_000n };
     const r = await pay.payRelayTxs(txs, send, wallet(f), () => {});
-    ok(!r.sent && /approved less than this payment needs \(10 of 25 USDG\)/.test(r.error) && !f.log.includes("send deposit"), "an approval edited down: stopped before the deposit, with the numbers");
+    ok(
+      !r.sent && r.error === "Your wallet approved 10.00 USDG, and this payment needs 25.00. Try again and keep the amount your wallet fills in." && !f.log.includes("send deposit"),
+      "an approval edited down: stopped before the deposit, with the numbers"
+    );
+  }
+  {
+    // 25.139264 USDG: the approve asks for 26, so a wallet that keeps only whole tokens still covers it.
+    const odd = [{ ...txs[0]!, data: approveData(25_139_264n) }, txs[1]!];
+    const f: Fake = { chain: RH, log: [], allowance: 26_000_000n };
+    const r = await pay.payRelayTxs(odd, send, wallet(f), () => {});
+    ok(r.sent && f.sent?.[0] === approveData(26_000_000n), "a stablecoin approve is rounded up to a whole token");
+    const f2: Fake = { chain: RH, log: [], allowance: 25_000_000n };
+    const r2 = await pay.payRelayTxs(odd, send, wallet(f2), () => {});
+    ok(!r2.sent && /approved 25\.00 USDG, and this payment needs 25\.13\./.test(r2.error), "and one still trimmed below the payment is stopped, two decimals cut down");
+  }
+  {
+    const f: Fake = { chain: RH, log: [], before: 25_000_000n };
+    const r = await pay.payRelayTxs(txs, send, wallet(f), () => {});
+    ok(r.sent && f.log.join(",") === "send deposit", "already approved enough: no approve asked for, straight to the deposit");
+  }
+  {
+    // Not a stablecoin: the exact amount, never a whole token more.
+    const f: Fake = { chain: RH, log: [] };
+    const odd = [{ ...txs[0]!, data: approveData(1_500_000_000_000_000n) }, txs[1]!];
+    await pay.payRelayTxs(odd, { ...send, symbol: "WETH", decimals: 18 }, wallet(f), () => {});
+    ok(f.sent?.[0] === approveData(1_500_000_000_000_000n), "any other token's approve keeps its exact amount");
+    ok(pay.fittedApproval(approveData(25_000_000n) as `0x${string}`, 6, "USDC") === approveData(25_000_000n), "a whole amount is left as it is");
+    ok(pay.approvalIn("0xe8017952") === null, "a deposit is no approve");
   }
   {
     const f: Fake = { chain: RH, log: [], reverted: true };
@@ -799,13 +842,18 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   ok(/openSignInSheet\(/.test(sheet) && /<WalletConnectSheet/.test(sheet), "connecting uses the app's own sign-in: a Gloam wallet, a browser wallet or a wallet app");
   ok(/stableMax\(srcBalance, token\.decimals\)/.test(sheet) && /<SourceBalance/.test(sheet), "the wallet's balance with Max (exact, up to the limit)");
   ok(!/—/.test(sheet) && !/happy to/i.test(sheet), "no em dash, no stock phrases in the sheet");
+  // The rails work underneath: the screens say what happens, never who carries it (the Powered by badge aside).
+  const copyOf = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1").replace('aria-label="Relay"', "");
+  for (const [name, src] of [["Solana sheet", sheet], ["EVM sheet", evmSheet]] as const) {
+    ok(!/\b(Relay|NEAR|Circle)\b/.test(copyOf(src)), `no provider named in the ${name}'s copy`);
+  }
   ok(
     /preview: true/.test(sheet) && /<LivePrice/.test(sheet) && /LIVE_PRICE_DEBOUNCE_MS/.test(sheet) && /LIVE_PRICE_REFRESH_MS/.test(sheet) && /You get about/.test(sheet) && /in your private balance/.test(sheet),
     "the live price shows under the amount as soon as one is typed, after a pause, refreshed"
   );
   ok(
-    /Getting a price…/.test(sheet) && /Try again/.test(sheet) && /<CostWarning quote=\{costedQuote\(quote\)\}/.test(sheet) && /feeRows\(quote, feeLabel\)/.test(sheet) && /provider = "Relay"/.test(sheet),
-    "loading, an error with Try again, the fee lines (Relay's unless NEAR Intents carries it) and the cost warning"
+    /Getting a price…/.test(sheet) && /Try again/.test(sheet) && /<CostWarning quote=\{costedQuote\(quote\)\}/.test(sheet) && /feeRows\(quote, feeLabel\)/.test(sheet) && /const feeLabel = "Bridge fee"/.test(sheet),
+    "loading, an error with Try again, the fee lines (the bridge fee, whoever carries it) and the cost warning"
   );
   ok(
     (sheet.match(/<CostWarning quote=\{costedQuote\(/g) ?? []).length === 3 && !/<CostWarning quote=\{(?!costedQuote\()/.test(sheet),
@@ -820,12 +868,18 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
 
 {
   let asked: Record<string, unknown> | null = null;
+  let askedKey: string | null = null;
   let relayReply: (body: Record<string, unknown>) => unknown = () => ({});
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith("https://api.relay.link/quote")) {
+      ok(url === "https://api.relay.link/quote/v3", "Relay is asked at /quote/v3, never the retiring /quote");
       asked = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-      return new Response(JSON.stringify(relayReply(asked)), { headers: { "content-type": "application/json" } });
+      askedKey = new Headers(init?.headers).get("x-api-key");
+      const reply = relayReply(asked) as Record<string, unknown>;
+      // v3's errors carry an errorCode, with a 4xx or 5xx
+      const status = typeof reply?.errorCode === "string" ? (reply.errorCode === "UNKNOWN_ERROR" ? 500 : 400) : 200;
+      return new Response(JSON.stringify(reply), { status, headers: { "content-type": "application/json" } });
     }
     return realFetch(input, init);
   }) as typeof fetch;
@@ -833,14 +887,25 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   let ip = 10;
   const post = (body: Record<string, unknown>) =>
     route.POST(new Request("http://localhost/api/bridge/solana", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": `198.51.100.${ip++}` }, body: JSON.stringify(body) }));
+  // v3's shape: the request id at the top, flat steps, the deposit address as an object, fees as Relay's parts (a cost negative).
   const addressReply = (b: Record<string, unknown>) => ({
-    steps: [{ id: "deposit", kind: "transaction", requestId: quote.requestId, depositAddress: "0x4f7c92be9f4d36b71f35b602664e2a86785ce0ec", items: [{}] }],
+    requestId: quote.requestId,
+    steps: [
+      {
+        id: "deposit",
+        kind: "transaction",
+        status: "incomplete",
+        data: {},
+        depositAddress: { address: "0x4f7c92be9f4d36b71f35b602664e2a86785ce0ec", type: "open", depositor: null, depositTxHash: null, recoveryAddress: null },
+      },
+    ],
     details: {
       currencyIn: { amountUsd: "19.99", amount: b.amount },
       currencyOut: { amount: "19842157", minimumAmount: "19445314", currency: { chainId: 792703809, address: b.destinationCurrency } },
       timeEstimate: 1,
     },
-    fees: { relayer: { amountUsd: "0.157" }, app: { amountUsd: "0" }, gas: { amountUsd: "0.0009" } },
+    fees: { execution: { usd: "-0.12" }, swap: { usd: "-0.027" }, platform: { usd: "-0.01" }, app: { usd: "0" }, sponsored: { usd: "0" } },
+    originGas: { amountUsd: "0.0009" },
   });
   relayReply = addressReply;
   const base = { chainId: 8453, symbol: "USDC", asset: "usdc", amount: "20", recipient: owner.address, refundTo: "0x1111111111111111111111111111111111111111" };
@@ -852,7 +917,27 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     a.recipient === owner.address && a.destinationChainId === 792703809 && a.destinationCurrency === USDC.mint && a.tradeType === "EXACT_INPUT" && a.useDepositAddress === true && a.refundTo === base.refundTo,
     "it asks Relay to deliver USDC to the private account's own address, exact input, refunds to the address given"
   );
-  ok(json.data!.feeUsd === 0.16 && json.data!.appFee === null, "fees as Relay prices them; no Gloam cut unless it is set");
+  ok(json.data!.feeUsd === 0.16 && json.data!.appFee === null, "fees as Relay prices them (execution, swap and platform); no Gloam cut unless it is set");
+  ok(askedKey === "selftest-relay-key", "Relay is asked with the key, as x-api-key");
+  {
+    // A v2-shaped answer (the deposit address a string, the request id on the step) is refused.
+    relayReply = (b) => ({ ...addressReply(b), requestId: undefined, steps: [{ id: "deposit", kind: "transaction", requestId: quote.requestId, depositAddress: "0x4f7c92be9f4d36b71f35b602664e2a86785ce0ec", items: [{}] }] });
+    res = await post(base);
+    ok(res.status === 502, "a /quote (v2) answer is refused");
+    relayReply = (b) => ({ ...addressReply(b), steps: [{ ...addressReply(b).steps[0], depositAddress: "0x4f7c92be9f4d36b71f35b602664e2a86785ce0ec" }] });
+    res = await post(base);
+    ok(res.status === 502, "a deposit address as a bare string (v2) is refused");
+    relayReply = (b) => ({ ...addressReply(b), steps: [{ ...addressReply(b).steps[0], requestId: "0x" + "77".repeat(32) }] });
+    res = await post(base);
+    ok(res.status === 502, "a step naming another request is refused");
+    // No key: refused before Relay is asked.
+    delete env.RELAY_API_KEY;
+    asked = null;
+    res = await post(base);
+    ok(res.status === 503 && asked === null, "no RELAY_API_KEY: refused before Relay is asked");
+    env.RELAY_API_KEY = "selftest-relay-key";
+    relayReply = addressReply;
+  }
 
   res = await post({ ...base, asset: "sol" });
   ok(res.status === 200 && (asked as unknown as Record<string, unknown>).destinationCurrency === "11111111111111111111111111111111", "SOL lands as SOL");
@@ -928,8 +1013,8 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   relayReply = (b) => ({
     ...addressReply(b),
     steps: [
-      { id: "approve", kind: "transaction", requestId: quote.requestId, items: [{ data: { to: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", data: approve, value: "0", chainId: 8453, from: sender } }] },
-      { id: "deposit", kind: "transaction", requestId: quote.requestId, depositAddress: "", items: [{ data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952", value: "0", chainId: 8453, from: sender } }] },
+      { id: "approve", kind: "transaction", status: "incomplete", data: { to: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", data: approve, value: "0", chainId: 8453, from: sender } },
+      { id: "deposit", kind: "transaction", status: "incomplete", data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952", value: "0", chainId: 8453, from: sender } },
     ],
   });
   res = await post({ ...base, refundTo: undefined, sender });
@@ -938,7 +1023,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   ok((asked as unknown as Record<string, unknown>).user === sender && (asked as unknown as Record<string, unknown>).useDepositAddress === false, "Relay builds it for that wallet");
   relayReply = (b) => {
     const r = addressReply(b);
-    return { ...r, steps: [{ id: "deposit", kind: "transaction", requestId: quote.requestId, items: [{ data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952", value: "1", chainId: 8453, from: sender } }] }] };
+    return { ...r, steps: [{ id: "deposit", kind: "transaction", status: "incomplete", data: { to: "0x4cd00e387622c35bddb9b4c962c136462338bc31", data: "0xe8017952", value: "1", chainId: 8453, from: sender } }] };
   };
   res = await post({ ...base, refundTo: undefined, sender });
   ok(res.status === 502, "a token deposit that would send ETH along is refused, never handed to the wallet");
@@ -980,8 +1065,8 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     relayReply = () => ({ message: "Amount too low", errorCode: "AMOUNT_TOO_LOW" });
     res = await post(base);
     json = (await res.json()) as typeof json;
-    ok(/under Relay's minimum/.test(json.error?.message ?? ""), "under Relay's minimum: says so");
-    relayReply = () => ({ message: "Internal error" });
+    ok(/under the minimum/.test(json.error?.message ?? ""), "under the minimum: says so");
+    relayReply = () => ({ message: "Internal error", errorCode: "UNKNOWN_ERROR" });
     res = await post(base);
     json = (await res.json()) as typeof json;
     ok(res.status === 502 && /couldn't make a route right now/.test(json.error?.message ?? ""), "no reason given: try again");
@@ -997,6 +1082,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     ["a stablecoin over the limit", { ...base, amount: "25001" }, 400],
     ["no refund address for a deposit address", { ...base, refundTo: "" }, 400],
     ["a Tron refund address that isn't one", { ...base, chainId: 728126428, symbol: "USDT", refundTo: "0x1111111111111111111111111111111111111111" }, 400],
+    ["the zero address as the refund address", { ...base, refundTo: "0x0000000000000000000000000000000000000000" }, 400],
     ["an OFAC-listed private account", { ...base, recipient: ofac.addresses[0] }, 403],
   ] as [string, Record<string, unknown>, number][]) {
     res = await post(body);

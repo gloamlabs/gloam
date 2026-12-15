@@ -66,6 +66,7 @@ env.NEXT_PUBLIC_SOLANA_RINGS_NETWORK = "mainnet";
 const FAKE_KEY = "selftest-helius-key-0000";
 env.HELIUS_API_KEY = FAKE_KEY;
 delete env.CHAINALYSIS_API_KEY;
+env.SCREENING_CHAINALYSIS_ORACLE = "0"; // no live Ethereum read: selftest-screening-oracle covers the oracle
 
 const account = await import("../src/lib/solanaRings/account");
 const proxy = await import("../src/lib/solanaRings/proxyPolicy");
@@ -371,14 +372,14 @@ const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"; // ggignore
 // A cash out: the pool transact names the destination token account (as a real one does).
 const cashOut = ixFor(POOL, [16, 1, 2, 3], [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA"), cashOutAta]);
-const ata = (funder: Address, o: { created?: Address; mint?: string; program?: string; extra?: boolean } = {}): Instruction =>
+const ata = (funder: Address, o: { created?: Address; owner?: string; mint?: string; program?: string; extra?: boolean } = {}): Instruction =>
   ({
     programAddress: address(relay.ATA_PROGRAM),
     data: Uint8Array.of(1),
     accounts: [
       { address: funder, role: AccountRole.WRITABLE_SIGNER },
       { address: o.created ?? cashOutAta, role: AccountRole.WRITABLE },
-      { address: cashOutTo, role: AccountRole.READONLY },
+      { address: o.owner ? address(o.owner) : cashOutTo, role: AccountRole.READONLY },
       { address: address(o.mint ?? USDC_MAINNET), role: AccountRole.READONLY },
       { address: address("11111111111111111111111111111111"), role: AccountRole.READONLY },
       { address: address(o.program ?? SPL_TOKEN_PROGRAM_ID), role: AccountRole.READONLY },
@@ -439,6 +440,12 @@ await refuse("a token account for a private payment that pays no token account",
 await refuse("a Token-2022 token account", wire({ instructions: [ata(relayer.address, { program: TOKEN_2022 }), cashOut] }), /wrong token program/);
 await refuse("a token account for an unlisted mint", wire({ instructions: [ata(relayer.address, { mint: "So11111111111111111111111111111111111111112" }), cashOut] }), /doesn't list/);
 await refuse("a token account instruction with extra accounts", wire({ instructions: [ata(relayer.address, { extra: true }), cashOut] }), /token account instruction not allowed/);
+// A cash out pays into the token account of the address it names as the owner: one opened for a mint or a
+// program is no one's, and what lands there can't be moved again.
+await refuse("a token account for the USDC mint itself", wire({ instructions: [ata(relayer.address, { owner: USDC_MAINNET }), cashOut] }), /not a wallet/);
+await refuse("a token account for the system program", wire({ instructions: [ata(relayer.address, { owner: "11111111111111111111111111111111" }), cashOut] }), /not a wallet/);
+await refuse("a token account for the token program", wire({ instructions: [ata(relayer.address, { owner: SPL_TOKEN_PROGRAM_ID }), cashOut] }), /not a wallet/);
+ok(!config.isSolanaProgramOrMint(cashOutTo) && config.isSolanaProgramOrMint("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"), "a wallet is one, USDT's mint is not");
 await refuse("registration and payment together", wire({ instructions: [register, transact] }), /separate/);
 await refuse("too many instructions", wire({ instructions: [transact, merge, transact, merge, transact] }), /number of instructions/);
 await refuse("not a transaction", Promise.resolve(new Uint8Array([1, 2, 3])), /not a Solana transaction/);
@@ -1080,6 +1087,43 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
   for (const m of [send.LAST_PAYMENT_LANDED, send.NOT_SENT, send.FAILED_ON_CHAIN, send.NOT_SURE, send.NOT_SAVED, send.STILL_CHECKING]) {
     ok(!/[\u2014\u2013]/.test(m) && !/happy to/i.test(m) && m.length < 160, `plain words: ${m.slice(0, 30)}`);
   }
+}
+
+// ---------------------------------------------------------------- the cash-out fee
+
+{
+  const fee = await import("../src/lib/solanaRings/cashOutFee");
+  const { CASH_OUT_FEE_BPS } = await import("../src/lib/cashOutFee");
+  const TO = "8KtxwyZ7n62z4Mjoi7doYNuav8FyqXk5MGhn4pBJedMn" as import("@solana/kit").Address;
+  ok(fee.GLOAM_SOLANA_TREASURY === "HzBmGsdh5WkKDg2ZAgn6yW9pyXR3qbUHNLL2Jb1F1gA8", "the fee goes to Gloam's Solana treasury");
+  ok([undefined, "", "0xB390", "not an address"].every((v) => fee.feeRecipientFrom(v) === fee.GLOAM_SOLANA_TREASURY), "nothing set, or not a Solana address: the treasury");
+  ok(fee.feeRecipientFrom(` ${TO} `) === TO, "a Solana address set in the env sends it there instead");
+  ok(fee.SOLANA_FEE_RECIPIENT === fee.GLOAM_SOLANA_TREASURY && fee.SOLANA_CASH_OUT_FEE_BPS === 50, "on: 0.5% to the treasury");
+  const split = (amount: bigint, to = "someone") => fee.cashOutSplit(amount, to, TO, CASH_OUT_FEE_BPS);
+  ok(CASH_OUT_FEE_BPS === 50, "the same 0.5% as every vault");
+  {
+    const s = split(10_000_000n); // 10 USDC
+    ok(s.fee === 50_000n && s.out === 9_950_000n, "10 USDC: 0.05 to Gloam, 9.95 to where it goes");
+  }
+  {
+    const s = split(5_025_000n);
+    ok(s.out + s.fee === 5_025_000n && s.fee === 25_125n, "the two add up to the amount cashed out");
+  }
+  ok(split(199n).fee === 0n && split(199n).out === 199n, "a fee that rounds to nothing is not sent (rounded down like the vaults)");
+  ok(split(200n).fee === 1n && split(200n).out === 199n, "the smallest fee that is something is sent");
+  ok(fee.cashOutSplit(10_000_000n, "someone", null).fee === 0n, "no fee address: all of it goes out");
+  ok(split(10_000_000n, TO).fee === 0n, "a cash out to the fee address itself pays no fee");
+  ok(split(0n).fee === 0n && split(0n).out === 0n, "nothing is nothing");
+
+  const { readFileSync } = await import("node:fs");
+  const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  const client = src("lib/solanaRings/client.ts").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  ok(/const sig = await withdraw\(s, to, asset, out, opts\);\s*if \(fee > 0n && SOLANA_FEE_RECIPIENT\) \{\s*try \{\s*await withdraw\(s, SOLANA_FEE_RECIPIENT, asset, fee/.test(client), "the money goes out first, then the fee");
+  ok(/catch \(e\) \{\s*console\.warn\([^)]*\);\s*\}\s*\}\s*return sig;/.test(client), "a fee that fails never fails the cash out");
+  const vault = src("components/app/SolanaVault.tsx");
+  ok(/cashOutSplit\(value, target\)\.fee/.test(vault) && /\{toMine \? "You get" : "They get"\}/.test(vault), "the cash out shows what arrives and the fee");
+  ok(/amount: kind === "cashout" \? value - fee : value/.test(vault), "the receipt shows what arrived");
+  ok(!/[—–]/.test(src("lib/solanaRings/cashOutFee.ts")), "no em dashes");
 }
 
 a0.destroy();
