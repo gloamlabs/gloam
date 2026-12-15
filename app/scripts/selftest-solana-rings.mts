@@ -372,14 +372,14 @@ const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"; // ggignore
 // A cash out: the pool transact names the destination token account (as a real one does).
 const cashOut = ixFor(POOL, [16, 1, 2, 3], [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA"), cashOutAta]);
-const ata = (funder: Address, o: { created?: Address; mint?: string; program?: string; extra?: boolean } = {}): Instruction =>
+const ata = (funder: Address, o: { created?: Address; owner?: string; mint?: string; program?: string; extra?: boolean } = {}): Instruction =>
   ({
     programAddress: address(relay.ATA_PROGRAM),
     data: Uint8Array.of(1),
     accounts: [
       { address: funder, role: AccountRole.WRITABLE_SIGNER },
       { address: o.created ?? cashOutAta, role: AccountRole.WRITABLE },
-      { address: cashOutTo, role: AccountRole.READONLY },
+      { address: o.owner ? address(o.owner) : cashOutTo, role: AccountRole.READONLY },
       { address: address(o.mint ?? USDC_MAINNET), role: AccountRole.READONLY },
       { address: address("11111111111111111111111111111111"), role: AccountRole.READONLY },
       { address: address(o.program ?? SPL_TOKEN_PROGRAM_ID), role: AccountRole.READONLY },
@@ -440,6 +440,12 @@ await refuse("a token account for a private payment that pays no token account",
 await refuse("a Token-2022 token account", wire({ instructions: [ata(relayer.address, { program: TOKEN_2022 }), cashOut] }), /wrong token program/);
 await refuse("a token account for an unlisted mint", wire({ instructions: [ata(relayer.address, { mint: "So11111111111111111111111111111111111111112" }), cashOut] }), /doesn't list/);
 await refuse("a token account instruction with extra accounts", wire({ instructions: [ata(relayer.address, { extra: true }), cashOut] }), /token account instruction not allowed/);
+// A cash out pays into the token account of the address it names as the owner: one opened for a mint or a
+// program is no one's, and what lands there can't be moved again.
+await refuse("a token account for the USDC mint itself", wire({ instructions: [ata(relayer.address, { owner: USDC_MAINNET }), cashOut] }), /not a wallet/);
+await refuse("a token account for the system program", wire({ instructions: [ata(relayer.address, { owner: "11111111111111111111111111111111" }), cashOut] }), /not a wallet/);
+await refuse("a token account for the token program", wire({ instructions: [ata(relayer.address, { owner: SPL_TOKEN_PROGRAM_ID }), cashOut] }), /not a wallet/);
+ok(!config.isSolanaProgramOrMint(cashOutTo) && config.isSolanaProgramOrMint("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"), "a wallet is one, USDT's mint is not");
 await refuse("registration and payment together", wire({ instructions: [register, transact] }), /separate/);
 await refuse("too many instructions", wire({ instructions: [transact, merge, transact, merge, transact] }), /number of instructions/);
 await refuse("not a transaction", Promise.resolve(new Uint8Array([1, 2, 3])), /not a Solana transaction/);

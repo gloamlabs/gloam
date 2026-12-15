@@ -219,6 +219,30 @@ export function ringsUsd(asset: Pick<RingsAsset, "id" | "decimals" | "stable">, 
  */
 export const RINGS_SOL_MINT = "11111111111111111111111111111111";
 
+/**
+ * Programs and token mints: Solana addresses that are never anyone's wallet. A
+ * cash out pays into the token account of the address it names as the owner
+ * (opened for it when it has none), so one to a mint or a program lands in an
+ * account no one can sign for, and the money can't be moved again.
+ */
+const NOT_A_WALLET = [
+  "11111111111111111111111111111111", // the system program
+  // public Solana program ids (SPL Token, Token-2022, Associated Token Account), not secrets
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", // ggignore
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", // ggignore
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", // ggignore
+  "So11111111111111111111111111111111111111112", // wrapped SOL's mint
+];
+
+/** Said when a cash out names a token or a program instead of a wallet. */
+export const SOLANA_NOT_A_WALLET_MESSAGE = "That's a token or a program, not a wallet. Enter the wallet's own address.";
+
+/** True for an address that is a program or a listed token's mint (on any network): never a wallet a cash out can pay. */
+export function isSolanaProgramOrMint(address: string): boolean {
+  const a = address.trim();
+  return NOT_A_WALLET.includes(a) || Object.values(RINGS_ASSETS).some((list) => list.some((x) => x.mint === a));
+}
+
 /** Each listed asset's private balance, in base units, from the SDK wallet's balances. */
 export function ringsBalancesFrom(
   held: readonly { mint: string; amount: bigint }[],

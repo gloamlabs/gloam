@@ -66,6 +66,7 @@ import {
   base58Encode,
   isPlainSolanaSignature,
   isSolanaAddress,
+  isSolanaProgramOrMint,
   solanaAccountMessage,
   solanaAccountSeed,
   solanaAsset,
@@ -1102,6 +1103,9 @@ export async function cashOutSolana(
   input: { to: string; asset: string | SolanaAsset; amount: bigint; timeoutMs?: number; resendOnDrop?: boolean }
 ): Promise<SolanaSendResult> {
   if (!isSolanaAddress(input.to)) throw new Error("`to` is not a Solana address.");
+  if (isSolanaProgramOrMint(input.to)) {
+    throw new Error("`to` is a token or a program, not a wallet. Nothing was sent: money cashed out to it could never be moved.");
+  }
   const asset = assetOf(account, input.asset);
   const amount = positive(input.amount);
   const { buildWithdrawalTransaction } = await import("@heliuslabs/spr/wallet");

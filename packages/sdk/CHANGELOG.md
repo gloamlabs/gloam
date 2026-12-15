@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Solana: `cashOutSolana` refuses a token mint or a program (the system program, the token programs) as `to`, before anything is sent. A cash out pays into the token account of the address it names as the owner, so one opened for a mint or a program could never be moved. `isSolanaProgramOrMint` says which addresses those are.
 - Starknet: a payment or cash out to an address that fits in 20 bytes (an EVM address) is refused before anything is proved or sent. A Starknet address is a hash below 2^251, so such an address is never anyone's account there and money sent to it could never be moved.
 
 ## 0.16.0 (13 December 2026)

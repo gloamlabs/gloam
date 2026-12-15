@@ -202,6 +202,27 @@ export function isSolanaAddress(v: unknown): boolean {
   }
 }
 
+/** Solana addresses that are never anyone's wallet: the system program, the token programs and wrapped SOL's mint. */
+const SOLANA_NOT_A_WALLET = [
+  "11111111111111111111111111111111",
+  // public Solana program ids (SPL Token, Token-2022, Associated Token Account), not secrets
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", // ggignore
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", // ggignore
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", // ggignore
+  "So11111111111111111111111111111111111111112",
+];
+
+/**
+ * True for a program or a listed token's mint (on any network): never a wallet.
+ * A cash out pays into the token account of the address it names as the owner,
+ * opened for it when it has none, so one to a mint or a program lands where no
+ * one can sign, and the money can't be moved again.
+ */
+export function isSolanaProgramOrMint(v: string): boolean {
+  const a = v.trim();
+  return SOLANA_NOT_A_WALLET.includes(a) || Object.values(SOLANA_ASSETS).some((list) => list.some((x) => x.mint === a));
+}
+
 // ------------------------------------------------------------------ account layer (same as app/src/lib/solanaRings/account.ts)
 
 /** HKDF salt; part of every account's identity. Never change it. */

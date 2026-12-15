@@ -18,7 +18,16 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { SOLANA_CASH_OUT_FEE_BPS, cashOutSplit } from "@/lib/solanaRings/cashOutFee";
 import { bpsPercent } from "@/lib/cashOutFee";
-import { RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, addFeePayer, ringsAssets, ringsExplorerTx, type RingsAsset } from "@/lib/solanaRings/config";
+import {
+  RINGS_PRIVACY_NOTE,
+  SOLANA_CLAIM_LINKS_ENABLED,
+  SOLANA_NOT_A_WALLET_MESSAGE,
+  addFeePayer,
+  isSolanaProgramOrMint,
+  ringsAssets,
+  ringsExplorerTx,
+  type RingsAsset,
+} from "@/lib/solanaRings/config";
 import { canSignOnly } from "@/lib/solanaWallet";
 import { ADD_FIRST, addAssetHref, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
@@ -478,7 +487,15 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   const working = sol.task?.kind === (byLink ? "link" : kind);
   const target = byLink ? "" : to.trim();
   const shape = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(target);
-  const toProblem = !target ? null : !shape ? "That isn't a Solana address." : kind === "pay" && target === sol.address ? "That is your own private account." : null;
+  const toProblem = !target
+    ? null
+    : !shape
+      ? "That isn't a Solana address."
+      : kind === "pay" && target === sol.address
+        ? "That is your own private account."
+        : kind === "cashout" && isSolanaProgramOrMint(target)
+          ? SOLANA_NOT_A_WALLET_MESSAGE
+          : null;
   const funded = sol.relay?.funded !== false;
   const stop = !funded
     ? "Paused for a moment"

@@ -422,7 +422,11 @@ await assert.rejects(() => sol.paySolanaPrivately(account, { to: "0xabc", asset:
 await assert.rejects(() => sol.paySolanaPrivately(account, { to: account.address, asset: "usdc", amount: 1n }), /itself/);
 await assert.rejects(() => sol.paySolanaPrivately(account, { to: addr1, asset: "BONK", amount: 1n }), /lists SOL, USDC, USDT/);
 await assert.rejects(() => sol.cashOutSolana(account, { to: walletA.address, asset: "usdc", amount: 0n }), /positive bigint/);
-checks += 4;
+// a cash out to a mint or a program pays a token account no one can sign for
+await assert.rejects(() => sol.cashOutSolana(account, { to: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", asset: "usdc", amount: 1n }), /not a wallet/);
+await assert.rejects(() => sol.cashOutSolana(account, { to: "11111111111111111111111111111111", asset: "usdc", amount: 1n }), /not a wallet/);
+ok(!sol.isSolanaProgramOrMint(walletA.address), "a wallet is not a program or a mint");
+checks += 6;
 ok(/too low/.test(sol.solanaErrorMessage({ code: "WALLET_BUILD_TRANSFER", cause: { code: "WALLET_INSUFFICIENT_BALANCE" } })), "SDK error codes in plain words, through causes");
 
 // ---------------------------------------------------------------- an add's own send: a lost answer is followed on chain
