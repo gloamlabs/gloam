@@ -17,8 +17,7 @@ import { usePoolDeposited } from "@/hooks/usePoolDeposited";
 import { useShieldTree } from "@/hooks/useShieldTree";
 import { getRhPublicClient, publicClientFor } from "@/lib/rhClient";
 import { stageWalletSpend } from "@/lib/stagedWallet";
-import { HASH_SCHEME, dropUnsentNote, gasFor, noteNetworkProblem, SHIELD_GAS_LIMIT, TRANSFER_GAS_LIMIT, type LocalNote, assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, formatAssetLabel, formatFeePercent, isNativeAsset, isShieldDeployed, loadLocalNotes, parseAssetAmount, saveLocalNote, SIGNED_OUT_BALANCE_MESSAGE, shieldPoolAbi, summaryDecimals, updateLocalNote, withdrawFeeOf } from "@/lib/shield";
-import { amountDown } from "@/lib/amountShort";
+import { HASH_SCHEME, dropUnsentNote, gasFor, noteNetworkProblem, SHIELD_GAS_LIMIT, TRANSFER_GAS_LIMIT, type LocalNote, assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, formatAssetLabel, formatFeePercent, isNativeAsset, isShieldDeployed, loadLocalNotes, parseAssetAmount, saveLocalNote, SIGNED_OUT_BALANCE_MESSAGE, shieldPoolAbi, updateLocalNote, withdrawFeeOf } from "@/lib/shield";
 import { useAssetUsd, usdText } from "@/hooks/useAssetUsd";
 import {
   claimNoteId,
@@ -3935,7 +3934,7 @@ export function MoveView() {
                       <div className="mt-4 border-t border-line pt-3">
                         <p className="text-[13px] text-mute">You get</p>
                         <FitText min={16} className="tnum mt-1.5 text-[22px] font-light leading-tight text-foreground">
-                          {cashOutAmountText(cashOutAmount - outFee, selected.asset)}{" "}
+                          {formatAssetAmount(cashOutAmount - outFee, selected.asset)}{" "}
                           <span className="text-[14px] text-mute">{assetLabel(selected.asset)}</span>
                           {(() => {
                             const usd = usdOf(selected.asset, cashOutAmount - outFee);
@@ -3944,7 +3943,7 @@ export function MoveView() {
                         </FitText>
                         {cashOutFeeBps > 0 && (
                           <p className="tnum mt-1 text-[12.5px] text-mute">
-                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {cashOutAmountText(outFee, selected.asset)} {assetLabel(selected.asset)}
+                            {formatFeePercent(cashOutFeeBps)} fee{planActive ? " in total" : ""}: {formatAssetAmount(outFee, selected.asset)} {assetLabel(selected.asset)}
                           </p>
                         )}
                         {(() => {
@@ -4750,7 +4749,7 @@ export function MoveView() {
               {cashedOut && !xSent && (
                 <p className="tnum mt-3">
                   <span className="text-foreground">
-                    {cashOutAmountText(cashedOut.amount, cashedOut.asset)} {assetLabel(cashedOut.asset)}
+                    {formatAssetAmount(cashedOut.amount, cashedOut.asset)} {assetLabel(cashedOut.asset)}
                   </span>
                   {(() => {
                     const usd = usdOf(cashedOut.asset, cashedOut.amount);
@@ -4982,12 +4981,3 @@ function Spinner() {
   );
 }
 
-/**
- * A cash out amount on screen: two places for a stablecoin, up to six for ETH,
- * HYPE, BNB and the like, where two would show 0.0699 ETH as 0.06. Cut down,
- * never rounded up.
- */
-function cashOutAmountText(raw: bigint, asset: string): string {
-  const places = summaryDecimals(asset);
-  return places > 2 ? amountDown(raw, assetDecimals(asset), places) : formatAssetAmount(raw, asset);
-}
