@@ -312,6 +312,7 @@ export function starkAmountProblem(text: string, token: StarknetToken, balance: 
 /** A Starknet address field (0x and up to 64 hex digits). */
 export function StarknetAddressField({ label, value, onChange, placeholder, disabled }: { label: string; value: string; onChange: (v: string) => void; placeholder: string; disabled?: boolean }) {
   const id = useId();
+  const evm = isEvmShapedAddress(value);
   const bad = value.trim() !== "" && !isStarkAddress(value);
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={bad || undefined}>
@@ -329,10 +330,30 @@ export function StarknetAddressField({ label, value, onChange, placeholder, disa
         className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
       />
       <p className={`mt-1 min-h-5 text-[13px] ${bad ? "text-danger" : "text-mute"}`} role={bad ? "alert" : undefined}>
-        {bad ? "That isn't a Starknet address" : " "}
+        {evm ? EVM_ON_STARKNET : bad ? "That isn't a Starknet address" : " "}
       </p>
     </div>
   );
+}
+
+/** Said when an EVM address is typed where a Starknet one goes. */
+export const EVM_ON_STARKNET = "That's an address on an EVM network (Base, Ethereum and others), not Starknet. Nobody can use it on Starknet: pick its network.";
+
+/**
+ * An address that fits in 20 bytes: an EVM address, never a Starknet one. A
+ * Starknet address is a hash below 2^251, so one this small is never anyone's
+ * account, and money sent there can't be moved again (15 Dec 2026: two cash
+ * outs went to EVM addresses on Starknet).
+ */
+export function isEvmShapedAddress(v: string): boolean {
+  const t = v.trim();
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
+  try {
+    const n = BigInt(t);
+    return n > 0n && n < 1n << 160n;
+  } catch {
+    return false;
+  }
 }
 
 export function isStarkAddress(v: string): boolean {
@@ -340,7 +361,7 @@ export function isStarkAddress(v: string): boolean {
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
   try {
     const n = BigInt(t);
-    return n > 0n && n < 1n << 251n;
+    return n >= 1n << 160n && n < 1n << 251n;
   } catch {
     return false;
   }

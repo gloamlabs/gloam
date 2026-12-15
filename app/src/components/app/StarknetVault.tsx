@@ -42,6 +42,7 @@ import {
   StarknetPrivacyNote,
   StarknetSteps,
   isStarkAddress,
+  isEvmShapedAddress,
   starkAmount,
   starkAmountProblem,
 } from "./StarknetParts";
@@ -399,7 +400,9 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
   const self = sn.address && to && isStarkAddress(to) && BigInt(to) === BigInt(sn.address);
   const stop = !sn.relay?.funded
     ? "Paused for a moment"
-    : !isStarkAddress(to)
+    : isEvmShapedAddress(to)
+      ? "Not a Starknet address"
+      : !isStarkAddress(to)
       ? pay
         ? "Enter a private account"
         : "Enter an address"

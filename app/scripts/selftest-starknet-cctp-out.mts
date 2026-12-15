@@ -791,6 +791,8 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   ok(/fee=\{gloamFee\}/.test(cashOutTo), "the cash out to another network passes its fee to the card");
   ok(/fee=\{sn\.fee\}/.test(src("StarknetVault.tsx")), "pay and the Starknet cash out pass their fee");
   ok(/fee=\{cost\}/.test(src("StarknetLinks.tsx")), "a send link passes its cost");
+  ok(/n >= 1n << 160n && n < 1n << 251n/.test(parts), "a Starknet address is never one that fits in 20 bytes (an EVM address)");
+  ok(/evm \? EVM_ON_STARKNET/.test(parts) && /isEvmShapedAddress\(to\)\s*\?\s*"Not a Starknet address"/.test(src("StarknetVault.tsx")), "an EVM address on a Starknet cash out says so and stops the button");
   ok(/const mine = !svm && wallet\.isConnected/.test(cashOutTo) && /useState\(\(\) => mine \?\? ""\)/.test(cashOutTo), "an EVM cash out starts on the connected wallet");
 }
 
