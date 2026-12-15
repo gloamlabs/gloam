@@ -30,6 +30,8 @@ import "server-only";
  *  - STARKNET_OPENS_PER_DAY, STARKNET_OPENS_PER_IP_PER_DAY: account opens a
  *    day, for everyone and per IP (defaults 20 and 5 on mainnet, 300 and 5
  *    elsewhere). An open pays no fee, so these are what it can cost.
+ *  - STARKNET_DEPLOYS_PER_DAY, STARKNET_DEPLOYS_PER_IP_PER_DAY: account deploys
+ *    (the step before an open), for everyone and per IP (defaults 300 and 5).
  *  - STARKNET_MAX_POOL_FEE: the most STRK the relay lets the pool take per
  *    apply_actions, in whole STRK (default 10). Mainnet's pool asked 4.5 on
  *    2026-11-26; above the cap the relay pauses instead of paying.
@@ -163,7 +165,14 @@ export type RelayRateKind = "deploy" | "open" | "approve" | "move" | "sponsored"
  * or a move and hand it to the relay. On mainnet: 20 opens a day (5 per IP),
  * 200 moves a day, and no move without the relay's fee unless sponsored.
  */
-export type RelayCaps = { opensPerIpPerDay: number; opensPerDay: number; appliesPerDay: number; sponsoredPerDay: number };
+export type RelayCaps = {
+  opensPerIpPerDay: number;
+  opensPerDay: number;
+  deploysPerIpPerDay: number;
+  deploysPerDay: number;
+  appliesPerDay: number;
+  sponsoredPerDay: number;
+};
 
 const MAINNET_CAPS = { opensPerDay: 20, appliesPerDay: 200 } as const;
 
@@ -179,6 +188,9 @@ export function relayCaps(network: StarknetNetwork, env: Env = process.env): Rel
   return {
     opensPerIpPerDay: countFrom(env.STARKNET_OPENS_PER_IP_PER_DAY) ?? STARKNET_RELAY_LIMITS.open.perIpPerDay,
     opensPerDay: countFrom(env.STARKNET_OPENS_PER_DAY) ?? (main ? MAINNET_CAPS.opensPerDay : STARKNET_RELAY_LIMITS.open.allPerDay),
+    // Deploys go first and can be raised with opens (15 Dec 2026: 5 a day per IP held a busy day's testing).
+    deploysPerIpPerDay: countFrom(env.STARKNET_DEPLOYS_PER_IP_PER_DAY) ?? STARKNET_RELAY_LIMITS.deploy.perIpPerDay,
+    deploysPerDay: countFrom(env.STARKNET_DEPLOYS_PER_DAY) ?? STARKNET_RELAY_LIMITS.deploy.allPerDay,
     appliesPerDay: countFrom(env.STARKNET_APPLIES_PER_DAY) ?? (main ? MAINNET_CAPS.appliesPerDay : STARKNET_RELAY_LIMITS.transact.allPerDay),
     // Sponsored moves are a mainnet budget: elsewhere a move with no fee goes as before.
     sponsoredPerDay: main ? (countFrom(env.STARKNET_SPONSORED_MOVES_PER_DAY) ?? 0) : 0,
@@ -306,7 +318,7 @@ export function starknetRelayRate(
   const caps = relayCaps(network, env);
   return counted(async () => {
     if (kind === "deploy" || kind === "open") {
-      const l = kind === "open" ? { perIpPerDay: caps.opensPerIpPerDay, allPerDay: caps.opensPerDay } : STARKNET_RELAY_LIMITS.deploy;
+      const l = kind === "open" ? { perIpPerDay: caps.opensPerIpPerDay, allPerDay: caps.opensPerDay } : { perIpPerDay: caps.deploysPerIpPerDay, allPerDay: caps.deploysPerDay };
       // A local devnet's STRK is free: its deploys and opens are held only by the overall count.
       const perIp = network === "devnet" ? l.allPerDay : l.perIpPerDay;
       if ((await addRateCount(ip, `sn-relay-${kind}`, 1, now, DAY, strict)) > perIp) return false;

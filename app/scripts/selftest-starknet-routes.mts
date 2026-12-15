@@ -485,15 +485,27 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
 
 /* ------------------------------------------------------------------ mainnet: what a day of opens and moves can cost */
 {
-  eq(server.relayCaps("mainnet", {}), { opensPerIpPerDay: 5, opensPerDay: 20, appliesPerDay: 200, sponsoredPerDay: 0 }, "mainnet: 20 opens a day (5 per IP), 200 moves, none sponsored");
-  eq(server.relayCaps("devnet", {}), { opensPerIpPerDay: 5, opensPerDay: 300, appliesPerDay: 5_000, sponsoredPerDay: 0 }, "elsewhere, as before");
+  eq(server.relayCaps("mainnet", {}), { opensPerIpPerDay: 5, opensPerDay: 20, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 200, sponsoredPerDay: 0 }, "mainnet: 20 opens a day (5 per IP), 200 moves, none sponsored");
+  eq(server.relayCaps("devnet", {}), { opensPerIpPerDay: 5, opensPerDay: 300, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 5_000, sponsoredPerDay: 0 }, "elsewhere, as before");
   eq(server.relayCaps("sepolia", { STARKNET_SPONSORED_MOVES_PER_DAY: "9" }).sponsoredPerDay, 0, "a sponsored budget is mainnet only");
   eq(
-    server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "3", STARKNET_OPENS_PER_IP_PER_DAY: "1", STARKNET_APPLIES_PER_DAY: "50", STARKNET_SPONSORED_MOVES_PER_DAY: "4" }),
-    { opensPerIpPerDay: 1, opensPerDay: 3, appliesPerDay: 50, sponsoredPerDay: 4 },
+    server.relayCaps("mainnet", {
+      STARKNET_OPENS_PER_DAY: "3",
+      STARKNET_OPENS_PER_IP_PER_DAY: "1",
+      STARKNET_DEPLOYS_PER_DAY: "7",
+      STARKNET_DEPLOYS_PER_IP_PER_DAY: "2",
+      STARKNET_APPLIES_PER_DAY: "50",
+      STARKNET_SPONSORED_MOVES_PER_DAY: "4",
+    }),
+    { opensPerIpPerDay: 1, opensPerDay: 3, deploysPerIpPerDay: 2, deploysPerDay: 7, appliesPerDay: 50, sponsoredPerDay: 4 },
     "each from the environment"
   );
-  eq(server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "lots", STARKNET_APPLIES_PER_DAY: "-1" }), { opensPerIpPerDay: 5, opensPerDay: 20, appliesPerDay: 200, sponsoredPerDay: 0 }, "a value that isn't a whole number keeps the default");
+  eq(server.relayCaps("mainnet", { STARKNET_OPENS_PER_DAY: "lots", STARKNET_APPLIES_PER_DAY: "-1" }), { opensPerIpPerDay: 5, opensPerDay: 20, deploysPerIpPerDay: 5, deploysPerDay: 300, appliesPerDay: 200, sponsoredPerDay: 0 }, "a value that isn't a whole number keeps the default");
+
+  const deploys: string[] = [];
+  const d0 = Date.UTC(2035, 1, 3, 12);
+  for (let i = 0; i < 3; i++) deploys.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "192.0.2.200" }), "deploy", d0, "mainnet", { STARKNET_DEPLOYS_PER_IP_PER_DAY: "2" }));
+  eq(deploys, ["ok", "ok", "limited"], "STARKNET_DEPLOYS_PER_IP_PER_DAY holds one IP");
 
   const opens: string[] = [];
   const d1 = Date.UTC(2035, 1, 1, 12);
