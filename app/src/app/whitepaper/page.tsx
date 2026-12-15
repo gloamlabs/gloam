@@ -7,10 +7,12 @@ import { Footer } from "@/components/Footer";
 import { FlowDiagram, PoolPicture } from "@/components/docs/FlowDiagram";
 import { Columns, Note, Pull, Section, Sub, Terms, type WpSection } from "@/components/whitepaper/WhitepaperParts";
 import { WhitepaperToc } from "@/components/whitepaper/WhitepaperToc";
-import { joinNames, liveMainnetNames, liveMainnetsSinceText, mainnetPool } from "@/lib/mainnet";
+import { MAINNET_CHAINS as LIVE_CHAINS, joinNames, liveMainnetNames, liveMainnetsSinceText, mainnetChainPool, mainnetPool } from "@/lib/mainnet";
 import { ELYSIUM } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
-import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
+import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "@/app/docs/starknet/starknetDocs";
 import { PQ_EVERY_MAINNET, PQ_MAINNET, PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
 
 /** Base and Ethereum mainnet join the lists once their pools are in (lib/mainnet.ts). */
@@ -27,11 +29,24 @@ const MAINNET_CHAINS = [
   ...(ELYSIUM ? [`Elysium ${ELYSIUM.chainId}`] : []),
   ...(BNB ? [`BNB Chain ${BNB.chainId}`] : []),
 ].join(", ");
+/** Solana and Starknet while each is on: there Gloam runs on the network's own privacy pool, not on a Gloam vault. */
+const POOL_NETWORKS = [...(SOLANA_RINGS_ENABLED ? [SOLANA_NAME] : []), ...(STARKNET_ENABLED ? [STARKNET_DOCS_NAME] : [])];
+/** Each of them with the day it went live, for the roadmap. */
+const POOL_SINCE = [
+  ...(SOLANA_RINGS_ENABLED ? [`${SOLANA_NAME} since 23 November 2026`] : []),
+  ...(STARKNET_ENABLED ? [`${STARKNET_DOCS_NAME} since 1 December 2026`] : []),
+];
+/** Every network Gloam runs on, as words: the mainnets with a Gloam vault, then Solana and Starknet while each is on. */
+const ALL_NETWORKS = POOL_NETWORKS.length
+  ? joinNames([...LIVE_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name), ...POOL_NETWORKS])
+  : liveMainnetNames();
+/** "each network's own privacy pool" for both, "the network's" for one. */
+const POOL_WHOSE = POOL_NETWORKS.length > 1 ? "each network's" : "the network's";
 
 export const metadata: Metadata = {
   title: "Whitepaper",
   alternates: { canonical: "/whitepaper" },
-  description: `Gloam whitepaper: private stablecoin payments on ${liveMainnetNames()}. Thesis, architecture, cryptography, what is new, how it compares, threat model and roadmap.`,
+  description: `Gloam whitepaper: private stablecoin payments on ${ALL_NETWORKS}. Thesis, architecture, cryptography, what is new, how it compares, threat model and roadmap.`,
 };
 
 const S: Record<string, WpSection> = {
@@ -77,7 +92,7 @@ export default function WhitepaperPage() {
           <dl className="mt-16 grid gap-x-10 gap-y-8 sm:mt-20 sm:grid-cols-3">
             {[
               { k: "Live on mainnet", v: "Since 21 October 2026" },
-              { k: "Networks", v: liveMainnetNames() },
+              { k: "Networks", v: ALL_NETWORKS },
               { k: "Status", v: "Public draft, updated as we ship" },
             ].map((f) => (
               <div key={f.k} className="border-t border-foreground pt-5">
@@ -109,6 +124,9 @@ export default function WhitepaperPage() {
                 public. Gloam makes them private and lets the payer prove exactly what someone needs to see. It is a
                 self-custodial vault on {liveMainnetNames()}, where stablecoins, and stock tokens on Robinhood Chain, are
                 held, paid and proven without a public balance sheet.
+                {POOL_NETWORKS.length
+                  ? ` On ${joinNames(POOL_NETWORKS)}, Gloam runs on ${POOL_WHOSE} own privacy pool instead, and that pool's prover makes the proof.`
+                  : ""}
               </p>
               <Pull>Private by default, provable on demand.</Pull>
               <p>
@@ -295,6 +313,16 @@ export default function WhitepaperPage() {
                   </p>
                 </>
               )}
+              {STARKNET_ENABLED && (
+                <>
+                  <Sub>{STARKNET_DOCS_NAME}</Sub>
+                  <p>
+                    Here Gloam runs on Starknet&apos;s shared privacy pool (STRK20) rather than its own vault.{" "}
+                    {STARKNET_DOCS_NOTE} Gloam&apos;s account layer keeps people&apos;s main wallets out of the pool,
+                    and its relay pays the network fee.
+                  </p>
+                </>
+              )}
               <FlowDiagram
                 title="Figure 3. How someone uses it"
                 subtitle="Real contracts. No simulated private fills."
@@ -477,7 +505,7 @@ export default function WhitepaperPage() {
 
             <Section s={S.product}>
               <p>
-                The app at <AppLink href="/app">gloam.trade/app</AppLink> runs on {liveMainnetNames()}.
+                The app at <AppLink href="/app">gloam.trade/app</AppLink> runs on {ALL_NETWORKS}.
               </p>
               <Terms
                 items={[
@@ -502,7 +530,7 @@ export default function WhitepaperPage() {
                   {
                     k: "Live",
                     on: true,
-                    v: `${liveMainnetsSinceText()}, on the same vault ${PQ_MAINNET ? "design, with post-quantum proofs since 9 December 2026" : "and the final ceremony keys"}: private add, pay and cash out, the relay, payroll, proofs, private agent payments, ${swapsPausedForMove() ? "" : "private swaps, "}deposit limits, no admin withdraw and timelocked rules.`,
+                    v: `${liveMainnetsSinceText()}, on the same vault ${PQ_MAINNET ? "design, with post-quantum proofs since 9 December 2026" : "and the final ceremony keys"}: private add, pay and cash out, the relay, payroll, proofs, private agent payments, ${swapsPausedForMove() ? "" : "private swaps, "}deposit limits, no admin withdraw and timelocked rules.${POOL_SINCE.length ? ` ${joinNames(POOL_SINCE)}, on ${POOL_WHOSE} own privacy pool: private add, pay, payroll and cash out.` : ""}`,
                   },
                   {
                     k: "Done",
