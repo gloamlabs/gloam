@@ -122,7 +122,8 @@ const memStorage = () => {
   await store.save(A.activityRecord({ network: "mainnet", kind: "pay", txHash: "0xaa", now: T0, block: 10, amount: 12_345_678n, to: BOB }));
   await store.save(A.activityRecord({ network: "mainnet", kind: "add", txHash: "0xbb", now: T0 + 1000, block: 20, amount: 2n * ONE }));
   const raw = m.get(key)!;
-  ok(raw.startsWith("gsnp1.") && !raw.includes("12345678") && !raw.includes("b0b") && !raw.includes("0xaa"), "sealed at rest: no amount, address or transaction readable");
+  // Bob as written in the clear (0xb0b or padded). A bare "b0b" turns up in random base64 about once in 570 runs.
+  ok(raw.startsWith("gsnp1.") && !raw.includes("12345678") && !/0x0*b0b/.test(raw) && !raw.includes("0xaa"), "sealed at rest: no amount, address or transaction readable");
   eq((await store.load()).map((r) => r.id), ["0xbb", "0xaa"], "newest first");
   await store.save(A.activityRecord({ network: "mainnet", kind: "pay", txHash: "0xaa", now: T0, block: 10, amount: 12_345_678n, to: BOB }));
   eq((await store.load()).length, 2, "the same transaction saved again is still one line");
