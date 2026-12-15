@@ -1,5 +1,11 @@
 export type ProveFile = { url: string; sha256: string };
 
+/** A post-quantum proof's files, per circuit (prover/artifacts PQ_CIRCUITS). */
+export type PqFileSet = Record<'shield' | 'transfer' | 'unshield', { prover: ProveFile; blob: ProveFile; wasm: ProveFile }>;
+
+/** What a proof cost: fetching its files, proving, and for post-quantum proofs their size and the WebAssembly memory they took. */
+export type ProofCost = { loadMs: number; proveMs: number; pq?: { proofs: number; proofBytes: number; wasmBytes: number } };
+
 export type ProveRequest = { wasm: ProveFile; zkey: ProveFile; input: Record<string, string | string[]> };
 
 export type Groth16Proof = { pi_a: string[]; pi_b: string[][]; pi_c: string[]; protocol: string; curve: string };
@@ -19,9 +25,11 @@ export type EngineRequest =
   | { op: 'ping' }
   | { op: 'makeNote'; amountWei: string; asset: string }
   | { op: 'openNote'; secret: string; amountWei: string; asset: string }
-  | { op: 'proveShield'; secret: string; commitment: string; amountWei: string; asset: string; files: { wasm: ProveFile; zkey: ProveFile } }
-  | ({ op: 'proveSend'; kind: SendKind; note: SpendNote; amountPayWei?: string; tag?: string; payNote?: string; asLink?: boolean; files: Files } & PoolRef)
-  | ({ op: 'proveCashOut'; note: SpendNote; to: string; tokens?: string[]; payMemo?: string | null; files: Files } & PoolRef)
+  | { op: 'proveShield'; secret: string; commitment: string; amountWei: string; asset: string; files: { wasm: ProveFile; zkey: ProveFile }; proofSystem?: 'groth16' | 'pq'; pq?: PqFileSet }
+  | ({ op: 'proveSend'; kind: SendKind; note: SpendNote; amountPayWei?: string; tag?: string; payNote?: string; asLink?: boolean; files: Files; pq?: PqFileSet } & PoolRef)
+  | ({ op: 'proveCashOut'; note: SpendNote; to: string; tokens?: string[]; payMemo?: string | null; files: Files; pq?: PqFileSet } & PoolRef)
+  /** One whole note moved from the old vault (the pool named) into the new one, through the move router. Nothing is sent. */
+  | ({ op: 'proveMove'; note: SpendNote; router: string; files: { unshield: Files }; pq: PqFileSet } & PoolRef)
   | ({ op: 'cashOutCheck'; to: string; tokens?: string[]; payMemo?: string | null } & PoolRef)
   | ({ op: 'leafOf'; commitment: string } & PoolRef)
   /** A pasted claim link, read back: the payment it holds, with its commitment and nullifier. */
@@ -41,11 +49,11 @@ export type EngineRequest =
   /** What a swap of a whole note gives now, or why it would stop. */
   | ({ op: 'swapQuote'; assetIn: string; assetOut: string; amountIn: string } & PoolRef)
   /** A private swap of one whole note: both new notes and the three proofs. Nothing is sent. */
-  | ({ op: 'proveSwap'; note: SpendNote; assetOut: string; quoteId?: string; files: { shield: Files; unshield: Files } } & PoolRef)
+  | ({ op: 'proveSwap'; note: SpendNote; assetOut: string; quoteId?: string; files: { shield: Files; unshield: Files }; pq?: PqFileSet } & PoolRef)
   /** Where a swap stands, from its recovery record. */
   | { op: 'swapOutcome'; recovery: unknown; rpc: string[] }
   /** Puts a swap's money waiting at its escrow back as its refund note: the relay call. Nothing is sent. */
-  | ({ op: 'proveSwapRefund'; recovery: unknown; files: Files } & PoolRef)
+  | ({ op: 'proveSwapRefund'; recovery: unknown; files: Files; pq?: PqFileSet } & PoolRef)
   /** A private name claim from one whole note: the relay call and its refund note. Nothing is sent. */
   | ({ op: 'proveNameClaim'; note: SpendNote; files: { shield: Files; unshield: Files } } & NameClaimFields & PoolRef)
   /** A name claim's waiting money put back as its refund note: the relay call. Nothing is sent. */
@@ -71,8 +79,8 @@ type Files = { wasm: ProveFile; zkey: ProveFile };
  * read over. `fromBlock` is the vault's deploy block (a tree read from the chain
  * starts there), `leaves` which of gloam.trade's public leaf lists seeds the tree
  * (the network's, its new vault's or its old one's), and `proofSystem` how the
- * vault checks spends: the engine makes Groth16 proofs only, and refuses to prove
- * a spend for a post-quantum vault.
+ * vault checks spends: Groth16 (the old vaults) or post-quantum (the new ones,
+ * proved with the files in the request's `pq`).
  */
 export type PoolRef = {
   chainId: number;
@@ -98,6 +106,20 @@ export type RelayBody =
   | { action: 'transfer'; chainId: number; pool?: Hex; proof: Hex; root: Hex; nullifier: Hex; commitments: [Hex, Hex] }
   | { action: 'unshield'; chainId: number; pool?: Hex; proof: Hex; root: Hex; nullifier: Hex; asset: Hex; to: Hex; amount: string };
 
+/** A move's relay body (web relayMove): the old note's unshield (Groth16) and the new note's shield (post-quantum). */
+export type MoveRelayBody = {
+  action: 'move';
+  chainId: number;
+  unshieldProof: Hex;
+  root: Hex;
+  nullifier: Hex;
+  asset: Hex;
+  amount: string;
+  newCommitment: Hex;
+  newAmount: string;
+  shieldProof: Hex;
+};
+
 /** A private swap's relay body (SDK buildSwapIntent relay, bigints as strings). */
 export type SwapRelayBody = { action: 'swap'; chainId: number; router: Hex } & Record<string, unknown>;
 
@@ -121,7 +143,7 @@ export type EngineAnswer = {
   ping: { pong: true; sdk: string };
   makeNote: { secret: Hex; commitment: Hex; nullifier: Hex };
   openNote: { commitment: Hex; nullifier: Hex };
-  proveShield: { proofBytes: Hex; publicSignals: string[]; loadMs: number; proveMs: number };
+  proveShield: { proofBytes: Hex; publicSignals: string[] } & ProofCost;
   proveSend: {
     relay: RelayBody;
     root: Hex;
@@ -134,10 +156,20 @@ export type EngineAnswer = {
     memo?: Hex;
     /** With asLink: the short claim link's body (gloam.trade/c#<body>). */
     claimBody?: string;
-    loadMs: number;
-    proveMs: number;
-  };
-  proveCashOut: { relay: RelayBody; root: Hex; nullifier: Hex; fee: { bps: number; fee: string; receives: string }; loadMs: number; proveMs: number };
+  } & ProofCost;
+  proveCashOut: { relay: RelayBody; root: Hex; nullifier: Hex; fee: { bps: number; fee: string; receives: string } } & ProofCost;
+  proveMove: {
+    relay: MoveRelayBody;
+    wallet: { to: Hex; data: Hex };
+    /** The new note in the new vault: saved before the relay gets anything. */
+    fresh: MadeNote;
+    nullifier: Hex;
+    root: Hex;
+    /** What the old vault keeps on the way out, and its rate. */
+    fee: string;
+    feeBps: number;
+    escrow: Hex;
+  } & ProofCost;
   cashOutCheck: { problem: string | null };
   leafOf: { found: boolean };
   warm: { loaded: number };
@@ -170,11 +202,9 @@ export type EngineAnswer = {
     amountOut: string;
     routerVersion: 1 | 2 | 3;
     deadline: string | null;
-    loadMs: number;
-    proveMs: number;
-  };
+  } & ProofCost;
   swapOutcome: { state: SwapOutcomeState; held?: string };
-  proveSwapRefund: { stop: SwapStop } | { relay: SwapRelayBody; wallet: { to: Hex; data: Hex }; loadMs: number; proveMs: number };
+  proveSwapRefund: { stop: SwapStop } | ({ relay: SwapRelayBody; wallet: { to: Hex; data: Hex } } & ProofCost);
   proveNameClaim: { relay: NameClaimRelayBody; wallet: { to: Hex; data: Hex }; refund: MadeNote; nullifier: Hex; escrow: Hex; loadMs: number; proveMs: number };
   proveNameRefund: { relay: NameClaimRelayBody; wallet: { to: Hex; data: Hex }; escrow: Hex; loadMs: number; proveMs: number };
   provePayment: { text: string; verifier: string; loadMs: number; proveMs: number };

@@ -35,3 +35,36 @@ export const CIRCUITS: Record<CircuitName, { wasm: File; zkey: File }> = {
     zkey: { url: `${GLOAM_ORIGIN}/circuits/final/shield_final.zkey`, sha256: '3054877c35e2e0e9f76c43aa4791ac2b3ac51b8967d51be2215e89c0a5fbb512' },
   },
 };
+
+/** The circuits a vault checks spends and deposits with: the post-quantum vaults prove these three. */
+export type PqCircuitName = 'shield' | 'transfer' | 'unshield';
+
+/** What a post-quantum proof of one circuit is made from. */
+export type PqFiles = { prover: File; blob: File; wasm: File };
+
+/**
+ * The post-quantum prover's files, the ones gloam.trade proves with
+ * (app/src/lib/pq/artifacts.ts, @gloamtrade/sdk PQ_ARTIFACTS, pq-core
+ * 242c9133): the prover compiled to WebAssembly, each circuit's .pqc blob, and
+ * the same circom witness generator the Groth16 proofs use. Checked against
+ * these fingerprints before use (scripts/selftest-pq.mts holds them to the SDK).
+ */
+const PQ_PROVER: File = { url: `${GLOAM_ORIGIN}/circuits/pq/pq_prover.wasm`, sha256: 'cb367438fb8c088440e6b19b9341edf16f36634bbb3de9b1168e9a46b5606ddb' };
+
+export const PQ_CIRCUITS: Record<PqCircuitName, PqFiles> = {
+  shield: {
+    prover: PQ_PROVER,
+    blob: { url: `${GLOAM_ORIGIN}/circuits/pq/shield.pqc`, sha256: '65f5a3c55fe865f412f05a0eddd418906b7b59c790dc913b6f3548d6b75a9518' },
+    wasm: CIRCUITS.shield.wasm,
+  },
+  transfer: {
+    prover: PQ_PROVER,
+    blob: { url: `${GLOAM_ORIGIN}/circuits/pq/transfer.pqc`, sha256: '55d5dd5e22b1891351e53c79525e9c8e70420cdd2dc65eee4d65e6c07e36eca8' },
+    wasm: CIRCUITS.transfer.wasm,
+  },
+  unshield: {
+    prover: PQ_PROVER,
+    blob: { url: `${GLOAM_ORIGIN}/circuits/pq/unshield.pqc`, sha256: '995b295f4bbecd38732b2bf106cc09ee0764c0f111bbff2a8ec0900c70c4f1ba' },
+    wasm: CIRCUITS.unshield.wasm,
+  },
+};

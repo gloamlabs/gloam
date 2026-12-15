@@ -9,6 +9,12 @@
  * circuit files (checked against their fingerprints by the proving runner).
  *
  * Requests are high level ({ op, ... }); bigints travel as decimal strings.
+ *
+ * Two proof systems, picked per vault as gloam.trade picks them (lib/proveClient):
+ * a request whose pool says proofSystem "pq" (each network's new vault) is proved
+ * with the post-quantum prover (SDK pqWasmBackend over pq_prover.wasm, pinned
+ * files from gloam.trade); the old vaults, proofs of payment and proofs of funds
+ * stay Groth16 (snarkjs, the runner).
  */
 import {
   SDK_VERSION,
@@ -52,6 +58,14 @@ import {
   SwapRefusedError,
   SWAP_ESCROW_INIT_CODE,
   refundAmountFor,
+  pqWasmBackend,
+  pqProver,
+  buildVaultMove,
+  VAULT_MOVE_ROUTER_ABI,
+  isReceiveTag,
+  isShortReceiveTag,
+  resolveReceiveTag,
+  ShortAddressError,
 } from '@gloamtrade/sdk';
 import { concatHex, createPublicClient, defineChain, encodeAbiParameters, encodeFunctionData, fallback, getContractAddress, http, keccak256, stringToBytes } from 'viem';
 
@@ -91,16 +105,111 @@ async function proveShield(req) {
   need(HEX32.test(req.secret) && HEX32.test(req.commitment), 'note');
   need(UINT.test(req.amountWei), 'amount');
   need(ADDR.test(req.asset), 'asset');
-  need(req.files && req.files.wasm && req.files.zkey, 'circuit files');
   const input = {
     commitment: hexToField(req.commitment).toString(),
     amount: BigInt(req.amountWei).toString(),
     asset: toField(BigInt(req.asset)).toString(),
     secret: hexToField(req.secret).toString(),
   };
-  if (typeof window.gloamProve !== 'function') throw new Error('The prover is not loaded');
-  const out = await window.gloamProve({ wasm: req.files.wasm, zkey: req.files.zkey, input });
-  return { proofBytes: packGroth16Proof(out.proof), publicSignals: out.publicSignals, loadMs: out.loadMs, proveMs: out.proveMs };
+  const timing = newTiming();
+  const out = await vaultProver(req, 'shield', req.files, timing)(input);
+  return { proofBytes: out.proofBytes, publicSignals: out.publicSignals, ...timingOut(timing) };
+}
+
+// ---------------------------------------------------------------- post-quantum proofs (web lib/pq, SDK pqWasmBackend)
+
+/**
+ * WebAssembly memories made while a post-quantum proof runs, so the app can say
+ * how much memory proving took (the dev screen, the selftest). Watching only
+ * reads each new instance's memory; nothing about instantiating changes.
+ */
+const wasmWatchers = new Set();
+(function watchWasm() {
+  const W = globalThis.WebAssembly;
+  if (!W || typeof W.instantiate !== 'function' || W.instantiate.gloamWatched) return;
+  const real = W.instantiate;
+  const watched = function (...args) {
+    return real.apply(W, args).then((r) => {
+      const inst = r && r.instance ? r.instance : r;
+      const mem = inst && inst.exports && inst.exports.memory;
+      if (mem && wasmWatchers.size) for (const w of wasmWatchers) w.push(mem);
+      return r;
+    });
+  };
+  watched.gloamWatched = true;
+  W.instantiate = watched;
+})();
+
+/** The prover's module, started once per page and kept for the next proofs (web lib/pq/backend). */
+let pqBackend = null;
+let pqProverMemory = null;
+
+async function pqBackendOf(proverFile) {
+  if (!pqBackend) {
+    const made = [];
+    wasmWatchers.add(made);
+    pqBackend = window
+      .gloamLoad(proverFile)
+      .then((bytes) => pqWasmBackend(bytes))
+      .then((b) => {
+        pqProverMemory = made[0] ?? null;
+        return b;
+      })
+      .finally(() => wasmWatchers.delete(made));
+    pqBackend.catch(() => {
+      pqBackend = null;
+    });
+  }
+  return pqBackend;
+}
+
+const newTiming = () => ({ loadMs: 0, proveMs: 0, pq: 0, proofBytes: 0, wasmBytes: 0 });
+/** What a proof cost, as the app shows it: files, proving, and for a post-quantum proof its size and the memory it took. */
+const timingOut = (t) => ({ loadMs: t.loadMs, proveMs: t.proveMs, ...(t.pq ? { pq: { proofs: t.pq, proofBytes: t.proofBytes, wasmBytes: t.wasmBytes } } : {}) });
+
+/**
+ * A post-quantum Prover for one circuit (SDK pqProver over pqWasmBackend): the
+ * prover, the circuit's .pqc blob and its witness generator, each fetched once
+ * and checked against its fingerprint by the runner (gloamLoad). The proof's
+ * randomness is drawn inside the SDK from crypto.getRandomValues; the witness
+ * holds the note's secret and is wiped from the module once the proof is made.
+ */
+function pqProverFor(files, circuit, timing) {
+  need(files && files.prover && files.blob && files.wasm, 'post-quantum circuit files');
+  if (typeof window.gloamLoad !== 'function') throw new Error('The prover is not loaded');
+  return async (input) => {
+    const t0 = performance.now();
+    const [backend, blob, wasm] = await Promise.all([pqBackendOf(files.prover), window.gloamLoad(files.blob), window.gloamLoad(files.wasm)]);
+    const t1 = performance.now();
+    const made = [];
+    wasmWatchers.add(made);
+    let out;
+    try {
+      out = await pqProver({ backend, circuit, load: async () => ({ blob, wasm }) })(input);
+    } finally {
+      wasmWatchers.delete(made);
+    }
+    timing.loadMs += Math.round(t1 - t0);
+    timing.proveMs += Math.round(performance.now() - t1);
+    timing.pq += 1;
+    timing.proofBytes = Math.max(timing.proofBytes, (out.proofBytes.length - 2) / 2);
+    const witnessBytes = made.reduce((m, mem) => Math.max(m, mem.buffer.byteLength), 0);
+    timing.wasmBytes = Math.max(timing.wasmBytes, (pqProverMemory ? pqProverMemory.buffer.byteLength : 0) + witnessBytes);
+    return out;
+  };
+}
+
+/**
+ * The Prover a vault takes for one circuit: post-quantum for a pool whose
+ * proofSystem is "pq" (req.pq holds the three circuits' files), else Groth16
+ * over the runner with `groth16Files`.
+ */
+function vaultProver(req, circuit, groth16Files, timing) {
+  if (req.proofSystem === 'pq') {
+    need(req.pq && typeof req.pq === 'object', 'post-quantum circuit files');
+    return pqProverFor(req.pq[circuit], circuit, timing);
+  }
+  return proverFor(groth16Files, timing);
 }
 
 // ---------------------------------------------------------------- spending (private send, cash out, secure)
@@ -150,13 +259,13 @@ function treeOf(req) {
 }
 
 /**
- * Spending proofs here are Groth16, which only the old vaults check. A vault that
- * checks post-quantum proofs would refuse them, so none is made for one (the app
- * says so before it asks; this is the backstop). Proofs of payment and funds are
+ * Private name claims go through the names registrar on the old vault, which
+ * checks Groth16 proofs; they are paused while balances move (web nameClaimRun),
+ * so none is proved for a post-quantum vault. Proofs of payment and funds are
  * checked off chain and are Groth16 on every vault, so they are not held to this.
  */
 function groth16Vault(req) {
-  if (req.proofSystem === 'pq') throw new Error("This vault checks post-quantum proofs, which the phone can't make yet. Use gloam.trade for it.");
+  if (req.proofSystem === 'pq') throw new Error('Private name claims are paused while balances move to the new vault.');
 }
 
 /**
@@ -215,6 +324,26 @@ const exportOf = (n) => ({ secret: n.secret, commitment: n.commitment, nullifier
 const utf8Hex = (text) => '0x' + Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /**
+ * The whole Gloam address a payment is sealed to (SDK resolveReceiveTag): a
+ * gloamr1 or post-quantum gloamr2 address as it is, a short gloamr3 address read
+ * from where its keys are written on Base and checked. Refused before anything is
+ * proved when it is none of these or does not resolve.
+ */
+async function payableTag(input) {
+  need(typeof input === 'string' && input.length < 4000, 'Gloam address');
+  const t = input.trim();
+  if (!isReceiveTag(t) && !isShortReceiveTag(t)) throw new Error("That isn't a Gloam address. Check it and try again.");
+  try {
+    return await resolveReceiveTag(t);
+  } catch (e) {
+    if (e instanceof ShortAddressError) {
+      throw new Error(e.code === 'unreachable' ? "Could not read this Gloam address's keys right now. Try again in a minute." : "This short Gloam address doesn't lead to an address. Ask for the whole one.");
+    }
+    throw new Error("That isn't a Gloam address. Check it and try again.");
+  }
+}
+
+/**
  * A private send from one note, as gloam.trade makes it (MoveView onPrivateSend,
  * lib/cashOutSplit, lib/claimSweep): the transfer proof over the note's path,
  * the payment and change notes, and the relay request.
@@ -226,23 +355,24 @@ const utf8Hex = (text) => '0x' + Array.from(new TextEncoder().encode(text), (b) 
  *  kind "sweep": securing a received payment: all of it to a fresh note, zero change.
  */
 async function proveSend(req) {
-  groth16Vault(req);
   const note = await spendNote(req);
   need(['pay', 'self', 'sweep'].includes(req.kind), 'kind');
   const amountIn = BigInt(note.amountWei);
   const amountPay = req.kind === 'sweep' ? amountIn : (need(UINT.test(req.amountPayWei), 'amount'), BigInt(req.amountPayWei));
   need(amountPay > 0n && amountPay <= amountIn, 'amount (more than this balance holds)');
-  if (req.kind === 'pay' && req.tag != null) need(typeof req.tag === 'string' && req.tag.startsWith('gloamr1.'), 'Gloam address');
   need(!(req.asLink && (req.kind !== 'pay' || req.tag)), 'a link pays no Gloam address');
+  // A Gloam address (gloamr1, gloamr2 or a short gloamr3), resolved before anything is proved.
+  const tag = req.kind === 'pay' && req.tag != null ? await payableTag(req.tag) : null;
+  const timing = newTiming();
+  const prove = vaultProver(req, 'transfer', req.files, timing);
   const path = await pathFor(req, note.commitment);
-  const timing = { loadMs: 0, proveMs: 0 };
   const intent = await buildPrivateSendIntent({
     secretHex: note.secret,
     amountInWei: amountIn,
     amountPayWei: amountPay,
     asset: note.asset,
     path,
-    prove: proverFor(req.files, timing),
+    prove,
     poolAddress: req.pool,
     chainId: req.chainId,
     ...(req.kind === 'pay' ? { paySeed: randomNoteSeed().seed } : {}),
@@ -255,8 +385,7 @@ async function proveSend(req) {
     paymentCommitment: commitments[0],
     payment: exportOf(intent.paymentNote),
     change: exportOf(intent.changeNote),
-    loadMs: timing.loadMs,
-    proveMs: timing.proveMs,
+    ...timingOut(timing),
   };
   // A claim link: the payment in a short link anyone can open (web lib/claimLink claimLinkFor, SDK encodeShortClaim).
   if (req.kind === 'pay' && req.asLink) {
@@ -273,7 +402,7 @@ async function proveSend(req) {
     if (!body) throw new Error('This payment cannot be put in a link.');
     out.claimBody = body;
   }
-  if (req.kind === 'pay' && req.tag) {
+  if (tag) {
     const text = typeof req.payNote === 'string' ? cleanPaymentNote(req.payNote) : '';
     const pack = encodeNotePackage({
       pool: req.pool,
@@ -285,7 +414,7 @@ async function proveSend(req) {
       ...(text ? { note: text } : {}),
       ...(intent.paymentNote.seed ? { seed: intent.paymentNote.seed } : {}),
     });
-    const sealed = await sealToReceiveTag(pack, req.tag);
+    const sealed = await sealToReceiveTag(pack, tag);
     out.sealed = sealed;
     out.memo = utf8Hex(sealed);
   }
@@ -306,20 +435,20 @@ function cashOutProblem(req) {
  * address receives.
  */
 async function proveCashOut(req) {
-  groth16Vault(req);
   const note = await spendNote(req);
   const problem = cashOutProblem(req);
   if (problem) throw new Error(problem);
   const client = clientOf(req.chainId, req.rpc);
+  const timing = newTiming();
+  const prove = vaultProver(req, 'unshield', req.files, timing);
   const path = await pathFor(req, note.commitment);
-  const timing = { loadMs: 0, proveMs: 0 };
   const intent = await buildUnshieldIntent({
     secretHex: note.secret,
     amountWei: BigInt(note.amountWei),
     asset: note.asset,
     to: req.to.trim(),
     path,
-    prove: proverFor(req.files, timing),
+    prove,
     poolAddress: req.pool,
     chainId: req.chainId,
   });
@@ -330,8 +459,80 @@ async function proveCashOut(req) {
     root,
     nullifier,
     fee: { bps: fee.feeBps, fee: fee.fee.toString(), receives: fee.receives.toString() },
-    loadMs: timing.loadMs,
-    proveMs: timing.proveMs,
+    ...timingOut(timing),
+  };
+}
+
+// ---------------------------------------------------------------- moving to the new vault (web lib/vaultMoveApp, SDK buildVaultMove)
+
+const OLD_FEE_ABI = [
+  { type: 'function', name: 'withdrawFeeBps', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint16' }] },
+  { type: 'function', name: 'feeRecipient', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
+];
+
+/** The old vault's cash-out fee as a move pays it (web readOldVaultFeeBps): 0 with no fee recipient, or on a vault from before the fee. */
+async function oldVaultFeeBps(client, pool) {
+  let bps;
+  try {
+    bps = Number(await client.readContract({ address: pool, abi: OLD_FEE_ABI, functionName: 'withdrawFeeBps' }));
+  } catch {
+    return 0;
+  }
+  const to = await client.readContract({ address: pool, abi: OLD_FEE_ABI, functionName: 'feeRecipient' });
+  return /^0x0{40}$/i.test(to) ? 0 : bps;
+}
+
+/**
+ * One whole note moved from a network's old vault into its new one, in one call
+ * to the move router (GloamVaultMigrate.migrate): a fresh note for what arrives,
+ * its shield proof for the new vault (post-quantum), and the old note's unshield
+ * proof (Groth16) to this move's escrow, read from the router itself. The old
+ * vault keeps its cash-out fee on the way out, read live. `req` names the OLD
+ * vault (its tree holds the note). Nothing is sent: the app saves the fresh note
+ * before the relay gets `relay`.
+ */
+async function proveMove(req) {
+  const note = await spendNote(req);
+  need(ADDR.test(req.router), 'move router');
+  need(req.files && req.files.unshield, 'circuit files');
+  need(req.pq && req.pq.shield, 'post-quantum circuit files');
+  const client = clientOf(req.chainId, req.rpc);
+  const feeBps = await oldVaultFeeBps(client, req.pool);
+  const path = await pathFor(req, note.commitment);
+  const timing = newTiming();
+  const move = await buildVaultMove({
+    router: req.router,
+    secretHex: note.secret,
+    amount: BigInt(note.amountWei),
+    asset: note.asset,
+    path,
+    feeBps,
+    escrowFor: (k) => client.readContract({ address: req.router, abi: VAULT_MOVE_ROUTER_ABI, functionName: 'escrowFor', args: [k.nullifier, k.asset, k.amountIn, k.commitment, k.amountOut] }),
+    proveUnshield: proverFor(req.files.unshield, timing),
+    proveShield: pqProverFor(req.pq.shield, 'shield', timing),
+  });
+  const [spend, deposit] = move.call.args;
+  return {
+    relay: {
+      action: 'move',
+      chainId: req.chainId,
+      unshieldProof: spend.proof,
+      root: spend.root,
+      nullifier: spend.nullifier,
+      asset: spend.asset,
+      amount: String(spend.amount),
+      newCommitment: deposit.commitment,
+      newAmount: String(deposit.amount),
+      shieldProof: deposit.proof,
+    },
+    wallet: { to: move.call.to, data: move.call.data },
+    fresh: exportOf({ ...move.newNote, amountWei: move.newNote.amount }),
+    nullifier: move.nullifier,
+    root: move.root,
+    fee: String(move.fee),
+    feeBps,
+    escrow: move.escrow,
+    ...timingOut(timing),
   };
 }
 
@@ -636,13 +837,12 @@ async function swapQuote(req) {
  * both new notes before it hands `relay` to the Gloam relay.
  */
 async function proveSwap(req) {
-  groth16Vault(req);
   const note = await spendNote(req);
   need(ADDR.test(req.assetOut), 'coin');
   need(req.files && req.files.shield && req.files.unshield, 'circuit files');
   const client = clientOf(req.chainId, req.rpc);
   const path = await pathFor(req, note.commitment);
-  const timing = { loadMs: 0, proveMs: 0 };
+  const timing = newTiming();
   const given = typeof req.quoteId === 'string' ? quotes.get(req.quoteId) : undefined;
   let intent;
   try {
@@ -654,8 +854,8 @@ async function proveSwap(req) {
       path,
       assetOut: req.assetOut,
       ...(given ? { quote: given } : {}),
-      shieldProver: proverFor(req.files.shield, timing),
-      unshieldProver: proverFor(req.files.unshield, timing),
+      shieldProver: vaultProver(req, 'shield', req.files.shield, timing),
+      unshieldProver: vaultProver(req, 'unshield', req.files.unshield, timing),
     });
   } catch (e) {
     if (e instanceof SwapRefusedError) throw new Error(e.message);
@@ -674,8 +874,7 @@ async function proveSwap(req) {
     amountOut: String(intent.plan.amountOut),
     routerVersion: intent.plan.routerVersion,
     deadline: intent.plan.deadline == null ? null : String(intent.plan.deadline),
-    loadMs: timing.loadMs,
-    proveMs: timing.proveMs,
+    ...timingOut(timing),
   };
 }
 
@@ -687,13 +886,12 @@ async function proveSwap(req) {
  * comes back as `stop`, never thrown.
  */
 async function proveSwapRefund(req) {
-  groth16Vault(req);
   const rec = parseSwapRecovery(req.recovery);
   need(rec.chainId === req.chainId && ADDR.test(req.pool) && rec.pool.toLowerCase() === req.pool.toLowerCase(), 'network');
-  const timing = { loadMs: 0, proveMs: 0 };
+  const timing = newTiming();
   let call;
   try {
-    call = await buildSwapRefund(rec, { client: clientOf(rec.chainId, req.rpc), shieldProver: proverFor(req.files, timing) });
+    call = await buildSwapRefund(rec, { client: clientOf(rec.chainId, req.rpc), shieldProver: vaultProver(req, 'shield', req.files, timing) });
   } catch (e) {
     if (e instanceof SwapRefusedError) return { stop: stopOf(e) };
     throw e;
@@ -701,8 +899,7 @@ async function proveSwapRefund(req) {
   return {
     relay: { action: 'swap', ...swapJson(call.relay.body) },
     wallet: { to: call.wallet.to, data: call.wallet.data },
-    loadMs: timing.loadMs,
-    proveMs: timing.proveMs,
+    ...timingOut(timing),
   };
 }
 
@@ -818,7 +1015,7 @@ async function proveNameClaim(req) {
   const says = await client.readContract({ address: req.registrar, abi: REGISTRAR_ABI, functionName: 'escrowFor', args: [key] });
   if (says.toLowerCase() !== escrow.toLowerCase()) throw new Error("This claim's address didn't check out, so nothing was proved. Try again.");
   const path = await pathFor(req, note.commitment);
-  const timing = { loadMs: 0, proveMs: 0 };
+  const timing = newTiming();
   const intent = await buildUnshieldIntent({
     secretHex: note.secret,
     amountWei: amount,
@@ -865,7 +1062,7 @@ async function proveNameRefund(req) {
   need(req.files && req.files.wasm, 'circuit files');
   const c = await noteCommitmentPoseidon(hexToField(r.secret), BigInt(r.amountWei), r.asset);
   need(fieldToHex(c).toLowerCase() === r.commitment.toLowerCase(), 'refund note (it does not open its commitment)');
-  const timing = { loadMs: 0, proveMs: 0 };
+  const timing = newTiming();
   const shield = await proverFor(req.files, timing)({
     commitment: c.toString(),
     amount: r.amountWei,
@@ -891,6 +1088,7 @@ const OPS = {
   proveShield,
   proveSend,
   proveCashOut,
+  proveMove,
   readClaim,
   provePayment,
   proveFunds,

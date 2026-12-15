@@ -9,8 +9,8 @@
  *  - the deposit proof checks out against the mainnet shield key (snarkjs), and
  *    against the live verifier Base's old vault uses (eth_call, read only), and a
  *    changed amount does not. Base's new vault checks post-quantum proofs, and
- *    its verifier does not take this Groth16 proof (why Add goes to gloam.trade)
- *  - a spend against a post-quantum vault is refused before anything is proved;
+ *    its verifier does not take this Groth16 proof (Add proves post-quantum there)
+ *  - a spend against a post-quantum vault without the post-quantum files is refused at once;
  *    each vault's tree comes from its own leaf list on gloam.trade (the new
  *    vault's, or the old one's with &vault=old), and a leaf of one vault is not
  *    found in the other
@@ -65,7 +65,7 @@ const ask = <K extends keyof EngineAnswer>(req: { op: K } & Record<string, unkno
 
 // 1. Round trip.
 const pong = await ask({ op: 'ping' });
-ok(pong.pong === true && pong.sdk === '0.11.1', `ping: ${JSON.stringify(pong)}`);
+ok(pong.pong === true && pong.sdk === '0.16.0', `ping: ${JSON.stringify(pong)}`);
 const refused = await ask({ op: 'nope' as 'ping' }).then(
   () => null,
   (e: Error) => e.message,
@@ -129,7 +129,8 @@ ok(pqVerifier !== '0x0000000000000000000000000000000000000000' && pqVerifier.toL
 const pqSays = await c.readContract({ address: pqVerifier, abi: verifierAbi, functionName: 'verify', args: [made.proofBytes as Hex, inputs] }).catch(() => false);
 ok(pqSays === false, "the new vault's verifier does not take the phone's Groth16 proof");
 
-// 4. Since the move: the new vault's spends need post-quantum proofs, so the engine refuses them before proving.
+// 4. Since the move: the new vault's spends need post-quantum proofs. Without the post-quantum files the engine refuses
+// at once; with them it proves (scripts/selftest-pq.mts checks those proofs against the vault's verifier).
 const pqNote = { secret: note.secret, commitment: note.commitment, amountWei: amount.toString(), asset: usdc.address };
 for (const op of ['proveSend', 'proveCashOut'] as const) {
   const t1 = Date.now();
@@ -137,7 +138,7 @@ for (const op of ['proveSend', 'proveCashOut'] as const) {
     () => null,
     (e: Error) => e.message,
   );
-  ok(said && /post-quantum/.test(said) && Date.now() - t1 < 2000, `${op} against the new vault is refused at once (${said})`);
+  ok(said && /post-quantum circuit files/.test(said) && Date.now() - t1 < 2000, `${op} against the new vault without its files is refused at once (${said})`);
 }
 
 // Each vault's tree from its own leaf list: a leaf of the old vault is found there and not in the new one, and the other way round.

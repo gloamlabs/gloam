@@ -3,7 +3,8 @@ import { SNARKJS_SOURCE } from './snarkjs.generated';
 
 /**
  * The proving page: snarkjs plus a small runner, the same groth16 fullProve
- * gloam.trade runs in the browser. On a phone it lives in a hidden WebView
+ * gloam.trade runs in the browser, and the money engine, which makes the
+ * post-quantum proofs with the same files and the prover's WebAssembly. On a phone it lives in a hidden WebView
  * (WKWebView / Android WebView have WebAssembly; Hermes does not); on the web
  * preview it runs in the page itself.
  *
@@ -35,6 +36,8 @@ export const RUNNER = `
     p.catch(function () { files.delete(key); });
     return p;
   }
+  // The money engine proves post-quantum from the same checked files (scripts/engine/entry.mjs pqProverFor).
+  window.gloamLoad = load;
   window.gloamWarm = function (list) {
     return Promise.all(list.map(load)).then(function () { return { loaded: list.length }; });
   };

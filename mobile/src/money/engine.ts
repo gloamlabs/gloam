@@ -5,13 +5,16 @@
  * process, and never sent to any server. Only the public circuit files are
  * fetched, checked against their fingerprints (prover/artifacts.ts).
  */
-import { CIRCUITS } from './prover/artifacts';
+import { CIRCUITS, PQ_CIRCUITS } from './prover/artifacts';
 import { ask } from './prover/run';
 import type { EngineAnswer, NameClaimFields, PoolRef, SendKind, SpendNote } from './prover/types';
 
 type Hex = `0x${string}`;
 
 export type MadeNote = EngineAnswer['makeNote'];
+
+/** The post-quantum files a request carries when its vault checks post-quantum proofs. */
+const pqOf = (pool: PoolRef) => (pool.proofSystem === 'pq' ? { pq: PQ_CIRCUITS } : {});
 
 export const engine = {
   /** The engine is up, and which SDK it carries. */
@@ -20,9 +23,17 @@ export const engine = {
   makeNote: (amountWei: bigint, asset: string) => ask({ op: 'makeNote', amountWei: amountWei.toString(), asset }),
   /** The commitment and nullifier a secret opens for this amount and asset. */
   openNote: (secret: string, amountWei: bigint, asset: string) => ask({ op: 'openNote', secret, amountWei: amountWei.toString(), asset }),
-  /** The shieldBound proof that this note's commitment binds its amount and asset. */
-  proveShield: (note: { secret: Hex; commitment: Hex }, amountWei: bigint, asset: string) =>
-    ask({ op: 'proveShield', secret: note.secret, commitment: note.commitment, amountWei: amountWei.toString(), asset, files: CIRCUITS.shield }),
+  /** The shieldBound proof that this note's commitment binds its amount and asset, in the proof system of the vault it goes into. */
+  proveShield: (note: { secret: Hex; commitment: Hex }, amountWei: bigint, asset: string, proofSystem: 'groth16' | 'pq' = 'groth16') =>
+    ask({
+      op: 'proveShield',
+      secret: note.secret,
+      commitment: note.commitment,
+      amountWei: amountWei.toString(),
+      asset,
+      files: CIRCUITS.shield,
+      ...(proofSystem === 'pq' ? { proofSystem, pq: PQ_CIRCUITS } : {}),
+    }),
   /** A private send from `note` (pay, a cash out's split, or securing a received payment): proof, notes and the relay request. */
   proveSend: (pool: PoolRef, kind: SendKind, note: SpendNote, opts: { amountPayWei?: bigint; tag?: string; payNote?: string; asLink?: boolean } = {}) =>
     ask({
@@ -35,14 +46,33 @@ export const engine = {
       ...(opts.payNote ? { payNote: opts.payNote } : {}),
       ...(opts.asLink ? { asLink: true } : {}),
       files: CIRCUITS.transfer,
+      ...pqOf(pool),
     }),
   /** A cash out of a whole note to `to`, with the vault's fee read live. */
   proveCashOut: (pool: PoolRef, note: SpendNote, to: string, extra: { tokens?: string[]; payMemo?: string | null } = {}) =>
-    ask({ op: 'proveCashOut', ...pool, note, to, ...extra, files: CIRCUITS.unshield }),
+    ask({ op: 'proveCashOut', ...pool, note, to, ...extra, files: CIRCUITS.unshield, ...pqOf(pool) }),
+  /** One whole note moved from the old vault (`oldPool`) into the new one through `router`: the new note and both proofs. Nothing is sent. */
+  proveMove: (oldPool: PoolRef, note: SpendNote, router: string) => ask({ op: 'proveMove', ...oldPool, note, router, files: { unshield: CIRCUITS.unshield }, pq: PQ_CIRCUITS }),
   /** Why a cash out to `to` would be lost, or null. */
   cashOutCheck: (pool: PoolRef, to: string, extra: { tokens?: string[]; payMemo?: string | null } = {}) => ask({ op: 'cashOutCheck', ...pool, to, ...extra }),
-  /** Fetches and checks every circuit file now (about 13.5 MB, cached by the WebView), so the first send or add doesn't wait. */
-  warm: () => ask({ op: 'warm', files: [CIRCUITS.transfer.wasm, CIRCUITS.transfer.zkey, CIRCUITS.shield.wasm, CIRCUITS.shield.zkey, CIRCUITS.unshield.wasm, CIRCUITS.unshield.zkey] }),
+  /**
+   * Fetches and checks the circuit files now (cached by the WebView), so the first send or add doesn't wait:
+   * the post-quantum prover, its three circuits and their witness generators (about 7 MB) and, with `old`, the Groth16 keys the old vaults take (about 7 MB more).
+   */
+  warm: (opts: { old?: boolean } = {}) =>
+    ask({
+      op: 'warm',
+      files: [
+        PQ_CIRCUITS.shield.prover,
+        PQ_CIRCUITS.shield.blob,
+        PQ_CIRCUITS.transfer.blob,
+        PQ_CIRCUITS.unshield.blob,
+        CIRCUITS.transfer.wasm,
+        CIRCUITS.shield.wasm,
+        CIRCUITS.unshield.wasm,
+        ...(opts.old ? [CIRCUITS.transfer.zkey, CIRCUITS.shield.zkey, CIRCUITS.unshield.zkey] : []),
+      ],
+    }),
   /** A pasted claim link, read back (short links; older long ones open on gloam.trade). */
   readClaim: (text: string) => ask({ op: 'readClaim', text }),
   /** A proof of payment (gloampay1:) for a payment this account holds, for one named reader until an expiry. */
@@ -63,11 +93,11 @@ export const engine = {
   swapQuote: (pool: PoolRef, assetIn: string, assetOut: string, amountIn: bigint) => ask({ op: 'swapQuote', ...pool, assetIn, assetOut, amountIn: amountIn.toString() }),
   /** A private swap of one whole note: the new note, the refund note and the three proofs. Nothing is sent. */
   proveSwap: (pool: PoolRef, note: SpendNote, assetOut: string, quoteId?: string) =>
-    ask({ op: 'proveSwap', ...pool, note, assetOut, ...(quoteId ? { quoteId } : {}), files: { shield: CIRCUITS.shield, unshield: CIRCUITS.unshield } }),
+    ask({ op: 'proveSwap', ...pool, note, assetOut, ...(quoteId ? { quoteId } : {}), files: { shield: CIRCUITS.shield, unshield: CIRCUITS.unshield }, ...pqOf(pool) }),
   /** Where a swap stands, from its recovery record. */
   swapOutcome: (recovery: unknown, rpc: string[]) => ask({ op: 'swapOutcome', recovery, rpc }),
   /** Puts a swap's money waiting at its escrow back as its refund note: the relay call, or why not. Nothing is sent. */
-  proveSwapRefund: (pool: PoolRef, recovery: unknown) => ask({ op: 'proveSwapRefund', ...pool, recovery, files: CIRCUITS.shield }),
+  proveSwapRefund: (pool: PoolRef, recovery: unknown) => ask({ op: 'proveSwapRefund', ...pool, recovery, files: CIRCUITS.shield, ...pqOf(pool) }),
   /** A private name claim from one whole note: the relay call and its refund note. Nothing is sent. */
   proveNameClaim: (pool: PoolRef, note: SpendNote, claim: NameClaimFields) =>
     ask({ op: 'proveNameClaim', ...pool, note, ...claim, files: { shield: CIRCUITS.shield, unshield: CIRCUITS.unshield } }),
