@@ -23,7 +23,7 @@ import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
 import { SuccessModal } from "./SuccessModal";
 import { TokenLogo } from "./TokenLogo";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
-import { StarknetClaimCard, StarknetClaimLead, StarknetPayOrLink, useStarknetClaimInHash } from "./StarknetLinks";
+import { StarknetClaimCard, StarknetClaimLead, StarknetClaimWaiting, StarknetPayOrLink, useStarknetClaimInTab, useStarknetClaimWaiting } from "./StarknetLinks";
 import { StarknetRequestBanner, StarknetRequestCard, StarknetRequestLead, useStarknetRequestInHash } from "./StarknetRequests";
 import { requestAmountText, type StarknetRequest, type StarknetRequestOnPay } from "@/lib/starknetPrivacy/requestLink";
 import { StarknetCashOutNetPicker, StarknetCashOutTo, cashOutDestinations, type StarknetCashOutNet } from "./StarknetCashOutTo";
@@ -96,6 +96,7 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
           {missing} is not on Starknet yet. Here is what Gloam does on Starknet.
         </p>
       )}
+      <StarknetClaimWaiting />
       <QuickRow actions={STARKNET_VAULT_ACTIONS} blockedFor={blockedFor} />
 
       {!address ? (
@@ -158,10 +159,13 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
 
 export function StarknetVaultPanel({ id, onReceive }: { id: VaultActionId; onReceive: () => void }) {
   const sn = useStarknet();
-  // A claim link in the address bar (#sn=...), locked with a phrase or not.
-  const link = useStarknetClaimInHash();
+  // A claim link in the address bar (#sn=...), locked with a phrase or not, or the one this tab
+  // kept when the bar lost it while signing in or opening the account (lib/starknetPrivacy/claimKeep).
+  const link = useStarknetClaimInTab();
   // A request link (#snreq=...): Pay pays the first listed token, so a request names that one.
   const request = useStarknetRequestInHash(STARKNET_NETWORK, 1);
+  // A new wallet's sheet sends its maker back here, to the claim, while Gloam's relay can send it.
+  useStarknetClaimWaiting(id === "receive" && Boolean(link) && Boolean(sn?.relay?.on && sn.relay.funded));
   if (!sn) return null;
   if (!sn.address || !sn.token) {
     const lead =

@@ -43,6 +43,7 @@ import type { StarknetActivityRecord } from "@/lib/starknetPrivacy/activity";
 import type { StarknetHistoryReader } from "@/lib/starknetPrivacy/activityHistory";
 import type { ClaimResult, LinkHolding } from "@/lib/starknetPrivacy/claim";
 import { isStarknetClaimHash, type StarknetLinkKey } from "@/lib/starknetPrivacy/claimLink";
+import { dropStarknetClaim, keepStarknetClaim, starknetClaimBodyFromHash } from "@/lib/starknetPrivacy/claimKeep";
 import { bridgeChain } from "@/lib/bridge";
 import type { RouteStop } from "./RouteStream";
 
@@ -248,9 +249,13 @@ const STEPS: Record<Exclude<StarknetTaskKind, "refresh">, string[]> = {
 export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   const { starknet, selectStarknet } = useNetwork();
   const on = STARKNET_ENABLED && starknet;
-  // A Starknet claim link opens on Starknet, whatever network was picked here.
+  // A Starknet claim link opens on Starknet, whatever network was picked here, and is kept for
+  // the tab at once (lib/starknetPrivacy/claimKeep): signing in or opening the account may leave the address bar.
   useEffect(() => {
-    if (STARKNET_ENABLED && !starknet && isStarknetClaimHash(window.location.hash)) selectStarknet();
+    if (!STARKNET_ENABLED || !isStarknetClaimHash(window.location.hash)) return;
+    const body = starknetClaimBodyFromHash(window.location.hash);
+    if (body) keepStarknetClaim(body);
+    if (!starknet) selectStarknet();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival, by the link in the address bar
   }, []);
   const account = useAppAccount();
@@ -328,6 +333,8 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       onForgetClaim(() => {
         kept.clear();
         restoredFor.current = null;
+        // a claim link this tab kept goes too, so the next person here never sees it
+        dropStarknetClaim();
         const db = starknetKeepDb();
         if (db) void forgetStarknetAccount(db).catch(() => {});
       }),

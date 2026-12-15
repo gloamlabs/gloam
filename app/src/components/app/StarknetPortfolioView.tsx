@@ -5,7 +5,9 @@
  * private balance as the hero with its four moves, what sits on the Starknet
  * account in public (not private yet), the account's activity
  * (StarknetActivity), and the private account's address to share. Before the
- * private account is open, the open-your-account card (StarknetGate).
+ * private account is open, the open-your-account card (StarknetGate). A claim
+ * link opened in this tab and not claimed yet shows the way back to it first
+ * (StarknetClaimWaiting), so signing in through Home never loses it.
  */
 import { IntentLink } from "@/components/IntentLink";
 import { useHideAmounts } from "@/lib/hideAmounts";
@@ -19,12 +21,13 @@ import { useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetError, StarknetGate, StarknetPrivacyNote, starkAmount } from "./StarknetParts";
 import { FitText } from "@/components/ui/FitText";
 import { StarknetActivity } from "./StarknetActivity";
+import { StarknetClaimWaiting } from "./StarknetLinks";
 
 export function StarknetPortfolioView() {
   const sn = useStarknet();
   const [hidden] = useHideAmounts();
   if (!sn) return null;
-  if (!sn.address || !sn.token) return <StarknetGate />;
+  if (!sn.address || !sn.token) return <StarknetGate lead={<StarknetClaimWaiting />} />;
   const { token } = sn;
   const loading = sn.privateBalance === null;
   const hasPrivate = (sn.privateBalance ?? 0n) > 0n;
@@ -34,6 +37,7 @@ export function StarknetPortfolioView() {
 
   return (
     <div className="space-y-5">
+      <StarknetClaimWaiting />
       <section className="gl-card relative overflow-hidden">
         <SealedField tone="soft" />
         <div className="relative z-[1] max-sm:p-6 sm:p-8 lg:p-10">

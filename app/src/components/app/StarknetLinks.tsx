@@ -14,17 +14,24 @@
  *  - StarknetSentLinks: the links this account sent, whether each is still
  *    waiting, Copy, and Take back for one nobody used.
  *  - StarknetClaimCard: the claim a link opens, on Receive. A link locked with
- *    a phrase (lib/claimLock) asks for it first and opens on this device.
+ *    a phrase (lib/claimLock) asks for it first and opens on this device. The
+ *    link is kept for the tab (lib/starknetPrivacy/claimKeep), so signing in and
+ *    opening a private account on the way never lose it, and a link that is
+ *    empty always says so (LINK_EMPTY) instead of leaving Receive blank.
+ *  - StarknetClaimWaiting: the way back to that claim from Home and the Vault.
  *
  * What shows on Starknet, said once: paying a link shows its one-time account
  * (it is new, so the payment opens a channel to it), never who paid; a claim
  * shows the claimer's private account (each link is a new payer to it, so its
  * payment opens a channel), never which link it came from or how much.
  */
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { linkFromHash, unlockClaimBody, type StarknetClaim, type StarknetLinkRead, type StarknetLockedClaim } from "@/lib/starknetPrivacy/claimLink";
+import { appClaimPathFor, claimBody, unlockClaimBody, type StarknetClaim, type StarknetLinkRead, type StarknetLockedClaim } from "@/lib/starknetPrivacy/claimLink";
+import { dropStarknetClaim, starknetClaimInTab } from "@/lib/starknetPrivacy/claimKeep";
 import { hasPhrase } from "@/lib/claimLock";
-import { claimMessage, linkStanding, type ClaimResult, type LinkHolding } from "@/lib/starknetPrivacy/claim";
+import { setClaimWaiting } from "@/lib/claimLinkStore";
+import { claimMessage, holdingMessage, linkStanding, type ClaimResult, type LinkHolding } from "@/lib/starknetPrivacy/claim";
 import { newRun, runOpen, runPayroll, type PayrollRun } from "@/lib/starknetPrivacy/payroll";
 import { isLockedLink, sentLinkKey, sentLinkUrl, type StarknetSentLink } from "@/lib/starknetPrivacy/sentLinks";
 import type { StarknetToken } from "@/lib/starknetPrivacy/config";
@@ -490,16 +497,53 @@ export function StarknetSentLinks({ links, token, refreshKey = 0 }: { links: Sta
   );
 }
 
-/** The claim in the address bar (a "#sn=" link, locked or not), read once on arrival and on each new link. */
-export function useStarknetClaimInHash(): StarknetLinkRead | null {
+/**
+ * The claim link in this tab (a "#sn=" link, locked or not): the one in the
+ * address bar, or the one this tab kept when the bar lost it on the way
+ * (signing in, opening a private account). Read on arrival and on each new link.
+ */
+export function useStarknetClaimInTab(): StarknetLinkRead | null {
   const [link, setLink] = useState<StarknetLinkRead | null>(null);
   useEffect(() => {
-    const read = () => setLink(linkFromHash(window.location.hash));
+    const read = () => setLink(starknetClaimInTab(window.location.hash));
     read();
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
   return link;
+}
+
+/**
+ * While Receive holds a claim link that can be claimed here, the new wallet
+ * sheet (EmbeddedWalletFlow) sends a person who just made a wallet back to it,
+ * not to Add funds. Only on Receive, where closing the sheet shows the claim.
+ */
+export function useStarknetClaimWaiting(waiting: boolean): void {
+  useEffect(() => {
+    if (!waiting) return;
+    setClaimWaiting(true);
+    return () => setClaimWaiting(false);
+  }, [waiting]);
+}
+
+/** On Home and the Vault's overview while a claim link waits in this tab: the way back to it on Receive. */
+export function StarknetClaimWaiting() {
+  const link = useStarknetClaimInTab();
+  if (!link) return null;
+  const body = link.claim ? claimBody(link.claim) : link.locked.body;
+  return (
+    <section className="gl-card flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6" aria-labelledby="sn-claim-waiting">
+      <div className="min-w-0">
+        <p id="sn-claim-waiting" className="t-eyebrow">
+          A claim link
+        </p>
+        <p className="mt-1.5 text-[14px] leading-relaxed text-soft">You opened a claim link in this tab. Receive shows what it holds now.</p>
+      </div>
+      <Link href={appClaimPathFor(body)} className="btn btn-ink shrink-0 max-sm:w-full">
+        Open the claim
+      </Link>
+    </section>
+  );
 }
 
 /** Above the open-your-account card when a claim link brought someone here. */
@@ -597,7 +641,8 @@ function OpenClaimCard({ claim }: { claim: StarknetClaim }) {
 
   if (!sn || !links || !token) return null;
   const done = result?.state === "claimed";
-  const said = result ? claimMessage(result) : holding && (!holding.open || holding.balance === 0n) ? claimMessage({ state: "empty", open: holding.open }) : null;
+  // Empty (claimed, taken back, or not paid yet): said as soon as the link is read, never a blank Receive.
+  const said = result ? claimMessage(result) : holding ? holdingMessage(holding) : null;
   const canClaim = Boolean(holding && holding.open && holding.balance > 0n) && !done && !wrongNetwork;
 
   return (
@@ -633,7 +678,10 @@ function OpenClaimCard({ claim }: { claim: StarknetClaim }) {
               .claim(claim, (at) => setStep(at))
               .then((r) => {
                 setResult(r);
-                if (r.state === "claimed") history.replaceState(null, "", window.location.pathname + window.location.search);
+                if (r.state === "claimed") {
+                  history.replaceState(null, "", window.location.pathname + window.location.search);
+                  dropStarknetClaim();
+                }
               })
               .catch((e: unknown) => setError(e instanceof Error ? e.message : "That didn't go through. Try again."))
               .finally(() => setWorking(false));

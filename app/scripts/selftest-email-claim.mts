@@ -484,7 +484,8 @@ test("Pay > Receive keeps the link it reads, brings it back once, and drops it o
 test("the new-wallet sheet goes back to a waiting claim while it is free, unless Add funds was asked for", () => {
   const flow = read("../src/components/app/EmbeddedWalletFlow.tsx");
   assert.match(flow, /const claimWaitingNow = useSyncExternalStore\(onClaimWaiting, claimWaiting, \(\) => false\);/);
-  assert.match(flow, /claimNext=\{claimFirstAfterWallet\(\{ waiting: claimWaitingNow, relayUp, fundingAsked \}\)\}/);
+  // `starknet`: a waiting Starknet claim link goes first whatever this network's relay says (selftest-starknet-claim-links)
+  assert.match(flow, /claimNext=\{claimFirstAfterWallet\(\{ waiting: claimWaitingNow, relayUp, fundingAsked, starknet \}\)\}/);
   assert.match(flow, /const relayUp = relayStatus\?\.chainId === network\.chainId && relayStatus\.up && relayPreferred\(\);/);
   // Add funds from the menu lasts until the sheet closes
   assert.match(flow, /setShowAddress\(false\);\s*\n\s*\/\/[^\n]*\n\s*setFundingAsked\(false\);\s*\n\s*\};/);
