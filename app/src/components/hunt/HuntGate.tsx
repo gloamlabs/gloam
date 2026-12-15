@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 /** Plain text with any https link made clickable. */
 function withLinks(text: string): ReactNode[] {
@@ -17,13 +17,23 @@ function withLinks(text: string): ReactNode[] {
 
 /**
  * The hidden page's riddle and answer box. The answer is checked on the server
- * (/api/hunt); nothing here knows it or what comes next.
+ * (/api/hunt); nothing here knows it or what comes next. The page is built
+ * ahead, so the visit is counted from here: the page's own path, sent once.
  */
-export function HuntGate({ title, riddle }: { title: string; riddle: string }) {
+export function HuntGate({ path, title, riddle }: { path: string; title: string; riddle: string }) {
   const [answer, setAnswer] = useState("");
   const [state, setState] = useState<"idle" | "checking" | "wrong" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetch("/api/hunt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visit: path }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }, [path]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();

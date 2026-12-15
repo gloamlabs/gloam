@@ -10,8 +10,9 @@
  *    with alternatives split by "|"; anything too long or not text never matches
  *  - the home page clue: the HTML comment can't be ended early and the console
  *    line can't break out of its <script>
- *  - the hidden page: only the configured path renders (a visit is counted),
- *    every other path 404s; a wrong answer gets nothing, the right one returns
+ *  - the hidden page: built at the configured path only (none while off),
+ *    every other path 404s; a visit is counted by the page's own report of
+ *    its path, never a wrong one; a wrong answer gets nothing, the right one returns
  *    the next clue, tries are rate limited per IP
  *  - the MCP step: a wrong key gets the usual gloam_info, the right key alone
  *    only how to bring the pieces, the right key with pieces 1 to 3 in order
@@ -81,7 +82,8 @@ const hunt = await import("../src/lib/hunt");
 const { POST } = await import("../src/app/api/hunt/route");
 const { callTool, TOOLS } = await import("../src/lib/mcpRemote/tools");
 const { HuntSourceClue } = await import("../src/components/hunt/HuntSourceClue");
-const { default: HuntPage } = await import("../src/app/hunt/[slug]/page");
+const huntPageModule = await import("../src/app/hunt/[slug]/page");
+const { default: HuntPage } = huntPageModule;
 const { prizeState } = await import("../src/lib/huntPrize");
 const { nullifierOfClaimLink } = await import("../src/lib/huntNullifier");
 const { buildNotePackage, encodeNotePackage } = await import("../src/lib/notePackage");
@@ -154,6 +156,8 @@ await test("off by default: nothing renders, nothing resolves, nothing answers",
     assert.equal(HuntSourceClue(), null, "the home page gets nothing");
     assert.equal(hunt.huntPagePath(), null);
     assert.equal(await openPage(PATH), "404", "the hidden page is a 404");
+    assert.deepEqual(huntPageModule.generateStaticParams(), [], "no path is built");
+    assert.equal((await post({ visit: PATH })).status, 404);
     assert.equal(hunt.huntRiddle(), null);
     assert.equal(hunt.checkRiddleAnswer(ANSWER), null);
     assert.equal(hunt.glimHuntReply(PHRASE), null);
@@ -261,6 +265,9 @@ await test("the hidden page path: only a plain slug, and only with the riddle, a
   env.HUNT_PATH_2 = `/${PATH}/`;
   assert.equal(hunt.huntPagePath(), PATH);
   assert.equal(await openPage(PATH), "page");
+  // built at that one path only; any other path is the built 404, no function
+  assert.equal(huntPageModule.dynamicParams, false);
+  assert.deepEqual(huntPageModule.generateStaticParams(), [{ slug: PATH }]);
   for (const other of [`${PATH}x`, PATH.toUpperCase(), "anything", ""]) assert.equal(await openPage(other), "404", other);
   for (const bad of ["ab", "../etc", "a/b", "has space", "-lead", "x".repeat(65), "q?x=1"]) {
     env.HUNT_PATH_2 = bad;
@@ -280,12 +287,20 @@ await test("the hidden page path: only a plain slug, and only with the riddle, a
 
 await test("the hidden page: visits counted as people, wrong answers get nothing, the right one the next clue", async () => {
   env.HUNT_CLUE_3 = "Next: talk to the bot.\\nSay the words.";
-  // every render above came from the same (stubbed, empty) request: one person
+  // the page is built ahead and counts nothing itself: HuntGate reports the visit
+  assert.equal((await hunt.readHuntProgress())!.page, 0, "rendering the page counts no one");
+  for (const ip of ["203.0.113.20", "203.0.113.20", "203.0.113.20"]) {
+    const r = await post({ visit: PATH }, ip);
+    assert.equal(r.status, 200);
+    assert.deepEqual(((await r.json()) as { data: unknown }).data, {});
+  }
   assert.equal((await hunt.readHuntProgress())!.page, 1, "distinct people, not visits");
-  await openPage(PATH);
-  assert.equal((await hunt.readHuntProgress())!.page, 1);
   await hunt.countHuntStep("page", hunt.huntSubject("ip", "203.0.113.21"));
   assert.equal((await hunt.readHuntProgress())!.page, 2);
+  for (const bad of [`${PATH}x`, "anything", "", 7, null]) {
+    assert.equal((await post({ visit: bad }, "203.0.113.22")).status, 404, String(bad));
+  }
+  assert.equal((await hunt.readHuntProgress())!.page, 2, "a wrong path counts no one");
 
   const wrong = await post({ answer: "privacy" }, "203.0.113.30");
   assert.equal(wrong.status, 200);
