@@ -703,7 +703,17 @@ export async function relaySend(input: {
     decision.kind === "deploy" ? "deploy" : decision.kind === "approve" ? "approve" : decision.setup ? "open" : sponsored ? "sponsored" : "move";
   const rate = await input.rate(kind);
   if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
+  if (rate === "limited") {
+    // A deploy or an open is held only by its count for this IP for the UTC day (5 by default), so
+    // "a little while" was wrong: it lifts at 00:00 UTC (15 Dec 2026, a second wallet opened from one place).
+    const day = kind === "deploy" || kind === "open";
+    return {
+      ok: false,
+      status: 429,
+      code: "rate_limited",
+      message: day ? "That's all the private accounts that can be opened from here today. Try again after 00:00 UTC." : "Too many requests. Try again in a little while.",
+    };
+  }
   if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." };
   const gone: RelaySendResult = { ok: false, status: 409, code: "first_add_gone", message: "Today's free first deposits are used up. Nothing was sent. Add again with Gloam's usual fee." };
   if (free) {

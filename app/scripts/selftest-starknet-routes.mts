@@ -321,6 +321,8 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   f = fakeChain();
   r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "limited" });
   ok(!r.ok && r.status === 429 && f.sent.length === 0, "over the limit: 429, nothing sent");
+  // A deploy or an open over this IP's count waits for the next UTC day: it says so, not "a little while".
+  ok(!r.ok && r.code === "rate_limited" && /opened from here today\. Try again after 00:00 UTC/.test(r.message), "a deploy over this IP's day says it lifts at 00:00 UTC");
   r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "unavailable" });
   ok(!r.ok && r.status === 503 && f.sent.length === 0, "no shared count: 503, nothing sent");
   f = fakeChain({ sendThrows: `RPC: starknet_addInvokeTransaction failed ${"x".repeat(400)}` });
