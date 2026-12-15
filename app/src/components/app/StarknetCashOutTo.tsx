@@ -22,6 +22,7 @@ import { Select, type SelectOption } from "@/components/ui/Select";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
 import { logoImg } from "@/lib/logoImage";
+import { useAppAccount } from "@/lib/demo";
 
 /** "starknet" cashes out on Starknet; a chain id cashes out there. */
 export type StarknetCashOutNet = "starknet" | number;
@@ -77,12 +78,22 @@ export function StarknetCashOutTo({
 }) {
   const sn = useStarknet()!;
   const id = useId();
-  const [to, setTo] = useState("");
+  const wallet = useAppAccount();
+  const svm = dest.kind === "svm";
+  // To an EVM network: the connected wallet, filled in once, as the EVM cash out starts on My wallet.
+  // Typing over it or clearing it is kept (it isn't filled again).
+  const mine = !svm && wallet.isConnected && wallet.address && isAddress(wallet.address) ? wallet.address : null;
+  const [to, setTo] = useState(() => mine ?? "");
+  const [filled, setFilled] = useState(Boolean(mine));
+  if (!filled && mine && to === "") {
+    setFilled(true);
+    setTo(mine);
+  }
   const [amount, setAmount] = useState("");
   const value = parseStarkAmount(amount, token.decimals);
   const info = sn.cctp?.destinations?.find((d) => d.domain === dest.domain) ?? null;
-  const svm = dest.kind === "svm";
   const toText = to.trim();
+  const isMine = mine !== null && toText.toLowerCase() === mine.toLowerCase();
   const validTo = svm ? solanaAddress(toText) !== null : isAddress(toText);
   // To Solana: Gloam's look at the address (a wallet? a USDC account yet?), for the fee and what can't be sent.
   const [sol, setSol] = useState<{ to: string; state: SolanaRecipientState } | null>(null);
@@ -154,12 +165,15 @@ export function StarknetCashOutTo({
           disabled={working}
           autoComplete="off"
           spellCheck={false}
-          onChange={(e) => setTo(e.target.value.trim())}
+          onChange={(e) => {
+            setFilled(true);
+            setTo(e.target.value.trim());
+          }}
           placeholder={svm ? "Solana address" : "0x..."}
           className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
         />
         <p className={`mt-1 min-h-5 text-[13px] ${badTo || notWallet ? "text-danger" : "text-mute"}`} role={badTo || notWallet ? "alert" : undefined}>
-          {badTo ? `That isn't an address on ${dest.name}` : (notWallet ?? " ")}
+          {badTo ? `That isn't an address on ${dest.name}` : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
         </p>
       </div>
       <div className="mt-3">
@@ -173,6 +187,7 @@ export function StarknetCashOutTo({
           onAmount={setAmount}
           problem={problem}
           disabled={working}
+          fee={gloamFee}
         />
       </div>
       <dl className="mt-3 divide-y divide-line text-[13.5px]">

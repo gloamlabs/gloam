@@ -307,6 +307,7 @@ export function StarknetLinkView({ engine, links, balance, fee }: { engine: Star
                 onAmount={setAmount}
                 problem={problem}
                 disabled={working}
+                fee={cost}
               />
               <label className="gl-inputcard block p-5 sm:p-6">
                 <span className="text-[13px] text-mute">For (only you see this)</span>
