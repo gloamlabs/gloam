@@ -55,7 +55,7 @@ delete env.VERCEL;
 env.GLOAM_RATE_LIMIT_KEY = "11".repeat(32);
 
 const viem = await import("viem");
-const { decodeFunctionData, encodeAbiParameters, parseAbi, toFunctionSelector } = viem;
+const { decodeFunctionData, encodeAbiParameters, encodeEventTopics, parseAbi, toFunctionSelector, toHex } = viem;
 type Address = import("viem").Address;
 type Hex = import("viem").Hex;
 const sdk = await import("@gloamtrade/sdk");
@@ -205,11 +205,36 @@ function readAnswer(to: string, data: Hex): Hex | null {
   return null;
 }
 const MULTICALL = parseAbi(["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])"]);
+/** The chain's head, as eth_blockNumber answers it. */
+let headNow = 0x100n;
+/** Deposits the vault's logs show (the browser answers commitmentSeen from them, lib/vaultState): one Shielded each. */
+let landedLogs: { vault: string; commitment: Hex; asset: Address; amount: bigint; leaf: bigint; block: bigint }[] = [];
+const SHIELDED = parseAbi(["event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)"]);
+function shieldedLogs(f: { address?: string | string[]; fromBlock?: Hex; toBlock?: Hex }) {
+  const addrs = [f?.address ?? []].flat().map((a) => String(a).toLowerCase());
+  const from = BigInt(f?.fromBlock ?? "0x0");
+  const to = BigInt(f?.toBlock ?? "0x0");
+  for (const a of addrs) vaultCalls.push(a);
+  return landedLogs
+    .filter((l) => addrs.includes(l.vault) && l.block >= from && l.block <= to)
+    .map((l, i) => ({
+      address: l.vault,
+      topics: encodeEventTopics({ abi: SHIELDED, eventName: "Shielded", args: { commitment: l.commitment, asset: l.asset, from: SENDER } }),
+      data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [l.amount, l.leaf]),
+      blockNumber: toHex(l.block),
+      blockHash: toHex(l.block, { size: 32 }),
+      transactionHash: toHex(l.block + 7n, { size: 32 }),
+      transactionIndex: "0x0",
+      logIndex: toHex(i),
+      removed: false,
+    }));
+}
 rpcAnswer = async (r: any) => {
   const ok = (result: unknown) => ({ jsonrpc: "2.0", id: r.id, result });
   const reverted = { jsonrpc: "2.0", id: r.id, error: { code: 3, message: "execution reverted" } };
   if (r.method === "eth_chainId") return ok("0x2105");
-  if (r.method === "eth_blockNumber") return ok("0x100");
+  if (r.method === "eth_blockNumber") return ok(toHex(headNow));
+  if (r.method === "eth_getLogs") return ok(shieldedLogs(r.params[0]));
   if (r.method !== "eth_call") return { jsonrpc: "2.0", id: r.id, error: { code: -32601, message: "no" } };
   const to = String(r.params[0].to).toLowerCase();
   const data = String(r.params[0].data) as Hex;
@@ -577,12 +602,21 @@ await test("left to itself, it reads the note's own vault even while the page sh
   await saveLocalNote({ ...note, sweepPending: true });
   seen.length = 0;
   vaultCalls = [];
-  commitmentSeenNow = true;
+  // the browser answers commitmentSeen from the vault's own logs (lib/vaultState, #609), never one read that names the note
+  const first = base.deployBlock!;
+  headNow = first + 40n;
+  landedLogs = [{ vault: NEW_VAULT, commitment: other.commitment as Hex, asset: USDC, amount: 3_000_000n, leaf: 0n, block: first + 12n }];
   assert.equal(nets.getActiveNetwork().key, "robinhood");
   assert.equal(await settleBridgeNote(note, null), true);
-  assert.ok(vaultCalls.includes(NEW_VAULT), "asked Base's new vault");
+  assert.ok(vaultCalls.includes(NEW_VAULT), "read Base's new vault");
   assert.ok(rpcAsked().length > 0);
-  assert.equal(getAllNotes().find((n: any) => n.id === "bridge-two").sweepPending, false);
+  assert.ok(
+    !rpcAsked().some((x) => [x.body].flat().some((r: any) => r.method === "eth_call" && String(r.params?.[0]?.data ?? "").includes(other.commitment.slice(2).toLowerCase()))),
+    "no read names the note's commitment"
+  );
+  const kept = getAllNotes().find((n: any) => n.id === "bridge-two");
+  assert.equal(kept.sweepPending, false);
+  assert.equal(kept.leafIndex, 0, "with its leaf: the vault's first, in its logs");
 });
 
 await test("Ethereum mainnet's post-quantum vault: private landing starts at 25, said before any order", () => {
