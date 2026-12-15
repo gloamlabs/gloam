@@ -321,6 +321,18 @@ export function starknetRelayRate(
       const l = kind === "open" ? { perIpPerDay: caps.opensPerIpPerDay, allPerDay: caps.opensPerDay } : { perIpPerDay: caps.deploysPerIpPerDay, allPerDay: caps.deploysPerDay };
       // A local devnet's STRK is free: its deploys and opens are held only by the overall count.
       const perIp = network === "devnet" ? l.allPerDay : l.perIpPerDay;
+      if (kind === "deploy") {
+        // A deploy costs STRK and is only worth it if the open can follow today: with this IP's or
+        // everyone's opens, or the day's proofs, used up, it waits too (15 Dec 2026: 53 accounts were
+        // deployed and never opened, refused at the open after 20 a day).
+        const openPerIp = network === "devnet" ? caps.opensPerDay : caps.opensPerIpPerDay;
+        if ((await addRateCount(ip, "sn-relay-open", 0, now, DAY, strict)) >= openPerIp) return false;
+        if ((await addRateCount("all", "sn-relay-open-all", 0, now, DAY, strict)) >= caps.opensPerDay) return "day_used";
+        if (network !== "devnet") {
+          if ((await addRateCount(ip, "sn-prove-job", 0, now, DAY, strict)) >= starkscanProofsPerIp(env)) return false;
+          if ((await addRateCount("all", "sn-prove-job-all", 0, now, DAY, strict)) >= starkscanDailyProofs(env)) return "day_used";
+        }
+      }
       if ((await addRateCount(ip, `sn-relay-${kind}`, 1, now, DAY, strict)) > perIp) return false;
       return (await addRateCount("all", `sn-relay-${kind}-all`, 1, now, DAY, strict)) <= l.allPerDay || "day_used";
     }
@@ -726,7 +738,15 @@ export async function relaySend(input: {
       message: day ? "That's all the private accounts that can be opened from here today. Try again after 00:00 UTC." : "Too many requests. Try again in a little while.",
     };
   }
-  if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." };
+  if (rate === "day_used") {
+    const opening = kind === "deploy" || kind === "open";
+    return {
+      ok: false,
+      status: 503,
+      code: "relay_day_used",
+      message: opening ? "Today's new private accounts on Starknet are all opened. Try again after 00:00 UTC." : "Gloam's Starknet relay has sent all it sends today. Try again tomorrow.",
+    };
+  }
   const gone: RelaySendResult = { ok: false, status: 409, code: "first_add_gone", message: "Today's free first deposits are used up. Nothing was sent. Add again with Gloam's usual fee." };
   if (free) {
     let took = false;

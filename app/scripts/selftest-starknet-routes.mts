@@ -506,6 +506,24 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   const d0 = Date.UTC(2035, 1, 3, 12);
   for (let i = 0; i < 3; i++) deploys.push(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "192.0.2.200" }), "deploy", d0, "mainnet", { STARKNET_DEPLOYS_PER_IP_PER_DAY: "2" }));
   eq(deploys, ["ok", "ok", "limited"], "STARKNET_DEPLOYS_PER_IP_PER_DAY holds one IP");
+  // No deploy without an open to follow it today: none of this IP's or everyone's opens left, or no proofs.
+  {
+    const at = Date.UTC(2035, 1, 5, 12);
+    const one = (ip: string, kind: "open" | "deploy", env: Record<string, string>) => server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": ip }), kind, at, "mainnet", env);
+    const e1 = { STARKNET_OPENS_PER_IP_PER_DAY: "1" };
+    eq([await one("192.0.2.210", "open", e1), await one("192.0.2.210", "deploy", e1), await one("192.0.2.211", "deploy", e1)], ["ok", "limited", "ok"], "this IP's opens used: its next deploy waits, another IP's goes");
+    const e2 = { STARKNET_OPENS_PER_DAY: "1" };
+    const at2 = Date.UTC(2035, 1, 6, 12);
+    const two = (ip: string, kind: "open" | "deploy") => server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": ip }), kind, at2, "mainnet", e2);
+    eq([await two("192.0.2.212", "open"), await two("192.0.2.213", "deploy")], ["ok", "day_used"], "everyone's opens used: no deploy today");
+    const at3 = Date.UTC(2035, 1, 7, 12);
+    const admit = server.starkscanAdmit(post("/api/starknet/prove", {}, { "x-forwarded-for": "192.0.2.214" }), () => at3, "mainnet", { STARKSCAN_DAILY_PROOFS: "1" });
+    eq(await admit("job-a"), "ok", "the day's one proof is taken");
+    eq(await server.starknetRelayRate(post("/api/starknet/relay", {}, { "x-forwarded-for": "192.0.2.215" }), "deploy", at3, "mainnet", { STARKSCAN_DAILY_PROOFS: "1" }), "day_used", "the day's proofs used: no deploy today");
+    const f = fakeChain();
+    const r = await relaySend({ calls: [account.deployAccountCall(pub)], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: async () => "day_used" });
+    ok(!r.ok && r.code === "relay_day_used" && /new private accounts on Starknet are all opened/.test(r.message) && f.sent.length === 0, "a deploy refused for the day says so, nothing sent");
+  }
 
   const opens: string[] = [];
   const d1 = Date.UTC(2035, 1, 1, 12);
