@@ -289,6 +289,8 @@ const ctxBase = {
   eq(policy.checkRelayCall([apply([write(), to(EVM, 250_000), to(RELAY, 5_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to an EVM address (20 bytes) is refused");
   eq(policy.checkRelayCall([apply([write(), to("0x0", 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to 0x0 is refused");
   eq(policy.checkRelayCall([apply([write(), to(`0x1${"0".repeat(40)}`, 250_000)])], ctx, proof).ok, true, "2^160, the least that isn't 20 bytes, is not refused as one");
+  eq(policy.checkRelayCall([apply([write(), to(POOL, 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_pool_or_token" }, "a cash out to the pool itself is refused");
+  eq(policy.checkRelayCall([apply([write(), to(USDC, 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_pool_or_token" }, "a cash out to the USDC contract is refused");
   eq(policy.checkRelayCall([apply([write(), to(OUT, 250_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "fee_missing" }, "no fee when one is asked is refused");
   eq(policy.checkRelayCall([apply([to(RELAY, 4_999)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "fee_too_low" }, "a fee under the minimum is refused");
   eq(policy.checkRelayCall([apply([to(OUT, 1, "0x123")])], ctx, proof), { ok: false, reason: "token_not_listed" }, "moving an unlisted token is refused");

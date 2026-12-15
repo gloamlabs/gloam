@@ -23,7 +23,7 @@
  *     actions are decoded and must carry no Invoke or InvokeWithComputation (no
  *     external call rides on the relay's STRK), move only listed tokens, stay
  *     under MAX_ACTIONS, never withdraw to an address that fits in 20 bytes (an
- *     EVM address, never a Starknet account), and, when the relay asks a fee,
+ *     EVM address, never a Starknet account), the pool or a listed token, and, when the relay asks a fee,
  *     withdraw at least that fee of a listed token to the relay itself. An account's open (only its
  *     viewing key and channels: nothing spent, nothing moved) has nothing to pay
  *     a fee from, so it owes none; the route holds opens to a deploy's tight
@@ -246,6 +246,8 @@ function checkApply(entrypoint: string, cd: bigint[], ctx: RelayContext, proof?:
         // outs went to EVM addresses). The form and the SDK refuse it; the relay refuses it for every client.
         const dest = x.to_addr === undefined ? null : felt(x.to_addr);
         if (dest === null || dest < EVM_SIZED) return no("withdraw_to_evm_address");
+        // the pool itself or a token contract: no one's account, so the money could never be moved again
+        if ((ctx.cfg.pool && dest === BigInt(ctx.cfg.pool)) || listedToken(ctx.cfg, dest)) return no("withdraw_to_pool_or_token");
         if (sameStarknetAddress(dest, ctx.relay)) {
           const amount = BigInt(x.amount);
           if (!fee || amount > fee.amount) fee = { token: key(listed.address), amount };

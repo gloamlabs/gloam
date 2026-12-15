@@ -16,7 +16,7 @@
  */
 import Link from "next/link";
 import { useState } from "react";
-import { STARKNET_NETWORK, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
+import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
@@ -398,6 +398,9 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
   const value = parseStarkAmount(amount, token.decimals);
   const working = sn.task?.kind === kind;
   const self = sn.address && to && isStarkAddress(to) && BigInt(to) === BigInt(sn.address);
+  // the pool or a token contract is no one's account: a cash out there could never be moved again (the relay refuses it too)
+  const cfg = starknetConfig();
+  const contract = isStarkAddress(to) && ((cfg.pool !== null && sameStarknetAddress(cfg.pool, to)) || listedToken(cfg, to) !== null);
   const stop = !sn.relay?.funded
     ? "Paused for a moment"
     : isEvmShapedAddress(to)
@@ -406,6 +409,8 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
       ? pay
         ? "Enter a private account"
         : "Enter an address"
+      : contract
+        ? "That's a contract, not an account"
       : self
         ? "That's your own account"
         : !amount.trim() || !value
