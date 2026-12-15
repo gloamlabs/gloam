@@ -4,14 +4,20 @@
  * walking the chain itself. Server only.
  *
  * - The first read walks the pool's history once; after that each refresh only
- *   reads the blocks since, re-reading a short overlap in case of a reorg.
+ *   reads the blocks since, re-reading a short overlap in case of a reorg. A
+ *   walk too long for one request (BNB Chain's original vault) is read in
+ *   parts over several calls (lib/walkInParts), keeping where it got to; until
+ *   it is done the route answers 503.
  * - Kept in memory, and in Upstash Redis (lib/tractionStore) so a cold
  *   serverless instance starts from the last copy instead of the deploy block.
  * - Answers from the kept copy straight away and refreshes it in the
- *   background (single-flight, at most once per FRESH_MS per network). Only a
- *   copy older than STALE_OK_MS, or none at all, makes a request wait for the
- *   chain. The browser reads anything after the copy's toBlock itself, so a
- *   slightly old copy costs it nothing but a slightly wider read.
+ *   background (single-flight, at most once per FRESH_MS per network). A copy
+ *   older than STALE_OK_MS makes a request wait for the chain at most
+ *   WALK_PACE.staleWaitMs (lib/walkInParts) before it gets that copy (the
+ *   browser gives up on this list after 6 s), and only no copy at all makes it
+ *   wait for the whole read. The browser reads anything after the copy's
+ *   toBlock itself, so a slightly old copy costs it nothing but a slightly
+ *   wider read.
  * - Self-checks before serving: every deposit's own leafIndex must match its
  *   position, and the count must match the pool's nextIndex() at the block
  *   read. On a mismatch the whole history is read again once.
@@ -36,6 +42,7 @@ import {
   type LeafSnapshot,
   type RawInsert,
 } from "./leafIndex";
+import { WALK_PACE, walkInParts, within, type WalkProgress } from "./walkInParts";
 import { assertServerRpc, serverTransport } from "@/lib/serverRpc";
 
 const FRESH_MS = 2_000;
@@ -52,6 +59,8 @@ const REDIS_TTL_SEC = 30 * 86_400;
 const SAVE_EVERY_MS = 60_000;
 /** The shortest gap between two writes of the shared copy; another instance reads at most this far behind and walks the rest. */
 const MIN_SAVE_GAP_MS = 15_000;
+/** An unfinished walk's progress is kept this long. */
+const PROGRESS_TTL_SEC = 86_400;
 
 const POOL_COUNT_ABI = parseAbi(["function nextIndex() view returns (uint256)"]);
 
@@ -64,6 +73,8 @@ type State = {
 };
 
 const states = new Map<string, State>();
+/** Unfinished walks' progress, by stateId (also in Redis, for the next instance). */
+const progress = new Map<string, WalkProgress<RawInsert[]>>();
 const inflight = new Map<string, Promise<State>>();
 const clients = new Map<number, PublicClient>();
 
@@ -90,7 +101,7 @@ function tipOf(items: RawInsert[]): string {
   return `${items.length}:${last?.bn ?? ""}:${last?.li ?? ""}`;
 }
 
-function toSnapshot(n: GloamNetwork, st: State): LeafSnapshot {
+function toSnapshot(n: GloamNetwork, st: Pick<State, "toBlock" | "items" | "readAt">): LeafSnapshot {
   return {
     v: 1,
     chainId: n.chainId,
@@ -108,6 +119,32 @@ async function loadSaved(n: GloamNetwork): Promise<State | null> {
   const snap = raw ? parseLeafSnapshot(raw, n.chainId, n.pool!) : null;
   if (!snap) return null;
   return { toBlock: BigInt(snap.toBlock), items: snap.items, readAt: snap.at, savedAt: Date.now(), savedTip: tipOf(snap.items) };
+}
+
+const progressKey = (n: GloamNetwork) => `${REDIS_PREFIX}:walk:${stateId(n)}`;
+
+/** Where an unfinished walk of the list got to, here or on another instance. */
+async function loadProgress(n: GloamNetwork): Promise<WalkProgress<RawInsert[]> | null> {
+  const mem = progress.get(stateId(n));
+  if (mem) return mem;
+  const raw = await cacheGetJson<unknown>(progressKey(n));
+  const snap = raw ? parseLeafSnapshot(raw, n.chainId, n.pool!) : null;
+  return snap ? { toBlock: BigInt(snap.toBlock), data: snap.items } : null;
+}
+
+async function keepProgress(n: GloamNetwork, p: WalkProgress<RawInsert[]>): Promise<void> {
+  // Numbered, as a kept copy is. A gap (a log the node missed) can show only a
+  // few parts after the miss, and every walk carried on from here would meet it
+  // again: drop what was kept, so the next request reads from the deploy block.
+  const items = numberInserts(p.data);
+  if (!items) return dropProgress(n);
+  progress.set(stateId(n), { toBlock: p.toBlock, data: items });
+  await cacheSetJson(progressKey(n), toSnapshot(n, { toBlock: p.toBlock, items, readAt: Date.now() }), PROGRESS_TTL_SEC);
+}
+
+async function dropProgress(n: GloamNetwork): Promise<void> {
+  progress.delete(stateId(n));
+  await cacheSetJson(progressKey(n), null, 1);
 }
 
 /** The pool's leaf count at `block`, or null when the node cannot say. */
@@ -134,6 +171,7 @@ async function refresh(n: GloamNetwork): Promise<State> {
   const c = clientFor(n);
   const tuning = walkTuning(n.chainId, n.logRange);
   const latest = await c.getBlockNumber({ cacheTime: 0 });
+  const deadline = Date.now() + WALK_PACE.budgetMs;
 
   if (prev && prev.toBlock >= latest) {
     // This RPC node is behind the one that served the last read; nothing new.
@@ -143,18 +181,38 @@ async function refresh(n: GloamNetwork): Promise<State> {
   }
 
   const countP = countAt(c, n, latest);
+  const partBlocks = tuning.span * WALK_PACE.partReads;
+  const walk = (start: WalkProgress<RawInsert[]>) =>
+    walkInParts({
+      start,
+      to: latest,
+      partBlocks,
+      deadline,
+      keepBelow: latest - REORG_OVERLAP,
+      read: (from, to) => walkInserts(c, n.pool!, from, to, tuning),
+      add: replaceFrom,
+      keep: (p) => keepProgress(n, p),
+    });
+  // Carry on from the furthest point read: an earlier call's unfinished walk,
+  // else the kept copy (re-reading a short overlap in case of a reorg).
+  const kept = !prev || latest - prev.toBlock > partBlocks ? await loadProgress(n) : null;
   let items: RawInsert[] | null = null;
-  if (prev) {
+  if (kept && kept.toBlock > (prev?.toBlock ?? deploy - 1n) && kept.toBlock < latest) {
+    items = checked(await walk(kept), await countP);
+  } else if (prev) {
     const from = prev.toBlock - REORG_OVERLAP + 1n > deploy ? prev.toBlock - REORG_OVERLAP + 1n : deploy;
-    const [fresh, count] = await Promise.all([walkInserts(c, n.pool!, from, latest, tuning), countP]);
-    items = checked(replaceFrom(prev.items, from, fresh), count);
+    items = checked(await walk({ toBlock: from - 1n, data: prev.items }), await countP);
   }
   if (!items) {
-    // First read, or the kept copy no longer adds up: read the whole history.
-    const [all, count] = await Promise.all([walkInserts(c, n.pool!, deploy, latest, tuning), countP]);
-    items = checked(all, count);
-    if (!items) throw new Error("vault leaf list does not match the pool");
+    // First read, or what was kept no longer adds up: read the whole history.
+    if (kept || progress.has(id)) await dropProgress(n);
+    items = checked(await walk({ toBlock: deploy - 1n, data: [] }), await countP);
+    if (!items) {
+      await dropProgress(n);
+      throw new Error("vault leaf list does not match the pool");
+    }
   }
+  if (kept || progress.has(id)) await dropProgress(n);
 
   const st: State = {
     toBlock: latest,
@@ -205,9 +263,14 @@ export async function getLeafSnapshot(
   assertServerRpc(n);
   const id = stateId(n);
   let st = states.get(id) ?? null;
-  if (!st) {
-    st = await loadSaved(n);
-    if (st && !states.has(id)) states.set(id, st);
+  if (!st || Date.now() - st.readAt >= STALE_OK_MS) {
+    // none here, or an old one: another instance may have kept a newer copy
+    const saved = await loadSaved(n);
+    if (saved && (!st || saved.readAt > st.readAt)) {
+      st = saved;
+      const cur = states.get(id);
+      if (!cur || cur.readAt < saved.readAt) states.set(id, saved);
+    }
   }
   const age = st ? Date.now() - st.readAt : Infinity;
   if (st && age < STALE_OK_MS) {
@@ -216,5 +279,14 @@ export async function getLeafSnapshot(
     }
     return toSnapshot(n, st);
   }
-  return toSnapshot(n, await refreshOnce(n));
+  const p = refreshOnce(n);
+  // no copy at all: wait for the read (a WalkUnfinishedError means come back later)
+  if (!st) return toSnapshot(n, await p);
+  // an old copy: wait a moment for the refresh, else answer with the copy (the
+  // browser reads what came after it) and let the refresh finish after the response
+  const old = st;
+  const done = await within(p.then((s) => s, () => old), WALK_PACE.staleWaitMs);
+  if (done) return toSnapshot(n, done);
+  background(() => p.then(() => undefined, () => undefined));
+  return toSnapshot(n, old);
 }

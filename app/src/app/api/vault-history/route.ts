@@ -2,6 +2,7 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { isNetworkKey } from "@/lib/networks";
 import { getVaultHistory } from "@/lib/vaultHistoryServer";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
+import { WalkUnfinishedError } from "@/lib/walkInParts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,7 +49,11 @@ export async function GET(req: NextRequest) {
         "Cache-Control": "public, max-age=0, s-maxage=3, stale-while-revalidate=30",
       },
     });
-  } catch {
+  } catch (e) {
+    // a long first read, kept in parts: the next request carries on from where this one stopped
+    if (e instanceof WalkUnfinishedError) {
+      return NextResponse.json({ error: "warming" }, { status: 503, headers: { ...NO_STORE, "Retry-After": "15" } });
+    }
     return NextResponse.json({ error: "unavailable" }, { status: 503, headers: NO_STORE });
   }
 }

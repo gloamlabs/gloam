@@ -7,13 +7,17 @@
  *
  * - The first read walks the pool's and the board's history once; after that
  *   each refresh only reads the blocks since, re-reading a short overlap in
- *   case of a reorg.
+ *   case of a reorg. A walk too long for one request (BNB Chain's original
+ *   vault) is read in parts over several calls (lib/walkInParts), keeping
+ *   where it got to; until it is done the route answers 503.
  * - Kept in memory, and in Upstash Redis (lib/tractionStore) so a cold
  *   serverless instance starts from the last copy instead of the deploy block.
  * - Answers from the kept copy straight away and refreshes it in the
- *   background (single-flight, at most once per FRESH_MS per network). Only a
- *   copy older than STALE_OK_MS, or none at all, makes a request wait for the
- *   chain. The browser reads anything after the copy's toBlock itself.
+ *   background (single-flight, at most once per FRESH_MS per network). A copy
+ *   older than STALE_OK_MS makes a request wait for the chain at most
+ *   WALK_PACE.staleWaitMs (lib/walkInParts) before it gets that copy, and
+ *   only no copy at all makes it wait for the whole read. The browser reads
+ *   anything after the copy's toBlock itself.
  * - Self-checks before serving: every deposit's own leafIndex must match its
  *   position, and the leaf count must match the pool's nextIndex() at the block
  *   read. On a mismatch the whole history is read again once.
@@ -30,7 +34,8 @@ import { createPublicClient, parseAbi, type PublicClient } from "viem";
 import { getNetwork, isNetworkWritable, type GloamNetwork, type NetworkKey } from "./networks";
 import { oldVaultNetwork } from "./pqVaults";
 import { cacheGetJson, cacheSetJson } from "./tractionStore";
-import { walkLogs, walkTuning } from "./leafIndex";
+import { walkLogs, walkTuning, type WalkTuning } from "./leafIndex";
+import { WALK_PACE, walkInParts, within, type WalkProgress } from "./walkInParts";
 import {
   boardFloor,
   decodeHistory,
@@ -59,6 +64,8 @@ const REDIS_TTL_SEC = 30 * 86_400;
 const SAVE_EVERY_MS = 60_000;
 /** The shortest gap between two writes of the shared copy; another instance reads at most this far behind and walks the rest. */
 const MIN_SAVE_GAP_MS = 15_000;
+/** An unfinished walk's progress is kept this long. */
+const PROGRESS_TTL_SEC = 86_400;
 
 const POOL_COUNT_ABI = parseAbi(["function nextIndex() view returns (uint256)"]);
 
@@ -71,7 +78,12 @@ type State = {
   savedTip: string;
 };
 
+/** What a walk of the history reads. */
+type Hist = { events: HistoryEvent[]; memos: HistoryMemo[] };
+
 const states = new Map<string, State>();
+/** Unfinished walks' progress, by stateId (also in Redis, for the next instance). */
+const progress = new Map<string, WalkProgress<Hist>>();
 const inflight = new Map<string, Promise<State>>();
 const clients = new Map<number, PublicClient>();
 
@@ -99,7 +111,7 @@ function tipOf(st: Pick<State, "events" | "memos">): string {
   return `${st.events.length}:${e?.bn ?? ""}:${e?.li ?? ""}:${st.memos.length}:${m?.bn ?? ""}:${m?.li ?? ""}`;
 }
 
-function toHistory(n: GloamNetwork, st: State): VaultHistory {
+function toHistory(n: GloamNetwork, st: Pick<State, "toBlock" | "events" | "memos" | "readAt">): VaultHistory {
   const from = boardFloor(n, n.payMemo);
   return {
     v: 1,
@@ -116,13 +128,42 @@ function toHistory(n: GloamNetwork, st: State): VaultHistory {
   };
 }
 
+/** What a kept copy of this network's vault must be (parseVaultHistory). */
+function expectOf(n: GloamNetwork) {
+  return { chainId: n.chainId, pool: n.pool!, board: n.payMemo?.address ?? null, boardFrom: boardFloor(n, n.payMemo) };
+}
+
 async function loadSaved(n: GloamNetwork): Promise<State | null> {
   const raw = await cacheGetJson<unknown>(`${REDIS_PREFIX}:${stateId(n)}`);
-  const h = raw
-    ? parseVaultHistory(raw, { chainId: n.chainId, pool: n.pool!, board: n.payMemo?.address ?? null, boardFrom: boardFloor(n, n.payMemo) })
-    : null;
+  const h = raw ? parseVaultHistory(raw, expectOf(n)) : null;
   if (!h) return null;
   return { toBlock: BigInt(h.toBlock), events: h.events, memos: h.memos, readAt: h.at, savedAt: Date.now(), savedTip: tipOf(h) };
+}
+
+const progressKey = (n: GloamNetwork) => `${REDIS_PREFIX}:walk:${stateId(n)}`;
+
+/** Where an unfinished walk of the history got to, here or on another instance. */
+async function loadProgress(n: GloamNetwork): Promise<WalkProgress<Hist> | null> {
+  const mem = progress.get(stateId(n));
+  if (mem) return mem;
+  const raw = await cacheGetJson<unknown>(progressKey(n));
+  const h = raw ? parseVaultHistory(raw, expectOf(n)) : null;
+  return h ? { toBlock: BigInt(h.toBlock), data: { events: h.events, memos: h.memos } } : null;
+}
+
+async function keepProgress(n: GloamNetwork, p: WalkProgress<Hist>): Promise<void> {
+  // Numbered, as a kept copy is. A gap (a log the node missed) can show only a
+  // few parts after the miss, and every walk carried on from here would meet it
+  // again: drop what was kept, so the next request reads from the deploy block.
+  const events = numberHistory(p.data.events);
+  if (!events) return dropProgress(n);
+  progress.set(stateId(n), { toBlock: p.toBlock, data: { events, memos: p.data.memos } });
+  await cacheSetJson(progressKey(n), toHistory(n, { toBlock: p.toBlock, events, memos: p.data.memos, readAt: Date.now() }), PROGRESS_TTL_SEC);
+}
+
+async function dropProgress(n: GloamNetwork): Promise<void> {
+  progress.delete(stateId(n));
+  await cacheSetJson(progressKey(n), null, 1);
 }
 
 /** The pool's leaf count at `block`, or null when the node cannot say. */
@@ -152,6 +193,16 @@ async function readMemos(c: PublicClient, n: GloamNetwork, from: bigint, to: big
   return decodeMemos(await walkLogs(c, board.address, start, to, walkTuning(n.chainId, n.logRange)), board.emitsPoster);
 }
 
+/** The pool's events and the board's messages in [from, to]. */
+async function readPart(c: PublicClient, n: GloamNetwork, tuning: WalkTuning, from: bigint, to: bigint): Promise<Hist> {
+  const [logs, memos] = await Promise.all([walkLogs(c, n.pool!, from, to, tuning), readMemos(c, n, from, to)]);
+  return { events: decodeHistory(logs), memos };
+}
+
+function addPart(before: Hist, from: bigint, part: Hist): Hist {
+  return { events: replaceHistoryFrom(before.events, from, part.events), memos: replaceHistoryFrom(before.memos, from, part.memos) };
+}
+
 async function refresh(n: GloamNetwork): Promise<State> {
   const id = stateId(n);
   const deploy = n.deployBlock ?? 0n;
@@ -159,6 +210,7 @@ async function refresh(n: GloamNetwork): Promise<State> {
   const c = clientFor(n);
   const tuning = walkTuning(n.chainId, n.logRange);
   const latest = await c.getBlockNumber({ cacheTime: 0 });
+  const deadline = Date.now() + WALK_PACE.budgetMs;
 
   if (prev && prev.toBlock >= latest) {
     // This RPC node is behind the one that served the last read; nothing new.
@@ -168,21 +220,45 @@ async function refresh(n: GloamNetwork): Promise<State> {
   }
 
   const countP = countAt(c, n, latest);
+  const partBlocks = tuning.span * WALK_PACE.partReads;
+  const walk = (start: WalkProgress<Hist>) =>
+    walkInParts({
+      start,
+      to: latest,
+      partBlocks,
+      deadline,
+      keepBelow: latest - REORG_OVERLAP,
+      read: (from, to) => readPart(c, n, tuning, from, to),
+      add: addPart,
+      keep: (p) => keepProgress(n, p),
+    });
+  // Carry on from the furthest point read: an earlier call's unfinished walk,
+  // else the kept copy (re-reading a short overlap in case of a reorg).
+  const kept = !prev || latest - prev.toBlock > partBlocks ? await loadProgress(n) : null;
   let events: HistoryEvent[] | null = null;
-  let memos: HistoryMemo[] | null = null;
-  if (prev) {
+  let memos: HistoryMemo[] = [];
+  if (kept && kept.toBlock > (prev?.toBlock ?? deploy - 1n) && kept.toBlock < latest) {
+    const got = await walk(kept);
+    events = checked(got.events, await countP);
+    memos = got.memos;
+  } else if (prev) {
     const from = prev.toBlock - REORG_OVERLAP + 1n > deploy ? prev.toBlock - REORG_OVERLAP + 1n : deploy;
-    const [logs, fresh, count] = await Promise.all([walkLogs(c, n.pool!, from, latest, tuning), readMemos(c, n, from, latest), countP]);
-    events = checked(replaceHistoryFrom(prev.events, from, decodeHistory(logs)), count);
-    memos = replaceHistoryFrom(prev.memos, from, fresh);
+    const got = await walk({ toBlock: from - 1n, data: { events: prev.events, memos: prev.memos } });
+    events = checked(got.events, await countP);
+    memos = got.memos;
   }
-  if (!events || !memos) {
-    // First read, or the kept copy no longer adds up: read the whole history.
-    const [logs, all, count] = await Promise.all([walkLogs(c, n.pool!, deploy, latest, tuning), readMemos(c, n, deploy, latest), countP]);
-    events = checked(decodeHistory(logs), count);
-    memos = all;
-    if (!events) throw new Error("vault history does not match the pool");
+  if (!events) {
+    // First read, or what was kept no longer adds up: read the whole history.
+    if (kept || progress.has(id)) await dropProgress(n);
+    const got = await walk({ toBlock: deploy - 1n, data: { events: [], memos: [] } });
+    events = checked(got.events, await countP);
+    memos = got.memos;
+    if (!events) {
+      await dropProgress(n);
+      throw new Error("vault history does not match the pool");
+    }
   }
+  if (kept || progress.has(id)) await dropProgress(n);
 
   const st: State = {
     toBlock: latest,
@@ -234,9 +310,14 @@ export async function getVaultHistory(
   assertServerRpc(n);
   const id = stateId(n);
   let st = states.get(id) ?? null;
-  if (!st) {
-    st = await loadSaved(n);
-    if (st && !states.has(id)) states.set(id, st);
+  if (!st || Date.now() - st.readAt >= STALE_OK_MS) {
+    // none here, or an old one: another instance may have kept a newer copy
+    const saved = await loadSaved(n);
+    if (saved && (!st || saved.readAt > st.readAt)) {
+      st = saved;
+      const cur = states.get(id);
+      if (!cur || cur.readAt < saved.readAt) states.set(id, saved);
+    }
   }
   const age = st ? Date.now() - st.readAt : Infinity;
   if (st && age < STALE_OK_MS) {
@@ -245,5 +326,14 @@ export async function getVaultHistory(
     }
     return toHistory(n, st);
   }
-  return toHistory(n, await refreshOnce(n));
+  const p = refreshOnce(n);
+  // no copy at all: wait for the read (a WalkUnfinishedError means come back later)
+  if (!st) return toHistory(n, await p);
+  // an old copy: wait a moment for the refresh, else answer with the copy (the
+  // browser reads what came after it) and let the refresh finish after the response
+  const old = st;
+  const done = await within(p.then((s) => s, () => old), WALK_PACE.staleWaitMs);
+  if (done) return toHistory(n, done);
+  background(() => p.then(() => undefined, () => undefined));
+  return toHistory(n, old);
 }
