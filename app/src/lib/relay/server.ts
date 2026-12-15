@@ -2958,6 +2958,18 @@ export type RelayNetworkStatus = {
 const BALANCE_TTL_MS = 30_000;
 /** Gas for a couple more private transfers: under this at today's price, an account is empty (also read by lib/status). */
 export const RELAY_RESERVE_GAS = 2n * 2_400_000n;
+
+/**
+ * The reserve on one chain, in gas: RELAY_RESERVE_GAS, or where the chain has
+ * moved to its post-quantum vault a couple of post-quantum transfers (each also
+ * checks a hash-based proof, lib/pqVaults PQ_VERIFY_GAS: about 18.4M gas of
+ * room, not 2.4M). A node sends only when the account holds the whole limit at
+ * its fee, so on 15 Dec 2026 the Robinhood Chain relay held 0.000185 ETH, read
+ * as nine sends left, and could not pay for one: a claim link stayed unsecured.
+ */
+export function relayReserveGas(chainId: number): bigint {
+  return movedToPq(chainId) ? 2n * (2_400_000n + PQ_VERIFY_GAS) : RELAY_RESERVE_GAS;
+}
 const balances = new Map<string, { at: number; empty: boolean }>();
 
 /** Tempo has no native coin: fees are paid in the account's chosen stablecoin, else PathUSD. */
@@ -2992,8 +3004,8 @@ async function relayEmpty(net: GloamNetwork, account: PrivateKeyAccount): Promis
       // it is "gas is high", not "the relay is empty".
       const ceiling = maxGasPriceWeiFor(net.chainId);
       const price = ceiling !== null && gasPrice > ceiling ? ceiling : gasPrice;
-      // can't pay for a couple more private transfers (about 1.9M gas each)
-      return balance < price * RELAY_RESERVE_GAS;
+      // can't pay for a couple more private transfers (post-quantum ones where the chain moved)
+      return balance < price * relayReserveGas(net.chainId);
     };
     // a slow RPC must not hold up the status the app checks before every relayed send
     const empty = await Promise.race([

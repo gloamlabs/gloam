@@ -155,6 +155,12 @@ eq(nativeDepositGas(4663), SHIELD_BOUND_GAS_LIMIT + pq.PQ_VERIFY_GAS, "a native 
 eq(nativeGasReserve(4663, 20_000_000n), (SHIELD_BOUND_GAS_LIMIT + pq.PQ_VERIFY_GAS) * 20_000_000n * 3n, "Max keeps back gas for that limit, not the old 1.9M");
 ok(nativeGasReserve(4663, 7_600_000n) > 136_000_000_000_000n, "Max leaves more than the 0.000136 ETH a wallet asked for on 15 Dec");
 eq(nativeDepositGas(42431), SHIELD_BOUND_GAS_LIMIT, "a chain that has not moved keeps the Groth16 limit");
+{
+  const { relayReserveGas, RELAY_RESERVE_GAS } = await import("../src/lib/relay/server");
+  eq(relayReserveGas(4663), 2n * (2_400_000n + pq.PQ_VERIFY_GAS), "the relay keeps gas for a couple of post-quantum sends on a moved chain");
+  ok(185_310_028_554_416n < 20_068_000n * relayReserveGas(4663), "0.000185 ETH at 0.02 gwei (15 Dec) reads as empty, not nine sends left");
+  eq(relayReserveGas(42431), RELAY_RESERVE_GAS, "a chain that has not moved keeps the Groth16 reserve");
+}
 eq(nativeGasReserve(4663), NATIVE_GAS_FLOOR, "price unread: the floor, as before");
 ok(PQ_DEPOSIT_GAS >= 5_700_000n, "an estimated post-quantum deposit is sized from the 5.7M a whole deposit took on a fork");
 eq(proofSystemNow({ system: "pq" }), "pq", "the prover proves post-quantum when told");

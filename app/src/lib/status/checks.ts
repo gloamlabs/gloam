@@ -41,7 +41,7 @@ import { readRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { kv, kvBackend } from "@/lib/partnersKv";
 import { maxGasPriceWei } from "@/lib/relay/gasCeiling";
 import {
-  RELAY_RESERVE_GAS,
+  relayReserveGas,
   TEMPO_FEE_MANAGER,
   TEMPO_FEE_RESERVE,
   TEMPO_PATH_USD,
@@ -82,7 +82,7 @@ const SLOW_MS = 4_000;
 const STORE_SLOW_MS = 1_500;
 /**
  * The relay stops on a chain when an account's gas is under its reserve (a
- * couple of sends, lib/relay/server RELAY_RESERVE_GAS, TEMPO_FEE_RESERVE).
+ * couple of sends, lib/relay/server relayReserveGas, TEMPO_FEE_RESERVE).
  * Under this many times the reserve, about 20 sends at today's gas, the page
  * says it is low, so it is topped up before it stops.
  */
@@ -567,7 +567,7 @@ async function relayGas(net: GloamNetwork, client: PublicClient, relayer: Addres
     const [left, gasPrice] = await Promise.all([client.getBalance({ address: relayer }), client.getGasPrice()]);
     const ceiling = maxGasPriceWei(net.chainId);
     const price = ceiling !== null && gasPrice > ceiling ? ceiling : gasPrice;
-    return { left, reserve: price * RELAY_RESERVE_GAS, decimals: net.primaryAsset.decimals, symbol: net.primaryAsset.symbol };
+    return { left, reserve: price * relayReserveGas(net.chainId), decimals: net.primaryAsset.decimals, symbol: net.primaryAsset.symbol };
   } catch {
     return null;
   }
