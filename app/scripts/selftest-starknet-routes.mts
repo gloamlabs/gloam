@@ -387,6 +387,45 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   r = await server.relaySend({ calls: [account.deployAccountCall(ec.starkCurve.getStarkKey("0x78"))], cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate, lockWaitMs: 300 });
   ok(r.ok && f.sent.length === 1, "once it is free, the send goes");
 
+  // A send told "busy" counts nothing: the page sends the same proof again up to three times, and each
+  // try used one of the IP's five opens for the day before (15 Dec 2026 sweep). The count is taken once
+  // the lock is held, and given back when the send doesn't go out.
+  {
+    resetMemoryKv();
+    const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+    const day = Date.UTC(2036, 0, 1, 12);
+    const req = post("/api/starknet/relay", {}, { "x-forwarded-for": "203.0.113.50" });
+    const counts = { rate: 0, unrate: 0 };
+    let at = 0;
+    // as the route wires them: counted at a moment, given back in the same windows
+    const rate = (k: import("../src/lib/starknetPrivacy/server").RelayRateKind) => (counts.rate++, server.starknetRelayRate(req, k, (at = day), "mainnet", {}));
+    const unrate = (k: import("../src/lib/starknetPrivacy/server").RelayRateKind) => (counts.unrate++, server.starknetRelayUnrate(req, k, at));
+    const write = (slot: string) => new CairoCustomEnum({ WriteOnce: { storage_address: slot, value: ["0x1", "0x2"] } });
+    const open = applyCall([write("0x91"), write("0x92")]);
+    const g = fakeChain();
+    await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+    const tries: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const x = await server.relaySend({ calls: [open], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+      tries.push(x.ok ? "sent" : x.code);
+    }
+    eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "an open tried four times while the relay is busy: busy each time");
+    eq([counts.rate, g.sent.length], [0, 0], "and none of the four is counted, nothing sent");
+    await kv1(["DEL", lock]);
+    const refused = fakeChain({ sendThrows: "nonce" });
+    const other = applyCall([write("0x93"), write("0x94")]);
+    let x = await server.relaySend({ calls: [other], proof: PROOF, cfg, relay: RELAY, chain: refused.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(!x.ok && x.code === "send_failed" && counts.rate === 1 && counts.unrate === 1, "an open the node refused is counted, then given back");
+    x = await server.relaySend({ calls: [open], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(x.ok && g.sent.length === 1 && counts.rate === 2 && counts.unrate === 1, "once the relay is free, the open goes and is counted once");
+    const left: string[] = [];
+    for (let i = 0; i < 5; i++) left.push(await server.starknetRelayRate(req, "open", day, "mainnet", {}));
+    eq(left, ["ok", "ok", "ok", "ok", "limited"], "so the IP keeps four of its five opens for the day");
+    x = await server.relaySend({ calls: [other], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate, unrate, lockWaitMs: 20 });
+    ok(!x.ok && x.code === "rate_limited" && /00:00 UTC/.test(x.message) && g.sent.length === 1, "with all five used, the next open is refused until 00:00 UTC");
+    resetMemoryKv();
+  }
+
   // The same call twice is sent once: under the lock a second copy would land and revert, paid by the relay.
   resetMemoryKv();
   f = fakeChain();

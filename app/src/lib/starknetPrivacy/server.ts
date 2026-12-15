@@ -238,6 +238,8 @@ export type FirstAddStore = {
   left(perDay: number, now: number): Promise<number>;
   /** Take one of today's; false when the day's are used. */
   take(perDay: number, now: number): Promise<boolean>;
+  /** Give back one of today's that was taken for an add that didn't go out. */
+  untake(now: number): Promise<void>;
 };
 
 const firstAddKey = (account: string) => relayKey("first-add", num.toHex(BigInt(account)));
@@ -261,6 +263,9 @@ export const firstAddStore: FirstAddStore = {
   },
   async take(perDay, now) {
     return (await addRateCount("all", "sn-relay-first-add-day", 1, now, DAY, { failClosed: true })) <= perDay;
+  },
+  async untake(now) {
+    await addRateCount("all", "sn-relay-first-add-day", -1, now, DAY);
   },
 };
 
@@ -347,6 +352,43 @@ export function starknetRelayRate(
     if (kind === "sponsored" && (await addRateCount("all", "sn-relay-sponsored-all-day", 1, now, DAY, { failClosed: true })) > caps.sponsoredPerDay) return "day_used";
     return true;
   });
+}
+
+/**
+ * Give back what starknetRelayRate counted for a send of `kind` that it let through ("ok") at `now`
+ * but that then didn't go out (refused or failed under the relay's lock): the same buckets, one less,
+ * in the same windows. A send that never reached the count has nothing to give back.
+ */
+export async function starknetRelayUnrate(req: Request, kind: RelayRateKind, now: number): Promise<void> {
+  const ip = clientIp(req);
+  // Only where the count was kept: with the shared store down this gives nothing back (no count below 0 in memory).
+  const back = (who: string, bucket: string, window?: number) => addRateCount(who, bucket, -1, now, window, { failClosed: true }).catch(() => 0);
+  if (kind === "deploy" || kind === "open") {
+    await Promise.all([back(ip, `sn-relay-${kind}`, DAY), back("all", `sn-relay-${kind}-all`, DAY)]);
+    return;
+  }
+  const all = [back(ip, "sn-relay-tx"), back(ip, "sn-relay-tx-day", DAY), back("all", "sn-relay-tx-all"), back("all", "sn-relay-tx-all-day", DAY)];
+  if (kind !== "approve") all.push(back("all", "sn-relay-move-all-day", DAY));
+  if (kind === "sponsored") all.push(back("all", "sn-relay-sponsored-all-day", DAY));
+  await Promise.all(all);
+}
+
+/**
+ * What a send refused by its count says, or null for "ok". `opening`: a deploy or an account's open,
+ * held by its own day; `dayUsed`: what this route says when everyone's count for the day is used.
+ */
+export function relayRateRefusal(rate: StarknetRate, o: { opening?: boolean; dayUsed: string }): { ok: false; status: number; code: string; message: string } | null {
+  if (rate === "ok") return null;
+  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
+  // A deploy or an open is held only by its count for this IP for the UTC day (5 by default), so
+  // "a little while" was wrong: it lifts at 00:00 UTC (15 Dec 2026, a second wallet opened from one place).
+  if (rate === "limited" && o.opening) {
+    return { ok: false, status: 429, code: "rate_limited", message: "That's all the private accounts that can be opened from here today. Try again after 00:00 UTC." };
+  }
+  if (rate === "day_used") {
+    return { ok: false, status: 503, code: "relay_day_used", message: o.opening ? "Today's new private accounts on Starknet are all opened. Try again after 00:00 UTC." : o.dayUsed };
+  }
+  return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
 }
 
 /**
@@ -652,6 +694,8 @@ export async function relaySend(input: {
   env?: Env;
   now?: number;
   rate: (kind: RelayRateKind) => Promise<StarknetRate>;
+  /** Give back what `rate` counted for a send that then didn't go out (starknetRelayUnrate). */
+  unrate?: (kind: RelayRateKind) => Promise<void>;
   /** How long to wait for another send to finish (withRelayLock). */
   lockWaitMs?: number;
   /** Who had their free first add (firstAddStore; self-tests pass a fake one). */
@@ -725,67 +769,64 @@ export async function relaySend(input: {
   }
   const kind: RelayRateKind =
     decision.kind === "deploy" ? "deploy" : decision.kind === "approve" ? "approve" : decision.setup ? "open" : sponsored ? "sponsored" : "move";
-  const rate = await input.rate(kind);
-  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") {
-    // A deploy or an open is held only by its count for this IP for the UTC day (5 by default), so
-    // "a little while" was wrong: it lifts at 00:00 UTC (15 Dec 2026, a second wallet opened from one place).
-    const day = kind === "deploy" || kind === "open";
-    return {
-      ok: false,
-      status: 429,
-      code: "rate_limited",
-      message: day ? "That's all the private accounts that can be opened from here today. Try again after 00:00 UTC." : "Too many requests. Try again in a little while.",
-    };
-  }
-  if (rate === "day_used") {
-    const opening = kind === "deploy" || kind === "open";
-    return {
-      ok: false,
-      status: 503,
-      code: "relay_day_used",
-      message: opening ? "Today's new private accounts on Starknet are all opened. Try again after 00:00 UTC." : "Gloam's Starknet relay has sent all it sends today. Try again tomorrow.",
-    };
-  }
+  const opening = kind === "deploy" || kind === "open";
   const gone: RelaySendResult = { ok: false, status: 409, code: "first_add_gone", message: "Today's free first deposits are used up. Nothing was sent. Add again with Gloam's usual fee." };
-  if (free) {
-    let took = false;
-    try {
-      took = await store.take(free.perDay, input.now ?? starknetRelayClock.now());
-    } catch {
-      took = false;
-    }
-    if (!took) return gone;
-  }
+  const unrate = async () => {
+    await input.unrate?.(kind).catch(() => {});
+  };
 
+  // The day's counts and the free first add are taken here, once this send holds the lock and isn't a
+  // copy of one already sent, and given back when it doesn't go out. Counted before the lock, a send told
+  // "busy" (and resent up to three times by the page) used up to four of an IP's daily opens, and a free
+  // first add's day count was never given back (15 Dec 2026 sweep).
   const digest = sendDigest(input.calls, input.proof);
   const out = await withRelayLock(
     input.relay,
     async (): Promise<RelaySendResult> => {
       // The wait for the lock counts against a deposit's attestation too.
       if (cfg.poolClassHash && stale()) return expired;
-      // One free add per account, ever: claimed before the send, given back if it fails.
+      // A second copy of a call already sent would revert, and the relay would still pay for it.
+      if (!(await markSent(digest))) return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+      const refused = relayRateRefusal(await input.rate(kind), { opening, dayUsed: "Gloam's Starknet relay has sent all it sends today. Try again tomorrow." });
+      if (refused) {
+        await unmarkSent(digest);
+        return refused;
+      }
+      // One free add per account, ever, and one of today's: both given back if it doesn't go out.
+      let took = false;
       if (free) {
         let claimed = false;
         try {
           claimed = await store.claim(free.account);
         } catch {
+          await Promise.all([unmarkSent(digest), unrate()]);
           return gone;
         }
-        if (!claimed) return { ok: false, status: 409, code: "first_add_used", message: "This account already had its free first deposit. Nothing was sent. Add again with Gloam's usual fee." };
-      }
-      // A second copy of a call already sent would revert, and the relay would still pay for it.
-      if (!(await markSent(digest))) {
-        if (free) await store.release(free.account).catch(() => {});
-        return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+        if (!claimed) {
+          await Promise.all([unmarkSent(digest), unrate()]);
+          return { ok: false, status: 409, code: "first_add_used", message: "This account already had its free first deposit. Nothing was sent. Add again with Gloam's usual fee." };
+        }
+        try {
+          took = await store.take(free.perDay, input.now ?? starknetRelayClock.now());
+        } catch {
+          took = false;
+        }
+        if (!took) {
+          await Promise.all([unmarkSent(digest), unrate(), store.release(free.account).catch(() => {})]);
+          return gone;
+        }
       }
       try {
         const txHash = num.toHex(BigInt(await chain.send(send, input.proof)));
         if (free) await store.landed(free.account, txHash).catch(() => {});
         return { ok: true, txHash, decision };
       } catch (e) {
-        await unmarkSent(digest);
-        if (free) await store.release(free.account).catch(() => {});
+        await Promise.all([
+          unmarkSent(digest),
+          unrate(),
+          ...(free ? [store.release(free.account).catch(() => {})] : []),
+          ...(took ? [store.untake(input.now ?? starknetRelayClock.now()).catch(() => {})] : []),
+        ]);
         // The node's reason, cut short; never the relay's key.
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${sendFailure(e)}` };
       }

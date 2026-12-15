@@ -15,7 +15,9 @@ import {
   starknetRelayAttempt,
   starknetRelayChains,
   starknetRelayInfoRate,
+  starknetRelayClock,
   starknetRelayRate,
+  starknetRelayUnrate,
   starknetUpstream,
 } from "@/lib/starknetPrivacy/server";
 
@@ -130,13 +132,16 @@ export async function POST(req: Request) {
   if (attempt === "unavailable") return refuse(503, "relay_unavailable", "Gloam's Starknet relay is paused for a moment. Try again shortly.");
   if (attempt === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
 
+  // the moment it was counted, so a send that doesn't go out gives back the same windows
+  let countedAt = 0;
   const out = await relaySend({
     calls,
     proof,
     cfg,
     relay: keys.address,
     chain: starknetRelayChains.make(starknetUpstream(cfg), keys),
-    rate: (kind) => starknetRelayRate(req, kind),
+    rate: (kind) => starknetRelayRate(req, kind, (countedAt = starknetRelayClock.now())),
+    unrate: (kind) => starknetRelayUnrate(req, kind, countedAt),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
   return NextResponse.json({ ok: true, txHash: out.txHash, kind: out.decision.kind }, { headers: NO_STORE });

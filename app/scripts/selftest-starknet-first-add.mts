@@ -169,6 +169,9 @@ function fakeStore() {
         today++;
         return today <= perDay;
       },
+      async untake() {
+        today--;
+      },
     } satisfies import("../src/lib/starknetPrivacy/server").FirstAddStore,
   };
   return s;
@@ -274,6 +277,29 @@ const BOB = "0x0b0b";
   const r = await send([applyCall([from("0x1101", 10_000_000n)])], { chain: fakeChain({ sendThrows: "nonce" }).chain, store: st.store });
   ok(!r.ok && r.code === "send_failed", "a failed send says so");
   ok(!st.had.has(num.toHex(BigInt("0x1101"))), "and the account keeps its free add");
+  eq(st.today, 0, "and today's count is given back");
+}
+{
+  // 8. a busy relay takes nothing: the page sends the same proof again up to three times, and each try
+  // used one of the day's free adds before, never given back (15 Dec 2026 sweep).
+  const st = fakeStore();
+  const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+  const { kv1 } = await import("../src/lib/partnersKv");
+  const add = [applyCall([from("0x1201", 10_000_000n)])];
+  const f = fakeChain();
+  const tries: string[] = [];
+  resetMemoryKv();
+  await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+  for (let i = 0; i < 4; i++) {
+    const r = await server.relaySend({ calls: add, proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate, firstAdd: st.store, lockWaitMs: 20 });
+    tries.push(r.ok ? "sent" : r.code);
+  }
+  eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "four tries while the relay is busy: each says busy");
+  eq([st.today, st.had.size, f.sent.length], [0, 0, 0], "and none takes one of today's free adds or the account's");
+  await kv1(["DEL", lock]);
+  const r = await server.relaySend({ calls: add, proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate, firstAdd: st.store, lockWaitMs: 20 });
+  ok(r.ok && f.sent.length === 1, "once it is free, the add goes");
+  eq(st.today, 1, "and takes one of today's, once");
 }
 
 /* ------------------------------------------------------------------ GET /api/starknet/relay */
