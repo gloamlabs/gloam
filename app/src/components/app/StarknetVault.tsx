@@ -467,6 +467,7 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
               onAmount={setAmount}
               problem={problem}
               disabled={working}
+              fee={sn.fee}
             />
           </div>
           <FeeLine fee={sn.fee} token={token} />

@@ -232,11 +232,14 @@ export function StarknetAmountCard({
   problem,
   disabled,
   balanceText,
+  fee = 0n,
 }: {
   id: string;
   label: string;
   balanceLabel: string;
   balance: bigint | null;
+  /** Gloam's fee, taken from the same balance on top of the amount: Max and the shares leave it out. */
+  fee?: bigint;
   /** Says the balance in its own words (another token than the one typed); the quick shares are left out then. */
   balanceText?: string;
   token: StarknetToken;
@@ -246,6 +249,8 @@ export function StarknetAmountCard({
   disabled?: boolean;
 }) {
   const typed = parseStarkAmount(amount, token.decimals);
+  // What can go out once the fee is kept back (Max typed the whole balance before, and the fee made it too much).
+  const spendable = balance === null ? null : balance > fee ? balance - fee : 0n;
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
       <div className="flex items-center justify-between gap-3 text-[13px]">
@@ -273,14 +278,14 @@ export function StarknetAmountCard({
       <p className={`tnum mt-1 min-h-5 text-[13px] ${problem ? "text-danger" : "text-mute"}`} role={problem ? "alert" : undefined}>
         {problem ?? " "}
       </p>
-      {balanceText === undefined && balance !== null && balance > 0n && (
+      {balanceText === undefined && spendable !== null && spendable > 0n && (
         <CashOutPercentChips
-          balance={balance}
+          balance={spendable}
           decimals={token.decimals}
           current={typed}
-          maxActive={typed !== null && typed === balance}
+          maxActive={typed !== null && typed === spendable}
           onPick={onAmount}
-          onMax={() => onAmount(plainStarkAmount(balance, token.decimals))}
+          onMax={() => onAmount(plainStarkAmount(spendable, token.decimals))}
           disabled={disabled}
         />
       )}
@@ -296,7 +301,10 @@ export function starkAmountProblem(text: string, token: StarknetToken, balance: 
   const v = parseStarkAmount(t, token.decimals);
   if (v === null) return "Enter a valid amount";
   if (balance !== null && v + fee > balance) {
-    return fee > 0n ? `More than you have with Gloam's fee: ${starkAmount(balance, token)} ${token.symbol}` : `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    if (fee === 0n) return `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    // Say what can go out, with the fee kept back, not the whole balance (which reads as enough).
+    if (balance <= fee) return `Gloam's fee is ${starkAmount(fee, token)} ${token.symbol}, more than your balance`;
+    return `At most ${starkAmount(balance - fee, token)} ${token.symbol} with Gloam's ${starkAmount(fee, token)} ${token.symbol} fee`;
   }
   return null;
 }

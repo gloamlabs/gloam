@@ -49,6 +49,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import Module from "node:module";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CairoCustomEnum, CairoOption, CairoOptionVariant, CallData, hash, num, type Call } from "starknet";
 import type { CctpBurnDecision } from "../src/lib/starknetPrivacy/cctpOut";
@@ -774,6 +775,23 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   } finally {
     globalThis.fetch = realFetch;
   }
+}
+
+// The cash out form (source): Max keeps Gloam's fee back, the too-much line says what can go
+// out, and an EVM destination starts on the connected wallet (15 Dec 2026: Max typed the whole
+// 2,102.47 balance and then refused it).
+{
+  const src = (f: string) => readFileSync(new URL(`../src/components/app/${f}`, import.meta.url), "utf8");
+  const parts = src("StarknetParts.tsx");
+  const cashOutTo = src("StarknetCashOutTo.tsx");
+  ok(/const spendable = balance === null \? null : balance > fee \? balance - fee : 0n/.test(parts), "the amount card keeps the fee back");
+  ok(/onMax=\{\(\) => onAmount\(plainStarkAmount\(spendable, token\.decimals\)\)\}/.test(parts), "Max types the balance less the fee");
+  ok(!/More than you have with Gloam's fee/.test(parts), "the old too-much line is gone");
+  ok(/At most \$\{starkAmount\(balance - fee, token\)\}/.test(parts), "the too-much line says the most that can go out");
+  ok(/fee=\{gloamFee\}/.test(cashOutTo), "the cash out to another network passes its fee to the card");
+  ok(/fee=\{sn\.fee\}/.test(src("StarknetVault.tsx")), "pay and the Starknet cash out pass their fee");
+  ok(/fee=\{cost\}/.test(src("StarknetLinks.tsx")), "a send link passes its cost");
+  ok(/const mine = !svm && wallet\.isConnected/.test(cashOutTo) && /useState\(\(\) => mine \?\? ""\)/.test(cashOutTo), "an EVM cash out starts on the connected wallet");
 }
 
 console.log(`\nselftest-starknet-cctp-out: ${pass} checks passed`);
