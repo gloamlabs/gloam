@@ -67,6 +67,7 @@ import {
   isPlainSolanaSignature,
   isSolanaAddress,
   isSolanaProgramOrMint,
+  solanaAccountNotAWallet,
   solanaAccountMessage,
   solanaAccountSeed,
   solanaAsset,
@@ -1108,6 +1109,18 @@ export async function cashOutSolana(
   }
   const asset = assetOf(account, input.asset);
   const amount = positive(input.amount);
+  // A token account (or a mint, or a program) named as the wallet, read from Solana: the money would
+  // land in a token account no one can sign for. Solana not answering stops it too (fail closed).
+  let seen: unknown;
+  try {
+    seen = (await rpc<{ value?: unknown }>(account._.opts, "getMultipleAccounts", [[input.to], { encoding: "base64", commitment: "confirmed" }], 15_000)).value;
+  } catch {
+    seen = null;
+  }
+  if (!Array.isArray(seen) || seen.length !== 1) throw new Error("Solana is slow to answer, so `to` couldn't be checked. Nothing was sent. Try again.");
+  if (solanaAccountNotAWallet(seen[0] as { owner?: unknown; executable?: unknown } | null)) {
+    throw new Error("`to` is a token account or a program, not a wallet. Nothing was sent: money cashed out to it could never be moved.");
+  }
   const { buildWithdrawalTransaction } = await import("@heliuslabs/spr/wallet");
   return relayed(account, input, "cash out", (feePayer) =>
     buildWithdrawalTransaction({

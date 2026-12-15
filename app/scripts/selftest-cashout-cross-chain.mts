@@ -493,6 +493,104 @@ await test("a fresh price within 0.5% of the one shown goes ahead, a worse one i
   assert.ok(!requoteStillFine(at("10000000"), at("9949999")));
 });
 
+// ------------------------------------------------------------- the route: a Solana wallet, read from Solana
+
+{
+  // The route's server-only imports load here as in the other route self-tests; Solana is faked.
+  const { default: Module } = await import("node:module");
+  const { fileURLToPath } = await import("node:url");
+  const M = Module as unknown as { _resolveFilename: (r: string, ...rest: unknown[]) => string };
+  const resolve = M._resolveFilename;
+  const stub = fileURLToPath(new URL("./server-only-stub.cjs", import.meta.url));
+  M._resolveFilename = function (r: string, ...rest: unknown[]) {
+    return r === "server-only" ? stub : resolve.call(this, r, ...rest);
+  };
+  const env = process.env as Record<string, string | undefined>;
+  const kept = { RELAY_API_KEY: env.RELAY_API_KEY, CHAINALYSIS_API_KEY: env.CHAINALYSIS_API_KEY, SCREENING_CHAINALYSIS_ORACLE: env.SCREENING_CHAINALYSIS_ORACLE, HELIUS_API_KEY: env.HELIUS_API_KEY };
+  delete env.RELAY_API_KEY; // the route stops just after the Solana read: no Relay call
+  delete env.CHAINALYSIS_API_KEY;
+  env.SCREENING_CHAINALYSIS_ORACLE = "0";
+  env.HELIUS_API_KEY = "poc-helius-key-00000";
+  const realFetch = globalThis.fetch;
+  let at: "nothing" | "wallet" | "token_account" | "mint" | "program" | "squads" | "down" = "nothing";
+  const asked: string[][] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit = {}) => {
+    const body = JSON.parse(String(init.body ?? "{}")) as { id: unknown; method: string; params: unknown[] };
+    if (body.method !== "getMultipleAccounts") throw new Error(`unexpected ${body.method}`);
+    asked.push(body.params[0] as string[]);
+    if (at === "down") return new Response("bad gateway", { status: 502 });
+    const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"; // ggignore
+    const one =
+      at === "nothing"
+        ? null
+        : at === "wallet"
+          ? { owner: "11111111111111111111111111111111", executable: false, lamports: 5_000_000, data: ["", "base64"] }
+          : at === "token_account"
+            ? { owner: TOKEN, executable: false, lamports: 2_039_280, data: [Buffer.alloc(165).toString("base64"), "base64"] }
+            : at === "mint"
+              ? { owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", executable: false, lamports: 1_461_600, data: [Buffer.alloc(82).toString("base64"), "base64"] } // ggignore
+              : at === "program"
+                ? { owner: "BPFLoaderUpgradeab1e11111111111111111111111", executable: true, lamports: 1, data: ["", "base64"] }
+                : { owner: "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", executable: false, lamports: 1, data: ["", "base64"] };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { context: { slot: 1 }, value: [one] } }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const route = await import("../src/app/api/cashout/cross-chain/route");
+  const WALLET = "Recipient11111111111111111111111111111111111"; // made up for this test
+  let ip = 0;
+  const post = async (recipient: string, destination = "solana-usdc") => {
+    const res = await route.POST(
+      new Request("http://localhost/api/cashout/cross-chain", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": `198.51.100.${++ip}` },
+        body: JSON.stringify({ network: "robinhood-mainnet", asset: USDG_RH, amount: "9950000", destination, recipient, refundTo: REFUND }),
+      }),
+    );
+    return { status: res.status, message: ((await res.json()) as { error?: { message?: string } }).error?.message ?? "" };
+  };
+  const OFF = "Cashing out to another chain isn't switched on right now.";
+  try {
+    for (const [state, want] of [
+      ["token_account", 400],
+      ["mint", 400],
+      ["program", 400],
+    ] as const) {
+      await test(`the route refuses a Solana ${state.replace("_", " ")} pasted as the wallet`, async () => {
+        at = state;
+        const r = await post(WALLET);
+        assert.equal(r.status, want);
+        assert.match(r.message, /token account or a program, not a wallet/);
+      });
+    }
+    await test("Solana not answering stops the quote (fail closed)", async () => {
+      at = "down";
+      const r = await post(WALLET);
+      assert.equal(r.status, 502);
+      assert.equal(r.message, "Solana is slow to answer. Try again.");
+    });
+    for (const state of ["nothing", "wallet", "squads"] as const) {
+      await test(`a Solana address with ${state === "nothing" ? "nothing at it yet" : state === "wallet" ? "a wallet" : "a program's account for someone (a Squads vault)"} goes on`, async () => {
+        at = state;
+        const r = await post(WALLET);
+        assert.equal(r.status, 503);
+        assert.equal(r.message, OFF);
+      });
+    }
+    await test("the read names the recipient alone, and a 0x destination never asks Solana", async () => {
+      assert.ok(asked.length > 0 && asked.every((k) => k.length === 1 && k[0] === WALLET));
+      const n = asked.length;
+      const r = await post(RECIPIENT, "base-usdc");
+      assert.equal(r.status, 503);
+      assert.equal(asked.length, n);
+    });
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(kept)) {
+      if (v === undefined) delete env[k];
+      else env[k] = v;
+    }
+  }
+}
+
 // ------------------------------------------------------------- copy
 
 await test("no em dashes in the new copy", () => {

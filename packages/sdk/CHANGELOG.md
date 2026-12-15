@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Solana: `cashOutSolana` refuses a token mint or a program (the system program, the token programs) as `to`, before anything is sent. A cash out pays into the token account of the address it names as the owner, so one opened for a mint or a program could never be moved. `isSolanaProgramOrMint` says which addresses those are.
+- Solana: `cashOutSolana` refuses a token mint or a program (the system program, the token programs) as `to`, before anything is sent. A cash out pays into the token account of the address it names as the owner, so one opened for a mint or a program could never be moved. `isSolanaProgramOrMint` says which addresses those are. It also reads `to` from Solana first (`getMultipleAccounts`, through Gloam's RPC) and refuses a token account, a mint or a program there, the same rule Gloam's app and relay apply; a program's account held for someone (a Squads vault) still passes. If Solana doesn't answer, nothing is sent (fail closed). `solanaAccountNotAWallet` is the rule.
 - Starknet: a payment or cash out to an address that fits in 20 bytes (an EVM address) is refused before anything is proved or sent. A Starknet address is a hash below 2^251, so such an address is never anyone's account there and money sent to it could never be moved.
 
 ## 0.16.0 (13 December 2026)

@@ -223,6 +223,23 @@ export function isSolanaProgramOrMint(v: string): boolean {
   return SOLANA_NOT_A_WALLET.includes(a) || Object.values(SOLANA_ASSETS).some((list) => list.some((x) => x.mint === a));
 }
 
+/** The SPL Token and Token-2022 programs. */
+const SOLANA_TOKEN_PROGRAMS = [
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", // ggignore
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", // ggignore
+];
+
+/**
+ * True for an account Solana shows (getMultipleAccounts) that is no one's
+ * wallet: owned by a token program (a token account or a mint), or a program.
+ * A cash out to it lands in a token account no one can sign for. A wallet, a
+ * fresh address (null) and a program's account held for someone (a Squads
+ * vault, say) are false. The rule Gloam's app and relay read with.
+ */
+export function solanaAccountNotAWallet(a: { owner?: unknown; executable?: unknown } | null | undefined): boolean {
+  return Boolean(a && (a.executable === true || (typeof a.owner === "string" && SOLANA_TOKEN_PROGRAMS.includes(a.owner))));
+}
+
 // ------------------------------------------------------------------ account layer (same as app/src/lib/solanaRings/account.ts)
 
 /** HKDF salt; part of every account's identity. Never change it. */

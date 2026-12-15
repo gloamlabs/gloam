@@ -891,6 +891,12 @@ export async function payPrivately(s: RingsSession, to: string, asset: RingsAsse
  * against the user's balance later.
  */
 export async function cashOut(s: RingsSession, to: string, asset: RingsAsset, amount: bigint, opts?: SendOptions): Promise<string> {
+  // A token account, a mint or a program pasted as the wallet: the money would land in a token
+  // account no one can sign for. Read from Solana before anything is proved (lib/solanaRecipient);
+  // Solana not answering stops it too (fail closed). The relay reads it again.
+  const { SOLANA_WALLET_CHECK_MESSAGE, checkSolanaWallet } = await import("@/lib/solanaRecipient");
+  const seen = await checkSolanaWallet(to, proxyRpc);
+  if (seen !== "wallet") throw new Error(SOLANA_WALLET_CHECK_MESSAGE[seen]);
   const { cashOutSplit, SOLANA_FEE_RECIPIENT } = await import("./cashOutFee");
   const { out, fee } = cashOutSplit(amount, to);
   const sig = await withdraw(s, to, asset, out, opts);

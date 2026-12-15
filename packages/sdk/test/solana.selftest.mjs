@@ -427,6 +427,46 @@ await assert.rejects(() => sol.cashOutSolana(account, { to: "EPjFWdd5AufqSSqeM2q
 await assert.rejects(() => sol.cashOutSolana(account, { to: "11111111111111111111111111111111", asset: "usdc", amount: 1n }), /not a wallet/);
 ok(!sol.isSolanaProgramOrMint(walletA.address), "a wallet is not a program or a mint");
 checks += 6;
+{
+  // a token account or a program named as the wallet, read from Solana (getMultipleAccounts): refused
+  // before anything is built; Solana not answering refuses too (fail closed)
+  const target = sol.base58Encode(Uint8Array.from({ length: 32 }, (_, i) => 200 - i));
+  let at = "token";
+  const asked = [];
+  const checking = async (u, i = {}) => {
+    if (String(u).endsWith("/api/solana/rpc") && typeof i.body === "string") {
+      const b = JSON.parse(i.body);
+      if (b.method === "getMultipleAccounts" && b.params[0].length === 1 && b.params[0][0] === target) {
+        asked.push(b.params[0][0]);
+        if (at === "down") return new Response("bad gateway", { status: 502 });
+        const one =
+          at === "token"
+            ? { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", executable: false, lamports: 2039280, data: ["", "base64"] } // ggignore
+            : at === "program"
+              ? { owner: "BPFLoaderUpgradeab1e11111111111111111111111", executable: true, lamports: 1, data: ["", "base64"] }
+              : { owner: "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", executable: false, lamports: 1, data: ["", "base64"] };
+        return reply(b.id, { context: { slot: 1 }, value: [one] });
+      }
+    }
+    return fakeFetch(u, i);
+  };
+  const acct = await sol.openSolanaAccount({ wallet: walletA, index: 7, fetch: checking });
+  await assert.rejects(() => sol.cashOutSolana(acct, { to: target, asset: "usdc", amount: 1n }), /token account or a program, not a wallet/);
+  at = "program";
+  await assert.rejects(() => sol.cashOutSolana(acct, { to: target, asset: "usdc", amount: 1n }), /token account or a program, not a wallet/);
+  at = "down";
+  await assert.rejects(() => sol.cashOutSolana(acct, { to: target, asset: "usdc", amount: 1n }), /slow to answer.*Nothing was sent/);
+  at = "squads";
+  await assert.rejects(
+    () => sol.cashOutSolana(acct, { to: target, asset: "usdc", amount: 1n }),
+    (e) => !/not a wallet|slow to answer/.test(String(e?.message)),
+    "a program's account held for someone (a Squads vault) passes the check"
+  );
+  ok(asked.length === 4, "each cash out read the address from Solana once");
+  ok(sol.solanaAccountNotAWallet({ owner: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", executable: false }) && !sol.solanaAccountNotAWallet(null) && !sol.solanaAccountNotAWallet({ owner: "11111111111111111111111111111111", executable: false }), "Token-2022 accounts too; nothing there, or a wallet, is fine"); // ggignore
+  sol.closeSolanaAccount(acct);
+  checks += 4;
+}
 ok(/too low/.test(sol.solanaErrorMessage({ code: "WALLET_BUILD_TRANSFER", cause: { code: "WALLET_INSUFFICIENT_BALANCE" } })), "SDK error codes in plain words, through causes");
 
 // ---------------------------------------------------------------- an add's own send: a lost answer is followed on chain

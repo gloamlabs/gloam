@@ -15,6 +15,9 @@ import { noteRelayQuote } from "@/lib/relayLedger";
 import { fetchRelayQuote, relayAmountRefusal, relayError, type RelayQuoteAnswer } from "@/lib/relayQuote";
 import { screenAddresses, screenOtherChainAddresses } from "@/lib/screeningServer";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
+import { SOLANA_WALLET_CHECK_MESSAGE, checkSolanaWallet } from "@/lib/solanaRecipient";
+import { solanaRpc } from "@/lib/solanaRings/partnerAttribution";
+import { heliusRpcUrl } from "@/lib/solanaRings/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -81,6 +84,15 @@ export async function POST(req: Request) {
   ]);
   if (!screen.allowed) return fail(403, screen.message ?? SCREEN_BLOCKED_MESSAGE);
   if (!solOk) return fail(403, SCREEN_BLOCKED_MESSAGE);
+
+  // A Solana token account (or a mint, or a program) pasted as the wallet: the USDC would land in a
+  // token account no one can sign for. Read from Solana as a cash out from Starknet does; a node that
+  // doesn't answer stops the quote too (fail closed), so nothing is signed until it can say.
+  if (destination.kind === "svm") {
+    const seen = await checkSolanaWallet(recipient, solanaRpc(heliusRpcUrl("mainnet") ?? "https://api.mainnet-beta.solana.com"));
+    if (seen === "unavailable") return fail(502, SOLANA_WALLET_CHECK_MESSAGE.unavailable);
+    if (seen === "not_a_wallet") return fail(400, SOLANA_WALLET_CHECK_MESSAGE.not_a_wallet);
+  }
 
   // Relay's /quote/v3 takes no call without Gloam's key (lib/relayQuote).
   const apiKey = process.env.RELAY_API_KEY?.trim();

@@ -17,8 +17,8 @@ import "server-only";
 import type { Address } from "@solana/kit";
 import { heliusRpcUrl } from "@/lib/solanaRings/server";
 import { solanaRpc, type SolRpcCall } from "@/lib/solanaRings/partnerAttribution";
+import { solanaNotAWallet } from "@/lib/solanaRecipient";
 import {
-  SOLANA_TOKEN_2022_PROGRAM,
   SOLANA_TOKEN_PROGRAM,
   SOLANA_USDC_MINT,
   bytes32ToSolana,
@@ -48,10 +48,11 @@ function usdcAccountOwner(a: RpcAccount): Address | null {
   return typeof owner === "string" ? solanaAddress(owner) : null;
 }
 
-/** Owned by a token program (a token account or a mint), or a program itself: Circle can't open a wallet's USDC account for it. */
-function notAWallet(a: RpcAccount): boolean {
-  return Boolean(a && (a.executable || a.owner === SOLANA_TOKEN_PROGRAM || a.owner === SOLANA_TOKEN_2022_PROGRAM));
-}
+/**
+ * Owned by a token program (a token account or a mint), or a program itself: Circle can't open a
+ * wallet's USDC account for it. The rule every Solana cash out checks (lib/solanaRecipient).
+ */
+const notAWallet = (a: RpcAccount): boolean => solanaNotAWallet(a);
 
 async function accounts(rpc: SolRpcCall, keys: string[]): Promise<RpcAccount[] | null> {
   try {
