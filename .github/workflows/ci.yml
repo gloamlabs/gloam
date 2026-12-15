@@ -511,9 +511,11 @@ jobs:
       # pnpm's version comes from packageManager in package.json.
       - uses: pnpm/action-setup@v6
 
+      # Node 24: some of these run the app's browser code against Web Locks (navigator.locks,
+      # one tab at a time), which Node 22 doesn't have (selftest-swap-revert).
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install
