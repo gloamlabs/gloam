@@ -22,12 +22,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Four jobs run side by side, so a run takes as long as the slowest one, not all of them.
+  # Six jobs run side by side, so a run takes as long as the slowest one, not all of them.
+  # The app's self-tests are three of them (Solana and Starknet each on their own, about
+  # half of the old single job's 17 minutes between them), so a run is about 9 minutes, not 20.
   app:
     name: App self-tests
     runs-on: ubuntu-latest
-    # it runs 15 to 20 minutes, the Solana steps about half of that: 20 cut runs off at the end
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -203,104 +204,6 @@ jobs:
         run: |
           ../mcp/node_modules/.bin/tsx scripts/selftest-backup-import.mts
 
-      # Solana (off by default): account derivation, the proxy allowlist and the relay
-      # policy; money from another chain made private (the relay's deposit rule, the
-      # flow and its retries against a fake chain); a wallet with no SOL adding a token,
-      # the relay paying the fee (its one version 0 shape, every way it is refused, who
-      # pays, the client against the real route with Helius faked, the per-wallet
-      # count); payroll's list checks, pacing and
-      # resume against a fake chain; the public site's Solana copy and status checks,
-      # off and on; a returning wallet, staying signed in and signing out, and Solana's
-      # place in the menus; bridged ZEC (its mint, shown only once its ring interface is
-      # read as set up, priced, two places); Solana in /admin (the relay's history read
-      # into accounts opened, bring-ins, wallet adds, payments and cash-outs, wallet adds
-      # reported and checked, the mainnet totals with Solana in); claim links and payment
-      # requests (the link format, no collision with EVM links, single use, take back,
-      # two claims at once, kept before paid, sent links sealed, payroll's link rows),
-      # with making links off and on (NEXT_PUBLIC_SOLANA_CLAIM_LINKS). Prove: a payment
-      # received, checked against its transaction (a real mainnet transact decoded, every
-      # tamper, change and wrong chain refused); ZEC from a Zcash wallet through NEAR Intents
-      # (refund addresses, the quote and status read from recorded 1Click answers, the
-      # route with 1Click faked). No network.
-      - name: App Solana self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-rings.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-bridge-in.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-relay-add.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-relay-rent.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
-          NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-csv.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-approvals.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-site.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-opened.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zec.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zcash-in.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-metrics.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-partner-attribution.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-rebroadcast.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
-          NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-solana.mts
-
-      # Starknet (off by default): the core library behind NEXT_PUBLIC_STARKNET_ENABLED.
-      # Config (pools only from the environment), private-account keys from a wallet
-      # signature or a Gloam root (never a Solana account's), matching the devnet run
-      # that sent real transactions; what the relay will send (account deploy, the
-      # token approve, the pool's apply_actions) and every way each is refused, on the
-      # pool's real encoding; add, pay and cash out on the SDK's in-memory pool. The
-      # routes (/api/starknet/rpc, relay, prove) with the node and Starkscan faked: the
-      # proxy's read-only allowlist, the relay's checks on the chain and its limits,
-      # Starkscan's job API (key, Idempotency-Key, submit then poll) and its adapter as
-      # the SDK's prover. Payroll: the list, the account checks, proofs sized to the
-      # relay's cap, and every way a proof is left in flight against a fake chain, the
-      # sealed store and schedules. Claim links: the link format (no collision with EVM
-      # or Solana links), claiming once, take back, link rows in a run, sent links sealed.
-      # Spare links: one made ahead only for an account that sent a link, kept before it
-      # opens, taken by one tab only, Create paying it in one proof, half made finished or
-      # dropped, failures waiting longer each time, and no spare falling back to the full way.
-      # Payment requests: the link format (no other link reads it, it reads no other),
-      # Pay filled from it, what its banner says, and Receive's Request a payment.
-      # @gloamtrade/sdk/starknet against the app byte for byte (the account from a wallet
-      # signature or a Gloam root, keys, claim links, the calls the relay sends). The public
-      # site's Starknet copy (docs, llms.txt, the hosted MCP, Glim), off and on. Prove:
-      # the payments in one channel, read and signed on the in-memory pool, every
-      # tamper and wrong chain refused. Starknet Quest: the link hash, the account's own
-      # signature (every wrong key, account and wallet refused), open and deposit read from
-      # the pool's events counting only the relay's transactions, first link wins, the
-      # check's answer and its caches. /admin: the relay's real mainnet history (fixtures),
-      # each kind of relay transaction read from its receipt (adds, payments never summed,
-      # cash-outs, Circle bring-ins and burns, fees as charged), the figures and net in,
-      # the mainnet totals with Starknet in, reading the relay over reads, and the page.
-      # Activity: each move's line sealed in the browser, the rows from it, claim links,
-      # payroll runs and mainnet's history (the SDK's classifier on fixtures), never a
-      # time or a row twice, and no block read through Gloam's node proxy.
-      # No network. The devnet end to ends (scripts/e2e-starknet-devnet.mts,
-      # scripts/e2e-starknet-sdk-devnet.mts for the SDK, scripts/e2e-starknet-prove-devnet.mts
-      # for Prove) run locally.
-      - name: App Starknet self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-core.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-routes.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-first-add.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-payroll.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-spare-links.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-requests.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-sdk.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-site.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-starknet.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-keep.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-relay.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-solana.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-out.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-quest.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-metrics.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-activity.mts
-
       # Pay-run import (lib/payrollImport): Deel, Gusto, Rippling, Remote and Request Finance
       # exports (made-up sample files in scripts/fixtures/payroll-import) read into the payroll
       # list, net pay as the amount; byte order marks, UTF-16, title lines, quoted commas and
@@ -371,20 +274,6 @@ jobs:
         working-directory: app
         run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts
 
-      # A Gloam wallet's Solana account (lib/turnkeySolana): made in the same Turnkey
-      # wallet at Turnkey's first Solana path, transactions signed in their own slot,
-      # no message signing (its private account never opens from a Turnkey signature),
-      # found like a wallet extension and gone on sign-out. What opens that private
-      # account (lib/solanaRings/gloamRoot): the same passkey on two devices opens the
-      # same account, an email sign-in's backup code restores it on a new device, and
-      # only a passkey-keyed recovery backup carries the code. Stand-in Turnkey,
-      # WebAuthn and /api/recovery: no request leaves the process.
-      - name: App Gloam wallet on Solana self-tests
-        working-directory: app
-        run: |
-          ../mcp/node_modules/.bin/tsx scripts/selftest-turnkey-solana.mts
-          ../mcp/node_modules/.bin/tsx scripts/selftest-gloam-solana-root.mts
-
       # BNB Chain (off by default): off, no pool, on, and bad values; the pruned-logs check
       # end to end through the app's own transports; a payment to a Gloam address landing
       # in a fresh browser through the vault client. Fake RPCs only, nothing reaches a host.
@@ -448,6 +337,164 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-updates-list.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-updates-mail.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-team-mail.mts
+
+  app-solana:
+    name: App Solana self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The app's dependencies are installed too: some package tests check
+      # byte compatibility against the app's own source (claim links, receive
+      # tags). The app itself is not built here.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Solana (off by default): account derivation, the proxy allowlist and the relay
+      # policy; money from another chain made private (the relay's deposit rule, the
+      # flow and its retries against a fake chain); a wallet with no SOL adding a token,
+      # the relay paying the fee (its one version 0 shape, every way it is refused, who
+      # pays, the client against the real route with Helius faked, the per-wallet
+      # count); payroll's list checks, pacing and
+      # resume against a fake chain; the public site's Solana copy and status checks,
+      # off and on; a returning wallet, staying signed in and signing out, and Solana's
+      # place in the menus; bridged ZEC (its mint, shown only once its ring interface is
+      # read as set up, priced, two places); Solana in /admin (the relay's history read
+      # into accounts opened, bring-ins, wallet adds, payments and cash-outs, wallet adds
+      # reported and checked, the mainnet totals with Solana in); claim links and payment
+      # requests (the link format, no collision with EVM links, single use, take back,
+      # two claims at once, kept before paid, sent links sealed, payroll's link rows),
+      # with making links off and on (NEXT_PUBLIC_SOLANA_CLAIM_LINKS). Prove: a payment
+      # received, checked against its transaction (a real mainnet transact decoded, every
+      # tamper, change and wrong chain refused); ZEC from a Zcash wallet through NEAR Intents
+      # (refund addresses, the quote and status read from recorded 1Click answers, the
+      # route with 1Click faked). No network.
+      - name: App Solana self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-rings.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-bridge-in.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-relay-add.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-relay-rent.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
+          NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-csv.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-approvals.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-site.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-opened.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zec.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zcash-in.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-metrics.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-partner-attribution.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-rebroadcast.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
+          NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-solana.mts
+
+      # A Gloam wallet's Solana account (lib/turnkeySolana): made in the same Turnkey
+      # wallet at Turnkey's first Solana path, transactions signed in their own slot,
+      # no message signing (its private account never opens from a Turnkey signature),
+      # found like a wallet extension and gone on sign-out. What opens that private
+      # account (lib/solanaRings/gloamRoot): the same passkey on two devices opens the
+      # same account, an email sign-in's backup code restores it on a new device, and
+      # only a passkey-keyed recovery backup carries the code. Stand-in Turnkey,
+      # WebAuthn and /api/recovery: no request leaves the process.
+      - name: App Gloam wallet on Solana self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-turnkey-solana.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-gloam-solana-root.mts
+
+  app-starknet:
+    name: App Starknet self-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The app's dependencies are installed too: some package tests check
+      # byte compatibility against the app's own source (claim links, receive
+      # tags). The app itself is not built here.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Starknet (off by default): the core library behind NEXT_PUBLIC_STARKNET_ENABLED.
+      # Config (pools only from the environment), private-account keys from a wallet
+      # signature or a Gloam root (never a Solana account's), matching the devnet run
+      # that sent real transactions; what the relay will send (account deploy, the
+      # token approve, the pool's apply_actions) and every way each is refused, on the
+      # pool's real encoding; add, pay and cash out on the SDK's in-memory pool. The
+      # routes (/api/starknet/rpc, relay, prove) with the node and Starkscan faked: the
+      # proxy's read-only allowlist, the relay's checks on the chain and its limits,
+      # Starkscan's job API (key, Idempotency-Key, submit then poll) and its adapter as
+      # the SDK's prover. Payroll: the list, the account checks, proofs sized to the
+      # relay's cap, and every way a proof is left in flight against a fake chain, the
+      # sealed store and schedules. Claim links: the link format (no collision with EVM
+      # or Solana links), claiming once, take back, link rows in a run, sent links sealed.
+      # Spare links: one made ahead only for an account that sent a link, kept before it
+      # opens, taken by one tab only, Create paying it in one proof, half made finished or
+      # dropped, failures waiting longer each time, and no spare falling back to the full way.
+      # Payment requests: the link format (no other link reads it, it reads no other),
+      # Pay filled from it, what its banner says, and Receive's Request a payment.
+      # @gloamtrade/sdk/starknet against the app byte for byte (the account from a wallet
+      # signature or a Gloam root, keys, claim links, the calls the relay sends). The public
+      # site's Starknet copy (docs, llms.txt, the hosted MCP, Glim), off and on. Prove:
+      # the payments in one channel, read and signed on the in-memory pool, every
+      # tamper and wrong chain refused. Starknet Quest: the link hash, the account's own
+      # signature (every wrong key, account and wallet refused), open and deposit read from
+      # the pool's events counting only the relay's transactions, first link wins, the
+      # check's answer and its caches. /admin: the relay's real mainnet history (fixtures),
+      # each kind of relay transaction read from its receipt (adds, payments never summed,
+      # cash-outs, Circle bring-ins and burns, fees as charged), the figures and net in,
+      # the mainnet totals with Starknet in, reading the relay over reads, and the page.
+      # Activity: each move's line sealed in the browser, the rows from it, claim links,
+      # payroll runs and mainnet's history (the SDK's classifier on fixtures), never a
+      # time or a row twice, and no block read through Gloam's node proxy.
+      # No network. The devnet end to ends (scripts/e2e-starknet-devnet.mts,
+      # scripts/e2e-starknet-sdk-devnet.mts for the SDK, scripts/e2e-starknet-prove-devnet.mts
+      # for Prove) run locally.
+      - name: App Starknet self-tests
+        working-directory: app
+        run: |
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-core.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-routes.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-first-add.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-payroll.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-spare-links.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-requests.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-sdk.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-site.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-prove-starknet.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-keep.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-relay.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-solana.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-cctp-out.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-quest.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-metrics.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-activity.mts
 
   sdk:
     name: SDK and mppx-gloam
