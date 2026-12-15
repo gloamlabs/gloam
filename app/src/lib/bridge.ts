@@ -471,12 +471,16 @@ export function bridgeVisible(network: GloamNetwork): boolean {
   return process.env.NEXT_PUBLIC_BRIDGE_PREVIEW === "1" || !network.chain.testnet;
 }
 
-/** A refund address on a non-EVM source chain, roughly checked. */
+/**
+ * A refund address on the source chain, roughly checked. Never the zero
+ * address on an EVM chain: no one holds its key, so a refund sent there
+ * would be gone (the form and every bridge route check with this).
+ */
 export function validRefundAddress(kind: BridgeChainKind, v: string): boolean {
   if (kind === "svm") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
   if (kind === "tvm") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v);
   if (kind === "bvm") return /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(v);
-  return /^0x[0-9a-fA-F]{40}$/.test(v);
+  return /^0x[0-9a-fA-F]{40}$/.test(v) && !/^0x0{40}$/.test(v);
 }
 
 /** Gloam's cut of a quote, when it takes one: the rate, and what Relay priced it at in dollars. */

@@ -674,6 +674,10 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     validRefundAddress("evm", PREVIEW_STAND_IN.evm) && validRefundAddress("tvm", PREVIEW_STAND_IN.tvm) && validRefundAddress("bvm", PREVIEW_STAND_IN.bvm),
     "a price's stand-in address is well formed for each kind of chain Relay is asked about"
   );
+  ok(
+    !validRefundAddress("evm", "0x0000000000000000000000000000000000000000") && validRefundAddress("evm", "0x0000000000000000000000000000000000000001"),
+    "the zero address is never a refund address (a refund there would be gone); any other one is"
+  );
 
   // The refund address used last time, per private account and kind of chain.
   const mem = new Map<string, string>();
@@ -683,6 +687,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
   saveRefund(kv, key, "evm", WALLET);
   saveRefund(kv, key, "tvm", "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf");
   saveRefund(kv, key, "evm", "0xnot-an-address");
+  saveRefund(kv, key, "evm", "0x0000000000000000000000000000000000000000");
   saveRefund(kv, key, "svm", "So11111111111111111111111111111111111111112");
   {
     const r = loadRefunds(kv, key);
@@ -1077,6 +1082,7 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     ["a stablecoin over the limit", { ...base, amount: "25001" }, 400],
     ["no refund address for a deposit address", { ...base, refundTo: "" }, 400],
     ["a Tron refund address that isn't one", { ...base, chainId: 728126428, symbol: "USDT", refundTo: "0x1111111111111111111111111111111111111111" }, 400],
+    ["the zero address as the refund address", { ...base, refundTo: "0x0000000000000000000000000000000000000000" }, 400],
     ["an OFAC-listed private account", { ...base, recipient: ofac.addresses[0] }, 403],
   ] as [string, Record<string, unknown>, number][]) {
     res = await post(body);
