@@ -63,6 +63,44 @@ export function depositAfterLostApproval(s: {
 }
 
 /**
+ * Longest a deposit's note is waited on to save in this browser before the
+ * wallet is asked: a minute (a save is a local write, well under a second).
+ * Self-tests shorten it.
+ */
+export const NOTE_SAVE_TIMEOUT = { ms: 60_000 };
+
+/** A deposit's note didn't save in time: the deposit was not sent. */
+export class NoteSaveTimeoutError extends Error {
+  constructor() {
+    super("Saving your private deposit in this browser took too long, so it was not sent.");
+    this.name = "NoteSaveTimeoutError";
+  }
+}
+
+/** `save`, or a NoteSaveTimeoutError once `ms` passed first. The caller drops the note (lib/shield dropUnsentNote). */
+export function saveWithin(save: Promise<void>, ms = NOTE_SAVE_TIMEOUT.ms): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new NoteSaveTimeoutError()), ms);
+  });
+  return Promise.race([save, late]).finally(() => clearTimeout(timer));
+}
+
+/** Preparing a deposit took too long: its post-quantum proof (lib/pq/client PqProveTimeoutError) or its note save. */
+export function isDepositTimeout(e: unknown): boolean {
+  return e instanceof Error && (e.name === "PqProveTimeoutError" || e.name === "NoteSaveTimeoutError");
+}
+
+/**
+ * What the form says then: nothing was sent, and Add starts it again. A token
+ * deposit's approval is done by the time its proof and note are made, and Add
+ * reads the allowance from the chain first, so it skips the approval.
+ */
+export function depositTimedOutMessage(token: boolean): string {
+  return `Preparing your private deposit took too long. It was not sent and nothing moved. Press Add again${token ? ". Your approval is already done, so it is skipped" : ""}.`;
+}
+
+/**
  * Which of the form's transactions a hash is: the deposit's own receipt is the
  * only one whose lost wait means "your deposit was sent". The wallet hands the
  * hash back after the write is made, so the kind is noted at the write.

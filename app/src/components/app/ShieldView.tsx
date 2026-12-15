@@ -37,9 +37,18 @@ import { lacksGasFunds, surelyNotSent, walletErrorForPeople } from "@/lib/wallet
 import { publicClientFor } from "@/lib/rhClient";
 
 import { isNoLimit } from "@gloamtrade/sdk";
-import { approveGasFor, arcUsdcGasReserve, gasFor, HASH_SCHEME, NATIVE_ASSET, SHIELD_GAS_LIMIT, SHIELD_BOUND_GAS_LIMIT, type LocalNote, assetLabel, dropUnsentNote, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
+import { approveGasFor, arcUsdcGasReserve, gasFor, HASH_SCHEME, NATIVE_ASSET, SHIELD_GAS_LIMIT, SHIELD_BOUND_GAS_LIMIT, type LocalNote, assetLabel, dropUnsentNote, isNativeAsset, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
 import { makeBoundNotePoseidon } from "@/lib/notePoseidon";
-import { createTxLog, depositAfterLostApproval, depositCall, networkMovedMessage, type DepositCall } from "@/lib/depositFlow";
+import {
+  createTxLog,
+  depositAfterLostApproval,
+  depositCall,
+  depositTimedOutMessage,
+  isDepositTimeout,
+  networkMovedMessage,
+  saveWithin,
+  type DepositCall,
+} from "@/lib/depositFlow";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenWallets } from "@/lib/screeningClient";
 import { useVaultStatus } from "@/lib/passkey";
@@ -363,8 +372,6 @@ export function ShieldView() {
   const approvalsLeft = useRef<{ token: `0x${string}`; values: bigint[] } | null>(null);
   /** The approval in the wallet now only clears an old allowance (USDT on Ethereum). */
   const [clearingAllowance, setClearingAllowance] = useState(false);
-  /** The approval has landed and the deposit is on its way: the button says so. */
-  const [approved, setApproved] = useState(false);
   /**
    * The deposit's proof, started at the click so it is made while the approval
    * is mined instead of after it. Keyed by the note's commitment.
@@ -482,7 +489,6 @@ export function ShieldView() {
       // auto continue shield
       if (pending && network.pool && autoShieldAfterApprove.current) {
         autoShieldAfterApprove.current = false;
-        setApproved(true);
         // Keep handledHash on the approval: the deposit has its own hash, and
         // clearing it here let this approval's receipt count as the deposit.
         // Route through executeShield so the shieldBound (C1) branch applies
@@ -524,7 +530,6 @@ export function ShieldView() {
     }
     setPendingNote(null);
     setPendingKind(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
     refreshNotes();
@@ -704,7 +709,6 @@ export function ShieldView() {
     if (saved) dropUnsentNote(saved.id);
     setPendingKind(null);
     setPendingNote(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
   }
@@ -719,7 +723,8 @@ export function ShieldView() {
     // The note's secret is the money: keep it in the browser before anything is
     // sent, out of the balance until the chain shows it (lib/claimSweep settles it
     // if this tab never hears back). A refused wallet prompt drops it again.
-    const keepUntilLanded = () => saveLocalNote({ ...note, status: "open", sweepPending: true });
+    // A save that never settles stops the deposit before the wallet is asked (saveWithin), and the note is dropped.
+    const keepUntilLanded = () => saveWithin(saveLocalNote({ ...note, status: "open", sweepPending: true }));
 
     // C1 (audit): a hardened pool requires a proof that commitment ==
     // Poseidon(secret, amount, asset), submitted via shieldBound(). On legacy
@@ -743,10 +748,13 @@ export function ShieldView() {
         } as Parameters<typeof writeContract>[0]);
       } catch (err) {
         // The note store's own words say what to do; a prover or chunk-load error is no use to read.
+        // A proof or a save that took too long (the prover was restarted): nothing went out, Add starts again.
         setFormError(
-          err instanceof Error && (err.name === "NoteSaveError" || err.name === "SignedOutError")
-            ? err.message
-            : "Could not prepare your private deposit. Try again."
+          isDepositTimeout(err)
+            ? depositTimedOutMessage(!isNativeAsset(note.asset))
+            : err instanceof Error && (err.name === "NoteSaveError" || err.name === "SignedOutError")
+              ? err.message
+              : "Could not prepare your private deposit. Try again."
         );
         stopDeposit(note);
       }
@@ -756,6 +764,10 @@ export function ShieldView() {
     try {
       await keepUntilLanded();
     } catch (err) {
+      if (isDepositTimeout(err)) {
+        setFormError(depositTimedOutMessage(!isNativeAsset(note.asset)));
+        return stopDeposit(note);
+      }
       setFormError(err instanceof Error ? err.message : "Could not save your private deposit. Try again.");
       setPendingKind(null);
       setPendingNote(null);
@@ -826,7 +838,6 @@ export function ShieldView() {
     setFormError(null);
     reset();
     setShowSuccess(false);
-    setApproved(false);
     handledHash.current = null;
     txLog.clear();
     // the success dialog's amount: two places, never rounded up
@@ -961,7 +972,6 @@ export function ShieldView() {
     if (pendingKind === "shield" || pendingKind === "approve") {
       setPendingNote(null);
       setPendingKind(null);
-      setApproved(false);
       pendingShieldArgs.current = null;
       depositProof.current = null;
       autoShieldAfterApprove.current = false;
@@ -978,7 +988,6 @@ export function ShieldView() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the receipt wait gave up on a busy network: stop waiting and say the deposit may still land
     setPendingNote(null);
     setPendingKind(null);
-    setApproved(false);
     pendingShieldArgs.current = null;
     depositProof.current = null;
     setFormError(DEPOSIT_SLOW);
@@ -1027,7 +1036,6 @@ export function ShieldView() {
       if (carryOn && pending) {
         // Drop the approval's hash and lost wait first: the deposit gets its own.
         reset();
-        setApproved(true);
         void executeShield(pending.value, pending.note, pending.commitment);
         return;
       }
@@ -1069,7 +1077,8 @@ export function ShieldView() {
 
   const busy = isPending || confirming;
   // The browser is building the proof that binds the deposit (hardened pools)
-  // before the wallet prompt opens.
+  // or saving its note, before the wallet prompt opens: nothing is on chain yet,
+  // approved or not ("Adding privately…" is only the deposit's own transaction).
   const proving =
     pendingKind === "shield" && !isPending && !confirming && !formError;
 
@@ -1120,9 +1129,7 @@ export function ShieldView() {
           ? "Clearing the old approval…"
           : "Approving…"
         : proving
-          ? approved
-            ? "Adding privately…"
-            : "Preparing your private deposit…"
+          ? "Preparing your private deposit…"
           : isPending && pendingKind === "shield"
             ? "Confirm in your wallet…"
             : confirming && pendingKind === "shield"

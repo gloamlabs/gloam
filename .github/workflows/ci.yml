@@ -124,6 +124,9 @@ jobs:
           # app's swap tables, sell-only list included, matching the SDK's
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-delist.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-sdk-swap-parity.mts
+          # a post-quantum proof the worker never answers (shield, transfer, unshield) and a deposit's
+          # note save that never settles stop in time: nothing sent, the worker restarted, the form's words
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-timeout.mts
 
       # Partners: accounts, keys, fees, link codes, attribution bound before the send, the
       # on-chain match, swaps, removal, the admin's Approve and delete for good (nothing left

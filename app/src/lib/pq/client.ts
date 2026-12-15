@@ -18,6 +18,35 @@ let worker: Worker | null = null;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (r: Reply) => void; reject: (e: Error) => void }>();
 
+/**
+ * Longest a post-quantum proof is waited on, from when it is asked: 3 minutes.
+ * A proof takes under 5 seconds in Node (transfer, the largest:
+ * selftest-pq-prove), a phone some times that, and a first proof also fetches
+ * about 3 MB of files. Past it the worker is stopped, so the next try starts a
+ * fresh one, and nothing that waited on the proof was sent (15 Dec 2026: a
+ * deposit sat on "Adding privately…" with its proof never answered). Self-tests
+ * shorten it.
+ */
+export const PQ_PROVE_TIMEOUT = { ms: 180_000 };
+
+/** A post-quantum proof that didn't come back in time. Nothing waiting on it was sent; the prover was restarted. */
+export class PqProveTimeoutError extends Error {
+  constructor() {
+    super("Making the private proof took too long, so nothing was sent and nothing moved. Try again.");
+    this.name = "PqProveTimeoutError";
+  }
+}
+
+/** Stop the worker `w` (when it is still the one in use) and fail everything waiting on it; the next proof starts a new one. */
+function stopWorker(w: Worker, err: Error): void {
+  if (worker !== w) return;
+  worker = null;
+  const jobs = [...waiting.values()];
+  waiting.clear();
+  w.terminate();
+  for (const job of jobs) job.reject(err);
+}
+
 function getWorker(): Worker {
   if (worker) return worker;
   const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
@@ -28,14 +57,8 @@ function getWorker(): Worker {
     if (ev.data.error) job.reject(new Error(ev.data.error));
     else job.resolve(ev.data);
   };
-  w.onerror = (ev) => {
-    // A worker that fails to start fails every proof waiting on it; the next proof starts a new one.
-    const err = new Error(ev.message || "The prover stopped. Refresh and try again.");
-    for (const job of waiting.values()) job.reject(err);
-    waiting.clear();
-    w.terminate();
-    worker = null;
-  };
+  // A worker that fails to start fails every proof waiting on it; the next proof starts a new one.
+  w.onerror = (ev) => stopWorker(w, new Error(ev.message || "The prover stopped. Refresh and try again."));
   worker = w;
   return w;
 }
@@ -49,14 +72,35 @@ const workerBackend: PqBackend = {
   prove: ({ circuit, input }) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
+      let w: Worker;
+      try {
+        w = getWorker();
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error("The prover couldn't start. Refresh and try again."));
+        return;
+      }
+      // No answer in time: this worker is stopped (and whatever else waited on it fails too).
+      const timer = setTimeout(() => {
+        if (waiting.has(id)) stopWorker(w, new PqProveTimeoutError());
+      }, PQ_PROVE_TIMEOUT.ms);
       waiting.set(id, {
         resolve: (r) => {
+          clearTimeout(timer);
           if (typeof r.ms === "number") lastPqProveMs[circuit] = r.ms;
           resolve({ proof: r.proof!, publicInputs: r.publicInputs ?? [] });
         },
-        reject,
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
       });
-      getWorker().postMessage({ id, circuit, input, base: `${self.location.origin}/circuits` });
+      try {
+        w.postMessage({ id, circuit, input, base: `${self.location.origin}/circuits` });
+      } catch (e) {
+        waiting.delete(id);
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error("The prover couldn't start. Refresh and try again."));
+      }
     }),
   verify: async () => {
     throw new Error("Post-quantum proofs are checked by the vault.");
