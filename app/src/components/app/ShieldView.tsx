@@ -46,7 +46,11 @@ import {
   depositTimedOutMessage,
   isDepositTimeout,
   networkMovedMessage,
+  readSentTx,
   saveWithin,
+  txNeverReachedChain,
+  txNeverReachedMessage,
+  UNSEEN_TX_POLL_MS,
   type DepositCall,
 } from "@/lib/depositFlow";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
@@ -1049,6 +1053,59 @@ export function ShieldView() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- executeShield reads this render's form; the effect runs once per lost receipt
   }, [receiptLost, hash, pendingKind, refetchAllow]);
+
+  // The wallet handed back a hash the network never got (15 Dec 2026, Base: "Submitted" and
+  // "Adding privately…" for good, the account's nonce unmoved, the money still in the wallet). The
+  // receipt wait never ends for a transaction the chain never saw, so while it runs the hash and the
+  // account's pending nonce are read here too; past UNSEEN_TX_TIMEOUT with the hash unknown and the
+  // nonce unmoved (lib/depositFlow txNeverReachedChain), the form stops and says nothing moved.
+  //
+  // A deposit's note stays saved (sweepPending): if the transaction turns up after all, the note
+  // settles when it lands (lib/claimSweep reconcileClaims). Add again makes a new deposit, and the
+  // two can't both take the money: Gloam approves exactly one deposit's amount (approve sets it
+  // outright), so if both land, the second transferFrom reverts and moves nothing. A native coin
+  // deposit has no allowance; if both of those land, both are the person's own, two notes in the
+  // private balance.
+  const sentWatch = useRef<{ hash: Hex; at: number; nonce: number | null; looked: number } | null>(null);
+  useEffect(() => {
+    if (demo || !hash || !address || isSuccess || receiptLost || (pendingKind !== "shield" && pendingKind !== "approve")) return;
+    const kind = pendingKind;
+    if (sentWatch.current?.hash !== hash) sentWatch.current = { hash, at: Date.now(), nonce: null, looked: 0 };
+    const watch = sentWatch.current;
+    const client = publicClientFor(network);
+    let live = true;
+    let looking = false;
+    const look = async () => {
+      // one read per poll, however often this effect runs again
+      if (looking || Date.now() - watch.looked < UNSEEN_TX_POLL_MS - 1_000) return;
+      looking = true;
+      watch.looked = Date.now();
+      const seen = await readSentTx(client, hash, address).finally(() => (looking = false));
+      if (!live) return;
+      // the nonce when the hash came back: the first read that answers
+      if (watch.nonce === null) watch.nonce = seen.pendingNonce;
+      if (!txNeverReachedChain({ sentAt: watch.at, now: Date.now(), known: seen.known, nonceAtSend: watch.nonce, pendingNonce: seen.pendingNonce, contract: seen.contract })) return;
+      live = false;
+      const token = kind === "shield" ? (pendingNote ? !isNativeAsset(pendingNote.asset) : false) : true;
+      autoShieldAfterApprove.current = false;
+      approvalsLeft.current = null;
+      pendingShieldArgs.current = null;
+      depositProof.current = null;
+      setClearingAllowance(false);
+      setPendingKind(null);
+      setPendingNote(null);
+      // drop the hash so the receipt wait and "Submitted" stop; the note is never dropped here
+      reset();
+      setFormError(txNeverReachedMessage(kind, network, token));
+    };
+    void look();
+    const t = window.setInterval(() => void look(), UNSEEN_TX_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one watch per handed-back hash; pendingNote and reset are read when it stops
+  }, [demo, hash, address, isSuccess, receiptLost, pendingKind, network]);
 
   const amtNum = Number(amount);
   // "1,25" or "-1" is refused out loud, never quietly turned into 125 or 1

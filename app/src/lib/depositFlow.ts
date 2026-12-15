@@ -2,8 +2,9 @@
  * The decisions in an Add privately (components/app/ShieldView), kept apart
  * from the view so they can be checked (scripts/selftest-add-privately.mts).
  */
-import type { Address, Hex } from "viem";
+import { TransactionNotFoundError, type Address, type Hex } from "viem";
 import { allNetworks, networkName, type GloamNetwork } from "./networks";
+import { isContractCode } from "./payRecipient";
 import { isNativeAsset, type LocalNote } from "./shield";
 
 export type DepositCall = {
@@ -126,4 +127,88 @@ export function createTxLog() {
       return Boolean(hash) && hash === deposit;
     },
   };
+}
+
+// ------------------------------------------------------------------ a hash the network never got
+
+/**
+ * How long a transaction the wallet handed back is given to show up at the
+ * network's RPC before the form says it never got there: 3 minutes, where a
+ * block comes every few seconds. Self-tests shorten it.
+ */
+export const UNSEEN_TX_TIMEOUT = { ms: 180_000 };
+/** How often the form looks for it meanwhile. */
+export const UNSEEN_TX_POLL_MS = 15_000;
+
+/**
+ * What the RPC says about a handed-back transaction: null where the read failed (never evidence).
+ * `contract`: the account is a contract wallet (a Safe hands back its own id and runs the
+ * transaction later, once its owners sign); an EIP-7702 account's delegation doesn't count.
+ */
+export type SentTxSeen = { known: boolean | null; pendingNonce: number | null; contract: boolean | null };
+
+/**
+ * Read a handed-back transaction at the RPC: known (pending or mined) or not,
+ * and the account's pending nonce. A failed read is null, not "unknown".
+ */
+export async function readSentTx(
+  client: {
+    getTransaction(a: { hash: Hex }): Promise<unknown>;
+    getTransactionCount(a: { address: Address; blockTag: "pending" }): Promise<number>;
+    getCode(a: { address: Address }): Promise<Hex | undefined>;
+  },
+  hash: Hex,
+  account: Address
+): Promise<SentTxSeen> {
+  const [known, pendingNonce, contract] = await Promise.all([
+    client.getTransaction({ hash }).then(
+      (tx) => tx != null,
+      (e: unknown) => (e instanceof TransactionNotFoundError || (e instanceof Error && e.name === "TransactionNotFoundError") ? false : null)
+    ),
+    client.getTransactionCount({ address: account, blockTag: "pending" }).then(
+      (n) => (Number.isSafeInteger(n) ? n : null),
+      () => null
+    ),
+    client.getCode({ address: account }).then(
+      (code) => isContractCode(code),
+      () => null
+    ),
+  ]);
+  return { known, pendingNonce, contract };
+}
+
+/**
+ * The wallet handed back a transaction id, but the network never got the
+ * transaction (15 Dec 2026, Base: the deposit sat on "Adding privately…" with
+ * the account's nonce unmoved). True only when every part says so: the wait is
+ * past UNSEEN_TX_TIMEOUT, the RPC doesn't know the hash (a pending one is
+ * known), and the account's pending nonce is no higher than when the hash came
+ * back (`nonceAtSend`), so nothing from the wallet joined the queue since. The
+ * account is a plain wallet: a contract wallet's id is not a transaction yet.
+ * A failed read is never evidence: the wait goes on.
+ */
+export function txNeverReachedChain(s: {
+  sentAt: number;
+  now: number;
+  known: boolean | null;
+  nonceAtSend: number | null;
+  pendingNonce: number | null;
+  contract: boolean | null;
+  timeoutMs?: number;
+}): boolean {
+  if (s.now - s.sentAt < (s.timeoutMs ?? UNSEEN_TX_TIMEOUT.ms)) return false;
+  if (s.known !== false || s.contract !== false) return false;
+  if (s.nonceAtSend === null || s.pendingNonce === null) return false;
+  return s.pendingNonce <= s.nonceAtSend;
+}
+
+/**
+ * What the form says then. Nothing moved. A token deposit's note is kept, so a
+ * late broadcast still lands and counts; Add reads the allowance first, so a
+ * done approval is skipped.
+ */
+export function txNeverReachedMessage(kind: "approve" | "shield", page: Pick<GloamNetwork, "label" | "testnet" | "family">, token: boolean): string {
+  const what = kind === "approve" ? "the approval" : "the deposit";
+  const skip = kind === "shield" && token ? " If your approval is still there, Add skips it." : "";
+  return `Your wallet gave a transaction id, but ${what} never reached ${networkName(page)}. Nothing moved. Check your wallet's activity for a stuck or failed transaction, then press Add again.${skip}`;
 }
