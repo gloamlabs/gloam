@@ -106,10 +106,40 @@ Newly completed checks (do not confuse these with device or transaction tests):
   native secure source directly, with no Math.random fallback. Web/Node keep
   WebCrypto. Buffer-based encoding avoids per-byte strings for large journals.
 
+## Android and failure checks, 16 December follow-up
+
+- Local Android debug build succeeded in 3m 1s (630 Gradle tasks) and installed
+  on `gloam_test`, API 36 arm64, emulator-5554. Expo prebuild generated the ignored
+  native project; no dependency/config changes, EAS commands or release signing
+  were needed. Build log: `/tmp/gloam-android-build.log`.
+- Android cold-restart journal check PASSED. Stage 1 saved four encrypted pages;
+  `am force-stop` removed PID 6045, and cold launch started PID 6252. The reopened
+  journal finished both simulated parts, finalizations and private messages with
+  zero duplicate submissions. This uses the existing isolated public-key fixture.
+- Added `/dev-payment-failures` and its reusable harness. **8** checks passed on
+  both the iOS simulator and Android emulator: persisted unsent cancellation,
+  account change during backup, backup/write failure before dispatch, uncertain
+  outcome with no replacement/cancellation, memo-only retry, missing key and
+  missing ciphertext page. Each run uses a random test-only storage prefix and
+  removes only its own keys. No wallet keys, RPC or real transactions.
+- TypeScript, full ESLint and the new .mts check's stdin lint pass. The same
+  harness passes on Node, including an assertion that cleanup leaves unrelated
+  storage untouched. No production payment logic changed in this slice.
+- Screenshots under `/Users/duke/Desktop/mobile-shots/`:
+  `payment-journal-android-stage1-2026-12-16.png`,
+  `payment-journal-android-recovered-2026-12-16.png`,
+  `payment-failures-android-2026-12-16.png`,
+  `payment-failures-ios-2026-12-16.png`.
+- Repeatable commands and exact coverage limits: `RECOVERY-CHECKS.md`. These
+  adapter/account-switch fixtures do not validate actual sign-in switching,
+  secure keychain access, biometric confirmation, real backups or real relays.
+  Existing iOS notification entitlement and Send import-cycle warnings remain.
+
 Before enabling in a release:
 
-1. Exercise durable journal restart, cancellation, lost responses and account
-   switching on native iOS/Android using disposable test fixtures/testnet.
+1. Native isolated restart/failure checks now pass on iOS and Android. Next test
+   real account-switch UI, secure key storage and biometric confirmation using
+   disposable test accounts; fixtures do not cover those integrations.
 2. Test the whole add/send/receive/cash-out/backup path with a disposable testnet
    deployment and relay. Current network configuration was not changed.
 3. Review the conservative uncertain-without-hash case: if the app died after

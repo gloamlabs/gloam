@@ -27,15 +27,18 @@ scenarios; multi-send integration: 12; actual desktop PQ engine: 47. History,
 recovery, backup and receive regressions pass. The recovery screen was checked
 in the browser through Send, including an empty available balance, partial
 completion, memo delivery state, explicit confirmation and cancellation.
-An isolated iOS cold-restart check reopened four encrypted journal pages and
-finished two simulated parts without duplicate submissions. It also caught and
+Isolated iOS and Android cold-restart checks reopened four encrypted journal pages and
+finished two simulated parts without duplicate submissions. The iOS check caught and
 removed a dependency on auth initialization for native secure randomness.
-See `CONTINUATION.md` for evidence and remaining native/testnet validation.
+Eight additional failure checks passed on both simulators and Node. See
+`RECOVERY-CHECKS.md` to repeat them and `CONTINUATION.md` for evidence and remaining
+native/testnet validation. These tests use public fixture keys and simulated transfers.
 
 An iOS simulator build and Metro bundle succeeded. The development proof page
 rendered, and the new saved-payment fixture rendered after a fresh iOS Metro bundle. The current computer-control interface cannot address Simulator, so no
 button-driven proof timing is claimed. A notification keychain-entitlement error
-appears in this unsigned simulator run. No Android device was available.
+appears in this unsigned simulator run. Android's local debug build succeeded on
+the API 36 arm64 `gloam_test` emulator; no physical-device proof timing is claimed.
 
 
 The Gloam app for iOS and Android. Private by default: one private balance, and the basics only.
