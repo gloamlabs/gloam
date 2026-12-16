@@ -38,6 +38,22 @@ function world() {
 }
 let checks = 0;
 async function test(name: string, fn: () => Promise<void>) { await fn(); checks++; console.log(`ok ${name}`); }
+await test('memo checkpoint persists, rejects invalid/backward progress and resets without changing payment state', async () => {
+  const w = world(); let r = await w.store.create(input());
+  await assert.rejects(w.store.change(r.id, r.revision, { kind: 'memo-scan', part: 0, block: '100', hash: word(100) }), /checkpoint/);
+  r = await w.store.change(r.id, r.revision, { kind: 'landed', part: 0 });
+  r = await w.store.change(r.id, r.revision, { kind: 'memo-start', part: 0, block: '10' });
+  for (const [block, hash] of [['9', word(9)], ['-1', word(1)], ['20', '0x00']] as const) {
+    await assert.rejects(w.store.change(r.id, r.revision, { kind: 'memo-scan', part: 0, block, hash }), /checkpoint/);
+  }
+  r = await w.store.change(r.id, r.revision, { kind: 'memo-scan', part: 0, block: '1009', hash: word(1009) });
+  const reopened = createPaymentRunStore(account, w.keys, w.blobs);
+  assert.deepEqual((await reopened.list())[0].parts[0].memoScan, { block: '1009', hash: word(1009) });
+  await assert.rejects(reopened.change(r.id, r.revision, { kind: 'memo-scan', part: 0, block: '1008', hash: word(1008) }), /checkpoint/);
+  r = await reopened.change(r.id, r.revision, { kind: 'memo-scan-reset', part: 0 });
+  assert.equal(r.parts[0].memoScan, undefined); assert.equal(r.parts[0].memoFromBlock, '10');
+  assert.equal(r.parts[0].state, 'landed'); assert.equal(r.parts[0].memoPending, true);
+});
 await test('encrypted account-bound state survives a fresh store', async () => {
   const w = world(); const r = await w.store.create(input());
   const blob = [...w.data.values()][0];

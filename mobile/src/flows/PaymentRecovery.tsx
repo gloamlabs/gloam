@@ -48,6 +48,7 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
   return <Tray title="Saved payments" stepKey="payment-recovery" onClose={onClose} locked={busy}>
     <ScrollView contentContainerStyle={{ paddingVertical: 16, gap: 16 }}>
       <T size={14} tone="soft">Each part is a separate private payment. Some parts can arrive before the rest.</T>
+      <T size={13} tone="soft">Private-message history is checked in batches. If delivery stays pending, resume continues from saved progress.</T>
       {message ? <T size={14} announce>{message}</T> : null}
       {problem ? <T size={14} tone="danger" announce>{problem}</T> : null}
       {runs.map(r => <View key={r.id} style={{ backgroundColor: p.surface, borderRadius: 20, padding: 16, gap: 10 }}>

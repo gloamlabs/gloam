@@ -175,6 +175,35 @@ Newly completed checks (do not confuse these with device or transaction tests):
   persisted scan cursor/budget; that remains work. No-hash uncertainty keeps
   inputs reserved, and stale proofs must not be refreshed without review.
 
+## Bounded message-history recovery, 16 December follow-up
+
+- Message scans now share an eight-range budget per explicit payment resume,
+  with at most 1,000 blocks per range. Progress persists in the encrypted journal
+  as block number/hash checkpoints, with a one-block overlap on the next call.
+  A changed checkpoint hash resets to the original start; reorgs during a scan,
+  unavailable/pruned history, storage failure and account changes stay pending.
+  No memo is posted after a partial scan. This supersedes the unbounded-scan
+  limitation above. RPC completeness is still trusted; this is not finality proof
+  or a guarantee of elapsed time for an unresponsive provider.
+- Added `selftest-memo-history.mts`: **10** synthetic scenarios pass. Journal
+  scenarios now **21**, integration scenarios **15**, including a 20,000-block
+  backlog across fresh store instances with at most eight ranges per resume and
+  no extra transfer/memo posts. TypeScript, full lint and changed .mts lint pass.
+- `/dev-memo-history` uses the real journal/scanner with public fixture keys and
+  simulated history. Both Android and iOS passed across full process restarts.
+  Android PIDs 6414 -> 6728 -> 6830; iOS 1561 -> 4978 -> 5063 -> 5181. Each found
+  both messages with zero payment submissions. Android's first captured state
+  was already past the first message due to Fast Refresh; subsequent verified
+  cold restarts saved and reopened the second message's partial checkpoint.
+- Evidence in `/Users/duke/Desktop/mobile-shots/`: `memo-history-android-stage1-2026-12-16.png`,
+  `memo-history-android-stage2-2026-12-16.png`, `memo-history-android-recovered-2026-12-16.png`,
+  `memo-history-ios-stage1-2026-12-16.png`, `memo-history-ios-stage2-2026-12-16.png`,
+  `memo-history-ios-stage3-2026-12-16.png`, `memo-history-ios-recovered-2026-12-16.png`.
+- Testnet inventory/preflight is in `TESTNET-VALIDATION.md`. Public Base Sepolia
+  chain id and PQ vault/memo/token code presence verified read-only at block
+  72,341,821. Current phone registry remains mainnets-only; an explicit isolated
+  development setup is needed before end-to-end transaction testing.
+
 Before enabling in a release:
 
 1. Native isolated restart/failure and secure-key restart checks now pass on

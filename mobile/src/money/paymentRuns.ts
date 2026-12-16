@@ -26,6 +26,7 @@ export type PaymentPartState = PreparedPaymentPart & {
   memoTicket?: string;
   memoHash?: Hex;
   memoFromBlock?: string;
+  memoScan?: { block: string; hash: Hex };
   finalized: boolean;
   memoPending: boolean;
 };
@@ -35,7 +36,8 @@ export type PaymentRun = {
   cancelled: boolean; parts: PaymentPartState[];
 };
 export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'parts'> & { parts: PreparedPaymentPart[] };
-type MemoChange = { kind: 'memo-start'; block: string } | { kind: 'memo-hash'; hash: Hex } | { kind: 'memo-reverted' };
+export type MemoChange = { kind: 'memo-start'; block: string } | { kind: 'memo-hash'; hash: Hex } | { kind: 'memo-reverted' }
+  | { kind: 'memo-scan'; block: string; hash: Hex } | { kind: 'memo-scan-reset' };
 type Change = (MemoChange & { part: number })
   | { kind: 'submit' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
   | { kind: 'hash'; part: number; hash: Hex; memoTicket?: string }
@@ -141,7 +143,14 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     const text = Buffer.from(plain).toString('utf8');
     const data = JSON.parse(text) as { v: number; runs: PaymentRun[] };
     requireThat(data.v === 1 && Array.isArray(data.runs), 'Invalid payment recovery format');
-    for (const r of data.runs) { validate(r); requireThat(r.v === 1 && r.account === account, 'Wrong payment account'); }
+    for (const r of data.runs) {
+      validate(r); requireThat(r.v === 1 && r.account === account, 'Wrong payment account');
+      for (const p of r.parts) if (p.memoScan !== undefined) {
+        requireThat(p.state === 'landed' && /^(0|[1-9][0-9]*)$/.test(p.memoFromBlock ?? '')
+          && /^(0|[1-9][0-9]*)$/.test(p.memoScan.block) && word.test(p.memoScan.hash)
+          && BigInt(p.memoScan.block) >= BigInt(p.memoFromBlock!), 'Invalid memo history checkpoint');
+      }
+    }
     return data.runs;
   }
   async function write(runs: PaymentRun[]) {
@@ -207,6 +216,12 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
           case 'finalized': requireThat(p.state === 'landed', 'Part has not landed'); p.finalized = true; break;
           case 'memo-reverted': requireThat(p.state === 'landed' && p.memoHash, 'No memo receipt'); delete p.memoHash; break;
           case 'memo-start': requireThat(p.state === 'landed' && /^(0|[1-9][0-9]*)$/.test(event.block), 'Invalid memo start'); p.memoFromBlock ??= event.block; break;
+          case 'memo-scan':
+            requireThat(p.state === 'landed' && p.memoPending && p.memoFromBlock !== undefined
+              && /^(0|[1-9][0-9]*)$/.test(event.block) && word.test(event.hash)
+              && BigInt(event.block) >= BigInt(p.memoScan?.block ?? p.memoFromBlock), 'Invalid memo history checkpoint');
+            p.memoScan = { block: event.block, hash: event.hash }; break;
+          case 'memo-scan-reset': requireThat(p.state === 'landed' && p.memoPending, 'No pending memo history'); delete p.memoScan; break;
           case 'memo-hash': requireThat(p.state === 'landed' && word.test(event.hash), 'Invalid memo hash'); p.memoHash = event.hash; break;
           case 'memo': requireThat(p.state === 'landed' && p.finalized, 'Part has not been saved'); p.memoPending = false; break;
         }

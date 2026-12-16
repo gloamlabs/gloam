@@ -22,8 +22,9 @@ this continuation, and no user funds were moved.
   reports its timing, proof size and WASM allocation. Allocation is not total
   process peak memory, and the screen's binding check is not a verifier call.
 
-Validation: TypeScript and Expo ESLint pass. Payment journal: 20 synthetic
-scenarios; multi-send integration: 12; actual desktop PQ engine: 47. History,
+Validation: TypeScript and Expo ESLint pass. Payment journal: 21 synthetic
+scenarios; multi-send integration: 15; memo-history recovery: 10; earlier actual
+desktop PQ engine: 47. History,
 recovery, backup and receive regressions pass. The recovery screen was checked
 in the browser through Send, including an empty available balance, partial
 completion, memo delivery state, explicit confirmation and cancellation.
@@ -33,6 +34,9 @@ removed a dependency on auth initialization for native secure randomness.
 Eight additional failure checks passed on both simulators and Node. See
 `RECOVERY-CHECKS.md` to repeat them and `CONTINUATION.md` for evidence and remaining
 native/testnet validation. These tests use public fixture keys and simulated transfers.
+Message-history scans also persist bounded progress across native restarts,
+with block-hash checks before reusing a checkpoint. Public-testnet transaction
+validation remains outstanding; see `TESTNET-VALIDATION.md`.
 
 An iOS simulator build and Metro bundle succeeded. The development proof page
 rendered, and the new saved-payment fixture rendered after a fresh iOS Metro bundle. The current computer-control interface cannot address Simulator, so no

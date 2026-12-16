@@ -118,3 +118,34 @@ release build. Keep deployment configuration unchanged.
 This validates emulator/simulator persistence, not hardware security, locked
 device access or biometric enforcement. `WHEN_UNLOCKED_THIS_DEVICE_ONLY` is an
 iOS option; Android lock/authentication behavior needs its own device tests.
+
+## Message history across interruptions
+
+`gloam://dev-memo-history` uses simulated blocks/logs, a public fixture key and
+the isolated `gloam.dev-memo-history.v1:` journal. It scans two ranges per
+JavaScript process (the payment integration uses eight across all parts).
+Record the displayed checkpoints, terminate the app, relaunch and reopen the
+route until **PASS — MEMO HISTORY RECOVERED**. From a fresh namespace this takes
+four runs: partial first message, completed first message, partial second,
+completed second. Record changed PIDs and screenshots to distinguish full
+process restarts from Fast Refresh. No signing, RPC or payment submission occurs.
+
+The completed fixture persists for inspection; use a fresh simulator or an
+explicitly new test namespace for another fresh run. Never clear wallet/app
+storage. The real journal saves block number/hash checkpoints; a changed hash
+resets the scan, unavailable history remains pending, and account changes or
+failed persistence never authorize posting. Complete historical logs are still
+trusted RPC input. The range budget bounds work per resume, not wall-clock time
+or chain finality.
+
+Desktop coverage:
+
+```sh
+tsx --tsconfig tsconfig.json scripts/selftest-memo-history.mts
+tsx --tsconfig tsconfig.json scripts/selftest-payment-runs.mts
+EXPO_PUBLIC_MONEY_LIVE=1 EXPO_PUBLIC_MONEY_SEND_LIVE=1 \
+  tsx --tsconfig tsconfig.json scripts/selftest-multi-send.mts
+```
+
+The last command's flags enable synthetic adapters only; the selftest forbids
+fetch and never signs or broadcasts. Keep the native app's money flags off.

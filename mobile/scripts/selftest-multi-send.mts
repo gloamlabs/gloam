@@ -71,6 +71,7 @@ function world() {
   let lost = false, failMemo = false, current: string | null = owner;
   const client = {
     getBlockNumber: async () => 100n,
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, hash: w(Number(blockNumber)) }),
     readContract: async (q: { functionName: string; args: Hex[]; blockNumber: bigint }) => { assert.equal(q.blockNumber, 100n); return (q.functionName === 'spent' ? spent : seen).has(q.args[0]); },
     getTransactionReceipt: async ({ hash }: { hash: Hex }) => { if (!receipts.has(hash)) { const e = Error('not found'); e.name = 'TransactionReceiptNotFoundError'; throw e; } return receipts.get(hash); },
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => { if (!receipts.has(hash)) throw Error('pending'); return receipts.get(hash); },
@@ -218,5 +219,35 @@ await test('pruned memo history remains pending and does not resend money or not
   const recovered = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
   assert.equal(recovered.memosPending, 0);
   assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
+});
+await test('long history shares a bounded budget across parts and resumes its encrypted checkpoints', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); x.failMemo(true);
+  await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  const posted = x.posted.length; x.failMemo(false);
+  let reads = 0;
+  const ranges: { commitment: Hex; from: bigint; to: bigint }[] = [];
+  x.deps.client = { ...x.client, getBlockNumber: async () => 20_000n,
+    getLogs: async ({ fromBlock, toBlock, args }: { fromBlock: bigint; toBlock: bigint; args: { paymentCommitment: Hex } }) => {
+      reads++; ranges.push({ commitment: args.paymentCommitment, from: fromBlock, to: toBlock });
+      // Simulate the original lost messages already present deep in history.
+      const p = plan.parts.find(p => p.proof.payment.commitment === args.paymentCommitment)!;
+      return fromBlock <= 19_999n && toBlock >= 19_999n ? [{ args: { memo: p.proof.memo } }] : [];
+    },
+  } as unknown as PublicClient;
+  let view;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    reads = 0;
+    view = await resumeSavedPayment(createPaymentRunStore(owner, x.keys, x.blobs), plan.runId, x.deps, x.current);
+    assert.ok(reads <= 8, 'One resume must share eight ranges across all parts');
+    assert.equal(x.posted.length, posted, 'Partial history must never post a replacement');
+    if (!view.memosPending) break;
+    assert.ok((await x.store.list())[0].parts.some(p => p.memoScan && BigInt(p.memoScan.block) > 100n));
+  }
+  assert.equal(view?.memosPending, 0); assert.equal(view?.paidWei, '6');
+  for (const p of plan.parts) {
+    const scanned = ranges.filter(r => r.commitment === p.proof.payment.commitment);
+    assert.equal(scanned[0].from, 100n);
+    for (let i = 1; i < scanned.length; i++) assert.ok(scanned[i].from === scanned[i - 1].to || scanned[i].from === scanned[i - 1].to + 1n);
+  }
 });
 console.log(`multi-send: ${tests} integration scenarios passed; no network calls or transactions`);

@@ -9,6 +9,7 @@ import { keyStore } from './vault/keyStore';
 import { randomBytes, type PhoneNote } from './vault/seal';
 import { classifyRecipient, resolvePayee, needsSecuring, planSend, keepNote, postMemo, mustSend, relayServer, saveFirst, waitLanded, type SendPlan, type SpendDeps } from './spend';
 import { MONEY_NETWORKS } from './config';
+import { MEMO_HISTORY_RANGES, scanMemoHistory } from './memoHistory';
 
 export const paymentStore = (account: string) => createPaymentRunStore(account, keyStore, asyncStorage());
 export type MultiSendPlan = Omit<SendPlan, 'spends' | 'proof' | 'change'> & { runId: string; parts: SendPlan[] };
@@ -103,6 +104,7 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
   const relay = deps.relay ?? relayServer;
   const assertAccount = () => { if (currentAccount()?.toLowerCase() !== store.account) throw new Error('The active account changed.'); };
   const changeNote = (r: PaymentRun, p: PaymentPartState) => keepNote(p.change, netFor(r), `chg-${r.id}-${p.input.nullifier}`, r.account as Address, r.createdAt, { sweepPending: true });
+  const memoBudget = { remaining: MEMO_HISTORY_RANGES }; // Shared across all parts in this explicit resume.
   const run = await resumePaymentRun(store, id, {
     currentAccount,
     observe: async (r, p) => {
@@ -147,16 +149,9 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       // Recover a lost relay reply from the exact encrypted memo, not just its payment id.
       const net = netFor(r);
       if (!net.memo) throw new Error('Payment notifications are unavailable on this network.');
-      for (let at = from; at <= tip; at += 1000n) {
-        const logs = await c.getLogs({ address: net.memo.address, event: {
-          type: 'event', name: 'PaymentMemo', inputs: [
-            { name: 'paymentCommitment', type: 'bytes32', indexed: true },
-            { name: 'memo', type: 'bytes', indexed: false },
-          ],
-        }, args: { paymentCommitment: p.payment.commitment }, fromBlock: at, toBlock: at + 999n < tip ? at + 999n : tip });
-        assertAccount();
-        if (logs.some(log => log.args.memo?.toLowerCase() === p.memo.toLowerCase())) return;
-      }
+      if (await scanMemoHistory(c, { board: net.memo.address, commitment: p.payment.commitment,
+        memo: p.memo, from, tip, checkpoint: p.memoScan }, memoBudget, assertAccount, save)) return;
+      assertAccount();
       const reply = await postMemo(relay, { chainId: r.chainId, paymentCommitment: p.payment.commitment, memo: p.memo, ...(p.memoTicket ? { ticket: p.memoTicket } : {}) }, deps.sleep);
       await save({ kind: 'memo-hash', hash: reply.hash });
       await waitLanded(c, reply.hash, 'payment notification');
