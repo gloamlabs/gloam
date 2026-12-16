@@ -53,7 +53,8 @@ class FakeWorker {
 }
 const g = globalThis as Record<string, unknown>;
 g.Worker = FakeWorker;
-g.self = { location: { origin: "http://gloam.local" } };
+// Preserve built-ins used by the loader when it detects a browser-like global.
+g.self = Object.assign(Object.create(globalThis), { location: { origin: "http://gloam.local" } });
 
 const pq = await import("../src/lib/pq/client");
 const prove = await import("../src/lib/proveClient");
