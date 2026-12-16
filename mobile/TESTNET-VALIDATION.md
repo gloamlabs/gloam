@@ -1,8 +1,88 @@
 # Phone payment testnet validation
 
-Status at 16 December 2026: not an end-to-end pass. Recovery fixtures and the
-desktop proof checks are separate evidence. No user funds or wallet keys may
-be used for this continuation.
+Status at 16 December 2026: **local fork flow passed**. Public-testnet and native
+transaction E2E remain open. Recovery fixtures, desktop proof checks and the
+local fork run are separate evidence. No user funds or wallet keys may be used
+for this continuation.
+
+## Local fork evidence
+
+`scripts/fork-multi-send.mts` starts its own Anvil fork of Base Sepolia pinned
+at block **72,341,821**, on a random localhost port. It reads public upstream
+state only. Every transaction is local; its hashes are not public explorer
+hashes. Payer/recipient note, receive and recovery material is fresh, memory-only
+and discarded on exit. The script never loads dotenv or user wallets.
+
+The actual phone WebView scripts run in Node's VM, with the pinned local PQ
+artifacts, real verifiers and vault bytecode. The phone planner, encrypted
+note/journal stores, resume logic, memo history, history grouping and recipient
+secure adapter are used. Anvil impersonation stands in for the relay;
+in-memory encrypted services stand in for backup transport. The test network
+is injected only into this standalone process, never the product registry.
+
+Passed sequence:
+
+1. Mint local test USDC through the forked token's minter and shield **4 + 3
+   USDC**. Check the local tree root against the contract after every insertion.
+2. Prepare two real payment proofs for **6 USDC + 1 USDC change**. Stage oversized
+   proofs and send the exact vault calls. Lose the first transfer's reply after
+   its receipt; reopen the encrypted stores and resume. Exactly two payment
+   transfers land, including after another explicit resume.
+3. Lose a memo reply after its receipt; reopen the journal and recover from
+   actual memo-board logs. Exactly two memos, each decrypting to the correct
+   recipient, vault, asset and grouped part. The received total is 6 USDC.
+4. Decrypt the payer backup into a separate note store and reconcile it against
+   actual spent state: only the 1 USDC change is live. Secure both recipient
+   notes through the phone's `planSecure` / `executeSecure`, with a separate
+   encrypted store and recovery key. The payer key cannot open that backup.
+5. Plan and prove three cash-outs, then execute the staged contract calls.
+   Recipient receives **5.985 USDC**, payer receives **0.9975 USDC**, vault fees
+   are **0.0175 USDC** (this testnet vault's observed fee). Deposited liability
+   returns to zero; the vault's USDC balance equals its fees. All seven
+   nonzero notes consumed across payment/securing/cash-outs are spent.
+
+Public-only evidence is saved in
+`test-results/local-base-sepolia-2026-12-16.json`: **22 successful local receipts**,
+proof sizes/timings, fee totals and process peak RSS. Proof calls took 168–722 ms
+in this desktop run; peak Node RSS was 441,232 KiB. These are not phone timings
+or native memory measurements, and receipt/RPC wait time is separate.
+
+The harness simulates interruption by losing replies and recreating encrypted
+store instances in one process; it is not a native process-kill test. Paths
+come from the locally reconstructed tree, not the production leaf service.
+Shielding calls the real proof/contract directly; cash-outs use the real planner,
+proof and relay encoding but do not run production screening or `executeCashOut`.
+No HTTP relay authorization, remote backup authentication, faucet funding,
+native signing/UI, biometrics or live public-testnet broadcast is covered here.
+
+### Findings
+
+- **Phone bug fixed:** relayed-spend dry runs attached the user's wallet as
+  `eth_call.from`. Anvil's Base fork refused a recipient with zero ETH before
+  checking its valid proof. The shared transfer/unshield check now omits that
+  account; these contracts authorize with the proof and do not use `msg.sender`.
+  The full rerun passed without funding the recipient with ETH. Deposit and
+  other sender-dependent simulations retain their existing paths. RPC errors
+  still fail closed; this does not guarantee every RPC accepts simulation with
+  its default sender. No state overrides or fake success are used.
+- **Public-testnet blocker:** `eth_getCode` at the canonical `GloamProofStage`
+  address `0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2` returned empty at the pinned
+  block. The script compiles unchanged helper source and deploys it at a new
+  address **only locally**. Public relay/staging readiness is still unverified.
+
+Reproduce from `mobile/` with Node 24, Foundry `anvil`/`forge` installed under
+`~/.foundry/bin`, solc 0.8.24 and a tsx installation:
+
+    tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts
+    node_modules/.bin/tsc -p scripts/tsconfig.fork.json
+
+The harness sets its own process-local test flags, reads circuit artifacts from
+`../app/public/circuits`, allows application HTTP only to its own fork, and kills
+its Anvil child/removes temporary compiler artifacts on exit. No key files or
+private note dumps are written. The separate four-case offline regression is
+`scripts/selftest-spend-dry-run.mts` (transfer/cash-out serialization, contract
+revert and RPC failure). App TypeScript, both script typechecks, full ESLint,
+explicit .mts lint and the 15 synthetic multi-send integration cases pass.
 
 ## Current integration gap
 

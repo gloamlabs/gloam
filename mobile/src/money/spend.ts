@@ -98,10 +98,13 @@ export function relayCallData(body: RelayBody): Hex {
 
 export type DryRun = { ok: boolean; detail: string | null };
 
-/** Runs the relay's call against the vault as it is now, read only. The proof is the authorization, so any sender gives the same answer. */
-export async function dryRun(client: PublicClient, pool: Address, body: RelayBody, from: Address): Promise<DryRun> {
+/** Simulates a relayed spend, read only. Transfer/unshield authorization is in
+ * the proof, not msg.sender. Do not supply the user's account: some RPCs charge
+ * simulated gas against it and reject a gasless recipient before checking the
+ * proof. Deposits have a separate, sender-dependent simulation path. */
+export async function dryRun(client: PublicClient, pool: Address, body: RelayBody): Promise<DryRun> {
   try {
-    await client.call({ account: from, to: pool, data: relayCallData(body) });
+    await client.call({ to: pool, data: relayCallData(body) });
     return { ok: true, detail: null };
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0];
@@ -379,7 +382,7 @@ export async function planSend(p: {
   const client = p.client ?? clientFor(p.net);
   const now = p.now ?? Date.now();
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
-  return { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner, dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner) };
+  return { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner, dryRun: await dryRun(client, p.net.pool, proof.relay) };
 }
 
 /**
@@ -430,7 +433,7 @@ export async function planLink(p: {
     change,
     link: { body: proof.claimBody, url: claimUrl(proof.claimBody) },
     owner: p.owner,
-    dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner),
+    dryRun: await dryRun(client, p.net.pool, proof.relay),
   };
 }
 
@@ -666,7 +669,7 @@ export async function planCashOut(p: {
   if (BigInt(spends.amountWei) === p.amountWei && !spends.fundsProofAt) {
     const unshield = await p.engine.proveCashOut(poolOf(p.net), spendNoteOf(spends), to, extra);
     const fee = { bps: unshield.fee.bps, fee: BigInt(unshield.fee.fee), receives: BigInt(unshield.fee.receives) };
-    return { net: p.net, token: p.token, amountWei: p.amountWei, to, spends, fee, mode: 'whole', unshield, split: null, dryRun: await dryRun(client, p.net.pool, unshield.relay, p.owner) };
+    return { net: p.net, token: p.token, amountWei: p.amountWei, to, spends, fee, mode: 'whole', unshield, split: null, dryRun: await dryRun(client, p.net.pool, unshield.relay) };
   }
   const bps = await readFeeBps(client, p.net.pool);
   const fee = cashOutFeeOf(p.amountWei, bps);
@@ -683,7 +686,7 @@ export async function planCashOut(p: {
     mode: 'split',
     unshield: null,
     split: { proof, piece, change },
-    dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner),
+    dryRun: await dryRun(client, p.net.pool, proof.relay),
   };
 }
 
@@ -797,7 +800,7 @@ export async function planSecure(p: { received: PhoneNote; net: MoneyNetwork; ow
   const now = p.now ?? Date.now();
   const fresh = keepNote(proof.payment, p.net, `swp-${now}`, p.owner, now, p.received.note ? { note: p.received.note } : {});
   const client = p.client ?? clientFor(p.net);
-  return { net: p.net, received: p.received, proof, fresh, dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner) };
+  return { net: p.net, received: p.received, proof, fresh, dryRun: await dryRun(client, p.net.pool, proof.relay) };
 }
 
 export async function executeSecure(plan: SecurePlan, deps: SpendDeps): Promise<{ hash: Hex }> {

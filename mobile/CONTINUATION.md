@@ -219,6 +219,28 @@ Before enabling in a release:
    history behavior over long interruptions. Journals are local to this phone;
    remote change backup is not cross-device journal recovery.
 
+## Local Base Sepolia fork, 16 December follow-up
+
+- `scripts/fork-multi-send.mts` passed with real PQ proofs/verifiers/contracts:
+  4 + 3 USDC deposits -> two parts totaling 6 USDC, 1 USDC change. Lost transfer
+  and memo replies recovered across reopened encrypted stores with exactly two
+  payment transfers and two memos. Recipient decrypted/grouped both parts,
+  secured both through the phone adapter and backed them up separately; payer
+  backup restored/reconciled to its live change. Three cash-outs left only
+  0.0175 USDC fees in the vault. 22 local receipts, no upstream broadcasts.
+- Found/fixed sender-dependent relayed-spend simulation: an unfunded recipient
+  failed `eth_call` because its address was passed as gas payer. Transfer/unshield
+  dry runs now omit the user's account; proof authorization and failure handling
+  remain. The rerun passed with no recipient ETH. Deposit simulations remain
+  sender-dependent. Four new offline regression cases pass.
+- Base Sepolia's canonical proof-stage address had no code at pinned block
+  72,341,821. The harness deploys unchanged helper source only to its local fork.
+  Public staging/relay readiness, native transaction E2E and remote backup
+  transport remain open. Cash-out screening/executeCashOut are not exercised.
+- Evidence and limits: `TESTNET-VALIDATION.md` and
+  `test-results/local-base-sepolia-2026-12-16.json`. Desktop peak RSS 441,232 KiB;
+  proof calls 168–722 ms. These are not native device performance results.
+
 ## Other remaining work
 
 - Measure shield, send and cash-out proofs on iOS and Android, including total

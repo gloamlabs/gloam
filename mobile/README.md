@@ -21,6 +21,11 @@ this continuation, and no user funds were moved.
 - The development proof screen now requests a post-quantum deposit proof and
   reports its timing, proof size and WASM allocation. Allocation is not total
   process peak memory, and the screen's binding check is not a verifier call.
+- A pinned local Base Sepolia fork passed real-contract multipart payment,
+  lost-reply recovery, recipient securing, encrypted backup checks and cash-outs.
+  It caught a gasless-recipient simulation bug, now fixed. See
+  `TESTNET-VALIDATION.md` for receipts, reproduction and the remaining public
+  testnet/native gaps. No public transactions or release changes were made.
 
 Validation: TypeScript and Expo ESLint pass. Payment journal: 21 synthetic
 scenarios; multi-send integration: 15; memo-history recovery: 10; earlier actual

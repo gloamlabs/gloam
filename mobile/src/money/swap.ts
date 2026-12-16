@@ -156,7 +156,7 @@ export async function planSwap(p: {
   const proof = await p.engine.proveSend(poolOf(p.net), 'self', spendNoteOf(spends), { amountPayWei: p.amountWei });
   const piece = keepNote(proof.payment, p.net, `cut-${now}`, p.owner, now);
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
-  return { ...base, mode: 'split', swap: null, split: { proof, piece, change }, dryRun: await dryRun(client, p.net.pool, proof.relay, p.owner) };
+  return { ...base, mode: 'split', swap: null, split: { proof, piece, change }, dryRun: await dryRun(client, p.net.pool, proof.relay) };
 }
 
 /** The phone's record of a swap that landed: history only, no secret, never counted. */

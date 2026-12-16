@@ -213,7 +213,7 @@ export async function planNameClaim(p: {
   const proof = await p.engine.proveSend(poolOf(net), 'self', spendNoteOf(spends), { amountPayWei: p.quote.noteWei });
   const piece = kept(proof.payment, net, `cut-${now}`, p.owner, now);
   const change = BigInt(proof.change.amountWei) > 0n ? kept(proof.change, net, `chg-${now}`, p.owner, now) : null;
-  return { ...base, mode: 'split', proof: null, split: { proof, piece, change }, dryRun: await dryRunRelay(client, net.pool, proof.relay, p.owner) };
+  return { ...base, mode: 'split', proof: null, split: { proof, piece, change }, dryRun: await dryRunRelay(client, net.pool, proof.relay) };
 }
 
 /** On a name claim's refund note (nmr- ids): the claim it was made for (web NameClaimRefundInfo), plus its escrow. */

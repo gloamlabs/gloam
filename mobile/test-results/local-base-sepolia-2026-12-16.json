@@ -1,0 +1,220 @@
+{
+  "scope": "local Base Sepolia fork, desktop phone engine/adapters",
+  "chainId": 84532,
+  "forkBlock": "72341821",
+  "vault": "0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c",
+  "publicStagePresentAtFork": false,
+  "localStage": "0x0622b2a997980f53c62e8aa4e66e5d07714b04a1",
+  "result": "PASS",
+  "paymentTransfers": 2,
+  "recipientSecureTransfers": 2,
+  "memos": 2,
+  "cashOuts": 3,
+  "recipientNetWei": "5985000",
+  "payerNetWei": "997500",
+  "feesWei": "17500",
+  "timings": [
+    {
+      "kind": "shield",
+      "ms": 168,
+      "proofBytes": 60928
+    },
+    {
+      "kind": "shield",
+      "ms": 334,
+      "proofBytes": 60352
+    },
+    {
+      "kind": "transfer",
+      "ms": 308,
+      "proofBytes": 152224
+    },
+    {
+      "kind": "transfer",
+      "ms": 531,
+      "proofBytes": 152960
+    },
+    {
+      "kind": "transfer",
+      "ms": 607,
+      "proofBytes": 152320
+    },
+    {
+      "kind": "transfer",
+      "ms": 432,
+      "proofBytes": 152128
+    },
+    {
+      "kind": "unshield",
+      "ms": 722,
+      "proofBytes": 152192
+    },
+    {
+      "kind": "unshield",
+      "ms": 425,
+      "proofBytes": 152320
+    },
+    {
+      "kind": "unshield",
+      "ms": 315,
+      "proofBytes": 151552
+    }
+  ],
+  "maxRssKiB": 441232,
+  "transactions": [
+    {
+      "label": "local minter authorization",
+      "hash": "0x3c9a819813b7ced11148c307287515fa676473a9114cbe2ecad6403350398f91",
+      "block": "72341822",
+      "gas": "79245",
+      "bytes": 68
+    },
+    {
+      "label": "local test USDC mint",
+      "hash": "0x5a334daf1927302948a2c1d02cb880f187a24f8346c8079ef2b9caeee99ab852",
+      "block": "72341823",
+      "gas": "65803",
+      "bytes": 68
+    },
+    {
+      "label": "approve test vault",
+      "hash": "0x5ae8708c3fc64088b5dcbf6e74c7c8b77abce2795b5be7f4041f05fac7411269",
+      "block": "72341824",
+      "gas": "55437",
+      "bytes": 68
+    },
+    {
+      "label": "deploy local proof helper",
+      "hash": "0xddb8764c38e0a71c11a16cd2a3d5d71de47dba6272a0613753930a777f5ac206",
+      "block": "72341825",
+      "gas": "617416",
+      "bytes": 2638
+    },
+    {
+      "label": "shield 4000000",
+      "hash": "0x516007f723f34087858584ca404be05028119e5b60484bc65f69ea9c3c44c11f",
+      "block": "72341826",
+      "gas": "5729130",
+      "bytes": 61092
+    },
+    {
+      "label": "shield 3000000",
+      "hash": "0xed0731190e2bceacc541491288db1f716dcaa5936c2f3b1d0d49803404f8e42d",
+      "block": "72341827",
+      "gas": "5633620",
+      "bytes": 60516
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0x5a3310e55ab21f46d9e6abd9a25d5a1c321640865c4cf5586e3b01329b6c16cd",
+      "block": "72341828",
+      "gas": "4867200",
+      "bytes": 22276
+    },
+    {
+      "label": "transfer",
+      "hash": "0x438402d12bafcc4ea59703769ed853efb7fd1bc52db0496151d16e9cc3b9b941",
+      "block": "72341829",
+      "gas": "10444363",
+      "bytes": 130532
+    },
+    {
+      "label": "encrypted payment memo",
+      "hash": "0x5910504583de9c2471f147e1b72a852bb59b6bbd22413e829746b522fbb4f0d4",
+      "block": "72341830",
+      "gas": "141430",
+      "bytes": 3076
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0x3514491730ea2838c7faea274e24fbdc897462387c9aed608c4ae2154ae2f026",
+      "block": "72341831",
+      "gas": "5027380",
+      "bytes": 23012
+    },
+    {
+      "label": "transfer",
+      "hash": "0xe0107ce6ad02ee78a0eda7b987e13c77b7cafdd2cb7bf4c730bf44867779135b",
+      "block": "72341832",
+      "gas": "10457518",
+      "bytes": 130532
+    },
+    {
+      "label": "encrypted payment memo",
+      "hash": "0x20315d242023a425bb560a0d4d0e0099a22e600329d2bcc9846104c93ca6be80",
+      "block": "72341833",
+      "gas": "141460",
+      "bytes": 3076
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0x002cfee410d59f3b98a0a745cd8be25a9866a365a576e477550467bf23ba5c73",
+      "block": "72341834",
+      "gas": "4888019",
+      "bytes": 22372
+    },
+    {
+      "label": "transfer",
+      "hash": "0x40ebadf8e7a36ab964b4d8fe0a008220a494e62596e4d36e9f2503d563913530",
+      "block": "72341835",
+      "gas": "10442157",
+      "bytes": 130532
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0xe0599970c60cfcc8276492a62947064b15e2a6091d923ce6ae292d8616e636e3",
+      "block": "72341836",
+      "gas": "4846190",
+      "bytes": 22180
+    },
+    {
+      "label": "transfer",
+      "hash": "0xbc23a0ab960d5752906918536118a43440e0ec7ee6c839e064160ebe4fca5931",
+      "block": "72341837",
+      "gas": "10447493",
+      "bytes": 130532
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0x08331ccead39906a2aa60f272f4918eca38d6c7041d186f5509d81b80120f7e8",
+      "block": "72341838",
+      "gas": "4867320",
+      "bytes": 22276
+    },
+    {
+      "label": "unshield",
+      "hash": "0xc86105678449d96916c047d2d843ed9f5961933a742625161db3bc3e4bef108c",
+      "block": "72341839",
+      "gas": "9089276",
+      "bytes": 130532
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0x766f4deabd11204598f751c408dc0584bc701c1cbb6d937f526cfe7dbf3d6ae6",
+      "block": "72341840",
+      "gas": "4895283",
+      "bytes": 22404
+    },
+    {
+      "label": "unshield",
+      "hash": "0x31a36ce4998c28319d7b1764a11c0f1773908adfca578ceee2f5e99c54a170a4",
+      "block": "72341841",
+      "gas": "9047667",
+      "bytes": 130532
+    },
+    {
+      "label": "stage proof bytes",
+      "hash": "0xcf620846cb10498260e0d85e011f7d395620fa61e170f29d5a8a04e98a329ae8",
+      "block": "72341842",
+      "gas": "4728328",
+      "bytes": 21636
+    },
+    {
+      "label": "unshield",
+      "hash": "0x484fedcf37ce2f731d7ed6748f48281ed5581305e44a0e7163998aecf1a9bef0",
+      "block": "72341843",
+      "gas": "9075709",
+      "bytes": 130532
+    }
+  ]
+}
