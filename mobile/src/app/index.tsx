@@ -31,6 +31,7 @@ import { ALL, NetworkStack, NetworkTray } from '@/flows/NetworkTray';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
 import { BalanceTray } from '@/flows/BalanceTray';
+import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
@@ -40,7 +41,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove';
+type Open = null | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -180,8 +181,8 @@ export default function Home() {
         ) : null}
 
         {oldVault > 0 ? (
-          // Money from before the post-quantum move: counted above, listed apart in the balance, moved on gloam.trade.
-          <Press haptic="select" onPress={() => setOpen('balance')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+          // Money from before the post-quantum move: counted above, listed apart in the balance, moved here once.
+          <Press haptic="select" onPress={() => setOpen('move')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="lock" size={20} color={p.text} />
             </View>
@@ -190,7 +191,7 @@ export default function Home() {
                 {sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`}
               </T>
               <T size={14} tone="soft">
-                Move it on gloam.trade to keep using it
+                Move it once to keep using it
               </T>
             </View>
             <Icon name="chevron" size={16} color={p.textFaint} />
@@ -287,6 +288,10 @@ export default function Home() {
             handOff();
             setOpen('add');
           }}
+          onMove={() => {
+            handOff();
+            setOpen('move');
+          }}
           onDone={record}
           onReceipt={(m) => {
             handOff();
@@ -326,6 +331,7 @@ export default function Home() {
       {fromLink?.kind === 'claim' ? <ClaimFlow key={fromLink.text} start={fromLink.text} onClose={() => takeIncoming()} /> : null}
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
       {open === 'prove' ? <ProveFundsFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'move' ? <MoveFlow onClose={() => setOpen(null)} /> : null}
       {open === 'balance' ? (
         <BalanceTray
           sealed={sealed}
@@ -341,6 +347,10 @@ export default function Home() {
           onProve={() => {
             handOff();
             setOpen('prove');
+          }}
+          onMove={() => {
+            handOff();
+            setOpen('move');
           }}
         />
       ) : null}

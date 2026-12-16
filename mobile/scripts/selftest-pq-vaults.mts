@@ -3,7 +3,7 @@
  *
  * On 9 December 2026 every EVM mainnet moved to a new vault that checks
  * post-quantum proofs. Notes from before stay in the old vault, spent there with
- * Groth16 or moved on gloam.trade. The phone makes Groth16 proofs only, so:
+ * Groth16 or moved to the new one. The phone makes both kinds of proof, so:
  *
  *  - the vaults the phone lists match the SDK on main (PQ_VAULTS, the old vaults
  *    in AGENTS.md), and gloam.trade's leaf lists name the same vault and block
@@ -13,10 +13,12 @@
  *    cash-out target from the start, as the SDK on main does.)
  *  - a note's vault is found from its pool (new, old, or neither); balances and
  *    what there is to spend list both vaults, each apart
- *  - everything that needs a post-quantum proof refuses before reading or proving
- *    anything, with words that send people to gloam.trade; what the old vault
- *    still takes (a cash out, a claim link made there, securing a payment there)
- *    is not refused
+ *  - what the new vault takes (add, send, a claim link, cash out, securing a
+ *    payment, claiming or taking back a link) goes on to read and prove; so does
+ *    what the old vault still takes (a cash out, a claim link made there, securing
+ *    a payment there). A private send from the old vault, a deposit into it, a
+ *    swap while new swaps are off and a name claim are refused before anything is
+ *    read or proved, in words fit to show
  *  - no cash out to a Gloam contract (both vaults, the routers, GloamProofStage)
  *
  * Read only: eth_call and eth_getCode, and GETs of gloam.trade's leaf lists.
@@ -40,9 +42,10 @@ import {
   type MoneyNetwork,
 } from '../src/money/config';
 import { readHoldings } from '../src/money/balance';
-import { DEPOSITS_ON_PHONE, depositTokens, planDeposit } from '../src/money/deposit';
+import { DepositRefused, depositTokens, planDeposit } from '../src/money/deposit';
 import { NAME_CLAIMS_OPEN, planNameClaim, quoteName } from '../src/money/nameClaim';
-import { OnTheWeb, PQ_COPY, SpendRefused, WEB_APP_URL, onTheWeb } from '../src/money/pq';
+import { tagFromPoint } from '../src/money/names';
+import { PQ_COPY, SpendRefused, WEB_APP_URL, onTheWeb } from '../src/money/pq';
 import {
   CASH_OUT_TO_ROUTER,
   CASH_OUT_TO_STAGE,
@@ -114,7 +117,7 @@ ok(MONEY_NETWORKS.length === 6 && MONEY_NETWORKS.every((n) => PQ[n.chainId]), 't
 for (const net of MONEY_NETWORKS) {
   const want = PQ[net.chainId];
   ok(lower(net.pool) === want.pool && net.deployBlock === want.deployBlock && lower(net.moveRouter ?? '') === want.router, `${net.name}: the new vault, its block and its move router`);
-  ok(net.vault === 'new' && net.proofSystem === 'pq' && !provesOnPhone(net), `${net.name}: the new vault checks post-quantum proofs`);
+  ok(net.vault === 'new' && net.proofSystem === 'pq' && provesOnPhone(net), `${net.name}: the new vault checks post-quantum proofs, which the phone makes`);
   ok(net.legacy && lower(net.legacy.pool) === OLD[net.chainId].pool && net.legacy.deployBlock === OLD[net.chainId].deployBlock, `${net.name}: the old vault and its block`);
   ok(/^[a-z]+-mainnet$/.test(net.key), `${net.name}: its gloam.trade key (${net.key})`);
   const old = oldVaultNetwork(net)!;
@@ -209,7 +212,7 @@ ok(pots.length === 2 && pNew && pOld, 'two pots, one per vault');
 ok(pNew!.totalWei === 4_000_000n && pNew!.waitingWei === 1_000_000n && lower(pNew!.net.pool) === lower(base.pool), 'the new pot: 4 ready, 1 to secure');
 ok(pOld!.totalWei === 12_000_000n && pOld!.largestWei === 10_000_000n && lower(pOld!.net.pool) === lower(baseOld.pool) && provesOnPhone(pOld!.net), 'the old pot: 12, the phone can spend it');
 
-// ---------------------------------------------------------------- 6. what goes to gloam.trade, refused before anything is read or proved
+// ---------------------------------------------------------------- 6. what goes on, and what is refused before anything is read or proved
 let touched = 0;
 const trap = <T,>(): T => {
   touched++;
@@ -218,38 +221,43 @@ const trap = <T,>(): T => {
 const engine = new Proxy({} as SpendEngine, { get: () => () => trap() });
 const client = new Proxy({} as PublicClient, { get: () => () => trap() });
 const owner = '0x1111111111111111111111111111111111111111' as Address;
-const tag = 'gloamr1.' + 'a'.repeat(120);
+// A whole Gloam address (P-256's generator as its key), so a send gets past reading the address.
+const tag = tagFromPoint('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296', '0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')!;
 const to = '0x2222222222222222222222222222222222222222';
-const web = async (fn: () => Promise<unknown>, copy: string, m: string) => {
+const refused = async (fn: () => Promise<unknown>, copy: string, m: string) => {
   const before = touched;
   const e = await fn().then(
     () => null,
     (x: unknown) => x,
   );
-  ok(e instanceof OnTheWeb && onTheWeb(e) && e instanceof SpendRefused && e.message === copy && touched === before, `${m} (got ${e instanceof Error ? e.message : e}, touched ${touched - before})`);
+  ok(e instanceof SpendRefused && !onTheWeb(e) && e.message === copy && touched === before, `${m} (got ${e instanceof Error ? e.message : e}, touched ${touched - before})`);
+};
+// Not refused at the gate: it goes on to read and prove (here into the trap).
+const goesOn = async (fn: () => Promise<unknown>, m: string) => {
+  const before = touched;
+  const e = await fn().then(
+    () => null,
+    (x: unknown) => x,
+  );
+  ok(!onTheWeb(e) && touched > before, `${m} (got ${e instanceof Error ? e.message : e})`);
 };
 const newNotes = notes.filter((n) => n.pool === base.pool);
 const oldNotes = notes.filter((n) => n.pool === baseOld.pool);
 
-await web(() => planSend({ notes: newNotes, net: base, token: usdc, amountWei: 1n, to: tag, owner, engine, client, spent: noneSpent }), PQ_COPY.send, 'send from the new vault');
-await web(() => planSend({ notes: oldNotes, net: baseOld, token: usdc, amountWei: 1n, to: tag, owner, engine, client, spent: noneSpent }), PQ_COPY.sendOld, 'send from the old vault: move it first');
-await web(() => planLink({ notes: newNotes, net: base, token: usdc, amountWei: 1n, owner, engine, client, spent: noneSpent }), PQ_COPY.send, 'a claim link from the new vault');
-await web(() => planLink({ notes: oldNotes, net: baseOld, token: usdc, amountWei: 1n, owner, engine, client, spent: noneSpent }), PQ_COPY.sendOld, 'a claim link from the old vault');
-await web(() => planCashOut({ notes: newNotes, net: base, token: usdc, amountWei: 1n, to, owner, engine, client, spent: noneSpent }), PQ_COPY.cashOut, 'a cash out from the new vault');
-await web(
-  () => planCrossChainCashOut({ notes: newNotes, net: base, token: usdc, amountWei: 1n, destination: 'solana', recipient: to, owner, engine, client, spent: noneSpent } as never),
-  PQ_COPY.cashOut,
-  'a cash out to another chain from the new vault',
-);
-await web(() => planSecure({ received: notes[3], net: base, owner, engine, client }), PQ_COPY.secure, 'securing a payment in the new vault');
-const newClaim = { net: base, token: usdc, amountWei: 1n, received: { ...notes[3], id: 'imp-lnk-0x1' }, state: 'ready', onPhone: false } as ClaimInfo;
-await web(() => planClaim(newClaim, owner, engine, client), PQ_COPY.claim, 'claiming a link paid into the new vault');
-await web(() => planTakeBack({ note: { ...notes[0], id: 'pay-1', link: 'x' }, net: base, url: 'x', state: 'open' }, owner, engine, client), PQ_COPY.takeBack, 'taking back a link in the new vault');
-ok(!(await retireNote(notes[0], base, owner, { engine } as never)) && touched === 0, 'no note in the new vault is moved by the phone');
+await goesOn(() => planSend({ notes: newNotes, net: base, token: usdc, amountWei: 1_000_000n, to: tag, owner, engine, client, spent: noneSpent }), 'a private send from the new vault');
+await refused(() => planSend({ notes: oldNotes, net: baseOld, token: usdc, amountWei: 1n, to: tag, owner, engine, client, spent: noneSpent }), PQ_COPY.sendOld, 'a send from the old vault: move it first');
+await goesOn(() => planLink({ notes: newNotes, net: base, token: usdc, amountWei: 1_000_000n, owner, engine, client, spent: noneSpent }), 'a claim link from the new vault');
+await refused(() => planLink({ notes: oldNotes, net: baseOld, token: usdc, amountWei: 1n, owner, engine, client, spent: noneSpent }), PQ_COPY.sendOld, 'a claim link from the old vault');
+await goesOn(() => planCashOut({ notes: newNotes, net: base, token: usdc, amountWei: 1_000_000n, to, owner, engine, client, spent: noneSpent }), 'a cash out from the new vault');
+await goesOn(() => planSecure({ received: notes[3], net: base, owner, engine, client }), 'securing a payment in the new vault');
+const newClaim = { net: base, token: usdc, amountWei: 1n, received: { ...notes[3], id: 'imp-lnk-0x1' }, state: 'ready', onPhone: true } as ClaimInfo;
+await goesOn(() => planClaim(newClaim, owner, engine, client), 'claiming a link paid into the new vault');
+await goesOn(() => planTakeBack({ note: { ...notes[0], id: 'pay-1', link: 'x' }, net: base, url: 'x', state: 'open' }, owner, engine, client), 'taking back a link in the new vault');
 
-ok(SWAPS_ON_PHONE === false && (await swapTokensOn(base, engine)).length === 0 && touched === 0, 'no swap coins offered');
-await web(() => quoteSwapOf({ net: base, from: usdc, to: usdc, amountWei: 1n }, engine), PQ_COPY.swap, 'a swap quote');
-await web(() => planSwap({ notes: newNotes, net: base, from: usdc, to: usdc, amountWei: 1n, quote: {} as never, owner, engine, client } as never), PQ_COPY.swap, 'a swap plan');
+touched = 0;
+ok(SWAPS_ON_PHONE === false && (await swapTokensOn(base, engine)).length === 0 && touched === 0, 'new swaps are off by default (EXPO_PUBLIC_PQ_SWAPS), so no swap coins are offered');
+await refused(() => quoteSwapOf({ net: base, from: usdc, to: usdc, amountWei: 1n }, engine), PQ_COPY.swap, 'a swap quote');
+await refused(() => planSwap({ notes: newNotes, net: base, from: usdc, to: usdc, amountWei: 1n, quote: {} as never, owner, engine, client } as never), PQ_COPY.swap, 'a swap plan');
 
 ok(NAME_CLAIMS_OPEN === false, 'name claims are paused');
 const nameErr = await quoteName('someone', 1, owner, client).then(
@@ -263,30 +271,19 @@ const namePlanErr = await planNameClaim({ notes, quote: {} as never, tag, owner,
 );
 ok(namePlanErr instanceof SpendRefused && namePlanErr.message === PQ_COPY.name && touched === 0, 'and a name plan');
 
-ok(DEPOSITS_ON_PHONE === false, 'no deposit from the phone');
-for (const net of [base, baseOld]) {
-  const e = await planDeposit(net, depositTokens(net)[0], 1n, owner, engine as never, { client }).then(
-    () => null,
-    (x: unknown) => x,
-  );
-  ok(e instanceof OnTheWeb && e.message === PQ_COPY.add && touched === 0, `Add on Base's ${net.vault} vault goes to gloam.trade`);
-}
-ok(WEB_APP_URL === 'https://gloam.trade/app', 'the way there');
+const oldAdd = await planDeposit(baseOld, depositTokens(baseOld)[0], 1n, owner, engine as never, { client }).then(
+  () => null,
+  (x: unknown) => x,
+);
+ok(oldAdd instanceof DepositRefused && /new vault/.test(oldAdd.message) && touched === 0, `no deposit into an old vault (${oldAdd instanceof Error ? oldAdd.message : oldAdd})`);
+await goesOn(() => planDeposit(base, depositTokens(base)[0], 1n, owner, engine as never, { client }), "Add into Base's new vault");
+ok(WEB_APP_URL === 'https://gloam.trade/app', 'the way to gloam.trade, for what the phone leaves there');
 
-// What the old vault still takes is not refused at the gate: it goes on to read and prove.
-const goesOn = async (fn: () => Promise<unknown>, m: string) => {
-  const before = touched;
-  const e = await fn().then(
-    () => null,
-    (x: unknown) => x,
-  );
-  ok(!onTheWeb(e) && touched > before, `${m} (got ${e instanceof Error ? e.message : e})`);
-};
 await goesOn(() => planCashOut({ notes: oldNotes, net: baseOld, token: usdc, amountWei: 1_000_000n, to, owner, engine, client, spent: noneSpent }), 'a cash out from the old vault');
 await goesOn(() => planSecure({ received: { ...notes[3], pool: baseOld.pool }, net: baseOld, owner, engine, client }), 'securing a payment in the old vault');
 await goesOn(() => planClaim({ ...newClaim, net: baseOld, received: { ...newClaim.received, pool: baseOld.pool }, onPhone: true }, owner, engine, client), 'claiming a link made in the old vault');
 
-// A claim link says which vault it is in.
+// A claim link says which vault it is in, and either is claimed here.
 const linkEngine = (pool: string): SpendEngine =>
   ({
     readClaim: async () => ({ chainId: 8453, pool, asset: usdc.address, amountWei: '1000000', secret: `0x${'11'.repeat(32)}`, commitment: `0x${'22'.repeat(32)}`, nullifier: `0x${'33'.repeat(32)}` }),
@@ -294,7 +291,7 @@ const linkEngine = (pool: string): SpendEngine =>
 const seenFalse = { readContract: async () => false } as unknown as PublicClient;
 const linkNew = await readClaimLink('x', owner, linkEngine(base.pool), seenFalse);
 const linkOld = await readClaimLink('x', owner, linkEngine(baseOld.pool), seenFalse);
-ok(linkNew.net.vault === 'new' && linkNew.onPhone === false && linkNew.received.pool === base.pool, 'a link into the new vault: claimed on gloam.trade');
+ok(linkNew.net.vault === 'new' && linkNew.onPhone === true && linkNew.received.pool === base.pool, 'a link into the new vault: claimed here, in the new vault');
 ok(linkOld.net.vault === 'old' && linkOld.onPhone === true && linkOld.received.pool === baseOld.pool, 'a link made in the old vault: claimed here, into the old vault');
 
 // ---------------------------------------------------------------- 7. never a cash out to a Gloam contract
@@ -315,7 +312,8 @@ for (const [k, v] of Object.entries(PQ_COPY)) {
   ok(!/[\u2014\u2013]/.test(v), `PQ_COPY.${k}: no dashes`);
   ok(!/audit/i.test(v) && !/quantum-safe|quantum safe|quantum-proof/i.test(v), `PQ_COPY.${k}: no claims`);
 }
-ok(['add', 'send', 'cashOut', 'claim', 'takeBack', 'swap'].every((k) => /post-quantum/.test(PQ_COPY[k as keyof typeof PQ_COPY]) && /gloam\.trade/.test(PQ_COPY[k as keyof typeof PQ_COPY])), 'each refusal says post-quantum and where to go');
+ok(Object.values(PQ_COPY).every((v) => !/gloam\.trade/.test(v)), 'no step the phone does now sends people to gloam.trade');
+ok(/Move it to the new vault first/.test(PQ_COPY.sendOld) && /Move it to the new vault once/.test(PQ_COPY.oldVault), 'old-vault money is moved here');
 
 console.log(`selftest-pq-vaults: ${checks} checks passed`);
 process.exit(0);

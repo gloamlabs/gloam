@@ -7,8 +7,8 @@ import { WEB_APP_URL } from '@/money/pq';
 import { usePalette } from '@/theme';
 
 /**
- * A step the phone can't do yet because it needs a post-quantum proof
- * (src/money/pq.ts): what it is, in plain words, and the way to gloam.trade.
+ * A step the phone leaves to gloam.trade
+ * (src/money/pq.ts): what it is, in plain words, and the way there.
  */
 export function OnTheWebNotice({ title, sub, button = 'Open gloam.trade' }: { title: string; sub: string; button?: string }) {
   const p = usePalette();

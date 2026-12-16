@@ -10,9 +10,10 @@
  * Relay takes from its chain can land on another chain instead (Solana, Base,
  * Ethereum, Arbitrum, BNB Chain), priced by gloam.trade (money/crossChain).
  *
- * Since the post-quantum move (money/pq) the phone can only prove a cash out of
- * money left in a network's old vault. A private send, and a cash out from the
- * new vault, need a post-quantum proof: the flow says so and offers gloam.trade.
+ * Since the post-quantum move (money/pq) a send or cash out from the new vault
+ * takes a post-quantum proof, which the phone makes (a few seconds, the first
+ * time longer while the files load). Money left in an old vault cashes out from
+ * there, and is moved to the new vault before it can be sent privately.
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -39,7 +40,7 @@ import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
 import { useActivity } from '@/activity';
 import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@/money/crossChain';
-import { MONEY_NETWORKS, provesOnPhone, type MoneyNetwork } from '@/money/config';
+import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
 import { classifyRecipient, feePercent, type CashOutPlan, type Pot, type SendPlan } from '@/money/spend';
@@ -81,9 +82,11 @@ type LiveSendProps = {
   start?: string;
   /** Opens Add money, offered when there is nothing to spend. */
   onAdd?: () => void;
+  /** Opens the move to the new vault, offered when the only money to send is in an old vault. */
+  onMove?: () => void;
 };
 
-export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
+export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps) {
   const p = usePalette();
   const c = COPY[mode];
   const money = useMoney();
@@ -92,8 +95,8 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
   const people = usePeople();
   const [step, setStep] = useState<Step>(start ? 'to' : 'amount');
   const [pots, setPots] = useState<Pot[] | null>(null);
-  // Money the phone can't spend yet (it needs a post-quantum proof), so the flow can say where to go instead.
-  const [webOnly, setWebOnly] = useState(false);
+  // A private send goes from the new vault only: money left in an old vault is moved first, so the flow can say so.
+  const [oldOnly, setOldOnly] = useState(false);
   // The words of a refusal that has to happen on gloam.trade: shown with the way there while it is the problem shown.
   const [webProblem, setWebProblem] = useState<string | null>(null);
   const [readError, setReadError] = useState(false);
@@ -132,9 +135,9 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
       (list) => {
         if (!live) return;
         const ready = list.filter((x) => x.largestWei > 0n);
-        // A private send can't be proved here at all now; a cash out only from an old vault (Groth16).
-        const usable = mode === 'cashout' ? ready.filter((x) => provesOnPhone(x.net)) : [];
-        setWebOnly(ready.length > usable.length);
+        // A cash out goes from either vault; a private send from the new vault only (the old one's money moves first).
+        const usable = mode === 'cashout' ? ready : ready.filter((x) => x.net.vault === 'new');
+        setOldOnly(ready.length > usable.length);
         setPots(usable);
         // Starts on the network Home is on (else your default) when there is money there.
         const i = usable.findIndex((x) => x.net.name === startNetwork);
@@ -242,14 +245,21 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
     void fillFromRequest(start);
   }, [pots]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Money there, but none the phone can prove a spend from: it is done on gloam.trade for now.
-  if (pots && !pot && webOnly) {
+  // Money there, but all of it in an old vault: it moves to the new vault before it can be sent privately.
+  if (pots && !pot && oldOnly) {
     return (
-      <Tray title={c.title} stepKey="web" onClose={onClose}>
-        <OnTheWebNotice
-          title={mode === 'send' ? 'Send on gloam.trade for now' : 'Cash out on gloam.trade for now'}
-          sub={mode === 'send' ? PQ_COPY.send : PQ_COPY.cashOut}
-        />
+      <Tray title={c.title} stepKey="old" onClose={onClose}>
+        <View style={{ marginTop: 16, gap: 16 }}>
+          <View style={{ padding: 16, borderRadius: 20, backgroundColor: p.surface, gap: 4 }}>
+            <T size={16} weight="medium">
+              Move it to the new vault first
+            </T>
+            <T size={14} tone="soft">
+              {PQ_COPY.sendOld}
+            </T>
+          </View>
+          {onMove ? <Button label="Move to the new vault" onPress={onMove} /> : null}
+        </View>
       </Tray>
     );
   }
@@ -323,9 +333,9 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
               </T>
             </Press>
           </View>
-          {webOnly ? (
+          {oldOnly ? (
             <T size={12} tone="faint" style={{ textAlign: 'center', marginTop: 8 }}>
-              Money in the new vault cashes out on gloam.trade for now.
+              Money in the old vault sends once you move it.
             </T>
           ) : null}
           <Keypad
@@ -444,7 +454,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd }: LiveSendProps) {
           : r?.kind === 'bad' && raw.length > 3
             ? r.why
             : null
-        : raw.startsWith('gloamr1') || raw.startsWith('@')
+        : raw.startsWith('gloamr') || raw.startsWith('@')
           ? 'That is a Gloam address. Use Send to pay it privately.'
           : dest?.kind === 'svm'
             ? raw.startsWith('0x') && raw.length >= 42

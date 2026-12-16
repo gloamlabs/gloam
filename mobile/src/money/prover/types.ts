@@ -30,6 +30,8 @@ export type EngineRequest =
   | ({ op: 'proveCashOut'; note: SpendNote; to: string; tokens?: string[]; payMemo?: string | null; files: Files; pq?: PqFileSet } & PoolRef)
   /** One whole note moved from the old vault (the pool named) into the new one, through the move router. Nothing is sent. */
   | ({ op: 'proveMove'; note: SpendNote; router: string; files: { unshield: Files }; pq: PqFileSet } & PoolRef)
+  /** A move whose old-vault unshield landed alone, finished into the same new note: a fresh shield proof only. */
+  | { op: 'proveMoveFinish'; chainId: number; router: string; nullifier: string; asset: string; amountIn: string; fresh: { secret: string; commitment: string; amountWei: string }; pq: PqFileSet }
   | ({ op: 'cashOutCheck'; to: string; tokens?: string[]; payMemo?: string | null } & PoolRef)
   | ({ op: 'leafOf'; commitment: string } & PoolRef)
   /** A pasted claim link, read back: the payment it holds, with its commitment and nullifier. */
@@ -170,6 +172,7 @@ export type EngineAnswer = {
     feeBps: number;
     escrow: Hex;
   } & ProofCost;
+  proveMoveFinish: { relay: MoveRelayBody } & ProofCost;
   cashOutCheck: { problem: string | null };
   leafOf: { found: boolean };
   warm: { loaded: number };

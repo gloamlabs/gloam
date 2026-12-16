@@ -17,10 +17,10 @@
  * until executeDeposit, which refuses while sending is off.
  *
  * Since 9 December 2026 deposits go into each network's new vault, which takes a
- * post-quantum proof the phone can't make yet (./pq). planDeposit refuses before
- * any note is drawn and sends people to gloam.trade; it never deposits into an
- * old vault (gloam.trade paused those before the move). The rest stays as it was,
- * for when the phone proves post-quantum.
+ * post-quantum proof (about 60 KB): the money engine makes it on the phone, as
+ * gloam.trade does in the browser, and the gas follows the web's limits for a
+ * post-quantum check (lib/shield gasFor, nativeGasReserve). Nothing is ever
+ * deposited into an old vault (gloam.trade closed those to new money at the move).
  */
 import {
   createPublicClient,
@@ -39,8 +39,7 @@ import {
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { addNotesToBackup, type BackupServer } from './backupWrite';
-import { GLOAM_ORIGIN, MONEY_NETWORKS, provesOnPhone, type MoneyNetwork } from './config';
-import { OnTheWeb, PQ_COPY } from './pq';
+import { GLOAM_ORIGIN, MONEY_NETWORKS, type MoneyNetwork } from './config';
 import { GasNotSent, sponsorableCall } from './gasStation';
 import { FEE_MANAGER, planFeeToken, setFeeTokenData } from './tempoFee';
 import type { RecoveryKeys } from './recovery';
@@ -61,14 +60,76 @@ export const vaultAbi = [
 /** The web's fixed gas limits (lib/shield.ts), used where the web uses them: Robinhood Chain, Elysium, BNB Chain. */
 export const SHIELD_BOUND_GAS_LIMIT = 1_900_000n;
 export const APPROVE_GAS_LIMIT = 120_000n;
-const FIXED_GAS = new Set([4663, 99901, 56]);
-export const gasFor = (chainId: number, limit: bigint): bigint | null => (FIXED_GAS.has(chainId) ? limit : null);
+const FIXED_GAS = new Set([4663, 99901, 56, 46630]);
+
+/**
+ * Gas a post-quantum proof check adds over Groth16 on a vault call (web
+ * lib/pqVaults PQ_VERIFY_GAS): a whole deposit took 5.7M on a Base fork with
+ * the real verifiers, a private send 10.2M; the room stays wide, and a wallet
+ * pays only for the gas used.
+ */
+export const PQ_VERIFY_GAS = 16_000_000n;
+
+/** About what a whole post-quantum deposit takes where the wallet estimates (web PQ_DEPOSIT_GAS). */
+export const PQ_DEPOSIT_GAS = 6_000_000n;
+
+/**
+ * The most gas one transaction may ask for on a chain (web lib/relay/txGasCap,
+ * read on chain 7 and 8 Dec 2026): 2^24 under EIP-7825 on Ethereum, Base, BNB
+ * Chain and the Sepolias, 30M on Tempo, 32M on the Arbitrum Orbit chains.
+ */
+export function chainTxGasCap(chainId: number): bigint {
+  if (chainId === 4217 || chainId === 42431) return 30_000_000n;
+  if (chainId === 4663 || chainId === 46630 || chainId === 99901 || chainId === 99801) return 32_000_000n;
+  return 16_777_216n;
+}
+
+/**
+ * The web's gasFor: a fixed limit on the chains where the web gives one
+ * (Robinhood Chain, Elysium, BNB Chain), else null and the gas is estimated. A
+ * call a post-quantum vault checks (`pq`) carries the proof check's gas on top,
+ * never past the chain's per-transaction cap. An approve checks no proof.
+ */
+export function gasFor(chainId: number, limit: bigint, pq = false): bigint | null {
+  if (!FIXED_GAS.has(chainId)) return null;
+  if (!pq) return limit;
+  const withCheck = limit + PQ_VERIFY_GAS;
+  const cap = chainTxGasCap(chainId);
+  return withCheck > cap ? cap : withCheck;
+}
+
+/** The gas a deposit goes out with, or about what it uses where it is estimated (web nativeDepositGas). */
+export function depositGas(chainId: number, pq: boolean): bigint {
+  return gasFor(chainId, SHIELD_BOUND_GAS_LIMIT, pq) ?? (pq ? PQ_DEPOSIT_GAS : SHIELD_BOUND_GAS_LIMIT);
+}
+
+/** An estimated limit, padded, never above what one transaction on the chain may ask for. */
+function capped(chainId: number, gas: bigint): bigint {
+  const cap = chainTxGasCap(chainId);
+  return gas > cap ? cap : gas;
+}
 
 /** A side of a deposit limit set to type(uint128).max means no limit (web isNoLimit). */
 const NO_LIMIT = (1n << 128n) - 1n;
 
 /** What a native deposit leaves for gas, at least (web NATIVE_GAS_FLOOR). */
 export const NATIVE_GAS_FLOOR = 50_000_000_000_000n;
+
+/** Gas prices while unread, where the web assumes one: Elysium's 0.5 gwei base fee, BNB Chain's 0.1 gwei. */
+const GAS_PRICE_FALLBACK: Record<number, bigint> = { 99901: 500_000_000n, 56: 100_000_000n };
+
+/**
+ * How much of the native coin a native deposit keeps back for its own gas (web
+ * nativeGasReserve): the deposit's gas at three times the gas price now (a
+ * wallet only sends while it holds the limit times its highest fee), never below
+ * NATIVE_GAS_FLOOR. A post-quantum deposit on Robinhood Chain goes out with about
+ * 17.9M gas, so the reserve follows it.
+ */
+export function nativeGasReserve(chainId: number, gasPrice: bigint | null | undefined, pq: boolean): bigint {
+  const price = gasPrice && gasPrice > 0n ? gasPrice : (GAS_PRICE_FALLBACK[chainId] ?? 0n);
+  const need = depositGas(chainId, pq) * price * 3n;
+  return need > NATIVE_GAS_FLOOR ? need : NATIVE_GAS_FLOOR;
+}
 
 /** Gas for Tempo's one-time FeeManager.setUserToken when it can't be estimated (Tempo charges more for new storage). */
 const FEE_TOKEN_GAS_LIMIT = 600_000n;
@@ -154,7 +215,7 @@ export function depositCalls(net: MoneyNetwork, token: DepositToken, amountWei: 
     to: net.pool,
     data: encodeFunctionData({ abi: vaultAbi, functionName: 'shieldBound', args: [token.address, amountWei, commitment, proofBytes] }),
     value: token.native ? amountWei : 0n,
-    gas: gasFor(net.chainId, SHIELD_BOUND_GAS_LIMIT),
+    gas: gasFor(net.chainId, SHIELD_BOUND_GAS_LIMIT, net.proofSystem === 'pq'),
   };
   return [...approves, deposit];
 }
@@ -168,11 +229,13 @@ export type DepositReads = {
   closed: boolean;
   balance: bigint;
   gasBalance: bigint | null;
+  /** The gas price now, null when unread: sizes what a native deposit keeps back for its gas. */
+  gasPrice: bigint | null;
   allowance: bigint;
 };
 
 export async function readForDeposit(net: MoneyNetwork, token: DepositToken, wallet: Address, client: PublicClient = clientFor(net)): Promise<DepositReads> {
-  const [verifier, limitsOn, limit, deposited, gasBalance, balance, allowance] = await Promise.all([
+  const [verifier, limitsOn, limit, deposited, gasBalance, balance, allowance, gasPrice] = await Promise.all([
     client.readContract({ address: net.pool, abi: vaultAbi, functionName: 'shieldVerifier' }),
     // Pools from before deposit limits fail these reads: then there are none (as on the web).
     client.readContract({ address: net.pool, abi: vaultAbi, functionName: 'depositLimitsOn' }).catch(() => false),
@@ -181,6 +244,7 @@ export async function readForDeposit(net: MoneyNetwork, token: DepositToken, wal
     net.chainId === TEMPO ? Promise.resolve(null) : client.getBalance({ address: wallet }).catch(() => null),
     token.native ? client.getBalance({ address: wallet }) : client.readContract({ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] }),
     token.native ? Promise.resolve(0n) : client.readContract({ address: token.address, abi: erc20Abi, functionName: 'allowance', args: [wallet, net.pool] }),
+    token.native ? client.getGasPrice().catch(() => null) : Promise.resolve(null),
   ]);
   const lim = limitsOn && limit ? (limit as readonly [bigint, bigint]) : null;
   const per = lim && lim[0] !== NO_LIMIT ? lim[0] : null;
@@ -193,6 +257,7 @@ export async function readForDeposit(net: MoneyNetwork, token: DepositToken, wal
     closed: Boolean(lim && lim[1] === 0n),
     balance: balance as bigint,
     gasBalance: gasBalance as bigint | null,
+    gasPrice: gasPrice as bigint | null,
     allowance: allowance as bigint,
   };
 }
@@ -207,7 +272,7 @@ export function depositProblem(net: MoneyNetwork, token: DepositToken, amountWei
   if (r.per !== null && amountWei > r.per) return `One deposit can be up to ${show(r.per, token)}.`;
   if (r.room !== null && amountWei > r.room) return r.room === 0n ? `The vault is at its deposit limit for ${token.symbol}. Try again later.` : `The vault has room for ${show(r.room, token)} more right now.`;
   if (amountWei > r.balance) return `Not enough ${token.symbol} in your Gloam wallet on ${net.name}.`;
-  if (token.native && r.balance - amountWei < NATIVE_GAS_FLOOR) return `Leave a little ${token.symbol} for the network fee.`;
+  if (token.native && r.balance - amountWei < nativeGasReserve(net.chainId, r.gasPrice, net.proofSystem === 'pq')) return `Leave a little ${token.symbol} for the network fee.`;
   return null;
 }
 
@@ -277,7 +342,7 @@ export type DepositPlan = {
 
 export type DepositEngine = {
   makeNote: (amountWei: bigint, asset: string) => Promise<{ secret: Hex; commitment: Hex; nullifier: Hex }>;
-  proveShield: (note: { secret: Hex; commitment: Hex }, amountWei: bigint, asset: string) => Promise<{ proofBytes: Hex; loadMs: number; proveMs: number }>;
+  proveShield: (note: { secret: Hex; commitment: Hex }, amountWei: bigint, asset: string, proofSystem?: 'groth16' | 'pq') => Promise<{ proofBytes: Hex; loadMs: number; proveMs: number }>;
 };
 
 export class DepositRefused extends Error {
@@ -287,19 +352,15 @@ export class DepositRefused extends Error {
   }
 }
 
-/**
- * Refuses a deposit the phone can't make: into a new vault (a post-quantum proof)
- * or into an old one (closed to new money).
- */
+/** Money added goes into the network's new vault: an old vault takes no new money since the move. */
 export function mustDepositOnPhone(net: MoneyNetwork) {
-  if (net.vault === 'old' || !provesOnPhone(net)) throw new OnTheWeb(PQ_COPY.add);
+  if (net.vault === 'old') throw new DepositRefused('Money added now goes into the new vault.');
 }
 
 /**
- * Everything up to the send, read only: the checks, the note, its proof, the
- * calls, their simulation and the fee. Throws DepositRefused (in words fit to
- * show) when the deposit can't go, and OnTheWeb while deposits need a
- * post-quantum proof.
+ * Everything up to the send, read only: the checks, the note, its proof (in the
+ * proof system of the vault it goes into), the calls, their simulation and the
+ * fee. Throws DepositRefused (in words fit to show) when the deposit can't go.
  */
 export async function planDeposit(
   net: MoneyNetwork,
@@ -315,7 +376,7 @@ export async function planDeposit(
   const problem = depositProblem(net, token, amountWei, reads);
   if (problem) throw new DepositRefused(problem);
   const made = await engine.makeNote(amountWei, token.address);
-  const proof = await engine.proveShield(made, amountWei, token.address);
+  const proof = await engine.proveShield(made, amountWei, token.address, net.proofSystem);
   const calls = depositCalls(net, token, amountWei, made.commitment, proof.proofBytes, approvalSteps(token, reads.allowance, amountWei));
   const simulation = await simulateDeposit(client, wallet, calls, opts.stateOverrides);
   const now = opts.now ?? Date.now();
@@ -337,8 +398,9 @@ export async function planDeposit(
   };
   // The fee: each call's gas (fixed where the web fixes it, else what the simulation used plus a fifth), at the highest price.
   const fees = await client.estimateFeesPerGas().catch(() => null);
+  const pq = net.proofSystem === 'pq';
   const gas = calls.reduce<bigint | null>((sum, c, i) => {
-    const g = c.gas ?? (simulation.gasUsed[i] != null ? (simulation.gasUsed[i]! * 12n) / 10n : c.kind === 'deposit' ? SHIELD_BOUND_GAS_LIMIT : APPROVE_GAS_LIMIT);
+    const g = c.gas ?? (simulation.gasUsed[i] != null ? capped(net.chainId, (simulation.gasUsed[i]! * 12n) / 10n) : c.kind === 'deposit' ? depositGas(net.chainId, pq) : APPROVE_GAS_LIMIT);
     return sum === null ? null : sum + g;
   }, 0n);
   const cost = fees?.maxFeePerGas && gas !== null ? gasBudget(net.chainId, gas, fees.maxFeePerGas) : null;
@@ -448,7 +510,7 @@ export async function executeDeposit(
     const c = calls[i];
     // The fee-token call, when there is one, comes first and isn't in the simulation.
     const at = i - (calls.length - plan.calls.length);
-    const gas = c.gas ?? (((at >= 0 ? plan.simulation.gasUsed[at] : null) ?? (c.kind === 'deposit' ? SHIELD_BOUND_GAS_LIMIT : APPROVE_GAS_LIMIT)) * 12n) / 10n;
+    const gas = c.gas ?? capped(plan.net.chainId, (((at >= 0 ? plan.simulation.gasUsed[at] : null) ?? (c.kind === 'deposit' ? depositGas(plan.net.chainId, plan.net.proofSystem === 'pq') : APPROVE_GAS_LIMIT)) * 12n) / 10n);
     const unsignedTransaction = serializeTransaction({
       type: 'eip1559',
       chainId: plan.net.chainId,
@@ -477,10 +539,11 @@ export async function executeDeposit(
 /** The networks a deposit can be made on from the app (the EVM ones with a vault). */
 export const DEPOSIT_NETWORKS = MONEY_NETWORKS;
 
-/** Whether the phone can make any deposit now: none while every vault takes post-quantum proofs only. */
-export const DEPOSITS_ON_PHONE = MONEY_NETWORKS.some((n) => n.vault === 'new' && provesOnPhone(n));
-
-export type WalletHolding = { net: MoneyNetwork; token: DepositToken; balance: bigint };
+/**
+ * A coin the Gloam wallet holds publicly that Add can take, and for a native coin
+ * what it keeps back for the deposit's own gas (nativeGasReserve, at the gas price read now).
+ */
+export type WalletHolding = { net: MoneyNetwork; token: DepositToken; balance: bigint; reserve: bigint };
 
 /**
  * The coins Add can offer on a network: every listed coin, except one that opens
@@ -513,11 +576,16 @@ export async function readWalletHoldings(wallet: Address): Promise<WalletHolding
     MONEY_NETWORKS.map(async (net) => {
       const c = clientFor(net);
       const tokens = await addableTokens(net, c).catch(() => depositTokens(net).filter((t) => ![...net.stables, ...net.priced].find((x) => x.address === t.address)?.opensWithLimit));
-      const got = await Promise.allSettled(
-        tokens.map((t) => (t.native ? c.getBalance({ address: wallet }) : c.readContract({ address: t.address, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] }))),
-      );
+      const [got, gasPrice] = await Promise.all([
+        Promise.allSettled(
+          tokens.map((t) => (t.native ? c.getBalance({ address: wallet }) : c.readContract({ address: t.address, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] }))),
+        ),
+        tokens.some((t) => t.native) ? c.getGasPrice().catch(() => null) : Promise.resolve(null),
+      ]);
       got.forEach((g, i) => {
-        if (g.status === 'fulfilled' && (g.value as bigint) > 0n) out.push({ net, token: tokens[i], balance: g.value as bigint });
+        if (g.status !== 'fulfilled' || (g.value as bigint) <= 0n) return;
+        const token = tokens[i];
+        out.push({ net, token, balance: g.value as bigint, reserve: token.native ? nativeGasReserve(net.chainId, gasPrice, net.proofSystem === 'pq') : 0n });
       });
     }),
   );

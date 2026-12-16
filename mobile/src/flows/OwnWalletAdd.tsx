@@ -6,8 +6,9 @@
  * MONEY_SEND_LIVE on; otherwise the flow ends saying it checked out and nothing
  * left the wallet.
  *
- * Deposits go into the new vaults, which take post-quantum proofs the phone can't
- * make yet (money/pq): until it can, this says so and offers gloam.trade.
+ * Deposits go into the new vaults, which take a post-quantum proof: the phone
+ * makes it (money/pq), and a native coin keeps back what the deposit's own gas
+ * needs at the gas price read now (deposit nativeGasReserve).
  */
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -16,7 +17,6 @@ import { ScrollView, View } from 'react-native';
 import { parseUnits, type Address } from 'viem';
 
 import { Button } from '@/components/Button';
-import { OnTheWebNotice } from '@/components/OnTheWebNotice';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/components/Keypad';
 import { DotMatrix, Orbit } from '@/components/Loaders';
@@ -28,8 +28,7 @@ import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
-import { DEPOSITS_ON_PHONE, NATIVE_GAS_FLOOR, readWalletHoldings, units, type DepositPlan, type WalletHolding } from '@/money/deposit';
-import { PQ_COPY } from '@/money/pq';
+import { readWalletHoldings, units, type DepositPlan, type WalletHolding } from '@/money/deposit';
 import { useMoney } from '@/money/MoneyProvider';
 import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -131,14 +130,6 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
     };
   }, [step, canSend]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!DEPOSITS_ON_PHONE) {
-    return (
-      <Tray title="From your Gloam wallet" stepKey="web" onClose={onClose} onBack={onBack}>
-        <OnTheWebNotice title="Add it privately on gloam.trade" sub={PQ_COPY.add} />
-      </Tray>
-    );
-  }
-
   if (step === 'pick') {
     return (
       <Tray title="From your Gloam wallet" stepKey="pick" onClose={onClose} onBack={onBack}>
@@ -208,7 +199,7 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
       return 0n;
     }
   })();
-  const spendable = pick.token.native ? (pick.balance > NATIVE_GAS_FLOOR ? pick.balance - NATIVE_GAS_FLOOR : 0n) : pick.balance;
+  const spendable = pick.balance > pick.reserve ? pick.balance - pick.reserve : 0n;
   const over = amount > spendable;
   const places = placesOf(pick);
 

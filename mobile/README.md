@@ -1,5 +1,42 @@
 # Gloam mobile
 
+## Continuation checkpoint, 16 December 2026
+
+This branch contains the on-device post-quantum money engine and EVM vault
+integration. It is not ready for store submission. Existing network and sending
+flags still control behavior; no deployment settings or wallet credentials were changed during
+this continuation, and no user funds were moved.
+
+- The engine makes post-quantum shield, send and cash-out proofs in its local
+  WebView/WASM runtime. The earlier web notice opened a fixed gloam.trade URL;
+  it did not upload note secrets or witnesses for remote proving.
+- Both vault generations are read. Deposits target the new vault; old notes have
+  a move flow, and old claim links and cash outs retain their original vault.
+  Long payment requests now preserve post-quantum recipient keys.
+- `src/money/paymentRuns.ts` is the encrypted multi-part recovery core, **not yet
+  connected to Send**. It fixes each original input and prepared output, reserves
+  inputs across journal instances, records uncertainty before posting, and keeps
+  failed memo delivery as retry work. A missing hash or an unspent observation
+  after an uncertain submission never authorizes a replacement payment.
+- The development proof screen now requests a post-quantum deposit proof and
+  reports its timing, proof size and WASM allocation. Allocation is not total
+  process peak memory, and the screen's binding check is not a verifier call.
+
+Validation: app TypeScript and Expo-configured ESLint pass. The new recovery
+selftest passes 16 scenarios, including every durable-write boundary, lost
+replies, late confirmation, concurrent resumes, account switches, backup and
+storage failures, spent inputs, and cancelled/stale revisions. These use
+synthetic adapters without network calls; they do not prove wallet integration.
+The new post-quantum request test passes. The continuation also ran desktop proof
+and vault/spend/backup/receive regressions; see `CONTINUATION.md` for exact evidence
+and the remaining work.
+
+An iOS simulator build and Metro bundle succeeded. The development proof page
+rendered. The current computer-control interface cannot address Simulator, so no
+button-driven proof timing is claimed. A notification keychain-entitlement error
+appears in this unsigned simulator run. No Android device was available.
+
+
 The Gloam app for iOS and Android. Private by default: one private balance, and the basics only.
 
 - Send privately to an @name, an address, or as a claim link

@@ -37,6 +37,8 @@ import {
   hexToField,
   noteCommitmentPoseidon,
   openSealedTicket,
+  classicReceiveTag,
+  sealToReceiveTag,
   toField,
 } from '@gloamtrade/sdk';
 import { createPublicClient, fallback, http, type Address, type Hex } from 'viem';
@@ -50,7 +52,9 @@ import { answer, attach, request } from '../src/money/prover/host';
 import { BRIDGE, RUNNER } from '../src/money/prover/page';
 import { SNARKJS_SOURCE } from '../src/money/prover/snarkjs.generated';
 import type { EngineAnswer, PoolRef, SpendNote } from '../src/money/prover/types';
-import { poolOf } from '../src/money/spend';
+import { openWithKeys } from '../src/money/incoming';
+import { isPqTag } from '../src/money/names';
+import { classifyRecipient, poolOf } from '../src/money/spend';
 
 let checks = 0;
 const ok = (c: unknown, m: string) => {
@@ -175,12 +179,22 @@ ok(!(await verifyWith(oldSpendVerifier, r.proof, tIn)), "the old vault's verifie
 ok(pay.sealed?.startsWith('gloam2t.') && pay.memo, 'sealed to the post-quantum address, with a memo');
 const opened = decodeNotePackage(await openSealedTicket(pay.sealed!, key));
 ok(opened.amountWei === '2000000' && opened.secret.toLowerCase() === pay.payment.secret.toLowerCase() && opened.note === 'Invoice 9', 'it opens with that key, and carries the payment');
-const classic = await generateReceiveKey();
+const classic = await generateReceiveKey({ postQuantum: false });
 const otherOpens = await openSealedTicket(pay.sealed!, { ...classic, mlkemSeed: (await generateReceiveKey({ postQuantum: true })).mlkemSeed }).then(
   () => true,
   () => false,
 );
 ok(!otherOpens, 'another key does not open it');
+// The phone's own opener (incoming openSealedPq, @noble/post-quantum in the app) reads the same ticket.
+const mine = openWithKeys(pay.sealed!, [{ privateJwk: key.privateJwk as JsonWebKey, mlkemSeed: key.mlkemSeed }]);
+ok(mine !== null && decodeNotePackage(mine).secret.toLowerCase() === pay.payment.secret.toLowerCase(), "the phone's incoming reader opens the post-quantum ticket");
+ok(openWithKeys(pay.sealed!, [{ privateJwk: key.privateJwk as JsonWebKey }]) === null, 'not without the ML-KEM half');
+ok(openWithKeys(pay.sealed!, [{ privateJwk: classic.privateJwk as JsonWebKey, mlkemSeed: (await generateReceiveKey({ postQuantum: true })).mlkemSeed }]) === null, 'nor with another key');
+const classicTicket = await sealToReceiveTag('gloam1.x', classic.tag);
+ok(openWithKeys(classicTicket, [{ privateJwk: classic.privateJwk as JsonWebKey, mlkemSeed: key.mlkemSeed }]) === 'gloam1.x', 'a classic ticket still opens with the P-256 key');
+const toItsGloamr1 = await sealToReceiveTag('gloam1.y', classicReceiveTag(key.tag)!);
+ok(openWithKeys(toItsGloamr1, [{ privateJwk: key.privateJwk as JsonWebKey, mlkemSeed: key.mlkemSeed }]) === 'gloam1.y', 'and a payment to the same key in its gloamr1 form opens too');
+ok(isPqTag(key.tag) && !isPqTag(key.tag.slice(0, -4)) && classifyRecipient(key.tag).kind === 'gloam', 'Send takes a gloamr2 address, and refuses a cut one');
 const opensNote = async (n: { secret: string; commitment: string; amountWei: string; asset: string }) =>
   fieldToHex(await noteCommitmentPoseidon(hexToField(n.secret), BigInt(n.amountWei), n.asset)).toLowerCase() === n.commitment.toLowerCase();
 ok((await opensNote(pay.payment)) && (await opensNote(pay.change)), 'the payment and the change open in the SDK');

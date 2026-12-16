@@ -52,9 +52,9 @@ export default function DevProve() {
       const pong = await engine.ping();
       const note = await engine.makeNote(1_000_000n, usdc);
       const again = await engine.openNote(note.secret, 1_000_000n, usdc);
-      const proof = await engine.proveShield(note, 1_000_000n, usdc);
+      const proof = await engine.proveShield(note, 1_000_000n, usdc, 'pq');
       const fits = again.commitment === note.commitment && proof.publicSignals[0] === BigInt(note.commitment).toString();
-      setEngineLine(`SDK ${pong.sdk}: note ${fits ? 'opens and proves' : 'does not match'}, files ${proof.loadMs} ms, proof ${proof.proveMs} ms`);
+      setEngineLine(`SDK ${pong.sdk}: post-quantum note ${fits ? 'opens and proves' : 'does not match'}. Files ${Math.round(proof.loadMs)} ms, proof ${Math.round(proof.proveMs)} ms. Proof ${proof.pq?.proofBytes ?? '?'} bytes, WASM allocation ${proof.pq ? (proof.pq.wasmBytes / 1048576).toFixed(1) : '?'} MiB. This checks output binding, not on-chain acceptance or total app memory.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -93,7 +93,7 @@ export default function DevProve() {
         A real cash-out proof with made-up inputs. The first run fetches the circuit files.
       </T>
       <Button label={busy ? 'Proving' : 'Make a proof'} busy={busy} onPress={go} />
-      <Button label="Check the money engine" kind="secondary" busy={busy} onPress={checkEngine} />
+      <Button label="Check post-quantum proving" kind="secondary" busy={busy} onPress={checkEngine} />
       <Button label="Check swaps" kind="secondary" busy={busy} onPress={checkSwaps} />
       {swapLine ? (
         <T size={14} testID="swap-line">

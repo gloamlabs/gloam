@@ -71,13 +71,28 @@ function CoinRow({ h, first, sealed }: { h: Row; first: boolean; sealed: boolean
 }
 
 /** What makes up the private balance, and the way out. */
-export function BalanceTray({ sealed, onClose, onCashOut, onSwap, onProve }: { sealed: boolean; onClose: () => void; onCashOut: () => void; onSwap?: () => void; onProve?: () => void }) {
+export function BalanceTray({
+  sealed,
+  onClose,
+  onCashOut,
+  onSwap,
+  onProve,
+  onMove,
+}: {
+  sealed: boolean;
+  onClose: () => void;
+  onCashOut: () => void;
+  onSwap?: () => void;
+  onProve?: () => void;
+  /** Opens the move to the new vault, offered beside money left in an old vault. */
+  onMove?: () => void;
+}) {
   const p = usePalette();
   const rows = useRows();
   const current = rows.filter((r) => !r.old);
   const old = rows.filter((r) => r.old);
   const { swapCoins, proveFunds } = useMoney();
-  // Private swaps with real money only (the sample has none), and only once the phone proves post-quantum.
+  // Private swaps with real money only (the sample has none), and only while new swaps are switched on (flags PQ_SWAPS).
   const canSwap = MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && Boolean(swapCoins) && Boolean(onSwap);
   return (
     <Tray title="Private balance" stepKey="balance" onClose={onClose}>
@@ -104,6 +119,11 @@ export function BalanceTray({ sealed, onClose, onCashOut, onSwap, onProve }: { s
                   <CoinRow key={h.key} h={h} first={i === 0} sealed={sealed} />
                 ))}
               </View>
+              {onMove ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Button label="Move to the new vault" onPress={onMove} />
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>

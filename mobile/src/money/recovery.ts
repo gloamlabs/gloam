@@ -93,7 +93,13 @@ export type BackupNote = {
   fundsProofAt?: number;
 };
 
-export type BackupIdentity = { v: 1; createdAt: number; publicSpkiB64: string; privateJwk: JsonWebKey };
+/**
+ * A receive key as the backup holds it (web lib/receiveTag StoredIdentity).
+ * `mlkemSeed` is the ML-KEM-768 half a post-quantum address (gloamr2) adds: 64
+ * random bytes, base64url. Kept as it is; payments sealed to the gloamr2
+ * address open with it (incoming openSealedPq).
+ */
+export type BackupIdentity = { v: 1; createdAt: number; publicSpkiB64: string; privateJwk: JsonWebKey; mlkemSeed?: string };
 
 export type BackupPayload = {
   v: 1;

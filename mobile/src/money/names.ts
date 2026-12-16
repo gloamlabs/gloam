@@ -74,6 +74,24 @@ export function tagPoint(tag: string): { x: Hex; y: Hex } | null {
   return { x: hex32(xy.subarray(0, 32)), y: hex32(xy.subarray(32)) };
 }
 
+/**
+ * A post-quantum Gloam address (gloamr2.…): an uncompressed P-256 point then an
+ * ML-KEM-768 key, 1,249 bytes (SDK receiveTag). Its short form (gloamr3.…, 36
+ * characters) is looked up on chain by the money engine when it seals a payment.
+ * True for a whole one or a short one in the right shape.
+ */
+export function isPqTag(tag: string): boolean {
+  const t = tag.trim();
+  if (t.startsWith('gloamr3.')) return /^gloamr3\.[0-9A-Za-z_-]{28}$/.test(t);
+  if (!t.startsWith('gloamr2.')) return false;
+  try {
+    const bytes = b64urlDecode(t.slice('gloamr2.'.length));
+    return bytes.length === 65 + 1184 && bytes[0] === 0x04;
+  } catch {
+    return false;
+  }
+}
+
 const b64urlEncode = (bytes: Uint8Array): string => {
   let bin = '';
   for (const b of bytes) bin += String.fromCharCode(b);

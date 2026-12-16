@@ -9,11 +9,12 @@
  * @gloamtrade/sdk run directly and against Base mainnet, read only.
  *
  * Since 9 December 2026 Base's new vault checks post-quantum proofs, which the
- * phone can't make yet (money/pq). The phone's Groth16 proofs are checked
- * against Base's old vault, which still takes them for notes made before the
- * move; the plans run on that vault as the phone ran them before the move, and
- * the real views refuse what needs a post-quantum proof (send, links, a cash out
- * from the new vault).
+ * phone makes (scripts/selftest-pq checks them against the new vault's
+ * verifiers). The phone's Groth16 proofs are checked against Base's old vault,
+ * which still takes them for notes made before the move; the plans run on that
+ * vault as the phone ran them before the move, and the new vault's view proves
+ * post-quantum (a send, a cash out); a private send from the old vault is moved
+ * first.
  *
  *  - every note the engine makes opens in the SDK (commitments, the nullifier)
  *  - the relay request is relayBodyFor as the SDK on main writes it (the vault
@@ -60,7 +61,7 @@ import { base } from 'viem/chains';
 
 import { MONEY_NETWORKS, PROOF_STAGE, oldVaultNetwork, type MoneyNetwork } from '../src/money/config';
 import { OnTheWeb, PQ_COPY } from '../src/money/pq';
-import { CIRCUITS } from '../src/money/prover/artifacts';
+import { CIRCUITS, PQ_CIRCUITS } from '../src/money/prover/artifacts';
 import { ENGINE_SOURCE } from '../src/money/prover/engine.generated';
 import { answer, attach, request } from '../src/money/prover/host';
 import { BRIDGE, RUNNER } from '../src/money/prover/page';
@@ -172,6 +173,9 @@ const rootHex = fieldToHex(p.root).toLowerCase();
 const note: SpendNote = { secret: made.secret, commitment: made.commitment, amountWei: amount.toString(), asset: usdc.address };
 const spentNullifier = fieldToHex(await noteNullifierPoseidon(hexToField(made.secret), hexToField(made.commitment)));
 
+/** A new vault's spends carry the post-quantum circuit files, as the app's engine passes them (src/money/engine pqOf). */
+const pqOf = (pr: PoolRef) => (pr.proofSystem === 'pq' ? { pq: PQ_CIRCUITS } : {});
+
 /** The engine as the app calls it, with this test's path handed in. */
 const testEngine: SpendEngine = {
   proveSend: (pr, kind: SendKind, n, opts = {}) =>
@@ -186,8 +190,9 @@ const testEngine: SpendEngine = {
       ...(opts.payNote ? { payNote: opts.payNote } : {}),
       ...(opts.asLink ? { asLink: true } : {}),
       files: CIRCUITS.transfer,
+      ...pqOf(pr),
     }),
-  proveCashOut: (pr, n, to, extra = {}) => ask({ op: 'proveCashOut', ...pr, note: n, to, path, ...extra, files: CIRCUITS.unshield }),
+  proveCashOut: (pr, n, to, extra = {}) => ask({ op: 'proveCashOut', ...pr, note: n, to, path, ...extra, files: CIRCUITS.unshield, ...pqOf(pr) }),
   cashOutCheck: (pr, to, extra = {}) => ask({ op: 'cashOutCheck', ...pr, to, ...extra }),
   leafOf: async () => ({ found: true }),
   readClaim: (text: string) => ask({ op: 'readClaim', text }),
@@ -214,7 +219,7 @@ const mainRelayBody = (intent: GloamIntent) => {
 };
 
 // ---------------------------------------------------------------- 1. a private payment to a Gloam address
-const key = await generateReceiveKey();
+const key = await generateReceiveKey({ postQuantum: false });
 const t0 = Date.now();
 const pay = await testEngine.proveSend(pool, 'pay', note, { amountPayWei: 2_000_000n, tag: key.tag, payNote: 'Invoice 7' });
 console.log(`transfer proof: files ${pay.loadMs} ms, prove ${pay.proveMs} ms (total ${Date.now() - t0} ms)`);
@@ -355,23 +360,24 @@ ok(securePlan.fresh.id === 'swp-9' && securePlan.fresh.amountWei === amount.toSt
 await throwsWith(() => executeSecure(securePlan, { store: null as never, keys: null as never }), /switched off/, 'securing refuses while sending is off');
 ok(SpendRefused.name === 'SpendRefused', 'refusals are SpendRefused');
 
-// ---------------------------------------------------------------- 6b. since the move: what the phone proves, and what goes to gloam.trade
+// ---------------------------------------------------------------- 6b. since the move: both vaults prove on the phone
 const oldMine = mine.map((n) => ({ ...n, pool: old.pool }));
 const oldWhole = await planCashOut({ notes: oldMine, net: old, token: usdc, amountWei: amount, to, owner, engine: testEngine, client, spent: noneSpent });
 ok(oldWhole.mode === 'whole' && oldWhole.unshield?.relay.action === 'unshield' && oldWhole.unshield.relay.pool?.toLowerCase() === old.pool.toLowerCase(), 'a cash out from the old vault still proves here, and its relay body names the old vault');
-const web = async (fn: () => Promise<unknown>, copy: string, m: string) => {
-  const e = await fn().then(
-    () => null,
-    (x: unknown) => x,
-  );
-  ok(e instanceof OnTheWeb && e instanceof SpendRefused && e.message === copy, `${m} (got ${e instanceof Error ? e.message : e})`);
-};
 const movedMine = mine.map((n) => ({ ...n, pool: moved.pool }));
-await web(() => planSend({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.send, 'a private send from the new vault goes to gloam.trade');
-await web(() => planSend({ notes: oldMine, net: old, token: usdc, amountWei: 1n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.sendOld, 'from the old vault it is moved first, on gloam.trade');
-await web(() => planLink({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.send, 'a claim link too');
-await web(() => planCashOut({ notes: movedMine, net: moved, token: usdc, amountWei: 1n, to, owner, engine: testEngine, client, spent: noneSpent }), PQ_COPY.cashOut, 'a cash out from the new vault goes to gloam.trade');
-await web(() => planSecure({ received: { ...received, pool: moved.pool }, net: moved, owner, engine: testEngine, client }), PQ_COPY.secure, 'securing a payment that landed in the new vault goes to gloam.trade');
+// From the new vault the phone proves post-quantum. The note sits in this test's own tree, so the vault's dry run refuses its root: the proof is what is checked here.
+const pqSend = await planSend({ notes: movedMine, net: moved, token: usdc, amountWei: 1_000_000n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent });
+const pqSendBytes = pqSend.proof.relay.action === 'transfer' ? (pqSend.proof.relay.proof.length - 2) / 2 : 0;
+ok(pqSendBytes > 100_000 && pqSend.proof.relay.pool?.toLowerCase() === moved.pool.toLowerCase(), `a private send from the new vault proves post-quantum here (${pqSendBytes} bytes) and names the new vault`);
+const pqCash = await planCashOut({ notes: movedMine, net: moved, token: usdc, amountWei: amount, to, owner, engine: testEngine, client, spent: noneSpent });
+const pqCashBytes = pqCash.unshield?.relay.action === 'unshield' ? (pqCash.unshield.relay.proof.length - 2) / 2 : 0;
+ok(pqCash.mode === 'whole' && pqCashBytes > 100_000 && pqCash.unshield?.relay.pool?.toLowerCase() === moved.pool.toLowerCase(), `a cash out from the new vault too (${pqCashBytes} bytes)`);
+const sendOld = await planSend({ notes: oldMine, net: old, token: usdc, amountWei: 1n, to: key.tag, owner, engine: testEngine, client, spent: noneSpent }).then(
+  () => null,
+  (x: unknown) => x,
+);
+ok(sendOld instanceof SpendRefused && !(sendOld instanceof OnTheWeb) && sendOld.message === PQ_COPY.sendOld, 'a private send from the old vault: moved to the new vault first, in the app');
+ok((await planSecure({ received: { ...received, pool: moved.pool }, net: moved, owner, engine: testEngine, client, now: 11 })).fresh.pool === moved.pool, 'a payment that landed in the new vault is secured there');
 ok((await planSecure({ received: { ...received, pool: old.pool }, net: old, owner, engine: testEngine, client, now: 10 })).fresh.pool === old.pool, 'one in the old vault is secured here, and stays there');
 
 // ---------------------------------------------------------------- 7. what there is to spend, and the phone's own sent history

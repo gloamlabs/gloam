@@ -30,6 +30,7 @@ function fromEthereumUri(t: string): Scanned | null {
 
 export function readScanned(raw: string): Scanned {
   const t = raw.trim();
+  if (/https:\/\/(?:www\.)?gloam\.trade\/app\/vault\?[^\s]*#(?:[^\s]*&)?to=/i.test(t)) return { kind: 'request', text: t };
   if (/gloam\.trade\/r(#|%23)[0-9A-Za-z]{8,}/i.test(t)) return { kind: 'request', text: t };
   if (/gloam\.trade\/c(#|%23)/i.test(t) || /(^|[#&?])claim=/i.test(t) || /^gloam1[=:]/i.test(t)) return { kind: 'claim', text: t };
   if (/^ethereum:/i.test(t)) return fromEthereumUri(t) ?? { kind: 'unknown', text: t };
@@ -37,8 +38,8 @@ export function readScanned(raw: string): Scanned {
     const a = t.slice('solana:'.length).split('?')[0];
     return SOLANA.test(a) ? { kind: 'to', text: a } : { kind: 'unknown', text: t };
   }
-  // gloamr1.<base64url>, the way the app and gloam.trade print a Gloam address.
-  if (/^gloamr1[.0-9A-Za-z_-]{20,}$/.test(t)) return { kind: 'to', text: t };
+  // gloamr1.<base64url> or the post-quantum gloamr2 (gloamr3 short), the way the app and gloam.trade print a Gloam address.
+  if (/^gloamr[123][.0-9A-Za-z_-]{20,}$/.test(t)) return { kind: 'to', text: t };
   if (/^@[a-z0-9_]{3,20}$/i.test(t)) return { kind: 'to', text: t.toLowerCase() };
   if (isAddress(t, { strict: false })) return { kind: 'to', text: t };
   if (SOLANA.test(t)) return { kind: 'to', text: t };

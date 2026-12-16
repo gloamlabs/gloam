@@ -23,11 +23,11 @@
  * on what is here.
  *
  * Post-quantum vaults (./pq): each network's vault now checks post-quantum
- * proofs, which the phone can't make yet, so a spend from the new vault is
- * refused with words that send people to gloam.trade (OnTheWeb). Money left in
- * the old vault (Groth16) can still be cashed out here, and an old-vault claim
- * link claimed or taken back: every spend works on the view of the vault its
- * note is in (config networkOfNote), and tells the relay which vault (`pool`).
+ * proofs, which the money engine makes for a spend from the new vault (about
+ * 150 KB; the relay sends it in parts on its side). Money left in the old vault
+ * (Groth16) is moved once (./move) or cashed out from there, and an old-vault
+ * claim link claimed or taken back: every spend works on the view of the vault
+ * its note is in (config networkOfNote), and tells the relay which vault (`pool`).
  */
 import { encodeFunctionData, getAddress, isAddress, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
 
@@ -48,7 +48,7 @@ import {
 import { GLOAM_ORIGIN, MONEY_NETWORKS, allVaults, gloamContractsOn, moneyNetwork, networkOfNote, provesOnPhone, type MoneyNetwork, type MoneyToken } from './config';
 import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
-import { lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
+import { isPqTag, lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
 import { OnTheWeb, PQ_COPY, SpendRefused } from './pq';
 import type { RecoveryKeys } from './recovery';
 import { markNote, noteKey, type NoteStore } from './vault/notes';
@@ -144,8 +144,9 @@ const HEX_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 export function classifyRecipient(input: string): Recipient {
   const text = input.trim();
   if (!text) return { kind: 'empty' };
-  if (text.startsWith('gloamr1')) {
-    return tagPoint(text) ? { kind: 'gloam', tag: text } : { kind: 'bad', why: 'That Gloam address is incomplete or mistyped. Copy it again from their Receive page.' };
+  if (/^gloamr[123]/.test(text)) {
+    const whole = text.startsWith('gloamr1') ? tagPoint(text) !== null : isPqTag(text);
+    return whole ? { kind: 'gloam', tag: text } : { kind: 'bad', why: 'That Gloam address is incomplete or mistyped. Copy it again from their Receive page.' };
   }
   const name = nameFromPayInput(text);
   if (name) return { kind: 'name', name };
@@ -153,7 +154,7 @@ export function classifyRecipient(input: string): Recipient {
   if (isAddress(text)) return { kind: 'address', address: getAddress(text) };
   if (HEX_ADDRESS.test(text)) return { kind: 'bad', why: "That address doesn't check out. Copy it again." };
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/i.test(text)) return { kind: 'bad', why: 'Paste the wallet address the ENS name points to.' };
-  return { kind: 'bad', why: 'Paste their Gloam address (it starts with gloamr1) or their @name.' };
+  return { kind: 'bad', why: 'Paste their Gloam address (it starts with gloamr) or their @name.' };
 }
 
 /** The Gloam address a private payment seals to, or why it can't be paid (web onPrivateSend's checks). */
@@ -261,12 +262,9 @@ export const poolOf = (net: MoneyNetwork): PoolRef => ({
   proofSystem: net.proofSystem,
 });
 
-/**
- * Refuses a spend the phone can't prove: anything out of a new (post-quantum)
- * vault. `what` picks the words (./pq PQ_COPY).
- */
-export function mustProveOnPhone(net: MoneyNetwork, what: 'send' | 'cashOut' | 'claim' | 'takeBack' | 'swap' | 'secure') {
-  if (!provesOnPhone(net)) throw new OnTheWeb(PQ_COPY[what]);
+/** Refuses a spend from a vault whose proofs the phone doesn't make (none today: Groth16 and post-quantum both are). */
+export function mustProveOnPhone(net: MoneyNetwork) {
+  if (!provesOnPhone(net)) throw new OnTheWeb('This step is not in the app yet. Do it on gloam.trade.');
 }
 export const spendNoteOf = (n: PhoneNote): SpendNote => ({ secret: n.secret, commitment: n.commitment, amountWei: n.amountWei, asset: n.asset });
 
@@ -382,13 +380,13 @@ export async function planSend(p: {
 }
 
 /**
- * Private sends and claim links stay on the web for now: from the new vault they
- * need a post-quantum proof, and from the old vault the web moves the money first
- * (a payee's gloam.trade only picks up payments made in the new vault).
+ * Private sends and claim links go from the new vault (a post-quantum proof).
+ * Money in the old vault is moved first, as on the web: a payee's gloam.trade
+ * only picks up payments made in the new vault.
  */
 function privateSendHere(net: MoneyNetwork) {
-  if (net.vault === 'old') throw new OnTheWeb(PQ_COPY.sendOld);
-  mustProveOnPhone(net, 'send');
+  if (net.vault === 'old') throw new SpendRefused(PQ_COPY.sendOld);
+  mustProveOnPhone(net);
 }
 
 /** The short claim link for a body, the same as gloam.trade makes (web lib/claimLink, SDK shortClaimLink). */
@@ -649,7 +647,7 @@ export async function planCashOut(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<CashOutPlan> {
-  mustProveOnPhone(p.net, 'cashOut');
+  mustProveOnPhone(p.net);
   const extra = { tokens: tokensOn(p.net), payMemo: p.net.memo?.address ?? null };
   const target = p.to.trim();
   if (!isAddress(target)) throw new SpendRefused(HEX_ADDRESS.test(target) ? "That address doesn't check out. Copy it again." : 'Paste the wallet address to cash out to. It starts with 0x.');
@@ -702,7 +700,7 @@ export async function planCrossChainCashOut(p: {
   engine: SpendEngine;
   client?: PublicClient;
 }): Promise<CashOutPlan> {
-  mustProveOnPhone(p.net, 'cashOut');
+  mustProveOnPhone(p.net);
   const dest = crossChainDestination(p.destination);
   const source = crossChainSource(p.net.chainId, p.token.address);
   if (!dest || !source || dest.chainId === p.net.chainId) throw new SpendRefused(`${p.token.symbol} on ${p.net.name} can't go to another chain.`);
@@ -790,7 +788,7 @@ export type SecurePlan = { net: MoneyNetwork; received: PhoneNote; proof: Engine
  * the payer could still spend it back.
  */
 export async function planSecure(p: { received: PhoneNote; net: MoneyNetwork; owner: Address; engine: SpendEngine; client?: PublicClient; now?: number }): Promise<SecurePlan> {
-  mustProveOnPhone(p.net, 'secure');
+  mustProveOnPhone(p.net);
   const proof = await p.engine.proveSend(poolOf(p.net), 'sweep', spendNoteOf(p.received));
   const now = p.now ?? Date.now();
   const fresh = keepNote(proof.payment, p.net, `swp-${now}`, p.owner, now, p.received.note ? { note: p.received.note } : {});
@@ -817,9 +815,8 @@ export async function executeSecure(plan: SecurePlan, deps: SpendDeps): Promise<
  * time, skipping any the vault already shows spent (secured elsewhere, or taken
  * back by the payer). Only with sending on. Returns how many moved.
  *
- * Only payments in an old vault are secured here (a Groth16 move inside that
- * vault). One in a new vault needs a post-quantum proof: gloam.trade secures it
- * when the account is open there, and until then it waits, uncounted as spendable.
+ * Each is secured inside the vault it landed in: a post-quantum move in a new
+ * vault, a Groth16 one in an old vault.
  */
 export async function secureReceived(notes: PhoneNote[], owner: Address, deps: SpendDeps & { engine: SpendEngine; networks?: MoneyNetwork[] }): Promise<number> {
   if (!MONEY_SEND_LIVE) return 0;
@@ -870,7 +867,7 @@ export type ClaimInfo = {
   received: PhoneNote;
   /** ready: landed and unclaimed. claimed: someone (maybe the sender) already moved it. pending: not in the vault yet. */
   state: ClaimState;
-  /** False when claiming it takes a post-quantum proof (a link from a new vault): it is claimed on gloam.trade. */
+  /** False when the phone can't make the claim's proof (no vault today): it is claimed on gloam.trade. */
   onPhone: boolean;
 };
 
@@ -920,7 +917,7 @@ export async function readClaimLink(text: string, owner: Address, engine: SpendE
 export async function planClaim(info: ClaimInfo, owner: Address, engine: SpendEngine, client?: PublicClient, now?: number): Promise<SecurePlan> {
   if (info.state === 'claimed') throw new SpendRefused('This link was already claimed.');
   if (info.state === 'pending') throw new SpendRefused("This payment hasn't landed yet. Try again in a minute.");
-  mustProveOnPhone(info.net, 'claim');
+  mustProveOnPhone(info.net);
   return planSecure({ received: info.received, net: info.net, owner, engine, client, now });
 }
 
@@ -954,7 +951,7 @@ export async function planTakeBack(link: SentLink, owner: Address, engine: Spend
   if (link.state === 'claimed') throw new SpendRefused('Someone already claimed this link.');
   if (link.state === 'taken') throw new SpendRefused('You already took this link back.');
   if (link.state === 'pending') throw new SpendRefused("This link's payment hasn't landed yet. Try again in a minute.");
-  mustProveOnPhone(link.net, 'takeBack');
+  mustProveOnPhone(link.net);
   return planSecure({ received: link.note, net: link.net, owner, engine, client, now });
 }
 
@@ -969,8 +966,16 @@ export const knownTokens = () => MONEY_NETWORKS.flatMap((n) => [...n.stables, ..
 /** A request link for this account's Gloam address: the coin on a network, and an amount when one is set. */
 export async function makeRequestLink(p: { to: string; net: MoneyNetwork; token: MoneyToken; amount?: string; note?: string }, engine: SpendEngine): Promise<string> {
   if (!engine.requestLink) throw new SpendRefused('Requests are not available in this build.');
-  if (!tagPoint(p.to)) throw new SpendRefused('Your private address is still opening.');
+  if (!tagPoint(p.to) && !isPqTag(p.to)) throw new SpendRefused('Your private address is still opening.');
   const amount = p.amount && Number(p.amount) > 0 ? p.amount : undefined;
+  // The SDK's compact request format carries a P-256 key, not an ML-KEM key.
+  // Use the web's existing fragment format without downgrading the recipient.
+  if (isPqTag(p.to)) {
+    const fragment = new URLSearchParams({ to: p.to, chain: p.net.key, asset: p.token.address });
+    if (amount) fragment.set('amount', amount);
+    if (p.note) fragment.set('note', p.note.slice(0, 280));
+    return `${GLOAM_ORIGIN}/app/vault?tab=move&mode=pay#${fragment}`;
+  }
   const { body } = await engine.requestLink({ to: p.to, chainId: p.net.chainId, asset: p.token.address, decimals: p.token.decimals, ...(amount ? { amount } : {}), ...(p.note ? { note: p.note } : {}) });
   return requestUrl(body);
 }
@@ -991,11 +996,22 @@ export async function readRequestLink(text: string, engine: SpendEngine): Promis
   if (!engine.readRequest) throw new SpendRefused('Requests are not available in this build.');
   let r: EngineAnswer['readRequest'];
   try {
-    r = await engine.readRequest(text, knownTokens());
+    const long = text.match(/https:\/\/(?:www\.)?gloam\.trade\/app\/vault\?[^\s]+/i)?.[0];
+    if (long) {
+      const url = new URL(long);
+      const fragment = new URLSearchParams(url.hash.slice(1));
+      const net = MONEY_NETWORKS.find((n) => n.key === fragment.get('chain'));
+      if (!net || !fragment.get('to') || !fragment.get('asset')) throw new Error('This request link is cut off or damaged.');
+      r = { to: fragment.get('to')!, chainId: net.chainId, asset: fragment.get('asset')! as Hex,
+        ...(fragment.has('amount') ? { amount: fragment.get('amount')! } : {}),
+        ...(fragment.has('note') ? { note: fragment.get('note')!.slice(0, 280) } : {}) };
+    } else {
+      r = await engine.readRequest(text, knownTokens());
+    }
   } catch (e) {
     throw new SpendRefused(e instanceof Error ? e.message : String(e));
   }
-  if (!tagPoint(r.to)) throw new SpendRefused('This request asks to be paid to a wallet address. Use Cash out for that.');
+  if (!tagPoint(r.to) && !isPqTag(r.to)) throw new SpendRefused('This request asks to be paid to a wallet address. Use Cash out for that.');
   const net = moneyNetwork(r.chainId);
   if (!net) throw new SpendRefused("This request is for a network the app doesn't have yet. Pay it on gloam.trade.");
   const token = [...net.stables, ...net.priced].find((t) => t.address.toLowerCase() === r.asset.toLowerCase());

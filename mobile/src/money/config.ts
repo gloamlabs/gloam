@@ -7,7 +7,7 @@
  * checks post-quantum proofs (web lib/pqVaults, SDK PQ_VAULTS). `pool` is that
  * new vault: new deposits and new notes go there. The vault each network moved
  * from is `legacy`: notes made before the move stay in it and are spent with
- * Groth16 proofs, as before, or moved to the new vault on gloam.trade.
+ * Groth16 proofs, as before, or moved to the new vault (./move, as on gloam.trade).
  * oldVaultNetwork() is the old vault seen as a network of its own, so every
  * read and spend of an old note goes to the vault the note is in. Both vaults
  * use the same payment message board.
@@ -57,15 +57,15 @@ export type MoneyNetwork = {
   pool: `0x${string}`;
   /** The block that vault's deploy landed in. */
   deployBlock: bigint;
-  /** How that vault's proofs are made. The phone makes Groth16 proofs only (src/money/prover). */
+  /** How that vault's proofs are made. The phone makes both kinds (src/money/prover). */
   proofSystem: ProofSystem;
   /** Which of the network's vaults this view is. */
   vault: 'new' | 'old';
   /** The vault this network moved from, on the new vault's view; null on the old vault's own view. */
   legacy: VaultRef | null;
-  /** The router gloam.trade moves a note from the old vault into the new one with (GloamVaultMigrate). */
+  /** The router a note moves from the old vault into the new one through (GloamVaultMigrate), here (./move) as on gloam.trade. */
   moveRouter: `0x${string}` | null;
-  /** Gloam's swap routers on this network, newest first (SDK VAULT_SWAP_ROUTERS on main): never a cash-out address. */
+  /** Gloam's swap routers on this network, newest first: the post-quantum router (SDK VAULT_SWAP_PQ_ADDRESS), then the earlier ones. Never a cash-out address. */
   routers: `0x${string}`[];
   rpc: string[];
   /** Stablecoins counted in the balance at a dollar each. */
@@ -111,7 +111,7 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0xd484ecdc10d972684cdace683f5312daebaa7b8d',
       legacy: { pool: VAULT, deployBlock: 94_194_599n },
     }),
-    routers: ['0xfB347F6Fc7f9069E8B1463E5543beCF0c61A7f3a', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC', '0x34AB06208586A737Bf1607fa996Bc9162271c52d'],
+    routers: ['0x48d21225443146A7614978B24fbf29325c6d99A7', '0xfB347F6Fc7f9069E8B1463E5543beCF0c61A7f3a', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC', '0x34AB06208586A737Bf1607fa996Bc9162271c52d'],
     rpc: ['https://rpc.mainnet.chain.robinhood.com'],
     stables: [{ symbol: 'USDG', address: '0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168', decimals: 6 }],
     priced: [ETH, { symbol: 'GLOAM', address: '0xDcD885F5c60b3aD49F6D58718696417314e8724d', decimals: 18, coingecko: 'gloam' }],
@@ -129,12 +129,13 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0xf74f82aaabef64bef8b528eeaff32d88195c76a1',
       legacy: { pool: VAULT, deployBlock: 45_172_561n },
     }),
-    routers: ['0x7D5F25A78757F15E86CEF14D7b244c8d9C4d87f7', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC'],
+    routers: ['0x743396D7961c58a142cCC8454F2e00423338c1c3', '0x7D5F25A78757F15E86CEF14D7b244c8d9C4d87f7', '0xfCa1887e77f738ef9C5751974b3f3873d029F2DC'],
     rpc: ['https://rpc.tempo.xyz'],
     stables: [
       { symbol: 'USDC.e', address: '0x20c000000000000000000000b9537d11c60e8b50', decimals: 6 },
       { symbol: 'pathUSD', address: '0x20c0000000000000000000000000000000000000', decimals: 6 },
       { symbol: 'USDT0', address: '0x20c00000000000000000000014f22ca97301eb73', decimals: 6 },
+      { symbol: 'OUSD', address: '0x20c0000000000000000000006a37da5c996874be', decimals: 6 },
     ],
     priced: [],
     memo: { address: '0x342E3745967FDB4223902E196Ceb792c15d8C1c4', deployBlock: 45_417_629n },
@@ -151,7 +152,7 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0x1600413156a35989233cdfd22a5cf31444f3ad46',
       legacy: { pool: VAULT, deployBlock: 53_109_632n },
     }),
-    routers: ['0xFb899A696cc4B82D6fDCE2387e0C8B98A864BA42'],
+    routers: ['0x5a247cA472021d3C1DB876795072C71F459053f0', '0xFb899A696cc4B82D6fDCE2387e0C8B98A864BA42'],
     rpc: ['https://base-rpc.publicnode.com', 'https://mainnet.base.org'],
     stables: [
       { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
@@ -173,7 +174,7 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0xbb7ff785e5250b8df98d26ec6d6de687eb8bc2e3',
       legacy: { pool: VAULT, deployBlock: 26_276_183n },
     }),
-    routers: ['0xe2d8A6f4A64B8Bd204DBDeD1887671686a63D634'],
+    routers: ['0x14508a97617Fd9b0ac8909F5d09cB98A12911935', '0xe2d8A6f4A64B8Bd204DBDeD1887671686a63D634'],
     rpc: ['https://ethereum-rpc.publicnode.com', 'https://rpc.mevblocker.io'],
     stables: [
       { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
@@ -196,7 +197,7 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0xf693e718f0a5608b435a1de9f9935b728cdf7611',
       legacy: { pool: VAULT_2, deployBlock: 3_248_495n },
     }),
-    routers: ['0x48a5bc3A0B8195Fc5495642A636cb410999AeBD1'],
+    routers: ['0x1983Ae1eF9310C0E75E75f6cDcaEd68AC286189c', '0x48a5bc3A0B8195Fc5495642A636cb410999AeBD1'],
     rpc: ['https://rpc.elysium.kinetiq.xyz'],
     stables: [{ symbol: 'USDC', address: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65', decimals: 6 }],
     priced: [
@@ -219,7 +220,7 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
       router: '0xd1ac09f16c4a09c6048f4d9cee1322880a868507',
       legacy: { pool: VAULT_2, deployBlock: 134_431_196n },
     }),
-    routers: [],
+    routers: ['0x1Fb7C01bbB88CCd0A6574fA8517B219eE6c081BC'],
     rpc: ['https://bsc-rpc.publicnode.com', 'https://bsc.drpc.org', 'https://1rpc.io/bnb'],
     // Both have 18 decimals on BNB Chain.
     stables: [
@@ -285,8 +286,11 @@ export function inOldVault(n: { chainId: number; pool: string }, nets: MoneyNetw
   return networkOfNote(n, nets)?.vault === 'old';
 }
 
-/** True when the phone can make this vault's spending proofs (Groth16). The new vaults need post-quantum proofs, which it can't make yet. */
-export const provesOnPhone = (net: Pick<MoneyNetwork, 'proofSystem'>) => net.proofSystem === 'groth16';
+/**
+ * True when the phone can make this vault's proofs: Groth16 for an old vault,
+ * post-quantum for a new one, both in the money engine (src/money/prover).
+ */
+export const provesOnPhone = (net: Pick<MoneyNetwork, 'proofSystem'>) => net.proofSystem === 'groth16' || net.proofSystem === 'pq';
 
 /** Addresses of this network that are Gloam's own contracts, never a wallet: both vaults, the move router, the swap routers and GloamProofStage. */
 export function gloamContractsOn(net: MoneyNetwork): { vaults: string[]; routers: string[]; stage: string } {

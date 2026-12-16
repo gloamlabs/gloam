@@ -4,10 +4,11 @@
  * (GloamPayMemo; @gloamtrade/sdk incoming.ts, app/src/lib/autoReceive.ts).
  *
  * A payer posts the payment's code sealed to the payee's address (gloam2t.…).
- * The phone opens each sealed code with the account's receive keys (ECDH P-256,
- * HKDF-SHA256, AES-256-GCM, the SDK's exact format), so only codes sealed to
- * this account count. Then it checks the vault has seen the commitment the
- * board names.
+ * The phone opens each sealed code with the account's receive keys, in the
+ * SDK's exact formats: ECDH P-256, HKDF-SHA256 and AES-256-GCM for a gloamr1
+ * address, plus ML-KEM-768 for a post-quantum gloamr2 one (a key with its
+ * mlkemSeed), so only codes sealed to this account count. Then it checks the
+ * vault has seen the commitment the board names.
  *
  Anyone who knows the address can post to the board, so a payment found here
  * counts for nothing until the money engine checks that the code's secret and
@@ -26,6 +27,7 @@ import { gcm } from '@noble/ciphers/aes';
 import { p256 } from '@noble/curves/p256';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { createPublicClient, fallback, http, type Hex, type PublicClient } from 'viem';
 
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
@@ -35,6 +37,10 @@ import type { BackupIdentity } from './recovery';
 const SEALED_PREFIX = 'gloam2t.';
 const PACKAGE_PREFIX = 'gloam1.';
 const HKDF_INFO = new TextEncoder().encode('gloam-pay-to-tag-v1');
+const HKDF_INFO_PQ = new TextEncoder().encode('gloam-pay-to-tag-v2');
+/** The first two bytes of a ticket sealed to a gloamr2 address, then the sender's P-256 point (65) and the ML-KEM-768 ciphertext (1088). */
+const PQ_MARK = [0xff, 0x02] as const;
+const MLKEM_CIPHERTEXT = 1088;
 
 const memoEvent = {
   type: 'event',
@@ -96,6 +102,86 @@ export function openSealed(sealed: string, jwk: JsonWebKey): string | null {
   } catch {
     return null;
   }
+}
+
+const concat = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  let at = 0;
+  for (const x of parts) {
+    out.set(x, at);
+    at += x.length;
+  }
+  return out;
+};
+
+/** The ML-KEM-768 secret key a receive key's 64-byte seed makes (SDK mlkemKeys), cached: key generation is the slow part. */
+const mlkemSecrets = new Map<string, Uint8Array>();
+function mlkemSecretOf(seed: string): Uint8Array | null {
+  const hit = mlkemSecrets.get(seed);
+  if (hit) return hit;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(seed)) return null;
+    const bytes = b64urlDecode(seed);
+    if (bytes.length !== 64) return null;
+    const secret = ml_kem768.keygen(bytes).secretKey;
+    mlkemSecrets.set(seed, secret);
+    return secret;
+  } catch {
+    return null;
+  }
+}
+
+/** The receive key's own P-256 point, uncompressed (0x04 | x | y), from its JWK. */
+function jwkPoint(jwk: JsonWebKey): Uint8Array | null {
+  try {
+    const x = b64urlDecode(jwk.x ?? '');
+    const y = b64urlDecode(jwk.y ?? '');
+    return x.length === 32 && y.length === 32 ? concat(Uint8Array.of(4), x, y) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Opens a gloam2t. code sealed to a post-quantum address (gloamr2) with one
+ * receive key and its ML-KEM seed, or null when it was sealed to someone else
+ * or is not in that layout. The SDK's openSealedTicket: the AES-256-GCM key is
+ * HKDF-SHA256 (empty salt) over ML-KEM's shared secret then ECDH's, with info
+ * "gloam-pay-to-tag-v2" | sender's point | payee's point | SHA-256(ciphertext).
+ */
+export function openSealedPq(sealed: string, jwk: JsonWebKey, mlkemSeed: string): string | null {
+  const s = sealed.trim();
+  if (!s.startsWith(SEALED_PREFIX)) return null;
+  const d = scalarOf(jwk);
+  if (!d) return null;
+  try {
+    const raw = b64urlDecode(s.slice(SEALED_PREFIX.length));
+    if (raw[0] !== PQ_MARK[0] || raw[1] !== PQ_MARK[1]) return null;
+    const at = 2 + 65 + MLKEM_CIPHERTEXT;
+    if (raw.length < at + 12 + 16 + 1) return null;
+    const ephemPoint = raw.slice(2, 2 + 65);
+    const ciphertext = raw.slice(2 + 65, at);
+    const payeePoint = jwkPoint(jwk);
+    const secret = mlkemSecretOf(mlkemSeed);
+    if (!payeePoint || !secret || ephemPoint[0] !== 0x04) return null;
+    const ecdh = p256.getSharedSecret(d, ephemPoint, true).slice(1);
+    const kem = ml_kem768.decapsulate(ciphertext, secret);
+    const info = concat(HKDF_INFO_PQ, ephemPoint, payeePoint, sha256(ciphertext));
+    const key = hkdf(sha256, concat(kem, ecdh), new Uint8Array(0), info, 32);
+    const plain = gcm(key, raw.slice(at, at + 12)).decrypt(raw.slice(at + 12));
+    return utf8(plain).trimEnd();
+  } catch {
+    return null;
+  }
+}
+
+/** Opens a sealed code with any of these receive keys, in whichever layout it was sealed. */
+export function openWithKeys(sealed: string, keys: Pick<BackupIdentity, 'privateJwk' | 'mlkemSeed'>[]): string | null {
+  for (const k of keys) {
+    const opened = openSealed(sealed, k.privateJwk) ?? (k.mlkemSeed ? openSealedPq(sealed, k.privateJwk, k.mlkemSeed) : null);
+    if (opened !== null) return opened;
+  }
+  return null;
 }
 
 export type OpenedPackage = { pool: string; asset: string; amountWei: string; commitment: string; chainId?: number; note?: string; secret?: string };
@@ -199,9 +285,9 @@ export async function scanIncoming(
   /** Called once per network with how many blocks were read, or the error (for the selftest). */
   report?: (network: string, blocks: bigint, error: unknown) => void,
 ): Promise<Incoming[]> {
-  const jwks = keys.map((k) => k.privateJwk).filter((k) => scalarOf(k));
-  if (!jwks.length) return [];
-  const scope = keys.map((k) => k.publicSpkiB64).join('|');
+  const usable = keys.filter((k) => scalarOf(k.privateJwk));
+  if (!usable.length) return [];
+  const scope = keys.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
   const out: Incoming[] = [];
   await Promise.all(
     nets.map(async (net) => {
@@ -231,7 +317,7 @@ export async function scanIncoming(
           } catch {
             continue;
           }
-          const opened = jwks.map((j) => openSealed(text, j)).find((x): x is string => x !== null);
+          const opened = openWithKeys(text, usable);
           const pack = opened ? readPackage(opened) : null;
           if (!pack) continue;
           if (pack.chainId !== undefined && pack.chainId !== net.chainId) continue;

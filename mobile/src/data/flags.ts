@@ -35,3 +35,11 @@ export const WEB_TOOLS = process.env.EXPO_PUBLIC_WEB_TOOLS === '1';
  * EXPO_PUBLIC_ANY_COIN_IN=1 brings every coin back, for a test build.
  */
 export const STABLES_ONLY = process.env.EXPO_PUBLIC_ANY_COIN_IN !== '1';
+
+/**
+ * New private swaps, through the post-quantum swap routers: the web's switch
+ * (NEXT_PUBLIC_PQ_SWAPS, app lib/vaultSwap pqSwapsOn), the same rule here.
+ * EXPO_PUBLIC_PQ_SWAPS set to 1, true, on or yes turns it on; off by default.
+ * Refunds of earlier swaps finish either way.
+ */
+export const PQ_SWAPS = ['1', 'true', 'on', 'yes'].includes((process.env.EXPO_PUBLIC_PQ_SWAPS ?? '').trim().toLowerCase());

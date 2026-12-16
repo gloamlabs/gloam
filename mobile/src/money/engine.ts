@@ -53,6 +53,9 @@ export const engine = {
     ask({ op: 'proveCashOut', ...pool, note, to, ...extra, files: CIRCUITS.unshield, ...pqOf(pool) }),
   /** One whole note moved from the old vault (`oldPool`) into the new one through `router`: the new note and both proofs. Nothing is sent. */
   proveMove: (oldPool: PoolRef, note: SpendNote, router: string) => ask({ op: 'proveMove', ...oldPool, note, router, files: { unshield: CIRCUITS.unshield }, pq: PQ_CIRCUITS }),
+  /** A move whose old-vault unshield landed alone, finished into the same new note (kept from the first try). Nothing is sent. */
+  proveMoveFinish: (m: { chainId: number; router: string; nullifier: string; asset: string; amountIn: string; fresh: { secret: string; commitment: string; amountWei: string } }) =>
+    ask({ op: 'proveMoveFinish', ...m, pq: PQ_CIRCUITS }),
   /** Why a cash out to `to` would be lost, or null. */
   cashOutCheck: (pool: PoolRef, to: string, extra: { tokens?: string[]; payMemo?: string | null } = {}) => ask({ op: 'cashOutCheck', ...pool, to, ...extra }),
   /**

@@ -28,7 +28,7 @@ import type { Address, Hex } from 'viem';
 
 import { startBackup } from './backupCreate';
 import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
-import { pricesFor, readHoldings, tokenOf, type LiveHolding } from './balance';
+import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
 import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
 import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
@@ -36,6 +36,7 @@ import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type D
 import { engine } from './engine';
 import { coinFamily, heldRefundMoves, movesFromNotes, nameMoves, sentMoves, swapMoves } from './history';
 import { resetIncoming, scanIncoming, type Incoming } from './incoming';
+import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
 import { PasskeyBackupError, passkeyBackupPossible, passkeyKeys, passkeySecret } from './passkey';
 import { openIncomingPayment } from './receiveOpen';
@@ -119,6 +120,13 @@ export type Money = {
   planCashOut: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => Promise<CashOutPlan>) | null;
   /** Sends a planned cash out. Refuses while MONEY_SEND_LIVE is off. */
   cashOut: ((plan: CashOutPlan) => Promise<{ hash: Hex }>) | null;
+  /** What this phone can move out of each network's old vault, with the old vault's fee read live, read only. */
+  movable: (() => Promise<MoveGroup[]>) | null;
+  /**
+   * Moves those notes into the new vault, one after another (web moveAll),
+   * reporting each as it goes. Refuses while MONEY_SEND_LIVE is off.
+   */
+  moveToNew: ((groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => Promise<MoveItem[]>) | null;
   /** Reads a pasted claim link and checks it with the vault, read only. */
   readClaim: ((text: string) => Promise<ClaimInfo>) | null;
   /** Proves claiming a link into this account, and dry-runs it, read only. */
@@ -184,6 +192,8 @@ const OFF: Money = {
   send: null,
   planCashOut: null,
   cashOut: null,
+  movable: null,
+  moveToNew: null,
   readClaim: null,
   planClaim: null,
   claim: null,
@@ -227,7 +237,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -414,12 +424,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     };
   }, [on, auth.address, auth.signMessage, tick, storeFor, refresh]);
 
-  // Once the balance is open, the circuit files load in the background so the first send or add doesn't wait for them.
+  // Once the balance is open, the circuit files load in the background so the first send or add doesn't wait
+  // for them: the post-quantum ones (about 7 MB), and the old vault's (about 7 MB more) only with money left there.
   useEffect(() => {
     if (state.status !== 'ready' || warmed.current) return;
     warmed.current = true;
     const t = setTimeout(() => {
-      engine.warm().catch(() => {
+      const old = allNotes.current.some((n) => spendable(n) && networkOfNote(n)?.vault === 'old');
+      engine.warm({ old }).catch(() => {
         warmed.current = false;
       });
     }, 4_000);
@@ -528,6 +540,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
       : null;
     const cashOut = ready ? (plan: CashOutPlan) => after(executeCashOut(plan, address, deps())) : null;
+    const movable = ready ? () => movableGroups(allNotes.current, MONEY_NETWORKS) : null;
+    const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => after(moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
     const readClaim = ready ? (text: string) => readClaimLink(text, address, engine) : null;
     const planClaimFn = ready ? (info: ClaimInfo) => planClaim(info, address, engine) : null;
     // The received payment is kept first, so history shows it and an interrupted claim is finished by the next pass.
@@ -646,6 +660,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       send,
       planCashOut: planCashOutFn,
       cashOut,
+      movable,
+      moveToNew,
       readClaim,
       planClaim: planClaimFn,
       claim,

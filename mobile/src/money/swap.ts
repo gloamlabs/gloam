@@ -8,11 +8,11 @@
  */
 import type { Address, Hex, PublicClient } from 'viem';
 
-import { MONEY_SEND_LIVE } from '@/data/flags';
+import { MONEY_SEND_LIVE, PQ_SWAPS } from '@/data/flags';
 
 import { spentOnChain } from './balance';
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
-import { OnTheWeb, PQ_COPY } from './pq';
+import { PQ_COPY } from './pq';
 import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, SwapStop } from './prover/types';
 import {
@@ -39,17 +39,18 @@ import type { PhoneNote } from './vault/seal';
 
 /**
  * Swaps after the move (web lib/vaultSwapRun): new swaps go only through the
- * post-quantum routers, from the new vault, with post-quantum proofs, which the
- * phone can't make yet. So no swap starts here: every one is sent to gloam.trade.
- * The routers from before the move only finish refunds, and those still finish
- * from the phone (finishHeldRefunds, Groth16 in the old vault).
+ * post-quantum routers (the SDK's swapRouterFor), from the new vault, with
+ * post-quantum proofs the money engine makes. They start only while the web's
+ * switch is on here too (flags PQ_SWAPS, EXPO_PUBLIC_PQ_SWAPS; off by default).
+ * The routers from before the move only finish refunds, and those finish from
+ * the phone either way (finishHeldRefunds, Groth16 in the old vault).
  */
-export const SWAPS_ON_PHONE = false;
+export const SWAPS_ON_PHONE = PQ_SWAPS;
 
 /**
  * The coins a private swap can go between on a network: the swap router's coins
- * that the phone knows. Empty where swaps are off, and everywhere while swaps
- * need a post-quantum proof (SWAPS_ON_PHONE).
+ * that the phone knows. Empty where swaps are off, and everywhere while new
+ * swaps are switched off (SWAPS_ON_PHONE).
  */
 export async function swapTokensOn(net: MoneyNetwork, engine: Pick<SpendEngine, 'swapAssets'>): Promise<MoneyToken[]> {
   if (!SWAPS_ON_PHONE || !engine.swapAssets) return [];
@@ -74,7 +75,7 @@ export async function quoteSwapOf(
   p: { net: MoneyNetwork; from: MoneyToken; to: MoneyToken; amountWei: bigint },
   engine: Pick<SpendEngine, 'swapQuote'>,
 ): Promise<{ quote: SwapQuoteView; stop: null } | { quote: null; stop: SwapStop }> {
-  if (!SWAPS_ON_PHONE) throw new OnTheWeb(PQ_COPY.swap);
+  if (!SWAPS_ON_PHONE) throw new SpendRefused(PQ_COPY.swap);
   if (!engine.swapQuote) throw new SpendRefused('Swaps are not in this build yet.');
   if (p.from.address.toLowerCase() === p.to.address.toLowerCase()) throw new SpendRefused('Pick two different coins.');
   if (p.amountWei <= 0n) throw new SpendRefused('Enter an amount.');
@@ -141,7 +142,7 @@ export async function planSwap(p: {
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
 }): Promise<SwapPlan> {
-  if (!SWAPS_ON_PHONE) throw new OnTheWeb(PQ_COPY.swap);
+  if (!SWAPS_ON_PHONE) throw new SpendRefused(PQ_COPY.swap);
   if (!p.engine.proveSwap) throw new SpendRefused('Swaps are not in this build yet.');
   const spends = await pickNote(p.notes, p.net, p.from, p.amountWei, p.spent);
   const client = p.client ?? clientFor(p.net);
@@ -192,7 +193,7 @@ export type SwapResult = { hash: Hex; refunded: boolean; amountOutWei: bigint };
  * uncounted, which is never wrong, since only a landed one ever counts.
  */
 export async function executeSwap(plan: SwapPlan, deps: SpendDeps): Promise<SwapResult> {
-  if (!SWAPS_ON_PHONE) throw new OnTheWeb(PQ_COPY.swap);
+  if (!SWAPS_ON_PHONE) throw new SpendRefused(PQ_COPY.swap);
   mustSend();
   if (!plan.dryRun.ok) throw new SpendRefused(plan.dryRun.detail ?? 'The swap would fail.');
   const relay = deps.relay ?? relayServer;

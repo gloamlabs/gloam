@@ -61,6 +61,7 @@ import {
   pqWasmBackend,
   pqProver,
   buildVaultMove,
+  buildVaultMoveFinish,
   VAULT_MOVE_ROUTER_ABI,
   isReceiveTag,
   isShortReceiveTag,
@@ -532,6 +533,45 @@ async function proveMove(req) {
     fee: String(move.fee),
     feeBps,
     escrow: move.escrow,
+    ...timingOut(timing),
+  };
+}
+
+/**
+ * Finishing a move whose old-vault unshield landed on its own (someone sent the
+ * public proof alone): the money waits at the move's escrow and only the same
+ * new note opens it. No proof of the old note, a fresh shield proof (post-quantum)
+ * of the SAME new note, kept from the first try (SDK buildVaultMoveFinish).
+ */
+async function proveMoveFinish(req) {
+  need(ADDR.test(req.router) && HEX32.test(req.nullifier) && ADDR.test(req.asset) && UINT.test(req.amountIn), 'move');
+  const f = req.fresh;
+  need(f && HEX32.test(f.secret) && HEX32.test(f.commitment) && UINT.test(f.amountWei), 'new note');
+  need(req.pq && req.pq.shield, 'post-quantum circuit files');
+  const timing = newTiming();
+  const fin = await buildVaultMoveFinish({
+    router: req.router,
+    nullifier: req.nullifier,
+    asset: req.asset,
+    amountIn: BigInt(req.amountIn),
+    fresh: { secretHex: f.secret, amount: BigInt(f.amountWei) },
+    proveShield: pqProverFor(req.pq.shield, 'shield', timing),
+  });
+  need(fin.commitment.toLowerCase() === f.commitment.toLowerCase(), 'new note (it does not open its commitment)');
+  const [spend, deposit] = fin.call.args;
+  return {
+    relay: {
+      action: 'move',
+      chainId: req.chainId,
+      unshieldProof: '0x',
+      root: spend.root,
+      nullifier: spend.nullifier,
+      asset: spend.asset,
+      amount: String(spend.amount),
+      newCommitment: deposit.commitment,
+      newAmount: String(deposit.amount),
+      shieldProof: deposit.proof,
+    },
     ...timingOut(timing),
   };
 }
@@ -1089,6 +1129,7 @@ const OPS = {
   proveSend,
   proveCashOut,
   proveMove,
+  proveMoveFinish,
   readClaim,
   provePayment,
   proveFunds,

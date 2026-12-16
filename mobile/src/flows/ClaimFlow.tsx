@@ -26,7 +26,6 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
 import { useMoney } from '@/money/MoneyProvider';
-import { PQ_COPY } from '@/money/pq';
 import { readScanned } from '@/money/scanned';
 import type { ClaimInfo, SecurePlan } from '@/money/spend';
 import { tokenLogo } from '@/money/tokenLogo';
@@ -245,12 +244,12 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
     </View>
   );
 
-  // A link from a new vault: claiming it takes a post-quantum proof, so it is claimed on gloam.trade for now.
+  // A link whose claim the phone can't prove (none today): it is claimed on gloam.trade.
   if (step === 'show' && info.state === 'ready' && !info.onPhone) {
     return (
       <Tray title="Claim a link" stepKey="web" onClose={onClose} onBack={() => setStep('paste')}>
         {header}
-        <OnTheWebNotice title="Claim it on gloam.trade" sub={PQ_COPY.claim} />
+        <OnTheWebNotice title="Claim it on gloam.trade" sub="Open the link on gloam.trade to claim it." />
       </Tray>
     );
   }

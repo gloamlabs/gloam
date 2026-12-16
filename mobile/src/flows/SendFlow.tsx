@@ -63,6 +63,8 @@ type SendProps = {
   start?: string;
   /** Opens Add money, offered when there is nothing to send yet. */
   onAdd?: () => void;
+  /** Opens the move to the new vault, offered when the only money to send is in an old vault (real money only). */
+  onMove?: () => void;
 };
 
 /**
@@ -71,7 +73,7 @@ type SendProps = {
  * MONEY_SEND_LIVE on). The sample flow never runs against a real balance.
  */
 export function SendFlow(props: SendProps) {
-  if (MONEY_LIVE) return <LiveSendFlow mode={props.mode} onClose={props.onClose} start={props.start} onAdd={props.onAdd} />;
+  if (MONEY_LIVE) return <LiveSendFlow mode={props.mode} onClose={props.onClose} start={props.start} onAdd={props.onAdd} onMove={props.onMove} />;
   return <SampleSendFlow {...props} />;
 }
 
@@ -99,7 +101,7 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) 
   const balance = coinBalance(holdings[coin].symbol);
   const over = value > balance;
   const raw = to.trim();
-  const address = /^(0x|gloamr1)/i.test(raw);
+  const address = /^(0x|gloamr[123])/i.test(raw);
   const who = asLink ? 'a claim link' : mode === 'cashout' || address ? short(raw) : raw.startsWith('@') ? raw : `@${raw}`;
   const link = made ? claimLinkFor(made) : '';
   // The last few people you paid, newest first, not counting the ones already saved.
