@@ -43,3 +43,6 @@ export const STABLES_ONLY = process.env.EXPO_PUBLIC_ANY_COIN_IN !== '1';
  * Refunds of earlier swaps finish either way.
  */
 export const PQ_SWAPS = ['1', 'true', 'on', 'yes'].includes((process.env.EXPO_PUBLIC_PQ_SWAPS ?? '').trim().toLowerCase());
+
+/** Multi-part Send integration: opt-in for test builds until device recovery checks pass. */
+export const MULTI_SEND = process.env.EXPO_PUBLIC_MULTI_SEND === '1';

@@ -11,6 +11,8 @@
  * unless the payer wrote a note. Payments sent and cash outs are not in the
  * backup at all (the web doesn't record them there), so none are invented.
  */
+import { groupPaymentMoves } from './paymentHistory';
+
 import type { Coin, Move } from '@/data/mock';
 
 import { networkOfNote } from './config';
@@ -64,7 +66,7 @@ export function movesFromNotes(notes: (BackupNote & { source?: string })[], pric
       ...(n.note ? { note: n.note } : {}),
     });
   }
-  return out.sort((a, b) => b.at - a.at);
+  return groupPaymentMoves(out, notes);
 }
 
 /** A token amount, two decimals, cut down; dust shows as <0.01. */
@@ -182,7 +184,7 @@ const shortAddress = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.sli
 export function sentMoves(notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string } })[], prices: Record<string, number>): Move[] {
   const out: Move[] = [];
   for (const n of notes) {
-    if (!n?.sent || !/^(pay|out)-\d+$/.test(n.id)) continue;
+    if (!n?.sent || !/^(?:(pay|out)-\d+|pay-[0-9a-f]{32}-[0-4])$/.test(n.id)) continue;
     const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
     let wei: bigint;
@@ -206,5 +208,5 @@ export function sentMoves(notes: (BackupNote & { sent?: { kind: 'out' | 'cashout
       to: n.sent.to,
     });
   }
-  return out.sort((a, b) => b.at - a.at);
+  return groupPaymentMoves(out, notes);
 }

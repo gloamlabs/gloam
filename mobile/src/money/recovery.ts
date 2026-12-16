@@ -18,6 +18,8 @@
  * Every byte here must match the web: the message text, the HKDF salt and
  * labels, and the sealed format (12-byte IV, then ciphertext, AAD = backup id).
  */
+import type { PaymentPart } from './prover/multiNote.generated';
+
 import { gcm } from '@noble/ciphers/aes';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
@@ -82,7 +84,7 @@ export type BackupNote = {
   createdAt: number;
   status?: 'open' | 'recovered';
   unfunded?: boolean;
-  note?: string;
+  note?: string; part?: PaymentPart;
   /** local = the browser made it; chain = rebuilt from a public event (not money in). */
   source?: 'local' | 'chain';
   secured?: boolean;

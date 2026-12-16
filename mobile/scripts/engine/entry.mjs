@@ -25,6 +25,7 @@ import {
   cleanPaymentNote,
   createTreeSync,
   encodeNotePackage,
+  paymentPartText,
   decodeNotePackage,
   encodeShortClaim,
   decodeShortClaim,
@@ -364,6 +365,7 @@ async function proveSend(req) {
   need(!(req.asLink && (req.kind !== 'pay' || req.tag)), 'a link pays no Gloam address');
   // A Gloam address (gloamr1, gloamr2 or a short gloamr3), resolved before anything is proved.
   const tag = req.kind === 'pay' && req.tag != null ? await payableTag(req.tag) : null;
+  if (req.part) need(tag && !req.asLink && paymentPartText(req.part), 'payment part');
   const timing = newTiming();
   const prove = vaultProver(req, 'transfer', req.files, timing);
   const path = await pathFor(req, note.commitment);
@@ -406,6 +408,7 @@ async function proveSend(req) {
   if (tag) {
     const text = typeof req.payNote === 'string' ? cleanPaymentNote(req.payNote) : '';
     const pack = encodeNotePackage({
+      ...(req.part ? { part: req.part } : {}),
       pool: req.pool,
       asset: intent.paymentNote.asset,
       amountWei: String(intent.paymentNote.amountWei),

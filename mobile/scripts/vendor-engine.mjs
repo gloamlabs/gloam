@@ -39,3 +39,8 @@ writeFileSync(
     `export const ENGINE_SOURCE: string = ${JSON.stringify(code)};\n`,
 );
 console.log(`vendor-engine: @gloamtrade/sdk ${sdk.version}, ${code.length} chars, sha256 ${sha.slice(0, 12)}…`);
+
+// Pure SDK planner and wire format, usable in React Native without its browser barrel.
+writeFileSync(join(root, "src/money/prover/multiNote.generated.ts"),
+  `// Generated from @gloamtrade/sdk ${sdk.version}; do not edit.\n` +
+  readFileSync(join(root, "node_modules/@gloamtrade/sdk/src/multiNote.ts"), "utf8"));

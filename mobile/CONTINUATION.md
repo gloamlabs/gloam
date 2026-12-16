@@ -33,31 +33,92 @@ Read ../../AGENT-HANDOFF.md in the parent gloam-night workspace before editing.
   all returned Invalid app). The unsigned simulator also reports a notification
   Keychain entitlement error. Android device list was empty at the last check.
 
-## Multi-part integration still required
+## Multi-part Send integration, 16 December follow-up
 
-The journal is deliberately unused by MoneyProvider and LiveSendFlow. The
-current Send limit still requires a single covering note. Before enabling it:
+Implemented on this branch, behind **EXPO_PUBLIC_MULTI_SEND=1**. The switch is
+not set in a release profile. Default Send retains the single-note limit; links
+and cash outs always retain it. No deployment, signing or user funds were used.
 
-1. Reuse the SDK multiNote planner and persist each fixed part, exact payment
-   and change, proof, memo and recipient. Carry SDK PaymentPart metadata through
-   the engine's encrypted note package, incoming decode, backup and history.
-2. Implement observe using a consistent block: exact payment AND change seen,
-   original nullifier spent, plus the saved transaction receipt. RPC failure is
-   unknown. Never equate an unspent nullifier with a lost transaction. Keep the
-   same input and output commitments on retry; new proof attempts need explicit
-   reconciliation of every earlier attempt.
-3. Bind adapters to a captured account and recheck activeAccount before writes.
-   Back up recovery material before dispatch. Finalize and memo delivery must
-   be idempotent; deliverMemo must resolve after delivery, not merely a hash.
-4. Have every spend entry point respect journal reservations, including links,
-   cash outs, swaps, moves and name claims. The journal currently prevents
-   collisions between its own runs only. Do not claim global reservation yet.
-5. Present unfinished runs on reopening the account, partial paid totals and
-   memo-delivery state. Show exact confirmation before starting any new part.
-   Group incoming parts with chain, vault and asset boundaries; duplicate or
-   missing part indices must not produce a false complete receipt.
-6. Add adapter and UI integration tests and exercise restart/cancellation on a
-   simulator. Only then raise the amount limit beyond the largest note.
+- The phone vendors the installed SDK's pure multiNote planner/wire-format
+  module during postinstall. Up to five same-chain, same-vault, same-asset notes
+  pay one fixed recipient as independent transfers. Review shows the exact total,
+  number of parts and partial-completion/timing-linkability explanation.
+- Engine requests carry SDK PaymentPart metadata into the encrypted package.
+  Incoming decode, receive-open, notes and backup preserve it. History groups
+  by direction, chain, vault, asset and id/count; duplicate indices cannot make
+  a complete receipt. Grouped receipts do not offer a misleading single-note
+  proof of the combined amount; individual-part proof UI is still absent.
+- MoneyProvider connects the encrypted journal to Send and explicit resume.
+  It persists the fixed proofs, inputs, outputs and encrypted memos before any
+  relay call. Change is backed up before dispatch. Both exact output commitments
+  and the original nullifier are read at one block. RPC errors remain unknown;
+  a retry after revert requires the saved hash's confirmed failed receipt.
+- All phone relay spend paths check reservations, including preplanned sends,
+  links, cash outs, moves, swaps, name claims and background secure/refund work.
+  They share an account execution lock. Note selection excludes reserved inputs
+  by commitment as well as nullifier. Scope is this phone/account, not a lock
+  against other devices or a new vault feature.
+- Send opens unfinished runs even with no available balance. It reports the
+  confirmed amount and part count, remaining amount, conflicts and pending
+  private messages. Opening never sends. Resume requires another confirmation;
+  cancellation is limited to wholly unsubmitted runs.
+- Memo delivery waits for a successful receipt. A saved memo hash is awaited on
+  resume; after a lost reply, the exact encrypted memo can be found on the board.
+  Confirmed memo reverts can be retried. Delivery failure never repays the part.
+- Large PQ journals use encrypted pages of at most 256 KiB and an atomic manifest
+  change, avoiding oversized AsyncStorage rows. Missing pages fail closed.
+
+Newly completed checks (do not confuse these with device or transaction tests):
+
+- TypeScript and full Expo ESLint pass; changed .mts checks lint through stdin.
+- Payment journal: **20** synthetic scenarios, including paged writes and an
+  error reported after the manifest actually committed.
+- Multi-send adapters/planner/history: **12** synthetic integration scenarios;
+  the test forbids all fetch calls and uses no signing/broadcast.
+- Actual desktop WebView/WASM engine: **47** checks, including part metadata
+  surviving PQ sealing and SDK decryption. Verifier calls are read-only.
+  Log: /tmp/gloam-multi-send-pq-check.log. Not a phone performance benchmark.
+- Regressions: history **22**, recovery **9**, backup-write **20**, receive-open
+  **14**, local note vault **26**. All pass.
+- Browser fixture /dev-payment-recovery uses the real LiveSendFlow with an empty
+  available balance and explicit synthetic saved payments. Verified discovery,
+  partial amount, pending message, explicit resume review, and cancellation of
+  only the unsubmitted fixture. No real journal or account was touched.
+  Screenshot: /Users/duke/Desktop/mobile-shots/payment-recovery-web-2026-12-16.jpg.
+- Fresh iOS Metro bundle: 4,124 modules. The recovery fixture also rendered in
+  the existing unsigned iPhone 18 Pro simulator build after relaunch. Screenshot:
+  /Users/duke/Desktop/mobile-shots/payment-recovery-ios-2026-12-16.png. Known
+  expo-notifications entitlement warning remains; no native button interaction,
+  proof timing or real payment success is claimed.
+
+- Native cold-restart journal check PASSED on iOS. /dev-payment-journal stores
+  a large fixture in four encrypted AsyncStorage pages, simulates one landed
+  transfer with a lost reply, then resumes after process termination/relaunch
+  (PID 89594 -> 90032). It confirmed both simulated parts with zero duplicate
+  submissions and completed finalization/memo work. Evidence:
+  /Users/duke/Desktop/mobile-shots/payment-journal-ios-stage1-2026-12-16.png and
+  payment-journal-ios-recovered-2026-12-16.png in the same directory.
+  Its isolated `gloam.dev-payment-journal.restart.v2:` storage and public fixture
+  key never touch wallet stores or keychain keys. This verifies native storage
+  persistence, not the real relay or secure-keychain recovery.
+- That native check exposed an auth-initialization dependency for randomness.
+  `vault/random.native.ts` now calls the already-installed RNGetRandomValues
+  native secure source directly, with no Math.random fallback. Web/Node keep
+  WebCrypto. Buffer-based encoding avoids per-byte strings for large journals.
+
+Before enabling in a release:
+
+1. Exercise durable journal restart, cancellation, lost responses and account
+   switching on native iOS/Android using disposable test fixtures/testnet.
+2. Test the whole add/send/receive/cash-out/backup path with a disposable testnet
+   deployment and relay. Current network configuration was not changed.
+3. Review the conservative uncertain-without-hash case: if the app died after
+   marking uncertain but before dispatch, it stays reserved. There is deliberately
+   no automatic fresh payment. Stale proofs/roots also need a reviewed recovery
+   design; current retries retain the exact original proof and outputs.
+4. Test native storage size/termination behavior and memo-board RPC range/pruned
+   history behavior over long interruptions. Journals are local to this phone;
+   remote change backup is not cross-device journal recovery.
 
 ## Other remaining work
 

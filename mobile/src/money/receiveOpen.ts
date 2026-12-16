@@ -78,6 +78,7 @@ export async function openIncomingPayment(
     status: 'open',
     source: 'local',
     unfunded: false,
+    ...(item.part ? { part: item.part } : {}),
     ...(item.note ? { note: item.note } : {}),
   };
 }

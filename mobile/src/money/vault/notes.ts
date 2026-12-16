@@ -12,7 +12,7 @@ export type BlobStore = { get: (k: string) => Promise<string | null>; set: (k: s
 type Async = { getItem: (k: string) => Promise<string | null>; setItem: (k: string, v: string) => Promise<void>; removeItem: (k: string) => Promise<void> };
 
 /** The app's storage, loaded when first used (the selftests bring their own). */
-function asyncStorage(): BlobStore {
+export function asyncStorage(): BlobStore {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const a = (require('@react-native-async-storage/async-storage') as { default: Async }).default;
   return { get: (k) => a.getItem(k), set: (k, v) => a.setItem(k, v), remove: (k) => a.removeItem(k) };

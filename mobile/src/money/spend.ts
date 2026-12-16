@@ -29,6 +29,8 @@
  * claim link claimed or taken back: every spend works on the view of the vault
  * its note is in (config networkOfNote), and tells the relay which vault (`pool`).
  */
+import { MULTI_NOTE_MAX_PARTS, type PaymentPart } from './prover/multiNote.generated';
+
 import { encodeFunctionData, getAddress, isAddress, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
 
 import { MONEY_SEND_LIVE } from '@/data/flags';
@@ -212,7 +214,7 @@ export async function pickNote(
 }
 
 /** What one network and coin holds privately: the total, the most one spend can take, and payments still to secure. */
-export type Pot = { net: MoneyNetwork; token: MoneyToken; stable: boolean; totalWei: bigint; largestWei: bigint; waitingWei: bigint };
+export type Pot = { net: MoneyNetwork; token: MoneyToken; stable: boolean; totalWei: bigint; largestWei: bigint; multiWei?: bigint; waitingWei: bigint };
 
 /**
  * Every coin there is private money in, stablecoins first, biggest first. Spent
@@ -238,7 +240,7 @@ export async function potsOf(
         const waiting = mine.filter(needsSecuring).reduce((s, n) => s + BigInt(n.amountWei), 0n);
         const total = ready.reduce((s, v) => s + v, 0n);
         if (total === 0n && waiting === 0n) continue;
-        pots.push({ net, token, stable, totalWei: total, largestWei: ready.reduce((m, v) => (v > m ? v : m), 0n), waitingWei: waiting });
+        pots.push({ net, token, stable, totalWei: total, largestWei: ready.reduce((m, v) => (v > m ? v : m), 0n), multiWei: [...ready].sort((a, b) => a > b ? -1 : a < b ? 1 : 0).slice(0, MULTI_NOTE_MAX_PARTS).reduce((sum, v) => sum + v, 0n), waitingWei: waiting });
       }
       return pots;
     }),
@@ -270,7 +272,7 @@ export const spendNoteOf = (n: PhoneNote): SpendNote => ({ secret: n.secret, com
 
 /** The engine calls a spend needs (src/money/engine.ts). */
 export type SpendEngine = {
-  proveSend: (pool: PoolRef, kind: SendKind, note: SpendNote, opts?: { amountPayWei?: bigint; tag?: string; payNote?: string; asLink?: boolean }) => Promise<EngineAnswer['proveSend']>;
+  proveSend: (pool: PoolRef, kind: SendKind, note: SpendNote, opts?: { amountPayWei?: bigint; tag?: string; payNote?: string; asLink?: boolean; part?: PaymentPart }) => Promise<EngineAnswer['proveSend']>;
   proveCashOut: (pool: PoolRef, note: SpendNote, to: string, extra?: { tokens?: string[]; payMemo?: string | null }) => Promise<EngineAnswer['proveCashOut']>;
   cashOutCheck: (pool: PoolRef, to: string, extra?: { tokens?: string[]; payMemo?: string | null }) => Promise<EngineAnswer['cashOutCheck']>;
   leafOf: (pool: PoolRef, commitment: string) => Promise<EngineAnswer['leafOf']>;
@@ -362,6 +364,7 @@ export async function planSend(p: {
   amountWei: bigint;
   to: string;
   payNote?: string;
+  part?: PaymentPart;
   owner: Address;
   engine: SpendEngine;
   client?: PublicClient;
@@ -372,7 +375,7 @@ export async function planSend(p: {
   privateSendHere(p.net);
   const payee = await resolvePayee(classifyRecipient(p.to), p.read);
   const spends = await pickNote(p.notes, p.net, p.token, p.amountWei, p.spent);
-  const proof = await p.engine.proveSend(poolOf(p.net), 'pay', spendNoteOf(spends), { amountPayWei: p.amountWei, tag: payee.tag, payNote: p.payNote });
+  const proof = await p.engine.proveSend(poolOf(p.net), 'pay', spendNoteOf(spends), { amountPayWei: p.amountWei, tag: payee.tag, payNote: p.payNote, part: p.part });
   const client = p.client ?? clientFor(p.net);
   const now = p.now ?? Date.now();
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
@@ -403,6 +406,7 @@ export async function planLink(p: {
   token: MoneyToken;
   amountWei: bigint;
   payNote?: string;
+  part?: PaymentPart;
   owner: Address;
   engine: SpendEngine;
   client?: PublicClient;
@@ -476,7 +480,7 @@ export const relayServer: RelayServer = {
 };
 
 /** The relay's memo-board post for a payment that landed, tried again while the board can't see the payment yet (web relayMemo). */
-async function postMemo(relay: RelayServer, body: { chainId: number; paymentCommitment: Hex; memo: Hex; ticket?: string }, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))) {
+export async function postMemo(relay: RelayServer, body: { chainId: number; paymentCommitment: Hex; memo: Hex; ticket?: string }, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await relay.post({ action: 'memo', ...body });

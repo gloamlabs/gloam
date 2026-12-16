@@ -23,6 +23,8 @@
  * Read only: eth_getLogs and eth_call. Each network is read from where the
  * last read stopped, the first read a week back (a day on BNB Chain).
  */
+import { readPaymentPart, type PaymentPart } from './prover/multiNote.generated';
+
 import { gcm } from '@noble/ciphers/aes';
 import { p256 } from '@noble/curves/p256';
 import { hkdf } from '@noble/hashes/hkdf';
@@ -184,7 +186,7 @@ export function openWithKeys(sealed: string, keys: Pick<BackupIdentity, 'private
   return null;
 }
 
-export type OpenedPackage = { pool: string; asset: string; amountWei: string; commitment: string; chainId?: number; note?: string; secret?: string };
+export type OpenedPackage = { pool: string; asset: string; amountWei: string; commitment: string; chainId?: number; note?: string; part?: PaymentPart; secret?: string };
 
 /**
  * The fields of a gloam1. note package. The secret (`k`) is kept in memory only,
@@ -212,6 +214,7 @@ export function readPackage(text: string): OpenedPackage | null {
   const secret = String(o.secret ?? o.k ?? '');
   return {
     ...pack,
+    ...(readPaymentPart(o.pt) ? { part: readPaymentPart(o.pt)! } : {}),
     ...(typeof ch === 'number' && Number.isSafeInteger(ch) && ch > 0 ? { chainId: ch } : {}),
     ...(note ? { note } : {}),
     ...(/^0x[0-9a-fA-F]{1,64}$/.test(secret) ? { secret } : {}),
@@ -234,7 +237,7 @@ export type Incoming = {
   asset: string;
   amountWei: string;
   at: number;
-  note?: string;
+  note?: string; part?: PaymentPart;
   /** The payment's secret, from the sealed code: memory only, for opening it (receiveOpen.ts). */
   secret?: string;
 };
@@ -336,6 +339,7 @@ export async function scanIncoming(
             asset: pack.asset,
             amountWei: pack.amountWei,
             at: block ? Number(block.timestamp) * 1000 : Date.now(),
+            ...(pack.part ? { part: pack.part } : {}),
             ...(pack.note ? { note: pack.note } : {}),
             ...(pack.secret ? { secret: pack.secret } : {}),
           });

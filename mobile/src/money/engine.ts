@@ -1,3 +1,4 @@
+import type { PaymentPart } from './prover/multiNote.generated';
 /**
  * The money engine, as the app calls it: notes and deposit proofs made inside
  * the hidden WebView (src/money/prover), where @gloamtrade/sdk's Poseidon and
@@ -35,7 +36,7 @@ export const engine = {
       ...(proofSystem === 'pq' ? { proofSystem, pq: PQ_CIRCUITS } : {}),
     }),
   /** A private send from `note` (pay, a cash out's split, or securing a received payment): proof, notes and the relay request. */
-  proveSend: (pool: PoolRef, kind: SendKind, note: SpendNote, opts: { amountPayWei?: bigint; tag?: string; payNote?: string; asLink?: boolean } = {}) =>
+  proveSend: (pool: PoolRef, kind: SendKind, note: SpendNote, opts: { amountPayWei?: bigint; tag?: string; payNote?: string; asLink?: boolean; part?: PaymentPart } = {}) =>
     ask({
       op: 'proveSend',
       ...pool,
@@ -44,6 +45,7 @@ export const engine = {
       ...(opts.amountPayWei !== undefined ? { amountPayWei: opts.amountPayWei.toString() } : {}),
       ...(opts.tag ? { tag: opts.tag } : {}),
       ...(opts.payNote ? { payNote: opts.payNote } : {}),
+      ...(opts.part ? { part: opts.part } : {}),
       ...(opts.asLink ? { asLink: true } : {}),
       files: CIRCUITS.transfer,
       ...pqOf(pool),

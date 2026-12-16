@@ -13,13 +13,16 @@
  * No backup is not an error: a person who never turned backup on (or only
  * used a passkey backup) simply has nothing here yet.
  */
+import { paymentStore, planPrivateSend, savePayment, resumeSavedPayment, paymentView, isMultiSend, type PrivateSendPlan, type PaymentRunView } from './multiSend';
+import { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } from './spendReservations';
+
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { notifyArrived } from '@/notify';
 import { useSession } from '@/session';
-import { MONEY_SEND_LIVE } from '@/data/flags';
+import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { MONEY_LIVE } from '@/data/mode';
 
 import type { Move } from '@/data/mock';
@@ -41,6 +44,7 @@ import { findMyName } from './names';
 import { PasskeyBackupError, passkeyBackupPossible, passkeyKeys, passkeySecret } from './passkey';
 import { openIncomingPayment } from './receiveOpen';
 import {
+  relayServer,
   executeCashOut,
   executeSecure,
   executeSend,
@@ -109,11 +113,14 @@ export type Money = {
   /** What there is to spend, per network and coin, read fresh. Null until the account is open. */
   pots: (() => Promise<Pot[]>) | null;
   /** A private payment, proved and dry-run, read only. */
-  planSend: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; payNote?: string }) => Promise<SendPlan>) | null;
+  planSend: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; payNote?: string }) => Promise<PrivateSendPlan>) | null;
   /** A payment as a claim link anyone can open, proved and dry-run, read only. Sent with `send`. */
   planLink: ((p: { chainId: number; symbol: string; amountWei: bigint; payNote?: string }) => Promise<SendPlan>) | null;
   /** Sends a planned payment or link. Refuses while MONEY_SEND_LIVE is off. */
-  send: ((plan: SendPlan) => Promise<{ hash: Hex }>) | null;
+  send: ((plan: PrivateSendPlan) => Promise<{ hash?: Hex; payment?: PaymentRunView }>) | null;
+  listPayments: (() => Promise<PaymentRunView[]>) | null;
+  resumePayment: ((id: string) => Promise<PaymentRunView>) | null;
+  cancelPayment: ((id: string) => Promise<void>) | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
   /** `vault`: 'old' for money left in the vault the network moved from (the only cash out the phone can prove now). */
@@ -190,6 +197,9 @@ const OFF: Money = {
   planSend: null,
   planLink: null,
   send: null,
+  listPayments: null,
+  resumePayment: null,
+  cancelPayment: null,
   planCashOut: null,
   cashOut: null,
   movable: null,
@@ -237,7 +247,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -262,6 +272,8 @@ function arrivingMove(i: Incoming): Move {
 export function MoneyProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const on = MONEY_LIVE && auth.live && auth.signedIn === true && Boolean(auth.address) && auth.signMessage !== null;
+  const activeAccount = useRef<string | null>(null);
+  activeAccount.current = on ? auth.address : null;
   const [state, setState] = useState<State>({ ...OFF, history: [] });
   const [name, setName] = useState<{ tag: string; name: string | null } | null>(null);
   const [incoming, setIncoming] = useState<Incoming[]>([]);
@@ -371,13 +383,19 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (MONEY_SEND_LIVE && !phoneProblem && !securing.current) {
           securing.current = true;
-          const passDeps = { store: phoneNotes, keys: keys.current.keys, engine };
+          const passDeps = { store: phoneNotes, keys: keys.current.keys, engine,
+            relay: reservedRelay(paymentStore(address), relayServer, () => activeAccount.current) };
           // Received payments move to fresh notes; swap and name refunds waiting at an escrow come back.
           // Every note, not only the phone's: the one a refund was made from may be the backup's.
-          secureReceived(all, address as Address, passDeps)
-            .then(async (moved) => moved + (all.some(heldRefund) ? await finishHeldRefunds(all, passDeps) : 0))
-            .then(async (moved) => moved + (all.some(heldNameRefund) ? await finishNameRefunds(all, passDeps) : 0))
+          withSpendLock(address, async () => {
+            const usable = await availableNotes(paymentStore(address), all);
+            let moved = await secureReceived(usable, address as Address, passDeps);
+            if (usable.some(heldRefund)) moved += await finishHeldRefunds(usable, passDeps);
+            if (usable.some(heldNameRefund)) moved += await finishNameRefunds(usable, passDeps);
+            return moved;
+          })
             .then((moved) => moved > 0 && refresh())
+            .catch(() => undefined)
             .finally(() => {
               securing.current = false;
             });
@@ -507,52 +525,68 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       if (!net || !token) throw new Error(`${symbol} isn't on that network`);
       return { net, token };
     };
-    const deps = () => {
+    const runs = scopedPaymentStore(paymentStore(address), () => activeAccount.current);
+    const usableNotes = () => availableNotes(runs, allNotes.current);
+    const deps = (ownRun?: string) => {
       const k = keys.current?.keys;
-      if (!k) throw new Error('Your private balance is still opening');
-      return { store: storeFor(address), keys: k, engine };
+      if (!k || keys.current?.address.toLowerCase() !== address.toLowerCase() || activeAccount.current?.toLowerCase() !== address.toLowerCase()) throw new Error('Your private balance is still opening');
+      return { store: storeFor(address), keys: k, engine, relay: reservedRelay(runs, relayServer, () => activeAccount.current, ownRun) };
     };
     const after = <T,>(p: Promise<T>) =>
       p.finally(() => {
         refresh();
       });
-    const pots = ready ? () => potsOf(allNotes.current) : null;
+    const transact = <T,>(job: () => Promise<T>) => after(withSpendLock(address, job));
+    const pots = ready ? async () => potsOf(await usableNotes()) : null;
     const planSendFn = ready
       ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; payNote?: string }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol);
-          return planSend({ notes: allNotes.current, net, token, amountWei: q.amountWei, to: q.to, payNote: q.payNote, owner: address, engine });
+          return (MULTI_SEND ? planPrivateSend : planSend)({ notes: await usableNotes(), net, token, amountWei: q.amountWei, to: q.to, payNote: q.payNote, owner: address, engine });
         }
       : null;
     const planLinkFn = ready
       ? async (q: { chainId: number; symbol: string; amountWei: bigint; payNote?: string }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol);
-          return planLink({ notes: allNotes.current, net, token, amountWei: q.amountWei, payNote: q.payNote, owner: address, engine });
+          return planLink({ notes: await usableNotes(), net, token, amountWei: q.amountWei, payNote: q.payNote, owner: address, engine });
         }
       : null;
-    const send = ready ? (plan: SendPlan) => after(executeSend(plan, deps())) : null;
+    const resume = (id: string) => resumeSavedPayment(runs, id, deps(id), () => activeAccount.current);
+    const send = ready ? (plan: PrivateSendPlan) => transact(async () => {
+      if (!isMultiSend(plan)) return executeSend(plan, deps());
+      const id = await savePayment(plan, runs, deps());
+      return { payment: await resume(id) };
+    }) : null;
+    const listPayments = ready ? async () => (await runs.list()).filter(r => !r.cancelled && r.parts.some(p => p.state !== 'landed' || !p.finalized || p.memoPending)).map(paymentView) : null;
+    const resumePayment = ready ? (id: string) => transact(() => resume(id)) : null;
+    const cancelPayment = ready ? (id: string) => transact(async () => {
+      deps();
+      const run = (await runs.list()).find(r => r.id === id);
+      if (!run) throw new Error('Saved payment not found.');
+      await runs.change(id, run.revision, { kind: 'cancel' });
+    }) : null;
     const planCashOutFn = ready
       ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol, q.vault);
           if (q.land) {
-            return planCrossChainCashOut({ notes: allNotes.current, net, token, amountWei: q.amountWei, destination: q.land, recipient: q.to, owner: address, engine });
+            return planCrossChainCashOut({ notes: await usableNotes(), net, token, amountWei: q.amountWei, destination: q.land, recipient: q.to, owner: address, engine });
           }
-          return planCashOut({ notes: allNotes.current, net, token, amountWei: q.amountWei, to: q.to, owner: address, engine });
+          return planCashOut({ notes: await usableNotes(), net, token, amountWei: q.amountWei, to: q.to, owner: address, engine });
         }
       : null;
-    const cashOut = ready ? (plan: CashOutPlan) => after(executeCashOut(plan, address, deps())) : null;
-    const movable = ready ? () => movableGroups(allNotes.current, MONEY_NETWORKS) : null;
-    const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => after(moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
+    const cashOut = ready ? (plan: CashOutPlan) => transact(() => executeCashOut(plan, address, deps())) : null;
+    const movable = ready ? async () => movableGroups(await usableNotes(), MONEY_NETWORKS) : null;
+    const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => transact(() => moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
     const readClaim = ready ? (text: string) => readClaimLink(text, address, engine) : null;
     const planClaimFn = ready ? (info: ClaimInfo) => planClaim(info, address, engine) : null;
     // The received payment is kept first, so history shows it and an interrupted claim is finished by the next pass.
     const claim = ready
       ? (plan: SecurePlan) =>
-          after(
-            (async () => {
+          transact(
+            async () => {
               const d = deps();
               await d.store.add([plan.received]).catch(() => 0);
               return executeSecure(plan, d);
-            })(),
+            },
           )
       : null;
     const sentLink = ready
@@ -597,10 +631,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       ? async (q: { chainId: number; from: string; to: string; amountWei: bigint; quote: SwapQuoteView }) => {
           const from = tokenOn(q.chainId, q.from);
           const to = tokenOn(q.chainId, q.to);
-          return planSwap({ notes: allNotes.current, net: from.net, from: from.token, to: to.token, amountWei: q.amountWei, quote: q.quote, owner: address, engine });
+          return planSwap({ notes: await usableNotes(), net: from.net, from: from.token, to: to.token, amountWei: q.amountWei, quote: q.quote, owner: address, engine });
         }
       : null;
-    const swap = ready ? (plan: SwapPlan) => after(executeSwap(plan, deps())) : null;
+    const swap = ready ? (plan: SwapPlan) => transact(() => executeSwap(plan, deps())) : null;
     const proveFundsFn = ready
       ? async (q: { chainId: number; symbol: string; thresholdWei: bigint; verifier: string; expiresAt: number }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol);
@@ -617,9 +651,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     const quoteNameFn = ready ? (name: string, years: number) => quoteName(name, years, address) : null;
     const planName =
       ready && tag
-        ? (quote: NameQuote) => planNameClaim({ notes: allNotes.current, quote, tag, owner: address, engine })
+        ? async (quote: NameQuote) => planNameClaim({ notes: await usableNotes(), quote, tag, owner: address, engine })
         : null;
-    const claimName = ready ? (plan: NamePlan) => after(executeNameClaim(plan, deps())) : null;
+    const claimName = ready ? (plan: NamePlan) => transact(() => executeNameClaim(plan, deps())) : null;
     // No backup yet: start one (or find the passkey's), then read the balance with it.
     const noBackup = state.status === 'nobackup';
     const backUpWithPasskey = noBackup
@@ -658,6 +692,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       planSend: planSendFn,
       planLink: planLinkFn,
       send,
+      listPayments,
+      resumePayment,
+      cancelPayment,
       planCashOut: planCashOutFn,
       cashOut,
       movable,

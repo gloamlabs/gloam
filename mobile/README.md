@@ -13,26 +13,27 @@ this continuation, and no user funds were moved.
 - Both vault generations are read. Deposits target the new vault; old notes have
   a move flow, and old claim links and cash outs retain their original vault.
   Long payment requests now preserve post-quantum recipient keys.
-- `src/money/paymentRuns.ts` is the encrypted multi-part recovery core, **not yet
-  connected to Send**. It fixes each original input and prepared output, reserves
-  inputs across journal instances, records uncertainty before posting, and keeps
-  failed memo delivery as retry work. A missing hash or an unspent observation
-  after an uncertain submission never authorizes a replacement payment.
+- Multi-part Send is connected to the SDK planner, encrypted recovery journal,
+  reservation checks, resume UI and grouped recipient history. It is opt-in for
+  test builds with `EXPO_PUBLIC_MULTI_SEND=1`; no release profile enables it yet.
+  Existing vaults execute separate private transfers, not an atomic note merge.
+  Pending outcomes never trigger a fresh replacement payment.
 - The development proof screen now requests a post-quantum deposit proof and
   reports its timing, proof size and WASM allocation. Allocation is not total
   process peak memory, and the screen's binding check is not a verifier call.
 
-Validation: app TypeScript and Expo-configured ESLint pass. The new recovery
-selftest passes 16 scenarios, including every durable-write boundary, lost
-replies, late confirmation, concurrent resumes, account switches, backup and
-storage failures, spent inputs, and cancelled/stale revisions. These use
-synthetic adapters without network calls; they do not prove wallet integration.
-The new post-quantum request test passes. The continuation also ran desktop proof
-and vault/spend/backup/receive regressions; see `CONTINUATION.md` for exact evidence
-and the remaining work.
+Validation: TypeScript and Expo ESLint pass. Payment journal: 20 synthetic
+scenarios; multi-send integration: 12; actual desktop PQ engine: 47. History,
+recovery, backup and receive regressions pass. The recovery screen was checked
+in the browser through Send, including an empty available balance, partial
+completion, memo delivery state, explicit confirmation and cancellation.
+An isolated iOS cold-restart check reopened four encrypted journal pages and
+finished two simulated parts without duplicate submissions. It also caught and
+removed a dependency on auth initialization for native secure randomness.
+See `CONTINUATION.md` for evidence and remaining native/testnet validation.
 
 An iOS simulator build and Metro bundle succeeded. The development proof page
-rendered. The current computer-control interface cannot address Simulator, so no
+rendered, and the new saved-payment fixture rendered after a fresh iOS Metro bundle. The current computer-control interface cannot address Simulator, so no
 button-driven proof timing is claimed. A notification keychain-entitlement error
 appears in this unsigned simulator run. No Android device was available.
 
@@ -48,7 +49,7 @@ The Gloam app for iOS and Android. Private by default: one private balance, and 
 
 Payroll, swaps and partner tools stay on [gloam.trade](https://gloam.trade).
 
-Balances and payments are sample data for now. Sign-in is real (Turnkey) in a development or store build.
+Default builds use sample balances. Explicit money flags enable the real EVM money layer; Turnkey sign-in also depends on build configuration. See the continuation checkpoint above for validated capabilities and remaining work.
 
 ## See it
 

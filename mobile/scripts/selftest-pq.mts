@@ -164,7 +164,7 @@ ok(pool.proofSystem === 'pq' && pool.pool.toLowerCase() === net.pool.toLowerCase
 // ---------------------------------------------------------------- 3. a private payment, post-quantum
 const key = await generateReceiveKey({ postQuantum: true });
 ok(key.tag.startsWith('gloamr2.') && Boolean(key.mlkemSeed), 'a post-quantum Gloam address (gloamr2)');
-const pay = await ask({ op: 'proveSend', ...pool, kind: 'pay', note, path, amountPayWei: '2000000', tag: key.tag, payNote: 'Invoice 9', files: CIRCUITS.transfer, pq: PQ_CIRCUITS });
+const pay = await ask({ op: 'proveSend', ...pool, kind: 'pay', note, path, amountPayWei: '2000000', tag: key.tag, payNote: 'Invoice 9', part: { id: 'a1b2c3d4', index: 1, count: 2 }, files: CIRCUITS.transfer, pq: PQ_CIRCUITS });
 cost('private send (transfer)', pay);
 const r = pay.relay;
 ok(r.action === 'transfer', 'a transfer');
@@ -178,6 +178,7 @@ ok(!(await verifyWith(spendVerifier, r.proof, [tIn[0], tIn[1], tIn[3], tIn[2]]))
 ok(!(await verifyWith(oldSpendVerifier, r.proof, tIn)), "the old vault's verifier does not take it");
 ok(pay.sealed?.startsWith('gloam2t.') && pay.memo, 'sealed to the post-quantum address, with a memo');
 const opened = decodeNotePackage(await openSealedTicket(pay.sealed!, key));
+ok(opened.part?.id === 'a1b2c3d4' && opened.part.index === 1 && opened.part.count === 2, 'multi-part metadata survives the actual engine and SDK decryption');
 ok(opened.amountWei === '2000000' && opened.secret.toLowerCase() === pay.payment.secret.toLowerCase() && opened.note === 'Invoice 9', 'it opens with that key, and carries the payment');
 const classic = await generateReceiveKey({ postQuantum: false });
 const otherOpens = await openSealedTicket(pay.sealed!, { ...classic, mlkemSeed: (await generateReceiveKey({ postQuantum: true })).mlkemSeed }).then(

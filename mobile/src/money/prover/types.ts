@@ -1,3 +1,4 @@
+import type { PaymentPart } from './multiNote.generated';
 export type ProveFile = { url: string; sha256: string };
 
 /** A post-quantum proof's files, per circuit (prover/artifacts PQ_CIRCUITS). */
@@ -26,7 +27,7 @@ export type EngineRequest =
   | { op: 'makeNote'; amountWei: string; asset: string }
   | { op: 'openNote'; secret: string; amountWei: string; asset: string }
   | { op: 'proveShield'; secret: string; commitment: string; amountWei: string; asset: string; files: { wasm: ProveFile; zkey: ProveFile }; proofSystem?: 'groth16' | 'pq'; pq?: PqFileSet }
-  | ({ op: 'proveSend'; kind: SendKind; note: SpendNote; amountPayWei?: string; tag?: string; payNote?: string; asLink?: boolean; files: Files; pq?: PqFileSet } & PoolRef)
+  | ({ op: 'proveSend'; kind: SendKind; note: SpendNote; amountPayWei?: string; tag?: string; payNote?: string; asLink?: boolean; part?: PaymentPart; files: Files; pq?: PqFileSet } & PoolRef)
   | ({ op: 'proveCashOut'; note: SpendNote; to: string; tokens?: string[]; payMemo?: string | null; files: Files; pq?: PqFileSet } & PoolRef)
   /** One whole note moved from the old vault (the pool named) into the new one, through the move router. Nothing is sent. */
   | ({ op: 'proveMove'; note: SpendNote; router: string; files: { unshield: Files }; pq: PqFileSet } & PoolRef)

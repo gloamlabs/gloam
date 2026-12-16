@@ -6,30 +6,23 @@
  * about the notes or their amounts.
  */
 import { gcm } from '@noble/ciphers/aes';
+import { Buffer } from 'buffer';
+import { randomBytes } from './random';
 
 import type { NameRefundInfo } from '../nameClaim';
 import type { SwapRefundInfo } from '../prover/types';
 import type { BackupNote } from '../recovery';
 
+export { randomBytes } from './random';
+
 const AAD = new TextEncoder().encode('gloam/phone-notes/v1');
 
 export function toB64(bytes: Uint8Array): string {
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin);
+  return Buffer.from(bytes).toString('base64');
 }
 
 export function fromB64(s: string): Uint8Array {
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-export function randomBytes(n: number): Uint8Array {
-  const out = new Uint8Array(n);
-  crypto.getRandomValues(out);
-  return out;
+  return new Uint8Array(Buffer.from(s, 'base64'));
 }
 
 function utf8(bytes: Uint8Array): string {

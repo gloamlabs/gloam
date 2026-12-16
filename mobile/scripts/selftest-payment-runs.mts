@@ -169,4 +169,48 @@ await test('queued creation captures the reviewed recipient and amounts immediat
   const saved = await pending;
   assert.equal(saved.recipient, 'test receive tag'); assert.equal(saved.parts[0].payment.secret, word(20));
 });
+await test('large PQ journals page ciphertext below Android row limits and survive failed page writes', async () => {
+  const w = world(); const large = input();
+  for (const p of large.parts) p.relay.proof = `0x${'ab'.repeat(180_000)}`;
+  const run = await w.store.create(large);
+  assert.ok([...w.data.values()].every(v => v.length <= 256 * 1024));
+  assert.deepEqual(await createPaymentRunStore(account, w.keys, w.blobs).list(), [run]);
+  const before = new Map(w.data);
+  w.failWrite(true);
+  await assert.rejects(w.store.change(run.id, run.revision, { kind: 'submit', part: 0 }), /disk full/);
+  w.failWrite(false);
+  assert.deepEqual(w.data, before);
+  assert.deepEqual(await w.store.list(), [run]);
+  await w.store.change(run.id, run.revision, { kind: 'submit', part: 0 });
+  const current = await w.store.list(); assert.equal(current[0].parts[0].state, 'uncertain');
+  assert.ok([...w.data.values()].every(v => v.length <= 256 * 1024));
+});
+await test('missing ciphertext page refuses instead of forgetting a reserved payment', async () => {
+  const w = world(); const large = input(); large.parts[0].relay.proof = `0x${'ab'.repeat(180_000)}`;
+  await w.store.create(large);
+  const page = [...w.data.keys()].find(k => k.endsWith(':0'))!; w.data.delete(page);
+  await assert.rejects(w.store.list(), /page is missing/);
+});
+await test('every paged-write boundary keeps the previous committed journal readable', async () => {
+  for (let boundary = 1; boundary <= 5; boundary++) {
+    const w = world(); const large = input();
+    for (const p of large.parts) p.relay.proof = `0x${'ab'.repeat(180_000)}`;
+    const run = await w.store.create(large);
+    const writes = w.data.size;
+    w.failAt(writes + boundary);
+    await assert.rejects(w.store.change(run.id, 0, { kind: 'submit', part: 0 }), /disk full/);
+    w.failAt(0);
+    assert.deepEqual(await createPaymentRunStore(account, w.keys, w.blobs).list(), [run]);
+  }
+});
+await test('storage error after manifest commit never deletes the newly committed pages', async () => {
+  const w = world(); const large = input();
+  for (const p of large.parts) p.relay.proof = `0x${'ab'.repeat(180_000)}`;
+  await w.store.create(large);
+  const slot = `gloam.payment-runs.v1:${account}`;
+  const ambiguous: BlobStore = { ...w.blobs, set: async (k, v) => { await w.blobs.set(k, v); if (k === slot) throw Error('reply lost after save'); } };
+  const other = createPaymentRunStore(account, w.keys, ambiguous);
+  await assert.rejects(other.change(large.id, 0, { kind: 'submit', part: 0 }), /reply lost/);
+  assert.equal((await w.store.list())[0].parts[0].state, 'uncertain');
+});
 console.log(`payment runs: ${checks} scenarios passed (no network calls or transactions)`);

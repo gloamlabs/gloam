@@ -1,9 +1,10 @@
-/** Durable execution core for multi-part payments. Not enabled in the send UI yet.
+/** Durable execution core for multi-part payments. Used by Send and account recovery.
  * Every part carries its original input and prepared outputs. A missing reply
  * never licenses another payment. All adapters must be account-scoped, and the
  * observation adapter must read both commitments and the nullifier at one block.
  */
 import { gcm } from '@noble/ciphers/aes';
+import { Buffer } from 'buffer';
 import type { MadeNote, RelayBody } from './prover/types';
 import type { BlobStore } from './vault/notes';
 import { fromB64, randomBytes, toB64 } from './vault/seal';
@@ -23,16 +24,19 @@ export type PaymentPartState = PreparedPaymentPart & {
   attempted: boolean;
   hash?: Hex;
   memoTicket?: string;
+  memoHash?: Hex;
+  memoFromBlock?: string;
   finalized: boolean;
   memoPending: boolean;
 };
 export type PaymentRun = {
   v: 1; id: string; account: string; chainId: number; pool: Hex; asset: Hex;
-  recipient: string; totalWei: string; createdAt: number; revision: number;
+  recipient: string; recipientTag?: string; totalWei: string; createdAt: number; revision: number;
   cancelled: boolean; parts: PaymentPartState[];
 };
 export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'parts'> & { parts: PreparedPaymentPart[] };
-type Change =
+type MemoChange = { kind: 'memo-start'; block: string } | { kind: 'memo-hash'; hash: Hex } | { kind: 'memo-reverted' };
+type Change = (MemoChange & { part: number })
   | { kind: 'submit' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
   | { kind: 'hash'; part: number; hash: Hex; memoTicket?: string }
   | { kind: 'cancel' };
@@ -55,6 +59,7 @@ function validate(r: NewPaymentRun) {
   requireThat(/^[0-9a-f]{32}$/.test(r.id) && address.test(r.account), 'Invalid payment identity');
   requireThat(Number.isSafeInteger(r.chainId) && r.chainId > 0 && address.test(r.pool) && address.test(r.asset), 'Invalid payment network');
   requireThat(r.recipient.length > 0 && Number.isSafeInteger(r.createdAt) && r.createdAt > 0, 'Invalid recipient or creation time');
+  requireThat(r.recipientTag === undefined || (typeof r.recipientTag === 'string' && /^gloamr[123]\./.test(r.recipientTag)), 'Invalid saved recipient');
   requireThat(r.parts.length >= 2 && r.parts.length <= 5, 'A split payment needs two to five parts');
   const seen = new Set<string>();
   const commitments = new Set<string>();
@@ -106,12 +111,34 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     if (!k || k.length !== 32) throw new Error('Open this account’s saved notes before using payment recovery');
     return k;
   }
+  // PQ proofs are large. Android AsyncStorage has a per-row read limit, so
+  // ciphertext is paged and the manifest is switched only after every page is durable.
+  const PAGE = 256 * 1024;
+  type Pages = { pages: 1; generation: string; count: number };
+  function manifest(value: string): Pages | null {
+    if (!value.startsWith('{')) return null;
+    const m = JSON.parse(value) as Pages;
+    requireThat(m.pages === 1 && /^[0-9a-f]{24}$/.test(m.generation) && Number.isSafeInteger(m.count) && m.count > 0 && m.count <= 10_000, 'Invalid payment recovery pages');
+    return m;
+  }
+  const pageKey = (m: Pages, i: number) => `${slot}:${m.generation}:${i}`;
   async function read(): Promise<PaymentRun[]> {
     const stored = await blobs.get(slot);
     if (!stored) return [];
-    const raw = fromB64(stored);
+    const pages = manifest(stored);
+    let encoded = stored;
+    if (pages) {
+      const parts: string[] = [];
+      for (let i = 0; i < pages.count; i++) {
+        const value = await blobs.get(pageKey(pages, i));
+        requireThat(value && value.length <= PAGE, 'A payment recovery page is missing');
+        parts.push(value!);
+      }
+      encoded = parts.join('');
+    }
+    const raw = fromB64(encoded);
     const plain = gcm(await key(), raw.slice(0, 12), aad).decrypt(raw.slice(12));
-    const text = decodeURIComponent(Array.from(plain, b => `%${b.toString(16).padStart(2, '0')}`).join(''));
+    const text = Buffer.from(plain).toString('utf8');
     const data = JSON.parse(text) as { v: number; runs: PaymentRun[] };
     requireThat(data.v === 1 && Array.isArray(data.runs), 'Invalid payment recovery format');
     for (const r of data.runs) { validate(r); requireThat(r.v === 1 && r.account === account, 'Wrong payment account'); }
@@ -121,7 +148,29 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     const iv = randomBytes(12);
     const ct = gcm(await key(), iv, aad).encrypt(new TextEncoder().encode(JSON.stringify({ v: 1, runs })));
     const bytes = new Uint8Array(iv.length + ct.length); bytes.set(iv); bytes.set(ct, iv.length);
-    await blobs.set(slot, toB64(bytes));
+    const encoded = toB64(bytes);
+    const old = await blobs.get(slot);
+    const previous = old ? manifest(old) : null;
+    if (encoded.length <= PAGE) await blobs.set(slot, encoded);
+    else {
+      const pages: Pages = { pages: 1, generation: Array.from(randomBytes(12), b => b.toString(16).padStart(2, '0')).join(''), count: Math.ceil(encoded.length / PAGE) };
+      const saved: string[] = [];
+      try {
+        for (let i = 0; i < pages.count; i++) {
+          const k = pageKey(pages, i);
+          await blobs.set(k, encoded.slice(i * PAGE, (i + 1) * PAGE)); saved.push(k);
+        }
+        await blobs.set(slot, JSON.stringify(pages));
+      } catch (e) {
+        // A storage failure can occur after a write actually persisted. Never
+        // remove this generation unless the manifest definitely stayed old.
+        const head = await blobs.get(slot).catch(() => null);
+        if (head === old) for (const k of saved) await blobs.remove(k).catch(() => undefined);
+        throw e;
+      }
+    }
+    // Cleanup is optional: the committed manifest already points at the new pages.
+    if (previous) for (let i = 0; i < previous.count; i++) await blobs.remove(pageKey(previous, i)).catch(() => undefined);
   }
   return {
     account,
@@ -156,6 +205,9 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
           case 'conflict': requireThat(p.state === 'ready' || p.state === 'uncertain', 'Part cannot conflict'); p.state = 'conflict'; break;
           case 'reverted': requireThat(p.state === 'uncertain' && p.hash, 'A receipt is required before retry'); p.state = 'ready'; delete p.hash; delete p.memoTicket; break;
           case 'finalized': requireThat(p.state === 'landed', 'Part has not landed'); p.finalized = true; break;
+          case 'memo-reverted': requireThat(p.state === 'landed' && p.memoHash, 'No memo receipt'); delete p.memoHash; break;
+          case 'memo-start': requireThat(p.state === 'landed' && /^(0|[1-9][0-9]*)$/.test(event.block), 'Invalid memo start'); p.memoFromBlock ??= event.block; break;
+          case 'memo-hash': requireThat(p.state === 'landed' && word.test(event.hash), 'Invalid memo hash'); p.memoHash = event.hash; break;
           case 'memo': requireThat(p.state === 'landed' && p.finalized, 'Part has not been saved'); p.memoPending = false; break;
         }
       }
@@ -176,7 +228,7 @@ export type PaymentRunDeps = {
   /** Idempotently mark the original input spent, save change and sent history. */
   finalize(run: PaymentRun, part: PaymentPartState): Promise<void>;
   /** Resolves after the memo was delivered; a failure remains durable retry work. */
-  deliverMemo(run: PaymentRun, part: PaymentPartState): Promise<void>;
+  deliverMemo(run: PaymentRun, part: PaymentPartState, save: (event: MemoChange) => Promise<void>): Promise<void>;
 };
 const active = new Set<string>();
 export async function resumePaymentRun(store: PaymentRunStore, id: string, deps: PaymentRunDeps): Promise<PaymentRun> {
@@ -187,45 +239,46 @@ export async function resumePaymentRun(store: PaymentRunStore, id: string, deps:
     accountCheck();
     let run = (await store.list()).find(r => r.id === id);
     if (!run || run.cancelled) throw new Error('Payment is unavailable');
+    const change = (revision: number, event: Change) => { accountCheck(); return store.change(id, revision, event); };
     for (let i = 0; i < run.parts.length; i++) {
       accountCheck();
       let part = run.parts[i];
       if (part.state === 'conflict') throw new Error('This input was spent elsewhere; review the partial payment');
       if (part.state !== 'landed') {
         const observed = await deps.observe(run, part); accountCheck();
-        if (observed === 'landed') run = await store.change(id, run.revision, { kind: 'landed', part: i });
+        if (observed === 'landed') run = await change(run.revision, { kind: 'landed', part: i });
         else if (observed === 'conflict') {
-          await store.change(id, run.revision, { kind: 'conflict', part: i });
+          await change(run.revision, { kind: 'conflict', part: i });
           throw new Error('This input was spent elsewhere; review the partial payment');
         } else if (observed === 'reverted') {
-          await store.change(id, run.revision, { kind: 'reverted', part: i });
+          await change(run.revision, { kind: 'reverted', part: i });
           throw new Error('This part reverted. Its original input remains reserved for retry');
         } else if (part.state === 'uncertain' || observed === 'pending') {
           throw new Error('This part is awaiting confirmation. No replacement payment was sent');
         } else {
           await deps.backUp(run, part); accountCheck();
-          run = await store.change(id, run.revision, { kind: 'submit', part: i });
+          run = await change(run.revision, { kind: 'submit', part: i });
           // A crash or lost response from this point leaves durable uncertainty.
           accountCheck();
           const reply = await deps.submit(run, run.parts[i]);
-          run = await store.change(id, run.revision, { kind: 'hash', part: i, ...reply });
+          run = await change(run.revision, { kind: 'hash', part: i, ...reply });
           accountCheck();
           const after = await deps.observe(run, run.parts[i]);
           if (after !== 'landed') throw new Error('This part is awaiting confirmation. Resume to check it');
-          run = await store.change(id, run.revision, { kind: 'landed', part: i });
+          run = await change(run.revision, { kind: 'landed', part: i });
         }
       }
       part = run.parts[i]; accountCheck();
       if (!part.finalized) {
         await deps.finalize(run, part);
-        run = await store.change(id, run.revision, { kind: 'finalized', part: i });
+        run = await change(run.revision, { kind: 'finalized', part: i });
       }
       accountCheck();
       if (run.parts[i].memoPending) {
         try {
-          await deps.deliverMemo(run, run.parts[i]);
+          await deps.deliverMemo(run, run.parts[i], async event => { run = await change(run!.revision, { ...event, part: i }); });
         } catch { continue; } // Payment landed; retry notification on the next resume.
-        run = await store.change(id, run.revision, { kind: 'memo', part: i });
+        run = await change(run.revision, { kind: 'memo', part: i });
       }
     }
     return run;

@@ -28,13 +28,14 @@ type Step = 'receipt' | 'prove' | 'proving' | 'proved';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
-  return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed;
+  return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed && !m.parts;
 }
 
 /** Who paid is never known for a payment the backup holds (the payer is private too). */
 const UNKNOWN_PAYER = 'Private payment';
 
 function headline(m: Move) {
+  if (m.parts && !m.parts.complete) return 'Partial private payment';
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
   if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
   if (m.claimed) return `Claimed @${m.claimed}`;
@@ -229,6 +230,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
             <T size={14}>{move.note}</T>
           </Line>
         ) : null}
+        {move.parts ? <Line label="Payment parts"><T size={14}>{move.parts.received} of {move.parts.count} {move.parts.complete ? 'confirmed' : 'received so far'}</T></Line> : null}
         <Line label="Receipt" last>
           <Press haptic="select" onPress={() => copy('ref')} accessibilityLabel={copied === 'ref' ? 'Copied' : ref} accessibilityHint="Copies the receipt number" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <T size={14}>{ref}</T>

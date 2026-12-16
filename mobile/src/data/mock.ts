@@ -21,6 +21,7 @@ export const coinLogo: Record<Coin, number> = {
 };
 
 export type Move = {
+  parts?: { received: number; count: number; complete: boolean };
   id: string;
   kind: 'in' | 'out' | 'add' | 'cashout' | 'swap';
   /** @name for people, "From your wallet" for adds, "To 0x…" for cash outs, "Claim link" for links. */

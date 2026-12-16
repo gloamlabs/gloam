@@ -15,6 +15,9 @@
  * time longer while the files load). Money left in an old vault cashes out from
  * there, and is moved to the new vault before it can be sent privately.
  */
+import { isMultiSend, type PrivateSendPlan, type PaymentRunView } from '@/money/multiSend';
+import { PaymentRecovery } from './PaymentRecovery';
+
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -35,7 +38,7 @@ import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
-import { MONEY_SEND_LIVE } from '@/data/flags';
+import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
 import { useActivity } from '@/activity';
@@ -43,7 +46,7 @@ import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@
 import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
-import { classifyRecipient, feePercent, type CashOutPlan, type Pot, type SendPlan } from '@/money/spend';
+import { classifyRecipient, feePercent, type CashOutPlan, type Pot } from '@/money/spend';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
 import { personLabel, usePeople } from '@/people';
@@ -86,7 +89,12 @@ type LiveSendProps = {
   onMove?: () => void;
 };
 
-export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps) {
+export function LiveSendFlow(props: LiveSendProps) {
+  const { depositAddress } = useMoney();
+  return <AccountSendFlow key={depositAddress ?? 'closed'} {...props} />;
+}
+
+function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps) {
   const p = usePalette();
   const c = COPY[mode];
   const money = useMoney();
@@ -113,7 +121,24 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
     setToSet((n) => n + 1);
   };
   const [problem, setProblem] = useState<string | null>(null);
-  const [plan, setPlan] = useState<SendPlan | CashOutPlan | null>(null);
+  const [plan, setPlan] = useState<PrivateSendPlan | CashOutPlan | null>(null);
+  const [savedRuns, setSavedRuns] = useState<PaymentRunView[]>([]);
+  const [recovery, setRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const loadRuns = async () => {
+    if (!money.listPayments) return;
+    const runs = await money.listPayments();
+    setSavedRuns(runs);
+    if (runs.length) setRecovery(true);
+  };
+  const canReadPayments = Boolean(money.listPayments);
+  useEffect(() => {
+    let live = true;
+    if (mode === 'send' && money.listPayments) money.listPayments().then(runs => {
+      if (live) { setSavedRuns(runs); setRecovery(runs.length > 0); }
+    }, () => { if (live) setRecoveryError('Could not open saved payments. Reopen Send before making a payment.'); });
+    return () => { live = false; };
+  }, [canReadPayments, money.depositAddress, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [denied, setDenied] = useState(0);
   const [savedNow, setSavedNow] = useState(false);
   const [asLink, setAsLink] = useState(false);
@@ -192,17 +217,19 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
   useEffect(() => {
     if (step !== 'sending' || !plan) return;
     let live = true;
-    const going = mode === 'send' ? send?.(plan as SendPlan) : cashOut?.(plan as CashOutPlan);
+    const going = mode === 'send' ? send?.(plan as PrivateSendPlan) : cashOut?.(plan as CashOutPlan);
     if (!going) return;
     going.then(
-      () => {
+      (out) => {
         if (!live) return;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setStep('done');
+        if ('payment' in out && out.payment?.memosPending) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
+        else setStep('done');
       },
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
+        if (mode === 'send' && isMultiSend(plan as PrivateSendPlan)) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
         setStep('review');
       },
     );
@@ -220,7 +247,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
       const info = await readRequest(link);
       const i = pots.findIndex((x) => x.net.chainId === info.net.chainId && x.token.address.toLowerCase() === info.token.address.toLowerCase());
       if (i < 0) throw new Error(`This request is for ${info.token.symbol} on ${info.net.name}, and you have no private ${info.token.symbol} there.`);
-      if (info.amountWei !== null && info.amountWei > pots[i].largestWei) {
+      if (info.amountWei !== null && info.amountWei > (MULTI_SEND ? (pots[i].multiWei ?? pots[i].largestWei) : pots[i].largestWei)) {
         throw new Error(`This request asks for ${two(info.amountWei, info.token.decimals)} ${info.token.symbol}, more than one send can take from your ${info.net.name} balance.`);
       }
       setAt(i);
@@ -244,6 +271,9 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
     started.current = true;
     void fillFromRequest(start);
   }, [pots]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (mode === 'send' && recoveryError) return <Tray title="Saved payments" stepKey="recovery-error" onClose={onClose}><T size={14} tone="danger">{recoveryError}</T></Tray>;
+  if (mode === 'send' && recovery) return <PaymentRecovery key={money.depositAddress} runs={savedRuns} initialProblem={problem} reload={loadRuns} onClose={onClose} onNew={() => { setRecovery(false); setStep('amount'); setPlan(null); setReadTry(n => n + 1); }} />;
 
   // Money there, but all of it in an old vault: it moves to the new vault before it can be sent privately.
   if (pots && !pot && oldOnly) {
@@ -294,12 +324,13 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
   const logo = tokenLogo(sym);
 
   if (step === 'amount') {
-    const over = amount > pot.largestWei;
+    const limit = mode === 'send' && MULTI_SEND && !asLink ? (pot.multiWei ?? pot.largestWei) : pot.largestWei;
+    const over = amount > limit;
     const places = placesFor(pot.token.decimals, pot.stable);
-    const most = typedOf(pot.largestWei, pot.token.decimals, places);
-    // Max takes the biggest single note; say so when that is less than the balance.
-    const atMost = amount > 0n && amount === parseUnits(most, pot.token.decimals) && pot.largestWei < pot.totalWei;
-    const overText = amount > pot.totalWei ? 'More than your balance' : `Up to ${two(pot.largestWei, pot.token.decimals)} in one ${mode === 'send' ? 'send' : 'cash out'}`;
+    const most = typedOf(limit, pot.token.decimals, places);
+    // Private payments use at most five notes; links and cash outs use one.
+    const atMost = amount > 0n && amount === parseUnits(most, pot.token.decimals) && limit < pot.totalWei;
+    const overText = amount > pot.totalWei ? 'More than your balance' : `Up to ${two(limit, pot.token.decimals)} in one ${mode === 'send' ? 'send' : 'cash out'}`;
     return (
       <Tray title={c.title} stepKey="amount" onClose={onClose}>
         <View style={{ paddingTop: 18 }}>
@@ -646,6 +677,8 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
           ) : cash ? (
             <Line label="They get" value={`${two(cash.fee.receives, pot.token.decimals)} ${sym}`} />
           ) : null}
+          {'runId' in plan ? <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} /> : null}
+          {'runId' in plan ? <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} /> : null}
           <Line label="Checked" value={plan.dryRun.ok ? `Goes through on ${pot.net.name}` : 'Would fail'} last />
         </View>
         {order ? (
@@ -660,6 +693,7 @@ export function LiveSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendPr
               ? 'Only you and whoever opens the link can see it'
               : `Only you and ${who} can see this payment`}
         </T>
+        {'runId' in plan ? <T size={13} tone="soft" style={{ marginBottom: 12 }}>Parts can arrive separately. If interrupted, resume this saved payment from Send. Closely timed transfers may be linked on chain.</T> : null}
         {problem ? (
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
             {problem}
