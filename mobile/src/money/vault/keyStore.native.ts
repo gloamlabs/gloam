@@ -1,7 +1,8 @@
 /**
  * The notes key in the phone's secure storage: the iOS Keychain or the Android
- * Keystore, readable only while the phone is unlocked and never synced or
- * restored to another device (WHEN_UNLOCKED_THIS_DEVICE_ONLY).
+ * Keystore. iOS uses WHEN_UNLOCKED_THIS_DEVICE_ONLY, without iCloud sync.
+ * That accessibility option is iOS-only; Android lock/biometric policy is
+ * separate and must not be inferred from it.
  */
 import { fromB64, toB64 } from './seal';
 import type { KeyStore } from './keyStore';
@@ -16,17 +17,24 @@ function chain(): Keychain {
   return require('react-native-keychain') as Keychain;
 }
 
-export const keyStore: KeyStore = {
-  get: async () => {
-    const got = await chain().getGenericPassword({ service: SERVICE });
-    return got ? fromB64(got.password) : null;
-  },
-  set: async (k) => {
-    const kc = chain();
-    const ok = await kc.setGenericPassword('gloam', toB64(k), { service: SERVICE, accessible: kc.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
-    if (!ok) throw new Error("Couldn't save the notes key on this phone");
-  },
-  clear: async () => {
-    await chain().resetGenericPassword({ service: SERVICE });
-  },
-};
+/** Separate services let development checks exercise this adapter without
+ * reading, replacing or clearing the production notes key. */
+export function createNativeKeyStore(service: string): KeyStore {
+  if (!service) throw new Error('A secure storage service is required');
+  return {
+    get: async () => {
+      const got = await chain().getGenericPassword({ service });
+      return got ? fromB64(got.password) : null;
+    },
+    set: async (k) => {
+      const kc = chain();
+      const ok = await kc.setGenericPassword('gloam', toB64(k), { service, accessible: kc.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY });
+      if (!ok) throw new Error("Couldn't save the notes key on this phone");
+    },
+    clear: async () => {
+      await chain().resetGenericPassword({ service });
+    },
+  };
+}
+
+export const keyStore = createNativeKeyStore(SERVICE);

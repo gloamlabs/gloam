@@ -36,8 +36,10 @@ native/testnet validation. These tests use public fixture keys and simulated tra
 
 An iOS simulator build and Metro bundle succeeded. The development proof page
 rendered, and the new saved-payment fixture rendered after a fresh iOS Metro bundle. The current computer-control interface cannot address Simulator, so no
-button-driven proof timing is claimed. A notification keychain-entitlement error
-appears in this unsigned simulator run. Android's local debug build succeeded on
+button-driven proof timing is claimed. The unsigned simulator's keychain error
+is resolved by the public fixture Xcode build in `RECOVERY-CHECKS.md`. Native
+secure-key restart and missing-key refusal passed on both platforms, using only
+separate test services/public keys. Android's local debug build succeeded on
 the API 36 arm64 `gloam_test` emulator; no physical-device proof timing is claimed.
 
 

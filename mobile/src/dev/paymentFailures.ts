@@ -17,7 +17,7 @@ async function rejects(fn: () => Promise<unknown>, message: RegExp) {
   }
   throw new Error(`Expected refusal: ${message}`);
 }
-function input(): NewPaymentRun {
+export function paymentFixture(): NewPaymentRun {
   return { id, account, chainId: 84532, pool, asset, recipient: 'TEST ONLY — no funds', totalWei: '6', createdAt: 1,
     parts: [4, 3].map((amount, i) => {
       const payment = { secret: word(20 + i), commitment: word(30 + i), nullifier: word(40 + i), asset, amountWei: String(i ? 2 : 4) };
@@ -48,7 +48,7 @@ export async function checkPaymentFailures(storage: BlobStore): Promise<string[]
         remove: k => storage.remove(prefix + scenario + ':' + k),
       };
       const store = createPaymentRunStore(account, publicKey, blobs);
-      const fixture = input();
+      const fixture = paymentFixture();
       if (scenario === 'pages') fixture.parts.forEach(p => { p.relay.proof = `0x${'ab'.repeat(180_000)}`; });
       const run = await store.create(fixture);
       const reopened = () => createPaymentRunStore(account, publicKey, blobs);

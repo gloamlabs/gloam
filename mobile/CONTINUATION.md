@@ -135,11 +135,51 @@ Newly completed checks (do not confuse these with device or transaction tests):
   secure keychain access, biometric confirmation, real backups or real relays.
   Existing iOS notification entitlement and Send import-cycle warnings remain.
 
+## Native secure keys and memo recovery, 16 December follow-up
+
+- Added a native-key adapter factory, retaining the exact production service
+  and options. `/dev-keychain-restart` uses only two explicit test services,
+  public fixture bytes and an isolated journal prefix. It never reads or
+  enumerates production wallet/keychain entries.
+- Android native-key cold restart PASSED (PID 6252 -> 6414): key persistence,
+  journal decryption, service isolation, targeted deletion, and missing-key
+  refusal without replacing saved data. Both fixture services/journal cleaned.
+- The unsigned iOS build reproduced the missing-entitlement error on writing
+  the test key. An ad-hoc post-build signature was rejected at launch; that
+  discarded approach is not shipped. Building through Xcode's simulator
+  entitlement path fixed it without a developer identity or provisioning.
+  `scripts/build-simulator-keychain.sh` and its public entitlement fixture
+  reproduce the working setup, restricted to Debug/iphonesimulator.
+- iOS native-key cold restart PASSED (PID 1432 -> 1561) with the same checks.
+  The notification keychain-entitlement warning was also absent on the two
+  successful launches. Current simulator app:
+  `/tmp/gloam-mobile-build/Build/Products/Debug-iphonesimulator/Gloam.app`.
+  Build logs: `/tmp/gloam-keychain-xcode.log`, `/tmp/gloam-keychain-script.log`.
+- Evidence in `/Users/duke/Desktop/mobile-shots/`: `keychain-android-stage1-2026-12-16.png`,
+  `keychain-android-recovered-2026-12-16.png`, `keychain-ios-unsigned-2026-12-16.png`,
+  `keychain-ios-stage1-2026-12-16.png`, `keychain-ios-recovered-2026-12-16.png`.
+- Recovery review found a lagging-RPC case: after a lost memo reply, an RPC head
+  below the saved memo-start block skipped the history scan and could repost
+  the memo. It now remains pending until history catches up. This is duplicate
+  notification protection, not a newly discovered duplicate transfer.
+  Added integration coverage for this and unavailable/pruned log history.
+- Validation: TypeScript, full ESLint and changed .mts stdin lint pass;
+  multi-send **14** synthetic integration scenarios and the shared **8** failure
+  fixtures pass. Simulator build helper completed successfully; shell syntax
+  and public entitlement plist checks pass. No network calls or transactions
+  occur in either selftest.
+- Limits: these are simulator/emulator tests, not physical hardware or locked
+  device/biometric checks. The key adapter comment now correctly distinguishes
+  iOS accessibility from Android behavior. Real account switching, backup and
+  relay are still unverified here. Very long memo-history scans still have no
+  persisted scan cursor/budget; that remains work. No-hash uncertainty keeps
+  inputs reserved, and stale proofs must not be refreshed without review.
+
 Before enabling in a release:
 
-1. Native isolated restart/failure checks now pass on iOS and Android. Next test
-   real account-switch UI, secure key storage and biometric confirmation using
-   disposable test accounts; fixtures do not cover those integrations.
+1. Native isolated restart/failure and secure-key restart checks now pass on
+   iOS and Android. Next test real account-switch UI, physical-device key/lock
+   behavior and biometric confirmation using disposable test accounts.
 2. Test the whole add/send/receive/cash-out/backup path with a disposable testnet
    deployment and relay. Current network configuration was not changed.
 3. Review the conservative uncertain-without-hash case: if the app died after
@@ -157,8 +197,8 @@ Before enabling in a release:
 - Test add/send/cash-out/backup end to end using disposable testnet accounts.
 - Solana/Starknet native parity and Starknet recipient validation. Keep web
   fallbacks explicit where unsupported. Honor the web PQ swap feature rule.
-- Resolve simulator entitlement setup using public test-build configuration;
-  do not use Duke's credentials. Capture the main product screens afterward.
+- Simulator entitlement setup now works via the public fixture Xcode build.
+  Capture the main product screens afterward; use no developer credentials.
 - Update the older README setup/capability sections after integration; the new
   checkpoint above them describes this branch's actual validated state.
 

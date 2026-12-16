@@ -78,6 +78,43 @@ to rerun. The shared harness also runs on Node via
 `tsx --tsconfig tsconfig.json scripts/selftest-payment-failures.mts`; that
 desktop run additionally asserts cleanup leaves unrelated storage untouched.
 
-Both routes redirect in release builds. These checks do not cover device
-keychain configuration, real account-switch UI, biometric approval, real backup,
-relay/chain transactions, proof timing or physical-device memory pressure.
+Both routes redirect in release builds. These checks do not cover real
+account-switch UI, biometric approval, real backup, relay/chain transactions,
+proof timing or physical-device memory pressure.
+
+## Native secure-key restart
+
+`gloam://dev-keychain-restart` uses the same native key adapter as the notes
+store, with two separate test services (`gloam.dev-keychain-restart.v1.a` and
+`.b`) and known public bytes. It never calls the production key store or lists
+keychain entries. The fixture journal uses `gloam.dev-keychain-restart.v1:`.
+
+Wait for **STAGE 1 SAVED**, record the PID, terminate the process, relaunch, then
+reopen the route. **PASS — NATIVE KEY RESTART** means the key survived, the
+journal decrypted, clearing one test service left the other intact, and a
+missing key refused recovery without silently replacing either key or journal.
+After success, both test keys and the fixture journal are removed. A subsequent
+fresh process starts a new stage 1.
+
+Android uses the existing development build. For an iOS simulator build made
+with signing disabled, native Keychain calls fail with missing entitlements.
+Use Xcode's simulator entitlement handling with the public fixture identity:
+
+```sh
+bash scripts/build-simulator-keychain.sh SIMULATOR_UUID /tmp/gloam-mobile-keychain-build
+xcrun simctl install SIMULATOR_UUID \
+  /tmp/gloam-mobile-keychain-build/Build/Products/Debug-iphonesimulator/Gloam.app
+xcrun simctl launch SIMULATOR_UUID trade.gloam.app
+xcrun simctl openurl SIMULATOR_UUID gloam://dev-keychain-restart
+```
+
+The script requires Expo's generated iOS workspace/pods, forces Debug and
+`iphonesimulator`, disables dotenv and live money flags, and uses no developer
+credentials. Xcode embeds the fixture entitlements in the simulator executable.
+Do not sign an already-built app with these entitlements: macOS rejects that
+ad-hoc signature as restricted. Never use the fixture identity for a device or
+release build. Keep deployment configuration unchanged.
+
+This validates emulator/simulator persistence, not hardware security, locked
+device access or biometric enforcement. `WHEN_UNLOCKED_THIS_DEVICE_ONLY` is an
+iOS option; Android lock/authentication behavior needs its own device tests.

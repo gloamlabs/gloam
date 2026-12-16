@@ -185,4 +185,38 @@ await test('confirmed memo revert retries only its notification', async () => {
   assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
   assert.equal(x.posted.filter(p => p.action === 'memo').length, 3);
 });
+await test('lagging RPC after a lost memo reply cannot repost; history catches up without repaying', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps);
+  const post = x.deps.relay!.post;
+  x.deps.relay!.post = async body => {
+    const reply = await post(body);
+    if (body.action === 'memo') throw Error('lost memo reply');
+    return reply;
+  };
+  const first = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(first.memosPending, 2);
+  assert.ok((await x.store.list())[0].parts.every(p => p.memoFromBlock === '100' && !p.memoHash));
+  const posted = x.posted.length;
+  x.deps.client = { ...x.client, getBlockNumber: async () => 99n, getLogs: async () => { throw Error('Should not scan an inverted range'); } } as unknown as PublicClient;
+  const stale = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(stale.memosPending, 2); assert.equal(x.posted.length, posted);
+  x.deps.client = x.client;
+  const caughtUp = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(caughtUp.memosPending, 0); assert.equal(x.posted.length, posted);
+  assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
+});
+await test('pruned memo history remains pending and does not resend money or notifications', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); x.failMemo(true);
+  await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  const posted = x.posted.length;
+  x.deps.client = { ...x.client, getLogs: async () => { throw Error('historical logs unavailable'); } } as unknown as PublicClient;
+  x.failMemo(false);
+  const unavailable = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(unavailable.memosPending, 2); assert.equal(unavailable.paidWei, '6');
+  assert.equal(x.posted.length, posted);
+  x.deps.client = x.client;
+  const recovered = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(recovered.memosPending, 0);
+  assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
+});
 console.log(`multi-send: ${tests} integration scenarios passed; no network calls or transactions`);

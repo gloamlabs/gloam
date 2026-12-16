@@ -140,6 +140,9 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       }
       const tip = await c.getBlockNumber({ cacheTime: 0 });
       const from = p.memoFromBlock === undefined ? tip : BigInt(p.memoFromBlock);
+      // A stale RPC head is not evidence that the earlier memo was never posted.
+      // Keep it pending until this provider can cover the saved recovery range.
+      if (tip < from) throw new Error('Payment notification history has not caught up. Try again later.');
       if (p.memoFromBlock === undefined) await save({ kind: 'memo-start', block: from.toString() });
       // Recover a lost relay reply from the exact encrypted memo, not just its payment id.
       const net = netFor(r);
