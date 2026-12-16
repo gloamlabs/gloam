@@ -37,7 +37,7 @@ import { lacksGasFunds, surelyNotSent, walletErrorForPeople } from "@/lib/wallet
 import { publicClientFor } from "@/lib/rhClient";
 
 import { isNoLimit } from "@gloamtrade/sdk";
-import { approveGasFor, arcUsdcGasReserve, gasFor, HASH_SCHEME, NATIVE_ASSET, SHIELD_GAS_LIMIT, SHIELD_BOUND_GAS_LIMIT, type LocalNote, assetLabel, dropUnsentNote, isNativeAsset, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
+import { approveGasFor, arcUsdcGasReserve, depositGasFor, HASH_SCHEME, NATIVE_ASSET, type LocalNote, assetLabel, dropUnsentNote, isNativeAsset, isShieldDeployed, makeNoteMaterial, markAllNotesRecovered, nativeGasReserve, saveLocalNote, shieldPoolAbi } from "@/lib/shield";
 import { makeBoundNotePoseidon } from "@/lib/notePoseidon";
 import {
   createTxLog,
@@ -747,7 +747,7 @@ export function ShieldView() {
         writeContract({
           ...call,
           abi: shieldPoolAbi,
-          gas: gasFor(note.chainId, SHIELD_BOUND_GAS_LIMIT),
+          gas: depositGasFor(note.chainId, true),
           chainId: networkNow.current.chainId,
         } as Parameters<typeof writeContract>[0]);
       } catch (err) {
@@ -783,7 +783,7 @@ export function ShieldView() {
     writeContract({
       ...call,
       abi: shieldPoolAbi,
-      gas: gasFor(note.chainId, SHIELD_GAS_LIMIT),
+      gas: depositGasFor(note.chainId, false),
       chainId: networkNow.current.chainId,
     } as Parameters<typeof writeContract>[0]);
   }
@@ -1411,7 +1411,7 @@ export function ShieldView() {
           )}
           {hash && !isSuccess && (
             <p className="mt-4 flex items-center justify-center gap-2 text-[13.5px] text-mute">
-              Submitted.
+              Waiting for network confirmation.
               <a
                 href={network.explorerTx(hash)}
                 target="_blank"

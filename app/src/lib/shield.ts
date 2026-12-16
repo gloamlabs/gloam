@@ -299,6 +299,17 @@ export function gasFor(chainId: number, limit: bigint): bigint | undefined {
   return pq > cap ? cap : pq;
 }
 
+/**
+ * A post-quantum deposit carries about 61 KB of calldata. Give Base and Ethereum
+ * a bounded limit so wallets need not estimate that large call after approval.
+ * The observed Base deposits used about 5.6M gas with an 8.5M limit. This does
+ * not bypass a wallet's separate simulation or broadcast service.
+ */
+export function depositGasFor(chainId: number, bound: boolean): bigint | undefined {
+  if (bound && movedToPq(chainId) && (chainId === 8453 || chainId === 1)) return 8_500_000n;
+  return gasFor(chainId, bound ? SHIELD_BOUND_GAS_LIMIT : SHIELD_GAS_LIMIT);
+}
+
 function fixedGasChain(chainId: number): boolean {
   return chainId === 46630 || chainId === 4663 || isElysiumFamilyChainId(chainId) || isBnbChainId(chainId) || isArcChainId(chainId);
 }
@@ -338,7 +349,7 @@ export const PQ_DEPOSIT_GAS = 6_000_000n;
  * has not moved.
  */
 export function nativeDepositGas(chainId: number): bigint {
-  const fixed = gasFor(chainId, SHIELD_BOUND_GAS_LIMIT);
+  const fixed = depositGasFor(chainId, true);
   if (fixed !== undefined) return fixed;
   return movedToPq(chainId) ? PQ_DEPOSIT_GAS : SHIELD_BOUND_GAS_LIMIT;
 }

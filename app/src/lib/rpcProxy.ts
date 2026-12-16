@@ -58,8 +58,12 @@ export const RPC_PROXY_METHODS: ReadonlySet<string> = new Set([
 /** Calls in one JSON-RPC batch. The browser's transport splits bigger batches. */
 export const RPC_PROXY_MAX_BATCH = 20;
 
-/** Bytes in one request body. A batch of reads with a proof's calldata fits well inside. */
-export const RPC_PROXY_MAX_BODY = 64 * 1024;
+/**
+ * Bytes in one request body. Hex doubles proof calldata: a deposit needs about
+ * 122 KB and a private send about 300 KB before the JSON envelope. Keep a bound
+ * while allowing a single post-quantum call or estimate (not 20 large proofs).
+ */
+export const RPC_PROXY_MAX_BODY = 512 * 1024;
 
 /**
  * The proxy's absolute URL for a chain, built from the page's own origin, or
