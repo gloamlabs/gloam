@@ -40,12 +40,13 @@ test("packaged jobs reproduce every path, authenticated note and spend, includin
   roots[0] = fromWord(rows[102]![3] as Uint8Array);
   const payee = openKeys(b.address, b.backup, run);
   const credited = await payee.replayAsync(await historyReader(run)(page));
-  assert.deepEqual(credited.notes.map(n => n.amount), [7000000n]);
+  // Received, not yet secured: incoming, not balance.
+  assert.deepEqual([credited.notes, credited.incoming.map(n => n.amount)], [[], [7000000n]]);
   assert.deepEqual(credited, payee.replay(await historyReader()(page)));
   const corrupt = (rows[102]![7] as Uint8Array).slice();
   corrupt[corrupt.length - 16] = corrupt[corrupt.length - 16]! ^ 1;
   rows[102] = [...original[102]!.slice(0, 7), corrupt];
-  assert.deepEqual((await payee.replayAsync(await historyReader(run)(page))).notes, []);
+  assert.deepEqual((await payee.replayAsync(await historyReader(run)(page))).incoming, []);
   rows[0] = [...original[0]!];
   rows[0]![3] = toWord(12n);
   await assert.rejects(historyReader(run)(page), /intermediate root/);

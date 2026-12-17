@@ -64,17 +64,100 @@ for (const value of [6000000n, 10000000n]) {
       root: tree.root(), nullifiers: [input.nullifier] });
     history.memos.push({ index: 1, commitment: payment.commitment, memo });
     assert.deepEqual(openKeys(from, a).recover(history), remainder ? [{ ...makeNote(remainder, asset, changeKey), index: 2 }] : []);
-    assert.deepEqual(openKeys(to, b).recover(history), [{ ...payment, index: 1 }]);
-    assert.deepEqual(openKeys(to, newBackup(to)).recover(history), []);
+    // Received, but its payer still knows the secret: incoming, not balance.
+    assert.deepEqual(openKeys(to, b).recover(history), []);
+    assert.deepEqual(openKeys(to, b).replay(history).incoming, [{ ...payment, index: 1 }]);
+    assert.equal(openKeys(to, b).replay(history).activity[0]!.status, "open");
+    assert.deepEqual(openKeys(to, newBackup(to)).replay(history).incoming, []);
     assert.throws(() => payee.recover({ ...history, passphrase: Networks.PUBLIC }));
-    assert.equal(payee.recover({ ...history, memos: [...history.memos, ...history.memos] }).length, 1);
+    assert.equal(payee.replay({ ...history, memos: [...history.memos, ...history.memos] }).incoming.length, 1);
     const corrupt = memo.slice();
     corrupt[corrupt.length - 8] = corrupt[corrupt.length - 8] === 65 ? 66 : 65;
-    assert.deepEqual(payee.recover({ ...history, memos: [{ index: 1, commitment: payment.commitment, memo: corrupt }] }), []);
+    assert.deepEqual(payee.replay({ ...history, memos: [{ index: 1, commitment: payment.commitment, memo: corrupt }] }).incoming, []);
+    // The payer spends it back before the payee secures it: nothing was received.
     spent.add(payment.nullifier);
-    assert.deepEqual(openKeys(to, b).recover(history), []);
+    const after = openKeys(to, b).replay(history);
+    assert.deepEqual([after.notes, after.incoming], [[], []]);
+    assert.deepEqual(after.activity.map(r => [r.label, r.status]), [["Received", "taken back"]]);
   });
 }
+
+/** A payer shields 10 and pays `value` to the payee in one note. Returns the history and both keys. */
+function paid(value = 6000000n) {
+  const from = account(), to = account();
+  const payer = openKeys(from, newBackup(from));
+  const backup = newBackup(to);
+  const payee = openKeys(to, backup);
+  const tree = new NoteTree(), spent = new Set<bigint>();
+  const history: History = { tree, spent, vault: vault.contract, passphrase: Networks.TESTNET, memos: [], events: [], withdrawals: [] };
+  const input = payer.deposit(asset, 10000000n, 0);
+  tree.insert(input.commitment);
+  history.events.push({ kind: "shield", index: 0, ledger: vault.ledger + 1, leaves: [input.commitment], root: tree.root(), nullifiers: [],
+    deposit: { from, amount: input.amount, asset } });
+  const payment = makeNote(value, asset);
+  const changeKey = payer.changeKey(input.nullifier, payment.commitment);
+  const change = poseidon3(changeKey, input.amount - value, input.assetInput);
+  const memo = payer.seal(payment, payee.tag, change, input.amount - value);
+  const move = (nullifier: bigint, leaves: [bigint, bigint], memo: Uint8Array) => {
+    const index = tree.size;
+    leaves.forEach(l => tree.insert(l));
+    spent.add(nullifier);
+    history.events.push({ kind: "transfer", index, ledger: vault.ledger + 2 + history.events.length, leaves, root: tree.root(), nullifiers: [nullifier] });
+    history.memos.push({ index, commitment: leaves[0], memo });
+    return index;
+  };
+  const index = move(input.nullifier, [payment.commitment, change], memo);
+  return { history, payer, payee, restore: () => openKeys(to, backup), to, from, payment: { ...payment, index }, move };
+}
+
+/** The payee's securing move, as flow.ts builds it. */
+function secureMove(payee: ReturnType<typeof openKeys>, payment: ReturnType<typeof makeNote>) {
+  const fresh = payee.secured(payment);
+  const secret = payee.changeKey(payment.nullifier, fresh.commitment);
+  const change = poseidon3(secret, 0n, payment.assetInput);
+  return { fresh, change, memo: payee.seal(fresh, payee.tag, change, 0n, payment.nullifier) };
+}
+
+test("a received payment becomes balance only once secured, and the move is not a send", () => {
+  const { history, payee, restore, payment, move } = paid();
+  const { fresh, change, memo } = secureMove(payee, payment);
+  assert.notEqual(fresh.secret, payment.secret);
+  assert.equal(payee.secured(payment).commitment, fresh.commitment, "the same note every time");
+  const index = move(payment.nullifier, [fresh.commitment, change], memo);
+  for (const keys of [payee, restore()]) {
+    const view = keys.replay(history);
+    assert.deepEqual(view.notes, [{ ...fresh, index }]);
+    assert.deepEqual(view.incoming, []);
+    assert.deepEqual(view.activity.map(r => [r.label, r.amount, r.status]), [["Received", payment.amount, "final"]]);
+  }
+});
+
+test("a note only counts as secured when this backup made it and its send spent that payment", () => {
+  const { history, payee, payment, move } = paid();
+  // Right marker, wrong secret: what a payer who cannot derive the secured secret would write.
+  const fake = makeNote(payment.amount, asset);
+  move(makeNote(1n, asset).nullifier, [fake.commitment, 1n], payee.seal(fake, payee.tag, 1n, 0n, payment.nullifier));
+  // Right secret, but its send spent some other note.
+  const look = payee.secured(payment);
+  move(makeNote(2n, asset).nullifier, [look.commitment, 2n], payee.seal(look, payee.tag, 2n, 0n, payment.nullifier));
+  const view = payee.replay(history);
+  assert.deepEqual(view.notes, []);
+  assert.deepEqual(view.incoming.map(n => n.commitment).sort(), [payment.commitment, fake.commitment, look.commitment].sort());
+  assert.ok(view.activity.every(r => r.label === "Received" && r.status === "open"));
+  assert.throws(() => payee.seal(look, paid().payee.tag, 2n, 0n, payment.nullifier), /only to this backup/);
+});
+
+test("a payment its payer cashes out elsewhere reads taken back, not cashed out", () => {
+  const { history, payee, payment, to } = paid();
+  history.withdrawals.push({ ledger: vault.ledger + 9, nullifier: payment.nullifier, asset, to: account(), amount: payment.amount, fee: 0n });
+  (history.spent as Set<bigint>).add(payment.nullifier);
+  const view = payee.replay(history);
+  assert.deepEqual([view.notes, view.incoming], [[], []]);
+  assert.deepEqual(view.activity.map(r => [r.label, r.status]), [["Received", "taken back"]]);
+  // Cashed out to the payee's own account instead: final.
+  history.withdrawals[0] = { ...history.withdrawals[0]!, to };
+  assert.deepEqual(payee.replay(history).activity.map(r => [r.label, r.status]), [["Cashed out", undefined], ["Received", "final"]]);
+});
 
 test("a proof for another amount is rejected before signing", async () => {
   const note = makeNote(1n, asset);
@@ -118,7 +201,7 @@ test("persistent records reconstruct two-input payment, change and both withdraw
     inputs.map(n => toWord(n.nullifier)), memo]);
   const read = () => readHistory(async () => [rows.length, root, [...rows].reverse(), toWord(0n)]);
   const sent = await read();
-  assert.deepEqual(openKeys(to, b).recover(sent), [{ ...payment, index: 2 }]);
+  assert.deepEqual(openKeys(to, b).replay(sent).incoming, [{ ...payment, index: 2 }]);
   assert.deepEqual(openKeys(from, a).recover(sent), [{ ...change, index: 3 }]);
   rows.push(["Withdrawal", start + 3, toWord(payment.nullifier), asset, to, 7n, 0n]);
   rows.push(["Withdrawal", start + 4, toWord(change.nullifier), asset, from, 3n, 0n]);
@@ -130,7 +213,8 @@ test("persistent records reconstruct two-input payment, change and both withdraw
   assert.deepEqual(outgoing.activity.map(r => [r.label, r.amount]),
     [["Cashed out", 3n], ["Sent", 7n], ["Shielded", 6n], ["Shielded", 4n]]);
   assert.equal(outgoing.activity[1]!.inputs, 2);
-  assert.deepEqual(openKeys(to, b).replay(final).activity.map(r => r.label), ["Cashed out", "Received"]);
+  // Cashed out whole to the payee's own account: final.
+  assert.deepEqual(openKeys(to, b).replay(final).activity.map(r => [r.label, r.status]), [["Cashed out", undefined], ["Received", "final"]]);
   assert.equal(openKeys(to, newBackup(to)).replay(final).activity.length, 0);
   rows.push(rows[4]!);
   await assert.rejects(read(), /history/);

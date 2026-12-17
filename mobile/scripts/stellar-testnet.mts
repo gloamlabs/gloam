@@ -37,6 +37,7 @@ async function participant() {
     run: async (intent: Intent) => {
       const hash = await execute({ keys, intent, prove, signal, progress: console.log,
         pending: (h, stage) => { console.log(stage ? "stage" : intent.kind, h); } }, sign);
+      assert.ok(hash, "confirmed by its own transaction");
       const tx = await rpcRead(() => server.getTransaction(hash), signal);
       assert.equal(tx.status, "SUCCESS");
       return tx;
@@ -70,7 +71,16 @@ const funded = await scan(payer.keys);
 assert.deepEqual(funded.map(n => n.amount), deposits);
 assert.deepEqual(await scan(payer.restore()), funded);
 await payer.run({ kind: "send", inputs: pair ? 2 : 1, amount: pair ? 7000000n : 6000000n, symbol, tag: payee.restore().tag });
-for (const [person, amount] of [[payee,pair ? 7000000n : 6000000n],[payer,pair ? 3000000n : 4000000n]] as const) {
+// A received payment is not balance until secured: its payer still knows the note's secret.
+const paidAmount = pair ? 7000000n : 6000000n;
+const arrived = await statement(payee.keys);
+assert.deepEqual([arrived.notes, arrived.incoming.map(n => n.amount)], [[], [paidAmount]]);
+assert.deepEqual(arrived.activity.map(r => [r.label, r.status]), [["Received", "open"]]);
+await payee.run({ kind: "secure", amount: paidAmount, symbol, commitment: arrived.incoming[0]!.commitment });
+const secured = await statement(payee.restore());
+assert.deepEqual([secured.notes.map(n => n.amount), secured.incoming], [[paidAmount], []]);
+assert.notEqual(secured.notes[0]!.commitment, arrived.incoming[0]!.commitment);
+for (const [person, amount] of [[payee, paidAmount],[payer,pair ? 3000000n : 4000000n]] as const) {
   const notes = await scan(person.keys);
   assert.deepEqual(await scan(person.restore()), notes);
   assert.deepEqual(notes.map(n => n.amount), [amount]);
@@ -85,10 +95,11 @@ for (const [person, amount] of [[payee,pair ? 7000000n : 6000000n],[payer,pair ?
   assert.equal(restored.notes.length, 0);
   assert.deepEqual(restored.activity.map(r => r.label), person === payer
     ? ["Cashed out", "Sent", ...deposits.map(() => "Shielded")] : ["Cashed out", "Received"]);
+  if (person === payee) assert.equal(restored.activity[1]!.status, "final");
   if (person === payer) {
     assert.equal(restored.activity[1]!.inputs, pair ? 2 : 1);
     assert.equal(restored.activity[1]!.amount, pair ? 7000000n : 6000000n);
   }
 }
 assert.equal(await balance(TEST_VAULT.contract), start);
-console.log(symbol, pair ? "two notes" : "single note", "verified shield, recipient payment, change, both cash-outs and no spendable notes after restore");
+console.log(symbol, pair ? "two notes" : "single note", "verified shield, recipient payment, securing it, change, both cash-outs and no spendable notes after restore");

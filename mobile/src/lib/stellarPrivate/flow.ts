@@ -12,7 +12,8 @@ import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
 import { HistoryChanged, historyReader } from "./history";
 import { recipient, type Keys } from "./keys";
-import { makeNote } from "./note";
+import { makeNote, type Note } from "./note";
+import type { MerklePath } from "./tree";
 import { poseidon3 } from "./poseidon";
 import { confirmOnce } from "./confirmation";
 import { Prover, type RunProof } from "./prover";
@@ -27,7 +28,8 @@ const assetLimit = 10n * cap;
 export type SymbolName = keyof typeof TEST_VAULT.assets;
 export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "send"; symbol: SymbolName; amount: bigint; tag: string; inputs: 1 | 2 } |
-  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint };
+  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint } |
+  { kind: "secure"; symbol: SymbolName; commitment: bigint; amount: bigint };
 export type Request = {
   keys: Keys; intent: Intent; signal: AbortSignal; prove: RunProof;
   progress: (label: string) => void;
@@ -149,12 +151,17 @@ export async function execute(request: Request, sign: SignTrust) {
     const { proof } = await prover.shield(note);
     return submit(request, sign, "shield", [addr(address), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
-  const available = (await keys.replayAsync(history, signal)).notes.filter(n => n.asset === asset);
-  const selected = intent.kind === "cash"
-    ? available.filter(n => n.commitment === intent.commitment && n.amount === amount)
+  const view = await keys.replayAsync(history, signal);
+  const available = view.notes.filter(n => n.asset === asset);
+  // A received payment that is not yet secured can be secured, or cashed out whole (which also
+  // makes it final). It is never used to pay someone else.
+  const incoming = view.incoming.filter(n => n.asset === asset);
+  const selected = intent.kind === "cash" || intent.kind === "secure"
+    ? (intent.kind === "cash" ? [...available, ...incoming] : incoming).filter(n => n.commitment === intent.commitment && n.amount === amount)
     : selectNotes(available, asset, amount);
-  if (!selected.length || selected.length !== (intent.kind === "cash" ? 1 : intent.inputs))
-    throw new WalletError("Available notes changed. Refresh and review the payment again.");
+  if (!selected.length || selected.length !== (intent.kind === "send" ? intent.inputs : 1))
+    throw new WalletError(intent.kind === "secure" ? "This payment changed. Refresh to see whether it is still open."
+      : "Available notes changed. Refresh and review the payment again.");
   const inputs = selected.map(note => ({ note, path: history.tree.path(note.index!) }));
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
@@ -165,6 +172,7 @@ export async function execute(request: Request, sign: SignTrust) {
     const parts = await stage(request, sign, proof);
     return submit(request, sign, "unshield", [...parts, word(root), word(note.nullifier), addr(asset), addr(address), units(note.amount)]);
   }
+  if (intent.kind === "secure") return secure(request, sign, root, note, path);
   if (intent.kind !== "send") throw new WalletError("Unsupported payment.");
   recipient(intent.tag);
   if (intent.tag.trim() === keys.tag) throw new WalletError("Choose a different recipient.");
@@ -184,4 +192,27 @@ export async function execute(request: Request, sign: SignTrust) {
   const { proof } = await prover.transfer({ root, input: note, path, payment, change, memo });
   const parts = await stage(request, sign, proof);
   return submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(payment.commitment), word(change.commitment), bytes(memo)]);
+}
+
+// Move a received payment into the note only this backup can spend (keys.secured), with zero
+// change, sealed back to this backup. Its payer can take it back until this lands, so a failed
+// move is settled from the vault history: secured if ours landed, taken back if the payer's did.
+async function secure(request: Request, sign: SignTrust, root: bigint, note: Note, path: MerklePath) {
+  const { keys, signal } = request;
+  const fresh = keys.secured(note);
+  const secret = keys.changeKey(note.nullifier, fresh.commitment);
+  const change = { secret, asset: note.asset, amount: 0n, commitment: poseidon3(secret, 0n, note.assetInput) };
+  const memo = keys.seal(fresh, keys.tag, change.commitment, 0n, note.nullifier);
+  const { proof } = await new Prover(request.prove).transfer({ root, input: note, path, payment: fresh, change, memo });
+  try {
+    const parts = await stage(request, sign, proof);
+    return await submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(fresh.commitment), word(change.commitment), bytes(memo)]);
+  } catch (err) {
+    if (signal.aborted) throw err;
+    const after = await statement(keys, signal).catch(() => null);
+    if (after?.notes.some(n => n.commitment === fresh.commitment)) return null;
+    if (after && !after.incoming.some(n => n.nullifier === note.nullifier))
+      throw new WalletError("The sender took this payment back before it was secured. Nothing was received.");
+    throw err;
+  }
 }
