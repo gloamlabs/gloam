@@ -10,5 +10,7 @@ const SIGN_IN_RETURN = /^gloam:\/\/.*[?&#](state|id_token|code)=/i;
 
 export function redirectSystemPath({ path }: { path: string; initial: boolean }): string {
   // Empty: expo-router doesn't navigate, and the waiting sign-in reads the URL itself.
+  // Balance returns are consumed only by the Home screen with a matching in-memory request.
+  if (/^(?:gloam:\/\/)?\/?balance-sync\/?(?:#|$)/i.test(path)) return '';
   return SIGN_IN_RETURN.test(path) ? '' : path;
 }

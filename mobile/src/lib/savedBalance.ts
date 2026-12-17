@@ -5,12 +5,13 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, hexToBytes, utf8ToBytes as utf8, bytesToUtf8 } from '@noble/hashes/utils.js';
-import { base64 } from '@scure/base';
+import { base64, base64urlnopad } from '@scure/base';
 import assets from './balanceAssets.json';
 
 const host = 'https://www.gloam.trade';
 const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 export type SavedBalance = {
+  fromWeb?: boolean;
   owner: string;
   savedAt: number;
   partial: boolean;
@@ -136,4 +137,51 @@ export async function readSavedBalance(client: Reader, organizationId: string, o
     } finally { key.fill(0); }
   }
   return null;
+}
+
+// A short-lived view of web Home for passkey and legacy backups. The
+// browser receives only a random challenge. It signs the same fixed message
+// to encrypt display rows. No wallet signature travels through a URL.
+export async function createViewRequest(client: Reader, organizationId: string, owner: string) {
+  if (!/^0x[0-9a-f]{40}$/i.test(owner)) throw Error('Invalid account');
+  const request = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  const message = ['Gloam mobile balance view v1', owner.toLowerCase(), request,
+    'Encrypt one read-only balance snapshot for my phone. No payments or approvals.'].join('\n');
+  const aad = utf8(message);
+  const payload = bytesToHex(keccak_256(utf8('\x19Ethereum Signed Message:\n' + aad.length + message)));
+  const sig = await client.signRawPayload({ organizationId, signWith: owner, payload,
+    encoding: 'PAYLOAD_ENCODING_HEXADECIMAL', hashFunction: 'HASH_FUNCTION_NO_OP' });
+  const r = scalar(sig.r), s = scalar(sig.s);
+  const rs = hexToBytes([r, s > order / 2n ? order - s : s].map(n => n.toString(16).padStart(64, '0')).join(''));
+  const key = sha256(rs);
+  rs.fill(0);
+  const expires = Date.now() + 180000;
+  let active = true;
+  const close = () => { active = false; key.fill(0); };
+  return {
+    url: host + '/app#gloam-view=' + request,
+    close,
+    receive(url: string): SavedBalance | null {
+      const prefix = 'gloam://balance-sync#' + request + '.';
+      if (!active || !url.startsWith(prefix)) return null;
+      try {
+        if (Date.now() > expires || url.length > prefix.length + 8192) throw Error('Expired or invalid view');
+        const raw = base64urlnopad.decode(url.slice(prefix.length));
+        const plain = gcm(key, raw.slice(0, 12), aad).decrypt(raw.slice(12));
+        try {
+          const { at, rows } = JSON.parse(bytesToUtf8(plain));
+          if (!Number.isSafeInteger(at) || Math.abs(Date.now() - at) > 180000 ||
+              !Array.isArray(rows) || !rows.length || rows.length > 100) throw Error('Invalid view');
+          const lines = rows.map(([chain, symbol, quantity, usd]) => {
+            const network = assets.find(n => n.id === chain)?.name;
+            if (!network || typeof symbol !== 'string' || !/^[a-zA-Z0-9._$-]{1,32}$/.test(symbol) ||
+                typeof quantity !== 'string' || !/^\d{1,78}(\.\d{1,36})?$/.test(quantity) ||
+                (usd !== null && (!Number.isFinite(usd) || usd < 0))) throw Error('Invalid holding');
+            return { network, symbol, quantity, usd };
+          });
+          return { owner, fromWeb: true, savedAt: at, partial: lines.some(l => l.usd == null), lines };
+        } finally { plain.fill(0); }
+      } finally { close(); }
+    },
+  };
 }

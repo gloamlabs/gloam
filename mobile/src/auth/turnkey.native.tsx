@@ -95,6 +95,9 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
           })
         : undefined,
       address: owner,
+      createView: owner && organizationId && client && tk.clientState === ClientState.Ready
+        ? async () => (await import('@/lib/savedBalance')).createViewRequest(client, organizationId, owner)
+        : undefined,
       readBalance: owner && organizationId && client && tk.clientState === ClientState.Ready
         ? async signal => (await import('@/lib/savedBalance')).readSavedBalance(client, organizationId, owner, signal)
         : undefined,

@@ -41,7 +41,9 @@ npx expo run:ios --device
 
 Xcode signs it with your Apple Developer team (Xcode > Settings > Accounts). It has to be the paid team: the app asks for Sign in with Apple and the gloam.trade passkey domain, which a free Apple ID can't sign.
 
-With the Turnkey IDs configured, choose **Load private balance** on Home. This signs the fixed web wallet recovery message, fetches the encrypted backup and opens it locally. Only summary amounts stay in memory across tabs. Refresh reads the latest saved copy. The reader never writes a backup or submits transactions.
+**Sync from web** opens www.gloam.trade in the default browser with a random request in the fragment. When the matching embedded wallet shows the expected holdings, tap **Send balance to my app**. Each side signs a one-use balance message. Only encrypted amounts come back using the app scheme. The request expires in three minutes and is lost on app termination. No passkey or backup export is needed. This route requires the same embedded account in both apps and deterministic signatures. The timestamp is when the browser assembled the view. Sync again for changes.
+
+Alternatively, choose **Load wallet backup** on Home. This signs the fixed web wallet recovery message, fetches the encrypted backup and opens it locally. Only summary amounts stay in memory across tabs. Refresh reads the latest saved copy. The reader never writes a backup or submits transactions.
 
 The snapshot covers recognized vaults and assets in `src/lib/balanceAssets.json`. Keep these addresses, symbols and decimals in step with the web registry. It supports the web v2 wallet message with both key derivations. Passkey-only and original-message backups, Solana, Starknet, public wallets and transaction history are outside this view. It does not verify spends after the backup. Check the web wallet before spending. Missing backups or prices must never become zero balances.
 

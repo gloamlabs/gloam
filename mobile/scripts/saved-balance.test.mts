@@ -73,3 +73,28 @@ test('lookup failures, cancellation and tampering never return an empty wallet',
   controller.abort();
   await assert.rejects(read(controller.signal), /Canceled/);
 });
+
+test('web Home handoff is encrypted, one-use and scoped to a pending request', async () => {
+  const { createViewRequest } = await import('../src/lib/savedBalance.ts');
+  const { createHash } = await import('node:crypto');
+  const wallet = { async signRawPayload() { return { r: '1', s: '2' }; } };
+  const session = await createViewRequest(wallet, 'test', owner);
+  const nonce = session.url.split('=')[1];
+  assert.match(session.url, /^https:\/\/www\.gloam\.trade\/app#gloam-view=[0-9a-f]{64}$/);
+  const aad = ['Gloam mobile balance view v1', owner, nonce,
+    'Encrypt one read-only balance snapshot for my phone. No payments or approvals.'].join('\n');
+  const iv = randomBytes(12);
+  const key = createHash('sha256').update(Buffer.from('1'.padStart(64,'0')+'2'.padStart(64,'0'),'hex')).digest();
+  const aes = createCipheriv('aes-256-gcm', key, iv);
+  aes.setAAD(Buffer.from(aad));
+  const at = Date.now();
+  const input = JSON.stringify({ at, rows:[[8453,'USDC','123.45',123.45]] });
+  const blob = Buffer.concat([iv, aes.update(input), aes.final(), aes.getAuthTag()]).toString('base64url');
+  const answer = 'gloam://balance-sync#' + nonce + '.' + blob;
+  const other = await createViewRequest(wallet,'test',owner);
+  assert.equal(other.receive(answer), null);
+  assert.throws(() => other.receive(answer.replace(nonce,other.url.split('=')[1])));
+  assert.deepEqual(session.receive(answer),{ owner, fromWeb:true, savedAt:at, partial:false,
+    lines:[{network:'Base',symbol:'USDC',quantity:'123.45',usd:123.45}] });
+  assert.equal(session.receive(answer), null);
+});
