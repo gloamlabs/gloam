@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { PQ_EVERY_MAINNET, PQ_MAINNET, PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
 import { SWAPS_PAUSED_SENTENCE, pqSwapsLiveAnywhere, swapsPausedForMove } from "@/lib/vaultSwap";
 import Link from "next/link";
@@ -388,8 +389,10 @@ export default function SecurityPage() {
               ` BNB Chain's ${PQ_MAINNET ? "original " : ""}vault went live after the review too, built from the same reviewed files and owned the same way.`}
             {ARC_ENABLED &&
               " Arc's vault went live after the review too, built from the same reviewed files. Its owner is VaultOwnerGuardArc, the same guard without the sweep, which the review did not cover."}
+            {ARBITRUM_ENABLED &&
+              " Arbitrum One's vault went live after the review too, built from the same reviewed files and owned by a VaultOwnerGuard from its deploy, which the review did not cover."}
             {PQ_MAINNET &&
-              ` Each post-quantum vault is built from the same reviewed files, and its bytecode matches the original vault's on the same chain${ARC_ENABLED ? " (Arc has no original vault: its vault's bytecode matches the others')" : ""}. Its proof checkers are new, and the review did not cover them.`}
+              ` Each post-quantum vault is built from the same reviewed files, and its bytecode matches the original vault's on the same chain${ARC_ENABLED && ARBITRUM_ENABLED ? " (Arc and Arbitrum One have no original vault: their vaults' bytecode matches the others')" : ARC_ENABLED ? " (Arc has no original vault: its vault's bytecode matches the others')" : ARBITRUM_ENABLED ? " (Arbitrum One has no original vault: its vault's bytecode matches the others')" : ""}. Its proof checkers are new, and the review did not cover them.`}
           </p>
           <Link href="/verify#contracts" className="gl-arrowlink mt-5">
             Check the contracts <span aria-hidden>→</span>

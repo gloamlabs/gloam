@@ -35,7 +35,8 @@ import {PQUnshieldVerifier} from "../src/verifiers/pq/PQUnshieldVerifier.sol";
  *   forge script script/DeployPQVerifiers.s.sol:DeployPQVerifiers --rpc-url $RPC_URL --broadcast --slow
  * A run that stops part way resumes with the same command plus --resume.
  *
- * Arc (DEPLOY-ARC.md) runs this too, after PoseidonT3 and before its vault.
+ * Arc (DEPLOY-ARC.md) and Arbitrum One (DEPLOY-ARBITRUM.md) run this too, after PoseidonT3 and
+ * before their vault.
  *
  * Gas, measured on forks (contracts/test/fork/PQMigrateFork.t.sol): 17
  * transactions; 13 data contracts, 5.4M gas each at most (25.5M on Tempo: use
@@ -97,7 +98,7 @@ contract DeployPQVerifiers is PQVaultDeploy {
     }
 
     function _planHasChain(uint256 id) internal view returns (bool) {
-        string[11] memory keys = [
+        string[12] memory keys = [
             "base-sepolia",
             "ethereum-sepolia",
             "robinhood-testnet",
@@ -108,7 +109,8 @@ contract DeployPQVerifiers is PQVaultDeploy {
             "ethereum-mainnet",
             "bnb-mainnet",
             "elysium-mainnet",
-            "arc-mainnet"
+            "arc-mainnet",
+            "arbitrum-mainnet"
         ];
         for (uint256 i = 0; i < keys.length; i++) {
             if (_plan(keys[i]).chainId == id) return true;

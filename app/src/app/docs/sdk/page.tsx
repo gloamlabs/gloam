@@ -6,6 +6,7 @@ import { pqSwapsLiveAnywhere, swapMainnets, swapsPausedForMove } from "@/lib/vau
 import { ELYSIUM, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
 import { ARC } from "@/lib/arc";
+import { ARBITRUM } from "@/lib/arbitrum";
 import { CASH_OUT_FEE_BPS, CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
@@ -24,6 +25,8 @@ const MAINNET_IDS = [
   ...(BNB ? [`BNB Chain ${BNB.chainId}`] : []),
   // Arc, only while it is on (lib/arc.ts)
   ...(ARC ? [`Arc ${ARC.chainId}`] : []),
+  // Arbitrum One, only while it is on (lib/arbitrum.ts)
+  ...(ARBITRUM ? [`Arbitrum One ${ARBITRUM.chainId}`] : []),
 ].join(", ");
 const MAINNET_CHAIN_IDS = [
   4663,
@@ -33,6 +36,7 @@ const MAINNET_CHAIN_IDS = [
   ...(ELYSIUM ? [ELYSIUM.chainId] : []),
   ...(BNB ? [BNB.chainId] : []),
   ...(ARC ? [ARC.chainId] : []),
+  ...(ARBITRUM ? [ARBITRUM.chainId] : []),
 ].join(" · ");
 
 export const metadata: Metadata = {

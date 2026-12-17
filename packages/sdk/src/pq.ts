@@ -15,7 +15,7 @@
  * in, and the move router next to it. Until a chain has a pool and a block,
  * nothing here offers a new vault there.
  *
- * A chain born post-quantum (PQ_ONLY_CHAIN_IDS: Arc) never had a Groth16 vault:
+ * A chain born post-quantum (PQ_ONLY_CHAIN_IDS: Arc, Arbitrum One) never had a Groth16 vault:
  * its one vault is the post-quantum vault, with no old vault and no move router,
  * so every vault there proves post-quantum, whatever a switch says.
  *
@@ -28,6 +28,7 @@
 import { bytesToHex, encodeAbiParameters, hexToBytes, isAddress, keccak256, type Address, type Hex } from "viem";
 import type { PoolCircuit } from "./constants.js";
 import { ARC_MAINNET, ARC_MAINNET_CHAIN_ID } from "./arc.js";
+import { ARBITRUM_MAINNET, ARBITRUM_MAINNET_CHAIN_ID } from "./arbitrum.js";
 
 /** How a vault's proofs are made: Groth16 on BN254 (the old vaults) or the hash-based post-quantum system (the new ones). */
 export type ProofSystem = "groth16" | "pq";
@@ -43,10 +44,11 @@ export type PqVault = { pool: Address; deployBlock: bigint; router: Address | nu
 
 /**
  * Chains whose only Gloam vault is a post-quantum one (born post-quantum: no old
- * vault, no move router, nothing to move). Arc mainnet (5042) launches this way
- * (DEPLOY-ARC.md). On these chains a vault is never Groth16.
+ * vault, no move router, nothing to move). Arc mainnet (5042, DEPLOY-ARC.md) and
+ * Arbitrum One (42161, DEPLOY-ARBITRUM.md) launch this way. On these chains a vault
+ * is never Groth16.
  */
-export const PQ_ONLY_CHAIN_IDS: ReadonlySet<number> = new Set([ARC_MAINNET_CHAIN_ID]);
+export const PQ_ONLY_CHAIN_IDS: ReadonlySet<number> = new Set([ARC_MAINNET_CHAIN_ID, ARBITRUM_MAINNET_CHAIN_ID]);
 
 /** True on a chain whose only Gloam vault proves post-quantum (PQ_ONLY_CHAIN_IDS). */
 export function isPqOnlyChain(chainId: number): boolean {
@@ -74,6 +76,9 @@ export const PQ_VAULTS: Record<number, PqVaultInput> = {
   // Arc mainnet, born post-quantum: its one vault, from ARC_MAINNET (src/arc.ts, written by
   // contracts/arc-mainnet-after-deploy.sh), with no move router since there is no old vault.
   [ARC_MAINNET_CHAIN_ID]: { pool: ARC_MAINNET.pool, deployBlock: ARC_MAINNET.deployBlock, router: null },
+  // Arbitrum One, born post-quantum: its one vault, from ARBITRUM_MAINNET (src/arbitrum.ts, written
+  // by contracts/arbitrum-mainnet-after-deploy.sh), with no move router.
+  [ARBITRUM_MAINNET_CHAIN_ID]: { pool: ARBITRUM_MAINNET.pool, deployBlock: ARBITRUM_MAINNET.deployBlock, router: null },
   // Base Sepolia (testnet)
   84532: { pool: "0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c", deployBlock: 69176321, router: "0x0d717ffed340fec88c3db612c49c830ae9c974ab" },
   // Ethereum Sepolia (testnet)
@@ -293,7 +298,7 @@ export function networkVaults(
   net: { chainId: number; pool: Address; deployBlock: bigint },
   table: Record<number, PqVaultInput> = PQ_VAULTS
 ): { current: VaultView; legacy: VaultView | null; router: Address | null } {
-  // Born post-quantum (Arc): the network's own vault is the post-quantum one, with nothing older.
+  // Born post-quantum (Arc, Arbitrum One): the network's own vault is the post-quantum one, with nothing older.
   if (isPqOnlyChain(net.chainId)) {
     return { current: { pool: net.pool, deployBlock: net.deployBlock, proofSystem: "pq" }, legacy: null, router: null };
   }

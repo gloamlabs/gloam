@@ -76,6 +76,7 @@ const { SHOW_TESTNETS } = await import("../src/lib/showTestnets");
 const { ELYSIUM } = await import("../src/lib/elysium");
 const { BNB } = await import("../src/lib/bnb");
 const { ARC } = await import("../src/lib/arc");
+const { ARBITRUM } = await import("../src/lib/arbitrum");
 const { PQ_VAULTS } = await import("@gloamtrade/sdk");
 const { createSession, SESSION_COOKIE } = await import("../src/lib/partnersAuth");
 const { PUT: accountPut } = await import("../src/app/api/partners/account/route");
@@ -114,6 +115,7 @@ await test("fee addresses: one field per chain people can pick, in the app's own
   assert.equal(families.includes("elysium"), ELYSIUM !== null, "Elysium listed exactly while it is on");
   assert.equal(families.includes("bnb"), BNB !== null, "BNB Chain listed exactly while it is on");
   assert.equal(families.includes("arc"), ARC !== null, "Arc listed exactly while it is on");
+  assert.equal(families.includes("arbitrum"), ARBITRUM !== null, "Arbitrum One listed exactly while it is on");
   for (const c of chains) {
     assert.ok(c.networks.length > 0);
     for (const k of c.networks) {

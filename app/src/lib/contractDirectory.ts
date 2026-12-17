@@ -25,6 +25,7 @@ import { swapPqLive, swapRoutersOn } from "./vaultSwap";
 import { ELYSIUM_FLAG, ELYSIUM_TESTNET_FLAG } from "./elysium";
 import { BNB_FLAG } from "./bnb";
 import { ARC_FLAG } from "./arc";
+import { ARBITRUM_FLAG } from "./arbitrum";
 import { SHOW_TESTNETS } from "./showTestnets";
 import { GLOAM_NAMES_ADDRESS, NAMES_PQ_ADDRESS } from "./gloamNames";
 import { GLOAM_NAMES_DEPLOY_BLOCK } from "./nameStats";
@@ -123,6 +124,18 @@ export const BORN_GUARDED: Partial<
     controller: GLOAM_OWNER_SAFE,
     controllerIsSafe: true,
   },
+  // Arbitrum One, planned (contracts/deployments/arbitrum-mainnet.json), born post-quantum: the
+  // same deployer at nonce 0, so the same PoseidonT3 and the same vault (nonce 22) as Arc; its
+  // guard is the stock VaultOwnerGuard at nonce 29 (ETH is a real native coin there, so the sweep
+  // of coin sent by mistake stays). Shown only while Arbitrum One's flag is on.
+  "arbitrum-mainnet": {
+    deployer: "0xec9993765e249e8e9DC677B7BCB61F78b31c6b60",
+    poseidon: "0x62c435CE6886fa91e3b0e91500c6dC9219723457",
+    guard: "0x984277ab3BF691b1d52CA3d08a826f674354047c",
+    // The Gloam Owner Safe (2 of 3), replayed on Arbitrum One at its address on the other chains.
+    controller: GLOAM_OWNER_SAFE,
+    controllerIsSafe: true,
+  },
 };
 
 /**
@@ -217,6 +230,8 @@ const MAINNET_ORDER: readonly NetworkKey[] = [
   ...(BNB_FLAG ? (["bnb-mainnet"] as const) : []),
   // Arc, only while its flag is on (lib/arc, off by default): listed as next until its pool is in.
   ...(ARC_FLAG ? (["arc-mainnet"] as const) : []),
+  // Arbitrum One, only while its flag is on (lib/arbitrum, off by default): listed as next until its pool is in.
+  ...(ARBITRUM_FLAG ? (["arbitrum-mainnet"] as const) : []),
 ];
 const TESTNET_ORDER: readonly NetworkKey[] = [
   "robinhood",

@@ -56,7 +56,7 @@ export const PQ_MOVED_NAMES = andList(PQ_MOVED_NETS.map((n) => n.label));
 /** True when every mainnet that had an old vault moved (the born post-quantum ones never had one). */
 export const PQ_EVERY_MOVED = PQ_MOVED_NETS.length > 0 && PQ_MOVED_NETS.length + BORN_PQ_NETS.length === MAINNETS.length;
 
-/** The mainnets born post-quantum, as words: "Arc" once it is on. "" when none. */
+/** The mainnets born post-quantum, as words: "Arc and Arbitrum One" once they are on. "" when none. */
 export const PQ_BORN_NAMES = andList(BORN_PQ_NETS.map((n) => n.label));
 
 /** The testnets that moved, as words: "Base Sepolia". "" when none did. */

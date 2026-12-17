@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ELYSIUM, ELYSIUM_LIVE_SINCE } from "@/lib/elysium";
 import { BNB, BNB_LIVE_SINCE } from "@/lib/bnb";
 import { ARC, ARC_LIVE_SINCE } from "@/lib/arc";
+import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "@/lib/arbitrum";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
@@ -36,7 +37,8 @@ export default function DisclosuresPage() {
         the pools on Base and Ethereum
         {ELYSIUM ? `, and since ${ELYSIUM_LIVE_SINCE} the pool on Elysium, a new chain with one sequencer at launch` : ""}
         {BNB ? `, and since ${BNB_LIVE_SINCE} the pool on BNB Chain` : ""}
-        {ARC ? `, and since ${ARC_LIVE_SINCE} the pool on Arc` : ""}.
+        {ARC ? `, and since ${ARC_LIVE_SINCE} the pool on Arc` : ""}
+        {ARBITRUM ? `, and since ${ARBITRUM_LIVE_SINCE} the pool on Arbitrum One` : ""}.
         The contracts were reviewed internally before launch. Kann Audits then
         reviewed the vault contracts (<Link href="/security">report, 1 November
         2026</Link>) and found no Critical, High or Medium issues.
@@ -55,7 +57,8 @@ export default function DisclosuresPage() {
         cashes out or swaps to USDG.
         {ELYSIUM ? " On Elysium, USDC is capped at 500 per deposit and 25,000 in total, HYPE at 12 and 600, KNTQ at 1,400 and 70,000, and CLOAK at 10,000,000 and 100,000,000." : ""}
         {BNB ? " On BNB Chain, USDT, USDC and BNB have no deposit limit, and BDX is capped at 100,000 per deposit and 2,000,000 in total." : ""}
-        {ARC ? " On Arc the vault takes USDC only; the app shows its limit before you sign." : ""} Cash outs and
+        {ARC ? " On Arc the vault takes USDC only; the app shows its limit before you sign." : ""}
+        {ARBITRUM ? " On Arbitrum One, USDC and USDT0 have no deposit limit, and ETH is capped at 11 per deposit and 110 in total." : ""} Cash outs and
         private payments are never limited.
         Direct deposits and private payments are free; a cash out costs {CASH_OUT_FEE_PERCENT} of
         its amount. Money bridged in from another chain pays the bridge&apos;s
@@ -78,6 +81,8 @@ export default function DisclosuresPage() {
           " BNB Chain's vault is owned the same way from its deploy, and a 2 of 3 multisig runs its guard."}
         {ARC &&
           " Arc's vault is owned the same way from its deploy, by a guard with no sweep, and a 2 of 3 multisig runs it."}
+        {ARBITRUM &&
+          " Arbitrum One's vault is owned the same way from its deploy, and a 2 of 3 multisig runs its guard."}
       </p>
       {PQ_MAINNET ? (
         <p>

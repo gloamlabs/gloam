@@ -92,6 +92,8 @@ const BLOCKS_PER_DAY: Record<number, number> = {
   99801: 864_000,
   // Arc: a block about every 0.51 s (2 Dec 2026)
   5042: 170_000,
+  // Arbitrum One: a block about every 0.277 s (17 Dec 2026)
+  42161: 312_000,
 };
 
 /**

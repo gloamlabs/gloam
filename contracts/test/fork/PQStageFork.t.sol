@@ -26,6 +26,12 @@ pragma solidity ^0.8.24;
 // A local EVM lacks Arc's native-coin precompiles, which that ERC-20 moves balances through,
 // so the fork gets a stand-in for them (ArcNativeCoinStandIn below).
 //
+// Arbitrum One (test_fork_arbitrum) has no vault yet either: the fork gets the runbook's deploy
+// (DEPLOY-ARBITRUM.md) the same way (test/DeployArbitrum.t.sol's harnesses), then the deposit,
+// cash out and send in ETH, then in USDC. A forge fork runs the EVM without ArbOS, so the gas
+// logged is execution only (what the 32,000,000 cap counts); the part each transaction pays for
+// its bytes posted to Ethereum is measured apart (DEPLOY-ARBITRUM.md, Limits).
+//
 // Off by default (it reads mainnets over RPC and runs node and pq-cli). From contracts/:
 //   PQ_FORK=1 PQ_CLI=<pq-cli> forge test --match-path test/fork/PQStageFork.t.sol --ffi --isolate \
 //     --no-match-test tempo -vv
@@ -33,7 +39,9 @@ pragma solidity ^0.8.24;
 //     --match-test tempo --network tempo --gas-limit 8000000000 -vv
 //   PQ_FORK=1 PQ_CLI=<pq-cli> forge test --match-path test/fork/PQStageFork.t.sol --ffi --isolate \
 //     --match-test arc -vv
-// <NAME>_FORK_URL overrides each RPC (BASE, ETH, RH, TEMPO, BNB, ELY, ARC).
+//   PQ_FORK=1 PQ_CLI=<pq-cli> forge test --match-path test/fork/PQStageFork.t.sol --ffi --isolate \
+//     --match-test arbitrum -vv
+// <NAME>_FORK_URL overrides each RPC (BASE, ETH, RH, TEMPO, BNB, ELY, ARC, ARB).
 
 import {Test, console2} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";
@@ -43,6 +51,8 @@ import {ShieldPoolCore} from "../../src/ShieldPoolCore.sol";
 import {GloamProofStage} from "../../src/pq/GloamProofStage.sol";
 import {VaultOwnerGuardArc} from "../../src/VaultOwnerGuardArc.sol";
 import {ArcDeployHarness, ArcVerifiersHarness} from "../DeployArc.t.sol";
+import {VaultOwnerGuard} from "../../src/VaultOwnerGuard.sol";
+import {ArbitrumDeployHarness, ArbitrumVerifiersHarness} from "../DeployArbitrum.t.sol";
 
 interface IStageVault {
     function unshield(
@@ -73,6 +83,7 @@ contract PQStageForkTest is Test {
     address constant ARC_USDC = 0x3600000000000000000000000000000000000000;
     address constant ARC_DEPLOYER = 0xec9993765e249e8e9DC677B7BCB61F78b31c6b60;
     address constant ARC_SAFE = 0x8E74b2b85b40f36771f92392b42BBaeacDC75507;
+    address constant ARB_USDC = 0xaf88d065e77c8cC2239327C5EDb3A432268e5831;
 
     string key;
     uint256 maxTx; // the chain's transaction size limit, bytes
@@ -155,6 +166,80 @@ contract PQStageForkTest is Test {
         vault.collectFees(ARC_USDC);
         assertEq(_bal(treasury) - t0, owed, "the fee reaches the treasury");
         assertEq(_bal(address(vault)), 1e6, "and the vault holds the sent note alone");
+    }
+
+    /// Arbitrum One: the runbook's deploy on the fork first, then the cash out and the send in
+    /// ETH, then in USDC. Nitro's sequencer takes 95,000 bytes a transaction, and a transaction
+    /// may use 32,000,000 gas of execution.
+    function test_fork_arbitrum() public {
+        key = "arbitrum-mainnet";
+        maxTx = 95_000;
+        txCap = 32_000_000;
+        vm.createSelectFork(vm.envOr("ARB_FORK_URL", string("https://arb1.arbitrum.io/rpc")));
+        assertEq(block.chainid, 42161, "the fork is Arbitrum One");
+        // Over a billion gas of checks in the deploy, past a forge test's own limit; each of its
+        // transactions fits the cap (the rehearsal measures them). Unmetered here.
+        vm.pauseGasMetering();
+        vault = _arbitrumDeploy();
+        vm.resumeGasMetering();
+        _deployStage();
+        _run(NATIVE, 0.01 ether, false);
+        uint256 owedEth = vault.feesOwed(NATIVE);
+        assertEq(owedEth, 0.01 ether * 50 / 10_000, "0.5% of the ETH cash out owed to the treasury");
+        assertEq(address(vault).balance, 0.01 ether + owedEth, "the vault holds the sent ETH note and the fee");
+        // The stock guard's sweep on the live vault: only ETH outside the notes and the fee moves.
+        VaultOwnerGuard guard = VaultOwnerGuard(vault.owner());
+        address treasury = vault.feeRecipient();
+        vm.deal(address(this), 0.3 ether);
+        (bool ok,) = address(vault).call{value: 0.3 ether}("");
+        assertTrue(ok, "ETH sent to the vault outside a deposit");
+        uint256 t0 = treasury.balance;
+        vm.prank(ARC_SAFE);
+        guard.sweepStrayNative(treasury);
+        assertEq(treasury.balance - t0, 0.3 ether, "the sweep takes the stray ETH alone");
+        assertEq(address(vault).balance, 0.01 ether + owedEth, "the notes and the fee stay");
+        // The same in USDC, with fresh notes.
+        key = "arbitrum-mainnet usdc";
+        _run(ARB_USDC, 1e6, false);
+        assertEq(vault.feesOwed(ARB_USDC), 5_000, "0.5% of 1 USDC owed to the treasury");
+    }
+
+    /// The Arbitrum One runbook from the planned deployer at its live nonce, through the real
+    /// scripts: the Safe replayed, PoseidonT3, the verifiers, the vault (born guarded by the stock
+    /// VaultOwnerGuard, no move router), and the Safe accepting the guard. Returns the vault.
+    function _arbitrumDeploy() internal returns (ShieldPoolPayments pool) {
+        string memory safe = vm.readFile("test/fixtures/arbitrum-safe-replay.json");
+        assertEq(ARC_SAFE.code.length, 0, "the Safe is not on Arbitrum One yet");
+        (bool ok,) = safe.readAddress(".factory").call(safe.readBytes(".calldata"));
+        assertTrue(ok && ARC_SAFE.code.length > 0, "the Safe replayed on Arbitrum One");
+
+        string memory plan = vm.readFile("deployments/pq-plan.json");
+        assertEq(vm.getNonce(ARC_DEPLOYER), 0, "the planned deployer is fresh on Arbitrum One");
+        bytes memory poseidon = vm.readFile("test/fixtures/Poseidon2.json").readBytes(".bytecode");
+        address p2;
+        vm.prank(ARC_DEPLOYER);
+        assembly {
+            p2 := create(0, add(poseidon, 0x20), mload(poseidon))
+        }
+        assertEq(p2, plan.readAddress(".networks.arbitrum-mainnet.poseidon2"), "PoseidonT3 where the plan says");
+
+        vm.setEnv("DEPLOYER", vm.toString(ARC_DEPLOYER));
+        vm.setEnv("DEPLOYER_PK", "");
+        uint256 n = vm.getNonce(ARC_DEPLOYER);
+        new ArbitrumVerifiersHarness().run();
+        vm.setEnv("PQ_SHIELD_VERIFIER", vm.toString(vm.computeCreateAddress(ARC_DEPLOYER, n + 1)));
+        vm.setEnv("PQ_UNSHIELD_VERIFIER", vm.toString(vm.computeCreateAddress(ARC_DEPLOYER, n + 2)));
+        vm.setEnv("PQ_TRANSFER_VERIFIER", vm.toString(vm.computeCreateAddress(ARC_DEPLOYER, n + 3)));
+        n = vm.getNonce(ARC_DEPLOYER);
+        new ArbitrumDeployHarness().run();
+        pool = ShieldPoolPayments(payable(vm.computeCreateAddress(ARC_DEPLOYER, n + 4)));
+        VaultOwnerGuard guard = VaultOwnerGuard(vm.computeCreateAddress(ARC_DEPLOYER, n + 5));
+        assertEq(pool.owner(), address(guard), "the vault, owned by its guard");
+        vm.prank(ARC_SAFE);
+        guard.acceptController();
+        assertEq(guard.controller(), ARC_SAFE, "the Safe runs the guard");
+        assertFalse(pool.setupMode(), "the vault is live");
+        console2.log("arbitrum-mainnet vault (fork) at", address(pool));
     }
 
     /// The runbook from the planned deployer at its live nonce, through the real scripts: the

@@ -44,7 +44,7 @@ function between(text: string, from: string, to: string): string {
 
 // ---------------------------------------------------------------- receipt polling
 test("receipts: 250 ms on the fast chains, 2 s on Ethereum and Sepolia, 1 s for any other", () => {
-  for (const id of [4663, 46630, 99901, 99801, 8453, 84532, 4217, 42431, 56, 5042]) {
+  for (const id of [4663, 46630, 99901, 99801, 8453, 84532, 4217, 42431, 56, 5042, 42161]) {
     assert.equal(receiptPollMs(id), 250, `chain ${id}`);
   }
   assert.equal(receiptPollMs(1), 2_000);

@@ -3,7 +3,7 @@
  *
  * A post-quantum cash out or private send carries a proof of about 150 KB. Ethereum,
  * Base, BNB Chain and Tempo nodes refuse a transaction over 131,072 bytes; Arbitrum-based
- * chains (Robinhood Chain, Elysium) 95,000. GloamProofStage (contracts/src/pq) takes part
+ * chains (Robinhood Chain, Elysium, Arbitrum One) 95,000 or less. GloamProofStage (contracts/src/pq) takes part
  * of the call on chain first, as data contracts whose address follows from their bytes,
  * and its forward() puts them back in before calling the vault. The vault checks the
  * joined proof as if it came in one piece, so a call sent this way does exactly what the
@@ -64,7 +64,7 @@ export const TX_MAX_BYTES_DEFAULT = 131_072;
 
 /**
  * Each chain's limit where it is written down: Arbitrum Nitro's sequencer default on
- * Robinhood Chain and its testnet (95,000); Elysium and its testnet at 85,000, since
+ * Robinhood Chain and its testnet and on Arbitrum One (95,000); Elysium and its testnet at 85,000, since
  * Elysium's nodes refuse a transaction over about 85,000 bytes ("oversized data",
  * found by Cloak on 13 December 2026, when every post-quantum cash out through the
  * relay there came back `rpc`); and Arc (5042) at the default,
@@ -72,16 +72,17 @@ export const TX_MAX_BYTES_DEFAULT = 131_072;
  * transaction's encoded length (no override in its deployment config, checked 10
  * December 2026), and its gossip frame limit (256 KiB) is above that.
  */
-const TX_MAX_BYTES: Readonly<Record<number, number>> = { 4663: 95_000, 46630: 95_000, 99901: 85_000, 99801: 85_000, 5042: 131_072 };
+const TX_MAX_BYTES: Readonly<Record<number, number>> = { 4663: 95_000, 46630: 95_000, 42161: 95_000, 99901: 85_000, 99801: 85_000, 5042: 131_072 };
 
 /**
  * How many parts one stageMany may write, by the chain's per-transaction gas cap. A full
  * part costs about 5.3M gas to write on most chains; Tempo prices new code about five
  * times higher, so one part each (about 25M of its 30M). Arc caps a transaction at
  * 16,777,216 gas (EIP-7825, read 10 December 2026), so two parts (about 10.6M), as on
- * Ethereum, Base and BNB Chain.
+ * Ethereum, Base and BNB Chain. Arbitrum One caps a transaction at 32,000,000 gas of
+ * execution (ArbOS 61, read 17 December 2026), so three, as on Robinhood Chain.
  */
-const PARTS_PER_TX: Readonly<Record<number, number>> = { 4217: 1, 42431: 1, 4663: 3, 46630: 3, 99901: 3, 99801: 3, 5042: 2 };
+const PARTS_PER_TX: Readonly<Record<number, number>> = { 4217: 1, 42431: 1, 4663: 3, 46630: 3, 42161: 3, 99901: 3, 99801: 3, 5042: 2 };
 const PARTS_PER_TX_DEFAULT = 2;
 
 /** How many parts one stageMany writes on a chain. */

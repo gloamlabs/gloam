@@ -27,6 +27,7 @@ export const FAST_RECEIPT_CHAINS: ReadonlySet<number> = new Set([
   4217, 42431, // Tempo
   56, // BNB Chain
   5042, // Arc
+  42161, // Arbitrum One, about 0.28 s
 ]);
 
 /** How often to look for a receipt on `chainId` (unknown: every second). */

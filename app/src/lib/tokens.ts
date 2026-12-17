@@ -1,6 +1,7 @@
 import { ELYSIUM, ELYSIUM_TESTNET, isElysiumChainId, isElysiumFamilyChainId, isElysiumTestnetChainId } from "./elysium";
 import { BNB, isBnbChainId } from "./bnb";
 import { ARC, isArcChainId } from "./arc";
+import { ARBITRUM, isArbitrumChainId } from "./arbitrum";
 
 /**
  * Robinhood Chain testnet stock tokens (from public explorer / faucet).
@@ -366,6 +367,21 @@ export const ARC_MAINNET_TOKENS: OnchainToken[] = ARC
   : [];
 
 /**
+ * Arbitrum One, behind NEXT_PUBLIC_ARBITRUM_ENABLED (lib/arbitrum.ts): Circle's
+ * USDC and USDT0, 6 decimals each (read on chain 17 Dec 2026 and kept in
+ * packages/sdk/src/arbitrum.ts), listed with no deposit limit in the deploy
+ * itself, like the stablecoins on Base. ETH, the gas coin, is the vault's native
+ * asset (supportsNativeShield), capped at 11 per deposit and 110 in total
+ * (DEPLOY-ARBITRUM.md). Bridged USDC.e is another token and is not listed.
+ */
+export const ARBITRUM_MAINNET_TOKENS: OnchainToken[] = ARBITRUM
+  ? [
+      { id: "usdc", symbol: "USDC", name: "USD Coin", address: ARBITRUM.usdc.address, decimals: ARBITRUM.usdc.decimals, yahoo: "", kind: "stablecoin" },
+      { id: "usdt0", symbol: "USDT0", name: "USDT0", address: ARBITRUM.usdt0.address, decimals: ARBITRUM.usdt0.decimals, yahoo: "", kind: "stablecoin" },
+    ]
+  : [];
+
+/**
  * Elysium mainnet, behind NEXT_PUBLIC_ELYSIUM_ENABLED (lib/elysium.ts): USDC from
  * launch (500 per deposit, 25,000 in total; address and decimals from lib/elysium.ts),
  * and KNTQ, Kinetiq's token as bridged through Elysium's canonical gateway
@@ -401,6 +417,7 @@ export function shieldTokensFor(chainId: number): OnchainToken[] {
   if (isElysiumChainId(chainId)) return ELYSIUM_MAINNET_TOKENS;
   if (isBnbChainId(chainId)) return BNB_MAINNET_TOKENS;
   if (isArcChainId(chainId)) return ARC_MAINNET_TOKENS;
+  if (isArbitrumChainId(chainId)) return ARBITRUM_MAINNET_TOKENS;
   if (isElysiumTestnetChainId(chainId)) return ELYSIUM_TESTNET_TOKENS;
   if (chainId === 11155111) return ETHEREUM_SEPOLIA_TOKENS;
   if (chainId === 4663) return RH_MAINNET_TOKENS;
@@ -552,6 +569,8 @@ export function knownTokens(chainId?: number): OnchainToken[] {
     ...BNB_MAINNET_TOKENS,
     // Arc's, while it is on.
     ...ARC_MAINNET_TOKENS,
+    // Arbitrum One's, while it is on.
+    ...ARBITRUM_MAINNET_TOKENS,
   ];
   return chainId === undefined ? all : [...shieldTokensFor(chainId), ...all];
 }

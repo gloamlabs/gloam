@@ -24,6 +24,7 @@ import {
 import { ELYSIUM, ELYSIUM_FLAG, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB, BNB_LIVE_SINCE } from "@/lib/bnb";
 import { ARC, ARC_LIVE_SINCE } from "@/lib/arc";
+import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "@/lib/arbitrum";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE } from "@gloamtrade/sdk";
 import { STARKNET_CASHOUT_SOLANA, STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
@@ -484,6 +485,25 @@ export function arcFacts(): string | null {
 }
 
 /**
+ * What Glim knows about Arbitrum One, only while it is on
+ * (NEXT_PUBLIC_ARBITRUM_ENABLED and its pool, lib/arbitrum.ts). Off, Glim says
+ * nothing about a Gloam vault there: no "coming", no date, no plan. Arbitrum as a
+ * place Bring money over takes money from, or a cash out lands, is in the lines
+ * below either way. The RPC is the public one, never a keyed one.
+ */
+export function arbitrumFacts(): string | null {
+  const a = ARBITRUM;
+  if (!a) return null;
+  return [
+    "ARBITRUM ONE (overrides any line below that names fewer mainnets)",
+    `- Arbitrum One (chain ID ${a.chainId}): a Gloam vault there, live since ${ARBITRUM_LIVE_SINCE}. Gas is paid in ETH. The vault takes Circle's USDC (${a.usdc.address}, 6 decimals) and USDT0 (${a.usdt0.address}, 6 decimals) with no deposit limit, and ETH up to 11 per deposit and 110 in total. Bridged USDC.e is a different token and the vault does not take it. Same ${CASH_OUT_FEE_PERCENT} cash-out fee as the other mainnets, same final keys.`,
+    "- Arbitrum One's vault is post-quantum from its deploy, with no older vault behind it, and is owned by a guard contract from the day it was deployed: nobody, the Gloam team included, can ever change its proof checkers. A 2 of 3 multisig runs the guard. Raising a limit or the fee waits three days of public notice; either can be lowered at once.",
+    "- Bring money over works on Arbitrum One and lands as USDC; ETH already in the wallet there can be swapped into USDC and added privately in one transaction. A cash out from the Arbitrum One vault can also land on another chain in the same step (USDC on Base, Ethereum or Solana, through Relay). Relay's fee shows before anything is sent; bridging is public, like any deposit. Gloam has no partnership with Arbitrum or Offchain Labs; never say or suggest one.",
+    `- There are no private swaps on Arbitrum One yet; never give a date. In the network selector it shows as Arbitrum One, with Mainnet beside it. Details, if someone adds the chain by hand: RPC ${a.rpcUrls[0]}, chain ID ${a.chainId}, currency ETH, explorer ${a.explorerUrl}.`,
+  ].join("\n");
+}
+
+/**
  * What Glim knows about Gloam on Solana, only while it is on
  * (NEXT_PUBLIC_SOLANA_RINGS_ENABLED, lib/solanaRings/config). Off, Glim says
  * nothing about it: no "coming", no date, no plan. On Solana a payment hides
@@ -844,6 +864,7 @@ export function knowledgeBlock(): string {
   const elysium = elysiumFacts();
   const bnb = bnbFacts();
   const arc = arcFacts();
+  const arbitrum = arbitrumFacts();
   const solana = solanaFacts();
   const starknet = starknetFacts();
   const block = [
@@ -854,6 +875,7 @@ export function knowledgeBlock(): string {
     ...(elysium ? [elysium] : []),
     ...(bnb ? [bnb] : []),
     ...(arc ? [arc] : []),
+    ...(arbitrum ? [arbitrum] : []),
     ...(solana ? [solana] : []),
     ...(starknet ? [starknet] : []),
     TOKEN.trim(),

@@ -193,6 +193,8 @@ export const NETWORK_CHAIN_IDS: Record<NetworkKey, number> = {
   "bnb-mainnet": mainnetNetwork("bnb")?.chainId ?? 0,
   // Arc (5042): 0 until the SDK has its pool (src/arc.ts), so a limit naming it is refused before.
   "arc-mainnet": mainnetNetwork("arc")?.chainId ?? 0,
+  // Arbitrum One (42161): 0 until the SDK has its pool (src/arbitrum.ts), so a limit naming it is refused before.
+  "arbitrum-mainnet": mainnetNetwork("arbitrum")?.chainId ?? 0,
 };
 
 /** The chain id a limit's network names; refuses Elysium and BNB Chain while the SDK has no pool for them. */
@@ -266,6 +268,16 @@ export const KNOWN_ASSETS: KnownAsset[] = [
   // Arc, once the SDK has its pool: USDC through its ERC-20, 6 decimals. Last, so a bare "USDC" keeps
   // naming the one it named before; name the network (arc-mainnet) for Arc's.
   ...(mainnetNetwork("arc")?.assets ?? []).map((a) => ({ symbol: a.symbol, chainId: mainnetNetwork("arc")!.chainId, address: a.address, decimals: a.decimals, stable: true })),
+  // Arbitrum One, once the SDK has its pool: USDC and USDT0 (6 decimals, stablecoins) and ETH (counts as
+  // itself). Last, so a bare "USDC" or "ETH" keeps naming the one it named before; name the network
+  // (arbitrum-mainnet) for Arbitrum One's.
+  ...(mainnetNetwork("arbitrum")?.assets ?? []).map((a) => ({
+    symbol: a.symbol,
+    chainId: mainnetNetwork("arbitrum")!.chainId,
+    address: a.address,
+    decimals: a.decimals,
+    stable: a.symbol !== "ETH",
+  })),
   // Solana mainnet (gloam_solana_* tools): SOL, USDC, USDT and ZEC by mint. Last, so a bare "USDC" or "USDT"
   // keeps naming the one it named before; name the network (solana-mainnet) for Solana's. "SOL" and "ZEC"
   // (Zcash bridged by NEAR's Omni Bridge, 8 decimals, not a stablecoin) are only here.
@@ -309,7 +321,7 @@ export function assetLabel(chainId: number, asset: Address): string {
 // ------------------------------------------------------------------ config shape
 
 const amount = z.union([z.string(), z.number()]).transform((v) => String(v).trim());
-const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "arc-mainnet", "solana-mainnet", "starknet-mainnet"]);
+const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "arc-mainnet", "arbitrum-mainnet", "solana-mainnet", "starknet-mainnet"]);
 
 const assetEntry = z
   .object({
@@ -586,7 +598,7 @@ export function loadPolicy(env: Record<string, string | undefined>, readFile: (p
         mode: "invalid",
         agent,
         source,
-        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}${mainnetNetwork("arc") ? "arc-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
+        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}${mainnetNetwork("arc") ? "arc-mainnet, " : ""}${mainnetNetwork("arbitrum") ? "arbitrum-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
       };
     }
     const assetKeys = list(env.GLOAM_LIMIT_ASSETS ?? "");

@@ -37,7 +37,12 @@
  * worked from Arc USDC (its 6-decimal ERC-20): 20 in came out at 19.963 USDC on
  * Base, 19.929 on Ethereum, 19.961 on Arbitrum and 19.959 on Solana; and into
  * Arc USDC from Base USDC (19.973), Ethereum USDC (19.844) and Robinhood Chain
- * USDG (19.962). Arc is a source and a destination only while it is on (lib/arc). Tempo answered "strict
+ * USDG (19.962). Arc is a source and a destination only while it is on (lib/arc).
+ * Arbitrum One's vault is a source only while it is on (lib/arbitrum), with its USDC
+ * and USDT0; arbitrum-usdc stays a destination either way (Relay delivers to a wallet
+ * there), never from Arbitrum's own vault. Relay already gave deposit addresses from
+ * Arbitrum USDC and USDT for Bring money over; the strict quotes out of the vault are
+ * checked live before the flag goes on (selftest-arbitrum-everywhere, XCHAIN_LIVE=1). Tempo answered "strict
  * is not supported for this origin chain", so a cash out on Tempo stays on Tempo
  * for now. Elysium HYPE (and its other coins) got "Deposit addresses only
  * supported for major tokens", so only its USDC leaves this way.
@@ -51,6 +56,7 @@ import { displayAmountNumber } from "./amountShort";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, RELAY_REFERRER, relayChainName } from "./bridge";
 import { relayDepositAddress, relayFees, relayRequestId, relayStepTx } from "./relayQuote";
 import { ARC } from "./arc";
+import { ARBITRUM } from "./arbitrum";
 
 /** Relay's id for Solana. */
 export const SOLANA_RELAY_ID = 792703809;
@@ -148,6 +154,16 @@ export const CROSS_CHAIN_SOURCES: Readonly<Record<number, readonly { symbol: str
   ],
   // Arc: USDC through its ERC-20 (6 decimals), only while Arc is on. Never its own destination.
   ...(ARC ? { [ARC.chainId]: [{ symbol: "USDC", address: ARC.usdc.address.toLowerCase(), decimals: ARC.usdc.decimals }] } : {}),
+  // Arbitrum One: USDC and USDT0 (6 decimals each), only while it is on. Never to arbitrum-usdc
+  // from here (crossChainDestinations leaves out the vault's own chain).
+  ...(ARBITRUM
+    ? {
+        [ARBITRUM.chainId]: [
+          { symbol: "USDC", address: ARBITRUM.usdc.address.toLowerCase(), decimals: ARBITRUM.usdc.decimals },
+          { symbol: "USDT0", address: ARBITRUM.usdt0.address.toLowerCase(), decimals: ARBITRUM.usdt0.decimals },
+        ],
+      }
+    : {}),
 };
 
 /** The asset as a cross-chain source on this chain, or null when it can't leave this way. */

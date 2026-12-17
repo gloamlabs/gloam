@@ -1,7 +1,7 @@
 import { defineChain, zeroAddress, type Address, type Chain } from "viem";
 import { SOLANA_MAINNET_CHAIN_ID } from "./solanaInfo.js";
 import { STARKNET_MAINNET_LIST_ID } from "./starknetInfo.js";
-import { base, baseSepolia, bsc, mainnet as ethereum, sepolia } from "viem/chains";
+import { arbitrum, base, baseSepolia, bsc, mainnet as ethereum, sepolia } from "viem/chains";
 import { baseSepoliaPool, ethereumSepoliaPayMemo, ethereumSepoliaPool, mainnetPoolFor, type MainnetChainId } from "./mainnet.js";
 import type { HistoryRpc, LogCanary } from "./rpc.js";
 import { pqVaultFor } from "./pq.js";
@@ -28,6 +28,7 @@ import {
   type BnbMainnetInput,
 } from "./bnb.js";
 import { ARC_MAINNET, ARC_MAINNET_CHAIN_ID, ARC_NATIVE_CURRENCY, ARC_MULTICALL3, arcMainnetConfig, type ArcMainnet } from "./arc.js";
+import { ARBITRUM_MAINNET, ARBITRUM_MAINNET_CHAIN_ID, ARBITRUM_NATIVE_CURRENCY, arbitrumMainnetConfig, type ArbitrumMainnet } from "./arbitrum.js";
 
 /** Native ETH is represented as the zero address across the vault. */
 export const NATIVE_ASSET: Address = zeroAddress;
@@ -278,14 +279,15 @@ export type GloamNetworkKey =
   | "elysium-mainnet"
   | "elysium"
   | "bnb-mainnet"
-  | "arc-mainnet";
+  | "arc-mainnet"
+  | "arbitrum-mainnet";
 
 /**
  * The chain a network runs on, testnet or mainnet. Elysium's testnet is
  * "elysium", its mainnet "elysium-mainnet". BNB Chain has a mainnet only, "bnb-mainnet",
- * and so does Arc, "arc-mainnet".
+ * and so do Arc, "arc-mainnet", and Arbitrum One, "arbitrum-mainnet".
  */
-export type GloamChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc";
+export type GloamChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc" | "arbitrum";
 
 /** Robinhood Chain mainnet (4663). */
 export const RH_MAINNET_CHAIN: Chain = defineChain({
@@ -595,6 +597,34 @@ export function arcMainnetAssets(cfg: Pick<ArcMainnet, "usdc"> = ARC_MAINNET): G
   return [{ symbol: "USDC", address: cfg.usdc.address, decimals: cfg.usdc.decimals, depositLimit: NO_LIMIT }];
 }
 
+/**
+ * Arbitrum One (42161), from viem's definition, with the public RPC in
+ * src/arbitrum.ts (it keeps every log). Gas in ETH.
+ */
+export const ARBITRUM_MAINNET_CHAIN: Chain = defineChain({
+  ...arbitrum,
+  nativeCurrency: { ...ARBITRUM_NATIVE_CURRENCY },
+  rpcUrls: { default: { http: [...ARBITRUM_MAINNET.rpcUrls] } },
+  blockExplorers: { default: { name: "Arbiscan", url: ARBITRUM_MAINNET.explorerUrl } },
+});
+
+/** ETH on Arbitrum One: 11 per deposit and 110 in total, the ETH cap live on Robinhood Chain. */
+export const ARBITRUM_ETH_LIMIT: DepositLimit = { perDeposit: 11n * 10n ** 18n, total: 110n * 10n ** 18n };
+
+/**
+ * Arbitrum One pool assets and the limits the deploy sets
+ * (contracts/deployments/pq-plan.json, DEPLOY-ARBITRUM.md): USDC and USDT0
+ * (6 decimals each) with no limit, as on Base, and native ETH capped at 11 per
+ * deposit and 110 in total. readDepositLimit reads the live value, which wins.
+ */
+export function arbitrumMainnetAssets(cfg: Pick<ArbitrumMainnet, "usdc" | "usdt0"> = ARBITRUM_MAINNET): GloamAsset[] {
+  return [
+    { symbol: "USDC", address: cfg.usdc.address, decimals: cfg.usdc.decimals, depositLimit: NO_LIMIT },
+    { symbol: "USDT0", address: cfg.usdt0.address, decimals: cfg.usdt0.decimals, depositLimit: NO_LIMIT },
+    { symbol: "ETH", address: NATIVE_ASSET, decimals: 18, depositLimit: ARBITRUM_ETH_LIMIT },
+  ];
+}
+
 /** Base Sepolia pool assets: Circle's test USDC and EURC (500 / 25,000 each), and ETH (0.2 / 10). No USDT there. */
 export const BASE_SEPOLIA_ASSETS: GloamAsset[] = [
   { symbol: "USDC", address: BASE_SEPOLIA_USDC, decimals: 6, depositLimit: sepoliaStableLimit },
@@ -843,6 +873,33 @@ function buildArc(): GloamNetwork | null {
   };
 }
 
+/**
+ * Arbitrum One, or null until its pool and deploy block are in src/arbitrum.ts.
+ * Born guarded (its owner is the stock VaultOwnerGuard) and born post-quantum,
+ * gas in ETH, which the vault lists, so nativeShield is on.
+ */
+function buildArbitrum(): GloamNetwork | null {
+  const cfg: ArbitrumMainnet | null = arbitrumMainnetConfig();
+  if (!cfg) return null;
+  return {
+    key: "arbitrum-mainnet",
+    label: "Arbitrum One",
+    chainId: cfg.chainId,
+    pool: cfg.pool,
+    deployBlock: cfg.deployBlock,
+    payMemo: cfg.payMemo?.address ?? null,
+    nativeShield: true,
+    family: "arbitrum",
+    testnet: false,
+    ceremony: "production",
+    chain: ARBITRUM_MAINNET_CHAIN,
+    rpcUrl: cfg.rpcUrls[0]!,
+    historyRpc: null,
+    explorerUrl: cfg.explorerUrl,
+    assets: arbitrumMainnetAssets(cfg),
+  };
+}
+
 const MAINNETS: Partial<Record<GloamChainFamily, GloamNetwork | null>> = {
   robinhood: buildMainnet("robinhood"),
   tempo: buildMainnet("tempo"),
@@ -851,6 +908,7 @@ const MAINNETS: Partial<Record<GloamChainFamily, GloamNetwork | null>> = {
   elysium: buildElysium(),
   bnb: buildBnb(),
   arc: buildArc(),
+  arbitrum: buildArbitrum(),
 };
 
 /**
@@ -951,8 +1009,8 @@ export function mainnetNetwork(family: GloamChainFamily): GloamNetwork | null {
  * Ethereum Sepolia and Elysium testnet once each pool is filled in.
  */
 export function testnetNetwork(family: GloamChainFamily): GloamNetwork | null {
-  // BNB Chain and Arc have no Gloam testnet.
-  if (family === "bnb" || family === "arc") return null;
+  // BNB Chain, Arc and Arbitrum One have no Gloam testnet.
+  if (family === "bnb" || family === "arc" || family === "arbitrum") return null;
   if (family === "elysium") return ELYSIUM_TESTNET_NETWORK;
   if (family === "base") return BASE_TESTNET;
   if (family === "ethereum") return ETHEREUM_TESTNET;
@@ -961,7 +1019,7 @@ export function testnetNetwork(family: GloamChainFamily): GloamNetwork | null {
 
 /** Every network Gloam runs on right now: mainnets with a pool first, then the testnets. */
 export function gloamNetworks(): GloamNetwork[] {
-  const live = [MAINNETS.robinhood, MAINNETS.tempo, MAINNETS.base, MAINNETS.ethereum, MAINNETS.elysium, MAINNETS.bnb, MAINNETS.arc].filter((n): n is GloamNetwork => n !== null);
+  const live = [MAINNETS.robinhood, MAINNETS.tempo, MAINNETS.base, MAINNETS.ethereum, MAINNETS.elysium, MAINNETS.bnb, MAINNETS.arc, MAINNETS.arbitrum].filter((n): n is GloamNetwork => n !== null);
   return [
     ...live,
     GLOAM_NETWORKS.robinhood,
@@ -984,8 +1042,8 @@ export function networkForChainId(chainId: number): GloamNetwork | undefined {
 
 /**
  * True for Robinhood Chain (4663), Tempo (4217), Base (8453), Ethereum (1) and
- * BNB Chain (56) and Arc (5042) mainnet, pool or not, and for Elysium mainnet once its chain
- * id is filled in. Never for Elysium's testnet (99801).
+ * BNB Chain (56), Arc (5042) and Arbitrum One (42161) mainnet, pool or not, and for Elysium
+ * mainnet once its chain id is filled in. Never for Elysium's testnet (99801).
  */
 export function isMainnetChainId(chainId: number): boolean {
   return (
@@ -995,6 +1053,7 @@ export function isMainnetChainId(chainId: number): boolean {
     chainId === ETHEREUM_MAINNET_CHAIN_ID ||
     chainId === BNB_MAINNET_CHAIN_ID ||
     chainId === ARC_MAINNET_CHAIN_ID ||
+    chainId === ARBITRUM_MAINNET_CHAIN_ID ||
     (elysiumChainId() !== null && chainId === elysiumChainId())
   );
 }
@@ -1026,6 +1085,7 @@ export function networkName(chainId: number): string {
   if (elysiumChainId() !== null && chainId === elysiumChainId()) return "Elysium";
   if (chainId === BNB_MAINNET_CHAIN_ID) return "BNB Chain";
   if (chainId === ARC_MAINNET_CHAIN_ID) return "Arc";
+  if (chainId === ARBITRUM_MAINNET_CHAIN_ID) return "Arbitrum One";
   if (chainId === RH_TESTNET_CHAIN_ID) return "Robinhood Chain testnet";
   if (chainId === TEMPO_TESTNET_CHAIN_ID) return "Tempo testnet";
   if (chainId === BASE_SEPOLIA_CHAIN_ID) return "Base testnet";

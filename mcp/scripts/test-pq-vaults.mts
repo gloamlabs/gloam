@@ -323,6 +323,31 @@ test("Arc is born post-quantum: its one vault proves post-quantum whatever GLOAM
   }
 });
 
+test("Arbitrum One is born post-quantum: its one vault proves post-quantum whatever GLOAM_PQ_VAULTS says, with no old vault or router", () => {
+  const ARBITRUM_POOL = "0xe4AC8ed1B6B0B6a7e74D2182A9B658A771C81210" as Address;
+  const rh = networks.networkByKey("robinhood");
+  const raw = { ...rh, key: "arbitrum-mainnet", family: "arbitrum", chainId: 42161, pool: ARBITRUM_POOL, deployBlock: 534_200_000n } as Parameters<typeof networks.withPqVault>[0];
+  for (const env of [{}, { GLOAM_PQ_VAULTS: "0" }, { GLOAM_PQ_VAULTS: "off" }] as Env[]) {
+    const arb = networks.withPqVault(raw, env);
+    assert.equal(arb.pool, ARBITRUM_POOL, "its own vault, never another");
+    assert.equal(arb.deployBlock, 534_200_000n);
+    assert.equal(arb.proofSystem, "pq", "post-quantum proofs");
+    assert.equal(arb.legacyVault, null, "no old vault");
+    assert.equal(arb.moveRouter, null, "no move router");
+  }
+  // Not offered until the SDK has its pool; once it has, the network the server lists is that vault, post-quantum.
+  const listed = networks.MCP_MAINNETS.find((n) => n.chainId === 42161);
+  if (listed) {
+    assert.equal(listed.key, "arbitrum-mainnet");
+    assert.equal(listed.proofSystem, "pq");
+    assert.equal(listed.legacyVault, null);
+    assert.equal(listed.nativeShield, true, "ETH deposits are on");
+  } else {
+    assert.ok(!networks.NETWORK_KEYS.includes("arbitrum-mainnet"), "no pool, no arbitrum-mainnet in the tool schemas");
+    assert.ok(networks.ALL_NETWORK_KEYS.includes("arbitrum-mainnet"), "but the key is known, so a setting naming it says why");
+  }
+});
+
 test("the default prover is real: a move's new note carries a hash-based shield proof the wasm verifier accepts", async () => {
   const chain = mockChain();
   const env = agentEnv(tmp());

@@ -119,7 +119,7 @@ export const ELYSIUM_MAINNET_KNTQ: Address = "0xe45a355d9e9cAd2aD85F2d03E3eE3102
 export const ELYSIUM_MAINNET_CLOAK: Address = "0x5Ded55d1B995088658fd9Cd7C4df7d7005a8d877";
 
 /** Chain ids Gloam already runs on, mainnet and testnet: none of them can be Elysium. */
-const OTHER_GLOAM_CHAIN_IDS = new Set([1, 4663, 4217, 8453, 5042, 46630, 42431, 84532, 11155111]);
+const OTHER_GLOAM_CHAIN_IDS = new Set([1, 4663, 4217, 8453, 5042, 42161, 46630, 42431, 84532, 11155111]);
 
 /** Elysium mainnet with every value in and checked. */
 export interface ElysiumMainnet {

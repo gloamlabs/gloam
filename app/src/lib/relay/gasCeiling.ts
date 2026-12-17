@@ -12,17 +12,25 @@
  * ceiling is 20 times that, and a 1.9M-gas send at it costs about 0.0019 BNB), 100
  * gwei on Arc (5042; gas there is USDC, 25 gwei on 10 Dec 2026; its vault checks
  * post-quantum proofs, so a private send of about 10.2M gas costs about 1 USDC at the
- * ceiling, 0.26 USDC at 25 gwei), and no ceiling elsewhere, where gas costs a
- * fraction of a cent.
+ * ceiling, 0.26 USDC at 25 gwei), 0.2 gwei on Arbitrum One (42161, only while it is
+ * on; its floor is 0.02 gwei, so the ceiling is ten times that, and a send in parts
+ * of about 23.5M gas costs about 0.0047 ETH at it), and no ceiling elsewhere, where
+ * gas costs a fraction of a cent.
  *
  * Under the ceiling, a send still caps what it can pay: its max fee per gas is
  * at most one and a half times the ceiling, room for the base fee to rise for
  * a few blocks between the check and inclusion, and never more.
  */
 import { formatUnits, parseUnits } from "viem";
+import { ARBITRUM } from "../arbitrum";
 
 /** Default ceilings, in gwei, by chain id. */
-export const DEFAULT_MAX_GAS_GWEI: Readonly<Record<number, string>> = { 1: "3", 56: "1", 5042: "100" };
+export const DEFAULT_MAX_GAS_GWEI: Readonly<Record<number, string>> = {
+  1: "3",
+  56: "1",
+  5042: "100",
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: "0.2" } : {}),
+};
 
 /** What a refusal over gas says, and its code. */
 export const GAS_HIGH_CODE = "gas_high";

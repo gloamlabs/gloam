@@ -73,6 +73,8 @@ const NETWORK_TILES: Record<string, string> = {
   ethereum: "/brand/networks/ethereum.svg",
   elysium: "/brand/networks/elysium.png",
   bnb: "/brand/networks/bnb.png",
+  // Arbitrum One: its mark on its navy (scripts/brand/make-logo-webp.mjs made the small copies)
+  arbitrum: "/brand/networks/arbitrum.png",
   // Solana: its three bars on black, as Solana's own app tiles show them
   solana: "/brand/networks/solana.svg",
   // Starknet: its mark on its navy, from Starknet's own StarkGate (starknet-io/starkgate-frontend chains/starknet.svg), made square

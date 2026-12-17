@@ -11,10 +11,11 @@
 #
 # <network> is a key of deployments/pq-plan.json: base-sepolia, ethereum-sepolia,
 # robinhood-testnet, tempo-moderato, robinhood-mainnet, tempo-mainnet, base-mainnet,
-# ethereum-mainnet, bnb-mainnet, elysium-mainnet, arc-mainnet. Arc (DEPLOY-ARC.md) is born
-# post-quantum: no old vault (oldVaultKind none), so its vault step runs
-# script/DeployArcMainnet.s.sol and its limits come from the plan alone. Source it through
-# arc-mainnet-env.sh, which checks what is Arc's own first.
+# ethereum-mainnet, bnb-mainnet, elysium-mainnet, arc-mainnet, arbitrum-mainnet. Arc
+# (DEPLOY-ARC.md) and Arbitrum One (DEPLOY-ARBITRUM.md) are born post-quantum: no old vault
+# (oldVaultKind none), so their vault step runs script/DeployArcMainnet.s.sol or
+# script/DeployArbitrumMainnet.s.sol and their limits come from the plan alone. Source it through
+# arc-mainnet-env.sh or arbitrum-mainnet-env.sh, which check what is that chain's own first.
 #
 # It checks the RPC is that chain, step 1's circuit check passed, the verifiers have code, and the plan still matches
 # the live old vault (its fee, its guard's controller, every asset's deposit limit; nothing to match with no old vault),
@@ -35,6 +36,7 @@ case "$PQ_NETWORK" in
   bnb-mainnet) PQ_CONTRACT=DeployPQVaultBnb ;;
   elysium-mainnet) PQ_CONTRACT=DeployPQVaultElysium ;;
   arc-mainnet) PQ_CONTRACT=DeployArcMainnet ;;
+  arbitrum-mainnet) PQ_CONTRACT=DeployArbitrumMainnet ;;
   *) echo "STOP: name the network: source pq-env.sh <network> (see the top of this file)."; return 1 2>/dev/null || exit 1 ;;
 esac
 if [ -z "${RPC_URL:-}" ]; then
@@ -144,6 +146,8 @@ else
   fi
   if [ "$PQ_NETWORK" = arc-mainnet ]; then
     export PQ_NETWORK PQ_CHAIN PQ_SCRIPT="script/DeployArcMainnet.s.sol:$PQ_CONTRACT"
+  elif [ "$PQ_NETWORK" = arbitrum-mainnet ]; then
+    export PQ_NETWORK PQ_CHAIN PQ_SCRIPT="script/DeployArbitrumMainnet.s.sol:$PQ_CONTRACT"
   else
     export PQ_NETWORK PQ_CHAIN PQ_SCRIPT="script/DeployPQVault.s.sol:$PQ_CONTRACT"
   fi

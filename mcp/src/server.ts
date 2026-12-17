@@ -443,6 +443,7 @@ function mainnetChainNames(): string {
     ...(MCP_MAINNETS.some((n) => n.family === "elysium") ? ["Elysium"] : []),
     ...(MCP_MAINNETS.some((n) => n.family === "bnb") ? ["BNB Chain"] : []),
     ...(MCP_MAINNETS.some((n) => n.family === "arc") ? ["Arc"] : []),
+    ...(MCP_MAINNETS.some((n) => n.family === "arbitrum") ? ["Arbitrum One"] : []),
   ];
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
@@ -450,7 +451,8 @@ function mainnetChainNames(): string {
 /** ", 20 and 1,000 for ETH on Base and Ethereum" for the chains in this build that list ETH. */
 function ethNativeLimitText(): string {
   const chains = [...new Set(allNetworks().filter((n) => n.family === "base" || n.family === "ethereum").map((n) => (n.family === "base" ? "Base" : "Ethereum")))];
-  return chains.length ? `, 20 and 1,000 for ETH on ${chains.join(" and ")}` : "";
+  const arbitrum = MCP_MAINNETS.some((n) => n.family === "arbitrum") ? ", 11 and 110 for ETH on Arbitrum One" : "";
+  return (chains.length ? `, 20 and 1,000 for ETH on ${chains.join(" and ")}` : "") + arbitrum;
 }
 
 export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServer {
