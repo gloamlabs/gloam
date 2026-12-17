@@ -7,6 +7,7 @@
     "@invertase/react-native-apple-authentication": "^2.5.1",
     "@noble/hashes": "^1.8.0",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@stellar/stellar-sdk": "17.5.0",
     "@turnkey/core": "^2.15.0",
     "@turnkey/react-native-wallet-kit": "^2.7.0",
     "@types/qrcode": "^1.5.6",

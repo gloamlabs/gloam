@@ -119,7 +119,10 @@ export default function Settings() {
 
         <Section title="Payments">
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
-          <Row icon="globe" title="Default network" value={networkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last />
+          <Row icon="globe" title="Default network" value={networkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+          {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
+            <Row icon="globe" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
+          ) : null}
         </Section>
 
         {auth.live ? (

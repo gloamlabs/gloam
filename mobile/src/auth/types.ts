@@ -1,5 +1,6 @@
 /** What the screens need from sign-in, the same whether it is real or the sample. */
 export type AuthApi = {
+  stellar?: import('@/lib/stellarAccess').StellarAccess;
   /** True when this build talks to Turnkey. */
   live: boolean;
   /** Sends a six-digit code to the email. */

@@ -13,6 +13,7 @@ import {
 } from '@turnkey/react-native-wallet-kit';
 import { useMemo, useRef, type Context, type ReactNode } from 'react';
 
+import { stellarAccess } from '@/lib/stellarAccess';
 import { TURNKEY } from './config';
 import { testContactBlocked } from './testContacts';
 import type { AuthApi } from './types';
@@ -51,7 +52,7 @@ const CALLBACKS: TurnkeyCallbacks = {
 };
 
 /** The Gloam wallet's address: the oldest embedded wallet with an Ethereum account, as on the web. */
-function gloamAddress(wallets: Wallet[]): string | null {
+function gloamWallet(wallets: Wallet[]) {
   const embedded = wallets
     .filter((w) => w.source === WalletSource.Embedded)
     .map((w) => ({ w, acct: w.accounts.find((a) => a.addressFormat === 'ADDRESS_FORMAT_ETHEREUM') }))
@@ -59,7 +60,11 @@ function gloamAddress(wallets: Wallet[]): string | null {
   // Oldest first; a wallet with no creation time goes last, the same order as the web.
   const when = (x: (typeof embedded)[number]) => (x.w.createdAt?.seconds ? Number(x.w.createdAt.seconds) : Number.POSITIVE_INFINITY);
   embedded.sort((a, b) => when(a) - when(b));
-  return embedded[0]?.acct?.address ?? null;
+  return embedded[0];
+}
+
+function gloamAddress(wallets: Wallet[]) {
+  return gloamWallet(wallets)?.acct?.address ?? null;
 }
 
 function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode }) {
@@ -75,10 +80,18 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
       await tk.refreshWallets();
     };
     const signedIn = tk.authState === AuthState.Authenticated;
+    const wallet = signedIn && gloamWallet(tk.wallets)?.w;
+    const organizationId = tk.session?.organizationId;
     const proxyOtp = tk.config?.auth?.otp;
     const length = Number(proxyOtp?.length);
     return {
       live: true,
+      stellar: process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' && wallet && organizationId && tk.httpClient
+        ? stellarAccess({
+            id: organizationId + '/' + wallet.walletId,
+            wallet, organizationId, client: tk.httpClient, refresh: tk.refreshWallets,
+          })
+        : undefined,
       address: signedIn ? gloamAddress(tk.wallets) : null,
       otp: { length: Number.isInteger(length) && length >= 4 && length <= 12 ? length : 6, letters: proxyOtp?.alphanumeric === true },
       signedIn: tk.clientState === ClientState.Ready ? signedIn : null,
