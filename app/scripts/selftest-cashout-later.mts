@@ -1365,4 +1365,32 @@ await test("9 (routes). PATCH swaps the proof after the same checks and dry run;
   assert.equal((await route.PATCH(call("PATCH", "nope", newer))).status, 400);
 });
 
+// 17 December sweep: six junk PATCHes from six addresses that knew only the job id spent the job's
+// hourly proof budget, so the owner's fresh proof got a 429. Only the job's own nullifier counts now.
+await test("9b (routes). Only the job's owner spends its proof budget: the id alone locks no one out", async () => {
+  resetNode();
+  const first = { ...body(), nullifier: hex32(0x9b01) };
+  const made = await read(await route.POST(call("POST", null, { ...first, window: "6h" })));
+  assert.equal(made.status, 200);
+  const id = made.json.id!;
+  const from = (ip: string, payload: unknown) =>
+    new Request(`http://localhost/api/relay/scheduled?id=${id}`, { method: "PATCH", headers: { "Content-Type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify(payload) });
+  node.calls.length = 0;
+  for (let i = 1; i <= 8; i++) {
+    const junk = i % 2 ? { chainId: net.chainId, proof: "0x00" } : { ...first, proof: ("0x" + "66".repeat(256)) as Hex, nullifier: hex32(0x9b00 + i) };
+    const r = await read(await route.PATCH(from(`203.0.113.${i}`, junk)));
+    assert.deepEqual([r.status, r.json.code], [409, "mismatch"], `a body without the job's nullifier is refused (${i})`);
+  }
+  assert.equal(node.calls.length, 0, "and never dry-run");
+  // The owner, from their own address, with a fresh proof: taken.
+  const fresh = (n: number) => ({ ...first, proof: ("0x" + n.toString(16).padStart(2, "0").repeat(256)) as Hex, root: hex32(0x9b80 + n) });
+  const owner = await read(await route.PATCH(from("198.51.100.7", fresh(0x71))));
+  assert.equal(owner.status, 200, "the owner's proof is taken after the junk");
+  assert.equal((await routeStore.get(id))!.root, fresh(0x71).root);
+  // The budget still holds for the owner: six an hour.
+  for (let n = 0x72; n < 0x77; n++) assert.equal((await route.PATCH(from("198.51.100.7", fresh(n)))).status, 200);
+  const seventh = await read(await route.PATCH(from("198.51.100.8", fresh(0x77))));
+  assert.deepEqual([seventh.status, seventh.json.code], [429, "rate_limit"], "a seventh in the hour waits");
+});
+
 console.log(`\n${passed} passed`);

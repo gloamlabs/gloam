@@ -227,6 +227,8 @@ function refused(code: ReplaceRefusal) {
  * one while it is open. Taken only for the same spend, recipient, amount and
  * asset, while the job is still waiting untouched and more than a minute from
  * its send time, and only after the same checks and dry run as scheduling.
+ * A body without the job's nullifier is refused (mismatch) before the job's
+ * own budget is counted, so only the owner spends it.
  * The job keeps its id and send time; nothing new is created. Returns the job
  * as { id, sendAfter, to }; a refusal leaves the old proof in place.
  */
@@ -249,6 +251,11 @@ export async function PATCH(req: Request) {
     if (!before) return refused("not_found");
     if (before.status !== "scheduled" || before.attempts > 0 || before.maybeSent) return refused("not_live");
     if (before.sendAfter - Date.now() < REPROVE_MIN_LEAD_MS) return refused("too_late");
+    // The job's own budget is spent only by whoever holds its note: the spend's nullifier (never shown
+    // by any reply, and what DELETE takes as proof of owning the job) on the job's chain. Someone who
+    // knows only the id used to spend it with junk bodies and lock the owner out (17 December sweep).
+    const spend = typeof body.nullifier === "string" && NULLIFIER.test(body.nullifier) ? body.nullifier : null;
+    if (!spend || spend.toLowerCase() !== before.nullifier.toLowerCase() || net.chainId !== before.chainId) return refused("mismatch");
     if (!(await hitRateLimit(id, "cashout-later-reprove-job", REPROVE_PER_JOB, Date.now(), 3600)).allowed) {
       throw new RelayError("This cash out's proof was updated too many times. Wait a while.", 429, "rate_limit");
     }
