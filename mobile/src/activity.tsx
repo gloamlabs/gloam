@@ -1,6 +1,9 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 import { activity as seed, holdings, type Move } from '@/data/mock';
+import type { SavedBalance } from '@/lib/savedBalance';
+import { useAuth } from '@/auth/Auth';
+import { TURNKEY_LIVE } from '@/auth/config';
 import { useSession } from '@/session';
 
 /** The network filter's "everything" value. */
@@ -12,6 +15,8 @@ export const ALL = 'All networks';
  * shows the sample history. Every payment made here moves the coin it used.
  */
 type Activity = {
+  saved?: SavedBalance;
+  save: (balance: SavedBalance | undefined) => void;
   moves: Move[];
   balance: number;
   /** One coin's balance (USDC, USDT, USDG). */
@@ -24,7 +29,7 @@ type Activity = {
 
 type Book = { moves: Move[]; seeded: boolean; delta: Record<string, number> };
 
-const Ctx = createContext<Activity>({ moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, record: () => {} });
+const Ctx = createContext<Activity>({ save: () => {}, moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, record: () => {} });
 
 function opening(empty: boolean): Book {
   return { moves: empty ? [] : seed, seeded: !empty, delta: {} };
@@ -32,7 +37,15 @@ function opening(empty: boolean): Book {
 
 export function ActivityProvider({ children }: { children: ReactNode }) {
   const { onboarded, fresh } = useSession();
-  const empty = !onboarded || fresh;
+  // Tab navigation replaces Home. Only the authenticated display snapshot
+  // survives it, never backup keys, notes, or a previous account’s amounts.
+  const auth = useAuth();
+  const owner = onboarded && auth.signedIn === true ? auth.address : null;
+  const [snapshot, save] = useState<SavedBalance>();
+  const saved = owner && snapshot?.owner === owner ? snapshot : undefined;
+  if (snapshot && !saved) save(undefined);
+
+  const empty = TURNKEY_LIVE || !onboarded || fresh;
   const [book, setBook] = useState<Book>(() => opening(empty));
   const [was, setWas] = useState(empty);
 
@@ -43,6 +56,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   }
 
   const record = useCallback((m: Move) => {
+    if (TURNKEY_LIVE) return;
     setBook((b) => {
       if (b.moves.some((x) => x.id === m.id)) return b;
       const sign = m.kind === 'out' || m.kind === 'cashout' ? -1 : 1;
@@ -56,8 +70,8 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       return Math.max(0, base + (book.delta?.[symbol] ?? 0));
     };
     const balanceOn = (net: string) => holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + coinBalance(h.symbol), 0);
-    return { moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
-  }, [book, record]);
+    return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
+  }, [book, record, saved]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

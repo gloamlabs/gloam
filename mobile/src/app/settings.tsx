@@ -23,6 +23,7 @@ import { Avatar, Face } from '@/flows/SendFlow';
 import { personLabel, usePeople } from '@/people';
 import { networkNamed } from '@/data/networks';
 import { NetworkList } from '@/flows/NetworkTray';
+import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { useSession, type Prefs } from '@/session';
 import { buildLabel } from '@/data/build';
@@ -53,6 +54,7 @@ export default function Settings() {
   const { appearance, setAppearance } = useTheme();
   const s = useSession();
   const auth = useAuth();
+  const { saved } = useActivity();
   const [open, setOpen] = useState<Open>(null);
   const [copied, setCopied] = useState(false);
   const people = usePeople();
@@ -83,7 +85,7 @@ export default function Settings() {
 
         <View style={{ alignItems: 'center', marginTop: 22 }}>
           <Press haptic="select" onPress={() => setOpen('face')} accessibilityLabel="Change your face">
-            <Avatar name={me.name} size={76} source={s.avatar ?? undefined} />
+            <Avatar name={auth.live ? 'Gloam' : me.name} size={76} source={s.avatar ?? undefined} />
             <View style={{ position: 'absolute', right: -2, bottom: -2, width: 28, height: 28, borderRadius: 14, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="exchange" size={13} color={p.onInk} />
@@ -91,7 +93,7 @@ export default function Settings() {
             </View>
           </Press>
           <T size={20} weight="bold" style={{ marginTop: 12 }}>
-            @{me.name}
+            {auth.live ? (auth.address ? auth.address.slice(0, 8) + '…' + auth.address.slice(-6) : 'Gloam wallet') : '@' + me.name}
           </T>
           {PREVIEW_MONEY ? null : (
           <Press
@@ -126,8 +128,8 @@ export default function Settings() {
         </Section>
 
         {auth.live ? (
-          <Section title="Backup" note="Your sign-in brings your wallet back on any phone.">
-            <Row icon="key" title="Backup" right={<Done />} last />
+          <Section title="Backup" note="Load your encrypted web backup from Home. Stellar testnet uses a separate backup.">
+            <Row icon="key" title="Web balance" value={saved ? "Loaded" : "Not loaded"} last />
           </Section>
         ) : (
           <Section title="Backup" note={s.backedUp ? 'A lost phone loses nothing.' : 'Takes a few seconds, so a lost phone loses nothing.'}>

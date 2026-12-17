@@ -30,6 +30,6 @@ export const TURNKEY_LIVE = Platform.OS !== 'web' && !inExpoGo && TURNKEY.organi
 
 /** Which ways to sign in are set up. Email works with the ids alone. */
 export const METHODS = {
-  google: TURNKEY.googleWebClientId !== '',
-  apple: Platform.OS === 'ios' || TURNKEY.appleServicesId !== '',
+  google: TURNKEY.googleWebClientId !== '' && process.env.EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY === '1',
+  apple: Platform.OS === 'ios' ? Constants.expoConfig?.ios?.usesAppleSignIn === true : TURNKEY.appleServicesId !== '',
 };

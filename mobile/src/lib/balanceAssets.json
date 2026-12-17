@@ -1,0 +1,242 @@
+[
+  {
+    "id": 4663,
+    "name": "Robinhood Chain",
+    "vaults": [
+      "0xc62c2485f9cd4485f506be5f8a897645e7cf387e",
+      "0x39e28cde55cab798874746ac52cb4b5cc99a0194"
+    ],
+    "assets": [
+      {
+        "asset": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+        "symbol": "USDG",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0xdcd885f5c60b3ad49f6d58718696417314e8724d",
+        "symbol": "GLOAM",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x39dbed3a2bd333467115de45665cc57f813c4571",
+        "symbol": "PONS",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x020bfc650a365f8bb26819deaabf3e21291018b4",
+        "symbol": "CASHCAT",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x2e8c31162b855a2ffa90f6f8634643ad6f111e18",
+        "symbol": "AI",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0xaa07a0e9209e16ac99708c3ec70159c6ef3128a3",
+        "symbol": "ORBIO",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "price": "ethUsd"
+      }
+    ]
+  },
+  {
+    "id": 8453,
+    "name": "Base",
+    "vaults": [
+      "0xecba273cbece6b3b26d8f5c95c52a9685fab45c6",
+      "0x39e28cde55cab798874746ac52cb4b5cc99a0194"
+    ],
+    "assets": [
+      {
+        "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "symbol": "USDC",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x60a3e35cc302bfa44cb288bc5a4f316fdb1adb42",
+        "symbol": "EURC",
+        "decimals": 6,
+        "price": "eurUsd"
+      },
+      {
+        "asset": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+        "symbol": "USDT",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "price": "ethUsd"
+      }
+    ]
+  },
+  {
+    "id": 56,
+    "name": "BNB Chain",
+    "vaults": [
+      "0x0fc0f7748907300c7f518ae6d5da4d501b5888a2",
+      "0x89d3042390204f57b8b4f8949d3c2203e4002164"
+    ],
+    "assets": [
+      {
+        "asset": "0x55d398326f99059ff775485246999027b3197955",
+        "symbol": "USDT",
+        "decimals": 18,
+        "price": "usd"
+      },
+      {
+        "asset": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+        "symbol": "USDC",
+        "decimals": 18,
+        "price": "usd"
+      },
+      {
+        "asset": "0x9d10a1ec41fe7878429bb457e31f9b050d38c633",
+        "symbol": "BDX",
+        "decimals": 9,
+        "price": "mark"
+      },
+      {
+        "asset": "0x0000000000000000000000000000000000000000",
+        "symbol": "BNB",
+        "decimals": 18,
+        "price": "bnbUsd"
+      }
+    ]
+  },
+  {
+    "id": 4217,
+    "name": "Tempo",
+    "vaults": [
+      "0x9d32c9412d7766d303f33f8188b786d0ab2d1a09",
+      "0x39e28cde55cab798874746ac52cb4b5cc99a0194"
+    ],
+    "assets": [
+      {
+        "asset": "0x20c000000000000000000000b9537d11c60e8b50",
+        "symbol": "USDC.e",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x20c0000000000000000000000000000000000000",
+        "symbol": "pathUSD",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x20c00000000000000000000014f22ca97301eb73",
+        "symbol": "USDT0",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x20c0000000000000000000006a37da5c996874be",
+        "symbol": "OUSD",
+        "decimals": 6,
+        "price": "usd"
+      }
+    ]
+  },
+  {
+    "id": 1,
+    "name": "Ethereum",
+    "vaults": [
+      "0x0754b84232f18f6718cf4b7fc6463863a7dae51d",
+      "0x39e28cde55cab798874746ac52cb4b5cc99a0194"
+    ],
+    "assets": [
+      {
+        "asset": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "symbol": "USDC",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        "symbol": "USDT",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0xe343167631d89b6ffc58b88d6b7fb0228795491d",
+        "symbol": "USDG",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x6c3ea9036406852006290770bedfcaba0e23a0e8",
+        "symbol": "PYUSD",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0x1abaea1f7c830bd89acc67ec4af516284b1bc33c",
+        "symbol": "EURC",
+        "decimals": 6,
+        "price": "eurUsd"
+      },
+      {
+        "asset": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "price": "ethUsd"
+      }
+    ]
+  },
+  {
+    "id": 99901,
+    "name": "Elysium",
+    "vaults": [
+      "0x10c4b04c78c9d4713877f36f0ded13ac61f487e1",
+      "0x89d3042390204f57b8b4f8949d3c2203e4002164"
+    ],
+    "assets": [
+      {
+        "asset": "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
+        "symbol": "USDC",
+        "decimals": 6,
+        "price": "usd"
+      },
+      {
+        "asset": "0xe45a355d9e9cad2ad85f2d03e3ee3102a036acf0",
+        "symbol": "KNTQ",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x5ded55d1b995088658fd9cd7c4df7d7005a8d877",
+        "symbol": "CLOAK",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0xdc81d7174281d124613b2f3add080077f776575d",
+        "symbol": "VEYLORA",
+        "decimals": 18,
+        "price": "mark"
+      },
+      {
+        "asset": "0x0000000000000000000000000000000000000000",
+        "symbol": "HYPE",
+        "decimals": 18,
+        "price": "hypeUsd"
+      }
+    ]
+  }
+]

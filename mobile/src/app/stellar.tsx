@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, TextInput, View } from 'react-native';
+import { StellarForm, StellarInput } from '@/components/StellarForm';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/Auth';
@@ -31,12 +32,12 @@ function Wallet({ session }: { session: StellarAccess | null }) {
   const [copy, setCopy] = useState('Copy address');
 
   return (
-    <ScrollView
+    <StellarForm
       keyboardShouldPersistTaps="handled"
       style={{ backgroundColor: p.bg }}
       contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 32, paddingHorizontal: 22, gap: 20 }}>
       <View style={{ alignSelf: 'flex-start' }}>
-        <Button kind="quiet" label="Back to settings" onPress={() => router.canGoBack() ? router.back() : router.replace('/settings')} />
+        <Button kind="quiet" label="Back" onPress={() => router.canGoBack() ? router.back() : router.replace('/settings')} />
       </View>
       <View style={{ gap: 6 }}>
         <T size={32} weight="light">Stellar testnet</T>
@@ -52,7 +53,7 @@ function Wallet({ session }: { session: StellarAccess | null }) {
           ) : <T tone="soft">Viewing only. Signing requires a signed-in Gloam wallet in the native app.</T>}
           <View style={{ gap: 12, borderTopWidth: 1, borderColor: p.line, paddingTop: 20 }}>
             <T weight="medium">View a public address</T>
-            <TextInput
+            <StellarInput
               accessibilityLabel="Stellar public address" autoCapitalize="none" autoCorrect={false} autoComplete="off"
               placeholder="G… public address only" placeholderTextColor={p.textSoft}
               style={{ color: p.text, fontSize: 16, padding: 16, borderRadius: 16, backgroundColor: p.surface }}
@@ -100,6 +101,6 @@ function Wallet({ session }: { session: StellarAccess | null }) {
       ) : null}
       {busy ? <T announce tone="soft">{busy}</T> : null}
       {error ? <T announce tone="danger">{error}</T> : null}
-    </ScrollView>
+    </StellarForm>
   );
 }

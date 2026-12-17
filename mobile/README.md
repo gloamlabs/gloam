@@ -11,7 +11,7 @@ The Gloam app for iOS and Android. Private by default: one private balance, and 
 
 Payroll, swaps and partner tools stay on [gloam.trade](https://gloam.trade).
 
-Balances and payments are sample data for now. Sign-in is real (Turnkey) in a development or store build.
+These demo flows are for web preview and Expo Go. Signed-in device builds show a read-only wallet backup instead. Stellar testnet is separate.
 
 ## See it
 
@@ -41,7 +41,11 @@ npx expo run:ios --device
 
 Xcode signs it with your Apple Developer team (Xcode > Settings > Accounts). It has to be the paid team: the app asks for Sign in with Apple and the gloam.trade passkey domain, which a free Apple ID can't sign.
 
-With the Turnkey ids in `.env.local`, sign-in is real and the app says so on home ("Preview: sign-in is real, balances are samples"). Deposit and receive addresses, the sample recovery phrase and "I already have a wallet" are hidden in that build, so nobody can send real money to a sample address.
+With the Turnkey IDs configured, choose **Load private balance** on Home. This signs the fixed web wallet recovery message, fetches the encrypted backup and opens it locally. Only summary amounts stay in memory across tabs. Refresh reads the latest saved copy. The reader never writes a backup or submits transactions.
+
+The snapshot covers recognized vaults and assets in `src/lib/balanceAssets.json`. Keep these addresses, symbols and decimals in step with the web registry. It supports the web v2 wallet message with both key derivations. Passkey-only and original-message backups, Solana, Starknet, public wallets and transaction history are outside this view. It does not verify spends after the backup. Check the web wallet before spending. Missing backups or prices must never become zero balances.
+
+Run `tsx --test scripts/saved-balance.test.mts` against a disposable web compatibility vector. Never put a real signature or backup into a fixture.
 
 **iOS Simulator**: Xcode needs its iOS platform once (a large download), then
 
@@ -58,7 +62,7 @@ Same Turnkey organization as gloam.trade, so the same email opens the same Gloam
 
 Still to switch on, outside the code:
 
-- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. Until then the Google button says it is coming soon.
+- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. Authorize the exact Turnkey redirect with the gloam scheme on that client. Set `EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY=1` only once configured. Otherwise the button is hidden.
 - **Apple**: Sign in with Apple on the App ID `trade.gloam.app` (app.json already asks for it), and the bundle id allowed for Apple in the Turnkey dashboard.
 - **Passkeys**: they belong to `gloam.trade`, like on the web. Apple and Android read `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` from `https://gloam.trade` without following redirects, and the bare domain redirects to www today. It needs to serve those two files itself, with the Apple Team ID and the Android signing key.
 

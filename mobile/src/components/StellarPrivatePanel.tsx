@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { base64 } from '@scure/base';
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Linking, TextInput, View } from 'react-native';
+import { StellarInput } from './StellarForm';
+import { Keyboard, Linking, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
@@ -79,7 +80,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
       ) : (
         <>
           <T tone="soft">Use the same Stellar testnet backup on desktop and phone. Gloam sign-in alone won’t restore your private funds.</T>
-          <TextInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Stellar testnet backup"
+          <StellarInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Stellar testnet backup"
             placeholder="gst-key1.…" secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" value={p.entry} onChangeText={p.setEntry} />
           {p.entry ? <Button label="Unlock private notes" busy={!!p.busy} onPress={p.reload} />
             : <Button label="Create private backup" busy={!!p.busy} onPress={p.create} />}
@@ -109,7 +110,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
               {receiving ? (
                 <>
                   <T size={14} tone="soft">Share this code with the payer. Refresh after they send.</T>
-                  <TextInput accessibilityLabel="Receive code" editable={false} multiline value={p.tag} style={[input, { height: 76 }]} />
+                  <T selectable style={input}>{p.tag}</T>
                   <Button kind="quiet" label={copy} onPress={async () => {
                     try { setCopy(await Clipboard.setStringAsync(p.tag!) ? 'Copied' : 'Copy failed'); }
                     catch { setCopy('Copy failed'); }
@@ -131,14 +132,15 @@ export function StellarPrivatePanel(props: PrivateProps) {
                 <>
                   {p.mode === 'send' ? (
                     <>
-                      <TextInput style={[input, { height: 78 }]} placeholderTextColor={colors.textSoft} accessibilityLabel="Recipient code"
+                      <StellarInput style={[input, { height: 78 }]} placeholderTextColor={colors.textSoft} accessibilityLabel="Recipient code"
                         placeholder="Recipient’s gst1.… code" multiline autoCapitalize="none" autoCorrect={false} value={p.to} onChangeText={p.setTo} />
                       <T size={14} tone="soft">Available from up to two notes · {p.maximum} {p.symbol}</T>
                     </>
                   ) : null}
-                  <TextInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Amount" placeholder={'0.00 ' + p.symbol}
+                  <StellarInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Amount" placeholder={'0.00 ' + p.symbol}
                     keyboardType="decimal-pad" value={p.amount} onChangeText={v => p.setAmount(v.replace(',', '.'))} />
-                  <Button label={'Review ' + label[p.mode].toLowerCase()} onPress={() => p.prepare()} />
+                  <T size={14} tone="soft">{p.mode === 'send' ? 'Send up to 100' : 'Shield up to 10'} test {p.symbol} at a time.</T>
+                  <Button label={'Review ' + label[p.mode].toLowerCase()} onPress={() => { Keyboard.dismiss(); p.prepare(); }} />
                 </>
               )}
             </>

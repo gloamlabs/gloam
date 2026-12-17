@@ -48,7 +48,7 @@ const CONFIG: TurnkeyProviderConfig = {
 };
 
 const CALLBACKS: TurnkeyCallbacks = {
-  onError: (error) => console.warn('[Gloam] Turnkey:', error),
+  onError: () => console.warn('[Gloam] Wallet request failed'),
 };
 
 /** The Gloam wallet's address: the oldest embedded wallet with an Ethereum account, as on the web. */
@@ -82,6 +82,8 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
     const signedIn = tk.authState === AuthState.Authenticated;
     const wallet = signedIn && gloamWallet(tk.wallets)?.w;
     const organizationId = tk.session?.organizationId;
+    const owner = signedIn ? gloamAddress(tk.wallets) : null;
+    const client = tk.httpClient;
     const proxyOtp = tk.config?.auth?.otp;
     const length = Number(proxyOtp?.length);
     return {
@@ -92,7 +94,10 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
             wallet, organizationId, client: tk.httpClient, refresh: tk.refreshWallets,
           })
         : undefined,
-      address: signedIn ? gloamAddress(tk.wallets) : null,
+      address: owner,
+      readBalance: owner && organizationId && client && tk.clientState === ClientState.Ready
+        ? async signal => (await import('@/lib/savedBalance')).readSavedBalance(client, organizationId, owner, signal)
+        : undefined,
       otp: { length: Number.isInteger(length) && length >= 4 && length <= 12 ? length : 6, letters: proxyOtp?.alphanumeric === true },
       signedIn: tk.clientState === ClientState.Ready ? signedIn : null,
       startEmail: async (email) => {

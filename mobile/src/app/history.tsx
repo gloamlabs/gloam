@@ -1,3 +1,4 @@
+import { TURNKEY_LIVE } from '@/auth/config';
 import { useMemo, useState } from 'react';
 import { ScrollView, SectionList, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -133,10 +134,10 @@ export default function History() {
         ListEmptyComponent={
           <View style={{ alignItems: 'center', paddingTop: 60, gap: 6 }}>
             <T size={16} weight="medium">
-              {moves.length === 0 ? 'No payments yet' : 'Nothing here'}
+              {TURNKEY_LIVE ? 'Web history isn’t synced' : moves.length === 0 ? 'No payments yet' : 'Nothing here'}
             </T>
             <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
+              {TURNKEY_LIVE ? 'Open gloam.trade for your payment history.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
             </T>
           </View>
         }

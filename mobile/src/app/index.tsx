@@ -24,7 +24,7 @@ import { Image } from 'expo-image';
 import { COIN_NETWORK, NETWORKS } from '@/data/networks';
 import { AddFlow } from '@/flows/AddFlow';
 import { ALL, NetworkStack, NetworkTray } from '@/flows/NetworkTray';
-import { PREVIEW_MONEY } from '@/data/mode';
+import { SavedHome } from '@/components/SavedHome';
 import { BalanceTray } from '@/flows/BalanceTray';
 import { handOff } from '@/components/Tray';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
@@ -60,6 +60,8 @@ export default function Home() {
   const chosen = NETWORKS.find((n) => n.name === net);
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
+
+  if (auth.live) return <SavedHome key={auth.address ?? 'signed-out'} />;
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
@@ -116,14 +118,6 @@ export default function Home() {
           <T size={14} tone="faint" style={{ marginTop: 6 }}>
             @{me.name}
           </T>
-          {PREVIEW_MONEY ? (
-            <View style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: p.surface }}>
-              <Icon name="clock" size={13} color={p.textSoft} />
-              <T size={12} weight="medium" tone="soft">
-                Preview: sign-in is real, balances are samples
-              </T>
-            </View>
-          ) : null}
         </Press>
 
         <View style={{ marginTop: 26, flexDirection: 'row', gap: 10 }}>

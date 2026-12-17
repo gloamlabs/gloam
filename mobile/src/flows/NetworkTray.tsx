@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
-import { ScrollView, View } from 'react-native';
+import { router } from 'expo-router';
+import { View } from 'react-native';
 
 import { SmallAmount, spokenAmount } from '@/components/Amount';
 import { Icon } from '@/components/Icon';
@@ -28,7 +29,7 @@ export function NetworkStack({ size = 20 }: { size?: number }) {
 export function NetworkList({ value, onPick }: { value: string; onPick: (n: string) => void }) {
   const p = usePalette();
   return (
-    <ScrollView style={{ maxHeight: 460, marginTop: 8 }} showsVerticalScrollIndicator={false}>
+    <View style={{ marginTop: 8 }}>
       {NETWORKS.map((n, i) => (
         <Press
           key={n.name}
@@ -44,27 +45,27 @@ export function NetworkList({ value, onPick }: { value: string; onPick: (n: stri
           <View style={{ width: 22, alignItems: 'flex-end' }}>{n.name === value ? <Icon name="check" size={18} color={p.text} /> : null}</View>
         </Press>
       ))}
-    </ScrollView>
+    </View>
   );
 }
 
 /** Pick a network to look at, or all of them. Private balances on each, no public switch. */
-export function NetworkTray({ value, sealed, onPick, onClose }: { value: string; sealed: boolean; onPick: (n: string) => void; onClose: () => void }) {
+export function NetworkTray({ value, sealed, onPick, onClose, balances }: { balances?: Partial<Record<string, number>>; value: string; sealed: boolean; onPick: (n: string) => void; onClose: () => void }) {
   const p = usePalette();
   const { balanceOn } = useActivity();
   const rows = [{ name: ALL, logo: null as number | null }, ...NETWORKS.map((n) => ({ name: n.name, logo: n.logo as number | null }))];
   return (
     <Tray title="Network" stepKey="network" onClose={onClose}>
-      <ScrollView style={{ maxHeight: 460, marginTop: 8 }} showsVerticalScrollIndicator={false}>
+      <View style={{ marginTop: 8 }}>
         {rows.map((r, i) => {
-          const amount = balanceOn(r.name);
+          const amount = balances ? balances[r.name] : balanceOn(r.name);
           const on = r.name === value;
           return (
             <Press
               key={r.name}
               haptic="select"
               onPress={() => onPick(r.name)}
-              accessibilityLabel={`${r.name}, ${spokenAmount(amount, sealed)}`}
+              accessibilityLabel={amount == null ? r.name : `${r.name}, ${spokenAmount(amount, sealed)}`}
               accessibilityState={{ selected: on }}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 11, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
               <View style={{ width: 34, alignItems: 'center' }}>
@@ -73,12 +74,21 @@ export function NetworkTray({ value, sealed, onPick, onClose }: { value: string;
               <T size={16} weight={on ? 'medium' : 'regular'} style={{ flex: 1 }}>
                 {r.name}
               </T>
-              <SmallAmount value={amount} sealed={sealed} />
+              {amount != null ? <SmallAmount value={amount} sealed={sealed} /> : null}
               <View style={{ width: 22, alignItems: 'flex-end' }}>{on ? <Icon name="check" size={18} color={p.text} /> : null}</View>
             </Press>
           );
         })}
-      </ScrollView>
+        {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' && (
+          <Press onPress={() => { onClose(); router.push('/stellar'); }} accessibilityLabel="Stellar testnet wallet"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, borderTopWidth: 1, borderTopColor: p.line }}>
+            <View style={{ width: 34, alignItems: 'center' }}><Icon name="globe" color={p.text} /></View>
+            <T size={16} style={{ flex: 1 }}>Stellar</T>
+            <T size={14} tone="soft">Testnet</T>
+            <Icon name="chevron" size={16} color={p.textSoft} />
+          </Press>
+        )}
+      </View>
     </Tray>
   );
 }
