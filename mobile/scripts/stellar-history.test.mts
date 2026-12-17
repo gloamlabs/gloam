@@ -5,6 +5,9 @@ import { historyReader } from "../src/lib/stellarPrivate/history";
 import { openKeys } from "../src/lib/stellarPrivate/keys";
 import { fromWord, toWord } from "../src/lib/stellarPrivate/field";
 import { computeScan, type Accelerate } from "../src/lib/stellarPrivate/scanEngine";
+import { wireJournal } from "./stellar-history-batch";
+import { recordBatch } from "../src/lib/stellarPrivate/recordBatch";
+import { HistoryChanged } from "../src/lib/stellarPrivate/history";
 
 test("encrypted history scales to 1,000 records and bounds refresh page counts", async () => {
   await benchmark([100, 1000]);
@@ -106,4 +109,55 @@ test("a verified append reuses unspent notes, including equal deposits and later
   const tied = await reread(page);
   assert.deepEqual(await wallets[1]!.replayAsync(tied), wallets[1]!.replay(tied));
   assert.deepEqual(jobs, ["points", "kem"]);
+});
+
+test("bulk replay rejects stale links, corrupt entries, missing data and mid-read changes", async () => {
+  const { rows, roots } = fixture([100]);
+  const wire = wireJournal(rows);
+  let pages = 0;
+  const page = async (cursor: Uint8Array) => { pages++; return wire.page(cursor, toWord(roots[0]!)); };
+  const expected = await historyReader()(page);
+  pages = 0;
+  assert.deepEqual(await historyReader()(page, undefined, wire.bulk), expected);
+  assert.equal(pages, 2);
+  const dir = await wire.load();
+  const partial = recordBatch(wire.server, async () => ({ ...dir, ids: dir.ids.slice(0, 85) }));
+  pages = 0;
+  assert.deepEqual(await historyReader()(page, undefined, partial), expected);
+  assert.equal(pages, 3);
+  const swapped = dir.ids.slice();
+  [swapped[2], swapped[3]] = [swapped[3]!, swapped[2]!];
+  for (const bad of [
+    recordBatch(wire.server, async () => ({...dir, vault: "not-the-vault"})),
+    recordBatch(wire.server, async () => ({...dir, ids: swapped})),
+    recordBatch(wire.server, async () => { throw Error("offline"); }),
+    recordBatch({getLedgerEntries: async (...keys) => {
+      const reply = await wire.server.getLedgerEntries(...keys);
+      reply.entries.pop();
+      return reply;
+    }}, wire.load),
+    recordBatch({getLedgerEntries: async (...keys) => {
+      const reply = await wire.server.getLedgerEntries(...keys);
+      reply.entries[1]!.val = reply.entries[0]!.val;
+      return reply;
+    }}, wire.load),
+  ]) {
+    pages = 0;
+    assert.deepEqual(await historyReader()(page, undefined, bad), expected);
+    assert.equal(pages, 13);
+  }
+  const lock = new AbortController();
+  await assert.rejects(historyReader()(page, lock.signal, recordBatch(wire.server, async () => {
+    lock.abort(); return dir;
+  })), /disconnected/);
+  const read = historyReader();
+  pages = 0;
+  await assert.rejects(read(async cursor => {
+    const result = await page(cursor);
+    if (pages === 2) result[0] = 101; // withdrawal, identical root
+    return result;
+  }, undefined, wire.bulk), HistoryChanged);
+  pages = 0;
+  assert.deepEqual(await read(page, undefined, wire.bulk), expected);
+  assert.equal(pages, 2);
 });

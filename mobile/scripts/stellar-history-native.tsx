@@ -22,7 +22,7 @@ function Harness() {
   }, [accelerate]);
   return <View style={{ flex: 1, paddingTop: 90, paddingHorizontal: 18, backgroundColor: "#fff" }}>
     {engine}
-    {lines.map((line, i) => <Text key={i} style={{ marginBottom: 12, color: "#111" }}>{line}</Text>)}
+    {lines.map((line, i) => <Text key={i} style={{ fontSize: 12, marginBottom: 8, color: "#111" }}>{line}</Text>)}
   </View>;
 }
 registerRootComponent(Harness);
