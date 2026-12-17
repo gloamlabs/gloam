@@ -76,7 +76,7 @@ const DAY = 86_400_000;
   const provider = readFileSync(new URL("../src/components/app/StarknetAccount.tsx", import.meta.url), "utf8");
   const code = provider.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   ok(!/wasConnected/.test(code), "a wallet that locks itself (no address for a moment) forgets nothing");
-  ok(/onForgetClaim\(\(\) => \{\s*kept\.clear\(\);/.test(code) && /forgetStarknetAccount\(db\)\.catch/.test(code), "signing out (forgetClaim) forgets every kept account");
+  ok(/onForgetClaim\(\(\) => \{\s*closeNative\(\);\s*kept\.clear\(\);/.test(code) && /forgetStarknetAccount\(db\)\.catch/.test(code), "signing out (forgetClaim) closes the native wallet and forgets every kept account");
   ok(/kept\.set\(owner, opened\);\s*setSession\(opened\);\s*const session = opened;\s*const still = /.test(code), "a kept account opens at once, and is checked behind it");
   ok(/stillOpen\(token\)\.catch\(\(\) => true\)/.test(code), "a node that can't answer never closes it");
   ok(/void keepStarknetAccount\(db, \{ \.\.\.slot, seed: again \}\)/.test(code), "each reopen seals it again");
