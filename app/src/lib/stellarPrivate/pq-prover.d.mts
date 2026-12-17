@@ -1,7 +1,7 @@
 // Adapted from the Gloam monorepo, packages/pq-prover/js/index.d.ts (MIT).
 
 /** Gloam hash-based proofs (gloam-pq v1). See ../DESIGN.md. */
-export type PqCircuit = "shield" | "transfer" | "unshield";
+export type PqCircuit = "shield" | "transfer" | "unshield" | "transfer2";
 
 /** BN254 scalar field modulus. Every public input and field element in a proof is below it. */
 export declare const FIELD_MODULUS: bigint;

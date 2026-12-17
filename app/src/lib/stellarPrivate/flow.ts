@@ -5,8 +5,9 @@ import * as rpc from "@stellar/stellar-sdk/rpc";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
 import { TEST_VAULT as vault } from "./deployment";
-import { fromWord, toWord } from "./field";
-import { readHistory, type History } from "./history";
+import { toWord } from "./field";
+import { selectNotes } from "./selection";
+import { HistoryChanged, readHistory } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote } from "./note";
 import { poseidon3 } from "./poseidon";
@@ -19,9 +20,10 @@ const word = (n: bigint) => bytes(toWord(n));
 const units = (amount: bigint) => nativeToScVal(amount, { type: "i128" });
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const cap = 100000000n;
+const assetLimit = 10n * cap;
 export type SymbolName = keyof typeof vault.assets;
 export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
-  { kind: "send"; symbol: SymbolName; amount: bigint; tag: string } |
+  { kind: "send"; symbol: SymbolName; amount: bigint; tag: string; inputs: 1 | 2 } |
   { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint };
 export type Request = {
   keys: Keys; intent: Intent; signal: AbortSignal; prove: RunProof;
@@ -29,11 +31,11 @@ export type Request = {
   pending: (hash: string, stage: boolean, expiry: number) => Promise<void> | void;
 };
 
-export function parseAmount(text: string) {
-  if (!/^(0|[1-9]\d?)(\.\d{1,7})?$/.test(text)) throw new WalletError("Enter an amount with up to 7 decimal places.");
+export function parseAmount(text: string, send = false) {
+  if (!/^(0|[1-9]\d{0,2})(\.\d{1,7})?$/.test(text)) throw new WalletError("Enter an amount with up to 7 decimal places.");
   const [whole, fraction = ""] = text.split(".");
   const amount = BigInt(whole!) * 10000000n + BigInt(fraction.padEnd(7, "0"));
-  if (amount < 1n || amount > cap) throw new WalletError("Use a positive test amount up to 10.");
+  if (amount < 1n || amount > (send ? assetLimit : cap)) throw new WalletError(send ? "Send up to 100 test units." : "Shield up to 10 test units.");
   return amount;
 }
 export function display(amount: bigint) {
@@ -59,12 +61,14 @@ async function snapshot(source: string) {
   const [network, health] = await Promise.all([server.getNetwork(), server.getHealth()]);
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
-  if (health.oldestLedger > vault.ledger || health.latestLedger < vault.ledger)
-    throw new WalletError("Vault history is incomplete. Keep your backup. Payments are paused.");
-  const history = await readHistory(server, vault.contract, Networks.TESTNET, vault.ledger);
-  const { value } = await simulate(source, "root");
-  if (fromWord(value) !== history.tree.root()) throw new WalletError("Vault changed while loading. Refresh to check the new balance.");
-  return history;
+  if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
+  const read = () => readHistory(async cursor => (await simulate(source, "history", [bytes(cursor)])).value);
+  try {
+    return await read();
+  } catch (err) {
+    if (!(err instanceof HistoryChanged)) throw err;
+    return read();
+  }
 }
 
 export async function outcome(hash: string, expiry: number) {
@@ -75,32 +79,30 @@ export async function outcome(hash: string, expiry: number) {
   return "unknown";
 }
 
+export async function statement(keys: Keys) {
+  return keys.replay(await snapshot(keys.address));
+}
+
 export async function scan(keys: Keys) {
-  return keys.recover(await snapshot(keys.address));
+  return (await statement(keys)).notes;
 }
 
-function matching(history: History, keys: Keys, intent: Intent) {
-  const notes = keys.recover(history).filter(n => n.asset === vault.assets[intent.symbol]);
-  const usable = notes.filter(n => intent.kind === "cash"
-    ? n.commitment === intent.commitment && n.amount === intent.amount : n.amount >= intent.amount);
-  const note = usable.sort((a, b) => a.amount < b.amount ? -1 : a.amount > b.amount ? 1 : 0)[0];
-  if (!note || note.index === undefined) throw new WalletError("No single unspent note covers that amount. Refresh or choose a smaller payment.");
-  return { note, path: history.tree.path(note.index) };
-}
-
-async function submit(request: Request, sign: SignTrust, method: "shield" | "stage" | "transfer" | "unshield", args: xdr.ScVal[]) {
+async function submit(request: Request, sign: SignTrust, method: "shield" | "stage" | "transfer" | "unshield" | "prepare2" | "settle2", args: xdr.ScVal[]) {
   const { keys: { address }, signal, progress, pending } = request;
   ensureActive(signal);
   progress("Checking " + method + " on testnet…");
   const { sim, tx } = await simulate(address, method, args);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
-  if (BigInt(assembled.fee) > 2500000n || assembled.source !== address || assembled.operations.length !== 1)
-    throw new WalletError("Unexpected testnet fee or operation. Nothing signed.");
+  // Test XLM only. Persistent payment rows include the full encrypted memo.
+  const feeLimit = method === "transfer" || method === "settle2" ? 20000000n
+    : method === "shield" || method === "unshield" ? 5000000n : 2500000n;
+  if (BigInt(assembled.fee) > feeLimit || assembled.source !== address || assembled.operations.length !== 1)
+    throw new WalletError("Unexpected testnet fee (" + display(BigInt(assembled.fee)) + " XLM) or operation. Nothing signed.");
   progress("Signing " + method + "…");
   const { signed, hash } = await verifiedSignature(assembled, address, signal, sign);
   if (signed.toEnvelope().toXDR().length > 132096) throw new WalletError("Proof exceeds the testnet transaction limit.");
   ensureActive(signal);
-  await pending(hash, method === "stage", Number(signed.timeBounds?.maxTime));
+  await pending(hash, method === "stage" || method === "prepare2", Number(signed.timeBounds?.maxTime));
   ensureActive(signal);
   progress("Waiting for " + method + " confirmation…");
   const reply = await server.sendTransaction(signed);
@@ -132,7 +134,7 @@ export async function execute(request: Request, sign: SignTrust) {
   const { address } = keys;
   const { amount } = intent;
   const asset = vault.assets[intent.symbol];
-  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > cap) throw new WalletError("Invalid testnet amount or asset.");
+  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? cap : assetLimit)) throw new WalletError("Invalid testnet amount or asset.");
   ensureActive(signal);
   progress("Checking vault history…");
   const history = await snapshot(address);
@@ -145,7 +147,14 @@ export async function execute(request: Request, sign: SignTrust) {
     const { proof } = await prover.shield(note);
     return submit(request, sign, "shield", [addr(address), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
-  const { note, path } = matching(history, keys, intent);
+  const available = keys.recover(history).filter(n => n.asset === asset);
+  const selected = intent.kind === "cash"
+    ? available.filter(n => n.commitment === intent.commitment && n.amount === amount)
+    : selectNotes(available, asset, amount);
+  if (!selected.length || selected.length !== (intent.kind === "cash" ? 1 : intent.inputs))
+    throw new WalletError("Available notes changed. Refresh and review the payment again.");
+  const inputs = selected.map(note => ({ note, path: history.tree.path(note.index!) }));
+  const { note, path } = inputs[0]!;
   const root = history.tree.root();
   if (intent.kind === "cash") {
     const { value } = await simulate(address, "fee");
@@ -159,9 +168,17 @@ export async function execute(request: Request, sign: SignTrust) {
   if (intent.tag.trim() === keys.tag) throw new WalletError("Choose a different recipient.");
   const payment = makeNote(amount, asset);
   const secret = keys.changeKey(note.nullifier, payment.commitment);
-  const remainder = note.amount - amount;
+  const remainder = selected.reduce((sum, n) => sum + n.amount, 0n) - amount;
   const change = { secret, asset, amount: remainder, commitment: poseidon3(secret, remainder, note.assetInput) };
   const memo = keys.seal(payment, intent.tag, change.commitment, remainder);
+  if (inputs.length === 2) {
+    const { proof, publicInputs } = await prover.transfer2(root, inputs, payment, change);
+    const parts = await stage(request, sign, proof);
+    const statement = [...publicInputs.map(word), bytes(memo)];
+    await submit(request, sign, "prepare2", [...parts, ...statement]);
+    // No notes are spent by staging or preparation. Only settlement can move funds.
+    return submit(request, sign, "settle2", [addr(address), ...statement]);
+  }
   const { proof } = await prover.transfer({ root, input: note, path, payment, change });
   const parts = await stage(request, sign, proof);
   return submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(payment.commitment), word(change.commitment), bytes(memo)]);

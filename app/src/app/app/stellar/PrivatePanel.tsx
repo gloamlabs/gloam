@@ -47,7 +47,7 @@ export default function PrivatePanel(props: PrivateProps) {
             "To this Stellar receive code. Any change returns to your private balance."}</p>
           <p className="break-all font-mono text-xs">{review.kind === "send"
             ? review.tag.slice(0, 20) + "…" + review.tag.slice(-20) : props.address}</p>
-          <p className={muted}>{review.kind === "shield" ? "One transaction." : "Two transactions. First stage the proof, then settle."} Network fee limit of 0.25 test XLM each. No vault fee.</p>
+          <p className={muted}>{p.fees} No vault fee.</p>
           <button className={primary} disabled={!!p.busy} onClick={p.confirm}>Confirm {label[review.kind].toLowerCase()}</button>
           <button className={secondary} disabled={!!p.busy} onClick={p.edit}>Edit</button>
         </>
@@ -82,7 +82,7 @@ export default function PrivatePanel(props: PrivateProps) {
                   {p.mode === "send" && (
                     <>
                       <textarea className={field} autoCapitalize="none" spellCheck={false} aria-label="Recipient code" value={p.to} onChange={e => p.setTo(e.target.value)} placeholder="Recipient’s gst1.… code" rows={2} />
-                      <p className={muted}>Maximum from one note · {display(p.available.reduce((max, n) => n.amount > max ? n.amount : max, 0n))} {p.symbol}</p>
+                      <p className={muted}>Available from up to two notes · {p.maximum} {p.symbol}</p>
                     </>
                   )}
                   <input className={field} inputMode="decimal" aria-label="Amount" value={p.amount} placeholder={"0.00 " + p.symbol} onChange={e => p.setAmount(e.target.value)} />
@@ -91,6 +91,16 @@ export default function PrivatePanel(props: PrivateProps) {
               )}
             </>
           )}
+          {p.historyCount > 0 && <div className="space-y-2 border-t border-line pt-3">
+            <button className={secondary} aria-expanded={!!p.activity.length} onClick={p.activity.length ? p.hide : p.more}>
+              {p.activity.length ? "Hide history" : p.symbol + " history · " + p.historyCount}
+            </button>
+            {p.activity.map((row, i) => <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <div><span>{row.label}{row.inputs === 2 && " · 2 notes"}</span><p className="text-xs text-mute">Ledger {row.ledger}</p></div>
+              <span className="tabular-nums">{display(row.amount)} {p.symbol}</span>
+            </div>)}
+            {p.activity.length > 0 && p.activity.length < p.historyCount && <button className={secondary} onClick={p.more}>Show older</button>}
+          </div>}
           <button className={secondary} onClick={p.reload}>Refresh notes</button>
         </>
       )}
@@ -98,7 +108,7 @@ export default function PrivatePanel(props: PrivateProps) {
       {p.info && <p role="status">{p.info}</p>}
       {p.error && <p role="alert">{p.error}</p>}
       {p.hash && <a className="block text-sm underline" target="_blank" rel="noreferrer" href={"https://stellar.expert/explorer/testnet/tx/" + p.hash}>Check transaction ↗</a>}
-      <p className={muted}>Testnet only. Deposits, cash-outs and the signing account are public. Private sends hide the amount and recipient. Recovery needs complete vault history and can stop after a reset or history expiry.</p>
+      <p className={muted}>Testnet only. Deposits, cash-outs and the signing account are public. Private sends hide the amount and recipient. History is stored in the vault. A testnet reset can erase it.</p>
     </section>
   );
 }

@@ -1,88 +1,100 @@
-import type * as rpc from "@stellar/stellar-sdk/rpc";
-import { scValToNative } from "@stellar/stellar-sdk/base";
+import { Networks } from "@stellar/stellar-sdk/base";
+import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, isField } from "./field";
 import { NoteTree } from "./tree";
+import { WalletError } from "../stellarWallet";
 
-export type TreeEvent = { index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number; kind: "shield" | "transfer" | "combined"; deposit?: { from: string; amount: bigint; asset: string } };
-type Memo = { commitment: bigint; index: number; memo: Uint8Array };
+export type TreeEvent = {
+  index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number;
+  kind: "shield" | "transfer" | "combined";
+  deposit?: { from: string; amount: bigint; asset: string };
+};
+type Withdrawal = { ledger: number; nullifier: bigint; asset: string; to: string; amount: bigint; fee: bigint };
 export type History = {
-  vault: string;
-  passphrase: string;
-  tree: NoteTree;
-  events: TreeEvent[];
-  spent: ReadonlySet<bigint>;
-  memos: Memo[];
+  vault: string; passphrase: string; tree: NoteTree; events: TreeEvent[]; spent: ReadonlySet<bigint>;
+  memos: { commitment: bigint; index: number; memo: Uint8Array }[];
+  withdrawals: Withdrawal[];
 };
 
+function valid(ok: unknown): asserts ok {
+  if (!ok) throw new WalletError("Incomplete or changing Stellar vault history. Refresh before paying.");
+}
 function field(value: unknown): bigint {
-  if (!(value instanceof Uint8Array)) throw new Error("Expected a vault field word.");
+  valid(value instanceof Uint8Array && value.length === 32);
   const n = fromWord(value);
-  if (!isField(n)) throw new Error("Vault field word out of range.");
+  valid(isField(n));
   return n;
 }
 
-/** Replay a vault from deployment. A spend marker alone does not establish who was paid. */
-export async function readHistory(
-  server: Pick<rpc.Server, "getEvents">, vault: string, passphrase: string, fromLedger: number,
-): Promise<History> {
+export class HistoryChanged extends WalletError {}
+
+// The vault writes these rows in the same invocation as each balance change.
+// Both count and root must be stable, since a withdrawal does not add a leaf.
+export async function readHistory(page: (cursor: Uint8Array) => Promise<unknown>): Promise<History> {
   const tree = new NoteTree();
   const events: TreeEvent[] = [];
   const spent = new Set<bigint>();
-  const memos: Memo[] = [];
-  const outputs = new Map<string, number>();
-  const mark = (n: bigint) => {
-    if (spent.has(n)) throw new Error("Duplicate vault nullifier.");
-    spent.add(n);
-  };
-  const filters = [{ type: "contract" as const, contractIds: [vault] }];
-  const cursors = new Set<string>();
-  let cursor: string | undefined;
-  for (;;) {
-    const page: rpc.Api.GetEventsResponse = await server.getEvents({
-      filters, ...(cursor ? { cursor } : { startLedger: fromLedger }), limit: 200,
-    });
-    if (page.oldestLedger > fromLedger) throw new Error("RPC no longer covers deployment. Full vault history required.");
-    for (const e of page.events) {
-      if (e.inSuccessfulContractCall === false) continue;
-      if (e.contractId?.contractId() !== vault || e.ledger < fromLedger || e.type !== "contract")
-        throw new Error("Unexpected vault event scope.");
-      const name = scValToNative(e.topic[0]!);
-      if (!["shielded", "transferred", "combined", "unshielded", "payment_memo"].includes(name)) continue;
-      const subject = field(scValToNative(e.topic[1]!));
-      if (name === "unshielded") { mark(subject); continue; }
-      const d = scValToNative(e.value);
-      if (name === "payment_memo") {
-        const key = e.txHash + ":" + subject;
-        const index = outputs.get(key);
-        const memo = d instanceof Uint8Array ? d : d.memo;
-        if (index === undefined || !(memo instanceof Uint8Array)) throw new Error("Unmatched or invalid payment memo.");
-        outputs.delete(key);
-        memos.push({ index, commitment: subject, memo });
-        continue;
-      }
-      const index = d.index;
-      if (!Number.isSafeInteger(index) || index < 0) throw new Error("Invalid vault leaf index.");
-      const root = field(d.root);
-      const kind = name === "shielded" ? "shield" : name === "combined" ? "combined" : "transfer";
-      const leaves = kind === "shield" ? [subject] : [field(d.payment), field(d.change)];
-      const nullifiers = kind === "shield" ? [] : kind === "combined" ? [subject, field(d.nullifier1)] : [subject];
-      nullifiers.forEach(mark);
-      if (kind !== "shield") {
-        outputs.set(e.txHash + ":" + leaves[0], index);
-      }
-      leaves.forEach((leaf, i) => tree.insertAt(index + i, leaf));
-      if (tree.root() !== root) throw new Error("Vault event root mismatch at leaf " + index);
-      const deposit = kind === "shield"
-        ? { from: d.from, amount: d.amount, asset: scValToNative(e.topic[2]!) }
-        : undefined;
-      if (deposit && (typeof deposit.from !== "string" || typeof deposit.asset !== "string" || typeof deposit.amount !== "bigint"))
-        throw new Error("Invalid shield event.");
-      events.push({ kind, index, leaves, nullifiers, root, ledger: e.ledger, deposit });
+  const memos: History["memos"] = [];
+  const withdrawals: Withdrawal[] = [];
+  let offset = 0, count = -1, expected = -1n, lastLedger: number = vault.ledger;
+  const spend = (n: bigint) => { valid(!spent.has(n)); spent.add(n); };
+  const records: unknown[] = [];
+  let cursor: Uint8Array = new Uint8Array(32);
+  const seen = new Set<bigint>();
+  do {
+    const result = await page(cursor);
+    valid(Array.isArray(result) && result.length === 4);
+    const [total, rootWord, rows, nextCursor] = result;
+    const root = field(rootWord);
+    valid(Number.isSafeInteger(total) && total >= 0 && total <= 2 ** 21);
+    if (offset === 0) { count = total; expected = root; }
+    if (count !== total || root !== expected) throw new HistoryChanged("Stellar history changed. Refresh and try again.");
+    valid(Array.isArray(rows) && rows.length === Math.min(8, total - offset));
+    valid(nextCursor instanceof Uint8Array && nextCursor.length === 32);
+    records.push(...rows);
+    offset += rows.length;
+    cursor = nextCursor;
+    const id = fromWord(cursor);
+    valid(!seen.has(id) && (id === 0n) === (offset === count));
+    seen.add(id);
+  } while (offset < count);
+  for (const row of records.reverse()) {
+    valid(Array.isArray(row));
+    const [kind, ledger] = row;
+    valid(Number.isSafeInteger(ledger) && ledger >= lastLedger);
+    lastLedger = ledger;
+    if (kind === "Withdrawal") {
+      const [, , word, asset, to, amount, fee] = row;
+      valid(row.length === 7 && typeof asset === "string" && typeof to === "string" &&
+        typeof amount === "bigint" && amount > 0n && typeof fee === "bigint" && fee >= 0n && fee <= amount);
+      const nullifier = field(word);
+      spend(nullifier);
+      withdrawals.push({ ledger, nullifier, asset, to, amount, fee });
+      continue;
     }
-    if (page.events.length < 200) break;
-    if (!page.cursor || cursors.has(page.cursor)) throw new Error("Vault event cursor did not advance.");
-    cursor = page.cursor;
-    cursors.add(cursor);
+    const [, , index, after, commitment] = row;
+    valid(index === tree.size && row.length === 8);
+    const leaf = field(commitment);
+    const next = field(after);
+    tree.insert(leaf);
+    if (kind === "Deposit") {
+      const [, , , , , from, asset, amount] = row;
+      valid(typeof from === "string" && typeof asset === "string" && typeof amount === "bigint" && amount > 0n);
+      events.push({ kind: "shield", index, ledger, root: next, leaves: [leaf], nullifiers: [], deposit: { from, asset, amount } });
+    } else {
+      const [, , , , , change, words, memo] = row;
+      valid(kind === "Payment" && Array.isArray(words) && [1, 2].includes(words.length) &&
+        memo instanceof Uint8Array && memo.length <= 8192);
+      const second = field(change);
+      const nullifiers = words.map(field);
+      nullifiers.forEach(spend);
+      tree.insert(second);
+      events.push({ kind: words.length === 2 ? "combined" : "transfer", index, ledger, root: next,
+        leaves: [leaf, second], nullifiers });
+      if (memo.length) memos.push({ index, commitment: leaf, memo });
+    }
+    valid(tree.root() === next);
   }
-  return { vault, passphrase, tree, events, spent, memos };
+  valid(tree.root() === expected);
+  return { vault: vault.contract, passphrase: Networks.TESTNET, tree, events, spent, memos, withdrawals };
 }

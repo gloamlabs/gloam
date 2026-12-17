@@ -4,13 +4,14 @@ import assert from "node:assert/strict";
 import { Keypair, Asset, Networks, Operation, Transaction, TransactionBuilder, Address, scValToNative } from "@stellar/stellar-sdk/base";
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { activate, ISSUER, enableUsdc, type SignTrust } from "../src/lib/stellarWallet";
-import { execute, scan, type Intent } from "../src/lib/stellarPrivate/flow";
+import { execute, scan, statement, type Intent } from "../src/lib/stellarPrivate/flow";
 import { newBackup, openKeys } from "../src/lib/stellarPrivate/keys";
 import { loadFiles, proveLocal } from "../src/lib/stellarPrivate/proofEngine";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
 import type { Job } from "../src/lib/stellarPrivate/prover";
 
 const symbol = process.argv[3];
+const pair = process.argv[4] === "pair";
 if (process.argv[2] !== "testnet" || (symbol !== "XLM" && symbol !== "USDC")) throw Error("Explicit testnet and XLM or USDC required.");
 const server = new Server("https://soroban-testnet.stellar.org");
 assert.equal((await server.getNetwork()).passphrase, Networks.TESTNET);
@@ -60,11 +61,12 @@ async function balance(address: string) {
   return BigInt(scValToNative(sim.result.retval));
 }
 const start = await balance(TEST_VAULT.contract);
-await payer.run({ kind: "shield", amount: 10000000n, symbol });
+const deposits = pair ? [4000000n, 6000000n] : [10000000n];
+for (const amount of deposits) await payer.run({ kind: "shield", amount, symbol });
 assert.equal(await balance(TEST_VAULT.contract), start + 10000000n);
-assert.deepEqual((await scan(payer.restore())).map(n => n.amount), [10000000n]);
-await payer.run({ kind: "send", amount: 6000000n, symbol, tag: payee.restore().tag });
-for (const [person, amount] of [[payee,6000000n],[payer,4000000n]] as const) {
+assert.deepEqual((await scan(payer.restore())).map(n => n.amount), deposits);
+await payer.run({ kind: "send", inputs: pair ? 2 : 1, amount: pair ? 7000000n : 6000000n, symbol, tag: payee.restore().tag });
+for (const [person, amount] of [[payee,pair ? 7000000n : 6000000n],[payer,pair ? 3000000n : 4000000n]] as const) {
   const notes = await scan(person.restore());
   assert.deepEqual(notes.map(n => n.amount), [amount]);
   const before = await balance(TEST_VAULT.contract);
@@ -73,7 +75,14 @@ for (const [person, amount] of [[payee,6000000n],[payer,4000000n]] as const) {
   assert.equal(await balance(TEST_VAULT.contract), before - amount);
   if (symbol === "USDC") assert.equal(await balance(person.address), wallet + amount);
   assert.ok(tx.status === "SUCCESS" && tx.returnValue && scValToNative(tx.returnValue) === amount);
-  assert.equal((await scan(person.restore())).length, 0);
+  const restored = await statement(person.restore());
+  assert.equal(restored.notes.length, 0);
+  assert.deepEqual(restored.activity.map(r => r.label), person === payer
+    ? ["Cashed out", "Sent", ...deposits.map(() => "Shielded")] : ["Cashed out", "Received"]);
+  if (person === payer) {
+    assert.equal(restored.activity[1]!.inputs, pair ? 2 : 1);
+    assert.equal(restored.activity[1]!.amount, pair ? 7000000n : 6000000n);
+  }
 }
 assert.equal(await balance(TEST_VAULT.contract), start);
-console.log(symbol, "verified shield, recipient payment, change, both cash-outs and no spendable notes after restore");
+console.log(symbol, pair ? "two notes" : "single note", "verified shield, recipient payment, change, both cash-outs and no spendable notes after restore");
