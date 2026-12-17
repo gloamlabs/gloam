@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
 import { makeNote } from "../src/lib/stellarPrivate/note";
 import { loadFiles, proveLocal } from "../src/lib/stellarPrivate/proofEngine";
-import { Prover } from "../src/lib/stellarPrivate/prover";
+import { Prover, memoInput } from "../src/lib/stellarPrivate/prover";
 import { NoteTree } from "../src/lib/stellarPrivate/tree";
 
 test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repeated randomness", async () => {
@@ -33,7 +33,9 @@ test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repe
     };
     const first = await prover.shield(note);
     assert.notDeepEqual(first.proof, (await prover.shield(note)).proof);
-    await prover.transfer({
+    const memo = Uint8Array.of(1, 2, 3);
+    const single = await prover.transfer({
+      memo,
       input: note,
       root,
       path,
@@ -42,7 +44,9 @@ test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repe
     });
     await prover.unshield({ note, root, path, recipient: TEST_VAULT.owner });
     tree.insert(other.commitment);
-    await prover.transfer2(
+    assert.equal(single.publicInputs.length, 5);
+    assert.equal(single.publicInputs[4], memoInput(memo));
+    const pair = await prover.transfer2(
       tree.root(),
       [
         { note, path: tree.path(0) },
@@ -50,7 +54,11 @@ test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repe
       ],
       makeNote(1300n, asset),
       makeNote(300n, asset),
+      memo,
     );
+    assert.equal(pair.publicInputs.length, 6);
+    assert.equal(pair.publicInputs[5], memoInput(memo));
+    assert.notEqual(pair.publicInputs[5], memoInput(Uint8Array.of(1, 2, 4)));
     const fixed =
       (byte: number): Crypto["getRandomValues"] =>
       <T,>(a: T) => {

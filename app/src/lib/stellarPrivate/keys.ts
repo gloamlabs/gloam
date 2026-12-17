@@ -9,7 +9,7 @@ import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes as join, bytesToHex, utf8ToBytes as utf8 } from "@noble/hashes/utils.js";
 import { base64urlnopad as b64 } from "@scure/base";
-import { TEST_VAULT as vault } from "./deployment";
+import { vaultFor } from "./deployment";
 import { fromWord, toWord } from "./field";
 import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
@@ -22,10 +22,10 @@ export type Activity = {
   ledger: number; asset: string; amount: bigint; inputs?: number;
 };
 
-const context = "gloam/stellar/testnet/v1/" + vault.contract + "/";
-const check = (scope: string, body: string) => bytesToHex(sha256(utf8(context + scope + "/" + body))).slice(0, 12);
-function wrap(scope: string, body: string) {
-  return body + "." + check(scope, body);
+const domain = (legacy: boolean) => "gloam/stellar/testnet/v1/" + vaultFor(legacy).contract + "/";
+const check = (scope: string, body: string, legacy: boolean) => bytesToHex(sha256(utf8(domain(legacy) + scope + "/" + body))).slice(0, 12);
+function wrap(scope: string, body: string, legacy = false) {
+  return body + "." + check(scope, body, legacy);
 }
 export function newBackup(address: string) {
   const entropy = crypto.getRandomValues(new Uint8Array(32));
@@ -50,15 +50,19 @@ function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: U
 
 export function openKeys(address: string, backup: string) {
   const body = backup.trim().split(".")[1];
-  if (!body || !/^[\w-]{43}$/.test(body) || backup.trim() !== wrap(validateAddress(address), "gst-key1." + body))
+  const account = validateAddress(address);
+  const legacy = backup.trim() !== wrap(account, "gst-key1." + body);
+  if (!body || !/^[\w-]{43}$/.test(body) || backup.trim() !== wrap(account, "gst-key1." + body, legacy))
     throw new WalletError("Use the testnet backup for this Stellar account and vault.");
+  const vault = vaultFor(legacy);
+  const context = domain(legacy);
   const seed = b64.decode(body);
   const derive = (purpose: string, size = 32) => hkdf(sha256, seed, undefined, utf8(context + address + "/" + purpose), size);
   const secret = (purpose: string) => fromWord(join(Uint8Array.of(0), derive(purpose, 31)));
   const sk = derive("p256");
   const point = p256.getPublicKey(sk, false);
   const kem = ml_kem768.keygen(derive("mlkem", 64));
-  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)));
+  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)), legacy);
   const deposit = (asset: string, amount: bigint, ordinal: number) =>
     makeNote(amount, asset, secret("shield/" + asset + "/" + amount + "/" + ordinal));
   const changeKey = (nullifier: bigint, payment: bigint) => secret("change/" + nullifier + "/" + payment);
@@ -68,6 +72,7 @@ export function openKeys(address: string, backup: string) {
     derive("iv/" + commitment, 12).map((b, i) => b ^ data[i]!);
 
   function seal(note: Note, dest: string, change: bigint, remainder: bigint) {
+    if (legacy) throw new WalletError("Previous vault is withdrawal only.");
     if (remainder < 0n || remainder >= 1n << 96n) throw new WalletError("Change exceeds the testnet limit.");
     const to = recipient(dest);
     const ephemeral = p256.utils.randomSecretKey();
@@ -172,6 +177,6 @@ export function openKeys(address: string, backup: string) {
     }
   }
   const recover = (history: History) => replay(history).notes;
-  return { tag, address, deposit, changeKey, seal, replay, replayAsync, recover };
+  return { legacy, tag, address, deposit, changeKey, seal, replay, replayAsync, recover };
 }
 export type Keys = ReturnType<typeof openKeys>;

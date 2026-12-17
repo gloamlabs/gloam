@@ -60,6 +60,7 @@ export default function PrivatePanel(props: PrivateProps) {
                 <div className="flex gap-1">{(["XLM", "USDC"] as const).map(s =>
                   <button key={s} className={secondary + " aria-pressed:!bg-foreground aria-pressed:!text-background"} aria-pressed={p.symbol === s} onClick={() => p.choose(p.mode, s)}>{s}</button>)}</div>
               </div>
+              {p.legacy ? <p className={muted}>Previous testnet vault. Cash out each note, then lock and create a new backup to use the new vault.</p> : <>
               <details className="rounded-xl bg-surface p-3 text-sm">
                 <summary className="cursor-pointer font-medium">Receive privately</summary>
                 <p className="my-2">Share this code with the payer. Refresh after they send.</p>
@@ -72,6 +73,7 @@ export default function PrivatePanel(props: PrivateProps) {
               <div className="flex flex-wrap gap-4 border-b border-line text-sm">{(["shield", "send", "cash"] as const).map(m =>
                 <button key={m} aria-pressed={p.mode === m} onClick={() => p.choose(m, p.symbol)}
                   className="min-h-11 border-b-2 border-transparent text-mute aria-pressed:border-foreground aria-pressed:text-foreground">{label[m]}</button>)}</div>
+              </>}
               {p.mode === "cash" ? (
                 <>
                   <p className={muted}>{p.available.length ? "Choose a whole note to return to your public wallet." : "No spendable notes in this asset."}</p>

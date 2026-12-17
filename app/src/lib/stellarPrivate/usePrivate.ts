@@ -4,7 +4,7 @@ import type { StellarAccess } from "../stellarAccess";
 import { display, execute, outcome, parseAmount, statement, type Intent, type Request, type SymbolName } from "./flow";
 import { selectNotes, maximum } from "./selection";
 import { newBackup, openKeys, recipient, type Keys } from "./keys";
-import { TEST_VAULT } from "./deployment";
+import { TEST_VAULT, vaultFor } from "./deployment";
 import type { Note } from "./note";
 import type { RunProof } from "./prover";
 
@@ -43,7 +43,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const [to, setTo] = useState("");
   const [review, setReview] = useState<Intent | null>(null);
   const lock = useRef<AbortController | null>(null);
-  const key = "stellar.testnet.pending/" + TEST_VAULT.contract + "/" + address;
+  const pendingKey = (legacy: boolean) => "stellar.testnet.pending/" + vaultFor(legacy).contract + "/" + address;
+  const key = pendingKey(!!keys?.legacy);
   const available = notes?.filter(n => n.asset === TEST_VAULT.assets[symbol]) ?? [];
   const total = available.reduce((sum, n) => sum + n.amount, 0n);
   useEffect(() => () => lock.current?.abort(), []);
@@ -69,7 +70,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
     }
   }
 
-  async function reconcile() {
+  async function reconcile(key: string) {
     const pending = await options.load(key);
     if (!pending) return;
     const record = JSON.parse(pending);
@@ -87,7 +88,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       setWallet(null);
       const unlocked = keys ?? openKeys(address, entry);
       setKeys(unlocked); setEntry(""); setBackup("");
-      await reconcile();
+      if (unlocked.legacy) setMode("cash");
+      await reconcile(pendingKey(unlocked.legacy));
       const restored = await statement(unlocked, signal);
       if (!signal.aborted) setWallet(restored);
     });
@@ -155,13 +157,13 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   return {
     maximum: display(maximum(available)), fees,
     activity: rows.slice(0, shown), historyCount: rows.length, more: () => setShown(shown + 5), hide: () => setShown(0),
-    backup, entry, setEntry, tag: keys?.tag, busy, error, info, hash, notes, available, total: display(total),
+    backup, entry, setEntry, legacy: !!keys?.legacy, tag: keys?.tag, busy, error, info, hash, notes, available, total: display(total),
     mode, symbol, amount, setAmount, to, setTo, review, prepare, confirm, reload, reset,
     create: () => { setBackup(newBackup(address)); setError(""); setEntry(""); },
     saved: () => { setEntry(backup); setBackup(""); },
     edit: () => setReview(null),
     choose: (next: Mode, asset: SymbolName) => {
-      setShown(0); setMode(next); setSymbol(asset); setReview(null); setError(""); setAmount(""); setTo("");
+      setShown(0); setMode(keys?.legacy ? "cash" : next); setSymbol(asset); setReview(null); setError(""); setAmount(""); setTo("");
     },
   };
 }

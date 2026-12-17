@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, Networks } from "@stellar/stellar-sdk/base";
-import { TEST_VAULT as vault } from "../src/lib/stellarPrivate/deployment";
-import { display, parseAmount } from "../src/lib/stellarPrivate/flow";
+import { LEGACY_VAULT, TEST_VAULT as vault } from "../src/lib/stellarPrivate/deployment";
+import { display, execute, parseAmount } from "../src/lib/stellarPrivate/flow";
 import { historyReader, readHistory, type History } from "../src/lib/stellarPrivate/history";
 import { newBackup, openKeys, recipient } from "../src/lib/stellarPrivate/keys";
 import { makeNote } from "../src/lib/stellarPrivate/note";
@@ -294,4 +295,34 @@ test("unsigned reads retry transport failures only, stop at three and respect di
     throw Error("Preflight queue is full");
   }, controller.signal, async () => controller.abort()), /disconnected/);
   assert.equal(attempts, 1);
+});
+
+test("a previous backup recovers its own journal and is restricted to cash out", async () => {
+  const address = account();
+  // Reconstruct the previous encoding independently of the new backup writer.
+  const body = "gst-key1." + Buffer.alloc(32, 42).toString("base64url");
+  const context = "gloam/stellar/testnet/v1/" + LEGACY_VAULT.contract + "/";
+  const sum = createHash("sha256").update(context + address + "/" + body).digest("hex").slice(0, 12);
+  const old = openKeys(address, body + "." + sum);
+  assert.equal(old.legacy, true);
+  assert.throws(() => openKeys(account(), body + "." + sum));
+  assert.throws(() => recipient(old.tag));
+  assert.equal(openKeys(address, newBackup(address)).legacy, false);
+  const note = old.deposit(asset, 42n, 0);
+  const tree = new NoteTree();
+  tree.insert(note.commitment);
+  const read = historyReader(true);
+  const row = ["Deposit", LEGACY_VAULT.ledger, 0, toWord(tree.root()), toWord(note.commitment), address, asset, 42n];
+  const history = await read(async () => [1, toWord(tree.root()), [row], new Uint8Array(32)]);
+  assert.equal(history.vault, LEGACY_VAULT.contract);
+  assert.equal(old.recover(history)[0]?.commitment, note.commitment);
+  assert.throws(() => old.recover({ ...history, vault: vault.contract }));
+  const forbidden = () => { throw Error("Unexpected proof or signature"); };
+  for (const intent of [
+    { kind: "shield", amount: 1n, symbol: "XLM" },
+    { kind: "send", amount: 1n, symbol: "XLM", inputs: 1, tag: old.tag },
+  ] as const) {
+    await assert.rejects(execute({ keys: old, intent, signal: new AbortController().signal,
+      prove: forbidden, progress: forbidden, pending: forbidden }, forbidden), /withdrawal only/);
+  }
 });

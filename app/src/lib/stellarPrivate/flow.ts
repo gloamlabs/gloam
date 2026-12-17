@@ -4,7 +4,7 @@ import {
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
-import { TEST_VAULT as vault } from "./deployment";
+import { TEST_VAULT, vaultFor } from "./deployment";
 import { toWord } from "./field";
 import { recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
@@ -24,7 +24,7 @@ const word = (n: bigint) => bytes(toWord(n));
 const units = (amount: bigint) => nativeToScVal(amount, { type: "i128" });
 const cap = 100000000n;
 const assetLimit = 10n * cap;
-export type SymbolName = keyof typeof vault.assets;
+export type SymbolName = keyof typeof TEST_VAULT.assets;
 export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "send"; symbol: SymbolName; amount: bigint; tag: string; inputs: 1 | 2 } |
   { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint };
@@ -46,7 +46,8 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
-async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal) {
+async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, legacy = false) {
+  const vault = vaultFor(legacy);
   // History is an unsigned read. Every operation that can be submitted
   // still needs the account's real sequence number.
   const address = validateAddress(source);
@@ -62,14 +63,15 @@ async function simulate(source: string, method: string, args: xdr.ScVal[] = [], 
 
 const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
 async function snapshot(keys: Keys, signal?: AbortSignal) {
+  const vault = vaultFor(keys.legacy);
   ensureActive(signal);
   const [network, health] = await Promise.all([rpcRead(() => server.getNetwork(), signal), rpcRead(() => server.getHealth(), signal)]);
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
-  const reader = sessions.get(keys) ?? historyReader();
+  const reader = sessions.get(keys) ?? historyReader(keys.legacy);
   sessions.set(keys, reader);
-  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal)).value, signal, recordBatch(server));
+  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal, keys.legacy)).value, signal, keys.legacy ? undefined : recordBatch(server));
   try {
     return await read();
   } catch (err) {
@@ -108,7 +110,7 @@ async function submit(request: Request, sign: SignTrust, method: "shield" | "sta
   const { keys: { address }, signal, progress, pending } = request;
   ensureActive(signal);
   progress("Checking " + method + " on testnet…");
-  const { sim, tx } = await simulate(address, method, args, signal);
+  const { sim, tx } = await simulate(address, method, args, signal, request.keys.legacy);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
   // Test XLM only. Persistent payment rows include the full encrypted memo.
   const feeLimit = method === "transfer" || method === "settle2" ? 20000000n
@@ -140,7 +142,8 @@ export async function execute(request: Request, sign: SignTrust) {
   const { keys, intent, progress, signal } = request;
   const { address } = keys;
   const { amount } = intent;
-  const asset = vault.assets[intent.symbol];
+  if (keys.legacy && intent.kind !== "cash") throw new WalletError("Previous vault is withdrawal only.");
+  const asset = vaultFor(keys.legacy).assets[intent.symbol];
   if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? cap : assetLimit)) throw new WalletError("Invalid testnet amount or asset.");
   ensureActive(signal);
   progress("Checking vault history…");
@@ -164,7 +167,7 @@ export async function execute(request: Request, sign: SignTrust) {
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
   if (intent.kind === "cash") {
-    const { value } = await simulate(address, "fee", [], signal);
+    const { value } = await simulate(address, "fee", [], signal, keys.legacy);
     if (value.bps !== 0) throw new WalletError("Unexpected vault withdrawal fee.");
     const { proof } = await prover.unshield({ root, note, path, recipient: address });
     const parts = await stage(request, sign, proof);
@@ -179,14 +182,14 @@ export async function execute(request: Request, sign: SignTrust) {
   const change = { secret, asset, amount: remainder, commitment: poseidon3(secret, remainder, note.assetInput) };
   const memo = keys.seal(payment, intent.tag, change.commitment, remainder);
   if (inputs.length === 2) {
-    const { proof, publicInputs } = await prover.transfer2(root, inputs, payment, change);
+    const { proof, publicInputs } = await prover.transfer2(root, inputs, payment, change, memo);
     const parts = await stage(request, sign, proof);
-    const statement = [...publicInputs.map(word), bytes(memo)];
+    const statement = [...publicInputs.slice(0, 5).map(word), bytes(memo)];
     await submit(request, sign, "prepare2", [...parts, ...statement]);
     // No notes are spent by staging or preparation. Only settlement can move funds.
     return submit(request, sign, "settle2", [addr(address), ...statement]);
   }
-  const { proof } = await prover.transfer({ root, input: note, path, payment, change });
+  const { proof } = await prover.transfer({ root, input: note, path, payment, change, memo });
   const parts = await stage(request, sign, proof);
   return submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(payment.commitment), word(change.commitment), bytes(memo)]);
 }

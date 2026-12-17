@@ -1,7 +1,16 @@
 import type { Circuit } from "./pins";
 import type { Note } from "./note";
 import type { MerklePath } from "./tree";
-import { addressInput } from "./field";
+import { addressInput, fromWord } from "./field";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+
+// Matches the vault's 253-bit public input over the exact encrypted bytes.
+export function memoInput(memo: Uint8Array) {
+  if (!(memo instanceof Uint8Array) || !memo.length) throw new Error("Seal the payment before proving.");
+  const digest = keccak_256(memo);
+  digest[0] = digest[0]! & 0x1f;
+  return fromWord(digest);
+}
 
 export type Proof = { circuit: Circuit; proof: Uint8Array; publicInputs: bigint[] };
 
@@ -32,10 +41,11 @@ export class Prover {
 
   /**
    * Private send: spend `input` (at `path` under `root`) into `payment` and `change`, same asset,
-   * amounts adding up. Public inputs [root, nullifier, payment, change].
+   * amounts adding up. Public inputs [root, nullifier, payment, change, memo digest].
    */
-  transfer(args: { root: bigint; input: Note; path: MerklePath; payment: Note; change: Pick<Note, "asset" | "amount" | "secret" | "commitment"> }): Promise<Proof> {
+  transfer(args: { memo: Uint8Array; root: bigint; input: Note; path: MerklePath; payment: Note; change: Pick<Note, "asset" | "amount" | "secret" | "commitment"> }): Promise<Proof> {
     const { root, input, path, payment, change } = args;
+    const m = memoInput(args.memo);
     if (payment.asset !== input.asset || change.asset !== input.asset) throw new Error("A private send keeps the asset.");
     if (payment.amount + change.amount !== input.amount) throw new Error("Payment and change must add up to the note spent.");
     return this.prove(
@@ -43,6 +53,7 @@ export class Prover {
       {
         root: s(root),
         nullifier: s(input.nullifier),
+        memo: s(m),
         newCommitment0: s(payment.commitment),
         newCommitment1: s(change.commitment),
         secretIn: s(input.secret),
@@ -55,25 +66,26 @@ export class Prover {
         secretChange: s(change.secret),
         amountChange: s(change.amount),
       },
-      [root, input.nullifier, payment.commitment, change.commitment]
+      [root, input.nullifier, payment.commitment, change.commitment, m]
     );
   }
 
   transfer2(root: bigint, inputs: { note: Note; path: MerklePath }[], payment: Note,
-    change: Pick<Note, "asset" | "amount" | "secret" | "commitment">): Promise<Proof> {
+    change: Pick<Note, "asset" | "amount" | "secret" | "commitment">, memo: Uint8Array): Promise<Proof> {
+    const m = memoInput(memo);
     if (inputs.length !== 2 || inputs[0]!.note.nullifier === inputs[1]!.note.nullifier ||
       inputs.some(({ note }) => note.asset !== payment.asset) || change.asset !== payment.asset ||
       inputs[0]!.note.amount + inputs[1]!.note.amount !== payment.amount + change.amount)
       throw new Error("Expected two distinct notes of one asset covering the payment and change.");
     const nullifiers = inputs.map(({ note }) => note.nullifier);
     return this.prove("transfer2", {
-      root: s(root), nullifiers: nullifiers.map(s), newCommitment0: s(payment.commitment), newCommitment1: s(change.commitment),
+      root: s(root), memo: s(m), nullifiers: nullifiers.map(s), newCommitment0: s(payment.commitment), newCommitment1: s(change.commitment),
       secretIn: inputs.map(({ note }) => s(note.secret)), amountIn: inputs.map(({ note }) => s(note.amount)),
       asset: s(payment.assetInput), pathElements: inputs.flatMap(({ path }) => path.pathElements.map(s)),
       pathIndices: inputs.flatMap(({ path }) => path.pathIndices.map(s)),
       secretPay: s(payment.secret), amountPay: s(payment.amount),
       secretChange: s(change.secret), amountChange: s(change.amount),
-    }, [root, ...nullifiers, payment.commitment, change.commitment]);
+    }, [root, ...nullifiers, payment.commitment, change.commitment, m]);
   }
 
   /** Cash out the whole note to `recipient`. Public inputs [root, nullifier, asset, amount, recipient]. */
