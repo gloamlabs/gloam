@@ -10,6 +10,7 @@ import { poseidon3 } from "../src/lib/stellarPrivate/poseidon";
 import { Prover } from "../src/lib/stellarPrivate/prover";
 import { maximum, selectNotes } from "../src/lib/stellarPrivate/selection";
 import { toWord } from "../src/lib/stellarPrivate/field";
+import { confirmOnce } from "../src/lib/stellarPrivate/confirmation";
 import { NoteTree } from "../src/lib/stellarPrivate/tree";
 
 const account = () => Keypair.random().publicKey();
@@ -155,4 +156,36 @@ test("history is paginated and fails closed on a gap, a changed withdrawal count
   await assert.rejects(readHistory(async () => [9, root, newest.slice(0, 8), toWord(0n)]));
   await assert.rejects(readHistory(async c => page(c, c[31] ? 10 : 9)));
   await assert.rejects(readHistory(async c => page(c, 9, toWord(1n))));
+});
+
+test("lost broadcast response and a failed confirmation read only retry the local hash", async () => {
+  const signal = new AbortController().signal;
+  let writes = 0, reads = 0;
+  const hash = "a".repeat(64);
+  const result = await confirmOnce(hash, "prepare2", signal,
+    async () => { writes++; throw Error("lost response"); },
+    async id => {
+      assert.equal(id, hash);
+      if (++reads === 1) throw TypeError("empty response");
+      return { txHash: id, status: reads === 2 ? "NOT_FOUND" : "SUCCESS" };
+    }, async () => {});
+  assert.deepEqual([result, writes, reads], [hash, 1, 3]);
+});
+
+test("confirmation refuses a different hash, failed payment, disconnect or unknown outcome", async () => {
+  const controller = new AbortController();
+  const submit = async () => ({hash: "local", status: "PENDING"});
+  const wait = async () => {};
+  for (const tx of [{txHash:"wrong",status:"SUCCESS"}, {txHash:"local",status:"FAILED"}, {txHash:"local",status:"NOT_FOUND"}]) {
+    await assert.rejects(confirmOnce("local", "settle2", controller.signal, submit, async () => tx, wait),
+      /Unexpected Stellar receipt|Stellar rejected|Outcome unknown/);
+  }
+  let reads = 0;
+  await assert.rejects(confirmOnce("local", "transfer", controller.signal, async () => ({hash:"wrong",status:"PENDING"}),
+    async () => { reads++; return {txHash:"local",status:"SUCCESS"}; }, wait), /Submission/);
+  assert.equal(reads, 0);
+  await assert.rejects(confirmOnce("local", "transfer", controller.signal, submit, async () => {
+    controller.abort();
+    return {txHash:"local",status:"SUCCESS"};
+  }, wait), /disconnected/);
 });

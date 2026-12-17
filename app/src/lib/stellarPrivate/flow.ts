@@ -11,6 +11,7 @@ import { HistoryChanged, readHistory } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote } from "./note";
 import { poseidon3 } from "./poseidon";
+import { confirmOnce } from "./confirmation";
 import { Prover, type RunProof } from "./prover";
 
 const server = new rpc.Server("https://soroban-testnet.stellar.org", { timeout: 30_000 });
@@ -18,7 +19,6 @@ const addr = (a: string) => Address.fromString(a).toScVal();
 const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(b);
 const word = (n: bigint) => bytes(toWord(n));
 const units = (amount: bigint) => nativeToScVal(amount, { type: "i128" });
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const cap = 100000000n;
 const assetLimit = 10n * cap;
 export type SymbolName = keyof typeof vault.assets;
@@ -73,6 +73,7 @@ async function snapshot(source: string) {
 
 export async function outcome(hash: string, expiry: number) {
   const tx = await server.getTransaction(hash);
+  if (tx.txHash !== hash) throw new WalletError("Unexpected Stellar receipt. Refresh before retrying.");
   if (tx.status === rpc.Api.GetTransactionStatus.SUCCESS) return "confirmed";
   if (tx.status === rpc.Api.GetTransactionStatus.FAILED) return "failed";
   if (expiry > 0 && tx.latestLedgerCloseTime > expiry && tx.oldestLedgerCloseTime < expiry - 180) return "expired";
@@ -105,17 +106,7 @@ async function submit(request: Request, sign: SignTrust, method: "shield" | "sta
   await pending(hash, method === "stage" || method === "prepare2", Number(signed.timeBounds?.maxTime));
   ensureActive(signal);
   progress("Waiting for " + method + " confirmation…");
-  const reply = await server.sendTransaction(signed);
-  if (reply.hash !== hash || !["PENDING", "DUPLICATE"].includes(reply.status))
-    throw new WalletError("Submission wasn’t confirmed. Check the transaction and refresh before retrying.");
-  for (let i = 0; i < 60; i++) {
-    ensureActive(signal);
-    const result = await server.getTransaction(hash);
-    if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) return hash;
-    if (result.status === rpc.Api.GetTransactionStatus.FAILED) throw new WalletError("Stellar rejected " + method + ". Refresh before trying again.");
-    await sleep(1500);
-  }
-  throw new WalletError("Outcome unknown. Check the transaction and refresh before retrying.");
+  return confirmOnce(hash, method, signal, () => server.sendTransaction(signed), id => server.getTransaction(id));
 }
 
 async function stage(request: Request, sign: SignTrust, proof: Uint8Array) {
