@@ -372,7 +372,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
         {error && compact && (
           <div
             role="alert"
-            className="absolute right-0 top-full z-50 mt-2 flex w-[min(300px,calc(100vw-2rem))] items-start gap-1 rounded-[14px] border border-line bg-panel py-2 pl-3.5 pr-1 shadow-pop"
+            className="gl-wallet-popover absolute right-0 top-full z-50 mt-2 flex w-[min(300px,calc(100vw-2rem))] items-start gap-1 rounded-[14px] border border-line bg-panel py-2 pl-3.5 pr-1 shadow-pop"
           >
             <p className="min-w-0 flex-1 py-1 text-[12.5px] leading-snug text-danger">{connectErrorText(error)}</p>
             <button
@@ -508,14 +508,14 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
           aria-expanded={open}
           aria-haspopup="menu"
           aria-label={withNetwork ? `Account: ${shortAddress(address)} on ${shownOnFull}` : undefined}
-          className={`inline-flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
+          className={`gl-wallet-trigger inline-flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
             open ? "border-line-strong" : "border-line"
           }`}
         >
           <NetworkBadge show={withNetwork && !starknet} family={network.family} label={network.label}>
             <AddressSeal address={address} size={32} />
           </NetworkBadge>
-          <span className="tnum min-w-0 truncate text-[13px] font-medium">
+          <span className="gl-wallet-address tnum min-w-0 truncate text-[13px] font-medium">
             {shortAddress(address)}
           </span>
           <ChevronGlyph
@@ -528,7 +528,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
         <div
           role="menu"
           aria-label="Wallet"
-          className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${
+          className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${
             sidebar
               ? "bottom-0 left-full ml-5 max-h-[calc(100dvh-24px)] w-[288px] overflow-y-auto"
               : "right-0 top-full mt-2 max-h-[calc(100dvh-5rem)] w-[288px] max-w-[calc(100vw-32px)] overflow-y-auto"

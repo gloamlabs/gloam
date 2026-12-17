@@ -148,7 +148,7 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
   }, [open]);
 
   return (
-    <div ref={ref} className={compact ? "min-w-0 max-w-[170px] flex-1" : "relative w-full"}>
+    <div ref={ref} className={compact ? "gl-network-chip min-w-0 max-w-[170px] flex-1" : "relative w-full"}>
       <button
         ref={trigger}
         type="button"
@@ -174,7 +174,9 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
         {/* Until this browser's network is read, a neutral line: never a testnet label that flips to mainnet. */}
         <span className="min-w-0 flex-1">
           <span className={`block truncate font-medium leading-tight ${compact ? "text-[12px]" : "text-[14px]"}`}>
-            {settled ? shownLabel : "Network"}
+            {!settled ? "Network" : compact && shownLabel === "Robinhood Chain" ? (
+              <>Robinhood<span className="gl-network-suffix"> Chain</span></>
+            ) : shownLabel}
           </span>
           <span className={`block truncate leading-tight text-mute ${compact ? "text-[10px]" : "mt-0.5 text-[12px]"}`}>
             {!settled ? "\u00a0" : shownNet}

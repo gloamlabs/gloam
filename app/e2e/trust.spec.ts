@@ -114,3 +114,30 @@ test("Home shows private balance sources only when amounts are visible", async (
   await sources.first().click();
   await expect(page.getByRole("dialog").filter({ hasText: /private balance/i })).toBeVisible();
 });
+
+test("phone header keeps the network readable and the wallet menu on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await startDemo(page);
+  await page.goto("/app", { waitUntil: "domcontentloaded" });
+  const header = page.locator("header.gl-mobilebar");
+  const network = header.getByRole("button", { name: /^Network: Robinhood Chain/ });
+  const account = header.getByRole("button", { name: /^0x/ });
+  await expect(account).toBeVisible();
+  await expect(network).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 360, 375, 390, 430, 460]) {
+    await page.setViewportSize({ width, height: 812 });
+    await expect(network.getByText("Testnet", { exact: true })).toBeVisible();
+    expect(await network.evaluate(el => el.scrollWidth <= el.clientWidth &&
+      Array.from(el.querySelectorAll("span")).every(s => s.clientWidth === 0 || s.scrollWidth <= s.clientWidth)
+    ), `network label fits at ${width}px`).toBe(true);
+    await account.click();
+    const menu = header.getByRole("menu", { name: "Wallet" });
+    await expect(menu).toBeVisible();
+    const box = await menu.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+});

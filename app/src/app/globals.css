@@ -1745,6 +1745,38 @@ html.gl-lite .gl-field.gl-drift {
 .gl-mobilebar {
   display: block;
 }
+/* Keep the network and mainnet/testnet readable alongside a connected wallet. */
+.gl-network-chip {
+  container-type: inline-size;
+}
+@container (width < 162px) {
+  .gl-network-chip .gl-network-suffix { display: none; }
+}
+@container (width < 132px) {
+  .gl-network-chip > button { gap: 4px; padding-inline: 4px; }
+  .gl-network-chip > button > svg { display: none; }
+}
+@container (width < 98px) {
+  .gl-network-chip > button > :first-child { display: none; }
+}
+@media (360px <= width < 460px) {
+  .gl-mobilebar .gl-wallet-trigger { gap: 4px; padding-inline: 8px; }
+  .gl-mobilebar .gl-wallet-trigger > :first-child { display: none; }
+}
+@media (width < 360px) {
+  /* Keep the address as the accessible button name. */
+  .gl-mobilebar .gl-wallet-address {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (width < 380px) {
+  /* The menu button and the gap take 46px to the right of the wallet. */
+  .gl-mobilebar .gl-wallet-popover { right: -46px; }
+}
 @media (min-width: 1024px) {
   .gl-sidebar {
     display: flex;

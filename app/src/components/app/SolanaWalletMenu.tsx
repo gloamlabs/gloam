@@ -82,7 +82,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           {compact ? "Connect wallet" : "Connect Solana wallet"}
         </button>
         {open && (
-          <div role="menu" aria-label="Solana wallets" className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
+          <div role="menu" aria-label="Solana wallets" className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
             <p className="px-2.5 pb-1 pt-2 text-[12.5px] text-mute">Solana wallets in this browser</p>
             {sol.wallets.length === 0 ? (
               <p className="px-2.5 pb-2.5 pt-1 text-[13px] leading-relaxed text-soft">No Solana wallet here. Install Phantom, Solflare or Backpack, then reload.</p>
@@ -136,15 +136,15 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${open ? "border-line-strong" : "border-line"}`}
+          className={`gl-wallet-trigger inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${open ? "border-line-strong" : "border-line"}`}
         >
           <WalletIcon src={wallet.icon} size={30} />
-          <span className="tnum min-w-0 truncate text-[13px] font-medium">{shortSol(account.address)}</span>
+          <span className="gl-wallet-address tnum min-w-0 truncate text-[13px] font-medium">{shortSol(account.address)}</span>
         </button>
       )}
 
       {open && (
-        <div role="menu" aria-label="Wallet" className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
+        <div role="menu" aria-label="Wallet" className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
           <div className="flex items-center gap-3 px-2.5 pb-3 pt-2.5">
             <WalletIcon src={wallet.icon} size={38} />
             <div className="min-w-0 flex-1">
