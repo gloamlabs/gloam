@@ -395,12 +395,19 @@ export const ARBITRUM_MAINNET_TOKENS: OnchainToken[] = ARBITRUM
  * holders; plain transfers are not taxed. Opens once its queued limit lands
  * (10,000,000 per deposit, 100,000,000 in total, a tenth of the supply). No
  * CoinGecko listing yet, so DEX Screener prices it.
+ *
+ * VEYLORA (VeyLora, "the privacy-first global market on Elysium"), launched on Montra
+ * in December 2026: an 18-decimal EIP-1167 proxy token, about 1,000,000,000 supply.
+ * A simulated transfer into the vault on 17 Dec 2026 arrived in full (no transfer
+ * tax). Opens once its queued limit lands (no limit: script/QueueVeylora.s.sol,
+ * executable from 20 Dec 2026). DEX Screener prices it.
  */
 export const ELYSIUM_MAINNET_TOKENS: OnchainToken[] = ELYSIUM
   ? [
       { id: "usdc", symbol: "USDC", name: "USD Coin", address: ELYSIUM.usdc, decimals: ELYSIUM.usdcDecimals, yahoo: "", kind: "stablecoin" },
       { id: "kntq", symbol: "KNTQ", name: "Kinetiq", address: "0xe45a355d9e9cAd2aD85F2d03E3eE3102A036acF0", decimals: 18, yahoo: "", kind: "token", coingecko: "kinetiq", opensWithLimit: true },
       { id: "cloak", symbol: "CLOAK", name: "Cloak", address: "0x5Ded55d1B995088658fd9Cd7C4df7d7005a8d877", decimals: 18, yahoo: "", kind: "token", dexOnly: true, opensWithLimit: true },
+      { id: "veylora", symbol: "VEYLORA", name: "VeyLora", address: "0xDC81D7174281d124613b2F3ADd080077F776575D", decimals: 18, yahoo: "", kind: "token", dexOnly: true, opensWithLimit: true },
     ]
   : [];
 
