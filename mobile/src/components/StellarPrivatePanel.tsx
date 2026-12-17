@@ -6,6 +6,7 @@ import { Linking, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
+import { useStellarScan } from './useStellarScan';
 import StellarProof from '@/components/StellarProof';
 import { label, usePrivate, type PrivateProps } from '@/lib/stellarPrivate/usePrivate';
 import { display } from '@/lib/stellarPrivate/flow';
@@ -48,7 +49,9 @@ export function StellarPrivatePanel(props: PrivateProps) {
       } catch { fail(); }
     } });
   });
+  const { accelerate, engine } = useStellarScan();
   const p = usePrivate(props, {
+    accelerate,
     prove,
     load: key => AsyncStorage.getItem(key),
     store: async (key, value) => {
@@ -62,6 +65,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
   return (
     <View style={{ paddingTop: 20, borderTopWidth: 1, borderColor: colors.line, gap: 14 }}>
       <T size={23} weight="medium">Private payments</T>
+      {engine}
       {task ? <View pointerEvents="none" style={{ width: 1, height: 1, overflow: 'hidden', opacity: 0 }}>
         <StellarProof job={task.job} finish={task.finish} dom={{ style: { width: 1, height: 1 } }} />
       </View> : null}

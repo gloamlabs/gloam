@@ -9,7 +9,7 @@ import { toWord } from "./field";
 import { rpcRead } from "./rpcRead";
 import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
-import { HistoryChanged, historyReader, type History } from "./history";
+import { HistoryChanged, historyReader } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote } from "./note";
 import { poseidon3 } from "./poseidon";
@@ -66,7 +66,7 @@ async function snapshot(keys: Keys, signal?: AbortSignal) {
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
-  const reader = sessions.get(keys) ?? historyReader();
+  const reader = sessions.get(keys) ?? historyReader(keys.accelerate);
   sessions.set(keys, reader);
   const read = () => reader(async cursor => (await simulate(keys.address, "history", [bytes(cursor)], signal)).value, signal);
   try {
@@ -86,17 +86,8 @@ export async function outcome(hash: string, expiry: number) {
   return "unknown";
 }
 
-const statements = new WeakMap<Keys, { history: History; view: ReturnType<Keys["replay"]> }>();
-async function viewFor(keys: Keys, history: History, signal?: AbortSignal) {
-  ensureActive(signal);
-  const cached = statements.get(keys);
-  const view = cached?.history === history ? cached.view : await keys.replayAsync(history, signal);
-  statements.set(keys, { history, view });
-  return view;
-}
 export async function statement(keys: Keys, signal?: AbortSignal) {
-  const view = await viewFor(keys, await snapshot(keys, signal), signal);
-  return { notes: view.notes.map(n => ({ ...n })), activity: view.activity.map(e => ({ ...e })) };
+  return keys.replayAsync(await snapshot(keys, signal), signal);
 }
 
 export async function scan(keys: Keys) {
@@ -153,7 +144,7 @@ export async function execute(request: Request, sign: SignTrust) {
     const { proof } = await prover.shield(note);
     return submit(request, sign, "shield", [addr(address), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
-  const available = (await viewFor(keys, history, signal)).notes.filter(n => n.asset === asset);
+  const available = (await keys.replayAsync(history, signal)).notes.filter(n => n.asset === asset);
   const selected = intent.kind === "cash"
     ? available.filter(n => n.commitment === intent.commitment && n.amount === amount)
     : selectNotes(available, asset, amount);

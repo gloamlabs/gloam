@@ -1,6 +1,7 @@
 import { Networks } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, isField } from "./field";
+import type { Accelerate } from "./scanEngine";
 import { ensureActive, scanBudget } from "./scanBudget";
 import { NoteTree } from "./tree";
 import { WalletError } from "../stellarWallet";
@@ -39,15 +40,31 @@ function same(a: unknown, b: unknown): boolean {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
 }
 
+// Opaque identity for consecutive verified snapshots. A token does not
+// retain earlier trees. Never infer continuity from equal counts or roots.
+const revisions = new WeakMap<History, { id: symbol; parent?: symbol }>();
+export function verifiedAppend(previous: History, current: History) {
+  const parent = revisions.get(current)?.parent;
+  return parent !== undefined && revisions.get(previous)?.id === parent;
+}
+
 // One reader per unlock. Always query the tip, including when the root hasn't
 // changed (withdrawals). Only publish a new snapshot after all checks pass.
-export function historyReader() {
+export function historyReader(accelerate?: Accelerate) {
   let previous: Snapshot | undefined;
   return async (page: Page, signal?: AbortSignal): Promise<History> => {
     const prior = previous;
-    const next = await collect(page, prior, signal);
+    const next = await collect(page, prior, signal, accelerate);
     ensureActive(signal);
     if (previous !== prior) throw new HistoryChanged("Stellar history changed during refresh.");
+    if (next !== prior) {
+      // Full replay for a shared ledger keeps activity tie ordering identical.
+      const firstEvent = next.history.events[prior?.history.events.length ?? 0];
+      const firstCash = next.history.withdrawals[prior?.history.withdrawals.length ?? 0];
+      const firstLedger = Math.min(firstEvent?.ledger ?? Infinity, firstCash?.ledger ?? Infinity);
+      const parent = prior && firstLedger > prior.lastLedger ? revisions.get(prior.history)?.id : undefined;
+      revisions.set(next.history, { id: Symbol(), parent });
+    }
     previous = next;
     return next.history;
   };
@@ -57,7 +74,7 @@ export async function readHistory(page: Page): Promise<History> {
   return (await collect(page)).history;
 }
 
-async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Promise<Snapshot> {
+async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal, accelerate?: Accelerate): Promise<Snapshot> {
   let offset = 0, count = -1, expected = -1n, delta = 0;
   let next: Uint8Array = new Uint8Array(32);
   const records: unknown[] = [];
@@ -101,7 +118,9 @@ async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Prom
   }
   const head = records.slice(0, 8);
   records.length = delta;
-  const tree = prior ? prior.history.tree.clone() : new NoteTree();
+  const batch = !prior?.count && delta >= 32 ? accelerate : undefined;
+  let leafCount = 0;
+  let tree = prior ? prior.history.tree.clone() : new NoteTree();
   const events = prior?.history.events.slice() ?? [];
   const spent = new Set<bigint>(prior?.history.spent);
   const memos = prior?.history.memos.slice() ?? [];
@@ -126,10 +145,11 @@ async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Prom
       continue;
     }
     const [, , index, after, commitment] = row;
-    valid(index === tree.size && row.length === 8);
+    valid(index === (batch ? leafCount : tree.size) && row.length === 8);
     const leaf = field(commitment);
     const next = field(after);
-    tree.insert(leaf);
+    if (!batch) tree.insert(leaf);
+    leafCount++;
     if (kind === "Deposit") {
       const [, , , , , from, asset, amount] = row;
       valid(typeof from === "string" && typeof asset === "string" && typeof amount === "bigint" && amount > 0n);
@@ -141,12 +161,19 @@ async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Prom
       const second = field(change);
       const nullifiers = words.map(field);
       nullifiers.forEach(spend);
-      tree.insert(second);
+      if (!batch) tree.insert(second);
+      leafCount++;
       events.push({ kind: words.length === 2 ? "combined" : "transfer", index, ledger, root: next,
         leaves: [leaf, second], nullifiers });
       if (memo.length) memos.push({ index, commitment: leaf, memo });
     }
-    valid(tree.root() === next);
+    if (!batch) valid(tree.root() === next);
+  }
+  if (batch && leafCount) {
+    const packed = events.map(e => [e.root, ...e.leaves].map(v => "0x" + v.toString(16)));
+    const parents = await batch({ kind: "tree", events: packed }, signal);
+    ensureActive(signal);
+    tree = NoteTree.fromParents(events.flatMap(e => e.leaves), parents);
   }
   valid(tree.root() === expected);
   const history = { vault: vault.contract, passphrase: Networks.TESTNET, tree, events, spent, memos, withdrawals };

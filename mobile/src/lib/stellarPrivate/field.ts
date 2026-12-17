@@ -2,15 +2,11 @@
 // words on chain.
 import { Address, hash } from "@stellar/stellar-sdk/base";
 
-/** r, the BN254 scalar field order. Every public input and note value is below it. */
-export const FIELD_ORDER = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+import { isField } from "./scalar";
+export { FIELD_ORDER, isField } from "./scalar";
 
 /** Largest amount a note holds: the circuits range-check amounts below 2^128, Soroban amounts are i128. */
 export const MAX_AMOUNT = (1n << 127n) - 1n;
-
-export function isField(x: bigint): boolean {
-  return x >= 0n && x < FIELD_ORDER;
-}
 
 /** A field element as a 32-byte big-endian word. */
 export function toWord(x: bigint): Uint8Array {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Balances, type SignTrust, WalletError } from "../stellarWallet";
 import type { StellarAccess } from "../stellarAccess";
 import { display, execute, outcome, parseAmount, statement, type Intent, type Request, type SymbolName } from "./flow";
+import type { Accelerate } from "./scanEngine";
 import { selectNotes, maximum } from "./selection";
 import { newBackup, openKeys, recipient, type Keys } from "./keys";
 import { TEST_VAULT } from "./deployment";
@@ -19,6 +20,7 @@ export type PrivateProps = {
 // The only durable local record is the pending public transaction hash and expiry.
 // A crash after signing must not cause a silent retry. Note keys live in memory.
 type Options = {
+  accelerate?: Accelerate;
   prove: (signal: AbortSignal) => RunProof;
   load: (key: string) => Promise<string | null>;
   store: (key: string, data: string | null) => Promise<void>;
@@ -85,7 +87,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   function reload() {
     return run(async signal => {
       setWallet(null);
-      const unlocked = keys ?? openKeys(address, entry);
+      const unlocked = keys ?? openKeys(address, entry, options.accelerate);
       setKeys(unlocked); setEntry(""); setBackup("");
       await reconcile();
       const restored = await statement(unlocked, signal);

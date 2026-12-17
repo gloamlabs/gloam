@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Address, scValToNative, xdr } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
+import { computeScan } from "../src/lib/stellarPrivate/scanEngine";
 import { historyReader } from "../src/lib/stellarPrivate/history";
 
 type Call = { method: string; invocation: string; result: string };
@@ -27,6 +28,9 @@ const history = await read(page);
 assert.equal(reads, pages.length);
 assert.equal(history.spent.size, snapshot.calls.filter(c => c.method === "is_spent").length);
 assert.equal(history.tree.size, snapshot.calls.filter(c => c.method === "is_seen").length);
+reads = 0;
+const accelerated = await historyReader(async job => computeScan(job))(page);
+assert.deepEqual(accelerated, history);
 reads = 0;
 assert.equal(await read(page), history);
 assert.equal(reads, 1);

@@ -1,6 +1,109 @@
+import assert from "node:assert/strict";
 import { test } from "node:test";
-import { benchmark } from "./stellar-history-bench";
+import { benchmark, fixture } from "./stellar-history-bench";
+import { historyReader } from "../src/lib/stellarPrivate/history";
+import { openKeys } from "../src/lib/stellarPrivate/keys";
+import { fromWord, toWord } from "../src/lib/stellarPrivate/field";
+import { computeScan, type Accelerate } from "../src/lib/stellarPrivate/scanEngine";
 
 test("encrypted history scales to 1,000 records and bounds refresh page counts", async () => {
   await benchmark([100, 1000]);
+});
+
+test("packaged jobs reproduce every path, authenticated note and spend, including unpaired leaves", async () => {
+  const { a, b, rows, roots } = fixture([150]);
+  const original = rows.slice();
+  const page = async (cursor: Uint8Array) => {
+    const end = Number(fromWord(cursor)) || rows.length;
+    const start = Math.max(0, end - 8);
+    return [rows.length, toWord(roots[0]!), rows.slice(start, end).reverse(), toWord(BigInt(start))];
+  };
+  const jobs: string[] = [];
+  const run: Accelerate = async job => {
+    jobs.push(job.kind);
+    return computeScan(JSON.parse(JSON.stringify(job)));
+  };
+  const read = historyReader(run);
+  const history = await read(page);
+  const direct = await historyReader()(page);
+  for (let i = 0; i < history.tree.size; i++) assert.deepEqual(history.tree.path(i), direct.tree.path(i));
+  for (const wallet of [a, b]) {
+    const keys = openKeys(wallet.address, wallet.backup, run);
+    assert.deepEqual(await keys.replayAsync(history), keys.replay(direct));
+  }
+  assert.deepEqual(jobs, ["tree", "points", "kem", "points", "kem"]);
+  // Exercise a live recipient note by stopping at the third incoming payment.
+  rows.length = 103;
+  roots[0] = fromWord(rows[102]![3] as Uint8Array);
+  const payee = openKeys(b.address, b.backup, run);
+  const credited = await payee.replayAsync(await historyReader(run)(page));
+  assert.deepEqual(credited.notes.map(n => n.amount), [7000000n]);
+  assert.deepEqual(credited, payee.replay(await historyReader()(page)));
+  const corrupt = (rows[102]![7] as Uint8Array).slice();
+  corrupt[corrupt.length - 16] = corrupt[corrupt.length - 16]! ^ 1;
+  rows[102] = [...original[102]!.slice(0, 7), corrupt];
+  assert.deepEqual((await payee.replayAsync(await historyReader(run)(page))).notes, []);
+  rows[0] = [...original[0]!];
+  rows[0]![3] = toWord(12n);
+  await assert.rejects(historyReader(run)(page), /intermediate root/);
+  rows[0] = original[0]!;
+  await assert.rejects(historyReader(async job => computeScan(job).slice(1))(page), /parent/);
+  const controller = new AbortController();
+  await assert.rejects(historyReader(async job => {
+    controller.abort();
+    return computeScan(job);
+  })(page, controller.signal), /disconnected/);
+});
+
+test("a payment spanning two different parents gives exactly the normal tree", async () => {
+  const { NoteTree } = await import("../src/lib/stellarPrivate/tree");
+  const a = new NoteTree(), b = new NoteTree();
+  for (let i = 1n; i <= 9n; i++) {
+    a.insert(i);
+    b.insert(i);
+    a.insertPair(i + 20n, i + 30n);
+    b.insert(i + 20n);
+    b.insert(i + 30n);
+    assert.deepEqual(a, b);
+  }
+});
+
+test("a verified append reuses unspent notes, including equal deposits and later spends", async () => {
+  const { a, b, rows } = fixture([150]);
+  let size = 100;
+  const page = async (cursor: Uint8Array) => {
+    const end = Number(fromWord(cursor)) || size;
+    const start = Math.max(0, end - 8);
+    const tip = rows.slice(0, size).reverse().find(r => r[0] !== "Withdrawal")!;
+    return [size, tip[3], rows.slice(start, end).reverse(), toWord(BigInt(start))];
+  };
+  const jobs: string[] = [];
+  const run: Accelerate = async job => { jobs.push(job.kind); return computeScan(job); };
+  const read = historyReader(run);
+  const wallets = [a, b].map(w => openKeys(w.address, w.backup, run));
+  for (size = 100; size <= 105; size++) {
+    const history = await read(page);
+    for (const keys of wallets) {
+      const actual = await keys.replayAsync(history);
+      const expected = keys.replay(history);
+      assert.deepEqual(actual, expected);
+      actual.notes.length = actual.activity.length = 0;
+      assert.deepEqual(await keys.replayAsync(history), expected);
+    }
+  }
+  assert.deepEqual(jobs, ["tree", "points", "kem", "points", "kem"]);
+  // A different reader must do the work again, even with the same tip.
+  const fresh = await historyReader(run)(page);
+  assert.deepEqual(await wallets[0]!.replayAsync(fresh), wallets[0]!.replay(fresh));
+  assert.deepEqual(jobs.slice(5), ["tree", "points", "kem"]);
+  // A new entry in the same ledger must preserve normal activity ordering.
+  const reread = historyReader(run);
+  size = 102;
+  await wallets[1]!.replayAsync(await reread(page));
+  size++;
+  rows[102]![1] = rows[101]![1];
+  jobs.length = 0;
+  const tied = await reread(page);
+  assert.deepEqual(await wallets[1]!.replayAsync(tied), wallets[1]!.replay(tied));
+  assert.deepEqual(jobs, ["points", "kem"]);
 });

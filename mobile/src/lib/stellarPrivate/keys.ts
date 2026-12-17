@@ -8,13 +8,14 @@ import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes as join, bytesToHex, utf8ToBytes as utf8 } from "@noble/hashes/utils.js";
-import { base64urlnopad as b64 } from "@scure/base";
+import type { Accelerate } from "./scanEngine";
+import { base64, base64urlnopad as b64 } from "@scure/base";
 import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, toWord } from "./field";
 import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
 import { ensureActive, scanBudget } from "./scanBudget";
-import type { History } from "./history";
+import { verifiedAppend, type History } from "./history";
 import { WalletError, validateAddress } from "../stellarWallet";
 
 export type Activity = {
@@ -48,7 +49,7 @@ function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: U
   return hkdf(sha256, join(kem, shared.slice(1, 33)), undefined, info, 32);
 }
 
-export function openKeys(address: string, backup: string) {
+export function openKeys(address: string, backup: string, accelerate?: Accelerate) {
   const body = backup.trim().split(".")[1];
   if (!body || !/^[\w-]{43}$/.test(body) || backup.trim() !== wrap(validateAddress(address), "gst-key1." + body))
     throw new WalletError("Use the testnet backup for this Stellar account and vault.");
@@ -81,48 +82,90 @@ export function openKeys(address: string, backup: string) {
     return utf8("gloam2t." + b64.encode(join(Uint8Array.of(255, 2), pub, cipherText, iv, cipher)));
   }
 
-  function* replaySteps(history: History) {
+  type Prepared = { raw: Uint8Array; shared: Uint8Array; pq: Uint8Array };
+  function parse(memo: Uint8Array) {
+    try {
+      const text = new TextDecoder().decode(memo);
+      if (!text.startsWith("gloam2t.")) return;
+      const raw = b64.decode(text.slice(8));
+      if (raw[0] === 255 && raw[1] === 2 && raw.length >= 1183) return raw;
+    } catch { /* Ignore malformed public memos. */ }
+  }
+
+  async function prepareMemos(memos: History["memos"], prepared: Map<Uint8Array, Prepared>, signal?: AbortSignal) {
+    if (!accelerate || memos.length < 16) return;
+    const checkpoint = scanBudget(signal);
+    for (let start = 0; start < memos.length; start += 1024) {
+      const pending: { memo: Uint8Array; raw: Uint8Array }[] = [];
+      for (const { memo } of memos.slice(start, start + 1024)) {
+        const pause = checkpoint();
+        if (pause) await pause;
+        const raw = parse(memo);
+        if (raw) pending.push({ memo, raw });
+      }
+      if (pending.length < 16) continue;
+      const points = pending.map(p => base64.encode(p.raw.subarray(2, 67)));
+      const classical = await accelerate({ kind: "points", scalar: base64.encode(sk), points }, signal);
+      ensureActive(signal);
+      const ciphertexts = pending.map(p => base64.encode(p.raw.subarray(67, 1155)));
+      const pq = await accelerate({ kind: "kem", key: base64.encode(kem.secretKey), ciphertexts }, signal);
+      ensureActive(signal);
+      if (classical.length !== pending.length || pq.length !== pending.length)
+        throw new WalletError("Incomplete local scan.");
+      pending.forEach(({ memo, raw }, i) => {
+        if (!classical[i]) return; // Retry malformed points via the standard reader.
+        const shared = base64.decode(classical[i]!);
+        const secret = base64.decode(pq[i]!);
+        if (shared.length !== 65 || shared[0] !== 4 || secret.length !== 32)
+          throw new WalletError("Invalid local scan.");
+        prepared.set(memo, { raw, shared, pq: secret });
+      });
+    }
+  }
+
+  type View = { notes: Note[]; activity: Activity[] };
+  type Prefix = { history: History; view: View };
+  function* replaySteps(history: History, prepared?: Map<Uint8Array, Prepared>, prefix?: Prefix) {
     if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
-    const owned = new Map<bigint, Note>();
-    const activity: Activity[] = [];
+    const owned = new Map<bigint, Note>(prefix?.view.notes.map(n => [n.nullifier, n]));
+    const activity: Activity[] = prefix?.view.activity.slice() ?? [];
+    const previous = prefix?.history;
     // A replayed output with the same nullifier cannot be spent twice.
 
     const assets = Object.values(vault.assets) as string[];
     const add = (note: Note, index: number) => {
-      if (owned.has(note.nullifier)) return false;
+      if (previous?.spent.has(note.nullifier) || owned.has(note.nullifier)) return false;
       if (!assets.includes(note.asset) || history.tree.leaf(index) !== note.commitment) return;
       owned.set(note.nullifier, { ...note, index });
       return true;
     };
     const counts = new Map<string, number>();
-    const events = new Map(history.events.map(e => [e.index, e]));
+    const events = new Map(history.events.slice(previous?.events.length ?? 0).map(e => [e.index, e]));
+    // Earlier deposits still count toward the deterministic note ordinal.
     for (const { deposit: d, index, ledger } of history.events) {
       yield;
       if (!d || d.from !== address || !assets.includes(d.asset)) continue;
       const id = d.asset + "/" + d.amount;
       const ordinal = counts.get(id) ?? 0;
       counts.set(id, ordinal + 1);
+      if (previous && index < previous.tree.size) continue;
       if (add(deposit(d.asset, d.amount, ordinal), index))
         activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger });
     }
     const processed = new Set<number>();
-    for (const { memo, commitment, index } of history.memos) {
+    for (const { memo, commitment, index } of history.memos.slice(previous?.memos.length ?? 0)) {
       yield;
       const event = events.get(index);
       if (!event || event.kind === "shield" || event.leaves[0] !== commitment || processed.has(index)) continue;
-      let raw: Uint8Array;
-      try {
-        const text = new TextDecoder().decode(memo);
-        if (!text.startsWith("gloam2t.")) continue;
-        raw = b64.decode(text.slice(8));
-      } catch { continue; }
-      if (raw[0] !== 255 || raw[1] !== 2 || raw.length < 1183) continue;
+      const pair = prepared?.get(memo);
+      const raw = pair?.raw ?? parse(memo);
+      if (!raw) continue;
       const iv = raw.slice(1155, 1167);
-      const value = fromWord(join(new Uint8Array(20), mask(event.leaves[1]!, iv)));
       processed.add(index);
       // A sender can recognize the change commitment even for exact payments.
       // Only report a sent amount when every input belongs to this backup.
       const first = owned.get(event.nullifiers[0]!);
+      const value = first ? fromWord(join(new Uint8Array(20), mask(event.leaves[1]!, iv))) : 0n;
       if (first && value <= 1000000000n) {
         const key = changeKey(first.nullifier, commitment);
         const inputs = event.nullifiers.map(n => owned.get(n));
@@ -137,7 +180,8 @@ export function openKeys(address: string, backup: string) {
       }
       try {
         const pub = raw.slice(2, 67), ct = raw.slice(67, 1155);
-        const aes = hybrid(ml_kem768.decapsulate(ct, kem.secretKey), p256.getSharedSecret(sk, pub, false), pub, point, ct);
+        const shared = pair?.shared ?? p256.getSharedSecret(sk, pub, false);
+        const aes = hybrid(pair?.pq ?? ml_kem768.decapsulate(ct, kem.secretKey), shared, pub, point, ct);
         const data = JSON.parse(new TextDecoder().decode(gcm(aes, iv).decrypt(raw.slice(1167))));
         if (data?.v === 1 && data.chain === "stellar" && data.vault === vault.contract && assets.includes(data.asset)
           && typeof data.amount === "string" && typeof data.secret === "string")
@@ -145,7 +189,7 @@ export function openKeys(address: string, backup: string) {
             activity.push({ label: "Received", ledger: event.ledger, asset: data.asset, amount: BigInt(data.amount) });
       } catch { /* A public memo for someone else, or malformed. Never treat it as money. */ }
     }
-    for (const row of history.withdrawals) {
+    for (const row of history.withdrawals.slice(previous?.withdrawals.length ?? 0)) {
       yield;
       const input = owned.get(row.nullifier);
       if (input && input.asset === row.asset && input.amount === row.amount)
@@ -160,18 +204,36 @@ export function openKeys(address: string, backup: string) {
     while (!step.done) step = steps.next();
     return step.value;
   }
+  // In-memory only, scoped to this unlock. Keep only unspent notes and
+  // display records. A failed or interrupted replay cannot replace this view.
+  let cached: Prefix | undefined;
+  const copy = (view: View) => ({ notes: view.notes.map(n => ({ ...n })), activity: view.activity.map(e => ({ ...e })) });
   async function replayAsync(history: History, signal?: AbortSignal) {
     ensureActive(signal);
-    const checkpoint = scanBudget(signal);
-    const steps = replaySteps(history);
-    for (;;) {
-      const step = steps.next();
-      if (step.done) return step.value;
-      const pause = checkpoint();
-      if (pause) await pause;
+    if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
+    if (cached?.history === history) return copy(cached.view);
+    const prefix = cached && verifiedAppend(cached.history, history) ? cached : undefined;
+    const prepared = new Map<Uint8Array, Prepared>();
+    try {
+      await prepareMemos(history.memos.slice(prefix?.history.memos.length ?? 0), prepared, signal);
+      ensureActive(signal);
+      const checkpoint = scanBudget(signal);
+      const steps = replaySteps(history, prepared, prefix);
+      for (;;) {
+        const step = steps.next();
+        if (step.done) {
+          ensureActive(signal);
+          cached = { history, view: step.value };
+          return copy(step.value);
+        }
+        const pause = checkpoint();
+        if (pause) await pause;
+      }
+    } finally {
+      prepared.forEach(({ shared, pq }) => { shared.fill(0); pq.fill(0); });
     }
   }
   const recover = (history: History) => replay(history).notes;
-  return { tag, address, deposit, changeKey, seal, replay, replayAsync, recover };
+  return { tag, address, deposit, changeKey, seal, replay, replayAsync, recover, accelerate };
 }
 export type Keys = ReturnType<typeof openKeys>;

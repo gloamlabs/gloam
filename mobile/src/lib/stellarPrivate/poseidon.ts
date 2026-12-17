@@ -1,7 +1,7 @@
 // circomlib's Poseidon over the BN254 scalar field, the hash inside Gloam's circuits: two inputs
 // for the note tree and nullifiers (t = 3), three for note commitments (t = 4). Parameters from
 // tools/poseidon_params.py (the Grain LFSR, checked against the circuits' outputs).
-import { FIELD_ORDER as P, isField } from "./field";
+import { FIELD_ORDER as P, isField } from "./scalar";
 import { POSEIDON_PARAMS } from "./poseidonParams";
 
 type Params = { t: number; roundsF: number; roundsP: number; rc: bigint[]; mds: bigint[][] };

@@ -92,23 +92,47 @@ generated load. Times exclude generation, network, transaction proving and UI.
 
 An unlocked wallet always fetches the tip. A matching count, root, head page
 and cursor permit reuse of the prior result. On append the reader checks the
-overlap, extends a copy of the tree, then replays the wallet over the updated
-history. The append timing measures tree verification only. A new unlock
-starts cold. No history or decrypted notes are saved by the cache.
+overlap, then extends a copy of the tree. Wallet replay reuses only the
+immediately preceding verified view in that unlock. It counts earlier deposits
+for note derivation and processes new notes and spends. A shared ledger at the
+boundary triggers full wallet replay to preserve ordering. A new unlock starts
+cold. No history, keys or decrypted notes are written to disk by the reader.
+The harness reports tree-only append time in `appendMs` and time through
+verification of the new spendable deposit in `appendWithReplayMs`.
 With 5,000 records a cold scan still needs 625 sequential pages. An unchanged
 refresh needs one and a single append needs two. The tests enforce page counts
 and correctness independently of the hardware.
+
+### Native release history scanning
+
+In a bundled native testnet build, cold journals of at least 32 records use
+a local Expo DOM component for tree hashing. It verifies each intermediate
+root. The wallet checks parent widths, encodings, field bounds and the final
+root. The local component is part of the trusted wallet code.
+
+For batches of 16 to 1,024 valid memo headers, separate short-lived local
+component instances receive the derived P-256 and ML-KEM receive keys,
+respectively. Each job requires a local file URL before requesting input.
+The backup, signing material and plaintext stay out of these jobs. Native
+wallet code authenticates, decrypts and checks commitments. Serialized bridge
+strings rely on garbage collection. Review this trust boundary before any
+production use. Development builds, web and small batches use the direct
+reader. Failure or cancellation of a job aborts the scan.
 
 For the full run use `scripts/stellar-history-native.tsx` as the Expo entry
 point in a disposable release simulator or emulator build. For example, build
 the iOS JavaScript bundle with the following command.
 
 ```sh
+npx tsx scripts/stellar-history-fixture.mts
 dir=$(mktemp -d)
 NODE_ENV=production npx expo export:embed --platform ios --entry-file scripts/stellar-history-native.tsx --dev false --bundle-output "$dir/main.jsbundle" --assets-dest "$dir"
 ```
 
+Use the same generated `scripts/stellar-history-fixture.local.json` for both
+platforms. It includes disposable test backups. Keep it out of version control.
 Use the Android platform and its index.android.bundle filename for Android.
+Include the exported DOM assets in each build.
 Install in a separate test app on a disposable simulator. Check the screen for
 all three sizes and Finished. This harness uses local generated records and no
 wallet or RPC. It is separate from the signed testnet harness. Do not ship it

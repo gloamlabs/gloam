@@ -1,6 +1,7 @@
 // The note tree as the vault keeps it: depth 20, Poseidon(left, right), empty leaves 0. Built
 // from the vault's events (every Shielded and Transferred event names its leaves and their
 // index), it gives the Merkle path a spend proves.
+import { isField } from "./scalar";
 import { poseidon2 } from "./poseidon";
 
 export const TREE_DEPTH = 20;
@@ -28,6 +29,32 @@ export class NoteTree {
     return this.count;
   }
 
+  // Only internal nodes cross back from the local hash engine. Native code
+  // already has the exact leaves and checks the final root against the vault.
+  parents(): string[] {
+    return this.levels.slice(1).flatMap(level => Array.from(level.values(), v => "0x" + v.toString(16)));
+  }
+
+  static fromParents(leaves: bigint[], parents: string[]): NoteTree {
+    const tree = new NoteTree();
+    tree.count = leaves.length;
+    if (!tree.count || tree.count > 2 ** TREE_DEPTH) throw Error("Invalid tree size");
+    leaves.forEach((v, i) => tree.levels[0]!.set(i, v));
+    let offset = 0;
+    for (let h = 1; h <= TREE_DEPTH; h++) {
+      const size = Math.ceil(tree.count / 2 ** h);
+      for (let i = 0; i < size; i++) {
+        const word = parents[offset++];
+        if (!word || !/^0x[0-9a-f]{1,64}$/.test(word)) throw Error("Missing parent");
+        const n = BigInt(word);
+        if (!isField(n)) throw Error("Invalid parent");
+        tree.levels[h]!.set(i, n);
+      }
+    }
+    if (offset !== parents.length) throw Error("Unexpected parent");
+    return tree;
+  }
+
   clone(): NoteTree {
     const copy = new NoteTree();
     this.levels.forEach((level, i) => { copy.levels[i] = new Map(level); });
@@ -49,6 +76,15 @@ export class NoteTree {
     }
     this.count = index + 1;
     return index;
+  }
+
+  // A payment records one root for both outputs. When the two leaves
+  // are siblings the second insertion recomputes every shared ancestor.
+  insertPair(first: bigint, second: bigint) {
+    if (this.count + 2 > 2 ** TREE_DEPTH) throw Error("The note tree is full.");
+    if (this.count % 2) this.insert(first);
+    else this.levels[0]!.set(this.count++, first);
+    this.insert(second);
   }
 
   /** Put `leaf` at `index`, which must be the next index (events arrive in order). */
