@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { type Balances, type SignTrust, WalletError } from "../stellarWallet";
 import type { StellarAccess } from "../stellarAccess";
-import { display, execute, outcome, parseAmount, scan, type Intent, type Request, type SymbolName } from "./flow";
+import { display, execute, outcome, parseAmount, statement, type Intent, type Request, type SymbolName } from "./flow";
+import { selectNotes, maximum } from "./selection";
 import { newBackup, openKeys, recipient, type Keys } from "./keys";
 import { TEST_VAULT } from "./deployment";
 import type { Note } from "./note";
@@ -29,7 +30,9 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const [backup, setBackup] = useState("");
   const [entry, setEntry] = useState("");
   const [keys, setKeys] = useState<Keys | null>(null);
-  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [wallet, setWallet] = useState<Awaited<ReturnType<typeof statement>> | null>(null);
+  const notes = wallet?.notes ?? null;
+  const [shown, setShown] = useState(0);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
@@ -48,7 +51,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   function reset() {
     lock.current?.abort();
     lock.current = null;
-    setKeys(null); setEntry(""); setBackup(""); setNotes(null); setError(""); setHash("");
+    setShown(0); setKeys(null); setEntry(""); setBackup(""); setWallet(null); setError(""); setHash("");
     setInfo(""); setReview(null); setAmount(""); setTo(""); setBusy(""); setMode("shield");
   }
   async function run(work: (signal: AbortSignal) => Promise<void>) {
@@ -81,12 +84,12 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
 
   function reload() {
     return run(async signal => {
-      setNotes(null);
+      setWallet(null);
       const unlocked = keys ?? openKeys(address, entry);
       setKeys(unlocked); setEntry(""); setBackup("");
       await reconcile();
-      const restored = await scan(unlocked);
-      if (!signal.aborted) setNotes(restored);
+      const restored = await statement(unlocked);
+      if (!signal.aborted) setWallet(restored);
     });
   }
 
@@ -99,7 +102,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
         if (note && available.includes(note)) setReview({ kind: mode, symbol, commitment: note.commitment, amount: note.amount });
         return;
       }
-      const value = parseAmount(amount.trim());
+      const value = parseAmount(amount.trim(), mode === "send");
       if (mode === "shield") {
         const balance = symbol === "XLM" ? funds.xlm : funds.usdc!;
         const [whole, decimal = ""] = balance.split(".");
@@ -108,8 +111,9 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       } else {
         recipient(to);
         if (to.trim() === keys.tag) throw new WalletError("Choose a different recipient.");
-        if (!available.some(n => n.amount >= value)) throw new WalletError("Choose an amount covered by one private note.");
-        setReview({ kind: mode, symbol, amount: value, tag: to.trim() });
+        const inputs = selectNotes(available, TEST_VAULT.assets[symbol], value).length;
+        if (inputs !== 1 && inputs !== 2) throw new WalletError("Choose an amount covered by up to two private notes.");
+        setReview({ kind: mode, symbol, amount: value, tag: to.trim(), inputs });
       }
     } catch (e) { setError(e instanceof WalletError ? e.message : "Check the payment details."); }
   }
@@ -119,7 +123,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
     return run(async signal => {
       if (options.authorize && !(await options.authorize())) return;
       if (signal.aborted) return;
-      setReview(null); setNotes(null); setHash("");
+      setReview(null); setWallet(null); setHash("");
       if (await options.load(key)) throw new WalletError("Check the last transaction by refreshing first.");
       const request: Request = {
         keys, intent: review, signal, prove: options.prove(signal),
@@ -138,19 +142,26 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       await options.store(key, null);
       setInfo(label[review.kind] + " confirmed · " + display(review.amount) + " " + review.symbol);
       setAmount(""); setTo(""); setBusy("Refreshing private notes…");
-      const next = await scan(keys);
-      if (!signal.aborted) { setNotes(next); void refresh(); }
+      const next = await statement(keys);
+      if (!signal.aborted) { setWallet(next); void refresh(); }
     });
   }
 
+  const rows = wallet?.activity.filter(row => row.asset === TEST_VAULT.assets[symbol]) ?? [];
+  const fees = review?.kind === "shield" ? "One transaction, up to 0.5 test XLM."
+    : review?.kind === "cash" ? "Stage and cash out in two transactions, up to 0.75 test XLM total."
+    : review?.inputs === 2 ? "Combine two notes in one payment. Two staging transactions, verification and settlement cost up to 2.75 test XLM total. Only settlement spends your notes."
+    : "Send from one note in two transactions, up to 2.25 test XLM total.";
   return {
+    maximum: display(maximum(available)), fees,
+    activity: rows.slice(0, shown), historyCount: rows.length, more: () => setShown(shown + 5), hide: () => setShown(0),
     backup, entry, setEntry, tag: keys?.tag, busy, error, info, hash, notes, available, total: display(total),
     mode, symbol, amount, setAmount, to, setTo, review, prepare, confirm, reload, reset,
     create: () => { setBackup(newBackup(address)); setError(""); setEntry(""); },
     saved: () => { setEntry(backup); setBackup(""); },
     edit: () => setReview(null),
     choose: (next: Mode, asset: SymbolName) => {
-      setMode(next); setSymbol(asset); setReview(null); setError(""); setAmount(""); setTo("");
+      setShown(0); setMode(next); setSymbol(asset); setReview(null); setError(""); setAmount(""); setTo("");
     },
   };
 }

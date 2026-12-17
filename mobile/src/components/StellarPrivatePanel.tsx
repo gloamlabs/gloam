@@ -86,7 +86,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
           <T tone="soft">{review.kind === 'shield' ? 'From your public wallet into a private note.' :
             review.kind === 'cash' ? 'Return this whole note to your public wallet.' : 'To this receive code. Change returns to your private balance.'}</T>
           <T size={14}>{review.kind === 'send' ? review.tag.slice(0, 20) + '…' + review.tag.slice(-20) : props.address}</T>
-          <T size={14} tone="soft">{review.kind === 'shield' ? 'One transaction.' : 'Two transactions to stage and settle.'} Network fee limit of 0.25 test XLM each. No vault fee.</T>
+          <T size={14} tone="soft">{p.fees} No vault fee.</T>
           <Button label={'Confirm ' + label[review.kind].toLowerCase()} busy={!!p.busy} onPress={p.confirm} />
           <Button label="Edit" kind="quiet" busy={!!p.busy} onPress={p.edit} />
         </>
@@ -127,7 +127,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
                     <>
                       <TextInput style={[input, { height: 78 }]} placeholderTextColor={colors.textSoft} accessibilityLabel="Recipient code"
                         placeholder="Recipient’s gst1.… code" multiline autoCapitalize="none" autoCorrect={false} value={p.to} onChangeText={p.setTo} />
-                      <T size={14} tone="soft">Maximum from one note · {display(p.available.reduce((max, n) => n.amount > max ? n.amount : max, 0n))} {p.symbol}</T>
+                      <T size={14} tone="soft">Available from up to two notes · {p.maximum} {p.symbol}</T>
                     </>
                   ) : null}
                   <TextInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Amount" placeholder={'0.00 ' + p.symbol}
@@ -135,6 +135,19 @@ export function StellarPrivatePanel(props: PrivateProps) {
                   <Button label={'Review ' + label[p.mode].toLowerCase()} onPress={() => p.prepare()} />
                 </>
               )}
+            </>
+          ) : null}
+          {p.historyCount > 0 ? (
+            <>
+              <Button kind="secondary" label={p.activity.length ? 'Hide history' : p.symbol + ' history · ' + p.historyCount}
+                onPress={p.activity.length ? p.hide : p.more} />
+              {p.activity.map((row, i) => (
+                <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <View><T>{row.label}{row.inputs === 2 ? ' · 2 notes' : ''}</T><T tone="soft" size={13}>Ledger {row.ledger}</T></View>
+                  <T>{display(row.amount)} {p.symbol}</T>
+                </View>
+              ))}
+              {p.activity.length > 0 && p.activity.length < p.historyCount ? <Button kind="quiet" label="Show older" onPress={p.more} /> : null}
             </>
           ) : null}
           <Button kind="secondary" label="Refresh notes" onPress={p.reload} />
@@ -148,7 +161,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
       {p.info ? <T announce>{p.info}</T> : null}
       {p.error ? <T announce tone="danger">{p.error}</T> : null}
       {p.hash ? <Button label="Check transaction" kind="quiet" onPress={() => void Linking.openURL('https://stellar.expert/explorer/testnet/tx/' + p.hash)} /> : null}
-      <T size={14} tone="soft">Testnet only. Deposits, cash-outs and signing accounts are public. Private sends hide the amount and recipient. Recovery needs complete vault history and can stop after a reset or history expiry.</T>
+      <T size={14} tone="soft">Testnet only. Deposits, cash-outs and signing accounts are public. Private sends hide the amount and recipient. History is stored in the vault. A testnet reset can erase it.</T>
     </View>
   );
 }

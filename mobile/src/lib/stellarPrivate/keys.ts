@@ -11,9 +11,15 @@ import { concatBytes as join, bytesToHex, utf8ToBytes as utf8 } from "@noble/has
 import { base64urlnopad as b64 } from "@scure/base";
 import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, toWord } from "./field";
+import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
 import type { History } from "./history";
 import { WalletError, validateAddress } from "../stellarWallet";
+
+export type Activity = {
+  label: "Shielded" | "Received" | "Sent" | "Cashed out";
+  ledger: number; asset: string; amount: bigint; inputs?: number;
+};
 
 const context = "gloam/stellar/testnet/v1/" + vault.contract + "/";
 const check = (scope: string, body: string) => bytesToHex(sha256(utf8(context + scope + "/" + body))).slice(0, 12);
@@ -74,30 +80,33 @@ export function openKeys(address: string, backup: string) {
     return utf8("gloam2t." + b64.encode(join(Uint8Array.of(255, 2), pub, cipherText, iv, cipher)));
   }
 
-  function recover(history: History) {
+  function replay(history: History) {
     if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
-    const notes: Note[] = [];
+    const owned = new Map<bigint, Note>();
+    const activity: Activity[] = [];
     // A replayed output with the same nullifier cannot be spent twice.
-    const seen = new Set<bigint>();
+
     const assets = Object.values(vault.assets) as string[];
     const add = (note: Note, index: number) => {
-      if (seen.has(note.nullifier) || history.spent.has(note.nullifier)) return;
+      if (owned.has(note.nullifier)) return false;
       if (!assets.includes(note.asset) || history.tree.leaf(index) !== note.commitment) return;
-      seen.add(note.nullifier);
-      notes.push({ ...note, index });
+      owned.set(note.nullifier, { ...note, index });
+      return true;
     };
     const counts = new Map<string, number>();
     const events = new Map(history.events.map(e => [e.index, e]));
-    for (const { deposit: d, index } of history.events) {
+    for (const { deposit: d, index, ledger } of history.events) {
       if (!d || d.from !== address || !assets.includes(d.asset)) continue;
       const id = d.asset + "/" + d.amount;
       const ordinal = counts.get(id) ?? 0;
       counts.set(id, ordinal + 1);
-      add(deposit(d.asset, d.amount, ordinal), index);
+      if (add(deposit(d.asset, d.amount, ordinal), index))
+        activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger });
     }
+    const processed = new Set<number>();
     for (const { memo, commitment, index } of history.memos) {
       const event = events.get(index);
-      if (event?.kind !== "transfer" || event.leaves[0] !== commitment) continue;
+      if (!event || event.kind === "shield" || event.leaves[0] !== commitment || processed.has(index)) continue;
       let raw: Uint8Array;
       try {
         const text = new TextDecoder().decode(memo);
@@ -107,8 +116,21 @@ export function openKeys(address: string, backup: string) {
       if (raw[0] !== 255 || raw[1] !== 2 || raw.length < 1183) continue;
       const iv = raw.slice(1155, 1167);
       const value = fromWord(join(new Uint8Array(20), mask(event.leaves[1]!, iv)));
-      if (value > 0n && value <= 100000000n) {
-        for (const asset of assets) add(makeNote(value, asset, changeKey(event.nullifiers[0]!, commitment)), index + 1);
+      processed.add(index);
+      // A sender can recognize the change commitment even for exact payments.
+      // Only report a sent amount when every input belongs to this backup.
+      const first = owned.get(event.nullifiers[0]!);
+      if (first && value <= 1000000000n) {
+        const key = changeKey(first.nullifier, commitment);
+        const inputs = event.nullifiers.map(n => owned.get(n));
+        if (inputs.every(n => n && n.asset === first.asset) &&
+            poseidon3(key, value, first.assetInput) === event.leaves[1]) {
+          const amount = inputs.reduce((sum, n) => sum + n!.amount, 0n) - value;
+          if (amount > 0n) {
+            if (value > 0n) add(makeNote(value, first.asset, key), index + 1);
+            activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length });
+          }
+        }
       }
       try {
         const pub = raw.slice(2, 67), ct = raw.slice(67, 1155);
@@ -116,11 +138,19 @@ export function openKeys(address: string, backup: string) {
         const data = JSON.parse(new TextDecoder().decode(gcm(aes, iv).decrypt(raw.slice(1167))));
         if (data?.v === 1 && data.chain === "stellar" && data.vault === vault.contract && assets.includes(data.asset)
           && typeof data.amount === "string" && typeof data.secret === "string")
-          add(makeNote(BigInt(data.amount), data.asset, BigInt(data.secret)), index);
+          if (add(makeNote(BigInt(data.amount), data.asset, BigInt(data.secret)), index))
+            activity.push({ label: "Received", ledger: event.ledger, asset: data.asset, amount: BigInt(data.amount) });
       } catch { /* A public memo for someone else, or malformed. Never treat it as money. */ }
     }
-    return notes;
+    for (const row of history.withdrawals) {
+      const input = owned.get(row.nullifier);
+      if (input && input.asset === row.asset && input.amount === row.amount)
+        activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee });
+    }
+    const notes = [...owned.values()].filter(n => !history.spent.has(n.nullifier));
+    return { notes, activity: activity.sort((a, b) => b.ledger - a.ledger) };
   }
-  return { tag, address, deposit, changeKey, seal, recover };
+  const recover = (history: History) => replay(history).notes;
+  return { tag, address, deposit, changeKey, seal, replay, recover };
 }
 export type Keys = ReturnType<typeof openKeys>;

@@ -4,8 +4,8 @@
 // no imports). Circom witnesses come from the circuit's own witness generator wasm.
 
 export const FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-export const CIRCUIT_IDS = Object.freeze({ shield: 1, transfer: 2, unshield: 3 });
-const NUM_PUBLIC = Object.freeze({ shield: 3, transfer: 4, unshield: 5 });
+export const CIRCUIT_IDS = Object.freeze({ shield: 1, transfer: 2, unshield: 3, transfer2: 4 });
+const NUM_PUBLIC = Object.freeze({ shield: 3, transfer: 4, unshield: 5, transfer2: 5 });
 
 let ex = null;
 let initP = null;
