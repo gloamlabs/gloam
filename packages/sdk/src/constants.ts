@@ -6,6 +6,7 @@ import { baseSepoliaPool, ethereumSepoliaPayMemo, ethereumSepoliaPool, mainnetPo
 import type { HistoryRpc, LogCanary } from "./rpc.js";
 import { pqVaultFor } from "./pq.js";
 import { PROOF_STAGE_ADDRESS } from "./proofStage.js";
+import { VAULT_SWAP_PQ_ADDRESS } from "./swap.js";
 import {
   ELYSIUM_MAINNET_CLOAK,
   ELYSIUM_MAINNET_KNTQ,
@@ -1278,7 +1279,10 @@ export function cashOutTargetProblem(to: string, net: CashOutTargetNetwork): str
   if ([net.payMemo, known?.payMemo].some(isTarget)) return CASH_OUT_TO_BOARD_MESSAGE;
   if (isTarget(zeroAddress)) return CASH_OUT_TO_ZERO_MESSAGE;
   if (isTarget(PROOF_STAGE_ADDRESS)) return CASH_OUT_TO_STAGE_MESSAGE;
-  const routers = [...(VAULT_SWAP_ROUTERS[net.chainId] ?? []), ...(pq?.router ? [pq.router] : []), ...(net.routers ?? [])];
+  // The post-quantum swap routers too, whether or not swaps run through them yet: each is at its
+  // pinned address on that chain either way (GodwinXbt, 17 December 2026: Base's and Ethereum's passed).
+  const pqSwap = VAULT_SWAP_PQ_ADDRESS[net.chainId];
+  const routers = [...(VAULT_SWAP_ROUTERS[net.chainId] ?? []), ...(pq?.router ? [pq.router] : []), ...(pqSwap ? [pqSwap] : []), ...(net.routers ?? [])];
   if (routers.some(isTarget)) return CASH_OUT_TO_ROUTER_MESSAGE;
   const tokens = [...(known?.assets ?? []).map((a) => a.address), ...(UNLISTED_TOKENS[net.chainId] ?? []), ...(net.tokens ?? [])];
   return tokens.some(isTarget) ? CASH_OUT_TO_TOKEN_MESSAGE : null;

@@ -14,7 +14,7 @@
 import { Account, OutsideExecutionVersion, num, outsideExecution, stark, type Call } from "starknet";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenWallets } from "@/lib/screeningClient";
-import { cctpContractMessage, cctpRecipientRefused, hexToBytes, starknetCctp, type CctpSource } from "./cctp";
+import { cctpContractMessage, cctpRecipientProblem, cctpRecipientRefused, hexToBytes, starknetCctp, type CctpSource } from "./cctp";
 import type { CctpInfo } from "./cctpClient";
 import { cashOutToChainCosts, forwardHook, oneTimeCalls, oneTimeKeys, type ForwardFee, type OneTimeKeys } from "./cctpOut";
 import type { SolanaRecipientState } from "./cctpOutSolana";
@@ -150,8 +150,8 @@ export async function cashOutToChain(input: {
   } else if (!/^0x[0-9a-fA-F]{40}$/.test(input.recipient) || BigInt(input.recipient) === 0n) {
     throw new Error("That isn't an address on " + dest.name + ".");
   } else if (cctpRecipientRefused(dest, input.recipient)) {
-    // USDC's own contract or Circle's: what is minted there can never be moved (the relay refuses it too).
-    throw new Error(cctpContractMessage(dest.name));
+    // USDC's own contract, Circle's or Gloam's: what is minted there can't come back (the relay refuses it too).
+    throw new Error(cctpRecipientProblem(dest, input.recipient) ?? cctpContractMessage(dest.name));
   } else if (!(await screenWallets([input.recipient], undefined, origin)).allowed) {
     // Screened before anything is proved or signed, as every cash out is; the relay screens it again.
     throw new StarknetRelayError("screened", SCREEN_BLOCKED_MESSAGE);

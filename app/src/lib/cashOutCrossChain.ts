@@ -57,6 +57,7 @@ import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, RELAY_REFERRER, relayChainName } from "
 import { relayDepositAddress, relayFees, relayRequestId, relayStepTx } from "./relayQuote";
 import { ARC } from "./arc";
 import { ARBITRUM } from "./arbitrum";
+import { cashOutTargetProblemOn } from "./cashOutTarget";
 
 /** Relay's id for Solana. */
 export const SOLANA_RELAY_ID = 792703809;
@@ -190,11 +191,24 @@ const SOLANA_SYSTEM_PROGRAM = "11111111111111111111111111111111";
  * An address that can receive on the destination chain: a 0x wallet, or a Solana address, never the
  * zero address (Solana's system program) or the token itself (its mint on Solana). The token's account
  * is opened for the recipient as its owner, so one opened for the mint or the system program is no
- * one's, and the money in it can't be moved again.
+ * one's, and the money in it can't be moved again. A 0x address is also never one of Gloam's own
+ * contracts there (crossChainContractProblem): the same list a cash out on the vault's own chain refuses.
  */
-export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token">, v: string): boolean {
+export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token" | "chainId" | "chain">, v: string): boolean {
   if (dest.kind === "svm") return SOLANA_ADDRESS.test(v) && v !== SOLANA_SYSTEM_PROGRAM && v !== dest.token.address;
-  return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase();
+  return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase() && crossChainContractProblem(dest, v) === null;
+}
+
+/**
+ * Why a 0x recipient on the destination chain is one of Gloam's own contracts there (a vault, new or
+ * old, the memo board, a move or swap router, GloamProofStage) or a token it lists, or null. Money
+ * Relay delivers there can't come back: the vaults and the board have no way to pay it out, a swap
+ * router sends it to the treasury and GloamProofStage passes it to whoever calls next. Null for a
+ * Solana destination, which is read from Solana itself.
+ */
+export function crossChainContractProblem(dest: Pick<CrossChainDestination, "kind" | "chainId" | "chain">, v: string): string | null {
+  if (dest.kind !== "evm" || !isAddress(v)) return null;
+  return cashOutTargetProblemOn(dest.chainId, v, dest.chain);
 }
 
 /** What the vault pays out of `gross` at `bps`: the same floor(amount * bps / 10_000) fee as ShieldPoolCore. */

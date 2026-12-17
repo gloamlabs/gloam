@@ -18,7 +18,8 @@
  * wallet gets the same answer. The app adds its own token and router lists on
  * top, so one added here is refused from that moment, whatever the SDK knows.
  */
-import { cashOutTargetProblem as sdkCashOutTargetProblem } from "@gloamtrade/sdk";
+import { CASH_OUT_TO_VAULT_MESSAGE, cashOutTargetProblem as sdkCashOutTargetProblem } from "@gloamtrade/sdk";
+import { NETWORK_KEYS, getNetwork } from "./networks";
 import { shieldTokensFor } from "./tokens";
 import { swapRoutersOn } from "./vaultSwap";
 
@@ -48,4 +49,26 @@ export function cashOutTargetProblem(to: string, net: VaultAddresses): string | 
     // The tokens Gloam lists here, and what a swap can end in (WETH, the stock tokens), listed or not.
     tokens: [...shieldTokensFor(net.chainId).map((t) => t.address), ...routers.flatMap((r) => [...r.assets, ...(r.weth ? [r.weth] : [])])],
   });
+}
+
+/**
+ * Why a cash out that lands on another chain would be lost at `to` there, or
+ * null when it is fine. The same rule as cashOutTargetProblem, read for the
+ * chain the money lands on: a cash out through Relay, or through Circle from
+ * Starknet, pays `to` on `chainId`, where Gloam's vaults (the new one and the
+ * old), its memo board, its move and swap routers, GloamProofStage and the
+ * tokens take nothing back out. Those paths once checked only the zero address
+ * and the token (GodwinXbt, 17 December 2026). On a chain Gloam has no vault
+ * on, only the zero address and GloamProofStage are refused. 0x addresses only:
+ * a Solana recipient is read from Solana itself (lib/solanaRecipient).
+ */
+export function cashOutTargetProblemOn(chainId: number, to: string, chain: string): string | null {
+  const net = NETWORK_KEYS.map(getNetwork).find((n) => n.chainId === chainId) ?? null;
+  const problem = cashOutTargetProblem(to, { chainId, pool: net?.pool ?? null, payMemo: net?.payMemo ?? null });
+  const target = to.trim().toLowerCase();
+  const old = [net?.legacyVault?.pool, net?.moveRouter].some((a) => a?.toLowerCase() === target);
+  // "The vault itself" reads as the one the money leaves; on another chain, say which.
+  if (problem === CASH_OUT_TO_VAULT_MESSAGE) return `That address is Gloam's vault on ${chain}, not a wallet. Cash out to a wallet you control.`;
+  if (!problem && old) return `That address is one of Gloam's contracts on ${chain}, not a wallet. Cash out to a wallet you control.`;
+  return problem;
 }
