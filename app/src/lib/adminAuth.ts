@@ -33,6 +33,29 @@ export function adminCodeConfigured(): boolean {
   return Boolean(secret());
 }
 
+/**
+ * Wrong admin codes across every IP in a UTC hour (app/api/admin/login). At
+ * this many, sign-in is locked for the rest of that hour and all of the next,
+ * the right code included, so guesses spread over many addresses still come to
+ * at most this many an hour. Sessions already open keep working.
+ */
+export const ADMIN_FAILS_PER_HOUR = 50;
+
+/**
+ * Shortest ADMIN_ACCESS_CODE taken without a warning. Sign-in is held to a few
+ * tries per IP and ADMIN_FAILS_PER_HOUR wrong codes across everyone, so a long
+ * random code can't be guessed; a short one might be. A short code still works
+ * (refusing it would lock the admin out of production): the server says so in
+ * its log instead.
+ */
+export const ADMIN_CODE_MIN_LENGTH = 16;
+
+/** Whether the configured code is shorter than ADMIN_CODE_MIN_LENGTH. */
+export function adminCodeShort(): boolean {
+  const s = secret();
+  return Boolean(s && s.length < ADMIN_CODE_MIN_LENGTH);
+}
+
 export function verifyAdminCode(code: string): boolean {
   const s = secret();
   if (!s || !code) return false;
