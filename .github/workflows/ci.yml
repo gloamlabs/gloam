@@ -526,6 +526,13 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # Offline only. The live Stellar scripts create disposable testnet wallets.
+      - name: Stellar wallets, private history and pinned proofs
+        working-directory: app
+        run: |
+          node --experimental-strip-types --test scripts/stellar-wallet.test.mjs
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json --test scripts/stellar-private.test.mts scripts/stellar-proofs.test.mts
+
       # Every other app self-test (app/scripts/selftest-*.mts) that needs no network: bringing
       # money over privately to a post-quantum vault (selftest-bridge-private-pq), deposits,
       # cash outs, recovery and backups, names and claim links, payroll, the relay's moves and
