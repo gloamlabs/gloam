@@ -41,24 +41,51 @@ export function directoryValid(d: Directory) {
     new Set(d.ids).size === d.ids.length;
 }
 
-async function directory(signal?: AbortSignal): Promise<Directory> {
+type Attempt = { kind: "ok"; value: Directory } | { kind: "retry" | "unavailable" };
+
+// The index holds only public hints. A cold Android connection can time out
+// even when the next request succeeds. Never retry invalid content or 429.
+async function attemptDirectory(signal: AbortSignal | undefined, request: typeof fetch, deadline: number): Promise<Attempt> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop, { once: true });
-  const timer = setTimeout(stop, 6000);
+  const timer = setTimeout(stop, deadline);
   try {
-    const r = await fetch("https://www.gloam.trade/api/stellar/history-ids", {
+    const r = await request("https://www.gloam.trade/api/stellar/history-ids", {
       signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer",
     });
+    if (!r.ok) return { kind: (r.status === 408 || r.status >= 500) && !r.headers.has("retry-after") ? "retry" : "unavailable" };
     const max = MAX_RECORDS * 68 + 256;
-    if (!r.ok || Number(r.headers.get("content-length")) > max) throw Error("Index unavailable");
+    if (Number(r.headers.get("content-length")) > max) return { kind: "unavailable" };
     const text = await r.text();
-    if (text.length > max) throw Error("Oversize index");
-    return JSON.parse(text);
+    if (text.length > max) return { kind: "unavailable" };
+    return { kind: "ok", value: JSON.parse(text) };
+  } catch (error) {
+    return { kind: controller.signal.aborted || error instanceof TypeError ? "retry" : "unavailable" };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
   }
+}
+
+// Overlap the first GET with the cold network and tip checks. Only start a
+// second GET if the reader actually needs the index. No rejected promise
+// escapes if the wallet locks or the tip is too small for a batch.
+export function prefetchDirectory(signal?: AbortSignal, request = fetch, deadline = 6000) {
+  ensureActive(signal);
+  const first = attemptDirectory(signal, request, deadline);
+  return async (): Promise<Directory> => {
+    const initial = await first;
+    ensureActive(signal);
+    const result = initial.kind === "retry" ? await attemptDirectory(signal, request, deadline) : initial;
+    ensureActive(signal);
+    if (result.kind !== "ok") throw Error("Index unavailable");
+    return result.value;
+  };
+}
+
+function directory(signal?: AbortSignal) {
+  return prefetchDirectory(signal)();
 }
 
 // Create once per cold read. A stale directory can still cover an older

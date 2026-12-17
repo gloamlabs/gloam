@@ -6,7 +6,7 @@ import { openKeys } from "../src/lib/stellarPrivate/keys";
 import { fromWord, toWord } from "../src/lib/stellarPrivate/field";
 import { computeScan, type Accelerate } from "../src/lib/stellarPrivate/scanEngine";
 import { wireJournal } from "./stellar-history-batch";
-import { recordBatch } from "../src/lib/stellarPrivate/recordBatch";
+import { prefetchDirectory, recordBatch } from "../src/lib/stellarPrivate/recordBatch";
 import { HistoryChanged } from "../src/lib/stellarPrivate/history";
 
 test("encrypted history scales to 1,000 records and bounds refresh page counts", async () => {
@@ -160,4 +160,51 @@ test("bulk replay rejects stale links, corrupt entries, missing data and mid-rea
   pages = 0;
   assert.deepEqual(await read(page, undefined, wire.bulk), expected);
   assert.equal(pages, 2);
+});
+
+test("cold directory overlaps the tip and retries only a transient failure, once", async () => {
+  const { rows, roots } = fixture([50]);
+  const wire = wireJournal(rows);
+  const payload = JSON.stringify(await wire.load());
+  for (const fault of ["timeout", "offline", "gateway", "always-offline", "bad-json", "wrong-vault", "429", "backoff", "ok"]) {
+    let calls = 0, pages = 0;
+    const hints = prefetchDirectory(undefined, async (_url, options) => {
+      calls++;
+      assert.equal(options?.credentials, "omit");
+      if (fault === "always-offline" || (fault === "offline" && calls === 1)) throw new TypeError("offline");
+      if (fault === "gateway" && calls === 1) return new Response(null, { status: 502 });
+      if (fault === "timeout" && calls === 1) {
+        return new Promise<Response>((_, reject) => options!.signal!.addEventListener("abort", () => reject(Error("deadline"))));
+      }
+      if (fault === "429") return new Response(null, { status: 429 });
+      if (fault === "backoff") return new Response(null, { status: 503, headers: { "Retry-After": "15" } });
+      if (fault === "bad-json") return new Response("bad");
+      if (fault === "wrong-vault") return new Response(JSON.stringify({vault: "other", ids: wire.ids}));
+      return new Response(payload);
+    }, 15);
+    assert.equal(calls, 1);
+    const read = historyReader();
+    const page = async (cursor: Uint8Array) => { pages++; return wire.page(cursor, toWord(roots[0]!)); };
+    const result = await read(page, undefined, recordBatch(wire.server, hints));
+    const fast = ["offline", "timeout", "gateway", "ok"].includes(fault);
+    assert.equal(pages, fast ? 2 : 7, fault);
+    assert.equal(calls, ["offline", "timeout", "gateway", "always-offline"].includes(fault) ? 2 : 1, fault);
+    assert.equal(result.tree.root(), roots[0]);
+    const before = calls;
+    assert.equal(await read(page, undefined, recordBatch(wire.server, hints)), result);
+    assert.equal(calls, before);
+  }
+});
+
+test("a lock aborts an in-flight index fetch without starting a retry", async () => {
+  const lock = new AbortController();
+  let calls = 0;
+  const hints = prefetchDirectory(lock.signal, async (_url, options) => {
+    calls++;
+    return new Promise<Response>((_, reject) => options!.signal!.addEventListener("abort", () => reject(new TypeError("aborted"))));
+  });
+  lock.abort();
+  await assert.rejects(hints(), /disconnected/);
+  assert.equal(calls, 1);
+  assert.throws(() => prefetchDirectory(lock.signal), /disconnected/);
 });

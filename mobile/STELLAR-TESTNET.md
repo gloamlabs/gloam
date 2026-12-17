@@ -110,6 +110,13 @@ session reads one page and a single append takes two. The offline harness
 decodes generated XDR batches in reverse response order and checks the same
 payments and spent flags. It excludes HTTP latency and index construction.
 
+On a cold mobile session, the directory GET starts alongside the network
+checks. If the reader needs the directory, it retries once after a six-second
+timeout, a connection failure, or HTTP 408 or 5xx without Retry-After.
+A lock cancels the request. Rate limits, malformed data and a vault mismatch
+go straight to verified pagination. An unchanged refresh skips the directory.
+Only the read is retried. This does not retry signatures or submissions.
+
 The directory lists public record IDs in oldest-first order. The client
 sends no wallet address or memo to the directory. Clients take the first cursor from the
 pinned vault and verify every requested contract key, derived ID, previous

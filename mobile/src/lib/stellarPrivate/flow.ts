@@ -6,7 +6,7 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
 import { TEST_VAULT as vault } from "./deployment";
 import { toWord } from "./field";
-import { recordBatch } from "./recordBatch";
+import { prefetchDirectory, recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
 import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
@@ -63,15 +63,16 @@ async function simulate(source: string, method: string, args: xdr.ScVal[] = [], 
 const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
 async function snapshot(keys: Keys, signal?: AbortSignal) {
   ensureActive(signal);
+  const hints = sessions.has(keys) ? undefined : prefetchDirectory(signal);
   const [network, health] = await Promise.all([rpcRead(() => server.getNetwork(), signal), rpcRead(() => server.getHealth(), signal)]);
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
   const reader = sessions.get(keys) ?? historyReader(keys.accelerate);
   sessions.set(keys, reader);
-  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal)).value, signal, recordBatch(server));
+  const read = (load?: typeof hints) => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal)).value, signal, recordBatch(server, load));
   try {
-    return await read();
+    return await read(hints);
   } catch (err) {
     if (!(err instanceof HistoryChanged)) throw err;
     return read();
