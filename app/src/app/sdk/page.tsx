@@ -165,6 +165,8 @@ const X402_SNIPPET = `import {
   generateReceiveKey,
   buildGloamPaymentRequirements,
   buildGloamPayment,
+  gloamPaymentHeader,
+  relayIntent,
   settleGloamPayment,
   decodePaymentHeader,
   sweepChainFromClient,
@@ -191,8 +193,10 @@ const pay = await buildGloamPayment({
   path,
   prove: artifactProver({ wasm, zkey }),
 });
+const txHash = await relayIntent(pay.intent);
+const xPaymentHeader = await gloamPaymentHeader(pay, txHash); // bound to this resource and price, stamped now
 
-// Server: open, check and sweep the payment into a note only it knows.
+// Server: open, check (this resource, this price, in time) and sweep the payment into a note only it knows.
 const result = await settleGloamPayment({
   requirements,
   payload: decodePaymentHeader(xPaymentHeader),

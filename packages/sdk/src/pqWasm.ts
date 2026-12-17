@@ -13,7 +13,7 @@
  * witness (it holds the note's secret) are wiped from the module's memory once
  * the proof is made.
  */
-import type { PqBackend, PqCircuit, PqProveArgs } from "./pq.js";
+import type { PqBackend, PqCircuit } from "./pq.js";
 
 /** BN254 scalar field modulus: every public input and witness value is below it. */
 const FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
@@ -201,12 +201,26 @@ export type PqWasmBackend = PqBackend & {
  * backend for the next proofs.
  */
 export async function pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promise<PqWasmBackend> {
+  return makeBackend<PqCircuit>(proverWasm, PQ_CIRCUIT_IDS, NUM_PUBLIC);
+}
+
+// Internal to the Stellar testnet app. The public SDK's circuit set stays unchanged.
+export function stellarPqWasmBackend(proverWasm: Uint8Array | ArrayBuffer) {
+  return makeBackend<PqCircuit | "transfer2">(proverWasm,
+    { ...PQ_CIRCUIT_IDS, transfer2: 4 }, { ...NUM_PUBLIC, transfer2: 5 });
+}
+
+async function makeBackend<C extends string>(
+  proverWasm: Uint8Array | ArrayBuffer,
+  ids: Readonly<Record<C, number>>,
+  publicCounts: Readonly<Record<C, number>>,
+) {
   const { instance } = await wasmApi().instantiate(proverWasm, {});
   const ex = instance.exports as unknown as Exports;
-  const loaded = new Map<PqCircuit, Uint8Array>();
+  const loaded = new Map<C, Uint8Array>();
 
-  const idOf = (circuit: PqCircuit) => {
-    const id = PQ_CIRCUIT_IDS[circuit];
+  const idOf = (circuit: C) => {
+    const id = ids[circuit];
     if (!id) throw new Error(`Unknown circuit ${String(circuit)}.`);
     return id;
   };
@@ -220,7 +234,7 @@ export async function pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promi
     ex.pq_free(ptr, len);
   };
 
-  async function loadCircuit(circuit: PqCircuit, blob: Uint8Array) {
+  async function loadCircuit(circuit: C, blob: Uint8Array) {
     const id = idOf(circuit);
     const have = loaded.get(circuit);
     if (have && sameBytes(have, blob)) return;
@@ -234,9 +248,9 @@ export async function pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promi
   }
 
   return {
-    kind: "pq",
+    kind: "pq" as const,
     loadCircuit,
-    async prove({ circuit, blob, wasm, input }: PqProveArgs) {
+    async prove({ circuit, blob, wasm, input }: { circuit: C; blob: Uint8Array; wasm: Uint8Array; input: Record<string, string | string[]> }) {
       await loadCircuit(circuit, blob);
       const witness = await pqCircomWitness(wasm, input);
       const id = idOf(circuit);
@@ -253,9 +267,9 @@ export async function pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promi
         free(s, true);
       }
       const proof = new Uint8Array(ex.memory.buffer, ex.pq_out_ptr(), ex.pq_out_len()).slice();
-      return { proof, publicInputs: witness.slice(1, 1 + NUM_PUBLIC[circuit]) };
+      return { proof, publicInputs: witness.slice(1, 1 + publicCounts[circuit]) };
     },
-    async verify(circuit, proof, publicInputs) {
+    async verify(circuit: C, proof: Uint8Array | string, publicInputs: readonly (bigint | string)[]) {
       const id = idOf(circuit);
       if (!loaded.has(circuit)) throw new Error(ERRORS[-4]);
       let pubs: Uint8Array;

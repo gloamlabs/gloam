@@ -177,6 +177,19 @@ test("an x402 price is paid privately, and the header it hands back is what the 
     null,
     "and not for another payee"
   );
+  // nor for another resource or price of the same seller (the v2 binding), nor long after it was presented
+  assert.match(
+    String(await checkGloamPaymentBinding({ requirements: { ...requirements, resource: "https://api.example.com/v1/other" }, payload, note })),
+    /another resource/,
+    "a payment for one resource does not pass at another"
+  );
+  assert.notEqual(await checkGloamPaymentBinding({ requirements: { ...requirements, maxAmountRequired: "100000" }, payload, note }), null, "nor at another price");
+  assert.equal(typeof payload.payload.issuedAt, "number", "the header carries when it was presented");
+  assert.match(
+    String(await checkGloamPaymentBinding({ requirements, payload, note, now: (payload.payload.issuedAt! + 3600) * 1000 })),
+    /window/,
+    "an hour later it is refused"
+  );
   assert.ok(!JSON.stringify(out).includes("SECRET123"), "a token in the resource URL never reaches the outcome");
   assert.ok(!JSON.stringify(out).includes(note.secret.slice(2)), "nor the payment note's secret");
   // Change came back, and the payment counts against the day.
@@ -213,7 +226,10 @@ test("an x402 payment whose answer was lost is never paid twice, and the same he
   const b = decodePaymentHeader(String(again.paymentHeader));
   assert.equal(b.payload.paymentNote, a.payload.paymentNote, "the same sealed payment");
   assert.ok(a.payload.binding, "the header made before the send carries the payee binding");
-  assert.equal(b.payload.binding, a.payload.binding, "and the repeat hands back the same binding");
+  // the repeat stamps the same payment afresh: a seller takes it however long after the first answer it comes
+  const note = await openGloamPaymentNote(b.payload.paymentNote, seller);
+  assert.ok(b.payload.issuedAt! >= a.payload.issuedAt!, "the repeat is stamped at least as late");
+  assert.equal(await checkGloamPaymentBinding({ requirements, payload: b, note }), null, "and its binding checks out");
 });
 
 test("with a partner key, private payments and their messages go through the partner relay", { timeout: 60_000 }, async () => {

@@ -674,19 +674,28 @@ buildGloamPaymentRequirements(p): GloamPaymentRequirements
 // agent: build the private send + X-PAYMENT header (does not broadcast)
 buildGloamPayment(p): Promise<BuiltPayment>
 //   p: { requirements, senderSecretHex, senderNoteAmountWei, path, prove,
-//        issuerTag?, disclosureProver?, legacyUnsealed?, resolve? }
+//        issuerTag?, disclosureProver?, legacyUnsealed?, resolve?, issuedAt? }
 //   the payment note is sealed to requirements.payTo (a short payTo is resolved first)
+// agent: after the transfer confirms, the header to present, stamped now
+gloamPaymentHeader(payment, txHash): Promise<string>
+stampGloamPayment({ payload, secret, requirements?, txHash?, issuedAt? })   // the same, on a payload
+stampGloamPaymentHeader(header, secret): Promise<string>                    // present an old header again
 
 // server: open + verify + sweep; serve only when grantAccess is true
 settleGloamPayment(p): Promise<SettleResult>
-//   p: { requirements, payload, receiveKey, prove, chain, submit, beforeSubmit? }
+//   p: { requirements, payload, receiveKey, prove, chain, submit, beforeSubmit?,
+//        allowV1Binding?, allowUnbound?, now?, clockSkewSeconds? }
 //   SettleResult: { grantAccess, final, status, freshNote, reason }
+//   refuses a payment made for another resource or price, or presented more than
+//   requirements.maxTimeoutSeconds (+ 60 s) after its issuedAt
 
 // lower level
 openGloamPaymentNote(paymentNote, receiveKey)    // open the sealed note
 verifyGloamPayment({ requirements, payload, note }): VerifyResult   // always final: false
 sweepReceivedNote(p)                             // move a received note to a fresh one
 verifyPaymentNoteBinding(note): Promise<boolean>
+checkGloamPaymentBinding({ requirements, payload, note, allowV1Binding?, allowUnbound?, now?, ignoreAge? })
+gloamPaymentBinding(p) / gloamPaymentBindingV1(p) / normalizeGloamResource(r) / gloamResourceHash(r)
 
 // optional issuer-scoped compliance disclosure over the payment note
 buildComplianceDisclosure(p): Promise<GloamComplianceDisclosure>
@@ -697,8 +706,13 @@ GLOAM_VS_ZONE, GLOAM_X402_SCHEME`}</code>
       </pre>
       <p>
         The agent signs and broadcasts <code>payment.intent.exec</code> itself,
-        then sets <code>payload.txHash</code>. The payment note travels sealed to
-        the payee&apos;s receive tag, so nobody who sees the header can open it.
+        then presents <code>gloamPaymentHeader(payment, txHash)</code>. The header
+        is bound to the resource, the asset and the price it was made for, and
+        stamped with the time it is presented: a seller refuses it for another
+        resource or price, or more than <code>maxTimeoutSeconds</code> after that
+        time. The payment note must carry exactly the price. The payment note
+        travels sealed to the payee&apos;s receive tag, so nobody who sees the
+        header can open it.
         The payer made that note, so it knows the secret too: a payment is only
         final once the payee has swept it into a note only the payee knows.{" "}
         <code>settleGloamPayment</code> opens, checks and sweeps, and returns{" "}

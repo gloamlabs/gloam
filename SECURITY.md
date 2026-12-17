@@ -45,6 +45,29 @@ Thank you for looking. Please report privately; don't open a public issue or pos
 
 ## Advisories
 
+### The MCP server's vault move skipped the spending limits (17 December 2026, Medium)
+
+- **Affected:** `@gloamtrade/mcp` 0.14.0 to 0.17.0, on a server run with a signer. No funds in Gloam's vaults were at risk: a move only lands in a fresh note the same server holds.
+- **What went wrong:** `gloam_move_to_new_vault` checked none of the owner's limits. With limits unset, invalid or expired, or with the tool left out of the allowed tools, an agent could still move notes, and called with no arguments it moved every note. Each move pays the old vault's 50 bps fee, which the limits never saw.
+- **Fixed:** in source on 17 December 2026, for the next `@gloamtrade/mcp` release. A move is a spend of kind `move`, refused when the limits are unset, invalid or expired, or do not allow `move`, before anything is read or signed, and logged. The fee counts against the caps (the rest of the note stays with the server, and a note in an old vault can only move whole). The tool moves one named note, or every note only with `all: true`.
+- **What to do:** upgrade once it is released. A limits file with its own `tools` list must add `move` to allow moves.
+- **Credit:** GodwinXbt (GitHub [Godwin-web3](https://github.com/Godwin-web3), X [@GodwinXbt](https://x.com/GodwinXbt)).
+
+### x402 payments not bound to the resource, the price or a time (17 December 2026, Medium)
+
+- **Affected:** `@gloamtrade/sdk` 0.7.0 to 0.16.0, `@gloamtrade/mcp` 0.9.0 to 0.17.0 and `@gloamtrade/game-plugin-gloam` up to 0.5.0, for sellers that take `gloam-private` x402 payments. No funds in Gloam's vaults were at risk.
+- **What went wrong:** the payment binding named the payee only. A payment made for one resource of a seller settled at any other resource of the same seller at the same price, a payment note larger than the price settled at a cheaper resource, and a payment carried no time, so `maxTimeoutSeconds` was never enforced and a payment could be presented long after it was made.
+- **Fixed:** in source on 17 December 2026, for the next releases of the three packages. The binding (v2) also covers the resource, the asset, the price and `issuedAt`, set by the payer each time it presents the payment. A seller refuses a payment made for another resource, asset or price, a note that is not exactly the price, and one presented more than `maxTimeoutSeconds` after its `issuedAt` (60 seconds allowed for clocks). A refused payment is not swept, so the payer keeps it and can present it again. v1 bindings are refused by default.
+- **What to do:** payers upgrade first (SDK, MCP server, GAME plugin). Sellers then upgrade; while payers move, a seller can set `allowV1Binding: true` (SDK) or `GLOAM_X402_ALLOW_V1_BINDING=1` (MCP) to take v1 payments.
+- **Credit:** GodwinXbt (GitHub [Godwin-web3](https://github.com/Godwin-web3), X [@GodwinXbt](https://x.com/GodwinXbt)).
+
+### The retired sealed swap circuit accepted made-up rates (17 December 2026, informational)
+
+- **Affected:** the `sealedSwap` circuit in `contracts/circuits/sealedSwap`, which is retired: no verifier for it is deployed, no ceremony was run, and the app and SDK do not use it. Nothing live was affected.
+- **What went wrong:** the circuit took a rate of zero, and rates wide enough that the rate check wrapped around the field, so a witness could mint an output with no input behind it. It would have been critical had the feature been switched on.
+- **Fixed:** in source on 17 December 2026. Rates must be non-zero and fit 96 bits, the swap amount must be above zero and the two assets must differ. `contracts/circuits/scripts/test-sealed-swap.mjs` shows both reported witnesses fail and an honest one passes. Switching it on still needs new keys, a ceremony and an outside review.
+- **Credit:** GodwinXbt (GitHub [Godwin-web3](https://github.com/Godwin-web3), X [@GodwinXbt](https://x.com/GodwinXbt)).
+
 ### Balance and payment checks read as if the money was still there (1 December 2026, Low)
 
 - **Affected:** the proof checker at gloam.trade/verify, `POST /api/v1/proofs/verify` and the hosted MCP's `gloam_verify_proof`, for exact balance (`gloambal1`) and payment (`gloampay1`) proofs. No funds in Gloam's vaults were at risk, and no proof can move anyone's money.
@@ -90,6 +113,7 @@ Thank you for looking. Please report privately; don't open a public issue or pos
 
 With thanks to the researchers who have reported issues responsibly.
 
+- **GodwinXbt (GitHub [Godwin-web3](https://github.com/Godwin-web3), X [@GodwinXbt](https://x.com/GodwinXbt)):** three reports on 17 December 2026. The MCP server's `gloam_move_to_new_vault` skipped the spending limits; x402 payments were bound to the payee but not to the resource, the price or a time; and the retired sealed swap circuit accepted a zero rate and field-wrapping rates. All fixed in source the same day ([advisories](#advisories)).
 - **An independent researcher:** SSRF in the MCP server's `gloam_fetch_paid`. The private-address guard classified an IPv4-in-IPv6 address by its text, so an IPv4-mapped address written in hex (e.g. `::ffff:7f00:1`), long form, NAT64 (`64:ff9b::/96`) or 6to4 (`2002::/16`) slipped past it and could reach loopback or cloud-metadata services on a self-hosted server. Affected `@gloamtrade/mcp <= 0.3.0`; fixed in **0.3.1** (classify by the address bytes), with the resolved IP pinned in the connector against DNS rebinding in **0.3.2**, and credential and payment headers dropped on cross-origin redirects in **0.3.3**.
 - **An independent researcher:** x402 payments not bound to their payee, so a sealed ticket copied from the public payment board passed as a payment. Affected `@gloamtrade/sdk <= 0.6.0` and `@gloamtrade/mcp <= 0.8.0`; fixed in **0.7.0** and **0.9.0** ([advisory](#advisories)).
 - **1nc0gn170 | Rektproof Security ([@1nc0gSec](https://x.com/1nc0gSec)):** `checkPaymentReceipt` accepted receipts from Gloam testnets as real payments, with no testnet signal. Affected `@gloamtrade/sdk <= 0.7.0`; fixed in **0.7.1** ([advisory](#advisories)).

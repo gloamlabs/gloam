@@ -30,6 +30,8 @@ export type SpendEntry = {
   /** display units */
   amount: string;
   recipient: string | null;
+  /** What the amount is, when it is not plainly a payment (a vault move counts only the old vault's fee). */
+  detail?: string;
   /** false: logged and checked, never counted against the caps (a swap's exit pays out what its swap already counted). */
   counts?: boolean;
   status: SpendStatus;

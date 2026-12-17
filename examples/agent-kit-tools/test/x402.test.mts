@@ -213,10 +213,50 @@ test("a paid request the seller did not serve yet is presented again, never paid
   const first = await pack.call("gloam_execute", { previewId: p.previewId });
   assert.equal(first.status, "paid_not_served", JSON.stringify(first));
   down = false;
-  const second = await pack.call("gloam_execute", { previewId: p.previewId });
-  assert.equal(second.status, "ok", JSON.stringify(second));
+  // Presented again ten minutes later: past the seller's window for the first stamp, so it is stamped afresh.
+  const stale = String(first.paymentHeader);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10 * 60_000;
+  try {
+    const old = await shop.handler(new Request("http://shop.test/v1/quote", { headers: { "x-payment": stale } }));
+    assert.equal(old.status, 402, "the first stamp is too old by now");
+    assert.match(((await old.json()) as { error?: string; reason?: string }).error ?? "", /window/);
+    const second = await pack.call("gloam_execute", { previewId: p.previewId });
+    assert.equal(second.status, "ok", JSON.stringify(second));
+  } finally {
+    Date.now = realNow;
+  }
   const payments = pack.agent!.notes().filter((n) => n.origin === "payment");
   assert.equal(payments.length, 1, "one payment, presented twice");
+});
+
+test("a payment for one route is not served at another, and nothing is swept for it", { timeout: 60_000 }, async () => {
+  const v = await fakeVault();
+  const shop = await seller(v);
+  const presented: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    const req = new Request(url, init);
+    const h = req.headers.get("x-payment");
+    if (h) {
+      presented.push(h);
+      return new Response("busy", { status: 503 });
+    }
+    return shop.handler(req);
+  }) as typeof fetch;
+  const { pack, fund } = await buyer(v, fetchImpl);
+  await fund(10_000_000n);
+  const p = await pack.call("gloam_preview_pay_x402", { url: "http://shop.test/v1/quote" });
+  assert.equal((await pack.call("gloam_execute", { previewId: p.previewId })).status, "paid_not_served");
+  const other = protectWithGloam({
+    seller: shop.s,
+    price: () => ({ amount: "0.25" }),
+    handler: async () => new Response("the other route", { status: 200 }),
+  });
+  const r = await other(new Request("http://shop.test/v1/other", { headers: { "x-payment": presented[0]! } }));
+  assert.equal(r.status, 402);
+  assert.match(((await r.json()) as { error?: string }).error ?? "", /another resource/);
+  assert.equal(shop.sweeps(), 0, "nothing swept");
+  assert.equal((await shop.handler(new Request("http://shop.test/v1/quote", { headers: { "x-payment": presented[0]! } }))).status, 200, "and it still pays for its own route");
 });
 
 test("a resource that sells only standard x402 is reported, not paid; a price over maxAmount is refused", async () => {

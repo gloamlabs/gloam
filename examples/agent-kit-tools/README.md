@@ -345,8 +345,12 @@ app.use("/v1/quote", async (req, res, next) => {
 
 1. Opens the payment note with the seller's receive key.
 2. Checks it against the price of this route (never the price the payer sent):
-   scheme, network, vault, asset, at least the amount, the note's amount bound
-   to its commitment, and that it is the payment output of its transfer.
+   scheme, network, vault, asset, exactly the amount, the note's amount bound
+   to its commitment, and that it is the payment output of its transfer. The
+   payer's binding must name this route's URL, asset and price, and the payment
+   must be presented within `maxTimeoutSeconds` of the time the payer stamped
+   on it. A payment made for another route, or an older one, is refused and not
+   swept.
 3. Sweeps it: a private send of the whole note into a fresh note only the
    seller knows, through the Gloam relay (no gas, and the seller's wallet does
    not appear). `saveNote` gets the fresh note before the sweep is sent.

@@ -201,7 +201,7 @@ export async function paidFetch(url: string, payer: Payer) {
 }`;
 
 const AGENT_AFTER = `// agent.ts: call an API that charges per request
-import { buildGloamPayment, encodePaymentHeader, relayIntent } from "@gloamtrade/sdk";
+import { buildGloamPayment, gloamPaymentHeader, relayIntent } from "@gloamtrade/sdk";
 import type { NoteExport, Prover, SyncedTree } from "@gloamtrade/sdk";
 import type { PublicClient } from "viem";
 
@@ -232,8 +232,8 @@ export async function paidFetch(url: string, payer: Payer) {
   await payer.keep(pay.changeNote);
   const hash = await relayIntent(pay.intent);
   await payer.client.waitForTransactionReceipt({ hash });
-  pay.payload.payload.txHash = hash;
-  return fetch(url, { headers: { "X-PAYMENT": encodePaymentHeader(pay.payload) } });
+  // Bound to this resource and price, and stamped now: a seller refuses it later.
+  return fetch(url, { headers: { "X-PAYMENT": await gloamPaymentHeader(pay, hash) } });
 }`;
 
 

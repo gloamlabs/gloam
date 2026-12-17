@@ -45,6 +45,7 @@ import {
   shortAddressKeyBytes,
   shortReceiveTag,
   parseShortReceiveTag,
+  gloamPaymentBindingV1,
 } from "@gloamtrade/sdk";
 import { createGloamServer, type ServerDeps } from "../src/server.js";
 import type { Signer } from "../src/signer.js";
@@ -666,6 +667,86 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     delete (old.payload as { binding?: string }).binding;
     const legacy = await A.call("gloam_verify_payment", { requirements: priced.encoded, payment: encodePaymentHeader(old) });
     assert.equal(legacy.status, "settled", JSON.stringify(legacy));
+  });
+
+  test("an x402 payment is good for the resource and price it was made for, and only for maxTimeoutSeconds after it is presented", async () => {
+    const dir = tmp();
+    const chain = mockChain();
+    const payerEnv = partyEnv("payer", dir, PAYER_LIMITS);
+    const payeeEnv = partyEnv("payee", dir, { GLOAM_LIMITS: "off" });
+    const S = await connect(makeDeps(chain, payeeEnv).deps);
+    const priceOf = (resource: string) =>
+      S.call("gloam_payment_requirements", { amount: 1, decimals: 6, assetSymbol: "PathUSD", asset: TEMPO_PATHUSD, resource, network: "tempo" });
+    const a = await priceOf("https://api.example/a");
+    const b = await priceOf("https://api.example/b");
+    // A resource server for /a that serves only after its own Gloam MCP says grantAccess.
+    const resourceServer = (async (_url: string, init?: RequestInit) => {
+      const xPayment = new Headers(init?.headers).get("x-payment");
+      if (!xPayment) return new Response(JSON.stringify({ x402Version: 1, accepts: [a.requirements] }), { status: 402, headers: { "content-type": "application/json" } });
+      const v = await S.call("gloam_verify_payment", { requirements: a.encoded, payment: xPayment });
+      return v.grantAccess ? new Response("served", { status: 200 }) : new Response(JSON.stringify(v), { status: 402 });
+    }) as typeof fetch;
+    const P = await connect(makeDeps(chain, payerEnv, { fetch: resourceServer }).deps);
+    await P.call("gloam_execute_shield", { amount: 2, network: "tempo" });
+    await P.call("gloam_execute_shield", { amount: 2, network: "tempo" });
+    await P.call("gloam_execute_shield", { amount: 2, network: "tempo" });
+    const stored = () => openNoteStore(payeeEnv).list().length;
+
+    // Paid for /a, presented for /b of the same seller, payee, asset and price: refused, nothing swept.
+    const paid = await P.call("gloam_execute_private_pay", { requirements: a.encoded });
+    assert.equal(paid.status, "paid", JSON.stringify(paid));
+    const before = stored();
+    const atB = await S.call("gloam_verify_payment", { requirements: b.encoded, payment: paid.paymentHeader });
+    assert.equal(atB.status, "rejected", JSON.stringify(atB));
+    assert.equal(atB.problem, "unbound-payment");
+    assert.match(atB.message, /another resource/);
+    assert.equal(stored(), before, "nothing swept at /b");
+    const atA = await S.call("gloam_verify_payment", { requirements: a.encoded, payment: paid.paymentHeader });
+    assert.equal(atA.status, "settled", JSON.stringify(atA));
+
+    const realNow = Date.now;
+    try {
+      // Presented ten minutes after it was made (the window is 120 seconds): refused, and the money is not lost.
+      const paid2 = await P.call("gloam_execute_private_pay", { requirements: a.encoded });
+      assert.equal(paid2.status, "paid", JSON.stringify(paid2));
+      Date.now = () => realNow() + 10 * 60_000;
+      const n = stored();
+      const aged = await S.call("gloam_verify_payment", { requirements: a.encoded, payment: paid2.paymentHeader });
+      assert.equal(aged.status, "rejected", JSON.stringify(aged));
+      assert.equal(aged.problem, "payment-expired");
+      assert.equal(stored(), n, "nothing swept for it");
+      // The payer presents the same payment again: the server stamps it afresh, and it is served.
+      const again = await P.call("gloam_fetch_paid", { url: "https://api.example/a", paymentHeader: paid2.paymentHeader });
+      assert.equal(again.status, "ok", JSON.stringify(again));
+      // A payment this seller already took settles from its record, whatever the header's age.
+      Date.now = () => realNow() + 60 * 60_000;
+      const replay = await S.call("gloam_verify_payment", { requirements: a.encoded, payment: paid.paymentHeader });
+      assert.equal(replay.status, "already_settled", JSON.stringify(replay));
+    } finally {
+      Date.now = realNow;
+    }
+
+    // A v1 binding (no resource, price or time) is refused by default, and taken only when the seller allows it.
+    const paid3 = await P.call("gloam_execute_private_pay", { requirements: a.encoded });
+    assert.equal(paid3.status, "paid", JSON.stringify(paid3));
+    const p3 = decodePaymentHeader(paid3.paymentHeader);
+    const note3 = await openGloamPaymentNote(p3.payload.paymentNote, openNoteStore(payeeEnv).receiveKey()!);
+    const req = decodeRequirements(a.encoded);
+    const v1 = encodePaymentHeader({
+      ...p3,
+      payload: {
+        paymentNote: p3.payload.paymentNote,
+        txHash: p3.payload.txHash,
+        exec: p3.payload.exec,
+        binding: await gloamPaymentBindingV1({ secret: note3.secret, network: req.network, poolAddress: req.poolAddress, payTo: req.payTo, commitment: note3.commitment }),
+      },
+    });
+    const refused = await S.call("gloam_verify_payment", { requirements: a.encoded, payment: v1 });
+    assert.equal(refused.status, "rejected", JSON.stringify(refused));
+    assert.match(refused.message, /older kind \(v1\)/);
+    const V1 = await connect(makeDeps(chain, { ...payeeEnv, GLOAM_X402_ALLOW_V1_BINDING: "1" }).deps);
+    const taken = await V1.call("gloam_verify_payment", { requirements: a.encoded, payment: v1 });
+    assert.equal(taken.status, "settled", JSON.stringify(taken));
   });
 
   test("a classic receive key upgrades in place, and payments to its old gloamr1 tag still settle", async () => {

@@ -72,6 +72,8 @@ export interface GloamEngine {
   add(args: { amount: string; asset?: string }): Promise<Outcome>;
   pay(args: { to: string; amount?: string; asset?: string; note?: string; label?: string }): Promise<Outcome>;
   payX402(args: { requirements: GloamPaymentRequirements; label?: string }): Promise<Outcome>;
+  /** The same gloam-private payment header, stamped now, to present again. */
+  freshX402Header?(header: string): Promise<string>;
   /** Pay an x402 gloam-cashout quote: a cash out of exactly its amount to its payTo. maxAmount in USDG units. */
   payX402Cashout(args: { requirement: GloamCashoutRequirement; maxAmount: string }): Promise<Outcome>;
   payByClaimLink(args: { amount: string; asset?: string; note?: string; sealTo?: string; label?: string }): Promise<Outcome>;
@@ -140,6 +142,7 @@ export function engineFor(agent: GloamAgent): GloamEngine {
     add: (a) => agent.add(a),
     pay: (a) => agent.pay(a),
     payX402: (a) => agent.payX402(a),
+    freshX402Header: (h) => agent.freshX402Header(h),
     payX402Cashout: (a) => agent.payX402Cashout(a),
     payByClaimLink: (a) => agent.payByClaimLink(a),
     cashOut: (a) => agent.cashOut(a),
@@ -621,6 +624,9 @@ export function createGloamToolPack(opts: GloamToolPackOptions = {}): GloamToolP
           );
           if (typeof paid.paymentHeader === "string") rec.scratch.header = header = paid.paymentHeader;
           if (paid.status !== "done" || !header) return paid;
+        } else if (engine.freshX402Header) {
+          // presented again: stamped now, since a seller takes a payment only for maxTimeoutSeconds after its stamp
+          header = await engine.freshX402Header(header);
         }
         return presentPayment(x402, header, paid, { header: true });
       },

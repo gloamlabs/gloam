@@ -94,7 +94,7 @@ export * from "./witness.js";
 export * from "./proofs.js";
 export * from "./prove.js";
 export * from "./pq.js";
-export * from "./pqWasm.js";
+export { PQ_CIRCUIT_IDS, pqCircomWitness, pqWasmBackend, type PqWasmBackend } from "./pqWasm.js";
 export * from "./vaultMove.js";
 export * from "./proofStage.js";
 export * from "./builders.js";

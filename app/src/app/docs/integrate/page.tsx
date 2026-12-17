@@ -286,6 +286,15 @@ for (const t of gloam.definitions) {
           note only the seller knows, and serves once that is in the vault. Each
           payment is served once.
         </li>
+        <li>
+          <strong>A payment is good for one route, at one price, for a short
+          time.</strong> The payer binds it to the route&apos;s URL, the asset
+          and the price, and stamps the time it presents it. The seller refuses
+          a payment made for another route or price, one that is not exactly
+          the price, and one presented more than <code>maxTimeoutSeconds</code>{" "}
+          (120 by default) after that stamp. A refused payment is not swept, so
+          the payer still holds it.
+        </li>
       </ul>
       <pre>
         <code>{`import { generateReceiveKey } from "@gloamtrade/sdk";

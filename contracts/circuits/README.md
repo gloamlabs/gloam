@@ -13,7 +13,7 @@
 | shield | `shield/shield.circom` | 390 | `commitment, amount, asset` | On-chain, `ShieldIVerifier` via `shieldBound()` | Live |
 | transfer (1 in, 2 out) | `transfer/transfer.circom` | 6,270 | `root, nullifier, newCommitment0, newCommitment1` | On-chain, `DualProofVerifier` (4 inputs) | Live |
 | unshield | `unshield/unshield.circom` | 5,491 | `root, nullifier, asset, amount, recipient` | On-chain, `DualProofVerifier` (5 inputs) | Live |
-| sealedSwap | `sealedSwap/sealedSwap.circom` | 6,649 | `root, nullifier, newCommitmentOut, newCommitmentChange, assetIn, assetOut, amountOutMin, rateIn, rateOut` | On-chain verifier built, not wired (`sealedSwapVerifier = 0`) | **Disabled** |
+| sealedSwap | `sealedSwap/sealedSwap.circom` | 6,976 (6,649 in the stale shipped build) | `root, nullifier, newCommitmentOut, newCommitmentChange, assetIn, assetOut, amountOutMin, rateIn, rateOut` | On-chain verifier built, not wired (`sealedSwapVerifier = 0`) | **Disabled** |
 | solvency (proof of funds) | `solvency/solvency.circom` | 22,244 | `root, asset, threshold, context, nullifier[0..3]` | Off-chain, gloam.trade/verify | Live |
 | receipt (proof of payment) | `receipt/receipt.circom` | 5,510 | `root, commitment, asset, minAmount, reveal, shownAmount, context` | Off-chain, gloam.trade/verify | Live |
 | payroll_total | `payroll_total/payroll_total.circom` | 37,278 | `asset, total, count, paymentsHash, context` | Off-chain, gloam.trade/verify | Live |
@@ -73,7 +73,7 @@ Value conservation: `amount_in = amount_out0 + amount_out1`.
 
 ### Sealed swap (disabled)
 
-Built and compiled, but private trade is switched off pending audit of its solvency accounting. See [`../SEALED_TRADE.md`](../SEALED_TRADE.md).
+Retired. Built and compiled once, but private trade is switched off pending audit of its solvency accounting. The source holds rates to 96 bits and refuses zero rates, a zero swap and the same asset on both sides (ZK-1 and the zero-rate mint); the shipped keys and verifier predate that. `node scripts/test-sealed-swap.mjs` compiles the source and checks honest and cheating witnesses. Any re-enable needs new keys and an outside review. See [`../SEALED_TRADE.md`](../SEALED_TRADE.md).
 
 ## Verifiers (`src/verifiers/`)
 
