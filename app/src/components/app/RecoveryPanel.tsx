@@ -55,13 +55,13 @@ function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function ago(ts: number | null): string {
+function ago(ts: number | null, prefix = "backed up"): string {
   if (!ts) return "not backed up yet";
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (s < 60) return "backed up just now";
-  if (s < 3600) return `backed up ${Math.round(s / 60)} min ago`;
-  if (s < 86_400) return `backed up ${Math.round(s / 3600)} h ago`;
-  return `backed up ${new Date(ts).toLocaleDateString()}`;
+  if (s < 60) return `${prefix} just now`;
+  if (s < 3600) return `${prefix} ${Math.round(s / 60)} min ago`;
+  if (s < 86_400) return `${prefix} ${Math.round(s / 3600)} h ago`;
+  return `${prefix} ${new Date(ts).toLocaleDateString()}`;
 }
 
 /** When this browser tries again by itself. */
@@ -522,7 +522,7 @@ export function RecoveryNudge({ hasBalance, hasDeposits }: { hasBalance: boolean
       : !r.state.on ? "Automatic backup off"
       : r.state.error ? "Backup needs attention"
       : r.state.busy ? "Saving backup…"
-      : r.state.savedAt ? `Last backup ${ago(r.state.savedAt)}` : "No backup saved yet";
+      : r.state.savedAt ? ago(r.state.savedAt, "Backed up") : "No backup saved yet";
     return (
       <IntentLink href="/app/settings#recovery" className="inline-flex items-center rounded-full bg-surface px-3 py-2 text-[13px] text-mute hover:text-foreground">
         {status}

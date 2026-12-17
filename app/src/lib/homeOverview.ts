@@ -102,7 +102,7 @@ const nets = (n: number) => `${n} ${n === 1 ? "network" : "networks"}`;
 
 /**
  * The short line under the hero's number, before "View breakdown". Says when
- * the total leaves something out, and why; otherwise that it is an estimate.
+ * the total leaves something out and why. Stay quiet once it is complete.
  */
 export function coverageLine(c: Coverage, unpriced: readonly string[]): string {
   if (c.unknown) return "Reading your networks";
@@ -114,7 +114,7 @@ export function coverageLine(c: Coverage, unpriced: readonly string[]): string {
   if (parts.length === 1) return parts[0]!;
   if (unpriced.length === 1) return `Leaves out ${unpriced[0]}, no dollar price`;
   if (unpriced.length > 1) return `Leaves out ${unpriced.length} assets with no dollar price`;
-  return "Estimated in US dollars";
+  return "";
 }
 
 /** The total is complete: every network current and every asset priced. */

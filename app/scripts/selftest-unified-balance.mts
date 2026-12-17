@@ -248,7 +248,7 @@ await test("EURC with no euro rate: left out of the dollars and named; while the
   // the hero's line still says what the total leaves out, and says nothing of it once EURC is priced
   const allCurrent = { networks: 2, current: 2, unavailable: 0, unchecked: 0, updating: 0, unknown: false };
   assert.equal(coverageLine(allCurrent, none.unpriced), "Leaves out 10.00 EURC, no dollar price");
-  assert.equal(coverageLine(allCurrent, priced.unpriced), "Estimated in US dollars");
+  assert.equal(coverageLine(allCurrent, priced.unpriced), "");
   // the markets feed's first read is still on its way: the figure waits rather than leave EURC out
   const loading = ub.unifiedTotals(group, holdings, (net, asset) =>
     ub.feedUnitUsd(net, asset, { ...feeds, eurUsd: null, marketsPending: true })

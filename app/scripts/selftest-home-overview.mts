@@ -78,7 +78,7 @@ test("orderRows: funded first, largest first; then the ones that need a look; co
 
 test("coverageLine: says what the total leaves out, never claims it is complete when it isn't", () => {
   const all = [row("a", "fresh", 1), row("b", "fresh", null)];
-  assert.equal(coverageLine(coverageOf(all), []), "Estimated in US dollars");
+  assert.equal(coverageLine(coverageOf(all), []), "");
   assert.ok(complete(coverageOf(all), []));
   assert.equal(coverageLine(coverageOf([...all, row("c", "unavailable", null)]), []), "1 network unavailable");
   assert.equal(coverageLine(coverageOf([...all, row("c", "unchecked", null), row("d", "unchecked", null)]), []), "2 networks not checked yet");

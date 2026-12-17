@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { startDemo } from "./helpers";
 import { formatUsd, formatUsdCompact } from "../src/lib/markets";
 
 test("USD balances keep cents and small amounts", () => {
@@ -85,4 +86,20 @@ test("Solana remains selected when navigating to Pay from the phone tabs", async
   await expect(active).toBeVisible();
   await expect(header.getByRole("button", {name:"Connect wallet"})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("Home shows private balance sources only when amounts are visible", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await startDemo(page);
+  await page.goto("/app");
+  const home = page.getByRole("region", { name: "Private balance" });
+  const sources = home.getByRole("button", { name: /^View .+ private balance$/ });
+  await expect(sources.first()).toBeVisible();
+  await expect(home).not.toContainText("Estimated in US dollars");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await home.getByRole("button", { name: "Hide amounts" }).click();
+  await expect(sources).toHaveCount(0);
+  await home.getByRole("button", { name: "Show amounts" }).click();
+  await sources.first().click();
+  await expect(page.getByRole("dialog").filter({ hasText: /private balance/i })).toBeVisible();
 });

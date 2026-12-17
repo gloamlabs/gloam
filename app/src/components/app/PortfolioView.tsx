@@ -772,7 +772,26 @@ export function PortfolioView() {
             <span>{SIGN_IN_WORDS} to see your balance.</span>
           ) : (
             <>
-              <span>{amountsHidden ? "Hidden on this screen" : coverageText}</span>
+              {amountsHidden ? (
+                <span>Hidden on this screen</span>
+              ) : (
+                <>
+                  {figure !== null && totals?.lines.map((line) => (
+                    <button
+                      key={line.key}
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-label={`View ${line.name} private balance`}
+                      onClick={() => openBreakdown(line.key)}
+                      className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
+                    >
+                      <span aria-hidden="true"><TokenLogo id={line.family} symbol={line.name} size={18} network /></span>
+                      {line.name}
+                    </button>
+                  ))}
+                  {coverageText && <span>{coverageText}</span>}
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => openBreakdown()}
