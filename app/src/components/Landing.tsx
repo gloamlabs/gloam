@@ -163,7 +163,7 @@ const DEV_LINKS = [
 
 const SNIPPET = `import {
   buildGloamPayment,
-  encodePaymentHeader,
+  gloamPaymentHeader,
   relayIntent,
 } from "@gloamtrade/sdk";
 
@@ -178,8 +178,8 @@ const payment = await buildGloamPayment({
 // Store payment.changeNote: it is the rest of your balance.
 
 // The relay sends it, so your wallet never shows up.
-payment.payload.payload.txHash = await relayIntent(payment.intent);
-const header = encodePaymentHeader(payment.payload); // X-PAYMENT`;
+const txHash = await relayIntent(payment.intent);
+const header = await gloamPaymentHeader(payment, txHash); // X-PAYMENT`;
 
 export function Landing() {
   return (

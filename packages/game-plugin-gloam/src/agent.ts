@@ -84,7 +84,7 @@ import {
   generateReceiveKey,
   upgradeReceiveKey,
   gloamCashoutProblem,
-  gloamPaymentBinding,
+  stampGloamPayment,
   isReceiveTag,
   networkName,
   normalizeRequestAmount,
@@ -1132,17 +1132,17 @@ export class GloamAgent {
     const asset = this.network.assets.find((a) => a.address.toLowerCase() === String(req.asset).toLowerCase());
     if (!asset) throw new Error(`The ${this.where()} vault does not take ${req.asset}.`);
     if (!/^[0-9]+$/.test(String(req.maxAmountRequired)) || BigInt(req.maxAmountRequired) <= 0n) throw new Error("That price is not a whole, positive number of base units.");
-    return this.payTag({ payTo: req.payTo, asset, amountWei: BigInt(req.maxAmountRequired), label: args.label ?? `x402: ${resourceLabel(req.resource)}`, x402: true });
+    return this.payTag({ payTo: req.payTo, asset, amountWei: BigInt(req.maxAmountRequired), label: args.label ?? `x402: ${resourceLabel(req.resource)}`, x402: req });
   }
 
   /** The private send behind pay() and payX402(): limits, one note, sealed to `payTo`, never paid twice. */
-  private async payTag(p: { payTo: string; asset: GloamAsset; amountWei: bigint; memo?: string; label?: string; x402?: boolean }): Promise<Outcome> {
+  private async payTag(p: { payTo: string; asset: GloamAsset; amountWei: bigint; memo?: string; label?: string; x402?: GloamPaymentRequirements }): Promise<Outcome> {
     const { payTo, asset, amountWei, memo } = p;
     const args = { label: p.label };
     const action = p.x402 ? "pay_x402" : "pay";
     // A payment like this one whose answer was lost may still land: never pay it twice.
     const requestKey = this.requestKeyOf(payTo, asset, amountWei, args.label);
-    const plan = await this.retryPlan(requestKey, amountWei, memo || undefined, (n) => ({
+    const plan = await this.retryPlan(requestKey, amountWei, memo || undefined, async (n) => ({
       status: "done",
       action,
       alreadyPaid: true,
@@ -1151,7 +1151,7 @@ export class GloamAgent {
       to: shortTag(payTo),
       payment: n.handle,
       ...(n.createdTx ? { hash: n.createdTx, explorer: this.explorer(n.createdTx) } : {}),
-      ...(p.x402 && n.x402 ? { paymentHeader: this.withTxHash(n.x402, n.createdTx ?? null) } : {}),
+      ...(p.x402 && n.x402 ? { paymentHeader: await this.withTxHash(n.x402, n.createdTx ?? null, n.secret) } : {}),
       message: "This payment already landed after its answer was lost. It was not sent again.",
     }));
     if (plan.kind === "answer") return plan.outcome;
@@ -1178,6 +1178,7 @@ export class GloamAgent {
     }
     let sealed = "";
     let header = "";
+    let paySecret: string | undefined;
     const sent = await this.privateSend({
       input,
       asset,
@@ -1201,26 +1202,20 @@ export class GloamAgent {
         sealed = await sealToReceiveTag(pack, payTo);
         if (!p.x402) return { deliver: sealed };
         // x402: the header is the delivery. Kept with the payment (it holds the note sealed, never in the clear).
-        // The binding ties the payment to this payee, as buildGloamPayment does: sellers refuse a payment without
-        // one, since a sealed ticket copied from the payment board would otherwise pass as a payment.
-        const payload: GloamPaymentPayload = {
+        // The binding ties the payment to this payee, this resource and this price, and to the time it is
+        // presented, as buildGloamPayment does: sellers refuse a payment without one (a sealed ticket copied from the
+        // payment board would otherwise pass as a payment), and one made for another resource or presented late.
+        // It is stamped again when the payment is presented (withTxHash).
+        const unstamped: GloamPaymentPayload = {
           x402Version: GLOAM_X402_VERSION,
           scheme: GLOAM_X402_SCHEME,
           network: this.network.chainId,
-          payload: {
-            paymentNote: sealed,
-            txHash: null,
-            exec,
-            binding: await gloamPaymentBinding({
-              secret: note.secret,
-              network: this.network.chainId,
-              poolAddress: this.network.pool,
-              payTo,
-              commitment: note.commitment,
-            }),
-          },
+          payload: { paymentNote: sealed, txHash: null, exec },
         };
-        header = encodePaymentHeader(payload);
+        paySecret = note.secret;
+        header = encodePaymentHeader(
+          await stampGloamPayment({ payload: unstamped, requirements: p.x402, secret: note.secret, commitment: note.commitment })
+        );
         return { x402: header };
       },
     });
@@ -1229,7 +1224,7 @@ export class GloamAgent {
       if (sent.maybeSent) {
         if (p.x402) {
           return this.unconfirmed("The payment", sent, {
-            ...(header ? { paymentHeader: this.withTxHash(header, sent.hash) } : {}),
+            ...(header ? { paymentHeader: await this.withTxHash(header, sent.hash, paySecret) } : {}),
             delivered: "Not presented yet. Once refresh() shows the payment landed, present paymentHeader to the resource; asking for the same payment again returns it.",
           });
         }
@@ -1242,7 +1237,7 @@ export class GloamAgent {
     }
     settle("sent", { hash: sent.hash });
     if (p.x402) {
-      const paymentHeader = this.withTxHash(header, sent.hash);
+      const paymentHeader = await this.withTxHash(header, sent.hash, paySecret);
       this.store.update(sent.payment.handle, { x402: paymentHeader });
       return {
         status: "done",
@@ -1281,10 +1276,39 @@ export class GloamAgent {
     };
   }
 
-  /** An X-PAYMENT value with the settlement transaction filled in (it is made before the send goes out). */
-  private withTxHash(header: string, hash: Hex | null): string {
-    if (!hash) return header;
+  /**
+   * The same x402 payment, stamped now, to present again (a seller refuses one presented more than its
+   * maxTimeoutSeconds after its issuedAt). Uses the payment note this agent keeps for it; a header it has
+   * no note for, or that is not a gloam-private payment, comes back as it was.
+   */
+  async freshX402Header(header: string): Promise<string> {
+    try {
+      const payload = decodePaymentHeader(header);
+      const commitment = (payload.payload?.exec?.args as readonly unknown[] | undefined)?.[3] as readonly string[] | undefined;
+      const c = commitment?.[0]?.toLowerCase();
+      if (!c || !payload.payload.terms) return header;
+      const n = this.store.list().find((x) => x.origin === "payment" && x.commitment.toLowerCase() === c);
+      return n ? await this.withTxHash(header, (payload.payload.txHash as Hex | null) ?? null, n.secret) : header;
+    } catch {
+      return header;
+    }
+  }
+
+  /**
+   * An X-PAYMENT value with the settlement transaction filled in (it is made before the send goes out) and,
+   * given the payment note's secret, a fresh issuedAt: a seller refuses one presented more than its
+   * maxTimeoutSeconds after its issuedAt.
+   */
+  private async withTxHash(header: string, hash: Hex | null, secret?: string): Promise<string> {
     const payload = decodePaymentHeader(header);
+    if (secret && payload.payload?.terms) {
+      try {
+        return encodePaymentHeader(await stampGloamPayment({ payload, secret, ...(hash ? { txHash: hash } : {}) }));
+      } catch {
+        // stamped as it was; the txHash below
+      }
+    }
+    if (!hash) return header;
     payload.payload.txHash = hash;
     return encodePaymentHeader(payload);
   }

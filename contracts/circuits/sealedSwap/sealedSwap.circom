@@ -1,7 +1,16 @@
 pragma circom 2.1.6;
 
 /**
- * Gloam sealed-size private swap (v0 circuit — not deployed yet).
+ * Gloam sealed-size private swap (v0 circuit). RETIRED: no pool runs it.
+ * sealedSwapVerifier is 0 on every testnet pool and the mainnet pools have no
+ * sealed swap at all. The shipped sealed_swap zkey and SealedSwapVerifier.sol
+ * were built from an older version of this file and carry none of the checks
+ * below (contracts/SEALED_TRADE.md).
+ *
+ * Re-enabling it needs all of: a recompile of this file, new keys from a new
+ * ceremony, a new verifier, the same bounds checked by the settlement contract
+ * (rates of at most RATE_BITS bits, neither zero, assetIn != assetOut), the
+ * swap solvency fix (audit H1) and an outside review of all of it.
  *
  * Spend one vault note (assetIn) → output note (assetOut) + change (assetIn).
  * Actual trade size is PRIVATE. Public only:
@@ -22,9 +31,14 @@ pragma circom 2.1.6;
 include "../common/merkle_poseidon.circom";
 include "circomlib/circuits/comparators.circom";
 
-// Kensho C2: bound every amount to < 2^128 so the conservation sum and the
-// rate product (amountOut*rateOut === amountSwap*rateIn) cannot wrap the field.
+// Kensho C2: every amount is below 2^128, so the conservation sum cannot wrap the field.
 function MAX_AMOUNT_BITS() { return 128; }
+// ZK-1: the rate product only means what it says if neither side can reach the field
+// size r (about 2^253.6). A 128-bit amount times a 128-bit rate reaches 2^256, so two
+// different products can be equal mod r: 1 unit in minted 2^127 units out. Rates are
+// held to 96 bits, so each product is below 2^224 and the field equality is the
+// integer equality. Keep MAX_AMOUNT_BITS() + RATE_BITS() <= 252 if either changes.
+function RATE_BITS() { return 96; }
 
 template SealedSwap(levels) {
     // ── public ──
@@ -80,18 +94,39 @@ template SealedSwap(levels) {
     component rcOut = Num2Bits(MAX_AMOUNT_BITS());
     rcOut.in <== amountOut;
 
-    // 3c) Audit hardening: range-check the public rate/floor signals too. Without
-    //     these, a caller-influenced rate could wrap the rate product below, and an
-    //     amountOutMin >= 2^252 defeats the GreaterEqThan(252) slippage floor. Bound
-    //     them to 128 bits (the same uint128 the settlement contract enforces on
-    //     rateIn/rateOut), so amount(128) * rate(128) stays a fixed <=256-bit product
-    //     whose equality the contract-pinned rate makes non-malleable.
-    component rcRateIn = Num2Bits(MAX_AMOUNT_BITS());
+    // 3c) Range-check the public rate and floor signals too. An amountOutMin of
+    //     2^252 or more defeats the GreaterEqThan(252) slippage floor, so it is held
+    //     to 128 bits like the amounts. The rates are held to RATE_BITS (96): with
+    //     128-bit rates the products in step 5 reach 2^256, above the field size, so
+    //     two different products can be equal mod r and the check proves nothing
+    //     (ZK-1). An earlier comment here said 128-bit rates kept the products from
+    //     wrapping; they did not. The settlement contract still accepts uint128
+    //     rates and must be held to the same 96 bits before any re-enable.
+    assert(MAX_AMOUNT_BITS() + RATE_BITS() <= 252);
+    component rcRateIn = Num2Bits(RATE_BITS());
     rcRateIn.in <== rateIn;
-    component rcRateOut = Num2Bits(MAX_AMOUNT_BITS());
+    component rcRateOut = Num2Bits(RATE_BITS());
     rcRateOut.in <== rateOut;
     component rcMin = Num2Bits(MAX_AMOUNT_BITS());
     rcMin.in <== amountOutMin;
+
+    // 3e) A swap that trades something, at a real rate, between two assets. A zero
+    //     rate makes one side of step 5 zero whatever the other holds: with rateOut
+    //     = 0 and amountSwap = 0, any amountOut passed and the change took the whole
+    //     input back, minting assetOut from nothing. assetIn == assetOut would let a
+    //     rate other than 1:1 turn one asset into more of itself.
+    component nzRateIn = IsZero();
+    nzRateIn.in <== rateIn;
+    nzRateIn.out === 0;
+    component nzRateOut = IsZero();
+    nzRateOut.in <== rateOut;
+    nzRateOut.out === 0;
+    component nzSwap = IsZero(); // amountSwap is range-checked above, so non-zero means > 0
+    nzSwap.in <== amountSwap;
+    nzSwap.out === 0;
+    component sameAsset = IsZero();
+    sameAsset.in <== assetIn - assetOut;
+    sameAsset.out === 0;
 
     // 3d) Audit L1: forbid the zero secret on every note (a 0 secret makes the
     //     commitment/nullifier a public function of (amount, asset) → forgeable/linkable).
@@ -108,7 +143,8 @@ template SealedSwap(levels) {
     // 4) Conservation of assetIn
     amountIn === amountSwap + amountChange;
 
-    // 5) Fixed-rate swap: amountOut * rateOut === amountSwap * rateIn
+    // 5) Fixed-rate swap: amountOut * rateOut === amountSwap * rateIn. Both products
+    //    are below 2^(128+96) = 2^224 < r (3b, 3c), so this is equality of integers.
     signal lhs;
     signal rhs;
     lhs <== amountOut * rateOut;

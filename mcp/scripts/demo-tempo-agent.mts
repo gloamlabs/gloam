@@ -26,6 +26,7 @@ import {
   buildGloamPayment,
   generateReceiveKey,
   settleGloamPayment,
+  stampGloamPayment,
   sweepChainFromClient,
   transferCallArgs,
   POOL_TRANSFER_ABI,
@@ -182,14 +183,15 @@ async function main() {
     const hidden = receipt.from.toLowerCase() !== signer.account.address.toLowerCase();
     console.log(`     submitted by the Gloam relay ${receipt.from} (agent wallet hidden: ${hidden})`);
   }
-  payment.payload.payload.txHash = payHash;
+  // stamped as it is presented: bound to this resource and price, refused after maxTimeoutSeconds
+  const presented = await stampGloamPayment({ payload: payment.payload, secret: payment.paymentNote.secret, txHash: payHash });
   console.log(`     paid. tx ${net.explorer}/tx/${payHash}`);
   console.log(`     payment note sealed to the payee: ${payment.sealed}\n`);
 
   console.log("5/6  Payee: open the payment, verify it, sweep it into a fresh note...");
   const settled = await settleGloamPayment({
     requirements: req,
-    payload: payment.payload,
+    payload: presented,
     receiveKey: payee,
     prove: artifactProver(tArt),
     chain: sweepChainFromClient(signer.publicClient, { pool: net.pool, fromBlock: net.deployBlock }),

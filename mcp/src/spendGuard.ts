@@ -14,6 +14,7 @@ import {
   KNOWN_ASSETS,
   assetLabel,
   checkSpend,
+  checkStanding,
   findAssetLimit,
   loadPolicy,
   networkName,
@@ -22,6 +23,7 @@ import {
   type LoadedPolicy,
   type Refusal,
   type Spend,
+  type SpendTool,
 } from "./policy.js";
 import { COUNTED_STATUSES, SpendLog, counted, type SpendEntry, type SpendStatus } from "./spendLog.js";
 import { pqVaultsOn } from "./networks.js";
@@ -82,25 +84,18 @@ export type Gate =
   | { ok: true; entryId: string; logPath: string; mode: "enforced" | "off" }
   | { ok: false; refusal: { status: "refused"; code: string; message: string; agent: string; enforcedBy: string } };
 
-/**
- * Check a spend and, when it is allowed, reserve it in the log as pending.
- * Call right before signing; settle the result with settleSpend.
- */
-export function authorizeSpend(
-  spend: Spend & { pool?: Address },
-  env: Env = process.env,
-  now: number = Date.now(),
-  /** counts: false checks everything but the caps and never counts against them (a swap's exit). */
-  opts: { counts?: boolean } = {}
-): Gate {
-  const loaded = currentPolicy(env);
-  const agent = agentOf(loaded);
-  const logPath = spendLogPath(agent, env);
-  const log = new SpendLog(logPath);
+type GateOpts = {
+  /** false checks everything but the caps and never counts against them (a swap's exit). */
+  counts?: boolean;
+  /** What the amount is, for the log and the report, when it is not plainly a payment. */
+  detail?: string;
+};
+
+function entryFor(loaded: LoadedPolicy, spend: Spend, now: number, opts: GateOpts): Omit<SpendEntry, "status"> {
   const decimals = decimalsOf(loaded, spend.chainId, spend.asset);
-  const entry: Omit<SpendEntry, "status"> = {
+  return {
     id: `sp-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    agent,
+    agent: agentOf(loaded),
     tool: spend.tool,
     network: spend.network,
     chainId: spend.chainId,
@@ -109,13 +104,52 @@ export function authorizeSpend(
     amountWei: spend.amountWei.toString(),
     amount: formatUnits(spend.amountWei, decimals),
     recipient: spend.recipient,
+    ...(opts.detail ? { detail: opts.detail } : {}),
     ...(opts.counts === false ? { counts: false } : {}),
     at: new Date(now).toISOString(),
   };
-  const refuse = (r: Refusal): Gate => ({
-    ok: false,
-    refusal: { status: "refused", code: r.code, message: r.message, agent, enforcedBy: ENFORCED_BY },
-  });
+}
+
+function refusalGate(agent: string, r: Refusal): Extract<Gate, { ok: false }> {
+  return { ok: false, refusal: { status: "refused", code: r.code, message: r.message, agent, enforcedBy: ENFORCED_BY } };
+}
+
+/**
+ * Whether this agent may use `tool` at all right now, before any spend is sized: limits
+ * set and valid, not expired, and the tool allowed. null when it may. Logs nothing: a
+ * caller that stops here records what it would have spent with logRefusal.
+ */
+export function standingRefusal(tool: SpendTool, env: Env = process.env, now: number = Date.now()): Extract<Gate, { ok: false }> | null {
+  const loaded = currentPolicy(env);
+  const agent = agentOf(loaded);
+  if (loaded.mode === "unset" || loaded.mode === "invalid") return refusalGate(agent, refusalFor(loaded));
+  if (loaded.mode === "off") return null;
+  const r = checkStanding(loaded.policy, tool, now);
+  return r ? refusalGate(agent, r) : null;
+}
+
+/** Record a spend that was refused before it could be checked on its own, as authorizeSpend records its refusals. */
+export function logRefusal(spend: Spend, reason: string, env: Env = process.env, now: number = Date.now(), opts: GateOpts = {}): string | undefined {
+  const loaded = currentPolicy(env);
+  try {
+    new SpendLog(spendLogPath(agentOf(loaded), env)).note({ ...entryFor(loaded, spend, now, opts), status: "refused", reason }, now);
+    return undefined;
+  } catch (e) {
+    return `Could not update the spending log: ${(e as Error).message}`;
+  }
+}
+
+/**
+ * Check a spend and, when it is allowed, reserve it in the log as pending.
+ * Call right before signing; settle the result with settleSpend.
+ */
+export function authorizeSpend(spend: Spend & { pool?: Address }, env: Env = process.env, now: number = Date.now(), opts: GateOpts = {}): Gate {
+  const loaded = currentPolicy(env);
+  const agent = agentOf(loaded);
+  const logPath = spendLogPath(agent, env);
+  const log = new SpendLog(logPath);
+  const entry = entryFor(loaded, spend, now, opts);
+  const refuse = (r: Refusal): Gate => refusalGate(agent, r);
   try {
     if (loaded.mode === "unset" || loaded.mode === "invalid") {
       const r = refusalFor(loaded);
@@ -264,6 +298,7 @@ export function spendingReport(recent = 10, env: Env = process.env, now: number 
     amount: e.amount,
     symbol: e.symbol,
     recipient: e.recipient,
+    ...(e.detail ? { detail: e.detail } : {}),
     status: e.status,
     ...(e.counts === false ? { countedAgainstLimits: false } : {}),
     ...(e.hash ? { hash: e.hash } : {}),

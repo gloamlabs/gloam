@@ -50,6 +50,7 @@ import {
   transferCallArgs,
   POOL_TRANSFER_ABI,
   encodePaymentHeader,
+  stampGloamPayment,
   decodePaymentHeader,
   artifactProver,
   syncTree,
@@ -298,14 +299,17 @@ async function main() {
   });
   const receipt = await pub.waitForTransactionReceipt({ hash: sendHash });
   if (receipt.status !== "success") throw new Error("Transfer reverted.");
-  payment.payload.payload.txHash = sendHash;
+  // Stamped now, as it is presented: the binding names this resource, its price
+  // and issuedAt, and the seller refuses it maxTimeoutSeconds after issuedAt.
+  const stamped = await stampGloamPayment({ payload: payment.payload, secret: payment.paymentNote.secret, txHash: sendHash });
 
   // ── Seller: open, verify and sweep the presented X-PAYMENT, then serve ─────
   // The agent attaches the settlement tx, then presents the header on the retry.
-  const presented = decodePaymentHeader(encodePaymentHeader(payment.payload));
-  // settleGloamPayment opens the sealed note with the seller's key, checks it
-  // binds the price and asset in the right pool, then moves it into a fresh note
-  // only the seller knows. The sweep goes through the Gloam relay when
+  const presented = decodePaymentHeader(encodePaymentHeader(stamped));
+  // settleGloamPayment opens the sealed note with the seller's key, checks it is
+  // exactly the price in that asset in the right pool, that its binding names this
+  // resource and price and is recent, then moves it into a fresh note only the
+  // seller knows. The sweep goes through the Gloam relay when
   // GLOAM_RELAY_URL is set, else the seller's own wallet (here the same key).
   const relayUrl = process.env.GLOAM_RELAY_URL?.trim();
   const settled = await settleGloamPayment({

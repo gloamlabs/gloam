@@ -568,12 +568,14 @@ Two rules keep the money safe:
 - **The payment note is sealed to the payee.** `payTo` must be the payee's receive tag (`gloamr2.…` or `gloamr1.…`). `buildGloamPayment` encrypts the payment note to it, so the agent, a proxy or a log that sees the `X-PAYMENT` header cannot open it. A `payTo` that is not a receive tag is refused.
 - **The payee sweeps before it serves.** The payer created the payment note, so it knows the secret too and could spend it back after being served. `settleGloamPayment` opens the note, verifies it, and moves it into a fresh note only the payee knows. Grant access only when it returns `grantAccess: true`. A `verifyGloamPayment` on its own always says `final: false`.
 - **The payment is bound to its payee (from 0.7.0).** `buildGloamPayment` adds `payload.binding`, an HMAC keyed by the payment note's secret over the chain, pool, receive tag and note. A sealed ticket can also be public (a payment made with the app or `buildPrivatePaymentWithReceipt` posts it on the payment board), and anyone could copy it into an X-PAYMENT header; it has no binding, so `settleGloamPayment` refuses it. A payer older than the binding sends none: pass `allowUnbound: true` to take such payments anyway. `checkGloamPaymentBinding` runs the check on its own.
+- **The payment is bound to the resource, the price and a time (v2, from the next release).** The binding also covers the resource (`normalizeGloamResource`: an http(s) URL is parsed, its fragment dropped, its query kept; it travels as `gloamResourceHash`, so a token in a query is not copied into the header), the asset, `maxAmountRequired` and `issuedAt`, the unix second the payer presents it. A payment made for one resource is refused at another of the same seller, even at the same price, and nothing is swept, so the payer still holds it. The payment note must carry exactly the price: a larger one was made for another price, and is refused before the sweep. A payment presented more than `maxTimeoutSeconds` (120 by default) after its `issuedAt`, with 60 seconds for clocks, is refused too. The payer can present the same payment again with a fresh `issuedAt` (`gloamPaymentHeader(payment, txHash)`, or `stampGloamPaymentHeader(header, secret)` for a header it kept), since only the payment note's secret makes a binding. A v1 binding (payee only, no `issuedAt`) is refused by default: pass `allowV1Binding: true` to take payers that have not upgraded yet.
 
 ```ts
 import {
   generateReceiveKey,
   buildGloamPaymentRequirements,
   buildGloamPayment,
+  gloamPaymentHeader,
   settleGloamPayment,
   decodePaymentHeader,
   sweepChainFromClient,
@@ -608,7 +610,7 @@ const pay = await buildGloamPayment({
 const hash = await wallet.writeContract({
   address: pay.intent.exec.poolAddress, abi: POOL_TRANSFER_ABI, functionName: "transfer", args: transferCallArgs(pay.intent),
 }); // agent self-settles
-pay.payload.payload.txHash = hash;
+const xPaymentHeader = await gloamPaymentHeader(pay, hash); // bound to this resource and price, stamped now
 // Keep pay.changeNote (the agent's remaining balance). pay.paymentNote never needs to leave this process.
 
 // Server: open, verify and sweep. Serve only when grantAccess is true.
@@ -924,7 +926,7 @@ buildGloamCashoutRequirement(p)                              // gateway: the acc
 verifyGloamCashout({ txHash, quote, openQuoteIds?, rpcUrl?, client? }) // gateway: one open quote at G, receipt, logs, window (not replay)
 ```
 
-`buildGloamPayment` does not broadcast: the agent signs and broadcasts the returned `intent.exec` itself, staying self-custodial, then sets `payload.txHash`. `verifyGloamPayment` confirms the payment note binds the required amount and asset, is the payment output of the transfer, and settles through the right pool. It never makes a payment final: its result carries `final: false` and a plain `finality` notice. `settleGloamPayment` runs it, checks the binding, and sweeps.
+`buildGloamPayment` does not broadcast: the agent signs and broadcasts the returned `intent.exec` itself, staying self-custodial, then presents `gloamPaymentHeader(payment, txHash)`. `verifyGloamPayment` confirms the payment note binds exactly the required amount and the asset, is the payment output of the transfer, and settles through the right pool. It never makes a payment final: its result carries `final: false` and a plain `finality` notice. `settleGloamPayment` runs it, checks the binding (resource, asset, price, payee and `issuedAt` within `maxTimeoutSeconds`), and sweeps.
 
 ### Receive tags and sweeps
 

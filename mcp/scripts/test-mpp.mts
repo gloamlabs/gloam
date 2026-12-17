@@ -33,6 +33,7 @@ import {
   sealToReceiveTag,
   GLOAM_NETWORKS,
   TEMPO_PATHUSD,
+  decodePaymentHeader,
 } from "@gloamtrade/sdk";
 import {
   createGloamChargeCredential,
@@ -1088,7 +1089,10 @@ test("a send that lands while its retry is on the way: the note's nullifier stop
   const third = await later(11 * 60_000, () => P("gloam_execute_private_pay", { requirements: priced.encoded, note: a.note.handle }));
   assert.equal(third.status, "paid", JSON.stringify(third));
   assert.equal(third.reused, true, "the first payment, not a new one");
-  assert.equal(third.paymentHeader, first.paymentHeader);
+  // the same payment, stamped afresh for this presentation (its issuedAt is the seller's window)
+  const [p1, p3] = [decodePaymentHeader(first.paymentHeader), decodePaymentHeader(third.paymentHeader)];
+  assert.equal(p3.payload.paymentNote, p1.payload.paymentNote, "the same sealed payment");
+  assert.ok(p3.payload.issuedAt! >= p1.payload.issuedAt! + 10 * 60, "stamped when presented again, not when it was first made");
   assert.equal(chain.spent.size, 1, "one note spent on chain: there is no second payment");
 });
 

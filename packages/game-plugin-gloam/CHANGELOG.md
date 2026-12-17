@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **x402 payments are bound to the resource and the price (security).** `payX402` makes the v2 binding of `@gloamtrade/sdk`, over the resource, the asset, the price and the time it is presented, so a seller can refuse a payment made for another of its resources or presented late. The header it hands back after the send, and again for a repeat, is stamped then. `freshX402Header(header)` stamps a kept header again to present it later. Reported by GodwinXbt.
+
 ## 0.5.0 (3 December 2026)
 
 - **Post-quantum address.** The agent's Gloam address is `gloamr2.…` (ML-KEM-768 and P-256). An agent with a classic key gains the ML-KEM half on its next `address()`: the same P-256 key, so its old `gloamr1.…` address keeps working, and incoming scans resume where they were. The seed is stored encrypted and kept out of logs like the other secrets.

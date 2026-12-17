@@ -52,6 +52,8 @@ import {
   decodeRequirements,
   encodePaymentHeader,
   decodePaymentHeader,
+  stampGloamPayment,
+  stampGloamPaymentHeader,
   openGloamPaymentNote,
   sweepReceivedNote,
   generateReceiveKey,
@@ -585,7 +587,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           "gloam_execute_shield: REAL private deposit. Mints a note, proves, and broadcasts shieldBound; returns a note handle (execution; needs a signer)",
           "gloam_execute_transfer: sign and broadcast a public transfer of test ETH on Robinhood Chain testnet, for funding (execution; needs a signer)",
           "gloam_list_notes: this server's private notes as handles, and the private balance per asset (read; with refresh it also moves a note a reverted swap left held)",
-          "gloam_move_to_new_vault: on a network moved to its post-quantum vault, move this server's notes from the old vault to fresh notes in the new one; the old vault keeps its cash-out fee (execution; not a payment)",
+          "gloam_move_to_new_vault: on a network moved to its post-quantum vault, move one named note or all: true from the old vault to fresh notes in the new one; the old vault keeps its cash-out fee, which counts against the spending limits (execution; move)",
           "gloam_receive_tag: this server's receive tag, for others to pay it privately (read)",
           "gloam_payment_requirements: price an agent resource in a private payment, as x402 requirements and an MPP challenge (server side)",
           "gloam_pay_x402: plan the private payment for a 402 challenge, x402 or MPP (agent side)",
@@ -1657,7 +1659,13 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         );
       }
       if (sent) storeWarnings.push(tryStore(() => notes.update(sent!.handle, { status: "spent", createdTx: sentHash })));
-      payment.payload.payload.txHash = hash;
+      // Presented now, so stamped now: a seller refuses a payment past maxTimeoutSeconds after its issuedAt, and
+      // proving and confirming can take a while. The binding names the resource, the asset and the price too.
+      try {
+        payment.payload = await stampGloamPayment({ payload: payment.payload, secret: payment.paymentNote.secret, txHash: hash });
+      } catch {
+        payment.payload.payload.txHash = hash;
+      }
       header = encodePaymentHeader(payment.payload);
       // The MPP credential: the same sealed note plus a binding to this one challenge. Never throws past here:
       // the money already moved, so a failure must not be reported as a failed payment.
@@ -1934,7 +1942,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
             message:
               "The same payment is still being made, or whether it landed is not known yet. Nothing was paid by this call. Wait, then call again with the same arguments: it will use that payment. If this keeps coming back, call gloam_list_notes with refresh first.",
             ...(hash ? { hash } : {}),
-            ...(last ? { paymentHeader: claim.attempt.authorization ?? last.header } : {}),
+            ...(last ? { paymentHeader: claim.attempt.authorization ?? (await freshHeader(last.header, last.payment.secret)) } : {}),
           },
         },
       };
@@ -1953,7 +1961,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     return {
       paid: {
         ok: true,
-        header: landed.header,
+        header: await freshHeader(landed.header, landed.payment.secret),
         ...(authorization ? { authorization } : {}),
         result: {
           status: "paid",
@@ -2103,6 +2111,30 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     }
   }
 
+  /**
+   * An x402 gloam-private header this server paid, stamped afresh (a new issuedAt and its binding), so a seller
+   * takes it however long ago it was made. Anything else (an MPP credential, a header of another payer, one this
+   * server holds no note for) comes back as it was.
+   */
+  async function freshHeader(header: string, secret?: string): Promise<string> {
+    if (looksLikeMpp(header)) return header;
+    try {
+      const payload = decodePaymentHeader(header);
+      if (payload?.scheme !== GLOAM_X402_SCHEME || !payload.payload?.terms) return header;
+      let key = secret;
+      if (!key) {
+        const outputs = payload.payload.exec?.args?.[3];
+        const commitment = Array.isArray(outputs) && typeof outputs[0] === "string" ? outputs[0].toLowerCase() : null;
+        const opened = commitment ? openStore() : null;
+        const mine = opened?.ok ? opened.store.list().find((n) => n.origin === "payment" && n.commitment.toLowerCase() === commitment) : undefined;
+        key = mine?.secret;
+      }
+      return key ? await stampGloamPaymentHeader(header, key) : header;
+    } catch {
+      return header;
+    }
+  }
+
   /** The headers that present a payment: an MPP credential in the field its challenge selected, x402 in X-PAYMENT. */
   function presentHeaders(payment: string): Record<string, string> {
     if (looksLikeMpp(payment)) {
@@ -2192,7 +2224,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         });
       let first: Response;
       try {
-        first = await request(paymentHeader ? presentHeaders(paymentHeader) : {});
+        first = await request(paymentHeader ? presentHeaders(await freshHeader(paymentHeader)) : {});
       } catch (e) {
         return text({ status: "error", error: `Request failed: ${errMsg(e)}` });
       }
@@ -2927,10 +2959,22 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       if (!(await verifyPaymentNoteBinding(note))) return reject("The payment note's amount does not bind to its commitment.");
       // Made as this payment by its payer, not a sealed ticket copied from the payment board: a payment
       // made with the app or a payment request posts its ticket there, where anyone can read it.
-      // GLOAM_X402_ALLOW_UNBOUND=1 takes payments from payers older than the binding (and copies with them).
-      const unbound = await checkGloamPaymentBinding({ requirements: req, payload: pay, note, allowUnbound: env.GLOAM_X402_ALLOW_UNBOUND?.trim() === "1" });
-      if (unbound) return reject(unbound, { problem: "unbound-payment" });
+      // The binding also names this resource, the asset and the price, and its issuedAt must be within
+      // maxTimeoutSeconds: a payment made for another resource of this server, or a header presented long after it
+      // was made, is refused. A payment this server already swept settles from that record whatever its age.
+      // GLOAM_X402_ALLOW_V1_BINDING=1 takes the older binding (no resource, price or time) from payers before it;
+      // GLOAM_X402_ALLOW_UNBOUND=1 also takes payments with no binding at all (and copies with them).
       const paymentNullifier = fieldToHex(await noteNullifierPoseidon(hexToField(note.secret), hexToField(note.commitment)));
+      const sweptBefore = notes.list().some((n) => n.sweptFrom?.toLowerCase() === paymentNullifier.toLowerCase());
+      const unbound = await checkGloamPaymentBinding({
+        requirements: req,
+        payload: pay,
+        note,
+        allowUnbound: env.GLOAM_X402_ALLOW_UNBOUND?.trim() === "1",
+        allowV1Binding: env.GLOAM_X402_ALLOW_V1_BINDING?.trim() === "1",
+        ignoreAge: sweptBefore,
+      });
+      if (unbound) return reject(unbound, { problem: /window|ahead of/.test(unbound) ? "payment-expired" : "unbound-payment" });
       return settleReceived({ net, notes, note, paymentNullifier, label: req.resource, sealed, verifyView });
     }
   );
