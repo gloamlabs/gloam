@@ -104,6 +104,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
                   <Button key={s} flex label={s} kind={s === p.symbol ? 'primary' : 'secondary'} onPress={() => p.choose(p.mode, s)} />
                 ))}
               </View>
+              {p.legacy ? <T tone="soft">Previous testnet vault. Cash out each note, then lock and create a new backup to use the new vault.</T> : <>
               <Button kind="secondary" label={receiving ? 'Hide receive code' : 'Receive privately'} onPress={() => setReceiving(!receiving)} />
               {receiving ? (
                 <>
@@ -120,6 +121,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
                   <Button key={m} label={label[m]} kind={m === p.mode ? 'primary' : 'secondary'} onPress={() => p.choose(m, p.symbol)} />
                 ))}
               </View>
+              </>}
               {p.mode === 'cash' ? (
                 <>
                   <T tone="soft">{p.available.length ? 'Choose one note to cash out.' : 'No spendable notes in this asset.'}</T>
