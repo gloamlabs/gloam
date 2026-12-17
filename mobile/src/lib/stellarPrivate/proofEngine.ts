@@ -2,7 +2,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ARTIFACTS, type Circuit } from "./pins";
 import type { Job } from "./prover";
-import * as pq from "./pq-prover.mjs";
+import { stellarPqWasmBackend } from "./stellarWasm";
 
 type Files = { wasm: Uint8Array; blob: Uint8Array; witness: Uint8Array };
 export async function loadFiles(circuit: Circuit, base: string) {
@@ -17,8 +17,8 @@ export async function loadFiles(circuit: Circuit, base: string) {
   return { wasm, blob, witness };
 }
 export async function proveLocal({ circuit, input }: Job, files: Files) {
-  await pq.init(files.wasm);
-  const result = await pq.prove(circuit, files.blob, files.witness, input);
+  const pq = await stellarPqWasmBackend(files.wasm);
+  const result = await pq.prove({ circuit, blob: files.blob, wasm: files.witness, input });
   if (!(await pq.verify(circuit, result.proof, result.publicInputs))) throw new Error("Invalid proof.");
   return { proof: result.proof, publicInputs: result.publicInputs.map(String) };
 }
