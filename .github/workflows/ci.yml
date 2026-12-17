@@ -550,6 +550,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-analytics-clean.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-approvals.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-arc-everywhere.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-arbitrum-everywhere.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-asset-matrix.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-auto-restore.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-backup-gate.mts

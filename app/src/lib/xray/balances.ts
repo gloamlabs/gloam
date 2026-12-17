@@ -34,6 +34,8 @@ const CHAINS: NetworkKey[] = [
   "ethereum-mainnet",
   ...(NETWORK_KEYS.includes("elysium-mainnet") ? (["elysium-mainnet"] as const) : []),
   ...(NETWORK_KEYS.includes("bnb-mainnet") ? (["bnb-mainnet"] as const) : []),
+  // Arbitrum One, once it is a network (lib/arbitrum.ts): ETH and tokens through Multicall3, like Base
+  ...(NETWORK_KEYS.includes("arbitrum-mainnet") ? (["arbitrum-mainnet"] as const) : []),
 ];
 const REQUIRED: NetworkKey = "robinhood-mainnet";
 

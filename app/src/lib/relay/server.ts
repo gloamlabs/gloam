@@ -822,8 +822,10 @@ const SEND_GAS_MOST: Partial<Record<Call["kind"], bigint>> = {
   address: 600_000n,
 };
 // Elysium (99901, testnet 99801) is an Arbitrum Orbit chain like Robinhood Chain: its
-// estimates carry a parent-chain (HyperEVM) cost too, so it gets the same room.
-const GAS_MOST_FACTOR: Readonly<Record<number, bigint>> = { 4663: 4n, 46630: 4n, 99901: 4n, 99801: 4n };
+// estimates carry a parent-chain (HyperEVM) cost too, so it gets the same room. Arbitrum
+// One's carry the cost of posting to Ethereum (about 0.5M for a 152 KB post-quantum cash
+// out on 17 Dec 2026, moving with Ethereum's fees): twice the room.
+const GAS_MOST_FACTOR: Readonly<Record<number, bigint>> = { 4663: 4n, 46630: 4n, 99901: 4n, 99801: 4n, 42161: 2n };
 export const GAS_TOO_MUCH_MESSAGE = "This costs more gas than the relay pays. Send from your wallet.";
 
 export function sendGasMost(chainId: number, kind: Call["kind"], pqChecks?: number): bigint | null {

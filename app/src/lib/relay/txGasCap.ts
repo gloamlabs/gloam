@@ -7,6 +7,8 @@
  *   Ethereum, Base, BNB Chain, Arc, Base Sepolia, Ethereum Sepolia: 16,777,216 (EIP-7825, 2^24)
  *   Tempo and Tempo Moderato: 30,000,000
  *   Robinhood Chain, its testnet and Elysium (Arbitrum Orbit): 32,000,000
+ *   Arbitrum One: 32,000,000 of execution (ArbOS 61, read 17 Dec 2026; the part a
+ *   transaction pays for its bytes posted to Ethereum is on top)
  *
  * A chain not listed gets 2^24, the lowest. Post-quantum proof checks cost
  * millions of gas, so on the 2^24 chains a padded estimate can pass the cap
@@ -32,6 +34,7 @@ const TX_GAS_CAP: Readonly<Record<number, bigint>> = {
   46630: 32_000_000n,
   99901: 32_000_000n,
   99801: 32_000_000n,
+  42161: 32_000_000n,
 };
 
 /** The chain's own per-transaction gas cap. */

@@ -46,6 +46,7 @@ import { ethereumSepoliaPayMemo } from "./mainnet.js";
 import { elysiumMainnetConfig, elysiumTestnetConfig } from "./elysium.js";
 import { bnbMainnetConfig } from "./bnb.js";
 import { arcMainnetConfig } from "./arc.js";
+import { arbitrumMainnetConfig } from "./arbitrum.js";
 
 /** A payment-message board: where payers post sealed payments for their payees to find. */
 export interface PayMemoBoard {
@@ -91,6 +92,9 @@ if (BNB?.payMemo) PAY_MEMO_BOARDS[BNB.chainId] = { address: BNB.payMemo.address,
 // Arc's, once its pool and board are in (src/arc.ts).
 const ARC = arcMainnetConfig();
 if (ARC?.payMemo) PAY_MEMO_BOARDS[ARC.chainId] = { address: ARC.payMemo.address, deployBlock: ARC.payMemo.deployBlock, emitsPoster: false };
+// Arbitrum One's, once its pool and board are in (src/arbitrum.ts).
+const ARBITRUM = arbitrumMainnetConfig();
+if (ARBITRUM?.payMemo) PAY_MEMO_BOARDS[ARBITRUM.chainId] = { address: ARBITRUM.payMemo.address, deployBlock: ARBITRUM.payMemo.deployBlock, emitsPoster: false };
 
 function ethereumSepoliaBoard(): PayMemoBoard | null {
   const m = ethereumSepoliaPayMemo();

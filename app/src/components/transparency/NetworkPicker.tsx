@@ -25,6 +25,8 @@ const LOGOS: Record<ChainFamily, string> = {
   bnb: "/brand/networks/bnb.png",
   // Arc (behind NEXT_PUBLIC_ARC_ENABLED): its tile goes in before the flag is turned on (DEPLOY-ARC.md).
   arc: "/brand/networks/arc.png",
+  // Arbitrum One (behind NEXT_PUBLIC_ARBITRUM_ENABLED): its mark on its navy, in before the flag (DEPLOY-ARBITRUM.md).
+  arbitrum: "/brand/networks/arbitrum.png",
 };
 
 const sideOf = (k: NetworkKey): Side => (getNetwork(k).testnet ? "testnet" : "mainnet");

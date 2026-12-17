@@ -100,6 +100,8 @@ abstract contract RedeployGuard is DeployerBroadcast {
         if (chainId == 56) return ("deployments/bnb-mainnet.json", ".contracts.ShieldPoolPayments");
         // Arc: the same, until arc-mainnet-after-deploy.sh writes it.
         if (chainId == 5042) return ("deployments/arc-mainnet.json", ".contracts.ShieldPoolPayments");
+        // Arbitrum One: the same, until arbitrum-mainnet-after-deploy.sh writes it.
+        if (chainId == 42161) return ("deployments/arbitrum-mainnet.json", ".contracts.ShieldPoolPayments");
     }
 
     /// @dev The recorded vault, or zero while the file names none.

@@ -65,6 +65,7 @@ function assetLine(n: GloamNetwork): string {
   if (n.key === "elysium-mainnet") return "USDC";
   if (n.key === "elysium") return "Test USDC";
   if (n.key === "bnb-mainnet") return "USDT, USDC, BNB and BDX";
+  if (n.key === "arbitrum-mainnet") return "USDC, USDT0 and ETH";
   if (n.key === "robinhood") return "Test ETH, stablecoins and stocks";
   if (n.key === "base") return "Test USDC, EURC and ETH";
   if (n.key === "ethereum") return "Test USDC, PYUSD and more";

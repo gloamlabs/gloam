@@ -21,6 +21,7 @@ import { parseAbi, parseEventLogs, type AbiEvent, type Address, type Hex, type L
 import { isElysiumFamilyChainId } from "./elysium";
 import { isBnbChainId } from "./bnb";
 import { isArcChainId } from "./arc";
+import { isArbitrumChainId } from "./arbitrum";
 import { isRangeError, isRateLimit } from "./logRange";
 
 export const POOL_INSERT_ABI = parseAbi([
@@ -168,14 +169,20 @@ export function walkTuning(chainId: number, logRange: bigint): WalkTuning {
   if (isBnbChainId(chainId)) return { span: logRange, parallel: 2, spacingMs: 120 };
   // Arc (behind its flag): 9,999 blocks a read on its one public RPC, which keeps every log.
   if (isArcChainId(chainId)) return { span: logRange, parallel: 2, spacingMs: 120 };
+  // Arbitrum One (behind its flag): its public RPC keeps every log and takes up to 10,000,000
+  // blocks a read for one address, but refuses an answer over 10,000 logs (a range error that
+  // splits the read). 1,000,000 blocks (about three days at 0.28 s) a read, two at a time.
+  if (isArbitrumChainId(chainId)) return { span: logRange, parallel: 2, spacingMs: 120 };
   // Ethereum Sepolia: publicnode at the head, Tenderly's gateway for blocks older than
   // 9,000 (lib/readTransport); both take 50,000 blocks a read.
   if (chainId === 11155111) return { span: logRange, parallel: 3, spacingMs: 120 };
   return { span: logRange, parallel: 2, spacingMs: 0 };
 }
 
+// Arbitrum One's public RPC refuses an answer over 10,000 logs with "logs matched by query
+// exceeds limit of 10000" (17 Dec 2026): a reason to split, like a span too wide.
 const RANGE_ERROR =
-  /block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|limit exceeded/i;
+  /block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|limit exceeded|exceeds limit of \d+|logs matched by query/i;
 
 function errText(e: unknown): string {
   if (e && typeof e === "object") {

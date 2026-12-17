@@ -27,6 +27,9 @@
  *
  * Arc mainnet (5042) is behind NEXT_PUBLIC_ARC_ENABLED, OFF unless set, and needs
  * its pool in (lib/arc.ts). It has no Gloam testnet.
+ *
+ * Arbitrum One (42161) is behind NEXT_PUBLIC_ARBITRUM_ENABLED, OFF unless set, and
+ * needs its pool in (lib/arbitrum.ts). It has no Gloam testnet.
  */
 import { defineChain, type Address, type Chain } from "viem";
 import {
@@ -38,7 +41,7 @@ import {
   type HistoryRpc,
   type LogCanary,
 } from "@gloamtrade/sdk";
-import { base, baseSepolia, bsc, mainnet as ethereum, sepolia } from "viem/chains";
+import { arbitrum, base, baseSepolia, bsc, mainnet as ethereum, sepolia } from "viem/chains";
 import { robinhood, robinhoodTestnet } from "./chain";
 import type { CeremonyKind } from "./circuitArtifacts";
 import {
@@ -50,6 +53,7 @@ import { baseSepoliaPool, ethereumSepoliaPayMemo, ethereumSepoliaPool, mainnetPo
 import { ELYSIUM, ELYSIUM_CHAIN_ID, ELYSIUM_LOG_RANGE, ELYSIUM_TESTNET } from "./elysium";
 import { BNB, BNB_LOG_GUARD, BNB_LOG_RANGE } from "./bnb";
 import { ARC, ARC_LOG_RANGE } from "./arc";
+import { ARBITRUM, ARBITRUM_LOG_RANGE } from "./arbitrum";
 import { SHOW_TESTNETS } from "./showTestnets";
 import { withPqVault, type PqFields } from "./pqVaults";
 
@@ -65,10 +69,11 @@ export type NetworkKey =
   | "elysium-mainnet"
   | "elysium"
   | "bnb-mainnet"
-  | "arc-mainnet";
+  | "arc-mainnet"
+  | "arbitrum-mainnet";
 
 /** The chain a network runs on, testnet or mainnet: wallets, fees and logos follow it. */
-export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc";
+export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc" | "arbitrum";
 
 /**
  * Elysium's chain id. Not public when it was added, so it is a number from
@@ -83,7 +88,7 @@ export type ElysiumChainId = number & { readonly __chain?: "elysium" };
  * narrow `chainId` to the configured ids. Mainnet ids are only registered with
  * wagmi once their pool is filled in (lib/wagmi.ts).
  */
-export type GloamChainId = 46630 | 42431 | 84532 | 11155111 | 4663 | 4217 | 8453 | 1 | 99801 | 56 | 5042 | ElysiumChainId;
+export type GloamChainId = 46630 | 42431 | 84532 | 11155111 | 4663 | 4217 | 8453 | 1 | 99801 | 56 | 5042 | 42161 | ElysiumChainId;
 
 /** Whether a network is deployed and safe for real shield/spend writes. */
 export type NetworkStatus = "live" | "planned";
@@ -365,6 +370,18 @@ export const arcMainnet = defineChain({
 });
 
 /**
+ * Arbitrum One (42161), behind NEXT_PUBLIC_ARBITRUM_ENABLED (lib/arbitrum.ts):
+ * viem's definition with Arbitrum's own public RPC, which keeps every log
+ * (publicnode's refuses eth_getLogs). Gas in ETH, which the vault lists. Never a
+ * keyed RPC: wallets read these.
+ */
+export const arbitrumMainnet = defineChain({
+  ...arbitrum,
+  rpcUrls: { default: { http: [...(ARBITRUM?.rpcUrls ?? ["https://arb1.arbitrum.io/rpc"])] } },
+  blockExplorers: { default: { name: "Arbiscan", url: ARBITRUM?.explorerUrl ?? "https://arbiscan.io" } },
+});
+
+/**
  * Public RPCs above that trail the chain head: a network's history RPC (Ethereum
  * Sepolia's Tenderly gateway), which keeps every block but showed a new
  * receipt minutes late. It stays in its chain's list as the last head RPC to
@@ -396,6 +413,7 @@ const ETHEREUM_MAINNET_POOL = mainnetPool(1);
 const ELYSIUM_MEMO = ELYSIUM?.payMemo ?? null;
 const BNB_MEMO = BNB?.payMemo ?? null;
 const ARC_MEMO = ARC?.payMemo ?? null;
+const ARBITRUM_MEMO = ARBITRUM?.payMemo ?? null;
 const BASE_SEPOLIA_POOL = baseSepoliaPool();
 const ETHEREUM_SEPOLIA_POOL = ethereumSepoliaPool();
 const ETHEREUM_SEPOLIA_MEMO = ethereumSepoliaPayMemo();
@@ -745,6 +763,33 @@ const BASE_NETWORKS: Record<NetworkKey, BaseGloamNetwork> = {
     explorerTx: (hash) => `${arcMainnet.blockExplorers.default.url}/tx/${hash}`,
     explorerAddress: (addr) => `${arcMainnet.blockExplorers.default.url}/address/${addr}`,
   },
+  // Arbitrum One (DEPLOY-ARBITRUM.md): hidden until NEXT_PUBLIC_ARBITRUM_ENABLED is on and its pool
+  // is in (lib/arbitrum.ts). Payments only, born post-quantum and born guarded by the stock
+  // VaultOwnerGuard, gas in ETH, which the vault lists (capped), with USDC and USDT0. Its public
+  // RPC keeps every log. No testnet entry.
+  "arbitrum-mainnet": {
+    key: "arbitrum-mainnet",
+    label: "Arbitrum One",
+    family: "arbitrum",
+    testnet: false,
+    stocks: false,
+    paymentsPool: true,
+    chain: arbitrumMainnet,
+    chainId: 42161,
+    historyRpc: null,
+    pool: ARBITRUM?.pool ?? null,
+    deployBlock: ARBITRUM?.deployBlock ?? null,
+    ceremony: "production",
+    logRange: ARBITRUM_LOG_RANGE,
+    hashScheme: "poseidon",
+    primaryAsset: { symbol: "ETH", address: null, decimals: 18 },
+    stableAssets: [],
+    status: "live",
+    payMemo: ARBITRUM_MEMO ? { address: ARBITRUM_MEMO.address, deployBlock: ARBITRUM_MEMO.deployBlock, emitsPoster: false } : null,
+    note: "Mainnet: private USDC, USDT0 and ETH payments.",
+    explorerTx: (hash) => `${arbitrumMainnet.blockExplorers.default.url}/tx/${hash}`,
+    explorerAddress: (addr) => `${arbitrumMainnet.blockExplorers.default.url}/address/${addr}`,
+  },
 };
 
 /**
@@ -760,11 +805,11 @@ const hasPool = (k: NetworkKey) => NETWORKS[k].pool !== null && NETWORKS[k].depl
 
 /**
  * Mainnets whose pool is filled in, in the order every list shows them:
- * Robinhood Chain, Base, BNB Chain, then Tempo, Ethereum, Elysium and Arc. Solana,
+ * Robinhood Chain, Base, BNB Chain, then Tempo, Ethereum, Elysium, Arc and Arbitrum One. Solana,
  * not an EVM network, sits right after Base wherever it is listed
  * (solanaSlot). Empty before deploy day.
  */
-const MAINNET_KEYS: NetworkKey[] = (["robinhood-mainnet", "base-mainnet", "bnb-mainnet", "tempo-mainnet", "ethereum-mainnet", "elysium-mainnet", "arc-mainnet"] as const).filter(hasPool);
+const MAINNET_KEYS: NetworkKey[] = (["robinhood-mainnet", "base-mainnet", "bnb-mainnet", "tempo-mainnet", "ethereum-mainnet", "elysium-mainnet", "arc-mainnet", "arbitrum-mainnet"] as const).filter(hasPool);
 
 /** The mainnets listed before Solana: Robinhood Chain and Base. */
 const BEFORE_SOLANA: readonly NetworkKey[] = ["robinhood-mainnet", "base-mainnet"];

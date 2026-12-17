@@ -57,7 +57,7 @@ export function ChainMark({ net, size = 28 }: { net: GloamNetwork | "solana" | "
       </span>
     );
   }
-  const id = { robinhood: 4663, tempo: 4217, base: 8453, ethereum: 1, bnb: 56, arc: 5042 }[net.family];
+  const id = { robinhood: 4663, tempo: 4217, base: 8453, ethereum: 1, bnb: 56, arc: 5042, arbitrum: 42161 }[net.family];
   return <LogoPair id={id} size={size} dark={id !== 4217} />;
 }
 

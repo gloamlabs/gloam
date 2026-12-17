@@ -9,6 +9,7 @@ import { OwnershipStatement } from "@/components/verify/OwnershipStatement";
 import { COMPLIANCE_EMAIL, LAW_ENFORCEMENT_TERMS } from "@/lib/compliance";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { joinNames, liveMainnetNames } from "@/lib/mainnet";
 import { CHAINALYSIS_ORACLE_ADDRESS, ORACLE_DEADLINE_MS } from "@/lib/sanctionsOracle";
@@ -69,7 +70,7 @@ const JUMPS = [
 ];
 
 /** Where the Gloam Owner Safe runs the vault's guard; Elysium's guard is run by the owner wallet until Safe runs there. */
-const SAFE_RUN = joinNames(["Robinhood Chain", "Tempo", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ARC_ENABLED ? ["Arc"] : [])]);
+const SAFE_RUN = joinNames(["Robinhood Chain", "Tempo", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ARC_ENABLED ? ["Arc"] : []), ...(ARBITRUM_ENABLED ? ["Arbitrum One"] : [])]);
 
 export default function CompliancePage() {
   const list = SCREEN_LIST_INFO;

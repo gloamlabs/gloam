@@ -143,7 +143,7 @@ await test("caps per chain as read on chain, 2^24 for any other", () => {
   assert.equal(EIP7825_TX_GAS_CAP, 16_777_216n);
   for (const id of [1, 8453, 56, 5042, 84532, 11155111]) assert.equal(chainTxGasCap(id), 16_777_216n, `chain ${id}`);
   for (const id of [4217, 42431]) assert.equal(chainTxGasCap(id), 30_000_000n, `chain ${id}`);
-  for (const id of [4663, 46630, 99901, 99801]) assert.equal(chainTxGasCap(id), 32_000_000n, `chain ${id}`);
+  for (const id of [4663, 46630, 99901, 99801, 42161]) assert.equal(chainTxGasCap(id), 32_000_000n, `chain ${id}`);
   assert.equal(chainTxGasCap(424242), 16_777_216n, "an unknown chain gets the lowest cap");
 });
 

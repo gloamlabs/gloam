@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
@@ -27,10 +28,11 @@ const LANDS = listed([
   `USDC on Tempo, Base${ELYSIUM_ENABLED ? ", Ethereum and Elysium" : " and Ethereum"}`,
   ...(BNB_ENABLED ? ["USDT on BNB Chain"] : []),
   ...(ARC_ENABLED ? ["USDC on Arc"] : []),
+  ...(ARBITRUM_ENABLED ? ["USDC on Arbitrum One"] : []),
 ]);
 
 /** Where a cash out can leave for another chain (lib/cashOutCrossChain CROSS_CHAIN_SOURCES). */
-const XCHAIN_FROM = listedOr(["Robinhood Chain", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ELYSIUM_ENABLED ? ["Elysium (USDC)"] : []), ...(ARC_ENABLED ? ["Arc"] : [])]);
+const XCHAIN_FROM = listedOr(["Robinhood Chain", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ELYSIUM_ENABLED ? ["Elysium (USDC)"] : []), ...(ARC_ENABLED ? ["Arc"] : []), ...(ARBITRUM_ENABLED ? ["Arbitrum One (USDC, USDT0)"] : [])]);
 
 export default function DocsBridgePage() {
   return (

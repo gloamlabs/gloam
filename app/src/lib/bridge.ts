@@ -29,6 +29,7 @@ import type { ChainFamily, GloamNetwork } from "./networks";
 import { ELYSIUM } from "./elysium";
 import { BNB } from "./bnb";
 import { ARC } from "./arc";
+import { ARBITRUM } from "./arbitrum";
 import { chainLogoSrc } from "./chainLogo";
 import { relayStepTx } from "./relayQuote";
 
@@ -159,6 +160,20 @@ export const BRIDGE_DESTINATIONS: Partial<Record<ChainFamily, BridgeDestination>
         },
       }
     : {}),
+  // Arbitrum One, while it is on (lib/arbitrum): Circle's USDC (6 decimals), the stablecoin
+  // Relay already delivers there for cash outs (lib/cashOutCrossChain arbitrum-usdc). The order
+  // is the same EXACT_OUTPUT [approve, shieldBound] as everywhere: the post-quantum proof rides
+  // whole in the call (about 61 KB, under Arbitrum's 95,000-byte limit) and the deposit takes
+  // about 6M gas, about $0.20 at Arbitrum's 0.02 gwei floor (17 Dec 2026).
+  ...(ARBITRUM
+    ? {
+        arbitrum: {
+          chainId: ARBITRUM.chainId,
+          chain: "Arbitrum One",
+          token: { symbol: "USDC", address: ARBITRUM.usdc.address, decimals: ARBITRUM.usdc.decimals, logo: "/brand/tokens/usdc.png" },
+        },
+      }
+    : {}),
 };
 
 /** The chains money can come from into `destChainId`: every listed chain but that one. */
@@ -217,6 +232,18 @@ export const SWAP_SOURCES: Partial<Record<ChainFamily, BridgeChain>> = {
           kind: "evm" as const,
           swap: true,
           tokens: [{ symbol: "BNB", address: "0x0000000000000000000000000000000000000000", decimals: 18, logo: "/brand/tokens/bnb.png" }],
+        },
+      }
+    : {}),
+  // ETH to USDC on Arbitrum One, while it is on, the same one-transaction swap as Base's
+  ...(ARBITRUM
+    ? {
+        arbitrum: {
+          id: ARBITRUM.chainId,
+          name: "Arbitrum One",
+          kind: "evm" as const,
+          swap: true,
+          tokens: [{ symbol: "ETH", address: "0x0000000000000000000000000000000000000000", decimals: 18, logo: "/brand/tokens/eth.png" }],
         },
       }
     : {}),
@@ -293,6 +320,9 @@ export function privateBridgeMinNote(network: { key: string; proofSystem?: strin
 export const PRIVATE_LANDING_ALLOWANCE_USD: Partial<Record<ChainFamily, number>> = {
   base: 0.2,
   ethereum: 4,
+  // Arbitrum One, not yet measured through Relay: about 6M gas plus about 0.2M for posting the
+  // 61 KB call to Ethereum, at its 0.02 gwei floor, is about 0.18 USD (ETH at 1,440, 17 Dec 2026).
+  arbitrum: 0.4,
 };
 /** Every other vault's chain: the most any landing cost on 2026-12-11 (0.29), with a little over. */
 export const PRIVATE_LANDING_ALLOWANCE_DEFAULT_USD = 0.35;

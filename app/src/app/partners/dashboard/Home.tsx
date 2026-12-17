@@ -6,6 +6,7 @@ import { CodeBlock } from "@/components/ui/CodeBlock";
 import { ELYSIUM } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
 import { ARC } from "@/lib/arc";
+import { ARBITRUM } from "@/lib/arbitrum";
 import { PartnerMark, siteLabel, xProfileUrl } from "@/components/partners/PartnerMark";
 import { feeChainsSet, partnerFeeChains } from "@/lib/partnerNetworks";
 import type { LinkCodeView, PartnerAccount, Stats } from "./client";
@@ -123,7 +124,7 @@ function Toolkit({ origin, liveKeys, hasKey, onKeys }: { origin: string; liveKey
   const base = origin || "https://gloam.trade";
   // Mainnet first: a test key (all there is before a mainnet opens) uses Robinhood Chain testnet instead.
   const chainId = liveKeys ? 4663 : 46630;
-  const others = [4217, 8453, 1, ...(ELYSIUM ? [ELYSIUM.chainId] : []), ...(BNB ? [BNB.chainId] : []), ...(ARC ? [ARC.chainId] : [])]
+  const others = [4217, 8453, 1, ...(ELYSIUM ? [ELYSIUM.chainId] : []), ...(BNB ? [BNB.chainId] : []), ...(ARC ? [ARC.chainId] : []), ...(ARBITRUM ? [ARBITRUM.chainId] : [])]
     .join(", ")
     .replace(/, (\d+)$/, " or $1");
   const code: Record<ToolTab, { code: string; lang: "ts" | "bash" | "json"; title: string; meta?: string }> = {

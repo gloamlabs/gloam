@@ -78,6 +78,7 @@ await test("each pinned chain's expectations agree across router-pq.json, the SD
   assert.ok(same(bnb.poolManager!, "0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF") && same(bnb.weth!, "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"));
   assert.ok(check.PUBLIC_RPC[56], "a public RPC to read it from");
   assert.throws(() => check.expectedFor(5042), /no post-quantum router is pinned/);
+  assert.throws(() => check.expectedFor(42161), /no post-quantum router is pinned/);
 });
 
 await test("the app and the SDK switch on the same routers", () => {

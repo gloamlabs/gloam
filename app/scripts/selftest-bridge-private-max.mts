@@ -84,7 +84,7 @@ test("the allowances cover what was measured: Base's extra that day, 0.29 elsewh
 
 test("across sizes and fees, Max plus the private cost (the public fee a quarter higher, plus the allowance) stays within the balance", () => {
   let checked = 0;
-  for (const family of ["base", "ethereum", "robinhood", "tempo", "bnb", "elysium", "arc"] as const) {
+  for (const family of ["base", "ethereum", "robinhood", "tempo", "bnb", "elysium", "arc", "arbitrum"] as const) {
     const allowance = privateLandingAllowance({ family });
     for (const whole of [1.5, 2, 5, 9.99, 25, 93.31, 100, 826.32, 1234.56, 9999.99, 25000]) {
       for (const share of [0, 0.0005, 0.002, 0.01, 0.03]) {

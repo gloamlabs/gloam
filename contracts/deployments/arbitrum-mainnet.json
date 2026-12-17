@@ -1,0 +1,47 @@
+{
+  "deployedAt": null,
+  "network": "Arbitrum One",
+  "chainId": 42161,
+  "testnet": false,
+  "note": "NOT DEPLOYED YET. Arbitrum One (mainnet, gas paid in ETH) launches on the post-quantum vault directly: ShieldPoolPayments (the same runtime code as every other chain's vault) with pq-core's hash-based verifiers behind PQInputCheck and a DualProofVerifier, born guarded, with the 0.5% cash-out fee. No old vault and no move router. Its guard is the stock VaultOwnerGuard: ETH is a real native coin here and the vault counts it in deposited[address(0)], so sweepStrayNative can only take ETH sent outside a deposit. GloamProofStage (the same address on every chain) carries cash outs and private sends, which are over Arbitrum's 95,000-byte transaction limit. Settings: arbitrum-mainnet in deployments/pq-plan.json. To be deployed with circuits/scripts/deploy-poseidon.mjs, script/DeployPQVerifiers.s.sol, script/DeployArbitrumMainnet.s.sol, script/DeployGloamPayMemo.s.sol and script/DeployProofStage.s.sol (DEPLOY-ARBITRUM.md); arbitrum-mainnet-after-deploy.sh replaces this file with what the chain reads back.",
+  "proofSystem": "pq",
+  "plan": {
+    "deployer": "0xec9993765e249e8e9DC677B7BCB61F78b31c6b60",
+    "deployerNonceChecked": "0 on 2026-12-17",
+    "PoseidonT3": "0x62c435CE6886fa91e3b0e91500c6dC9219723457",
+    "PQShieldVerifier": "0xA0c65bcb9417e07DCd1b1F97F0761B73A73823f6",
+    "PQUnshieldVerifier": "0x4190336D6018f26354166773A26c05d56864d440",
+    "PQTransferVerifier": "0xF3681f77570dA1497908c9dfc337f77f74Fae862",
+    "DualProofVerifier": "0xb692c86B13f65a123f45cF9A21580b2dDC7B8a79",
+    "ShieldPoolPayments": "0xe4AC8ed1B6B0B6a7e74D2182A9B658A771C81210",
+    "VaultOwnerGuard": "0x984277ab3BF691b1d52CA3d08a826f674354047c",
+    "GloamPayMemo": "0xE7A187d36c64ABc93512787155a994BCF5D1D6Fa",
+    "GloamProofStage": "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2",
+    "guardController": "0x8E74b2b85b40f36771f92392b42BBaeacDC75507",
+    "addressesNote": "Where each lands if the deployer sends nothing else first on Arbitrum One: PoseidonT3 at nonce 0, the verifiers at 1 to 17, the vault stack at 18 to 33 (the vault at 22, the guard at 29), the memo board at 34, GloamProofStage through the CREATE2 deployer at 35 (its address does not depend on the nonce). Every address is in deployments/pq-plan.json under arbitrum-mainnet.plan. The guard controller is the Gloam Owner Safe (2 of 3), replayed on Arbitrum One at the same address first (DEPLOY-ARBITRUM.md step 1)."
+  },
+  "feeRecipient": "0xB3900ac9350903218e4c7597bAb0f008F01B30B8",
+  "withdrawFeeBps": 50,
+  "relayer": "0xb1E994586E62994648a0b866BF33F2EDd942512e",
+  "assets": {
+    "ETH": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "decimals": 18,
+      "perDeposit": "11000000000000000000",
+      "total": "110000000000000000000"
+    },
+    "USDC": {
+      "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+      "decimals": 6,
+      "perDeposit": "340282366920938463463374607431768211455",
+      "total": "340282366920938463463374607431768211455"
+    },
+    "USDT0": {
+      "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+      "decimals": 6,
+      "perDeposit": "340282366920938463463374607431768211455",
+      "total": "340282366920938463463374607431768211455"
+    }
+  },
+  "limitsNote": "Planned launch limits. USDC and USDT0 with no limit (type(uint128).max), the stablecoin policy live on Base. ETH capped at 11 per deposit and 110 in total, the ETH cap live on Robinhood Chain (also an Arbitrum chain): a new vault, a volatile coin, and post-quantum verifiers with no outside review. Lowering is instant through the guard; raising waits the 3-day timelock. The deploy reads the limits from deployments/pq-plan.json (arbitrum-mainnet.assets) and refuses an uncapped ETH or a stablecoin limit under one whole unit."
+}

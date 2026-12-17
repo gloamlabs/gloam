@@ -7,6 +7,7 @@ import { joinNames, liveMainnetNames, mainnetPool } from "@/lib/mainnet";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { liveSwapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
@@ -136,6 +137,7 @@ export default function DocsOverviewPage() {
             ELYSIUM_ENABLED && "USDC, HYPE, KNTQ and CLOAK on Elysium mainnet",
             BNB_ENABLED && "USDT, USDC, BNB and BDX on BNB Chain mainnet",
             ARC_ENABLED && "USDC on Arc mainnet",
+            ARBITRUM_ENABLED && "USDC, USDT0 and ETH on Arbitrum One",
             SHOW_TESTNETS && "test ETH, stock tokens and stablecoins on the testnets",
           ]
             .filter(Boolean)

@@ -20,6 +20,7 @@ import { scanDeposits } from "./depositScan";
 import { isElysiumFamilyChainId } from "./elysium";
 import { BNB_GAS_PRICE_FALLBACK, isBnbChainId } from "./bnb";
 import { ARC_CHAIN_ID, ARC_GAS_PRICE_FALLBACK, isArcChainId } from "./arc";
+import { isArbitrumChainId } from "./arbitrum";
 import { PQ_VERIFY_GAS, movedToPq } from "./pqVaults";
 import { chainTxGasCap } from "./relay/txGasCap";
 import {
@@ -304,9 +305,15 @@ export function gasFor(chainId: number, limit: bigint): bigint | undefined {
  * a bounded limit so wallets need not estimate that large call after approval.
  * The observed Base deposits used about 5.6M gas with an 8.5M limit. This does
  * not bypass a wallet's separate simulation or broadcast service.
+ *
+ * Arbitrum One (42161) gets 10M: the same execution, and its gas also pays for
+ * the deposit's bytes posted to Ethereum, about 199k for 61 KB on 17 Dec 2026,
+ * which moves with Ethereum's fees. 10M leaves room for that part to grow over
+ * twenty times; a wallet pays only for the gas used, at 0.02 gwei.
  */
 export function depositGasFor(chainId: number, bound: boolean): bigint | undefined {
   if (bound && movedToPq(chainId) && (chainId === 8453 || chainId === 1)) return 8_500_000n;
+  if (bound && movedToPq(chainId) && isArbitrumChainId(chainId)) return 10_000_000n;
   return gasFor(chainId, bound ? SHIELD_BOUND_GAS_LIMIT : SHIELD_GAS_LIMIT);
 }
 

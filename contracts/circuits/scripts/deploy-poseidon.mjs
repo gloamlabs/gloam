@@ -76,6 +76,7 @@ async function main() {
   if (expectChain && String(chainId) !== expectChain) stop(`the RPC is chain ${chainId}, not EXPECT_CHAIN_ID ${expectChain}.`);
   if (String(chainId) === "56" && !expectNonce) stop("on BNB Chain set EXPECT_DEPLOYER_NONCE to the nonce DEPLOY-BNB.md plans PoseidonT3 at (0).");
   if (String(chainId) === "5042" && !expectNonce) stop("on Arc set EXPECT_DEPLOYER_NONCE to the nonce DEPLOY-ARC.md plans PoseidonT3 at (0).");
+  if (String(chainId) === "42161" && !expectNonce) stop("on Arbitrum One set EXPECT_DEPLOYER_NONCE to the nonce DEPLOY-ARBITRUM.md plans PoseidonT3 at (0).");
   if (expectNonce && String(nonce) !== expectNonce) stop(`the deployer's next nonce is ${nonce}, not EXPECT_DEPLOYER_NONCE ${expectNonce}.`);
 
   const p2 = await deploy(2, "Poseidon2");

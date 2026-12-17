@@ -32,6 +32,10 @@
  * through the 6-decimal ERC-20 0x3600...0000 only, never the native coin (the
  * same USDC with 18 decimals), so nativeShield is off there.
  *
+ * Arbitrum One ("arbitrum-mainnet", chain 42161, gas in ETH) is offered once the
+ * SDK has its pool (src/arbitrum.ts). Born post-quantum like Arc. Its vault lists
+ * ETH natively, USDC and USDT0; its public RPC keeps every log.
+ *
  * Post-quantum vaults: once the SDK's PQ_VAULTS names a network's new vault
  * (hash-based proofs), that network's `pool` and `deployBlock` are the new
  * vault's, `proofSystem` is "pq", and the old vault stays in `legacyVault` while
@@ -67,8 +71,9 @@ export type NetworkKey =
   | "elysium-mainnet"
   | "elysium"
   | "bnb-mainnet"
-  | "arc-mainnet";
-export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc";
+  | "arc-mainnet"
+  | "arbitrum-mainnet";
+export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc" | "arbitrum";
 
 export interface McpNetwork {
   key: NetworkKey;
@@ -128,7 +133,7 @@ export function pqVaultsOn(env: Env = process.env): boolean {
  * old vault is kept for the notes still in it. Otherwise it is as it was, on Groth16.
  */
 export function withPqVault(net: BaseNetwork, env: Env = process.env): McpNetwork {
-  // Born post-quantum (Arc): its one vault proves post-quantum whatever GLOAM_PQ_VAULTS says; nothing older to move from.
+  // Born post-quantum (Arc, Arbitrum One): its one vault proves post-quantum whatever GLOAM_PQ_VAULTS says; nothing older to move from.
   if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null };
   const base: McpNetwork = { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null };
   if (!pqVaultsOn(env)) return base;
@@ -155,6 +160,8 @@ const NATIVE = {
   bnb: { name: "BNB", symbol: "BNB", decimals: 18 },
   // Arc: gas in USDC, 18 decimals natively; its vault lists USDC through the ERC-20 alone (once the SDK has its pool)
   arc: { name: "USDC", symbol: "USDC", decimals: 18 },
+  // Arbitrum One: gas in ETH, which its vault lists as address(0) (once the SDK has its pool)
+  arbitrum: { name: "Ether", symbol: "ETH", decimals: 18 },
 } as const;
 
 const CHAIN_NAMES: Record<ChainFamily, string> = {
@@ -165,6 +172,7 @@ const CHAIN_NAMES: Record<ChainFamily, string> = {
   elysium: "Elysium",
   bnb: "BNB Chain",
   arc: "Arc",
+  arbitrum: "Arbitrum One",
 };
 
 /** A testnet's name: "Base Sepolia Testnet", "Ethereum Sepolia Testnet", "Tempo Testnet". */
@@ -252,6 +260,8 @@ export const MCP_MAINNETS: McpNetwork[] = [
   fromSdk(mainnetNetwork("bnb")),
   // Arc: once the SDK's src/arc.ts has its pool and deploy block
   fromSdk(mainnetNetwork("arc")),
+  // Arbitrum One: once the SDK's src/arbitrum.ts has its pool and deploy block
+  fromSdk(mainnetNetwork("arbitrum")),
 ].filter((n): n is McpNetwork => n !== null);
 
 /** Base Sepolia, once the SDK has its pool; null before. */
@@ -284,6 +294,7 @@ export const ALL_NETWORK_KEYS: readonly NetworkKey[] = [
   "elysium-mainnet",
   "bnb-mainnet",
   "arc-mainnet",
+  "arbitrum-mainnet",
   "robinhood",
   "tempo",
   "base",

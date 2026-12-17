@@ -12,6 +12,7 @@ import type { TgMessage, TgPhotoSize, TgUser } from "./telegram";
 import { ELYSIUM, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
 import { ARC } from "@/lib/arc";
+import { ARBITRUM } from "@/lib/arbitrum";
 
 /** Forum topics in t.me/gloamhq, by message_thread_id. General messages carry no thread id. */
 export const TOPIC = { general: 1, testers: 2, announcements: 3, help: 4, feedback: 5, buys: 798 } as const;
@@ -1283,6 +1284,7 @@ export function ownAddress(a: string): boolean {
   if (ELYSIUM?.pool.toLowerCase() === l) return true;
   if (BNB?.pool.toLowerCase() === l) return true;
   if (ARC?.pool.toLowerCase() === l) return true;
+  if (ARBITRUM?.pool.toLowerCase() === l) return true;
   return ([4663, 4217, 8453, 1] as const).some((id) => mainnetPool(id)?.pool.toLowerCase() === l);
 }
 
@@ -1619,6 +1621,8 @@ const CHAIN_NAMES: Record<number, string> = {
   ...(BNB ? { [BNB.chainId]: "BNB Chain mainnet" } : {}),
   // Arc, only while it is on (lib/arc.ts)
   ...(ARC ? { [ARC.chainId]: "Arc mainnet" } : {}),
+  // Arbitrum One, only while it is on (lib/arbitrum.ts)
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: "Arbitrum One" } : {}),
 };
 
 /** Hand-add details for a chain the app can ask for. */
@@ -1636,6 +1640,7 @@ const CHAIN_DETAILS: Record<number, string> = {
   // the public RPC only, never a keyed one
   ...(BNB ? { [BNB.chainId]: `RPC ${BNB.rpcUrls[0]}, chain ID ${BNB.chainId}, currency BNB.` } : {}),
   ...(ARC ? { [ARC.chainId]: `RPC ${ARC.rpcUrls[0]}, chain ID ${ARC.chainId}, currency USDC.` } : {}),
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: `RPC ${ARBITRUM.rpcUrls[0]}, chain ID ${ARBITRUM.chainId}, currency ETH.` } : {}),
 };
 
 /** The fix for a wrong-network error, in the helper's voice: the wallet and the app can each be on a mainnet or a testnet. */
@@ -1645,6 +1650,7 @@ export function chainFix(name: string, m: ChainMismatch): string {
     ...(ELYSIUM ? [ELYSIUM.chainId] : []),
     ...(BNB ? [BNB.chainId] : []),
     ...(ARC ? [ARC.chainId] : []),
+    ...(ARBITRUM ? [ARBITRUM.chainId] : []),
   ]);
   const want = `${chainLabel(m.want)} (${m.want})`;
   const tempo = m.want === 42431 || m.want === 4217;
@@ -1653,6 +1659,7 @@ export function chainFix(name: string, m: ChainMismatch): string {
   const elysium = (ELYSIUM !== null && m.want === ELYSIUM.chainId) || (ELYSIUM_TESTNET !== null && m.want === ELYSIUM_TESTNET.chainId);
   const bnb = BNB !== null && m.want === BNB.chainId;
   const arc = ARC !== null && m.want === ARC.chainId;
+  const arbitrum = ARBITRUM !== null && m.want === ARBITRUM.chainId;
   const button = tempo
     ? "Switch to Tempo"
     : base
@@ -1665,7 +1672,9 @@ export function chainFix(name: string, m: ChainMismatch): string {
             ? "Switch to BNB Chain"
             : arc
               ? "Switch to Arc"
-              : "Switch to Robinhood Chain";
+              : arbitrum
+                ? "Switch to Arbitrum One"
+                : "Switch to Robinhood Chain";
   const twin: Record<number, number> = {
     46630: 4663,
     4663: 46630,

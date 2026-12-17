@@ -135,6 +135,7 @@ const MAINNET_PROP_TEXT: Partial<Record<NetworkKey, string>> = {
   "elysium-mainnet": '"elysium-mainnet" (Elysium mainnet: USDC, HYPE, KNTQ and CLOAK; gas in HYPE)',
   "bnb-mainnet": '"bnb-mainnet" (BNB Chain mainnet: USDT and USDC with 18 decimals, BNB, and BDX capped at 100,000 per deposit; gas in BNB)',
   "arc-mainnet": '"arc-mainnet" (Arc mainnet: USDC through its ERC-20 0x3600...0000, 6 decimals; gas in USDC)',
+  "arbitrum-mainnet": '"arbitrum-mainnet" (Arbitrum One: USDC and USDT0, 6 decimals each, and ETH; gas in ETH)',
 };
 
 /** What each live mainnet takes as a deposit, for the networks tool. */
@@ -147,6 +148,7 @@ const MAINNET_DEPOSITS_TEXT = (
     ["elysium-mainnet", "USDC on Elysium, with HYPE and KNTQ once their queued deposit limits land"],
     ["bnb-mainnet", "USDT, USDC (18 decimals each), BNB and BDX on BNB Chain"],
     ["arc-mainnet", "USDC on Arc (its ERC-20 0x3600...0000, 6 decimals)"],
+    ["arbitrum-mainnet", "USDC, USDT0 (6 decimals each) and ETH on Arbitrum One"],
   ] as const
 )
   .filter(([k]) => (NETWORK_KEYS as readonly string[]).includes(k))
@@ -475,7 +477,9 @@ function networkView(key: NetworkKey, origin: string) {
             ? "BNB (BNB Chain's gas coin), also a pool asset. Deposits: USDT and USDC (18 decimals each), BNB, and BDX (9 decimals, capped at 100,000 per deposit and 2,000,000 in total)."
             : n.family === "arc"
               ? "USDC (Arc's gas coin, 18 decimals natively). Deposits: USDC through its ERC-20 0x3600...0000 (6 decimals) only, never the native coin; it is the same money, so keep some back for gas."
-              : "ETH",
+              : n.family === "arbitrum"
+                ? "ETH (Arbitrum One's gas coin), also a pool asset. Deposits: USDC and USDT0 (6 decimals each) with no limit, ETH up to 11 per deposit and 110 in total. Bridged USDC.e is not listed."
+                : "ETH",
     // The relay pays the gas of relayed payments; over this price it waits (Ethereum)
     relayMaxGasGwei: (() => {
       const c = maxGasPriceWei(n.chainId);
@@ -999,6 +1003,9 @@ function nativeStableLine(n: GloamNetwork): McpAsset {
   }
   const t = shieldTokensFor(n.chainId).find((x) => x.kind === "stablecoin");
   const dec = t?.decimals ?? 18;
+  if (n.family === "arbitrum") {
+    return { import: "ARBITRUM_MAINNET", line: "      currency: ARBITRUM_MAINNET.usdc.address, decimals: ARBITRUM_MAINNET.usdc.decimals, // USDC on Arbitrum One; or ARBITRUM_MAINNET.usdt0", currency: "ARBITRUM_MAINNET.usdc.address", decimals: 6, symbol: "USDC" };
+  }
   if (n.family === "arc") {
     return { import: "ARC_MAINNET", line: "      currency: ARC_MAINNET.usdc.address, decimals: ARC_MAINNET.usdc.decimals, // USDC on Arc, its 6-decimal ERC-20", currency: "ARC_MAINNET.usdc.address", decimals: 6, symbol: "USDC" };
   }

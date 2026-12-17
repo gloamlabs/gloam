@@ -16,7 +16,7 @@
  * Swaps and private name claims go through routers bound to the old vault, so
  * new ones are off on a network that moved until their routers move too.
  *
- * A chain born post-quantum (the SDK's isPqOnlyChain: Arc) never had a Groth16
+ * A chain born post-quantum (the SDK's isPqOnlyChain: Arc, Arbitrum One) never had a Groth16
  * vault: its `pool` is its post-quantum vault from the start, whatever the
  * switch says, with no legacy vault and no move router.
  */

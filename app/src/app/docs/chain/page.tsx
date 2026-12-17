@@ -11,6 +11,7 @@ import { GLOAM_OWNER, GLOAM_OWNER_SAFE, GLOAM_RELAYERS, GLOAM_TREASURY, MAINNET_
 import { ELYSIUM, ELYSIUM_FLAG, ELYSIUM_LIVE_SINCE, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET, ELYSIUM_TESTNET_FLAG } from "@/lib/elysium";
 import { BNB, BNB_LIVE_SINCE } from "@/lib/bnb";
 import { ARC, ARC_LIVE_SINCE } from "@/lib/arc";
+import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "@/lib/arbitrum";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { AppLink } from "@/components/AppLink";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets } from "@/lib/solanaRings/config";
@@ -57,10 +58,10 @@ const ETHEREUM_SEPOLIA_MEMO = ethereumSepoliaPayMemo();
 const MAINNETS_HEADING = liveMainnetCountWords().replace(/^./, (c) => c.toUpperCase());
 /**
  * "each with a testnet", or naming the mainnets that have none: Elysium (until
- * its testnet is on), BNB Chain and Arc (while each is on: Gloam has no testnet there).
+ * its testnet is on), BNB Chain, Arc and Arbitrum One (while each is on: Gloam has no testnet there).
  */
 function testnetPhrase(): string {
-  const none = [...(ELYSIUM && !ELYSIUM_TESTNET ? ["Elysium"] : []), ...(BNB ? ["BNB Chain"] : []), ...(ARC ? ["Arc"] : [])];
+  const none = [...(ELYSIUM && !ELYSIUM_TESTNET ? ["Elysium"] : []), ...(BNB ? ["BNB Chain"] : []), ...(ARC ? ["Arc"] : []), ...(ARBITRUM ? ["Arbitrum One"] : [])];
   return none.length ? `each but ${joinNames(none)} with a testnet` : "each with a testnet";
 }
 
@@ -75,19 +76,34 @@ const BNB_SWAPS = swapPqLive(56);
 const DOLLAR_SWAP_CHAINS = [...(swapNewestLive(8453) ? ["Base"] : []), ...(swapNewestLive(1) ? ["Ethereum"] : []), ...(BNB && BNB_SWAPS ? ["BNB Chain"] : [])];
 
 /**
- * The newer mainnets that share one vault address of their own (not the first
- * four's): "; Elysium, BNB Chain and Arc share another", or nothing when fewer
- * than two do.
+ * The newer mainnets that share a vault address of their own (not the first
+ * four's): "; Elysium and BNB Chain share another", "; Elysium and BNB Chain
+ * share another, Arc and Arbitrum One a third", or nothing when no two do.
+ * Arc and Arbitrum One were both born post-quantum from the same deployer
+ * nonces, so their vaults share an address.
  */
 function sharedNewerVault(): string {
   const newer = [
     ...(ELYSIUM && !ELYSIUM_SAME_VAULT ? [{ name: "Elysium", pool: ELYSIUM.pool }] : []),
     ...(BNB ? [{ name: "BNB Chain", pool: BNB.pool }] : []),
     ...(ARC ? [{ name: "Arc", pool: ARC.pool }] : []),
+    ...(ARBITRUM ? [{ name: "Arbitrum One", pool: ARBITRUM.pool }] : []),
   ];
-  const first = newer[0]?.pool.toLowerCase();
-  const same = newer.filter((n) => n.pool.toLowerCase() === first).map((n) => n.name);
-  return same.length > 1 ? `; ${joinNames(same)} share another` : "";
+  const groups: string[][] = [];
+  const seen = new Map<string, string[]>();
+  for (const n of newer) {
+    const key = n.pool.toLowerCase();
+    const g = seen.get(key);
+    if (g) g.push(n.name);
+    else {
+      const fresh = [n.name];
+      seen.set(key, fresh);
+      groups.push(fresh);
+    }
+  }
+  const shared = groups.filter((g) => g.length > 1);
+  if (!shared.length) return "";
+  return `; ${shared.map((g, i) => (i === 0 ? `${joinNames(g)} share another` : `${joinNames(g)} a ${i === 1 ? "third" : "fourth"}`)).join(", ")}`;
 }
 
 /** A mainnet's post-quantum vault, its first block or its move router (lib/pqVaults), or "Not moved". */
@@ -173,6 +189,7 @@ export default function DocsNetworksPage() {
         ...(ELYSIUM ? [{ label: "Elysium mainnet", value: String(ELYSIUM.chainId) }] : []),
         ...(BNB ? [{ label: "BNB Chain mainnet", value: String(BNB.chainId) }] : []),
         ...(ARC ? [{ label: "Arc mainnet", value: String(ARC.chainId) }] : []),
+        ...(ARBITRUM ? [{ label: "Arbitrum One", value: String(ARBITRUM.chainId) }] : []),
         // Solana has no chain id: it runs through Helius Privacy Rings, not the vault
         ...(SOLANA_RINGS_ENABLED ? [{ label: SOLANA_NAME, value: "Privacy Rings" }] : []),
         // Starknet runs through Starknet's own privacy pool, not the vault (lib/starknetPrivacy/config)
@@ -190,7 +207,8 @@ export default function DocsNetworksPage() {
         on Robinhood Chain, dollar stablecoins on Tempo, USDC, EURC, USDT and ETH on Base and
         Ethereum, with USDG and PYUSD on Ethereum too{ELYSIUM ? ", and USDC, HYPE, KNTQ and CLOAK on Elysium" : ""}
         {BNB ? ", and USDT, USDC, BNB and BDX on BNB Chain" : ""}
-        {ARC ? ", and USDC on Arc" : ""}. The app switches networks at runtime
+        {ARC ? ", and USDC on Arc" : ""}
+        {ARBITRUM ? ", and USDC, USDT0 and ETH on Arbitrum One" : ""}. The app switches networks at runtime
         and points at the right pool for each.
       </p>
       {SOLANA_RINGS_ENABLED && (
@@ -213,10 +231,11 @@ export default function DocsNetworksPage() {
         Gloam went live on Robinhood Chain and Tempo mainnet on 21 October 2026,
         13:00 UTC, and on Base and Ethereum mainnet on 26 October 2026
         {ELYSIUM ? `, then on Elysium mainnet on ${ELYSIUM_LIVE_SINCE}` : ""}
-        {BNB ? `, ${ARC ? "then" : "and"} on BNB Chain mainnet on ${BNB_LIVE_SINCE}` : ""}
-        {ARC ? `, and on Arc mainnet on ${ARC_LIVE_SINCE}` : ""}. The
+        {BNB ? `, ${ARC || ARBITRUM ? "then" : "and"} on BNB Chain mainnet on ${BNB_LIVE_SINCE}` : ""}
+        {ARC ? `, ${ARBITRUM ? "then" : "and"} on Arc mainnet on ${ARC_LIVE_SINCE}` : ""}
+        {ARBITRUM ? `, and on Arbitrum One on ${ARBITRUM_LIVE_SINCE}` : ""}. The
         vault has the same address on{" "}
-        {(ELYSIUM && !ELYSIUM_SAME_VAULT) || BNB || ARC ? "the first four" : `all ${liveMainnetCountWords().split(" ")[0]}`}
+        {(ELYSIUM && !ELYSIUM_SAME_VAULT) || BNB || ARC || ARBITRUM ? "the first four" : `all ${liveMainnetCountWords().split(" ")[0]}`}
         {sharedNewerVault()}.{" "}
         {PQ_MAINNET && (
           <>
@@ -555,7 +574,8 @@ export default function DocsNetworksPage() {
           {BNB
             ? " On BNB Chain, USDT, USDC and BNB have no limit, and BDX is capped at 100,000 per deposit and 2,000,000 in total. USDT and USDC have 18 decimals there, not 6."
             : ""}
-          {ARC ? " On Arc the vault lists USDC alone, see Arc below." : ""}{" "}
+          {ARC ? " On Arc the vault lists USDC alone, see Arc below." : ""}
+          {ARBITRUM ? " On Arbitrum One, USDC and USDT0 have no limit, and ETH is capped at 11 per deposit and 110 in total." : ""}{" "}
           The app reads the live limits and shows the room left before you
           sign; <Link href="/compliance#assets">Compliance</Link> lists them.
         </li>
@@ -608,6 +628,7 @@ export default function DocsNetworksPage() {
           run by the Gloam Owner Safe (2 of 3, <code>{GLOAM_OWNER_SAFE}</code>).
           {BNB || ELYSIUM ? ` ${[BNB ? "BNB Chain" : null, ELYSIUM ? "Elysium" : null].filter(Boolean).join(" and ")} ${BNB && ELYSIUM ? "were" : "was"} born with ${BNB && ELYSIUM ? "their" : "its"} own guard${BNB && ELYSIUM ? "s" : ""}.` : ""}
           {ARC ? " Arc was born with its own guard too, one with no sweep (see Arc below)." : ""}
+          {ARBITRUM ? " Arbitrum One was born with its own guard too, the same as the others (see Arbitrum One below)." : ""}
           {PQ_MAINNET ? " Each post-quantum vault was born with its own guard too, run by the same Safe, or on Elysium by the owner wallet." : ""}{" "}
           Nobody can withdraw pooled funds: there is no admin withdraw. The launch owner
           was the wallet <code>{GLOAM_OWNER}</code>, now one of the Safe&apos;s
@@ -1269,6 +1290,73 @@ export default function DocsNetworksPage() {
             <li>
               <strong>Not on Arc yet.</strong> Private swaps. Payments, payroll, payment requests,
               claim links and proofs work as on the other chains.
+            </li>
+          </ul>
+        </>
+      )}
+
+      {ARBITRUM && (
+        <>
+          <h2 id="arbitrum">Arbitrum One</h2>
+          <p>
+            Arbitrum One is the Ethereum rollup run by Arbitrum&apos;s Nitro sequencer, with a
+            block about every 0.28 seconds and gas paid in ETH. Gloam there is the same vault as
+            on the other mainnets, <code>ShieldPoolPayments</code>, on post-quantum proofs from
+            its deploy: there is no older vault on Arbitrum One and nothing to move. The{" "}
+            {CASH_OUT_FEE_PERCENT} cash-out fee is the same. Its owner is a{" "}
+            <code>VaultOwnerGuard</code> from the deploy itself, so its proof checkers can never be
+            replaced and its ownership can never move, run by the Gloam Owner Safe, 2 of 3. There
+            is no Gloam testnet on Arbitrum.
+          </p>
+          <ul>
+            <li>
+              <strong>Chain ID</strong>, {ARBITRUM.chainId}
+            </li>
+            <li>
+              <strong>RPC</strong>, <code>{ARBITRUM.rpcUrls[0]}</code>
+            </li>
+            <li>
+              <strong>Explorer</strong>, <code>{ARBITRUM.explorerUrl}</code>
+            </li>
+            <li>
+              <strong>Pool</strong>, <code>{ARBITRUM.pool}</code>, from block <code>{ARBITRUM.deployBlock.toString()}</code>
+            </li>
+            <li>
+              <strong>Payment-message board</strong>, {ARBITRUM.payMemo ? <code>{ARBITRUM.payMemo.address}</code> : <>Not deployed yet</>}
+            </li>
+            <li>
+              <strong>Assets</strong>, Circle&apos;s USDC <code>{ARBITRUM.usdc.address}</code> and
+              USDT0 <code>{ARBITRUM.usdt0.address}</code>, {ARBITRUM.usdc.decimals} decimals each, with
+              no deposit limit, and ETH, capped at 11 per deposit and 110 in total. Bridged USDC.e is a
+              different token and is not listed.
+            </li>
+            <li>
+              <strong>Size.</strong> Arbitrum One takes a transaction of up to 95,000 bytes. A
+              deposit carries a proof of about 61 KB and goes in one transaction. A cash out or a
+              private send carries about 152 KB, so it goes through <code>GloamProofStage</code>:
+              part of the proof is written first, then the call, as on the other chains.
+            </li>
+            <li>
+              <strong>Gas.</strong> Each transaction also pays for posting its bytes to Ethereum, a
+              part that moves with Ethereum&apos;s fees. At Arbitrum One&apos;s usual 0.02 gwei a
+              deposit costs cents, and a cash out or private send, written in parts, well under a
+              dollar.
+            </li>
+            <li>
+              <strong>Reads.</strong> The public RPC keeps every log, and answers{" "}
+              <code>eth_getLogs</code> for one contract over up to 10,000,000 blocks, with at most
+              10,000 logs an answer. The app reads 1,000,000 blocks at a time and splits a read
+              that comes back too large.
+            </li>
+            <li>
+              <strong>Moving money.</strong> Bringing money over lands as USDC on Arbitrum One, and
+              ETH already there can be swapped into USDC and added privately in one transaction. A
+              cash out from Arbitrum One can land as a stablecoin on another chain in the same step,
+              through Relay.
+            </li>
+            <li>
+              <strong>Not on Arbitrum One yet.</strong> Private swaps. Payments, payroll, payment
+              requests, claim links and proofs work as on the other chains.
             </li>
           </ul>
         </>

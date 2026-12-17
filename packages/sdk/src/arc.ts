@@ -95,7 +95,7 @@ export const ARC_MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA
 export const ARC_LOG_RANGE_DEFAULT = 9_999;
 
 /** Chain ids Gloam already runs on, mainnet and testnet: none of them can be Arc. */
-const OTHER_GLOAM_CHAIN_IDS = new Set([1, 56, 4663, 4217, 8453, 99901, 46630, 42431, 84532, 11155111, 99801]);
+const OTHER_GLOAM_CHAIN_IDS = new Set([1, 56, 4663, 4217, 8453, 99901, 42161, 46630, 42431, 84532, 11155111, 99801]);
 
 /** Arc mainnet with every value in and checked. */
 export interface ArcMainnet {

@@ -587,6 +587,62 @@
     }
    ]
   },
+  "arbitrum-mainnet": {
+   "network": "Arbitrum One",
+   "chainId": 42161,
+   "testnet": false,
+   "bornPostQuantum": true,
+   "note": "Arbitrum One launches on the post-quantum vault directly: no old vault, no move router (oldVaultKind none). Its guard is the stock VaultOwnerGuard: ETH is a native coin counted in deposited[address(0)], so sweepStrayNative can only take ETH sent to the vault outside a deposit, never ETH behind a note or an owed fee (test/DeployArbitrum.t.sol). PoseidonT3 is the planned deployer's first contract (deploy-poseidon.mjs). Deployed with script/DeployPQVerifiers.s.sol then script/DeployArbitrumMainnet.s.sol (DEPLOY-ARBITRUM.md); arbitrum-mainnet-after-deploy.sh adds pqVault, pqDeployBlock, pqGuard and pqVerifiers here once it reads the deploy back. Limits are the plan's own (nothing to mirror): USDC and USDT0 with no limit, the stablecoin policy live on Base; ETH capped at 11 per deposit and 110 in total, as Robinhood Chain's ETH is today (also an Arbitrum chain), since this vault is new and the post-quantum verifiers have had no outside review. Lowering is instant through the guard; raising waits the 3-day timelock.",
+   "oldVault": "0x0000000000000000000000000000000000000000",
+   "oldVaultKind": "none",
+   "poseidon2": "0x62c435ce6886fa91e3b0e91500c6dc9219723457",
+   "controller": "0x8e74b2b85b40f36771f92392b42bbaeacdc75507",
+   "controllerKind": "Safe 2-of-3",
+   "withdrawFeeBps": 50,
+   "feeRecipient": "0xb3900ac9350903218e4c7597bab0f008f01b30b8",
+   "allowNative": true,
+   "plan": {
+    "deployer": "0xec9993765e249e8e9DC677B7BCB61F78b31c6b60",
+    "deployerNonceChecked": "0 on 2026-12-17",
+    "addressesNote": "Where each lands if the deployer sends nothing else first on Arbitrum One. Nonce 0 PoseidonT3; 1 to 17 DeployPQVerifiers (PQDataStore, 13 data contracts written through it at nonces 2-4, 6-10 and 12-16, the three verifiers at 5, 11 and 17); 18 to 33 DeployArbitrumMainnet (the three input checks, the DualProofVerifier, the vault at 22, its six settings with three assets, the guard at 29, its handover); 34 the memo board; 35 GloamProofStage through the CREATE2 deployer (the same address on every chain). Up to nonce 22 these are the addresses Arc plans too (the same deployer). The guard controller is the Gloam Owner Safe (2 of 3), replayed on Arbitrum One at the same address first (DEPLOY-ARBITRUM.md step 1).",
+    "PoseidonT3": "0x62c435CE6886fa91e3b0e91500c6dC9219723457",
+    "PQDataStore": "0x2B28b693EA3A880085fe582E55B7f0EEC86d3EDB",
+    "PQShieldVerifier": "0xA0c65bcb9417e07DCd1b1F97F0761B73A73823f6",
+    "PQUnshieldVerifier": "0x4190336D6018f26354166773A26c05d56864d440",
+    "PQTransferVerifier": "0xF3681f77570dA1497908c9dfc337f77f74Fae862",
+    "PQInputCheckShield": "0x6f9fB06e7aF1e15193CC0C1E5fd2Aa923967B9DB",
+    "PQInputCheckUnshield": "0x474C66c65878ff4A43070ab0EDa7A6650b3B1871",
+    "PQInputCheckTransfer": "0x2dCF76cB1cD70d3f735958779e2e8266EE7038e6",
+    "DualProofVerifier": "0xb692c86B13f65a123f45cF9A21580b2dDC7B8a79",
+    "ShieldPoolPayments": "0xe4AC8ed1B6B0B6a7e74D2182A9B658A771C81210",
+    "VaultOwnerGuard": "0x984277ab3BF691b1d52CA3d08a826f674354047c",
+    "GloamPayMemo": "0xE7A187d36c64ABc93512787155a994BCF5D1D6Fa",
+    "GloamProofStage": "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2"
+   },
+   "assets": [
+    {
+     "symbol": "native",
+     "address": "0x0000000000000000000000000000000000000000",
+     "decimals": 18,
+     "perDeposit": "11000000000000000000",
+     "total": "110000000000000000000"
+    },
+    {
+     "symbol": "USDC",
+     "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+     "decimals": 6,
+     "perDeposit": "340282366920938463463374607431768211455",
+     "total": "340282366920938463463374607431768211455"
+    },
+    {
+     "symbol": "USDT0",
+     "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+     "decimals": 6,
+     "perDeposit": "340282366920938463463374607431768211455",
+     "total": "340282366920938463463374607431768211455"
+    }
+   ]
+  },
   "base-sepolia": {
    "network": "Base Sepolia",
    "chainId": 84532,
