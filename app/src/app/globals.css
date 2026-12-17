@@ -1818,6 +1818,13 @@ html.gl-lite .gl-field.gl-drift {
     scroll-padding-top: 4rem;
     scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
   }
+  /* The standalone Stellar screen has no tab bar. Leave room to scroll past consent. */
+  html.gloam-app-ctx:has(.stellar-wallet) .gl-cookie {
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  body:has(.gl-cookie:not([hidden])) .stellar-wallet {
+    padding-bottom: calc(15rem + env(safe-area-inset-bottom, 0px));
+  }
   /* The phone menu fills the screen; the notice comes back when it closes. */
   html.gl-menu-open .gl-cookie {
     display: none;

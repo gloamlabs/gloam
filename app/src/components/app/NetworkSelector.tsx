@@ -302,6 +302,15 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
               })}
             </div>
           ))}
+          {process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" && (
+            <div className="mt-1 border-t border-line pt-1">
+              <button type="button" role="menuitem" className="w-full rounded-xl px-2.5 py-3 text-left text-sm font-medium hover:bg-surface"
+                onClick={() => { setOpen(false); router.push("/app/stellar"); }}>
+                Stellar testnet
+                <span className="block text-xs font-normal text-mute">Public wallet · XLM and USDC</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

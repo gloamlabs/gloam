@@ -46,6 +46,7 @@ export function TurnkeyHeaderSignIn({
   className = "btn btn-ink btn-sm",
   quietClassName = "text-[13px] text-mute transition-colors hover:text-foreground",
   fallback = null,
+  signInLabel = "Sign in",
   onUseWallet,
   walletLabel,
 }: {
@@ -53,6 +54,7 @@ export function TurnkeyHeaderSignIn({
   /** The look of the small Sign out next to a wallet that is still opening. */
   quietClassName?: string;
   fallback?: ReactNode;
+  signInLabel?: string;
   /** The browser-wallet connect next to this button, offered inside the sheet as well. */
   onUseWallet?: () => void;
   walletLabel?: string;
@@ -146,7 +148,7 @@ export function TurnkeyHeaderSignIn({
       className={className}
     >
       {waiting && <Spinner />}
-      Sign in
+      {signInLabel}
     </button>
   );
 }

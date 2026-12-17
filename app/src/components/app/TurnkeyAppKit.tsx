@@ -1,5 +1,6 @@
 "use client";
 
+import { TurnkeyStellarSync } from "./TurnkeyStellarSync";
 import TurnkeyKitProvider from "./TurnkeyKit";
 import EmbeddedWalletFlow from "./EmbeddedWalletFlow";
 import { TurnkeySolanaSync } from "./TurnkeySolanaSync";
@@ -20,6 +21,7 @@ export default function TurnkeyAppKit() {
   return (
     <TurnkeyKitProvider>
       <EmbeddedWalletFlow />
+      {process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" && <TurnkeyStellarSync />}
       {SOLANA_RINGS_ENABLED && <TurnkeySolanaSync />}
       {STARKNET_ENABLED && <TurnkeyPasskeysSync />}
     </TurnkeyKitProvider>
