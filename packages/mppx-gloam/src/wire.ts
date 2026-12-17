@@ -289,14 +289,32 @@ export interface CreateChallengeParams<R> {
   digest?: string;
   /** Set true to select Payment-Authorization for the credential. */
   paymentAuthorizationHeader?: boolean;
+  /** Server data the client echoes. Its `nonce` key is this library's own (CHALLENGE_NONCE_KEY). */
   opaque?: Record<string, string>;
 }
 
-/** Mint an HMAC-bound challenge (the same id mppx would compute). */
+/** The key in `opaque` that carries each issued challenge's random part. */
+export const CHALLENGE_NONCE_KEY = "nonce" as const;
+/** Random bytes in every issued challenge. */
+export const CHALLENGE_NONCE_BYTES = 16;
+
+/**
+ * Mint an HMAC-bound challenge (the same id mppx would compute). Every one
+ * carries CHALLENGE_NONCE_BYTES random bytes in `opaque`, under the binding,
+ * so no two share an id. Without them, two challenges issued in the same
+ * millisecond for the same terms had the same id, and a server that takes one
+ * payment per challenge id served the first payer and refused the second, whose
+ * payment it had already opened (17 December sweep).
+ */
 export async function createPaymentChallenge<R extends Record<string, unknown>>(
   p: CreateChallengeParams<R>
 ): Promise<PaymentChallenge<R>> {
   if (!/^[a-z]+$/.test(p.method)) throw new Error("A payment method identifier is lowercase ASCII letters.");
+  if (p.opaque && Object.prototype.hasOwnProperty.call(p.opaque, CHALLENGE_NONCE_KEY)) {
+    throw new Error(`opaque.${CHALLENGE_NONCE_KEY} is set by createPaymentChallenge itself.`);
+  }
+  const nonce = bytesToBase64url(crypto.getRandomValues(new Uint8Array(CHALLENGE_NONCE_BYTES)));
+  const opaque: Record<string, string> = { ...p.opaque, [CHALLENGE_NONCE_KEY]: nonce };
   const base = {
     realm: p.realm,
     method: p.method,
@@ -307,12 +325,16 @@ export async function createPaymentChallenge<R extends Record<string, unknown>>(
     ...(p.digest !== undefined ? { digest: p.digest } : {}),
     ...(p.description !== undefined ? { description: p.description } : {}),
     ...(p.paymentAuthorizationHeader ? { header: PAYMENT_AUTHORIZATION_HEADER } : {}),
-    ...(p.opaque !== undefined ? { opaque: encodeJsonParam(p.opaque) } : {}),
+    opaque: encodeJsonParam(opaque),
   };
   return { id: await computeChallengeId(base, p.secretKey), ...base };
 }
 
-/** RFC 3339 with milliseconds, so two challenges issued for the same terms get different ids. */
+/**
+ * RFC 3339, with milliseconds for a Date. The time alone never tells two
+ * challenges apart: two issued in the same millisecond for the same terms
+ * differ only by the random nonce createPaymentChallenge puts in `opaque`.
+ */
 export function toRfc3339(d: string | Date): string {
   return typeof d === "string" ? d : d.toISOString();
 }

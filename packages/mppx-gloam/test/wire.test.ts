@@ -24,6 +24,8 @@ import {
   credentialField,
   isExpired,
   MalformedCredentialError,
+  CHALLENGE_NONCE_KEY,
+  decodeJsonParam,
 } from "../src/core.js";
 
 test("challenge ids match the core spec's HMAC-SHA256 test vectors", async () => {
@@ -72,6 +74,32 @@ test("a challenge survives format -> parse unchanged, and its id verifies", asyn
   assert.equal(credentialField(ch), "Authorization");
   const alt = await createPaymentChallenge({ secretKey: "k".repeat(32), realm: "r", method: "gloam", intent: "charge", request: {}, paymentAuthorizationHeader: true });
   assert.equal(credentialField(alt), "Payment-Authorization");
+});
+
+test("two challenges for the same terms in the same millisecond get different ids", async () => {
+  // 17 December sweep: the id was the HMAC of the terms and the expiry alone, so two issued in one
+  // millisecond were the same challenge, and a server taking one payment per id served one payer only.
+  const at = new Date(Date.UTC(2030, 0, 1, 0, 0, 0, 123));
+  const terms = { secretKey: "k".repeat(32), realm: "api.example.com", method: "gloam", intent: "charge", request: { amount: "1000" }, expires: at };
+  const [a, b] = await Promise.all([createPaymentChallenge(terms), createPaymentChallenge(terms)]);
+  assert.equal(a.expires, b.expires, "the same expiry, to the millisecond");
+  assert.equal(a.requestB64, b.requestB64);
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.opaque, b.opaque);
+  const nonce = (ch: typeof a) => decodeJsonParam(ch.opaque!)[CHALLENGE_NONCE_KEY] as string;
+  assert.match(nonce(a), /^[A-Za-z0-9_-]{22}$/, "16 random bytes, base64url");
+  const ids = new Set<string>();
+  for (let i = 0; i < 200; i++) ids.add((await createPaymentChallenge(terms)).id);
+  assert.equal(ids.size, 200, "no two alike");
+  for (const ch of [a, b]) {
+    const [back] = parsePaymentChallenges(formatPaymentChallenge(ch));
+    assert.equal(await verifyChallengeId(back!, "k".repeat(32)), true, "each verifies as issued");
+    assert.equal(await verifyChallengeId({ ...back!, opaque: (ch === a ? b : a).opaque }, "k".repeat(32)), false, "another challenge's nonce breaks the id");
+  }
+  // The caller's opaque values are kept beside the nonce; the nonce is the library's own.
+  const withOrder = await createPaymentChallenge({ ...terms, opaque: { order: "o-1" } });
+  assert.equal(decodeJsonParam(withOrder.opaque!).order, "o-1");
+  await assert.rejects(createPaymentChallenge({ ...terms, opaque: { [CHALLENGE_NONCE_KEY]: "fixed" } }), /set by createPaymentChallenge/);
 });
 
 test("WWW-Authenticate with several schemes, joined fields, token68 and escapes", async () => {
