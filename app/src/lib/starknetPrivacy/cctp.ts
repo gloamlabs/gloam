@@ -169,6 +169,34 @@ export function cctpSourceByDomain(domain: number): CctpSource | null {
   return CCTP_SOURCES.find((s) => s.domain === domain) ?? null;
 }
 
+/** Solana's MessageTransmitterV2 program (CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC) as bytes32. */
+const SOLANA_MESSAGE_TRANSMITTER = "0xa65fc81ce19edcd2d2c340b02fa61be1d5badde1592833ddf92009d8cf685455";
+
+/**
+ * Whether `recipient` (an address, or CCTP's bytes32) is one a cash out to
+ * `dest` must never mint to: nothing, the USDC there (Circle mints it), or
+ * Circle's TokenMessengerV2 or MessageTransmitterV2 there. No one can move USDC
+ * out of any of them again. The same refusal a cash out to another chain makes
+ * through Relay (lib/cashOutCrossChain validCrossChainRecipient), plus Circle's
+ * own contracts (17 December sweep: Base's USDC contract was taken as a
+ * recipient). The pages, the client and the relay (cctpOut checkCctpBurn) ask.
+ */
+export function cctpRecipientRefused(dest: Pick<CctpSource, "kind" | "usdc" | "messenger">, recipient: string | bigint): boolean {
+  let v: bigint;
+  try {
+    v = BigInt(recipient);
+  } catch {
+    return true;
+  }
+  const contracts = dest.kind === "evm" ? [dest.usdc, EVM_TOKEN_MESSENGER_V2, EVM_MESSAGE_TRANSMITTER_V2] : [dest.usdc, dest.messenger, SOLANA_MESSAGE_TRANSMITTER];
+  return v === 0n || contracts.some((c) => BigInt(c) === v);
+}
+
+/** What a cash out to USDC's own contract or Circle's on `chain` is told. */
+export function cctpContractMessage(chain: string): string {
+  return `That's the USDC or Circle contract on ${chain}, not a wallet. USDC sent there could never be moved.`;
+}
+
 export function cctpSourceByChain(chainId: number): CctpSource | null {
   return CCTP_SOURCES.find((s) => s.chainId === chainId) ?? null;
 }
