@@ -262,7 +262,7 @@ export function rpcOverrideSources(env = process.env) {
 const unique = (list) => [...new Set(list)];
 
 export const CSP_CONNECT_SOURCES = unique([
-  ...(process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" ? ["https://horizon-testnet.stellar.org", "https://friendbot.stellar.org"] : []),
+  ...(process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" ? ["https://horizon-testnet.stellar.org", "https://friendbot.stellar.org", "https://soroban-testnet.stellar.org"] : []),
   "'self'",
   ...GLOAM_RPCS,
   ...elysiumConnectSources(),

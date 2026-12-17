@@ -1,0 +1,126 @@
+// The Stellar testnet account uses its own random backup, never a signature or a wallet secret.
+// HMAC domains separate deposits, spending change and receiving. The ticket wire format is
+// packages/sdk/src/receiveTag.ts v2, using portable primitives for Hermes without crypto.subtle.
+import { Networks } from "@stellar/stellar-sdk/base";
+import { gcm } from "@noble/ciphers/aes.js";
+import { p256 } from "@noble/curves/nist.js";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { concatBytes as join, bytesToHex, utf8ToBytes as utf8 } from "@noble/hashes/utils.js";
+import { base64urlnopad as b64 } from "@scure/base";
+import { TEST_VAULT as vault } from "./deployment";
+import { fromWord, toWord } from "./field";
+import { makeNote, type Note } from "./note";
+import type { History } from "./history";
+import { WalletError, validateAddress } from "../stellarWallet";
+
+const context = "gloam/stellar/testnet/v1/" + vault.contract + "/";
+const check = (scope: string, body: string) => bytesToHex(sha256(utf8(context + scope + "/" + body))).slice(0, 12);
+function wrap(scope: string, body: string) {
+  return body + "." + check(scope, body);
+}
+export function newBackup(address: string) {
+  const entropy = crypto.getRandomValues(new Uint8Array(32));
+  return wrap(validateAddress(address), "gst-key1." + b64.encode(entropy));
+}
+export function recipient(tag: string) {
+  const body = tag.trim().split(".")[1];
+  const invalid = new WalletError("Paste the full Stellar testnet receive code from the recipient.");
+  if (!body || body.length !== 1666 || tag.trim() !== wrap("receive", "gst1." + body)) throw invalid;
+  try {
+    const data = b64.decode(body);
+    const point = data.slice(0, 65);
+    if (data.length !== 1249 || point[0] !== 4 || !p256.utils.isValidPublicKey(point)) throw invalid;
+    return { point, kem: data.slice(65) };
+  } catch { throw invalid; }
+}
+
+function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: Uint8Array, ciphertext: Uint8Array) {
+  const info = join(utf8("gloam-pay-to-tag-v2"), ephem, point, sha256(ciphertext));
+  return hkdf(sha256, join(kem, shared.slice(1, 33)), undefined, info, 32);
+}
+
+export function openKeys(address: string, backup: string) {
+  const body = backup.trim().split(".")[1];
+  if (!body || !/^[\w-]{43}$/.test(body) || backup.trim() !== wrap(validateAddress(address), "gst-key1." + body))
+    throw new WalletError("Use the testnet backup for this Stellar account and vault.");
+  const seed = b64.decode(body);
+  const derive = (purpose: string, size = 32) => hkdf(sha256, seed, undefined, utf8(context + address + "/" + purpose), size);
+  const secret = (purpose: string) => fromWord(join(Uint8Array.of(0), derive(purpose, 31)));
+  const sk = derive("p256");
+  const point = p256.getPublicKey(sk, false);
+  const kem = ml_kem768.keygen(derive("mlkem", 64));
+  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)));
+  const deposit = (asset: string, amount: bigint, ordinal: number) =>
+    makeNote(amount, asset, secret("shield/" + asset + "/" + amount + "/" + ordinal));
+  const changeKey = (nullifier: bigint, payment: bigint) => secret("change/" + nullifier + "/" + payment);
+  // Same masked change IV technique as walletNotes.changeMemoIv. A fresh payment
+  // commitment and new ephemeral keys are used on every attempt.
+  const mask = (commitment: bigint, data: Uint8Array) =>
+    derive("iv/" + commitment, 12).map((b, i) => b ^ data[i]!);
+
+  function seal(note: Note, dest: string, change: bigint, remainder: bigint) {
+    if (remainder < 0n || remainder >= 1n << 96n) throw new WalletError("Change exceeds the testnet limit.");
+    const to = recipient(dest);
+    const ephemeral = p256.utils.randomSecretKey();
+    const pub = p256.getPublicKey(ephemeral, false);
+    const { cipherText, sharedSecret } = ml_kem768.encapsulate(to.kem);
+    const aes = hybrid(sharedSecret, p256.getSharedSecret(ephemeral, to.point, false), pub, to.point, cipherText);
+    const iv = mask(change, toWord(remainder).slice(20));
+    const plain = JSON.stringify({ v: 1, chain: "stellar", vault: vault.contract, asset: note.asset,
+      amount: String(note.amount), secret: String(note.secret) });
+    const cipher = gcm(aes, iv).encrypt(utf8(plain.padEnd(512, " ")));
+    return utf8("gloam2t." + b64.encode(join(Uint8Array.of(255, 2), pub, cipherText, iv, cipher)));
+  }
+
+  function recover(history: History) {
+    if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
+    const notes: Note[] = [];
+    // A replayed output with the same nullifier cannot be spent twice.
+    const seen = new Set<bigint>();
+    const assets = Object.values(vault.assets) as string[];
+    const add = (note: Note, index: number) => {
+      if (seen.has(note.nullifier) || history.spent.has(note.nullifier)) return;
+      if (!assets.includes(note.asset) || history.tree.leaf(index) !== note.commitment) return;
+      seen.add(note.nullifier);
+      notes.push({ ...note, index });
+    };
+    const counts = new Map<string, number>();
+    const events = new Map(history.events.map(e => [e.index, e]));
+    for (const { deposit: d, index } of history.events) {
+      if (!d || d.from !== address || !assets.includes(d.asset)) continue;
+      const id = d.asset + "/" + d.amount;
+      const ordinal = counts.get(id) ?? 0;
+      counts.set(id, ordinal + 1);
+      add(deposit(d.asset, d.amount, ordinal), index);
+    }
+    for (const { memo, commitment, index } of history.memos) {
+      const event = events.get(index);
+      if (event?.kind !== "transfer" || event.leaves[0] !== commitment) continue;
+      let raw: Uint8Array;
+      try {
+        const text = new TextDecoder().decode(memo);
+        if (!text.startsWith("gloam2t.")) continue;
+        raw = b64.decode(text.slice(8));
+      } catch { continue; }
+      if (raw[0] !== 255 || raw[1] !== 2 || raw.length < 1183) continue;
+      const iv = raw.slice(1155, 1167);
+      const value = fromWord(join(new Uint8Array(20), mask(event.leaves[1]!, iv)));
+      if (value > 0n && value <= 100000000n) {
+        for (const asset of assets) add(makeNote(value, asset, changeKey(event.nullifiers[0]!, commitment)), index + 1);
+      }
+      try {
+        const pub = raw.slice(2, 67), ct = raw.slice(67, 1155);
+        const aes = hybrid(ml_kem768.decapsulate(ct, kem.secretKey), p256.getSharedSecret(sk, pub, false), pub, point, ct);
+        const data = JSON.parse(new TextDecoder().decode(gcm(aes, iv).decrypt(raw.slice(1167))));
+        if (data?.v === 1 && data.chain === "stellar" && data.vault === vault.contract && assets.includes(data.asset)
+          && typeof data.amount === "string" && typeof data.secret === "string")
+          add(makeNote(BigInt(data.amount), data.asset, BigInt(data.secret)), index);
+      } catch { /* A public memo for someone else, or malformed. Never treat it as money. */ }
+    }
+    return notes;
+  }
+  return { tag, address, deposit, changeKey, seal, recover };
+}
+export type Keys = ReturnType<typeof openKeys>;

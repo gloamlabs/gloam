@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Networks } from "@stellar/stellar-sdk/base";
@@ -10,6 +11,8 @@ import { useStellarSession } from "@/lib/stellarSession";
 import type { StellarAccess } from "@/lib/stellarAccess";
 import { useStellarWallet } from "@/lib/useStellarWallet";
 import { connectFreighter } from "./freighter";
+
+const PrivatePanel = dynamic(() => import("./PrivatePanel"), { ssr: false });
 
 const button = "min-h-12 rounded-full bg-surface px-5 py-3 text-sm font-medium disabled:opacity-50";
 const primary = button + " !bg-foreground !text-background";
@@ -115,7 +118,11 @@ function Wallet({ session }: { session: StellarAccess | null }) {
           {busy && <p role="status" className="text-sm text-mute">{busy}</p>}
           {error && <p role="alert" className="text-sm">{error}</p>}
         </section>
-        <p className="mt-4 px-2 text-sm text-mute">Only use test funds. Never enter a secret key or recovery phrase.</p>
+        {view?.funds && view.kind !== "View only" && (
+          <PrivatePanel key={view.address} address={view.address} funds={view.funds}
+            session={view.kind === "Gloam" ? session : null} sign={view.sign} refresh={refresh} />
+        )}
+        <p className="mt-4 px-2 text-sm text-mute">Test funds only. Never enter your Stellar secret key or wallet seed phrase.</p>
       </div>
     </main>
   );
