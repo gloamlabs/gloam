@@ -31,7 +31,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
       stop();
       reject(new WalletError('Local proof unavailable. Check the connection and retry.'));
     };
-    const timer = setTimeout(fail, 120000);
+    const timer = setTimeout(fail, 240000);
     function stop() {
       clearTimeout(timer);
       signal.removeEventListener('abort', fail);
@@ -142,6 +142,9 @@ export function StellarPrivatePanel(props: PrivateProps) {
         </>
       ) : null}
       {p.busy ? <T announce tone="soft">{p.busy}</T> : null}
+      {task ? <Button label="Cancel proof and lock" kind="quiet" onPress={() => {
+        p.reset(); setReceiving(false); setCopy('Copy receive code');
+      }} /> : null}
       {p.info ? <T announce>{p.info}</T> : null}
       {p.error ? <T announce tone="danger">{p.error}</T> : null}
       {p.hash ? <Button label="Check transaction" kind="quiet" onPress={() => void Linking.openURL('https://stellar.expert/explorer/testnet/tx/' + p.hash)} /> : null}

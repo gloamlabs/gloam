@@ -1,7 +1,7 @@
 'use dom';
 
 import type { DOMProps } from 'expo/dom';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { base64 } from '@scure/base';
 import { loadFiles, proveLocal } from '@/lib/stellarPrivate/proofEngine';
 import type { Job } from '@/lib/stellarPrivate/prover';
@@ -13,11 +13,17 @@ export default function StellarProof({ job, finish }: {
   finish: (output: { proof: string; publicInputs: string[] } | null) => Promise<void>;
   dom?: DOMProps;
 }) {
+  // Expo sends the initial props again when the DOM announces it is ready.
+  // Reuse the same in-flight downloads without caching any witness or proof.
+  const loading = useRef<{ circuit: Job['circuit']; files: ReturnType<typeof loadFiles> } | null>(null);
   useEffect(() => {
     let closed = false;
     void (async () => {
       try {
-        const files = await loadFiles(job.circuit, 'https://www.gloam.trade/circuits');
+        if (loading.current?.circuit !== job.circuit) {
+          loading.current = { circuit: job.circuit, files: loadFiles(job.circuit, 'https://www.gloam.trade/circuits') };
+        }
+        const files = await loading.current.files;
         if (closed) return;
         const result = await proveLocal(job, files);
         if (!closed) await finish({ proof: base64.encode(result.proof), publicInputs: result.publicInputs });
