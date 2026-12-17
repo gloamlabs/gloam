@@ -1,3 +1,4 @@
+import type { ReadBatch } from "./recordBatch";
 import { Networks } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, isField } from "./field";
@@ -43,9 +44,9 @@ function same(a: unknown, b: unknown): boolean {
 // changed (withdrawals). Only publish a new snapshot after all checks pass.
 export function historyReader() {
   let previous: Snapshot | undefined;
-  return async (page: Page, signal?: AbortSignal): Promise<History> => {
+  return async (page: Page, signal?: AbortSignal, bulk?: ReadBatch): Promise<History> => {
     const prior = previous;
-    const next = await collect(page, prior, signal);
+    const next = await collect(page, prior, bulk, signal);
     ensureActive(signal);
     if (previous !== prior) throw new HistoryChanged("Stellar history changed during refresh.");
     previous = next;
@@ -57,7 +58,7 @@ export async function readHistory(page: Page): Promise<History> {
   return (await collect(page)).history;
 }
 
-async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Promise<Snapshot> {
+async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: AbortSignal): Promise<Snapshot> {
   let offset = 0, count = -1, expected = -1n, delta = 0;
   let next: Uint8Array = new Uint8Array(32);
   const records: unknown[] = [];
@@ -87,6 +88,20 @@ async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Prom
     const id = fromWord(cursor);
     valid(!seen.has(id) && (id === 0n) === (offset === count));
     seen.add(id);
+    if (bulk && !prior?.count && count - offset >= 16) {
+      const tail = await bulk(cursor, count - offset, signal);
+      ensureActive(signal);
+      if (tail) {
+        valid(tail.length === count - offset);
+        // A withdrawal may change the journal without changing the root.
+        const tip = await page(new Uint8Array(32));
+        ensureActive(signal);
+        if (!same(tip, [count, rootWord, records.slice(0, 8), next]))
+          throw new HistoryChanged("Stellar history changed. Refresh and try again.");
+        for (const row of tail) records.push(row);
+        offset = count;
+      }
+    }
   } while (offset < delta + (prior?.head.length ?? 0));
 
   // Rows are append-only, newest first. Match the whole previous tip across

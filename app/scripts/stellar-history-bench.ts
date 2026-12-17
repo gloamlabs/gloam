@@ -2,7 +2,9 @@
 // Timings exclude fixture generation, network latency and transaction proving.
 import { Keypair } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT as vault } from "../src/lib/stellarPrivate/deployment";
-import { fromWord, toWord } from "../src/lib/stellarPrivate/field";
+import { wireJournal } from "./stellar-history-batch";
+import { BATCH } from "../src/lib/stellarPrivate/recordBatch";
+import { toWord } from "../src/lib/stellarPrivate/field";
 import { newBackup, openKeys } from "../src/lib/stellarPrivate/keys";
 import { makeNote } from "../src/lib/stellarPrivate/note";
 import { NoteTree } from "../src/lib/stellarPrivate/tree";
@@ -14,7 +16,7 @@ function wallet() {
   return { address, backup, keys: openKeys(address, backup), ordinal: 0 };
 }
 
-export async function benchmark(sizes = [100, 1000, 5000], report: (line: string) => void = console.log) {
+export function* journals(sizes: number[]) {
   const a = wallet(),
     b = wallet(),
     other = wallet(),
@@ -64,17 +66,32 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
       rows.push(["Withdrawal", ++ledger, w(pay.nullifier), asset, target.address, pay.amount, 0n]);
       rows.push(["Withdrawal", ++ledger, w(change.nullifier), asset, sender.address, change.amount, 0n]);
     }
+    yield { rows, size, tree, ledger, a, b, asset, w };
+  }
+}
+
+export function fixture(sizes: number[]) {
+  const roots: bigint[] = [];
+  let records: unknown[][] = [];
+  for (const {rows, tree} of journals(sizes)) {
+    roots.push(tree.root());
+    records = rows;
+  }
+  return {rows: records, roots};
+}
+
+export async function benchmark(sizes = [100, 1000, 5000], report: (line: string) => void = console.log) {
+  for (const {rows, size, tree, ledger, a, b, asset, w} of journals(sizes)) {
+    const wire = wireJournal(rows);
     let pages = 0;
     let root = tree.root();
     const page = async (cursor: Uint8Array) => {
       pages++;
-      const end = Number(fromWord(cursor)) || rows.length;
-      const start = Math.max(0, end - 8);
-      return [rows.length, w(root), rows.slice(start, end).reverse(), w(BigInt(start))];
+      return wire.page(cursor, w(root));
     };
     const read = historyReader();
     const start = performance.now();
-    const history = await read(page);
+    const history = await read(page, undefined, wire.bulk);
     const parsed = performance.now();
     const payer = await openKeys(a.address, a.backup).replayAsync(history);
     const paid = performance.now();
@@ -85,7 +102,8 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
     if (
       history.tree.root() !== tree.root() ||
       history.spent.size !== (size * 4) / 5 ||
-      pages !== Math.ceil(size / 8) ||
+      pages !== 2 || wire.stats.indexes !== 1 || wire.stats.batches !== Math.ceil((size - 8) / BATCH) ||
+      wire.stats.peak !== Math.min(wire.stats.batches, 3) ||
       sends.length !== size / 50 ||
       received.length !== size / 50 ||
       payer.activity.length !== (size * 4) / 50 ||
@@ -96,7 +114,7 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
       throw Error("History mismatch");
     const coldPages = pages;
     const tick = performance.now();
-    const again = await read(page);
+    const again = await read(page, undefined, wire.bulk);
     const warmMs = performance.now() - tick;
     if (again !== history || pages !== coldPages + 1) throw Error("Unchanged refresh repeated the scan");
     const warmPages = pages - coldPages;
@@ -106,11 +124,11 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
     root = extra.root();
     rows.push(["Deposit", ledger + 1, index, w(root), w(n.commitment), a.address, asset, n.amount]);
     const before = performance.now();
-    const updated = await read(page);
+    const updated = await read(page, undefined, wire.bulk);
     const appendMs = performance.now() - before;
     const appendPages = pages - coldPages - warmPages;
     if (
-      appendPages !== 2 ||
+      appendPages !== 2 || wire.stats.indexes !== 1 ||
       updated.tree.root() !== root ||
       updated.events.length !== history.events.length + 1 ||
       history.tree.root() !== tree.root()
@@ -121,6 +139,9 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
       JSON.stringify({
         size,
         pages: coldPages,
+        batches: wire.stats.batches,
+        indexes: wire.stats.indexes,
+        concurrency: wire.stats.peak,
         warmPages,
         appendPages,
         appendMs: +appendMs.toFixed(2),

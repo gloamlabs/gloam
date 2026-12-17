@@ -83,9 +83,31 @@ and cursor permit reuse of the prior result. On append the reader checks the
 overlap, extends a copy of the tree, then replays the wallet over the updated
 history. The append timing measures tree verification only. A new unlock
 starts cold. No history or decrypted notes are saved by the cache.
-With 5,000 records a cold scan still needs 625 sequential pages. An unchanged
-refresh needs one and a single append needs two. The tests enforce page counts
-and correctness independently of the hardware.
+
+### Public record directory
+
+For 5,000 records a current directory gives two unsigned vault simulations
+and 25 direct Stellar RPC storage reads of up to 200 keys each, with at most
+three in flight. There is one separate GET to `/api/stellar/history-ids`.
+These counts exclude network identity, health checks and retries. An unchanged
+session reads one page and a single append takes two. The offline harness
+decodes generated XDR batches in reverse response order and checks the same
+payments and spent flags. It excludes HTTP latency and index construction.
+
+The directory lists public record IDs in oldest-first order. The client
+sends no wallet address or memo to the directory. Clients take the first cursor from the
+pinned vault and verify every requested contract key, derived ID, previous
+pointer down to zero, vault tip again and all original journal checks.
+A stale prefix costs extra pages. Missing or invalid batches fall back to
+ordinary contract reads, up to 625 pages at 5,000 records. Batching is for
+cold reads with at least 16 records left and at most 50,000 directory IDs.
+
+The server caches public IDs in memory and in the existing Redis cache when
+configured. After event retention expires it can resume a bounded walk of
+the permanent journal over successive requests. A 503 while warming is safe.
+Run `npx tsx --tsconfig tsconfig.json scripts/stellar-bulk-check.mts` for a
+read-only testnet comparison on a quiet journal of at least 24 records.
+
 
 Run both browser engines with Playwright Chromium and WebKit installed.
 

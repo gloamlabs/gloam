@@ -6,6 +6,7 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
 import { TEST_VAULT as vault } from "./deployment";
 import { toWord } from "./field";
+import { recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
 import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
@@ -68,7 +69,7 @@ async function snapshot(keys: Keys, signal?: AbortSignal) {
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
   const reader = sessions.get(keys) ?? historyReader();
   sessions.set(keys, reader);
-  const read = () => reader(async cursor => (await simulate(keys.address, "history", [bytes(cursor)], signal)).value, signal);
+  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal)).value, signal, recordBatch(server));
   try {
     return await read();
   } catch (err) {
