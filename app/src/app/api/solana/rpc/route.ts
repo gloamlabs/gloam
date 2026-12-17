@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { readCappedBody } from "@/lib/cspReport";
 import { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
-import { RINGS_RPC_MAX_BATCH, RINGS_RPC_MAX_BODY, ringsRpcCallAllowed } from "@/lib/solanaRings/proxyPolicy";
-import { heliusRpcUrl, rebroadcastRpcUrl, ringsProxyRate } from "@/lib/solanaRings/server";
+import { RINGS_RPC_MAX_BATCH, RINGS_RPC_MAX_BODY, RINGS_TX_METHODS, ringsRpcCallAllowed } from "@/lib/solanaRings/proxyPolicy";
+import { heliusRpcUrl, rebroadcastRpcUrl, ringsProxyRate, ringsProxySendBudget } from "@/lib/solanaRings/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,15 +53,24 @@ async function sendAgainPublicly(calls: Call[]): Promise<Reply[]> {
   }
 }
 
+/** A send or a simulation: it carries a signed transaction. */
+function isSend(c: Call): boolean {
+  return typeof c.method === "string" && RINGS_TX_METHODS.has(c.method);
+}
+
 /**
  * Gloam's Solana RPC for Privacy Rings: the browser and the SDK call this, and
- * it calls Helius with the key, which stays on the server. Same-origin pages
- * only, the methods in lib/solanaRings/proxyPolicy, rate limited per IP.
+ * it calls Helius with the key, which stays on the server. The methods in
+ * lib/solanaRings/proxyPolicy, rate limited per IP; a send or a simulation
+ * only of a Gloam transaction, with its own smaller budget per IP
+ * (lib/solanaRings/server ringsProxySendBudget).
  */
 export async function POST(req: Request) {
   if (!SOLANA_RINGS_ENABLED) return NextResponse.json({ error: "off" }, { status: 404, headers: NO_STORE });
   const upstream = heliusRpcUrl();
   if (!upstream) return NextResponse.json({ error: "not_configured" }, { status: 503, headers: NO_STORE });
+  // Refuses other sites' pages. A script or the SDK in Node sends no Sec-Fetch-Site and passes:
+  // what holds for them is the method list, the Gloam-only rule for sends and the budgets below.
   const site = req.headers.get("sec-fetch-site");
   if (site && site !== "same-origin") return NextResponse.json({ error: "forbidden" }, { status: 403, headers: NO_STORE });
   if (!/^application\/json\s*(;|$)/i.test(req.headers.get("content-type") ?? "")) {
@@ -94,8 +103,14 @@ export async function POST(req: Request) {
   }
 
   const allowed = items.filter((c) => c && typeof c === "object" && ringsRpcCallAllowed(c, SOLANA_RINGS_NETWORK));
-  const again = allowed.filter(isRebroadcast);
-  const toHelius = allowed.filter((c) => !isRebroadcast(c));
+  // Sends over this IP's budget are answered as rate limited (-32005: not sent); the rest of the batch is served.
+  const firstSends = allowed.filter((c) => isSend(c) && !isRebroadcast(c));
+  const repeats = allowed.filter(isRebroadcast);
+  const [sendsOk, repeatsOk] = await Promise.all([ringsProxySendBudget(req, "send", firstSends.length), ringsProxySendBudget(req, "resend", repeats.length)]);
+  const limited = new Set<Call>([...firstSends.slice(sendsOk), ...repeats.slice(repeatsOk)]);
+  const served = limited.size ? allowed.filter((c) => !limited.has(c)) : allowed;
+  const again = served.filter(isRebroadcast);
+  const toHelius = served.filter((c) => !isRebroadcast(c));
   const publicReplies = again.length ? sendAgainPublicly(again) : Promise.resolve([] as Reply[]);
   let answered: Reply[] = [];
   if (toHelius.length) {
@@ -144,9 +159,13 @@ export async function POST(req: Request) {
   answered = [...answered, ...(await publicReplies)];
   const byId = new Map(answered.map((r) => [JSON.stringify(r.id), r]));
   const replies = items.map((c) =>
-    allowed.includes(c)
-      ? (byId.get(JSON.stringify(c.id ?? null)) ?? fail(c.id, -32603, "No answer"))
-      : fail(c?.id, -32601, "Method not allowed")
+    limited.has(c)
+      ? fail(c.id, -32005, "Too many sends, rate limited")
+      : allowed.includes(c)
+        ? (byId.get(JSON.stringify(c.id ?? null)) ?? fail(c.id, -32603, "No answer"))
+        : c && typeof c === "object" && isSend(c)
+          ? fail(c.id, -32602, "Only Gloam transactions are sent through this proxy")
+          : fail(c?.id, -32601, "Method not allowed")
   );
   return NextResponse.json(batch ? replies : replies[0], { headers: NO_STORE });
 }

@@ -82,8 +82,19 @@ async function post(body: unknown, publicDown = false): Promise<{ status: number
     globalThis.fetch = realFetch;
   }
 }
-const again = (id: number) => ({ jsonrpc: "2.0", id, method: "sendTransaction", params: ["AAAA", { encoding: "base64", skipPreflight: true, maxRetries: 0 }] });
-const first = (id: number) => ({ jsonrpc: "2.0", id, method: "sendTransaction", params: ["AAAA", { encoding: "base64" }] });
+// A pool transaction: the proxy sends only Gloam's (selftest-solana-proxy-send).
+const poolTx = await (async () => {
+  const payer = await kit.generateKeyPairSigner();
+  const msg = kit.pipe(
+    kit.createTransactionMessage({ version: 0 }),
+    (m) => kit.setTransactionMessageFeePayer(payer.address, m),
+    (m) => kit.setTransactionMessageLifetimeUsingBlockhash({ blockhash: "11111111111111111111111111111111" as never, lastValidBlockHeight: 10n }, m),
+    (m) => kit.appendTransactionMessageInstructions([{ programAddress: "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW" as never, data: Uint8Array.of(16) }], m)
+  );
+  return Buffer.from(kit.getTransactionEncoder().encode(kit.compileTransaction(msg))).toString("base64");
+})();
+const again = (id: number) => ({ jsonrpc: "2.0", id, method: "sendTransaction", params: [poolTx, { encoding: "base64", skipPreflight: true, maxRetries: 0 }] });
+const first = (id: number) => ({ jsonrpc: "2.0", id, method: "sendTransaction", params: [poolTx, { encoding: "base64" }] });
 const read = (id: number) => ({ jsonrpc: "2.0", id, method: "getSlot", params: [] });
 
 {
