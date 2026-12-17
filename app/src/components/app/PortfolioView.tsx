@@ -60,6 +60,7 @@ import { AmountToggle } from "@/components/ui/AmountToggle";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { ActivityFeed } from "./ActivityFeed";
 import { FirstPaymentCard } from "./FirstPaymentCard";
+import { MobileBalanceView } from "./MobileBalanceView";
 import { RecoveryNudge } from "./RecoveryPanel";
 import { OnboardingCard } from "./OnboardingCard";
 import { MoveToNewVault } from "./MoveToNewVault";
@@ -742,6 +743,7 @@ export function PortfolioView() {
 
   return (
     <div className="space-y-4">
+      {!demo && !network.testnet && <MobileBalanceView totals={totals} loading={restoring || balanceSyncing} />}
       <OnboardingCard />
 
       {/* The private balance: one label, one estimate across every network, the eye, the
