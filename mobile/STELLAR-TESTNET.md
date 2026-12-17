@@ -38,14 +38,14 @@ This is a fresh vault. Keep old backups with the version that created them. Crea
 - Sends prefer one sufficient note, then the same-asset pair with the least change. Cash-out returns a whole note. For a combined send, shield 0.4 and 0.6 separately, then pay 0.7. Verify both staging transactions and preparation leave both notes unspent. Only settlement spends both and creates the recipient payment and 0.3 private change. If interrupted before settlement, refresh and review a new send. Staging and preparation may incur network fees.
 - After both cash-outs, lock and restore. Expand the selected asset's history. Expect two shields, one two-note send and one cash-out on the sender side. Expect receipt and cash-out on the recipient side. Check a new backup does not show someone else's history.
 - Public accounts sign the transactions. Deposits, withdrawals, fees, timing and signing accounts are visible. Transfers conceal the payment amount and recipient in the proof and encrypted memo. Timing and later cash-outs can reveal links.
-- The vault persists every successful balance change, including encrypted memos. The client reads eight rows per page, checks root and count, verifies each intermediate tree root and reconstructs activity locally. It does not need the rolling event feed. A changing snapshot gets one read-only retry. An incomplete snapshot blocks payments. Archived entries can require restoration. Testnet resets can erase everything. The [vault runbook](https://github.com/gloamtrade/gloam-stellar/tree/e2651232b4707d5dd1c7254a22043a735d615ba7/experiments/two-input) covers the read-only lifetime inventory. Test restoration after archival before launch.
+- The vault persists every successful balance change, including encrypted memos. The client reads eight rows per page, checks root and count, verifies each intermediate tree root and reconstructs activity locally. It does not need the rolling event feed. A changing snapshot gets one read-only retry. An incomplete snapshot blocks payments. Archived entries can require restoration. Testnet resets can erase everything. The [vault runbook](https://github.com/gloamtrade/gloam-stellar/tree/e2651232b4707d5dd1c7254a22043a735d615ba7/experiments/two-input) covers the read-only lifetime inventory. A live restoration drill remains outstanding.
 - Proofs use a web worker in the browser and a packaged Expo DOM component on the phone. Each verifies downloaded artifacts against the hashes in `pins.ts` before proving locally. Client code adapts [Gloam's Stellar client](https://github.com/gloamtrade/gloam-stellar/tree/80abe3f69c3ca2015dc2d3d67ad5c897f78ed358/tools/client), the Gloam PQ prover and the SDK's v2 encrypted payment format.
 
 ## Storage renewal
 
 The [testnet workflow](https://github.com/gloamtrade/gloam-stellar/actions/workflows/stellar-testnet-renewal.yml) is scheduled daily at 04:23 UTC on `pq-verifier`. It checks the vault, history, roots, spent and commitment markers and verifier dependencies. Entries below 500,000 remaining ledgers are extended toward 1,000,000 with a disposable Friendbot account. A second inventory checks the result.
 
-In `gloam-stellar/tools/client`, use Node 24 and run `node src/history-lifetime.ts` to inspect or `node src/history-lifetime.ts --auto-testnet` to renew due entries. Investigate a failed run promptly. Extension cannot recover an archived entry or survive a testnet reset. Rehearse restoration separately.
+In `gloam-stellar/tools/client`, use Node 24 and run `node src/history-lifetime.ts` to inspect or `node src/history-lifetime.ts --auto-testnet` to renew due entries. Investigate a failed run promptly. Extension cannot recover an archived entry or survive a testnet reset. The local restoration rehearsal is described below.
 
 ## Regression runs
 
@@ -72,3 +72,44 @@ Use `scripts/stellar-simulator.tsx` as an alternate entry only in an isolated te
 The harness shields 0.4 and 0.6, combines both for a payment of 0.7, checks change of 0.3, cashes out both sides and restores their histories. Look for `PASS` after the two activity sequences. [iOS XLM](https://stellar.expert/explorer/testnet/tx/eca9549076efa97aef790da0efae8c317db5dfdfdf7f3571a9e13a3e07b7573d) and [Android USDC](https://stellar.expert/explorer/testnet/tx/d0c0f27c11c0a42d24fde9cd93eeb60fbd8863011c99ec16cf5b8bacd135fd4e) settled on the two-input vault. Repeat with real devices and actual wallet approval before release.
 
 The standalone `stellarWasm.ts` mirrors the web SDK's proof backend, including its fresh randomness checks and witness cleanup. When syncing branches, keep both implementations aligned. To check all four pinned proofs offline set `STELLAR_CIRCUITS` to the absolute path of the web checkout's `app/public/circuits`, then run `npx tsx --test scripts/stellar-proofs.test.mts`.
+
+## Archive and scale checks
+
+Use the [protocol 30 archive rehearsal](https://github.com/gloamtrade/gloam-stellar/tree/3272ed536ceab3c1810e97a22ed13d803e5a9fd2/tools/archive-rehearsal)
+to capture a live inventory and exercise missing, partially expired and fully
+expired state locally. After the host passes, run
+`npx tsx scripts/stellar-history-snapshot.mts "$work/snapshot.json"` in this
+client with the same snapshot. It checks the pinned contract, page cursors,
+intermediate roots, spent and commitment counts and the one-page refresh.
+The rehearsal stages restored entries locally. A network restoration still
+needs a confirmed transaction and a fresh inventory.
+
+Run `npx tsx --test scripts/stellar-history.test.mts` for the offline 100 and
+1,000 record tests. The larger benchmark adds a 5,000 record case. Each
+five-record cycle has two deposits, a combined payment with an encrypted memo
+and two cash-outs. Every tenth cycle involves the measured wallets. This is
+generated load. Times exclude generation, network, transaction proving and UI.
+
+An unlocked wallet always fetches the tip. A matching count, root, head page
+and cursor permit reuse of the prior result. On append the reader checks the
+overlap, extends a copy of the tree, then replays the wallet over the updated
+history. The append timing measures tree verification only. A new unlock
+starts cold. No history or decrypted notes are saved by the cache.
+With 5,000 records a cold scan still needs 625 sequential pages. An unchanged
+refresh needs one and a single append needs two. The tests enforce page counts
+and correctness independently of the hardware.
+
+For the full run use `scripts/stellar-history-native.tsx` as the Expo entry
+point in a disposable release simulator or emulator build. For example, build
+the iOS JavaScript bundle with the following command.
+
+```sh
+dir=$(mktemp -d)
+NODE_ENV=production npx expo export:embed --platform ios --entry-file scripts/stellar-history-native.tsx --dev false --bundle-output "$dir/main.jsbundle" --assets-dest "$dir"
+```
+
+Use the Android platform and its index.android.bundle filename for Android.
+Install in a separate test app on a disposable simulator. Check the screen for
+all three sizes and Finished. This harness uses local generated records and no
+wallet or RPC. It is separate from the signed testnet harness. Do not ship it
+in a release or an over-the-air update.

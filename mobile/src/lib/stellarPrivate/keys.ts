@@ -13,6 +13,7 @@ import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, toWord } from "./field";
 import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
+import { ensureActive, scanBudget } from "./scanBudget";
 import type { History } from "./history";
 import { WalletError, validateAddress } from "../stellarWallet";
 
@@ -80,7 +81,7 @@ export function openKeys(address: string, backup: string) {
     return utf8("gloam2t." + b64.encode(join(Uint8Array.of(255, 2), pub, cipherText, iv, cipher)));
   }
 
-  function replay(history: History) {
+  function* replaySteps(history: History) {
     if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
     const owned = new Map<bigint, Note>();
     const activity: Activity[] = [];
@@ -96,6 +97,7 @@ export function openKeys(address: string, backup: string) {
     const counts = new Map<string, number>();
     const events = new Map(history.events.map(e => [e.index, e]));
     for (const { deposit: d, index, ledger } of history.events) {
+      yield;
       if (!d || d.from !== address || !assets.includes(d.asset)) continue;
       const id = d.asset + "/" + d.amount;
       const ordinal = counts.get(id) ?? 0;
@@ -105,6 +107,7 @@ export function openKeys(address: string, backup: string) {
     }
     const processed = new Set<number>();
     for (const { memo, commitment, index } of history.memos) {
+      yield;
       const event = events.get(index);
       if (!event || event.kind === "shield" || event.leaves[0] !== commitment || processed.has(index)) continue;
       let raw: Uint8Array;
@@ -143,6 +146,7 @@ export function openKeys(address: string, backup: string) {
       } catch { /* A public memo for someone else, or malformed. Never treat it as money. */ }
     }
     for (const row of history.withdrawals) {
+      yield;
       const input = owned.get(row.nullifier);
       if (input && input.asset === row.asset && input.amount === row.amount)
         activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee });
@@ -150,7 +154,24 @@ export function openKeys(address: string, backup: string) {
     const notes = [...owned.values()].filter(n => !history.spent.has(n.nullifier));
     return { notes, activity: activity.sort((a, b) => b.ledger - a.ledger) };
   }
+  function replay(history: History) {
+    const steps = replaySteps(history);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+  async function replayAsync(history: History, signal?: AbortSignal) {
+    ensureActive(signal);
+    const checkpoint = scanBudget(signal);
+    const steps = replaySteps(history);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      const pause = checkpoint();
+      if (pause) await pause;
+    }
+  }
   const recover = (history: History) => replay(history).notes;
-  return { tag, address, deposit, changeKey, seal, replay, recover };
+  return { tag, address, deposit, changeKey, seal, replay, replayAsync, recover };
 }
 export type Keys = ReturnType<typeof openKeys>;

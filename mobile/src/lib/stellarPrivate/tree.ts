@@ -28,6 +28,13 @@ export class NoteTree {
     return this.count;
   }
 
+  clone(): NoteTree {
+    const copy = new NoteTree();
+    this.levels.forEach((level, i) => { copy.levels[i] = new Map(level); });
+    copy.count = this.count;
+    return copy;
+  }
+
   /** Append a leaf; returns its index. */
   insert(leaf: bigint): number {
     const index = this.count;

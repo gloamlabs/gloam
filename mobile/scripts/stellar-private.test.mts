@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Keypair, Networks } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT as vault } from "../src/lib/stellarPrivate/deployment";
 import { display, parseAmount } from "../src/lib/stellarPrivate/flow";
-import { readHistory, type History } from "../src/lib/stellarPrivate/history";
+import { historyReader, readHistory, type History } from "../src/lib/stellarPrivate/history";
 import { newBackup, openKeys, recipient } from "../src/lib/stellarPrivate/keys";
 import { makeNote } from "../src/lib/stellarPrivate/note";
 import { poseidon3 } from "../src/lib/stellarPrivate/poseidon";
@@ -11,6 +11,7 @@ import { Prover } from "../src/lib/stellarPrivate/prover";
 import { maximum, selectNotes } from "../src/lib/stellarPrivate/selection";
 import { toWord } from "../src/lib/stellarPrivate/field";
 import { confirmOnce } from "../src/lib/stellarPrivate/confirmation";
+import { rpcRead } from "../src/lib/stellarPrivate/rpcRead";
 import { NoteTree } from "../src/lib/stellarPrivate/tree";
 
 const account = () => Keypair.random().publicKey();
@@ -122,6 +123,8 @@ test("persistent records reconstruct two-input payment, change and both withdraw
   rows.push(["Withdrawal", start + 4, toWord(change.nullifier), asset, from, 3n, 0n]);
   const final = await read();
   const outgoing = openKeys(from, a).replay(final);
+  assert.deepEqual(await payer.replayAsync(final), outgoing);
+  assert.deepEqual(await payee.replayAsync(final), payee.replay(final));
   assert.equal(outgoing.notes.length, 0);
   assert.deepEqual(outgoing.activity.map(r => [r.label, r.amount]),
     [["Cashed out", 3n], ["Sent", 7n], ["Shielded", 6n], ["Shielded", 4n]]);
@@ -188,4 +191,107 @@ test("confirmation refuses a different hash, failed payment, disconnect or unkno
     controller.abort();
     return {txHash:"local",status:"SUCCESS"};
   }, wait), /disconnected/);
+});
+
+test("unlocked history rechecks the tip, appends withdrawals and never publishes a failed refresh", async () => {
+  const read = historyReader(), from = account(), tree = new NoteTree();
+  const rows: unknown[][] = [];
+  let calls = 0;
+  const page = async (cursor: Uint8Array) => {
+    calls++;
+    const end = cursor[31] || rows.length, start = Math.max(0, end - 8);
+    return [rows.length, toWord(tree.root()), rows.slice(start, end).reverse(), toWord(BigInt(start))];
+  };
+  const deposit = () => {
+    const n = makeNote(3n, asset);
+    const index = tree.insert(n.commitment);
+    rows.push(["Deposit", vault.ledger + rows.length, index, toWord(tree.root()), toWord(n.commitment), from, asset, 3n]);
+    return n;
+  };
+  assert.equal((await read(page)).tree.size, 0);
+  const note = deposit();
+  for (let i = 1; i < 24; i++) deposit();
+  const initial = await read(page);
+  calls = 0;
+  assert.equal(await read(page), initial);
+  assert.equal(calls, 1);
+  calls = 0;
+  assert.notEqual(await historyReader()(page), initial);
+  assert.equal(calls, 3);
+
+  const row = ["Withdrawal", vault.ledger + rows.length, toWord(note.nullifier), asset, from, 3n, 0n];
+  rows.push(row);
+  calls = 0;
+  const after = await read(page);
+  assert.equal(calls, 2);
+  assert.equal(after.tree.root(), initial.tree.root());
+  assert.ok(after.spent.has(note.nullifier));
+  assert.ok(!initial.spent.has(note.nullifier));
+  rows.pop();
+  await assert.rejects(read(page), /history/);
+  rows.push([...row.slice(0, 5), 4n, 0n]);
+  await assert.rejects(read(page), /history/);
+  rows.pop();
+  rows.push(row);
+  await assert.rejects(read(async c => (await page(c)).slice(0, 3).concat([toWord(2n)])), /history/);
+  assert.equal(await read(page), after);
+
+  deposit();
+  rows.push(row);
+  await assert.rejects(read(page), /history/);
+  rows.pop();
+  assert.equal(after.tree.size, 24);
+  await assert.rejects(read(async c => {
+    if (c[31]) throw Error("Missing archive page");
+    return page(c);
+  }), /Missing archive/);
+  for (let i = 0; i < 7; i++) deposit();
+  const updated = await read(page);
+  assert.deepEqual(updated, await readHistory(page));
+  assert.equal(updated.tree.size, 32);
+});
+
+test("lock cancels both the paged scan and private replay without publishing the result", async () => {
+  const address = account(), keys = openKeys(address, newBackup(address));
+  const read = historyReader(), lock = new AbortController();
+  const page = async () => [0, toWord(new NoteTree().root()), [], toWord(0n)];
+  await assert.rejects(read(async () => {
+    lock.abort();
+    return page();
+  }, lock.signal), /disconnected/);
+  const good = await read(page);
+  await assert.rejects(keys.replayAsync(good, lock.signal), /disconnected/);
+  await assert.rejects(read(async () => { throw Error("Should never fetch"); }, lock.signal), /disconnected/);
+  assert.equal(await read(page), good);
+});
+
+test("unsigned reads retry transport failures only, stop at three and respect disconnect", async () => {
+  const waits: number[] = [];
+  const wait = async (ms: number) => { waits.push(ms); };
+  let attempts = 0;
+  const result = await rpcRead(async () => {
+    if (++attempts < 3) throw TypeError("Cannot convert undefined or null to object");
+    return { error: "Contract rejected the operation" };
+  }, undefined, wait);
+  assert.deepEqual(result, { error: "Contract rejected the operation" });
+  assert.deepEqual(waits, [750, 1500]);
+  attempts = 0;
+  await assert.rejects(rpcRead(async () => {
+    attempts++;
+    throw TypeError("empty");
+  }, undefined, wait), /empty/);
+  assert.equal(attempts, 3);
+  attempts = 0;
+  await assert.rejects(rpcRead(async () => {
+    attempts++;
+    throw Error("Wrong network");
+  }, undefined, wait), /Wrong network/);
+  assert.equal(attempts, 1);
+  const controller = new AbortController();
+  attempts = 0;
+  await assert.rejects(rpcRead(async () => {
+    attempts++;
+    throw Error("Preflight queue is full");
+  }, controller.signal, async () => controller.abort()), /disconnected/);
+  assert.equal(attempts, 1);
 });

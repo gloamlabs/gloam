@@ -1,13 +1,15 @@
 import {
-  Address, Networks, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Networks, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
 import { TEST_VAULT as vault } from "./deployment";
 import { toWord } from "./field";
+import { rpcRead } from "./rpcRead";
+import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
-import { HistoryChanged, readHistory } from "./history";
+import { HistoryChanged, historyReader, type History } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote } from "./note";
 import { poseidon3 } from "./poseidon";
@@ -43,26 +45,30 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
-function ensureActive(signal: AbortSignal) {
-  if (signal.aborted) throw new WalletError("Wallet disconnected.");
-}
-async function simulate(source: string, method: string, args: xdr.ScVal[] = []) {
-  const account = await server.getAccount(validateAddress(source));
+async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal) {
+  // History is an unsigned read. Every operation that can be submitted
+  // still needs the account's real sequence number.
+  const address = validateAddress(source);
+  const account = method === "history" ? new Account(address, "0") : await rpcRead(() => server.getAccount(address), signal);
   const tx = new TransactionBuilder(account, { networkPassphrase: Networks.TESTNET, fee: "1000" })
     .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: method, args }))
     .setTimeout(180).build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await rpcRead(() => server.simulateTransaction(tx), signal);
   if (rpc.Api.isSimulationError(sim) || rpc.Api.isSimulationRestore(sim) || !sim.result)
     throw new WalletError("Stellar couldn’t simulate " + method + ". Check the account, trustline and testnet vault, then refresh.");
   return { sim, tx, value: scValToNative(sim.result.retval) };
 }
 
-async function snapshot(source: string) {
-  const [network, health] = await Promise.all([server.getNetwork(), server.getHealth()]);
+const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
+async function snapshot(keys: Keys, signal?: AbortSignal) {
+  ensureActive(signal);
+  const [network, health] = await Promise.all([rpcRead(() => server.getNetwork(), signal), rpcRead(() => server.getHealth(), signal)]);
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
-  const read = () => readHistory(async cursor => (await simulate(source, "history", [bytes(cursor)])).value);
+  const reader = sessions.get(keys) ?? historyReader();
+  sessions.set(keys, reader);
+  const read = () => reader(async cursor => (await simulate(keys.address, "history", [bytes(cursor)], signal)).value, signal);
   try {
     return await read();
   } catch (err) {
@@ -80,8 +86,17 @@ export async function outcome(hash: string, expiry: number) {
   return "unknown";
 }
 
-export async function statement(keys: Keys) {
-  return keys.replay(await snapshot(keys.address));
+const statements = new WeakMap<Keys, { history: History; view: ReturnType<Keys["replay"]> }>();
+async function viewFor(keys: Keys, history: History, signal?: AbortSignal) {
+  ensureActive(signal);
+  const cached = statements.get(keys);
+  const view = cached?.history === history ? cached.view : await keys.replayAsync(history, signal);
+  statements.set(keys, { history, view });
+  return view;
+}
+export async function statement(keys: Keys, signal?: AbortSignal) {
+  const view = await viewFor(keys, await snapshot(keys, signal), signal);
+  return { notes: view.notes.map(n => ({ ...n })), activity: view.activity.map(e => ({ ...e })) };
 }
 
 export async function scan(keys: Keys) {
@@ -92,7 +107,7 @@ async function submit(request: Request, sign: SignTrust, method: "shield" | "sta
   const { keys: { address }, signal, progress, pending } = request;
   ensureActive(signal);
   progress("Checking " + method + " on testnet…");
-  const { sim, tx } = await simulate(address, method, args);
+  const { sim, tx } = await simulate(address, method, args, signal);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
   // Test XLM only. Persistent payment rows include the full encrypted memo.
   const feeLimit = method === "transfer" || method === "settle2" ? 20000000n
@@ -128,7 +143,7 @@ export async function execute(request: Request, sign: SignTrust) {
   if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? cap : assetLimit)) throw new WalletError("Invalid testnet amount or asset.");
   ensureActive(signal);
   progress("Checking vault history…");
-  const history = await snapshot(address);
+  const history = await snapshot(keys, signal);
   const prover = new Prover(request.prove);
   ensureActive(signal);
   progress("Creating and checking a proof on this device…");
@@ -138,7 +153,7 @@ export async function execute(request: Request, sign: SignTrust) {
     const { proof } = await prover.shield(note);
     return submit(request, sign, "shield", [addr(address), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
-  const available = keys.recover(history).filter(n => n.asset === asset);
+  const available = (await viewFor(keys, history, signal)).notes.filter(n => n.asset === asset);
   const selected = intent.kind === "cash"
     ? available.filter(n => n.commitment === intent.commitment && n.amount === amount)
     : selectNotes(available, asset, amount);
@@ -148,7 +163,7 @@ export async function execute(request: Request, sign: SignTrust) {
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
   if (intent.kind === "cash") {
-    const { value } = await simulate(address, "fee");
+    const { value } = await simulate(address, "fee", [], signal);
     if (value.bps !== 0) throw new WalletError("Unexpected vault withdrawal fee.");
     const { proof } = await prover.unshield({ root, note, path, recipient: address });
     const parts = await stage(request, sign, proof);
