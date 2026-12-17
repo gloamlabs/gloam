@@ -66,6 +66,14 @@ test("Solana remains selected when navigating to Pay from the phone tabs", async
   const header = page.locator("header.gl-mobilebar");
   const active = header.getByRole("button", { name: /^Network: Solana/ });
   await expect(active).toBeVisible();
+  await active.click();
+  const menu = page.getByRole("menu", { name: "Select network" });
+  const selected = menu.getByRole("menuitemradio", { name: /^Solana / });
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toHaveAttribute("aria-checked", "true");
+  await expect(selected.locator("..")).toContainText("Network privacy pool");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
   const icons = page.locator('aside[aria-labelledby="sol-assets-title"] li img');
   await expect(icons.first()).toBeVisible();
   await icons.last().scrollIntoViewIfNeeded();

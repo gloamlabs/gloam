@@ -22,8 +22,8 @@
  *    kept seed; Sign out forgets both; a wallet that switches accounts signs out,
  *    even mid-send (the sign out waits for the send, never drops).
  *  - lib/networks: the mainnets in the order the menu lists them (Robinhood
- *    Chain, Base, BNB Chain, Tempo, Ethereum, Elysium), Solana's slot right
- *    after Base, and the menu putting it there.
+ *    Chain, Base, BNB Chain, Tempo, Ethereum, Elysium), Solana's slot in flat lists,
+ *    and its own pool group in the network menu.
  *
  * BNB Chain is switched on for this run with placeholder values; nothing reaches a host.
  *
@@ -283,7 +283,12 @@ function idb() {
   ok(nets.solanaSlot(mainnets as never) === 2, "Solana right after Base");
   ok(nets.solanaSlot(["robinhood-mainnet", "tempo-mainnet"]) === 1 && nets.solanaSlot(["tempo-mainnet"]) === 0, "after Robinhood Chain without Base, first without either");
   const picker = readFileSync(new URL("../src/components/app/NetworkSelector.tsx", import.meta.url), "utf8");
-  ok(/solanaSlot\(list\.map\(\(n\) => n\.key\)\)/.test(picker) && /groupRows\(group\.title, group\.list\)/.test(picker), "the menu puts Solana's row at its slot");
+  ok(picker.includes('SOLANA_RINGS_ENABLED && title === SOLANA_GROUP) pool.push("solana")'),
+    "only the enabled Solana environment gets a pool row");
+  ok(picker.includes('hint: "Owner-only proofs", rows: list') && picker.includes('hint: "Network privacy pool", rows: pool'),
+    "the picker separates owner proofs from network pools");
+  ok(picker.includes('privacyGroups(title, list)') && picker.includes('group.rows.map(') && picker.includes('onClick={pickSolana}'),
+    "the menu renders the grouped rows with a selectable Solana entry");
 }
 
 console.log(`\nselftest-solana-opened: ${pass} checks passed`);
