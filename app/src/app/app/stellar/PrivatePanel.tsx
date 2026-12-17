@@ -44,11 +44,12 @@ export default function PrivatePanel(props: PrivateProps) {
           <h3 className="text-2xl font-light">{label[review.kind]} {display(review.amount)} {review.symbol}</h3>
           <p className={muted}>{review.kind === "shield" ? "From this public account into your private testnet balance." :
             review.kind === "cash" ? "The whole note goes to your connected public account." :
+            review.kind === "secure" ? "Moves this payment into a note only your backup can spend. Until it lands, the sender can still take it back." :
             "To this Stellar receive code. Any change returns to your private balance."}</p>
-          <p className="break-all font-mono text-xs">{review.kind === "send"
-            ? review.tag.slice(0, 20) + "…" + review.tag.slice(-20) : props.address}</p>
+          {review.kind !== "secure" && <p className="break-all font-mono text-xs">{review.kind === "send"
+            ? review.tag.slice(0, 20) + "…" + review.tag.slice(-20) : props.address}</p>}
           <p className={muted}>{p.fees} No vault fee.</p>
-          <button className={primary} disabled={!!p.busy} onClick={p.confirm}>Confirm {label[review.kind].toLowerCase()}</button>
+          <button className={primary} disabled={!!p.busy} onClick={p.confirm}>{review.kind === "secure" ? "Secure payment" : "Confirm " + label[review.kind].toLowerCase()}</button>
           <button className={secondary} disabled={!!p.busy} onClick={p.edit}>Edit</button>
         </>
       ) : !p.busy && (
@@ -60,10 +61,18 @@ export default function PrivatePanel(props: PrivateProps) {
                 <div className="flex gap-1">{(["XLM", "USDC"] as const).map(s =>
                   <button key={s} className={secondary + " aria-pressed:!bg-foreground aria-pressed:!text-background"} aria-pressed={p.symbol === s} onClick={() => p.choose(p.mode, s)}>{s}</button>)}</div>
               </div>
+              {p.incoming.length > 0 && (
+                <div className="space-y-2 rounded-xl border border-line p-3 text-sm">
+                  <p className="font-medium tabular-nums">Received, not secured · {p.incomingTotal} {p.symbol}</p>
+                  <p className="text-mute">{p.legacy ? "The sender can take these back until you cash them out." :
+                    "The sender can take these back until you secure them. Securing moves each one into a note only your backup can spend."}</p>
+                  {!p.legacy && p.incoming.map(n => <button className={secondary + " w-full"} key={String(n.commitment)} onClick={() => p.secure(n)}>Secure {display(n.amount)} {p.symbol} · #{n.index}</button>)}
+                </div>
+              )}
               {p.legacy ? <p className={muted}>Previous testnet vault. Cash out each note, then lock and create a new backup to use the new vault.</p> : <>
               <details className="rounded-xl bg-surface p-3 text-sm">
                 <summary className="cursor-pointer font-medium">Receive privately</summary>
-                <p className="my-2">Share this code with the payer. Refresh after they send.</p>
+                <p className="my-2">Share this code with the payer. Refresh after they send, then secure the payment.</p>
                 <textarea aria-label="Private receive code" readOnly className={field + " text-sm"} rows={2} value={p.tag} onFocus={e => e.target.select()} />
                 <button className="min-h-11 underline" onClick={async () => {
                   try { await navigator.clipboard.writeText(p.tag!); setCopied("Copied"); }
@@ -76,8 +85,9 @@ export default function PrivatePanel(props: PrivateProps) {
               </>}
               {p.mode === "cash" ? (
                 <>
-                  <p className={muted}>{p.available.length ? "Choose a whole note to return to your public wallet." : "No spendable notes in this asset."}</p>
-                  {p.available.map(n => <button className={secondary + " w-full"} key={String(n.commitment)} onClick={() => p.prepare(n)}>Cash out {display(n.amount)} {p.symbol} · #{n.index}</button>)}
+                  <p className={muted}>{p.available.length + p.incoming.length ? "Choose a whole note to return to your public wallet." : "No spendable notes in this asset."}</p>
+                  {[...p.available, ...p.incoming].map(n => <button className={secondary + " w-full"} key={String(n.commitment)} onClick={() => p.prepare(n)}>
+                    Cash out {display(n.amount)} {p.symbol} · #{n.index}{p.incoming.includes(n) && " · not secured"}</button>)}
                 </>
               ) : (
                 <>
@@ -101,7 +111,7 @@ export default function PrivatePanel(props: PrivateProps) {
               {p.activity.length ? "Hide history" : p.symbol + " history · " + p.historyCount}
             </button>
             {p.activity.map((row, i) => <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-              <div><span>{row.label}{row.inputs === 2 && " · 2 notes"}</span><p className="text-xs text-mute">Ledger {row.ledger}</p></div>
+              <div><span>{row.label}{row.inputs === 2 && " · 2 notes"}{row.status === "open" && " · not secured"}{row.status === "taken back" && " · taken back by the sender"}</span><p className="text-xs text-mute">Ledger {row.ledger}</p></div>
               <span className="tabular-nums">{display(row.amount)} {p.symbol}</span>
             </div>)}
             {p.activity.length > 0 && p.activity.length < p.historyCount && <button className={secondary} onClick={p.more}>Show older</button>}
