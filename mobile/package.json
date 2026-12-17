@@ -5,8 +5,12 @@
   "dependencies": {
     "@expo/ui": "~58.0.30",
     "@invertase/react-native-apple-authentication": "^2.5.1",
+    "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "^1.8.0",
+    "@noble/post-quantum": "0.7.1",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@scure/base": "1.2.6",
     "@stellar/stellar-sdk": "17.5.0",
     "@turnkey/core": "^2.15.0",
     "@turnkey/react-native-wallet-kit": "^2.7.0",

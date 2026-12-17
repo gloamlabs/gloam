@@ -121,20 +121,47 @@ export async function enableEmbedded(session: StellarSession, address: string, s
   const current = (await session.refresh()).find(w => w.walletId === session.wallet.walletId);
   check(current && account(current) === address, "Gloam wallet changed. Reconnect.");
   return enableUsdc(address, signal, async (envelope, hash) => {
-    const signature = await session.client.signRawPayload({
-      organizationId: session.organizationId, signWith: address, payload: hash,
-      encoding: "PAYLOAD_ENCODING_HEXADECIMAL", hashFunction: "HASH_FUNCTION_NOT_APPLICABLE",
-    });
-    const tx = new Transaction(envelope, Networks.TESTNET);
-    tx.signatures.push(new xdr.DecoratedSignature({
-      hint: Keypair.fromPublicKey(address).signatureHint(),
-      signature: new Uint8Array([...part(signature.r), ...part(signature.s)]),
-    }));
-    return tx.toXDR();
+    return signHash(session, address, envelope, hash);
   });
 }
 
-// Only a locally built testnet trustline can reach the signer or the submit endpoint.
+async function signHash(session: StellarSession, address: string, envelope: string, hash: string) {
+  const signature = await session.client.signRawPayload({
+    organizationId: session.organizationId, signWith: address, payload: hash,
+    encoding: "PAYLOAD_ENCODING_HEXADECIMAL", hashFunction: "HASH_FUNCTION_NOT_APPLICABLE",
+  });
+  const tx = new Transaction(envelope, Networks.TESTNET);
+  tx.signatures.push(new xdr.DecoratedSignature({
+    hint: Keypair.fromPublicKey(address).signatureHint(),
+    signature: new Uint8Array([...part(signature.r), ...part(signature.s)]),
+  }));
+  return tx.toXDR();
+}
+
+// Only locally constructed vault operations can request an embedded signature.
+export async function privateEmbedded(session: StellarSession, request: import("./stellarPrivate/flow").Request) {
+  const { execute } = await import("./stellarPrivate/flow");
+  const { signal, keys: { address } } = request;
+  return execute(request, async (envelope, hash) => {
+    live(signal);
+    const current = (await session.refresh()).find(w => w.walletId === session.wallet.walletId);
+    check(current && account(current) === address, "Gloam wallet changed. Reconnect.");
+    live(signal);
+    return signHash(session, address, envelope, hash);
+  });
+}
+
+export async function verifiedSignature(tx: Transaction, address: string, signal: AbortSignal, sign: SignTrust) {
+  live(signal);
+  const hash = hex(tx.hash());
+  const signed = new Transaction(await sign(tx.toXDR(), hash, signal), Networks.TESTNET);
+  const key = Keypair.fromPublicKey(address);
+  check(hex(signed.hash()) === hash && signed.signatures.length === 1 &&
+    hex(signed.signatures[0].hint.value) === hex(key.signatureHint()) &&
+    key.verify(tx.hash(), signed.signatures[0].signature), "Wallet signature or transaction did not match. Reconnect.");
+  live(signal);
+  return { signed, hash };
+}
 export async function enableUsdc(address: string, signal: AbortSignal, sign: SignTrust) {
   const before = await balances(address, signal);
   check(before, "Activate this testnet account first.");
@@ -142,14 +169,7 @@ export async function enableUsdc(address: string, signal: AbortSignal, sign: Sig
   const tx = new TransactionBuilder(new Account(address, before.sequence), {
     networkPassphrase: Networks.TESTNET, fee: "100",
   }).addOperation(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) })).setTimeout(120).build();
-  const hash = hex(tx.hash());
-  live(signal);
-  const signed = new Transaction(await sign(tx.toXDR(), hash, signal), Networks.TESTNET);
-  const key = Keypair.fromPublicKey(address);
-  check(hex(signed.hash()) === hash && signed.signatures.length === 1 &&
-    hex(signed.signatures[0].hint.value) === hex(key.signatureHint()) &&
-    key.verify(tx.hash(), signed.signatures[0].signature), "Wallet signature or transaction did not match. Reconnect.");
-  live(signal);
+  const { signed, hash } = await verifiedSignature(tx, address, signal, sign);
   const result = await request(HORIZON + "/transactions", signal, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: "tx=" + encodeURIComponent(signed.toXDR()),

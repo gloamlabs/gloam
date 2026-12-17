@@ -1,0 +1,151 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { base64 } from '@scure/base';
+import * as Clipboard from 'expo-clipboard';
+import { useState } from 'react';
+import { Linking, TextInput, View } from 'react-native';
+
+import { Button } from '@/components/Button';
+import { T } from '@/components/T';
+import StellarProof from '@/components/StellarProof';
+import { label, usePrivate, type PrivateProps } from '@/lib/stellarPrivate/usePrivate';
+import { display } from '@/lib/stellarPrivate/flow';
+import type { Job, RunProof } from '@/lib/stellarPrivate/prover';
+import { WalletError } from '@/lib/stellarWallet';
+import { confirmWithBiometrics } from '@/security/biometrics';
+import { useSession } from '@/session';
+import { usePalette } from '@/theme';
+
+type Task = {
+  job: Job;
+  finish: (result: { proof: string; publicInputs: string[] } | null) => Promise<void>;
+};
+
+export function StellarPrivatePanel(props: PrivateProps) {
+  const colors = usePalette();
+  const { prefs } = useSession();
+  const [task, setTask] = useState<Task | null>(null);
+  const [copy, setCopy] = useState('Copy receive code');
+  const [receiving, setReceiving] = useState(false);
+  const prove = (signal: AbortSignal): RunProof => async job => new Promise((resolve, reject) => {
+    const fail = () => {
+      stop();
+      reject(new WalletError('Local proof unavailable. Check the connection and retry.'));
+    };
+    const timer = setTimeout(fail, 120000);
+    function stop() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', fail);
+      setTask(null);
+    }
+    if (signal.aborted) return fail();
+    signal.addEventListener('abort', fail, { once: true });
+    setTask({ job, finish: async result => {
+      if (!result || signal.aborted) return fail();
+      try {
+        const proof = base64.decode(result.proof);
+        stop();
+        resolve({ proof, publicInputs: result.publicInputs });
+      } catch { fail(); }
+    } });
+  });
+  const p = usePrivate(props, {
+    prove,
+    load: key => AsyncStorage.getItem(key),
+    store: async (key, value) => {
+      if (value === null) await AsyncStorage.removeItem(key);
+      else await AsyncStorage.setItem(key, value);
+    },
+    authorize: async () => !prefs.faceId || await confirmWithBiometrics('Approve the Stellar testnet payment'),
+  });
+  const input = { color: colors.text, fontSize: 16, padding: 14, borderRadius: 16, backgroundColor: colors.surface };
+  const review = p.review;
+  return (
+    <View style={{ paddingTop: 20, borderTopWidth: 1, borderColor: colors.line, gap: 14 }}>
+      <T size={23} weight="medium">Private payments</T>
+      {task ? <View pointerEvents="none" style={{ width: 1, height: 1, overflow: 'hidden', opacity: 0 }}>
+        <StellarProof job={task.job} finish={task.finish} dom={{ style: { width: 1, height: 1 } }} />
+      </View> : null}
+      {!p.tag ? p.backup ? (
+        <>
+          <T tone="soft">Save this testnet backup in a password manager. It lets anyone spend your notes. You’ll need it after closing this screen.</T>
+          <T selectable>{p.backup}</T>
+          <Button label="I saved my backup" onPress={p.saved} />
+          <Button label="Cancel" kind="quiet" onPress={p.reset} />
+        </>
+      ) : (
+        <>
+          <T tone="soft">Use the same Stellar testnet backup on desktop and phone. Gloam sign-in alone won’t restore your private funds.</T>
+          <TextInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Stellar testnet backup"
+            placeholder="gst-key1.…" secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" value={p.entry} onChangeText={p.setEntry} />
+          {p.entry ? <Button label="Unlock private notes" busy={!!p.busy} onPress={p.reload} />
+            : <Button label="Create private backup" busy={!!p.busy} onPress={p.create} />}
+        </>
+      ) : review ? (
+        <>
+          <T size={22}>{label[review.kind]} {display(review.amount)} {review.symbol}</T>
+          <T tone="soft">{review.kind === 'shield' ? 'From your public wallet into a private note.' :
+            review.kind === 'cash' ? 'Return this whole note to your public wallet.' : 'To this receive code. Change returns to your private balance.'}</T>
+          <T size={14}>{review.kind === 'send' ? review.tag.slice(0, 20) + '…' + review.tag.slice(-20) : props.address}</T>
+          <T size={14} tone="soft">{review.kind === 'shield' ? 'One transaction.' : 'Two transactions to stage and settle.'} Network fee limit of 0.25 test XLM each. No vault fee.</T>
+          <Button label={'Confirm ' + label[review.kind].toLowerCase()} busy={!!p.busy} onPress={p.confirm} />
+          <Button label="Edit" kind="quiet" busy={!!p.busy} onPress={p.edit} />
+        </>
+      ) : !p.busy ? (
+        <>
+          {p.notes ? (
+            <>
+              <T size={30} weight="light">{p.total} {p.symbol}</T>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                {(['XLM', 'USDC'] as const).map(s => (
+                  <Button key={s} flex label={s} kind={s === p.symbol ? 'primary' : 'secondary'} onPress={() => p.choose(p.mode, s)} />
+                ))}
+              </View>
+              <Button kind="secondary" label={receiving ? 'Hide receive code' : 'Receive privately'} onPress={() => setReceiving(!receiving)} />
+              {receiving ? (
+                <>
+                  <T size={14} tone="soft">Share this code with the payer. Refresh after they send.</T>
+                  <TextInput accessibilityLabel="Receive code" editable={false} multiline value={p.tag} style={[input, { height: 76 }]} />
+                  <Button kind="quiet" label={copy} onPress={async () => {
+                    try { setCopy(await Clipboard.setStringAsync(p.tag!) ? 'Copied' : 'Copy failed'); }
+                    catch { setCopy('Copy failed'); }
+                  }} />
+                </>
+              ) : null}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {(['shield', 'send', 'cash'] as const).map(m => (
+                  <Button key={m} label={label[m]} kind={m === p.mode ? 'primary' : 'secondary'} onPress={() => p.choose(m, p.symbol)} />
+                ))}
+              </View>
+              {p.mode === 'cash' ? (
+                <>
+                  <T tone="soft">{p.available.length ? 'Choose one note to cash out.' : 'No spendable notes in this asset.'}</T>
+                  {p.available.map(n => <Button key={String(n.commitment)} label={'Cash out ' + display(n.amount) + ' ' + p.symbol + ' · #' + n.index} onPress={() => p.prepare(n)} />)}
+                </>
+              ) : (
+                <>
+                  {p.mode === 'send' ? (
+                    <>
+                      <TextInput style={[input, { height: 78 }]} placeholderTextColor={colors.textSoft} accessibilityLabel="Recipient code"
+                        placeholder="Recipient’s gst1.… code" multiline autoCapitalize="none" autoCorrect={false} value={p.to} onChangeText={p.setTo} />
+                      <T size={14} tone="soft">Maximum from one note · {display(p.available.reduce((max, n) => n.amount > max ? n.amount : max, 0n))} {p.symbol}</T>
+                    </>
+                  ) : null}
+                  <TextInput style={input} placeholderTextColor={colors.textSoft} accessibilityLabel="Amount" placeholder={'0.00 ' + p.symbol}
+                    keyboardType="decimal-pad" value={p.amount} onChangeText={v => p.setAmount(v.replace(',', '.'))} />
+                  <Button label={'Review ' + label[p.mode].toLowerCase()} onPress={() => p.prepare()} />
+                </>
+              )}
+            </>
+          ) : null}
+          <Button kind="secondary" label="Refresh notes" onPress={p.reload} />
+          <Button kind="quiet" label="Lock private notes" onPress={() => { p.reset(); setReceiving(false); setCopy('Copy receive code'); }} />
+        </>
+      ) : null}
+      {p.busy ? <T announce tone="soft">{p.busy}</T> : null}
+      {p.info ? <T announce>{p.info}</T> : null}
+      {p.error ? <T announce tone="danger">{p.error}</T> : null}
+      {p.hash ? <Button label="Check transaction" kind="quiet" onPress={() => void Linking.openURL('https://stellar.expert/explorer/testnet/tx/' + p.hash)} /> : null}
+      <T size={14} tone="soft">Testnet only. Deposits, cash-outs and signing accounts are public. Private sends hide the amount and recipient. Recovery needs complete vault history and can stop after a reset or history expiry.</T>
+    </View>
+  );
+}

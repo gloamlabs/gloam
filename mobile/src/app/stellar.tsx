@@ -5,6 +5,7 @@ import { ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/Auth';
+import { StellarPrivatePanel } from '@/components/StellarPrivatePanel';
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
 import type { StellarAccess } from '@/lib/stellarAccess';
@@ -94,6 +95,9 @@ function Wallet({ session }: { session: StellarAccess | null }) {
           <Button kind="quiet" label="Disconnect" onPress={() => { disconnect(); setCopy('Copy address'); }} />
         </>
       )}
+      {view?.kind === 'Gloam' && session && view.funds ? (
+        <StellarPrivatePanel key={view.address} address={view.address} funds={view.funds} session={session} refresh={refresh} />
+      ) : null}
       {busy ? <T announce tone="soft">{busy}</T> : null}
       {error ? <T announce tone="danger">{error}</T> : null}
     </ScrollView>
