@@ -277,6 +277,27 @@ const refused = (d: CctpBurnDecision, reason: string, msg: string) => eq(d.ok ? 
   };
   refused(check(withArg(4, "0x100000000")), "recipient", "a recipient wider than an EVM address");
   refused(check(outside(calls({ recipient: "0x" + "0".repeat(40) }))), "recipient", "no recipient");
+  // 17 December sweep: Base's USDC contract passed as the recipient, and Circle would mint where no one can move it.
+  for (const dest of out.CCTP_DESTINATIONS.filter((d) => d.kind === "evm")) {
+    for (const [what, addr] of [
+      ["its USDC", dest.usdc],
+      ["Circle's TokenMessengerV2", cctp.EVM_TOKEN_MESSENGER_V2],
+      ["Circle's MessageTransmitterV2", cctp.EVM_MESSAGE_TRANSMITTER_V2],
+    ] as const) {
+      ok(cctp.cctpRecipientRefused(dest, addr) && cctp.cctpRecipientRefused(dest, addr.toUpperCase().replace("0X", "0x")), `${dest.name}: ${what} is refused as a recipient, in any case`);
+      refused(check(outside(calls({ domain: dest.domain, recipient: addr }))), "recipient_contract", `the relay refuses a burn to ${dest.name} minting to ${what}`);
+    }
+    ok(!cctp.cctpRecipientRefused(dest, RECIPIENT), `${dest.name}: a wallet passes`);
+  }
+  {
+    const base = out.cctpDestinationByChain(8453)!;
+    const eth = out.cctpDestinationByChain(1)!;
+    ok(!cctp.cctpRecipientRefused(eth, base.usdc), "another chain's USDC address is only refused there (on Ethereum it is just an address)");
+    const sol = out.cctpDestinationByDomain(5)!;
+    ok(cctp.cctpRecipientRefused(sol, sol.usdc) && cctp.cctpRecipientRefused(sol, sol.messenger), "Solana: the USDC mint and Circle's minter program are refused");
+    ok(cctp.cctpRecipientRefused(sol, "0xa65fc81ce19edcd2d2c340b02fa61be1d5badde1592833ddf92009d8cf685455"), "and its MessageTransmitterV2 program");
+    ok(cctp.cctpRecipientRefused(base, "not hex") && cctp.cctpRecipientRefused(base, 0n), "nothing, or what isn't a number, is refused");
+  }
   refused(check(withArg(5, POOL)), "not_usdc", "burning another token");
   refused(check(withArg(6, "0x1")), "destination_caller", "only someone may deliver it");
   refused(check(withArg(8, num.toHex(AMOUNT))), "max_fee", "a max fee of all of it");
@@ -826,6 +847,24 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
     );
     pass++;
     eq([log, burn], [[], null], "a screened Solana recipient: no proof, no burn sent");
+    // USDC's own contract on Base: stopped before anything is screened, proved, signed or sent.
+    const before = screened.length;
+    await assert.rejects(
+      outClient.cashOutToChain({
+        session: session as never,
+        token: cfg.tokens[0]!,
+        info: info as never,
+        dest: out.cctpDestinationByChain(8453)!,
+        recipient: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        amount: 5_000_000n,
+        step: () => {},
+        origin: "https://gloam.test",
+        pollMs: 1,
+      }),
+      (e: Error) => e.message === cctp.cctpContractMessage("Base")
+    );
+    pass++;
+    eq([log, burn, screened.length], [[], null, before], "USDC's contract as the recipient: no screen, no proof, no burn sent");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -848,6 +887,10 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   ok(/n >= 1n << 160n && n < 1n << 251n/.test(parts), "a Starknet address is never one that fits in 20 bytes (an EVM address)");
   ok(/evm \? EVM_ON_STARKNET/.test(parts) && /isEvmShapedAddress\(to\)\s*\?\s*"Not a Starknet address"/.test(src("StarknetVault.tsx")), "an EVM address on a Starknet cash out says so and stops the button");
   ok(/const mine = !svm && wallet\.isConnected/.test(cashOutTo) && /useState\(\(\) => mine \?\? ""\)/.test(cashOutTo), "an EVM cash out starts on the connected wallet");
+  ok(
+    /const contractTo = !svm && isAddress\(toText\) && cctpRecipientRefused\(dest, toText\)/.test(cashOutTo) && /isAddress\(toText\) && !contractTo/.test(cashOutTo),
+    "the form takes no EVM address that is the USDC or a Circle contract there"
+  );
 }
 
 console.log(`\nselftest-starknet-cctp-out: ${pass} checks passed`);

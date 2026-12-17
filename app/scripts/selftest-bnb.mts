@@ -316,7 +316,8 @@ if (MODE === "on") {
   const TRANSFER = `0x${"dd".repeat(32)}`;
   ok(refused(call({ address: POOL, ...span(134_300_000n, 134_349_999n) })) === null, "proxy: the vault over logRange blocks");
   ok(/maximum block range is 50000/.test(refused(call({ address: POOL, ...span(134_300_000n, 134_350_000n) })) ?? ""), "proxy: the vault over more is refused as a range a walk splits");
-  ok(refused(call({ address: POOL, fromBlock: hex(134_300_000n), toBlock: "latest" })) === null, "proxy: the vault up to latest (the tree's tail read)");
+  // Numbered blocks only: a tag skipped the cap (17 December sweep). The tree's tail read sends the head's number (selftest-bnb-log-tags).
+  ok(/maximum block range is 50000/.test(refused(call({ address: POOL, fromBlock: hex(134_300_000n), toBlock: "latest" })) ?? ""), "proxy: the vault up to latest is refused (a tag has no span)");
   ok(refused(call({ address: USDT, ...span(134_300_000n, 134_300_002n) })) === null, "proxy: the canary's three blocks");
   ok(/maximum block range is 3/.test(refused(call({ address: USDT, ...span(134_300_000n, 134_300_003n) })) ?? ""), "proxy: USDT over more, with no wallet, is refused");
   ok(refused(call({ address: [USDT, USDC, BDX], topics: [TRANSFER, null, WALLET], ...span(134_300_000n, 134_349_999n) })) === null, "proxy: listed tokens narrowed to a wallet (activity)");

@@ -35,7 +35,7 @@
  */
 import { ec, hash, num, type Call } from "starknet";
 import { accountAddress } from "./account";
-import { CCTP_SOURCES, CCTP_FAST, CCTP_STANDARD, OUTSIDE_V2, byteArrayCalldata, bytesToHex, circleFee, evmToBytes32, hexToBytes, sameBytes32, type CctpSource, type StarknetCctp } from "./cctp";
+import { CCTP_SOURCES, CCTP_FAST, CCTP_STANDARD, OUTSIDE_V2, byteArrayCalldata, bytesToHex, cctpRecipientRefused, circleFee, evmToBytes32, hexToBytes, sameBytes32, type CctpSource, type StarknetCctp } from "./cctp";
 import { decodeApply } from "./relayPolicy";
 
 /** Circle's Forwarding Service hook, version 0 with no extra data: "cctp-forward", version 0, length 0. */
@@ -264,7 +264,8 @@ function felts(call: Call | undefined): bigint[] | null {
  * account; and that account's outside execution (caller the relay, a short
  * window) holds exactly [USDC.approve(minter, amount),
  * deposit_for_burn_with_hook(amount, a listed destination, an EVM address
- * (or on Solana 32 bytes), USDC, 0, 0 < maxFee < amount, fast or standard,
+ * (or on Solana 32 bytes) that is neither the USDC there nor Circle's
+ * contracts (cctpRecipientRefused), USDC, 0, 0 < maxFee < amount, fast or standard,
  * Circle's forwarding hook, its account-opening form only to Solana),
  * USDC.transfer(relay, fee)] with fee at least the relay's. On Solana the
  * relay then checks the recipient against the chain (cctpOutSolanaServer).
@@ -320,6 +321,8 @@ export function checkCctpBurn(input: { apply: Call; deploy?: string | null; outs
   if (b[3]! >= U128 || b[4]! >= U128) return no("recipient");
   const recipient = b[3]! + (b[4]! << 128n);
   if (recipient === 0n || (dest.kind === "evm" && recipient >= 1n << 160n)) return no("recipient");
+  // USDC itself or Circle's contracts there: the money would be minted where no one can move it.
+  if (cctpRecipientRefused(dest, recipient)) return no("recipient_contract");
   if (b[5] !== usdc) return no("not_usdc");
   if (b[6] !== 0n || b[7] !== 0n) return no("destination_caller");
   const maxFee = b[8]! + (b[9]! << 128n);

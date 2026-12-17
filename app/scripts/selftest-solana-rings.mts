@@ -353,7 +353,8 @@ async function wire(opts: {
 }
 
 const spr = await import("@heliuslabs/spr");
-const { SPL_TOKEN_PROGRAM_ID } = await import("@heliuslabs/spr/interface");
+const { SPL_TOKEN_PROGRAM_ID, SOL_INTERFACE } = await import("@heliuslabs/spr/interface");
+ok(relay.RINGS_SOL_INTERFACE === SOL_INTERFACE, "the relay's SOL interface is the pool's (a SOL cash out pays the account after it)");
 const sprIx = await import("@heliuslabs/spr/instructions");
 const shielded = a0.shieldedAddress();
 const register = await sprIx.getRegisterInstructionAsync({
@@ -400,6 +401,11 @@ v = check(await wire({ instructions: [merge] }));
 ok(v.ok && v.kind === "transact", "a merge passes");
 v = check(await wire({ instructions: [ata(relayer.address), cashOut] }));
 ok(v.ok && v.ataAccounts.length === 1 && v.accounts.includes(cashOutTo), "a token cash out passes, its new token account named and its recipient screened");
+ok(v.ok && v.solRecipients.length === 0, "a token cash out pays no SOL out");
+v = check(await wire({ instructions: [ixFor(POOL, [16, 1, 2, 3], [owner], [address(relay.RINGS_SOL_INTERFACE), cashOutTo])] }));
+ok(v.ok && v.ataAccounts.length === 0 && JSON.stringify(v.solRecipients) === JSON.stringify([cashOutTo]), "a SOL cash out names the account it pays, for the route to read");
+v = check(await wire({ instructions: [transact] }));
+ok(v.ok && v.solRecipients.length === 0, "a private payment pays no SOL out");
 
 const refuse = async (what: string, w: Uint8Array | Promise<Uint8Array>, reason?: RegExp) => {
   const r = check(await w);

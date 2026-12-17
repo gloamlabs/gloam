@@ -109,8 +109,9 @@ const numberedBlock = (v: unknown): bigint | null => (typeof v === "string" && /
  * vault (and the one it moved from) and its board over at most `logRange`
  * blocks, a listed token narrowed to a wallet (an activity read) over as many,
  * and a token read that no wallet narrows (the pruned-logs canary) over at most
- * the canary's blocks. A range refusal says "maximum block range is N", which a
- * log walk splits on.
+ * the canary's blocks. Every range must be numbered at both ends (a block hash
+ * read passes). A range refusal says "maximum block range is N", which a log
+ * walk splits on.
  */
 export function bnbLogReadProblem(
   filter: unknown,
@@ -132,7 +133,9 @@ export function bnbLogReadProblem(
   const span = from !== null && to !== null ? to - from + 1n : null;
   const onToken = addresses.some((a) => tokens.includes(a));
   if (!onToken) {
-    return span !== null && span > net.logRange ? { code: -32602, message: `block range too large: maximum block range is ${net.logRange}` } : null;
+    // Numbered blocks only, as for a token: a tag ("earliest", "latest") has no span to hold to the
+    // cap, and earliest..latest would have the archive read the vault's whole history in one call.
+    return span === null || span > net.logRange ? { code: -32602, message: `block range too large: maximum block range is ${net.logRange}` } : null;
   }
   const topics = Array.isArray(f.topics) ? f.topics : [];
   const byWallet = topics.slice(1, 3).some((t) => t !== null && t !== undefined);

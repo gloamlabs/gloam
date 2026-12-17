@@ -16,7 +16,7 @@ import { isAddress } from "viem";
 import { chainLogoSrc } from "@/lib/chainLogo";
 import { STARKNET_CASHOUT_SOLANA, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { CCTP_DESTINATIONS, cashOutToChainCosts, type ForwardFee } from "@/lib/starknetPrivacy/cctpOut";
-import type { CctpSource } from "@/lib/starknetPrivacy/cctp";
+import { cctpContractMessage, cctpRecipientRefused, type CctpSource } from "@/lib/starknetPrivacy/cctp";
 import { solanaAddress, type SolanaRecipientState } from "@/lib/starknetPrivacy/cctpOutSolana";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
@@ -94,7 +94,9 @@ export function StarknetCashOutTo({
   const info = sn.cctp?.destinations?.find((d) => d.domain === dest.domain) ?? null;
   const toText = to.trim();
   const isMine = mine !== null && toText.toLowerCase() === mine.toLowerCase();
-  const validTo = svm ? solanaAddress(toText) !== null : isAddress(toText);
+  // USDC's own contract or Circle's there: minted to, the money could never be moved (the relay refuses it too).
+  const contractTo = !svm && isAddress(toText) && cctpRecipientRefused(dest, toText);
+  const validTo = svm ? solanaAddress(toText) !== null : isAddress(toText) && !contractTo;
   // To Solana: Gloam's look at the address (a wallet? a USDC account yet?), for the fee and what can't be sent.
   const [sol, setSol] = useState<{ to: string; state: SolanaRecipientState } | null>(null);
   useEffect(() => {
@@ -144,7 +146,9 @@ export function StarknetCashOutTo({
       : info?.fastBps == null || !forward
         ? "The transfer fee isn't available right now"
         : !validTo
-          ? `Enter an address on ${dest.name}`
+          ? contractTo
+            ? "Enter a wallet's address"
+            : `Enter an address on ${dest.name}`
           : svm && !solNow
             ? "Checking the address"
             : solNow?.ok === false
@@ -173,7 +177,7 @@ export function StarknetCashOutTo({
           className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
         />
         <p className={`mt-1 min-h-5 text-[13px] ${badTo || notWallet ? "text-danger" : "text-mute"}`} role={badTo || notWallet ? "alert" : undefined}>
-          {badTo ? `That isn't an address on ${dest.name}` : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
+          {badTo ? (contractTo ? cctpContractMessage(dest.name) : `That isn't an address on ${dest.name}`) : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
         </p>
       </div>
       <div className="mt-3">

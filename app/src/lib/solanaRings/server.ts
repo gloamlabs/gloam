@@ -95,6 +95,25 @@ export async function ringsProxyRate(req: Request, calls: number, now = Date.now
 }
 
 /**
+ * Sends through the proxy per IP per minute, apart from the limit above. A
+ * first send or a simulation goes to Helius on Gloam's key, whose send
+ * allowance is small: a page sends one per add, so a few a minute is plenty. A
+ * repeat send (skipPreflight) goes to the public RPC: a page repeats each
+ * pending send every 2 seconds, so a payment and its fee waiting together come
+ * to 60 a minute.
+ */
+export const RINGS_PROXY_SENDS_PER_IP_PER_MIN = 10;
+export const RINGS_PROXY_RESENDS_PER_IP_PER_MIN = 90;
+
+/** How many of `wanted` sends of one kind this IP may make now, in the batch's order; the rest are refused as rate limited. */
+export async function ringsProxySendBudget(req: Request, kind: "send" | "resend", wanted: number, now = Date.now()): Promise<number> {
+  if (wanted <= 0) return 0;
+  const limit = kind === "send" ? RINGS_PROXY_SENDS_PER_IP_PER_MIN : RINGS_PROXY_RESENDS_PER_IP_PER_MIN;
+  const total = await addRateCount(clientIp(req), kind === "send" ? "sol-proxy-send" : "sol-proxy-resend", wanted, now);
+  return Math.max(0, Math.min(wanted, limit - (total - wanted)));
+}
+
+/**
  * The relay's limits. "rent" is a registration (about 0.0016 SOL of rent) or a
  * cash out that creates the recipient's token account (about 0.002 SOL), so it
  * is held tighter than a payment. Worst case at these limits the relay spends

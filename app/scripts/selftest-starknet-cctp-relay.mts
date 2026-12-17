@@ -97,6 +97,8 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
   );
   assert.throws(() => relay.relayHopCalls({ account: ACCOUNT, amount: 0n, bps: 1 }));
   assert.throws(() => relay.relayHopCalls({ account: "0x0", amount: 1n, bps: 1 }));
+  // 17 December sweep: an EVM address as the Starknet account built a burn that minted where no one could move it.
+  assert.throws(() => relay.relayHopCalls({ account: "0x8E74b2b85b40f36771f92392b42BBaeacDC75507", amount: 1_000_000n, bps: 1 }), /Not a Starknet address/);
   pass += 2;
 }
 
@@ -126,7 +128,7 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
     eq(r.ok ? "ok" : r.reason, reason, msg);
   };
   no(RH_QUOTE, "output", "another amount than asked", { amount: 20_000_001n });
-  no(RH_QUOTE, "calls", "another account than asked", { account: "0x0555" });
+  no(RH_QUOTE, "calls", "another account than asked", { account: "0x" + "5".repeat(63) });
   no(RH_QUOTE, "calls", "another fee than asked", { bps: 2 });
   no(RH_QUOTE, "steps", "another token than asked (its approve is of USDG)", { token: { ...RH.tokens[0]!, address: "0x" + "9".repeat(40) } });
   no(RH_QUOTE, "steps", "a wallet on another chain", { source: TEMPO, token: TEMPO.tokens[0]! });
@@ -190,6 +192,8 @@ try {
   eq((await post({ ...good, amount: "10000.01" })).status, 400, "at most 10,000 USDC");
   eq((await post({ ...good, amount: "1.0000001" })).status, 400, "six places at most");
   eq((await post({ ...good, account: "0x0" })).status, 400, "an open account");
+  eq((await post({ ...good, account: "0x8E74b2b85b40f36771f92392b42BBaeacDC75507" })).status, 400, "an EVM address is no Starknet account");
+  eq((await post({ ...good, account: "0x8" + "0".repeat(62) })).status, 400, "nor is 2^251");
   eq((await post({ ...good, sender: "0x1234" })).status, 400, "a wallet");
   eq((await post(good, "198.51.100.21", { "sec-fetch-site": "cross-site" })).status, 403, "same site only");
   eq(asked.length, n, "none of those asked Relay");

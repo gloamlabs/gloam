@@ -282,16 +282,22 @@ async function knownAndCurrent(client: PublicClient, pool: Address, tree: Synced
  * Inserts after `from - 1` up to the chain head, in one read where the node
  * allows it. If it does not (the gap is wider than one read, or `from` is past
  * this node's head), walk to the head block number read at the start of sync.
+ * With `numbered` (BNB Chain, whose proxy takes vault reads only between
+ * numbered blocks: lib/rpcProxyServer bnbLogReadProblem) the read ends at that
+ * head block instead of "latest".
  */
 async function readTail(
   client: PublicClient,
   pool: Address,
   from: bigint,
   tuning: WalkTuning,
-  latest: Promise<bigint>
+  latest: Promise<bigint>,
+  numbered = false
 ): Promise<RawInsert[]> {
   try {
-    const logs = await client.getLogs({ address: pool, fromBlock: from, toBlock: "latest" });
+    const to = numbered ? await latest : "latest";
+    if (to !== "latest" && from > to) return [];
+    const logs = await client.getLogs({ address: pool, fromBlock: from, toBlock: to });
     return sortInserts(decodeInserts(logs));
   } catch {
     const head = await latest;
@@ -312,12 +318,13 @@ async function fromBase(
   pool: Address,
   base: PoolLogCache,
   tuning: WalkTuning,
-  latest: Promise<bigint>
+  latest: Promise<bigint>,
+  numbered = false
 ): Promise<{ tree: SyncedTree; cache: PoolLogCache } | null> {
   const baseTo = BigInt(base.toBlock);
   const prefix = base.items.filter((r) => BigInt(r.bn) <= baseTo);
   const baseRootP = rootAt(client, pool, baseTo);
-  const tailP = readTail(client, pool, baseTo + 1n, tuning, latest);
+  const tailP = readTail(client, pool, baseTo + 1n, tuning, latest, numbered);
   warmPoseidonSoon();
   const tail = await tailP;
   const items = prefix.concat(tail);
@@ -374,7 +381,7 @@ async function syncOnce(
   for (const src of sources) {
     const base = await src.load();
     if (!base) continue;
-    const done = await fromBase(client, pool, base, tuning, latest).catch(() => undefined);
+    const done = await fromBase(client, pool, base, tuning, latest, Boolean(net.logCanary)).catch(() => undefined);
     if (done) {
       memCache.set(key, done.cache);
       writePersisted(key, done.cache);

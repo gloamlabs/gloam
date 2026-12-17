@@ -289,6 +289,9 @@ const ctxBase = {
   eq(policy.checkRelayCall([apply([write(), to(EVM, 250_000), to(RELAY, 5_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to an EVM address (20 bytes) is refused");
   eq(policy.checkRelayCall([apply([write(), to("0x0", 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_evm_address" }, "a cash out to 0x0 is refused");
   eq(policy.checkRelayCall([apply([write(), to(`0x1${"0".repeat(40)}`, 250_000)])], ctx, proof).ok, true, "2^160, the least that isn't 20 bytes, is not refused as one");
+  // 17 December sweep: a felt at or above 2^251 is no address, and the relay sent a cash out to it.
+  eq(policy.checkRelayCall([apply([write(), to(`0x8${"0".repeat(62)}`, 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_non_address" }, "a cash out to 2^251 is refused");
+  eq(policy.checkRelayCall([apply([write(), to(`0x7${"f".repeat(62)}`, 250_000)])], ctx, proof).ok, true, "2^251 - 1 is not refused as out of range");
   eq(policy.checkRelayCall([apply([write(), to(POOL, 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_pool_or_token" }, "a cash out to the pool itself is refused");
   eq(policy.checkRelayCall([apply([write(), to(USDC, 250_000)])], ctx, proof), { ok: false, reason: "withdraw_to_pool_or_token" }, "a cash out to the USDC contract is refused");
   eq(policy.checkRelayCall([apply([write(), to(OUT, 250_000)])], { ...ctx, minFee: fee }, proof), { ok: false, reason: "fee_missing" }, "no fee when one is asked is refused");
