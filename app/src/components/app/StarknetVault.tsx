@@ -15,6 +15,7 @@
  * touches the chain.
  */
 import Link from "next/link";
+import { NativeFunding } from "./StarknetExtensions";
 import { useState } from "react";
 import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
@@ -353,6 +354,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
         </p>
         <div className="mt-4">
           <StarknetAddressCopy address={sn.address!} label="Your Starknet account" />
+          {sn.native && sn.address && <NativeFunding key={sn.address + token.address} session={sn.native} token={token} recipient={sn.address} />}
         </div>
         <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
           {sources.length > 0

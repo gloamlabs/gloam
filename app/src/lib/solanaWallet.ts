@@ -8,6 +8,7 @@
  * account on Solana (lib/solanaRings/client). Inside a phone wallet's own
  * browser this finds that wallet too.
  */
+import { injectedSolana } from "./solanaInjected";
 import { useSyncExternalStore } from "react";
 
 const CHAIN = "solana:mainnet";
@@ -39,23 +40,30 @@ const registered = new Set<StandardWallet>();
 const listeners = new Set<() => void>();
 const EMPTY: SolanaWallet[] = [];
 let snapshot: SolanaWallet[] = EMPTY;
+let devnet: SolanaWallet[] = EMPTY;
 let started = false;
 
-function usable(w: StandardWallet): boolean {
+function usable(w: StandardWallet, chain: string): boolean {
   return (
     Array.isArray(w.chains) &&
-    w.chains.includes(CHAIN) &&
+    w.chains.includes(chain) &&
     Boolean(w.features?.["standard:connect"]) &&
     Boolean(w.features?.["solana:signAndSendTransaction"] || w.features?.["solana:signTransaction"])
   );
 }
 
-function publish() {
+function selectWallets(wallets: StandardWallet[], chain: string) {
   const seen = new Set<string>();
-  snapshot = [...registered]
-    .filter(usable)
-    .filter((w) => (seen.has(w.name) ? false : (seen.add(w.name), true)))
+  return wallets
+    .filter(w => { try { return usable(w, chain) && typeof w.name === "string"; } catch { return false; } })
+    .filter((w) => (seen.has(w.name.toLowerCase()) ? false : (seen.add(w.name.toLowerCase()), true)))
     .map((wallet) => ({ name: wallet.name, icon: wallet.icon, wallet }));
+}
+function publish() {
+  snapshot = selectWallets([...registered], CHAIN);
+  if (process.env.NEXT_PUBLIC_SOLANA_RINGS_NETWORK === "devnet") {
+    devnet = selectWallets([...registered, ...injectedSolana(window)], "solana:devnet");
+  }
   for (const l of listeners) l();
 }
 
@@ -79,6 +87,11 @@ function start() {
     if (typeof callback === "function") callback(api);
   });
   window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: api }));
+  if (process.env.NEXT_PUBLIC_SOLANA_RINGS_NETWORK === "devnet") {
+    publish();
+    window.setTimeout(publish, 1500);
+    window.addEventListener("focus", publish);
+  }
 }
 
 function subscribe(l: () => void) {
@@ -88,8 +101,8 @@ function subscribe(l: () => void) {
 }
 
 /** The Solana wallets that can pay a bridge order here, as they appear. */
-export function useSolanaWallets(): SolanaWallet[] {
-  return useSyncExternalStore(subscribe, () => snapshot, () => EMPTY);
+export function useSolanaWallets(chain: string = CHAIN): SolanaWallet[] {
+  return useSyncExternalStore(subscribe, () => chain === "solana:devnet" ? devnet : snapshot, () => EMPTY);
 }
 
 const PAYER_KEY = "gloam:solana-payer";
@@ -175,17 +188,17 @@ export async function readSolanaBalance(owner: string, mint: string): Promise<bi
 }
 
 /** Ask the wallet to connect. Returns its Solana mainnet account. */
-export async function connectSolana(w: SolanaWallet): Promise<SolanaAccount> {
+export async function connectSolana(w: SolanaWallet, chain: string = CHAIN): Promise<SolanaAccount> {
   const connect = w.wallet.features["standard:connect"];
   if (!connect) throw new Error(`${w.name} can't connect here.`);
   const out = await connect.connect();
-  const account = pickAccount(out?.accounts?.length ? out.accounts : w.wallet.accounts);
+  const account = pickAccount(out?.accounts?.length ? out.accounts : w.wallet.accounts, chain);
   if (!account) throw new Error(`${w.name} didn't share an account.`);
   return { address: account.address, account };
 }
 
-function pickAccount(accounts: readonly StandardAccount[]): StandardAccount | undefined {
-  return accounts.find((a) => a.chains?.includes(CHAIN)) ?? accounts[0];
+function pickAccount(accounts: readonly StandardAccount[], chain: string): StandardAccount | undefined {
+  return accounts.find((a) => a.chains?.includes(chain));
 }
 
 /**
@@ -193,12 +206,12 @@ function pickAccount(accounts: readonly StandardAccount[]): StandardAccount | un
  * Standard's silent connect (a wallet's "only if trusted"). Null when the
  * wallet would have to ask, or can't connect quietly.
  */
-export async function reconnectSolana(w: SolanaWallet): Promise<SolanaAccount | null> {
+export async function reconnectSolana(w: SolanaWallet, chain: string = CHAIN): Promise<SolanaAccount | null> {
   const connect = w.wallet.features["standard:connect"];
   if (!connect) return null;
   try {
     const out = await connect.connect({ silent: true });
-    const account = pickAccount(out?.accounts ?? []) ?? pickAccount(w.wallet.accounts);
+    const account = pickAccount(out?.accounts ?? w.wallet.accounts, chain);
     return account ? { address: account.address, account } : null;
   } catch {
     return null;
@@ -215,17 +228,24 @@ export async function disconnectSolana(w: SolanaWallet): Promise<void> {
 }
 
 /** Call `onChange` with the wallet's account when it switches (or null when it disconnects). Returns the unsubscribe. */
-export function watchSolanaAccount(w: SolanaWallet, onChange: (address: string | null) => void): () => void {
+export function watchSolanaAccount(w: SolanaWallet, onChange: (address: string | null) => void, chain: string = CHAIN): () => void {
   const events = w.wallet.features["standard:events"];
   if (!events) return () => {};
   try {
     return events.on("change", (props) => {
       if (!props.accounts) return;
-      onChange(pickAccount(props.accounts)?.address ?? null);
+      onChange(pickAccount(props.accounts, chain)?.address ?? null);
     });
   } catch {
     return () => {};
   }
+}
+
+function checkNetwork(w: SolanaWallet, a: SolanaAccount, chain: string) {
+  if (!a.account.chains?.length && (w.wallet as { gloamAccount?: boolean }).gloamAccount) {
+    throw Error("Sign in to your Gloam wallet first.");
+  }
+  if (!a.account.chains?.includes(chain) || !w.wallet.chains.includes(chain)) throw Error("Wrong Solana network.");
 }
 
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -236,6 +256,7 @@ const toBase64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
  * signs hands it back, and the server sends it (/api/bridge/solana-send).
  */
 export async function paySolana(w: SolanaWallet, a: SolanaAccount, txBase64: string): Promise<string | null> {
+  checkNetwork(w, a, CHAIN);
   const transaction = fromBase64(txBase64);
   // Sign here and let Gloam send it: a wallet that sends it itself can report
   // success for a transaction Solana never takes (approved after its blockhash
@@ -335,6 +356,7 @@ export function canSignOnly(w: SolanaWallet): boolean {
  * payer). Rejects when the wallet can only sign and send.
  */
 export async function signOnlySolana(w: SolanaWallet, a: SolanaAccount, transaction: Uint8Array, chain: string): Promise<Uint8Array> {
+  checkNetwork(w, a, chain);
   const signFeature = w.wallet.features["solana:signTransaction"];
   if (!signFeature) throw new Error(`${w.name} can't sign this.`);
   const [signed] = await signFeature.signTransaction({ account: a.account, chain, transaction });
@@ -353,6 +375,7 @@ export async function signOrSendSolana(
   transaction: Uint8Array,
   chain: string,
 ): Promise<{ sent: Uint8Array } | { signed: Uint8Array }> {
+  checkNetwork(w, a, chain);
   const sendFeature = w.wallet.features["solana:signAndSendTransaction"];
   if (sendFeature) {
     const out = (await sendFeature.signAndSendTransaction({ account: a.account, chain, transaction })) as unknown;

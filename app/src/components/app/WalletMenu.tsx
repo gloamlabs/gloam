@@ -36,6 +36,7 @@ import { NetworkSelector } from "./NetworkSelector";
 import { TokenLogo } from "./TokenLogo";
 import type { ChainFamily } from "@/lib/networks";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { shortStark, useStarknet } from "./StarknetAccount";
 import { SolanaWalletMenu } from "./SolanaWalletMenu";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
 import { shortSol } from "./SolanaAccount";
@@ -85,7 +86,14 @@ function walletChainName(id: number): string {
  * (SolanaWalletMenu): the EVM wallet stays connected underneath, untouched.
  */
 export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
-  const { solana } = useNetwork();
+  const { solana, starknet } = useNetwork();
+  const sn = useStarknet();
+  if (starknet && sn?.native) return (
+    <button type="button" onClick={sn.close} disabled={!!sn.task}
+      className="btn btn-quiet btn-sm max-w-full truncate" title={sn.native.address}>
+      Disconnect {sn.native.wallet.name} · {shortStark(sn.native.address)}
+    </button>
+  );
   return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} withNetwork={withNetwork} />;
 }
 

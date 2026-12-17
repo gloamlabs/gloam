@@ -357,7 +357,12 @@ function WalletGrid() {
     return (
       <GloamAccountHint>
         <p className="mt-5 rounded-[16px] bg-surface px-4 py-3.5 text-[13.5px] leading-relaxed text-soft">
-          No Solana wallet in this browser. Install Phantom, Solflare or Backpack, then reload this page.
+          No Solana wallet in this browser. Install a compatible extension or open Gloam in your wallet browser.
+          {sol.network === "devnet" && typeof window !== "undefined" && window.location.protocol === "https:" && (
+            <a className="mt-2 block underline" href={`https://solflare.com/ul/v1/browse/${encodeURIComponent(window.location.origin + "/app")}?ref=${encodeURIComponent(window.location.origin)}`}>
+              Open Gloam in Solflare
+            </a>
+          )}
         </p>
       </GloamAccountHint>
     );

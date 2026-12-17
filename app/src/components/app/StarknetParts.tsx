@@ -18,6 +18,7 @@ import { CashOutPercentChips } from "./CashOutPrivacy";
 import { SolanaSteps } from "./SolanaParts";
 import { RouteStream } from "./RouteStream";
 import { TokenLogo } from "./TokenLogo";
+import { StarknetExtensions } from "./StarknetExtensions";
 import { WalletMenu } from "./WalletMenu";
 import { GloamRootOpen, type GloamRootCodes } from "./GloamAccountParts";
 import { parseStarkAmount, plainStarkAmount, shortStark, useStarknet, type StarknetTask, type StarknetTaskKind } from "./StarknetAccount";
@@ -100,6 +101,15 @@ export function StarknetPrivacyNote({ className = "" }: { className?: string }) 
   return <p className={`text-[12.5px] leading-relaxed text-mute ${className}`}>{STARKNET_PRIVACY_NOTE}</p>;
 }
 
+// A public extension address alone must never unlock a private balance.
+const NATIVE_CODES: GloamRootCodes = {
+  kept: async () => null,
+  async rootFor(_owner, secret) {
+    if (!secret) throw Error("Enter your backup code.");
+    return secret.slice();
+  },
+};
+
 const STARKNET_CODES: GloamRootCodes = { kept: keptStarknetCode, rootFor: starknetCodeRootFor };
 
 /** A Gloam wallet's account seed from its root, salted for Starknet (loaded with the account code, not before). */
@@ -159,16 +169,18 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
         Opening your private account
       </p>
     );
-  } else if (wallet.gloam) {
+  } else if (sn.native || wallet.gloam) {
     body = (
       <>
         <h2 className="t-title text-foreground">Open your private account</h2>
+        {sn.native && <p className="mt-2 text-sm text-mute">Your extension funds the public account. Keep your backup code to reopen the private balance after disconnecting.</p>}
         <GloamRootOpen
+          key={wallet.address}
           owner={wallet.address}
-          passkeys={passkeys}
+          passkeys={sn.native ? [] : passkeys}
           task={sn.task}
           returning={false}
-          codes={STARKNET_CODES}
+          codes={sn.native ? NATIVE_CODES : STARKNET_CODES}
           seedFromRoot={starknetSeedFromRoot}
           open={(opener) => void sn.setUp(opener)}
           action={(label, onClick, stop) => (
@@ -209,6 +221,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
       {lead}
       <section className="gl-card p-5 sm:p-7">
         {body}
+        <StarknetExtensions />
         <div className="mt-6 border-t border-line pt-5">
           <StarknetPrivacyNote />
         </div>

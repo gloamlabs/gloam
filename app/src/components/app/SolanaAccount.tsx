@@ -29,9 +29,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNetwork } from "./NetworkProvider";
 import { useDemo } from "@/lib/demo";
-import { displayAmount } from "@/lib/amountShort";
 import { ringsAmount } from "@/lib/solanaRings/amount";
-import { RINGS_PROXY_PATHS, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets, ringsBalancesFrom, type RingsAsset, type RingsNetwork } from "@/lib/solanaRings/config";
+import { RINGS_PROXY_PATHS, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets, ringsBalancesFrom, walletChain, type RingsAsset, type RingsNetwork } from "@/lib/solanaRings/config";
 import type { RelayStatus, RingsSession } from "@/lib/solanaRings/client";
 import type { PayrollDeps } from "@/lib/solanaRings/payroll";
 import type { PayrollStore } from "@/lib/solanaRings/payrollStore";
@@ -327,7 +326,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   const demo = useDemo();
   const on = SOLANA_RINGS_ENABLED && settled && solana;
   const network = SOLANA_RINGS_NETWORK;
-  const found = useSolanaWallets();
+  const found = useSolanaWallets(walletChain(network));
   const [relay, setRelay] = useState<RelayStatus | null>(null);
   const [ready, setReady] = useState<Record<string, boolean>>({ sol: true });
   const [main, setMain] = useState<Main | null>(() => kept.main);
@@ -531,7 +530,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           setWalletBalances(demoWalletBalances(network));
           return null;
         }
-        const account = await connectSolana(w);
+        const account = await connectSolana(w, walletChain(network));
         await keepMain(w, account);
         const next = { wallet: w, account };
         setMain(next);
@@ -567,7 +566,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     restoreTried.current = true;
     void (async () => {
       try {
-        const account = await reconnectSolana(w);
+        const account = await reconnectSolana(w, walletChain(network));
         if (!account) return;
         await keepMain(w, account);
         const m = { wallet: w, account };
@@ -577,7 +576,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         setRestoring(false);
       }
     })();
-  }, [on, demo, main, wallets, keepMain, reopenKept]);
+  }, [on, demo, main, wallets, keepMain, reopenKept, network]);
 
   const setUp = useCallback(async (open?: AccountOpener) => {
     const m = main;
@@ -698,9 +697,9 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     if (!main || demo) return;
     const mine = main.account.address;
     return watchSolanaAccount(main.wallet, (address) => {
-      if (address && address !== mine) signOut(false);
-    });
-  }, [main, demo, signOut]);
+      if (address !== mine) signOut(false);
+    }, walletChain(network));
+  }, [main, demo, signOut, network]);
 
   const refresh = useCallback(async () => {
     const ok = await run("refresh", ["Reading your private balance"], async () => {

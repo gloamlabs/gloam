@@ -25,6 +25,7 @@
  * Nothing here loads the Starknet SDK until Starknet is picked.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { connectExtension, type NativeSession, type Extension } from "@/lib/starknetPrivacy/nativeWallet";
 import { useSignMessage } from "wagmi";
 import { useNetwork } from "./NetworkProvider";
 import { useAppAccount } from "@/lib/demo";
@@ -155,6 +156,8 @@ type StarknetCtx = {
   token: StarknetToken | null;
   relay: StarknetRelayInfo | null;
   /** The browser wallet that opens the private account, once connected. */
+  native: NativeSession | null;
+  connectNative(wallet: Extension): Promise<void>;
   wallet: { address: string; gloam: boolean } | null;
   /** The private account's address, once it is open. */
   address: string | null;
@@ -260,7 +263,8 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   }, []);
   const account = useAppAccount();
   const { signMessageAsync } = useSignMessage();
-  const mainAddress = account.isConnected && account.address ? account.address.toLowerCase() : null;
+  const [native, setNative] = useState<NativeSession | null>(null);
+  const mainAddress = native?.address ?? (account.isConnected && account.address ? account.address.toLowerCase() : null);
   const gloam = account.connector?.id === EMBEDDED_CONNECTOR_ID;
 
   const [relay, setRelay] = useState<StarknetRelayInfo | null>(null);
@@ -273,6 +277,43 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   const [cctp, setCctp] = useState<CctpInfo | null>(null);
   const [pendingBringIns, setPendingBringIns] = useState<PendingBringIn[]>([]);
   const [activityVersion, setActivityVersion] = useState(0);
+  // A balance read can finish after the wallet has changed.
+  const activeSession = useRef<StarknetSession | null>(null);
+  useEffect(() => {
+    activeSession.current = session;
+    return () => { activeSession.current = null; };
+  }, [session]);
+  const pendingWallet = useRef<AbortController | null>(null);
+  const closeNative = useCallback(() => {
+    pendingWallet.current?.abort();
+    native?.close();
+    activeSession.current = null;
+    setNative(null);
+    setSession(null);
+    setPrivate(null);
+    setPublic(null);
+  }, [native]);
+  const connectNative = useCallback(async (wallet: Extension) => {
+    if (!on || STARKNET_NETWORK !== "sepolia" || native) return;
+    pendingWallet.current?.abort();
+    const attempt = new AbortController();
+    pendingWallet.current = attempt;
+    const connection = await connectExtension(wallet, () => {
+      if (!attempt.signal.aborted) closeNative();
+    });
+    if (attempt.signal.aborted || !connection.valid()) { connection.close(); return; }
+    setSession(null);
+    setNative(connection);
+  }, [on, native, closeNative]);
+  useEffect(() => {
+    if (!on && native) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- leaving Starknet closes the external wallet
+      closeNative();
+    }
+  }, [on, native, closeNative]);
+  useEffect(() => () => pendingWallet.current?.abort(), [on]);
+  useEffect(() => () => native?.close(), [native]);
+
   const busy = useRef(false);
 
   /**
@@ -331,6 +372,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onForgetClaim(() => {
+        closeNative();
         kept.clear();
         restoredFor.current = null;
         // a claim link this tab kept goes too, so the next person here never sees it
@@ -338,11 +380,11 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         const db = starknetKeepDb();
         if (db) void forgetStarknetAccount(db).catch(() => {});
       }),
-    []
+    [closeNative]
   );
 
   useEffect(() => {
-    if (!on || !mainAddress || !relay?.on || kept.has(mainAddress) || restoredFor.current === mainAddress) return;
+    if (native || !on || !mainAddress || !relay?.on || kept.has(mainAddress) || restoredFor.current === mainAddress) return;
     restoredFor.current = mainAddress;
     const db = starknetKeepDb();
     if (!db) return;
@@ -392,13 +434,14 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per wallet per page, when the relay is known
-  }, [on, mainAddress, relay?.on]);
+  }, [on, mainAddress, native, relay?.on]);
 
   const readBalances = useCallback(
     async (s: StarknetSession): Promise<boolean> => {
       const t = token ?? s.cfg.tokens[0];
       if (!t) return false;
       const [p, w] = await Promise.all([s.privateBalance(t), s.publicBalance(t)]);
+      if (activeSession.current !== s) return false;
       setPrivate(p);
       setPublic(w);
       return true;
@@ -425,7 +468,6 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
     // The balances are read from Starknet after the account opens; they land once the reads answer.
     // A read that fails says so where Refresh is, instead of a balance that loads forever.
     let live = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the balances (and a failed read) are set once Starknet answers, never in this pass
     readBalances(session).catch((e: unknown) => {
       if (live) setError({ kind: "refresh", message: say(e) });
     });
@@ -471,7 +513,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         if (open) {
           step(0);
           seed = await open.seed(0);
-        } else if (gloam) {
+        } else if (gloam || native) {
           // A Gloam wallet's signatures are Turnkey's to keep: its private account never comes from one.
           throw new Error("Open your private account with your passkey or backup code.");
         } else {
@@ -485,12 +527,18 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         }
         try {
           const keys = await a.keysFromSeed(seed, 0, cfg.accountClassHash);
+          if (native && !native.valid()) return false;
           const opened = new s.StarknetSession(cfg, keys, relay, window.location.origin);
           try {
             // With an opener the first step is its own; the session's steps follow it.
             await opened.ensureOpen((at, detail) => step(open ? at + 1 : at, detail));
           } finally {
             setRelay(opened.relayInfo);
+          }
+          if (native) {
+            if (!native.valid()) return false;
+            setSession(opened);
+            return true;
           }
           kept.set(owner, opened);
           restoredFor.current = owner;
@@ -506,7 +554,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       }, steps);
       return done === true;
     },
-    [on, mainAddress, gloam, relay, run, signMessageAsync]
+    [on, mainAddress, native, gloam, relay, run, signMessageAsync]
   );
 
   const refresh = useCallback(async () => (session ? (await run("refresh", () => readBalances(session))) === true : false), [session, run, readBalances]);
@@ -553,6 +601,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       deps: async () => (await import("@/lib/starknetPrivacy/payrollSession")).starknetPayrollDeps(s, t),
       sync: async () => {
         const [p, w] = await Promise.all([s.privateBalance(t), s.publicBalance(t)]);
+        if (activeSession.current !== s) throw Error("Account changed. Reconnect.");
         setPrivate(p);
         setPublic(w);
         setRelay(s.relayInfo);
@@ -837,6 +886,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       network: STARKNET_NETWORK,
       token,
       relay,
+      native, connectNative,
       wallet: mainAddress ? { address: mainAddress, gloam } : null,
       address: session?.address ?? null,
       privateBalance,
@@ -887,6 +937,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       bringIn,
       cashOutTo,
       close: () => {
+        if (native) { closeNative(); return; }
         if (mainAddress) kept.delete(mainAddress);
         const db = starknetKeepDb();
         if (db && mainAddress) void forgetStarknetAccount(db, { network: STARKNET_NETWORK, owner: mainAddress, index: 0 }).catch(() => {});
@@ -896,7 +947,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       },
       clearError: () => setError(null),
     }),
-    [on, token, relay, mainAddress, gloam, session, privateBalance, publicBalance, restoring, task, error, setUp, refresh, move, payroll, links, prove, quest, activity, cctp, pendingBringIns, bringIn, cashOutTo]
+    [on, token, relay, mainAddress, native, connectNative, closeNative, gloam, session, privateBalance, publicBalance, restoring, task, error, setUp, refresh, move, payroll, links, prove, quest, activity, cctp, pendingBringIns, bringIn, cashOutTo]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
