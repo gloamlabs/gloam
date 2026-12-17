@@ -25,7 +25,7 @@ type Options = {
   authorize?: () => Promise<boolean>;
 };
 type Mode = "shield" | "send" | "cash";
-export const label = { shield: "Shield", send: "Send", cash: "Cash out" };
+export const label = { shield: "Shield", send: "Send", cash: "Cash out", secure: "Secure" };
 export function usePrivate({ address, funds, session, sign, refresh }: PrivateProps, options: Options) {
   const [backup, setBackup] = useState("");
   const [entry, setEntry] = useState("");
@@ -46,6 +46,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const pendingKey = (legacy: boolean) => "stellar.testnet.pending/" + vaultFor(legacy).contract + "/" + address;
   const key = pendingKey(!!keys?.legacy);
   const available = notes?.filter(n => n.asset === TEST_VAULT.assets[symbol]) ?? [];
+  // Received payments their payer can still take back: not balance until secured.
+  const incoming = wallet?.incoming.filter(n => n.asset === TEST_VAULT.assets[symbol]) ?? [];
   const total = available.reduce((sum, n) => sum + n.amount, 0n);
   useEffect(() => () => lock.current?.abort(), []);
 
@@ -101,7 +103,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       if (!keys || !notes || lock.current) return;
       if (symbol === "USDC" && funds.usdc === null && mode !== "send") throw new WalletError("Enable test USDC in the public wallet first.");
       if (mode === "cash") {
-        if (note && available.includes(note)) setReview({ kind: mode, symbol, commitment: note.commitment, amount: note.amount });
+        if (note && (available.includes(note) || incoming.includes(note))) setReview({ kind: mode, symbol, commitment: note.commitment, amount: note.amount });
         return;
       }
       const value = parseAmount(amount.trim(), mode === "send");
@@ -137,12 +139,20 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
           if (!signal.aborted) setHash(tx);
         },
       };
-      if (sign) await execute(request, sign);
-      else if (session) await session.pay(request);
-      else throw new WalletError("Reconnect your wallet.");
+      try {
+        if (sign) await execute(request, sign);
+        else if (session) await session.pay(request);
+        else throw new WalletError("Reconnect your wallet.");
+      } catch (err) {
+        // Show what the vault holds now, so a payment taken back reads as such.
+        if (review.kind === "secure" && !signal.aborted)
+          await statement(keys, signal).then(next => { if (!signal.aborted) setWallet(next); }, () => {});
+        throw err;
+      }
       if (signal.aborted) return;
       await options.store(key, null);
-      setInfo(label[review.kind] + " confirmed · " + display(review.amount) + " " + review.symbol);
+      setInfo(review.kind === "secure" ? "Payment secured · " + display(review.amount) + " " + review.symbol
+        : label[review.kind] + " confirmed · " + display(review.amount) + " " + review.symbol);
       setAmount(""); setTo(""); setBusy("Refreshing private notes…");
       const next = await statement(keys, signal);
       if (!signal.aborted) { setWallet(next); void refresh(); }
@@ -152,12 +162,19 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const rows = wallet?.activity.filter(row => row.asset === TEST_VAULT.assets[symbol]) ?? [];
   const fees = review?.kind === "shield" ? "One transaction, up to 0.5 test XLM."
     : review?.kind === "cash" ? "Stage and cash out in two transactions, up to 0.75 test XLM total."
+    : review?.kind === "secure" ? "Stage and move in two transactions, up to 2.25 test XLM total."
     : review?.inputs === 2 ? "Combine two notes in one payment. Two staging transactions, verification and settlement cost up to 2.75 test XLM total. Only settlement spends your notes."
     : "Send from one note in two transactions, up to 2.25 test XLM total.";
   return {
     maximum: display(maximum(available)), fees,
     activity: rows.slice(0, shown), historyCount: rows.length, more: () => setShown(shown + 5), hide: () => setShown(0),
     backup, entry, setEntry, legacy: !!keys?.legacy, tag: keys?.tag, busy, error, info, hash, notes, available, total: display(total),
+    incoming, incomingTotal: display(incoming.reduce((sum, n) => sum + n.amount, 0n)),
+    secure: (note: Note) => {
+      setError(""); setInfo(""); setHash("");
+      if (keys && !keys.legacy && !lock.current && incoming.includes(note))
+        setReview({ kind: "secure", symbol, commitment: note.commitment, amount: note.amount });
+    },
     mode, symbol, amount, setAmount, to, setTo, review, prepare, confirm, reload, reset,
     create: () => { setBackup(newBackup(address)); setError(""); setEntry(""); },
     saved: () => { setEntry(backup); setBackup(""); },
