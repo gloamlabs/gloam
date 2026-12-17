@@ -1,5 +1,80 @@
 # Gloam mobile
 
+## Native wallet integration, 18 December 2026
+
+The phone uses the EVM wallet engine from feat/mobile-pq-vaults at 32107fc73.
+Runtime 2 requires a native rebuild for the camera and proving WebView. Do not
+send the bundle to runtime 1. A signed-in wallet reads its encrypted backup when
+opened, when returning to the foreground, and every minute while active. Pull
+down to retry. Matching wallet backups use the current low-s derivation followed
+by both earlier signature forms. Only a definite missing record allows fallback.
+An existing passkey requires an associated build and a compatible authenticator.
+A personal-team iOS build cannot use the site's passkeys.
+
+The native EVM list covers Base, Ethereum, BNB Chain, Elysium, Robinhood Chain
+and Tempo. History includes backed-up incoming notes and this phone's activity.
+The backup does not contain all outgoing web receipts. Solana and Starknet
+private balances have separate formats. Stellar testnet stays isolated.
+
+The preview profile uses live reads and transaction simulation. It cannot submit
+EVM payments or create a backup. The production profile from the native branch
+requires both money flags. No deployment or real transfer is part of verification.
+Account deletion stays unavailable for real accounts until all backup formats
+and non-EVM holdings can be checked. Use the manual snapshot only for viewing
+amounts if native recovery is unavailable. It cannot authorize payments.
+
+## Earlier continuation checkpoint, 16 December 2026
+
+This branch contains the on-device post-quantum money engine and EVM vault
+integration. It is not ready for store submission. Existing network and sending
+flags still control behavior; no deployment settings or wallet credentials were changed during
+this continuation, and no user funds were moved.
+
+- The engine makes post-quantum shield, send and cash-out proofs in its local
+  WebView/WASM runtime. The earlier web notice opened a fixed gloam.trade URL;
+  it did not upload note secrets or witnesses for remote proving.
+- Both vault generations are read. Deposits target the new vault; old notes have
+  a move flow, and old claim links and cash outs retain their original vault.
+  Long payment requests now preserve post-quantum recipient keys.
+- Multi-part Send is connected to the SDK planner, encrypted recovery journal,
+  reservation checks, resume UI and grouped recipient history. It is opt-in for
+  test builds with `EXPO_PUBLIC_MULTI_SEND=1`; no release profile enables it yet.
+  Existing vaults execute separate private transfers, not an atomic note merge.
+  Pending outcomes never trigger a fresh replacement payment.
+- The development proof screen now requests a post-quantum deposit proof and
+  reports its timing, proof size and WASM allocation. Allocation is not total
+  process peak memory, and the screen's binding check is not a verifier call.
+- A pinned local Base Sepolia fork passed real-contract multipart payment,
+  lost-reply recovery, recipient securing, encrypted backup checks and cash-outs.
+  It caught a gasless-recipient simulation bug, now fixed. See
+  `TESTNET-VALIDATION.md` for receipts, reproduction and the remaining public
+  testnet/native gaps. No public transactions or release changes were made.
+
+Validation: TypeScript and Expo ESLint pass. Payment journal: 21 synthetic
+scenarios; multi-send integration: 15; memo-history recovery: 10; earlier actual
+desktop PQ engine: 47. History,
+recovery, backup and receive regressions pass. The recovery screen was checked
+in the browser through Send, including an empty available balance, partial
+completion, memo delivery state, explicit confirmation and cancellation.
+Isolated iOS and Android cold-restart checks reopened four encrypted journal pages and
+finished two simulated parts without duplicate submissions. The iOS check caught and
+removed a dependency on auth initialization for native secure randomness.
+Eight additional failure checks passed on both simulators and Node. See
+`RECOVERY-CHECKS.md` to repeat them and `CONTINUATION.md` for evidence and remaining
+native/testnet validation. These tests use public fixture keys and simulated transfers.
+Message-history scans also persist bounded progress across native restarts,
+with block-hash checks before reusing a checkpoint. Public-testnet transaction
+validation remains outstanding; see `TESTNET-VALIDATION.md`.
+
+An iOS simulator build and Metro bundle succeeded. The development proof page
+rendered, and the new saved-payment fixture rendered after a fresh iOS Metro bundle. The current computer-control interface cannot address Simulator, so no
+button-driven proof timing is claimed. The unsigned simulator's keychain error
+is resolved by the public fixture Xcode build in `RECOVERY-CHECKS.md`. Native
+secure-key restart and missing-key refusal passed on both platforms, using only
+separate test services/public keys. Android's local debug build succeeded on
+the API 36 arm64 `gloam_test` emulator; no physical-device proof timing is claimed.
+
+
 The Gloam app for iOS and Android. Private by default: one private balance, and the basics only.
 
 - Send privately to an @name, an address, or as a claim link
@@ -11,7 +86,7 @@ The Gloam app for iOS and Android. Private by default: one private balance, and 
 
 Payroll, swaps and partner tools stay on [gloam.trade](https://gloam.trade).
 
-These demo flows are for web preview and Expo Go. Signed-in device builds show a read-only wallet backup instead. Stellar testnet is separate.
+Demo builds without wallet configuration use sample balances. The preview profile uses the real EVM reader and requires the Turnkey IDs for sign-in.
 
 ## See it
 
@@ -41,9 +116,9 @@ npx expo run:ios --device
 
 Xcode signs it with your Apple Developer team (Xcode > Settings > Accounts). It has to be the paid team: the app asks for Sign in with Apple and the gloam.trade passkey domain, which a free Apple ID can't sign.
 
-**Sync from web** opens www.gloam.trade in the default browser with a random request in the fragment. When the matching embedded wallet shows the expected holdings, tap **Send balance to my app**. Each side signs a one-use balance message. Only encrypted amounts come back using the app scheme. The request expires in three minutes and is lost on app termination. No passkey or backup export is needed. This route requires the same embedded account in both apps and deterministic signatures. The timestamp is when the browser assembled the view. Sync again for changes.
+**View a read-only snapshot** is the fallback on Home when native recovery fails. Inside it, **Sync from web** opens www.gloam.trade in the default browser with a random request in the fragment. When the matching embedded wallet shows the expected holdings, tap **Send balance to my app**. Each side signs a one-use balance message. Only encrypted amounts come back using the app scheme. The request expires in three minutes and is lost on app termination. No passkey or backup export is needed. This route requires the same embedded account in both apps and deterministic signatures. The timestamp is when the browser assembled the view. Sync again for changes.
 
-Alternatively, choose **Load wallet backup** on Home. This signs the fixed web wallet recovery message, fetches the encrypted backup and opens it locally. Only summary amounts stay in memory across tabs. Refresh reads the latest saved copy. The reader never writes a backup or submits transactions.
+Alternatively, choose **Load wallet backup** within this fallback. This signs the fixed web wallet recovery message, fetches the encrypted backup and opens it locally. Only summary amounts stay in memory across tabs. Refresh reads the latest saved copy. The reader never writes a backup or submits transactions.
 
 The snapshot covers recognized vaults and assets in `src/lib/balanceAssets.json`. Keep these addresses, symbols and decimals in step with the web registry. It supports the web v2 wallet message with both key derivations. Passkey-only and original-message backups, Solana, Starknet, public wallets and transaction history are outside this view. It does not verify spends after the backup. Check the web wallet before spending. Missing backups or prices must never become zero balances.
 

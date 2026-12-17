@@ -10,14 +10,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AvatarCarousel } from '@/components/AvatarCarousel';
 import { AppleLogo, GoogleLogo } from '@/components/Brands';
 import { Button } from '@/components/Button';
+import { FreeInput } from '@/components/FreeInput';
 import { Glow } from '@/components/Glow';
 import { Intro } from '@/components/Intro';
 import { Segmented } from '@/components/Segmented';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
-import { NETWORKS } from '@/data/networks';
+import { PRIVATE_NETWORKS } from '@/data/networks';
 import { Icon, type IconName } from '@/components/Icon';
 import { DotMatrix } from '@/components/Loaders';
 import { Mark } from '@/components/Mark';
+import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { T } from '@/components/T';
@@ -48,6 +50,19 @@ type Step =
   | 'existing';
 
 type Backup = 'passkey' | 'email' | 'phrase';
+
+/**
+ * A rough shape check before Continue lights up: 12 or 24 words, or one key
+ * (64 hex characters for EVM, with or without 0x, or a base58 Solana key).
+ */
+function secretLooksRight(text: string, kind: 'words' | 'key'): boolean {
+  const t = text.trim();
+  if (kind === 'words') {
+    const n = t.split(/\s+/).filter(Boolean).length;
+    return n === 12 || n === 24;
+  }
+  return /^(0x)?[0-9a-fA-F]{64}$/.test(t) || /^[1-9A-HJ-NP-Za-km-z]{86,90}$/.test(t);
+}
 
 /** Wallets people bring, with their own logos. */
 const WALLETS: { name: string; logo: number | null }[] = [
@@ -80,6 +95,8 @@ export default function Welcome() {
   const [code, setCode] = useState('');
   const [backup, setBackup] = useState<Backup>('passkey');
   const [phrase, setPhrase] = useState('');
+  /** What the import screen asks for: the words or a single private key. */
+  const [secretKind, setSecretKind] = useState<'words' | 'key'>('words');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const auth = useAuth();
@@ -179,6 +196,11 @@ export default function Welcome() {
   const close = () => {
     setError(null);
     setStep('start');
+  };
+  const openSecret = (kind: 'words' | 'key') => {
+    if (kind !== secretKind) setPhrase('');
+    setSecretKind(kind);
+    setStep('phrase');
   };
 
   // One tray for every step: it stays up and changes inside, instead of dropping and rising again.
@@ -336,7 +358,7 @@ export default function Welcome() {
         );
       case 'saved':
         return (
-        <Tray title="" stepKey="saved" onClose={() => done(true, true)}>
+        <Tray bare stepKey="saved" onClose={() => done(true, true)}>
           <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
             <Seal done />
             <View style={{ alignItems: 'center', gap: 4 }}>
@@ -355,35 +377,46 @@ export default function Welcome() {
         return (
         <Tray title="Bring your wallet" stepKey="import" onClose={close}>
           <View style={{ paddingTop: 12, gap: 10 }}>
-            <Choice icon="words" title="Recovery phrase" sub="12 or 24 words" onPress={() => setStep('phrase')} />
-            <Choice icon="key" title="Private key" sub="From any EVM or Solana wallet" onPress={() => setStep('phrase')} />
-            <Choice icon="wallet" title="Connect a wallet" sub="MetaMask, Coinbase Wallet and more" onPress={() => setStep('connect')} />
+            <Choice icon="words" title="Recovery phrase" sub="12 or 24 words" onPress={() => openSecret('words')} />
+            <Choice icon="key" title="Private key" sub="From any EVM or Solana wallet" onPress={() => openSecret('key')} />
+            <Choice icon="wallet" title="Connect a wallet" sub="MetaMask, OKX and more" onPress={() => setStep('connect')} />
           </View>
         </Tray>
         );
-      case 'phrase':
+      case 'phrase': {
+        const isKey = secretKind === 'key';
+        const ready = secretLooksRight(phrase, secretKind);
         return (
-        <Tray title="Recovery phrase" stepKey="phrase" onClose={close} onBack={() => setStep('import')}>
+        <Tray title={isKey ? 'Private key' : 'Recovery phrase'} stepKey={`phrase-${secretKind}`} onClose={close} onBack={() => setStep('import')}>
           <View style={{ paddingTop: 14, gap: 14 }}>
-            <TextInput
-              value={phrase}
+            <FreeInput
+              text={phrase}
               onChangeText={setPhrase}
-              placeholder="Type or paste your words"
-              accessibilityLabel="Recovery phrase"
+              placeholder={isKey ? 'Paste your private key' : 'Type or paste your words'}
+              accessibilityLabel={isKey ? 'Private key' : 'Recovery phrase'}
               placeholderTextColor={p.textFaint}
               multiline
               autoCapitalize="none"
               autoCorrect={false}
+              spellCheck={false}
+              autoComplete="off"
+              importantForAutofill="no"
               secureTextEntry={false}
               style={{ minHeight: 120, borderRadius: 16, backgroundColor: p.surface, padding: 16, fontFamily: font.regular, fontSize: 16, color: p.text, textAlignVertical: 'top' }}
             />
             <T size={14} tone="soft">
-              Your words stay on this phone. Gloam never sees them.
+              {isKey ? 'Your key stays on this phone. Gloam never sees it.' : 'Your words stay on this phone. Gloam never sees them.'}
             </T>
-            <Button label="Continue" onPress={() => setStep('finding')} />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PasteButton look="button" onText={setPhrase} />
+              <View style={{ flex: 1 }}>
+                <Button label="Continue" kind={ready ? 'primary' : 'secondary'} onPress={() => ready && setStep('finding')} />
+              </View>
+            </View>
           </View>
         </Tray>
         );
+      }
       case 'connect':
         return (
         <Tray title="Connect a wallet" stepKey="connect" onClose={close} onBack={() => setStep('import')}>
@@ -434,7 +467,7 @@ export default function Welcome() {
       case 'finding':
         return (
         <Tray title="" stepKey="finding" onClose={close} locked>
-          <Working title="Finding your money" sub={`Looking across all ${NETWORKS.length} networks`} />
+          <Working title="Finding your money" sub={`Looking across all ${PRIVATE_NETWORKS.length} networks`} />
         </Tray>
         );
       default:

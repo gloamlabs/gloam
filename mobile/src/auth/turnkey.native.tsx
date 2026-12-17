@@ -11,9 +11,13 @@ import {
   type TurnkeyProviderConfig,
   type Wallet,
 } from '@turnkey/react-native-wallet-kit';
+
 import { useMemo, useRef, type Context, type ReactNode } from 'react';
 
+import { MONEY_SEND_LIVE } from '@/data/flags';
 import { stellarAccess } from '@/lib/stellarAccess';
+import { GasNotSent, sendSponsored, sponsorRefusedText, type SponsorClient } from '@/money/gasStation';
+
 import { TURNKEY } from './config';
 import { testContactBlocked } from './testContacts';
 import type { AuthApi } from './types';
@@ -131,6 +135,33 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
       signOut: async () => {
         await tk.logout();
       },
+      signMessage: signedIn
+        ? async (message) => {
+            const walletAccount = gloamWallet(tk.wallets)?.acct;
+            if (!walletAccount) throw new Error('No Gloam wallet');
+            const sig = await tk.signMessage({ message, walletAccount, addEthereumPrefix: true });
+            return { r: sig.r, s: sig.s };
+          }
+        : null,
+      sendTransaction: signedIn && MONEY_SEND_LIVE
+        ? async ({ unsignedTransaction, rpcUrl }) => {
+            const walletAccount = gloamWallet(tk.wallets)?.acct;
+            if (!walletAccount) throw new Error('No Gloam wallet');
+            const hash = await tk.signAndSendTransaction({ unsignedTransaction, transactionType: 'TRANSACTION_TYPE_ETHEREUM', walletAccount, rpcUrl });
+            return hash as `0x${string}`;
+          }
+        : null,
+      // Account deletion must first cover every backup type and non-EVM wallet.
+      deleteAccount: null,
+      sendSponsored: signedIn && MONEY_SEND_LIVE
+        ? async ({ chainId, to, data, value, coin }) => {
+            const walletAccount = gloamWallet(tk.wallets)?.acct;
+            const organizationId = tk.session?.organizationId;
+            const client = tk.httpClient as unknown as SponsorClient | undefined;
+            if (!walletAccount || !organizationId || !client) throw new GasNotSent(sponsorRefusedText(coin));
+            return sendSponsored(client, { organizationId, chainId, from: walletAccount.address as `0x${string}`, to, data, value, coin });
+          }
+        : null,
     };
   }, [tk]);
 

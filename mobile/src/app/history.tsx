@@ -1,4 +1,5 @@
-import { TURNKEY_LIVE } from '@/auth/config';
+import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
+import { useMoney } from '@/money/MoneyProvider';
 import { useMemo, useState } from 'react';
 import { ScrollView, SectionList, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -24,6 +25,7 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'out', label: 'Sent' },
   { value: 'add', label: 'Added' },
   { value: 'cashout', label: 'Cashed out' },
+  { value: 'swap', label: 'Swapped' },
 ];
 
 /** Every payment, newest first, a section per day. Tap one for its receipt. */
@@ -32,6 +34,8 @@ export default function History() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { moves } = useActivity();
+  const money = useMoney();
+  const issue = PREVIEW_MONEY ? 'Read-only snapshot' : !MONEY_LIVE ? '' : money.error ? 'Activity may be out of date' : money.status === 'nobackup' ? 'Restore your balance on Home' : money.status !== 'ready' ? 'Loading activity…' : '';
   const { hidden, setHidden } = useSession();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
@@ -53,6 +57,8 @@ export default function History() {
     return out;
   }, [moves, filter, query]);
 
+  // Swaps live on the web app; their chip shows only when one is in the history.
+  const chips = FILTERS.filter((f) => f.value !== 'swap' || moves.some((m) => m.kind === 'swap'));
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
 
@@ -69,6 +75,11 @@ export default function History() {
         </Press>
       </View>
 
+      {MONEY_LIVE && moves.length > 0 ? (
+        <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
+          {issue || 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.'}
+        </T>
+      ) : null}
       {tools ? (
         <>
           <View style={{ paddingHorizontal: 22, marginTop: 14 }}>
@@ -94,7 +105,7 @@ export default function History() {
 
           <View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 22, gap: 8, paddingVertical: 14 }}>
-              {FILTERS.map((f) => {
+              {chips.map((f) => {
                 const on = f.value === filter;
                 return (
                   <Press
@@ -134,10 +145,10 @@ export default function History() {
         ListEmptyComponent={
           <View style={{ alignItems: 'center', paddingTop: 60, gap: 6 }}>
             <T size={16} weight="medium">
-              {TURNKEY_LIVE ? 'Web history isn’t synced' : moves.length === 0 ? 'No payments yet' : 'Nothing here'}
+              {issue || (moves.length === 0 ? 'No payments yet' : 'Nothing here')}
             </T>
             <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {TURNKEY_LIVE ? 'Open gloam.trade for your payment history.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
+              {issue ? 'History needs an open wallet backup.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
             </T>
           </View>
         }

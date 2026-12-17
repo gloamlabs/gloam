@@ -18,6 +18,33 @@ export type AuthApi = {
   otp: { length: number; letters: boolean };
   /** Whether Turnkey holds a session: null while it is still loading, or in the sample flow. */
   signedIn: boolean | null;
+  /**
+   * Signs a message with the Gloam wallet (EIP-191), no prompt. Only for
+   * rebuilding the private-balance backup key (src/money/recovery). Null in
+   * the sample flow.
+   */
+  signMessage: ((message: string) => Promise<{ r: string; s: string }>) | null;
+  /**
+   * Signs a serialized unsigned EVM transaction with the Gloam wallet and sends
+   * it through `rpcUrl`, returning its hash. Only the money layer calls it, and
+   * only with MONEY_SEND_LIVE on (src/money/deposit.ts executeDeposit). Null in
+   * the sample flow.
+   */
+  sendTransaction: ((p: { unsignedTransaction: `0x${string}`; rpcUrl: string }) => Promise<`0x${string}`>) | null;
+  /**
+   * Sends a call from the Gloam wallet through Turnkey's gas station, with
+   * Gloam's Turnkey account paying the fee (src/money/gasStation.ts). Only the
+   * money layer calls it, only for a vault deposit or its approve, and only
+   * with MONEY_SEND_LIVE on. Null in the sample flow.
+   */
+  sendSponsored: ((p: { chainId: number; to: `0x${string}`; data?: `0x${string}`; value?: bigint; coin: string }) => Promise<`0x${string}`>) | null;
+  /**
+   * Deletes this account at Turnkey for good: the person's own sub-organization,
+   * its login methods and the Gloam wallet's keys, signed with their own session,
+   * then clears the session on the phone. Only Settings calls it, after
+   * src/money/accountFunds found nothing left in the account. Null in the sample flow.
+   */
+  deleteAccount: (() => Promise<void>) | null;
 };
 
 /** A message fit to show, from whatever the sign-in threw. */

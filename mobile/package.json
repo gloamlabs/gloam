@@ -17,6 +17,7 @@
     "@types/qrcode": "^1.5.6",
     "buffer": "^6.0.3",
     "expo": "~58.1.0",
+    "expo-camera": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-device": "~58.0.5",
@@ -51,20 +52,26 @@
     "react-native-svg": "15.16.0",
     "react-native-url-polyfill": "^4.0.0",
     "react-native-web": "^0.21.4",
-    "react-native-worklets": "0.13.0"
+    "react-native-webview": "14.0.1",
+    "react-native-worklets": "0.13.0",
+    "viem": "^2.57.10"
   },
   "devDependencies": {
+    "@gloamtrade/sdk": "0.16.0",
     "@types/react": "~19.3.0",
+    "esbuild": "0.25.10",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
+    "snarkjs": "0.7.5",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
+    "postinstall": "node scripts/vendor-snarkjs.mjs && node scripts/vendor-engine.mjs",
     "update": "bash scripts/publish-update.sh"
   },
   "private": true

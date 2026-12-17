@@ -2,6 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
+import { formatUnits } from 'viem';
 
 import { Icon } from '@/components/Icon';
 import { Press } from '@/components/Press';
@@ -10,14 +11,29 @@ import { usePalette } from '@/theme';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<'];
 
+/**
+ * How many decimals an amount can be typed to: cents for a stablecoin, six for
+ * a coin like ETH or BTC, so a small balance can still be sent in full.
+ */
+export function placesFor(decimals: number, stable: boolean): number {
+  return stable ? 2 : Math.min(decimals, 6);
+}
+
+/** A balance as a typed amount, cut down to `places` so it never asks for more than is there. */
+export function typedOf(v: bigint, decimals: number, places: number): string {
+  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
+  const cut = frac.slice(0, places).replace(/0+$/, '');
+  return cut ? `${whole}.${cut}` : whole;
+}
+
 /** Turns a key press into the next amount string, or null if it isn't allowed. */
-export function nextAmount(cur: string, key: string): string | null {
+export function nextAmount(cur: string, key: string, places = 2): string | null {
   if (key === '<') return cur.length <= 1 ? '0' : cur.slice(0, -1);
   if (key === '.') return cur.includes('.') ? null : cur + '.';
   const [, dec] = cur.split('.');
-  if (dec !== undefined && dec.length >= 2) return null;
+  if (dec !== undefined && dec.length >= places) return null;
   if (cur === '0') return key;
-  if (cur.replace('.', '').length >= 9) return null;
+  if (cur.replace('.', '').length >= 7 + places) return null;
   return cur + key;
 }
 
@@ -44,7 +60,8 @@ export function Keypad({ onKey }: { onKey: (k: string) => void }) {
 }
 
 /** The amount being typed: each new figure rises into place; a refused key shakes it. */
-export function TypedAmount({ value, shakeKey }: { value: string; shakeKey: number }) {
+/** The amount being typed. `prefix` is "$" for dollars; an empty prefix is for a coin shown by its symbol. */
+export function TypedAmount({ value, shakeKey, prefix = '$' }: { value: string; shakeKey: number; prefix?: string }) {
   const x = useSharedValue(0);
   // Shake when the key count changes (not on first show), outside render.
   useEffect(() => {
@@ -56,12 +73,14 @@ export function TypedAmount({ value, shakeKey }: { value: string; shakeKey: numb
   return (
     <Animated.View
       accessible
-      accessibilityLabel={`Amount, $${value || '0'}`}
+      accessibilityLabel={`Amount, ${prefix}${value || '0'}`}
       accessibilityLiveRegion="polite"
       style={[{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', height: 62 }, anim]}>
-      <T size={size} weight="light" tone="soft" tight tnum={false}>
-        $
-      </T>
+      {prefix ? (
+        <T size={size} weight="light" tone="soft" tight tnum={false} style={{ marginRight: Math.round(size * 0.12) }}>
+          {prefix}
+        </T>
+      ) : null}
       {value.split('').map((c, i) => (
         <Animated.View key={`${i}-${c}`} entering={FadeInDown.duration(160)}>
           <T size={size} weight="light" tight tnum={false}>

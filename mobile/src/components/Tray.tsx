@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { BackHandler, PanResponder, Platform, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
   FadeInRight,
   LinearTransition,
   makeMutable,
+  runOnJS,
   SlideInDown,
+  useAnimatedStyle,
+  useSharedValue,
   withTiming,
   type EntryAnimationsValues,
   type ExitAnimationsValues,
@@ -77,6 +80,7 @@ export function Tray({
   onBack,
   children,
   locked,
+  bare,
 }: {
   title?: string;
   stepKey: string;
@@ -85,6 +89,8 @@ export function Tray({
   children: ReactNode;
   /** Work in progress (signing in, sealing a payment): no close button, and the backdrop ignores taps. */
   locked?: boolean;
+  /** An end step that its own button closes (Done): no header row, so one way out shows, not two. */
+  bare?: boolean;
 }) {
   useTrayPresence();
   const p = usePalette();
@@ -96,6 +102,18 @@ export function Tray({
   const { height: screen } = useWindowDimensions();
   const room = Math.max(160, screen - insets.top - 12 - bottom - 20 - 22 - 36);
   const [content, setContent] = useState(0);
+  // Drag down to close, like any sheet: off while work runs, while typing, and when the step scrolls.
+  const dragY = useSharedValue(0);
+  const canDrag = useSharedValue(false);
+  const gone = useSharedValue(screen);
+  const [dragged, setDragged] = useState(false);
+  useEffect(() => {
+    canDrag.set(!locked && keyboard === 0 && content <= room);
+    gone.set(screen);
+  }, [locked, keyboard, content, room, screen, canDrag, gone]);
+  useEffect(() => {
+    if (dragged) onClose();
+  }, [dragged]); // eslint-disable-line react-hooks/exhaustive-deps
   // Android's back button does what the corner button does, and nothing while work runs, so
   // it never leaves the app with a tray open. Held once per tray: the newest tray answers first.
   const back = useRef<() => void>(() => {});
@@ -109,6 +127,19 @@ export function Tray({
     });
     return () => sub.remove();
   }, []);
+  const [pan] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => canDrag.get() && g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.5,
+      onPanResponderMove: (_, g) => dragY.set(g.dy > 0 ? g.dy : g.dy / 5),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 110 || (g.dy > 30 && g.vy > 0.8)) {
+          dragY.set(withTiming(gone.get(), { duration: 200, easing: slideOutEase }, (done) => done && runOnJS(setDragged)(true)));
+        } else dragY.set(withTiming(0, motion));
+      },
+      onPanResponderTerminate: () => dragY.set(withTiming(0, motion)),
+    }),
+  );
+  const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: dragY.value }] }));
   // Opened by another tray: keep the backdrop as it is and grow out of the old sheet.
   const [from] = useState(fromHandOff);
   const trayIn = (() => {
@@ -129,7 +160,9 @@ export function Tray({
         {/* Tap outside to close is for sight; screen readers use the X, so this isn't a second "Close". */}
         <Pressable style={StyleSheet.absoluteFill} onPress={locked ? undefined : onClose} accessible={false} importantForAccessibility="no" disabled={locked} />
       </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, dragStyle]} pointerEvents="box-none">
       <Animated.View
+        {...pan.panHandlers}
         entering={trayIn}
         exiting={trayOut}
         layout={morph}
@@ -150,6 +183,7 @@ export function Tray({
           borderWidth: StyleSheet.hairlineWidth,
           borderColor: p.line,
         }}>
+        {bare ? null : (
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36 }}>
           <Animated.View key={`t-${stepKey}`} entering={FadeIn.duration(220)}>
             <T size={18} weight="bold">
@@ -167,8 +201,10 @@ export function Tray({
           </Press>
           )}
         </View>
+        )}
         <ScrollView
-          style={{ flexGrow: 0, maxHeight: room }}
+          // Drawn past its edge while it doesn't scroll, so a glow behind a check isn't cut flat at the top.
+          style={{ flexGrow: 0, maxHeight: room, overflow: content > room ? 'hidden' : 'visible' }}
           scrollEnabled={content > room}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -177,6 +213,7 @@ export function Tray({
             {children}
           </Animated.View>
         </ScrollView>
+      </Animated.View>
       </Animated.View>
     </View>
   );

@@ -44,3 +44,5 @@ example
 
 # Offline Stellar performance harness only
 /scripts/stellar-history-fixture.local.json
+# Proving page (scripts/vendor-snarkjs.mjs, on postinstall)
+src/money/prover/*.generated.ts

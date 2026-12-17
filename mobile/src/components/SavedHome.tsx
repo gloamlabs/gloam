@@ -20,7 +20,7 @@ import { T } from './T';
 import { goTab } from './TabBar';
 
 // Mounted per authenticated wallet. Cancel pending reads when leaving Home.
-export function SavedHome() {
+export function SavedHome({ onClose }: { onClose?: () => void }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { address, readBalance, createView } = useAuth();
@@ -128,6 +128,7 @@ export function SavedHome() {
       <Glow height={520} />
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {onClose && <Press onPress={onClose} accessibilityLabel="Back to wallet" style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}><T size={15} weight="medium">Back</T></Press>}
           <Press onPress={() => show(true)} accessibilityLabel={'Choose network, ' + net}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, minHeight: 44, borderRadius: 22, backgroundColor: p.surface, flexShrink: 1 }}>
             {selected ? <Image source={selected.logo} style={{ width: 24, height: 24 }} /> : <NetworkStack size={22} />}

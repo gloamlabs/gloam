@@ -8,7 +8,10 @@ import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
 import { Icon, type IconName } from '@/components/Icon';
 import { DotMatrix, Orbit } from '@/components/Loaders';
-import { KIND } from '@/components/MoveRow';
+import { KIND, moveCoin } from '@/components/MoveRow';
+import { MONEY_LIVE } from '@/data/mode';
+import { ProvePanel } from '@/flows/ProvePanel';
+import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { T } from '@/components/T';
@@ -25,25 +28,40 @@ type Step = 'receipt' | 'prove' | 'proving' | 'proved';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
-  return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving';
+  return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed && !m.parts;
 }
 
+/** Who paid is never known for a payment the backup holds (the payer is private too). */
+const UNKNOWN_PAYER = 'Private payment';
+
 function headline(m: Move) {
+  if (m.parts && !m.parts.complete) return 'Partial private payment';
+  if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
+  if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
+  if (m.claimed) return `Claimed @${m.claimed}`;
   if (m.state === 'arriving') return `Arriving ${m.who.replace(/^From /, 'from ')}`;
   if (m.who === 'Claim link') return 'Sent as a claim link';
+  if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Received privately';
   if (m.kind === 'in') return `Received from ${m.who}`;
   if (m.kind === 'out') return `Sent to ${m.who}`;
   if (m.kind === 'add') return `Added ${m.who.replace(/^From /, 'from ')}`;
+  if (m.kind === 'swap') return m.who === 'Swap refunded' ? 'Swap refunded' : `Swapped ${m.who}`;
   return `Cashed out ${m.who.replace(/^To /, 'to ')}`;
 }
 
 /** What the badge can honestly say: payments between people are private; an add is private once in; a cash out is simply done. */
-const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add: 'Private now', cashout: 'Done' };
+const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add: 'Private now', cashout: 'Done', swap: 'Private' };
 
 function whoSees(m: Move) {
+  if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Open gloam.trade to secure it.';
+  if (m.state === 'arriving' && m.kind === 'swap') return "It didn't go through, so your money comes back privately. It counts once it lands.";
+  if (m.claimed) return 'Nobody can see which wallet paid for it. The name and who holds it are public, like any name.';
   if (m.who === 'Claim link') return 'Only you and whoever opened the link can see it.';
+  if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Only you and whoever paid you can see this payment.';
   if (m.kind === 'in' || m.kind === 'out') return `Only you and ${m.who} can see this payment.`;
   if (m.kind === 'add') return 'The deposit into Gloam is public. Where it went after is not.';
+  // SDK SWAP_PUBLIC
+  if (m.kind === 'swap') return 'Nobody can see it was you. The coins and amounts are public, like any trade on the exchange it goes through.';
   return 'The amount and the address are public. That it came from you is not.';
 }
 
@@ -55,11 +73,13 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
   const p = usePalette();
   const [step, setStep] = useState<Step>('receipt');
   const [copied, setCopied] = useState<'ref' | 'link' | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
   const k = KIND[move.kind];
-  const net = NETWORKS.find((n) => n.name === COIN_NETWORK[move.coin]);
+  const net = NETWORKS.find((n) => n.name === (move.network ?? COIN_NETWORK[move.coin]));
+  const logo = moveCoin(move);
   const ref = receiptNo(move.id);
   const link = proofLinkFor(move);
-  const person = move.who.startsWith('@');
+  const person = move.who.startsWith('@') && !move.claimed;
 
   useEffect(() => {
     if (step !== 'proving') return;
@@ -150,7 +170,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
   }
 
   return (
-    <Tray title="Receipt" stepKey="receipt" onClose={onClose}>
+    <Tray title="Receipt" stepKey="receipt" onClose={onClose} locked={linkBusy}>
       <View style={{ alignItems: 'center', paddingTop: 10 }}>
         {person ? (
           <Avatar name={move.who.slice(1)} size={56} />
@@ -163,7 +183,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
           {headline(move)}
         </T>
         <View style={{ marginTop: 6 }}>
-          <Amount value={move.usd} size={44} sealed={sealed} />
+          <Amount value={move.usd} size={44} sealed={sealed || move.hiddenAmount} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 12, height: 30, borderRadius: 15, backgroundColor: move.state === 'arriving' ? p.surface : p.sealSoft }}>
           {move.state === 'arriving' ? <Orbit size={16} /> : null}
@@ -179,8 +199,8 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </Line>
         <Line label="Coin">
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Image source={coinLogo[move.coin]} style={{ width: 18, height: 18, borderRadius: 9 }} />
-            <T size={14}>{move.coin}</T>
+            {logo ? <Image source={coinLogo[logo]} style={{ width: 18, height: 18, borderRadius: 9 }} /> : null}
+            <T size={14}>{move.symbol ?? move.coin}</T>
             {net ? (
               <>
                 <T size={14} tone="faint">
@@ -192,8 +212,13 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
             ) : null}
           </View>
         </Line>
+        {move.kind === 'swap' && move.gave ? (
+          <Line label="Gave">
+            <T size={14}>{sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`}</T>
+          </Line>
+        ) : null}
         <Line label="Fee">
-          <T size={14}>{move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
+          <T size={14}>{move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
         </Line>
         {move.kind === 'cashout' && !sealed ? (
           <Line label="They got">
@@ -205,6 +230,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
             <T size={14}>{move.note}</T>
           </Line>
         ) : null}
+        {move.parts ? <Line label="Payment parts"><T size={14}>{move.parts.received} of {move.parts.count} {move.parts.complete ? 'confirmed' : 'received so far'}</T></Line> : null}
         <Line label="Receipt" last>
           <Press haptic="select" onPress={() => copy('ref')} accessibilityLabel={copied === 'ref' ? 'Copied' : ref} accessibilityHint="Copies the receipt number" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <T size={14}>{ref}</T>
@@ -217,7 +243,11 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         {whoSees(move)}
       </T>
 
-      {canProve(move) ? (
+      {MONEY_LIVE && move.who === 'Claim link' && move.id.startsWith('pay-') ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} /> : null}
+
+      {canProve(move) && MONEY_LIVE ? (
+        <ProvePanel moveId={move.id} />
+      ) : canProve(move) ? (
         <View style={{ marginTop: 16 }}>
           <Button label="Prove this payment" kind="secondary" icon="seal" onPress={() => setStep('prove')} />
         </View>

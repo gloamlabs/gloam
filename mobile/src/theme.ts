@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useColorScheme } from 'react-native';
+import { Appearance as RNAppearance, useColorScheme } from 'react-native';
 import { Easing } from 'react-native-reanimated';
 
 import { load, save } from '@/storage';
@@ -61,6 +61,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setReady(true);
     });
   }, []);
+
+  // The window follows the choice too, so the status bar, keyboard and system sheets match the app, not the phone.
+  useEffect(() => {
+    // The web preview's Appearance has no setter; there is no window chrome to match there.
+    if (ready && typeof RNAppearance.setColorScheme === 'function') RNAppearance.setColorScheme(appearance === 'system' ? 'unspecified' : appearance);
+  }, [ready, appearance]);
 
   const value = useMemo(
     () => ({

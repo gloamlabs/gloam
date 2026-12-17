@@ -19,6 +19,10 @@ const SAMPLE: AuthApi = {
   apple: () => wait(2200),
   google: () => wait(2200),
   signOut: () => wait(0),
+  signMessage: null,
+  sendTransaction: null,
+  sendSponsored: null,
+  deleteAccount: null,
 };
 
 const Ctx = createContext<AuthApi>(SAMPLE);

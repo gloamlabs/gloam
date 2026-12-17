@@ -1,6 +1,6 @@
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -10,29 +10,39 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Orbit } from '@/components/Loaders';
 import { Press } from '@/components/Press';
+import { usePullRefresh } from '@/components/PullRefresh';
 import { T } from '@/components/T';
 import { goTab } from '@/components/TabBar';
 import { Glow } from '@/components/Glow';
-import { me, type Move } from '@/data/mock';
+import type { Move } from '@/data/mock';
+import { useIdentity } from '@/money/addresses';
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { MoveRow, spokenMove } from '@/components/MoveRow';
 import { ReceiptTray } from '@/flows/ReceiptTray';
 import { BackupTray } from '@/flows/BackupTray';
+import { LiveBackupTray } from '@/flows/LiveBackupTray';
+import { useMoney } from '@/money/MoneyProvider';
 import { Image } from 'expo-image';
 
 import { COIN_NETWORK, NETWORKS } from '@/data/networks';
 import { AddFlow } from '@/flows/AddFlow';
 import { ALL, NetworkStack, NetworkTray } from '@/flows/NetworkTray';
 import { SavedHome } from '@/components/SavedHome';
+import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
+import { takeIncoming, useIncoming } from '@/links/opened';
 import { BalanceTray } from '@/flows/BalanceTray';
+import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
+import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
+import { SwapFlow } from '@/flows/SwapFlow';
+import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'network' | 'receipt';
+type Open = null | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -41,15 +51,19 @@ export default function Home() {
   const p = usePalette();
   const stack = useWindowDimensions().fontScale >= 1.3;
   const insets = useSafeAreaInsets();
+  const pullRefresh = usePullRefresh(insets.top + 10);
   const session = useSession();
+  const who = useIdentity();
   const [open, setOpen] = useState<Open>(null);
   const sealed = session.hidden;
   const { moves, record, balanceOn } = useActivity();
   const auth = useAuth();
+  const money = useMoney();
   const [receipt, setReceipt] = useState<Move | null>(null);
-  const [net, setNet] = useState(ALL);
+  // Kept in the session, so it holds across tabs and Receive, Add and Send start on it.
+  const net = session.view;
 
-  const onNet = (m: Move) => net === ALL || COIN_NETWORK[m.coin] === net;
+  const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
   const arriving = moves.find((m) => m.state === 'arriving' && onNet(m));
   const settled = moves.filter((m) => m.state !== 'arriving' && onNet(m));
   const openReceipt = (m: Move) => {
@@ -57,16 +71,32 @@ export default function Home() {
     setOpen('receipt');
   };
   const shown = balanceOn(net);
+  // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
+  const oldVault = MONEY_LIVE ? money.holdings.filter((h) => h.vault === 'old' && (net === ALL || h.network === net)).reduce((s, h) => s + h.usd, 0) : 0;
   const chosen = NETWORKS.find((n) => n.name === net);
+
+  // A request or claim link the app was opened with. It waits for sign-in, Face ID and anything
+  // already open, so a payment in progress is never cut off; closing its flow lets it go.
+  const incoming = useIncoming();
+  const available = !MONEY_LIVE || money.status === 'ready';
+  const missing = MONEY_LIVE && money.status === 'nobackup';
+  const stale = MONEY_LIVE && !!money.error;
+  const pending = !available && !missing && !stale;
+  const label = missing ? 'Restore balance' : stale ? 'Balance unavailable' : 'Loading balance…';
+  const canUse = available && !stale;
+  const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 
-  if (auth.live) return <SavedHome key={auth.address ?? 'signed-out'} />;
+  if (PREVIEW_MONEY || open === 'snapshot') {
+    return <SavedHome key={auth.address ?? 'signed-out'} onClose={PREVIEW_MONEY ? undefined : () => setOpen(null)} />;
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <Glow height={520} />
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
+        {pullRefresh.spacer}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
           <Press
             haptic="select"
@@ -93,7 +123,7 @@ export default function Home() {
               </View>
             </Press>
             <Press haptic="select" hitSlop={4} onPress={() => goTab('/settings')} accessibilityLabel="Settings">
-              <Avatar name={me.name} size={40} source={session.avatar ?? undefined} />
+              <Avatar name={who.seed} size={40} source={session.avatar ?? undefined} />
             </Press>
           </View>
         </View>
@@ -101,9 +131,9 @@ export default function Home() {
         <Press
           haptic="select"
           scaleTo={0.985}
-          onPress={() => setOpen('balance')}
-          accessibilityLabel={`Private balance, ${spokenAmount(shown, sealed)}`}
-          accessibilityHint="Shows your coins"
+          onPress={() => canUse ? setOpen('balance') : missing ? setOpen('livebackup') : money.refresh()}
+          accessibilityLabel={available ? `Private balance, ${spokenAmount(shown, sealed)}${stale ? ', last update' : ''}` : label}
+          accessibilityHint={canUse ? 'Shows your coins' : missing ? 'Open recovery options' : 'Refresh balance'}
           style={{ marginTop: 44 }}>
           {/* The label leads to the coins behind the number, so it carries the chevron, not a status dot. */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -113,17 +143,38 @@ export default function Home() {
             <Icon name="chevron" size={14} color={p.textSoft} />
           </View>
           <View style={{ marginTop: 10, minHeight: 56, justifyContent: 'center' }}>
-            <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} />
+            {available ? <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} /> : <T size={28} weight="medium">{label}</T>}
           </View>
           <T size={14} tone="faint" style={{ marginTop: 6 }}>
-            @{me.name}
+            {who.label}
           </T>
         </Press>
 
-        <View style={{ marginTop: 26, flexDirection: 'row', gap: 10 }}>
-          <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
-          <Button label="Send" flex onPress={() => setOpen('send')} />
-        </View>
+        {stale ? (
+          <Press onPress={money.refresh} style={{ paddingVertical: 14 }}>
+            <T size={15} announce>{available ? 'Showing the last balance. Tap to retry.' : 'Couldn’t refresh. Tap to retry.'}</T>
+          </Press>
+        ) : null}
+        {canUse ? (
+          <View style={{ marginTop: 24, gap: 10 }}>
+            {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
+              <Button label="Send" flex onPress={() => setOpen('send')} />
+            </View>
+            {MONEY_LIVE ? (
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Button label="Add money" kind="secondary" flex onPress={() => setOpen('add')} />
+                <Button label="Cash out" kind="secondary" flex onPress={() => setOpen('cashout')} />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+        {auth.live && (missing || stale) ? (
+          <Press onPress={() => setOpen('snapshot')} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <T size={15} tone="soft">View a read-only snapshot</T>
+          </Press>
+        ) : null}
 
         {arriving ? (
           <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: 28 }}>
@@ -151,6 +202,41 @@ export default function Home() {
             {stack ? null : <SmallAmount value={arriving.usd} sealed={sealed} sign="+" coin={arriving.coin} />}
             </Press>
           </Animated.View>
+        ) : null}
+
+        {canUse && oldVault > 0 ? (
+          // Money from before the post-quantum move: counted above, listed apart in the balance, moved here once.
+          <Press haptic="select" onPress={() => setOpen('move')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="lock" size={20} color={p.text} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <T size={16} weight="medium">
+                {sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`}
+              </T>
+              <T size={14} tone="soft">
+                Move it once to keep using it
+              </T>
+            </View>
+            <Icon name="chevron" size={16} color={p.textFaint} />
+          </Press>
+        ) : null}
+
+        {money.status === 'nobackup' ? (
+          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="key" size={20} color={p.text} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <T size={16} weight="medium">
+                Open your backup
+              </T>
+              <T size={14} tone="soft">
+                Use your existing recovery method
+              </T>
+            </View>
+            <Icon name="chevron" size={16} color={p.textFaint} />
+          </Press>
         ) : null}
 
         {!session.backedUp && !auth.live ? (
@@ -186,14 +272,14 @@ export default function Home() {
         {settled.length === 0 ? (
           <View style={{ alignItems: 'center', paddingVertical: 36, gap: 6 }}>
             <T size={16} weight="medium">
-              No payments yet
+              {missing ? 'Restore your backup to see activity' : pending ? 'Loading activity…' : stale ? 'Activity unavailable' : 'No payments yet'}
             </T>
-            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+            {!MONEY_LIVE && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
               {'Add money from any wallet or exchange.\nOnly you will see it here.'}
-            </T>
-            <View style={{ marginTop: 14 }}>
+            </T>}
+            {!MONEY_LIVE && <View style={{ marginTop: 14 }}>
               <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />
-            </View>
+            </View>}
           </View>
         ) : null}
         <Animated.View layout={LinearTransition.duration(300).easing(ease)}>
@@ -203,7 +289,8 @@ export default function Home() {
             </Animated.View>
           ))}
         </Animated.View>
-      </ScrollView>
+      </Animated.ScrollView>
+      {pullRefresh.indicator}
 
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 150 }}>
         <Svg width="100%" height="100%">
@@ -225,6 +312,10 @@ export default function Home() {
             handOff();
             setOpen('add');
           }}
+          onMove={() => {
+            handOff();
+            setOpen('move');
+          }}
           onDone={record}
           onReceipt={(m) => {
             handOff();
@@ -239,9 +330,32 @@ export default function Home() {
             handOff();
             setOpen('add');
           }}
+          onClaim={() => {
+            handOff();
+            setOpen('claim');
+          }}
         />
       ) : null}
       {open === 'add' ? <AddFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'claim' ? <ClaimFlow onClose={() => setOpen(null)} /> : null}
+      {fromLink?.kind === 'request' ? (
+        <SendFlow
+          key={fromLink.text}
+          mode="send"
+          start={fromLink.text}
+          onClose={() => takeIncoming()}
+          onDone={record}
+          onReceipt={(m) => {
+            takeIncoming();
+            handOff();
+            openReceipt(m);
+          }}
+        />
+      ) : null}
+      {fromLink?.kind === 'claim' ? <ClaimFlow key={fromLink.text} start={fromLink.text} onClose={() => takeIncoming()} /> : null}
+      {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'prove' ? <ProveFundsFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'move' ? <MoveFlow onClose={() => setOpen(null)} /> : null}
       {open === 'balance' ? (
         <BalanceTray
           sealed={sealed}
@@ -250,17 +364,31 @@ export default function Home() {
             handOff();
             setOpen('cashout');
           }}
+          onSwap={() => {
+            handOff();
+            setOpen('swap');
+          }}
+          onProve={() => {
+            handOff();
+            setOpen('prove');
+          }}
+          onMove={() => {
+            handOff();
+            setOpen('move');
+          }}
         />
       ) : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (
         <NetworkTray
+          balances={canUse ? undefined : {}}
           value={net}
           sealed={sealed}
           onClose={() => setOpen(null)}
           onPick={(n) => {
-            setNet(n);
+            session.setView(n);
             setOpen(null);
           }}
         />

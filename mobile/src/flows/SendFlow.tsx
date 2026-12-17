@@ -10,22 +10,26 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
 import { Press } from '@/components/Press';
+import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { DotMatrix } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { LiveSendFlow } from '@/flows/LiveSendFlow';
 import { avatars } from '@/data/avatars';
 import { claimLinkFor, holdings, usd, type Move } from '@/data/mock';
+import { MONEY_LIVE } from '@/data/mode';
 import { cashOutFee, CASH_OUT_FEE_PERCENT } from '@/data/fees';
 import { networkNamed } from '@/data/networks';
+import { readScanned } from '@/money/scanned';
 import { useActivity } from '@/activity';
 import { personLabel, usePeople } from '@/people';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
-type Step = 'amount' | 'to' | 'review' | 'sealing' | 'done';
+type Step = 'amount' | 'to' | 'scan' | 'review' | 'sealing' | 'done';
 type Mode = 'send' | 'cashout';
 
 const COPY = {
@@ -49,21 +53,31 @@ const COPY = {
   },
 };
 
-export function SendFlow({
-  mode,
-  onClose,
-  onDone,
-  onReceipt,
-  onAdd,
-}: {
+type SendProps = {
   mode: Mode;
   onClose: () => void;
   /** Called once, when the payment lands. */
   onDone: (m: Move) => void;
   onReceipt: (m: Move) => void;
+  /** A payment request link to pay (real money only). */
+  start?: string;
   /** Opens Add money, offered when there is nothing to send yet. */
   onAdd?: () => void;
-}) {
+  /** Opens the move to the new vault, offered when the only money to send is in an old vault (real money only). */
+  onMove?: () => void;
+};
+
+/**
+ * With real money on, sending and cashing out run on the real balance
+ * (LiveSendFlow: proved on the phone, dry-run against the vault, sent only with
+ * MONEY_SEND_LIVE on). The sample flow never runs against a real balance.
+ */
+export function SendFlow(props: SendProps) {
+  if (MONEY_LIVE) return <LiveSendFlow mode={props.mode} onClose={props.onClose} start={props.start} onAdd={props.onAdd} onMove={props.onMove} />;
+  return <SampleSendFlow {...props} />;
+}
+
+function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) {
   const p = usePalette();
   const c = COPY[mode];
   const [step, setStep] = useState<Step>('amount');
@@ -72,9 +86,9 @@ export function SendFlow({
   const [to, setTo] = useState('');
   const [asLink, setAsLink] = useState(false);
   const [phase, setPhase] = useState<'proof' | 'send'>('proof');
-  const { prefs, hidden } = useSession();
-  // Starts on the coin that sits on your default network, when there is one.
-  const [coin, setCoin] = useState(() => Math.max(0, holdings.findIndex((h) => h.network === prefs.defaultNetwork)));
+  const { prefs, startNetwork, hidden } = useSession();
+  // Starts on the coin that sits on the network Home is on (else your default), when there is one.
+  const [coin, setCoin] = useState(() => Math.max(0, holdings.findIndex((h) => h.network === startNetwork)));
   const [made, setMade] = useState<Move | null>(null);
   const { coinBalance, moves, balance: total } = useActivity();
   const people = usePeople();
@@ -87,7 +101,7 @@ export function SendFlow({
   const balance = coinBalance(holdings[coin].symbol);
   const over = value > balance;
   const raw = to.trim();
-  const address = /^(0x|gloamr1)/i.test(raw);
+  const address = /^(0x|gloamr[123])/i.test(raw);
   const who = asLink ? 'a claim link' : mode === 'cashout' || address ? short(raw) : raw.startsWith('@') ? raw : `@${raw}`;
   const link = made ? claimLinkFor(made) : '';
   // The last few people you paid, newest first, not counting the ones already saved.
@@ -186,6 +200,21 @@ export function SendFlow({
     );
   }
 
+  if (step === 'scan') {
+    return (
+      <Tray title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('to')}>
+        <ScanView
+          hint={mode === 'send' ? 'A Gloam address, an @name or a payment request.' : 'A wallet address.'}
+          onCode={(text) => {
+            const s = readScanned(text);
+            if (s.kind === 'to') setTo(s.text);
+            setStep('to');
+          }}
+        />
+      </Tray>
+    );
+  }
+
   if (step === 'to') {
     const ready = asLink || to.trim().length > 1;
     return (
@@ -212,9 +241,15 @@ export function SendFlow({
               placeholderTextColor={p.textFaint}
               autoCapitalize="none"
               autoCorrect={false}
+              spellCheck={false}
+              autoComplete="off"
               style={{ flex: 1, fontFamily: font.regular, fontSize: 16, color: p.text }}
             />
-            <Icon name="scan" size={22} color={p.textSoft} />
+            {CAN_SCAN ? (
+              <Press haptic="select" hitSlop={8} onPress={() => setStep('scan')} accessibilityLabel="Scan a code">
+                <Icon name="scan" size={22} color={p.textSoft} />
+              </Press>
+            ) : null}
           </View>
 
           {mode === 'send' ? (
@@ -295,7 +330,7 @@ export function SendFlow({
         </T>
         {denied > 0 ? (
           <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`${BIO_NAME} didn't match. Slide again to try once more.`}
+            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
           </T>
         ) : null}
         <SlideToConfirm
@@ -315,7 +350,7 @@ export function SendFlow({
 
   if (step === 'done') {
     return (
-      <Tray title="" stepKey="done" onClose={onClose}>
+      <Tray bare stepKey="done" onClose={onClose}>
         <View style={{ alignItems: 'center', paddingTop: 18, gap: 16 }}>
           <Seal done size={76} />
           <View style={{ alignItems: 'center', gap: 4 }}>
@@ -455,7 +490,8 @@ function Line({ label, value, last }: { label: string; value: string; last?: boo
 
 export function Avatar({ name, selected, size = 52, source }: { name: string; selected?: boolean; size?: number; source?: number }) {
   const p = usePalette();
-  const pic = source ?? avatars[name];
+  // The sample faces belong to the sample people only: a real @name never wears one.
+  const pic = source ?? (!MONEY_LIVE && Object.hasOwn(avatars, name) ? avatars[name] : undefined);
   if (pic) {
     return (
       <View style={{ width: size, height: size, borderRadius: size / 2, padding: selected ? 2.5 : 0, borderWidth: selected ? 2 : 0, borderColor: p.ink }}>
