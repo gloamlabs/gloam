@@ -53,15 +53,8 @@ async function start(engine, width) {
     isMobile: width < 500,
     hasTouch: width < 500,
   });
-  // A Next dev rebuild can otherwise reload the page during a real payment.
-  // Only isolate the development server's hot reload socket.
-  await p.routeWebSocket(
-    /^ws:\/\/localhost:3000\/_next\/webpack-hmr/,
-    () => {},
-  );
-  p.on("framenavigated", (frame) => {
-    if (frame === p.mainFrame()) console.log(width, "document loaded");
-  });
+  // Keep the dev server stable during this run. An unexpected page reload
+  // closes the wallet and requires explicit reconnection and restore.
   p.setDefaultTimeout(100000);
   const kp = Keypair.random(),
     addr = kp.publicKey();
