@@ -127,10 +127,10 @@ const seedBytes = (h: Hex) => Uint8Array.from(h.slice(2).match(/../g)!.map((b) =
  * without one: an id the published SDK 0.7.0 doesn't know would make a HYPE
  * link unreadable to agents on it.
  */
-// Elysium's CLOAK (listed 2 Dec 2026) has none yet either; same reason.
+// Elysium's CLOAK (listed 2 Dec 2026) and VEYLORA (17 Dec 2026) have none yet either; same reason.
 // BNB Chain's four have no ids yet (DEPLOY-BNB.md, "Short links"): ids are forever, so they are
 // given in a release of their own. Its links are written out in full until then.
-const NO_SHORT_ID_YET = new Set(["elysium-mainnet HYPE", "elysium-mainnet CLOAK", "bnb-mainnet USDT", "bnb-mainnet USDC", "bnb-mainnet BNB", "bnb-mainnet BDX"]);
+const NO_SHORT_ID_YET = new Set(["elysium-mainnet HYPE", "elysium-mainnet CLOAK", "elysium-mainnet VEYLORA","bnb-mainnet USDT", "bnb-mainnet USDC", "bnb-mainnet BNB", "bnb-mainnet BDX"]);
 
 const lengths: { kind: string; long: number; short: number }[] = [];
 for (const key of NETWORK_KEYS) {
