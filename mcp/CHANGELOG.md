@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+**Moving notes to the new vault is under the spending limits (security).** `gloam_move_to_new_vault` checked no limits: with limits unset, invalid or expired, or the tool not allowed, it still moved notes, and an agent could pass nothing and move every note. Reported by GodwinXbt.
+
+- A move is a spend of kind `move`. Limits unset, invalid or expired, or a `tools` list without `move`, refuse it as they refuse a payment, before anything is read or signed, and the refusal is in the spending log. `GLOAM_LIMITS=off` still turns the limits off.
+- The fee the old vault keeps counts against the caps, not the whole note. The rest of the note lands in a fresh note this server holds, so the fee is the only money that leaves it, and a note in an old vault can only move whole, so counting the note would strand any note above the per-payment cap. A move with no fee is checked and logged without counting. Each move is logged and settled like a payment (sent, reverted or unconfirmed).
+- The tool moves one named `note`, or every note with `all: true`. With neither it lists the notes and moves nothing.
+- `move` is in the default tools. A limits file that lists its own `tools` has to add `move` to allow moves. `npx @gloamtrade/mcp limits` writes `pay,shield,move`.
+
+**x402 payments are bound to the resource and the price, and expire (security).** Reported by GodwinXbt.
+
+- `gloam_verify_payment` refuses an x402 payment made for another resource, asset or price of this server (`unbound-payment`), a payment note above the price, and one presented more than `maxTimeoutSeconds` after the payer stamped it (`payment-expired`). Nothing is swept for a refused payment. A payment this server already swept still settles from its record.
+- The paying tools (`gloam_execute_private_pay`, `gloam_fetch_paid`) bind each payment to the resource, the asset and the price (the v2 binding in `@gloamtrade/sdk`) and stamp it again each time they present it, including a payment presented again by hand with `paymentHeader`.
+- A payment with the older v1 binding is refused by default. `GLOAM_X402_ALLOW_V1_BINDING=1` takes it while payers upgrade.
+
 ## 0.17.0 (13 December 2026)
 
 **A clearer answer when no one note covers a payment.** `gloam_execute_private_pay` still pays from one note (an x402 or MPP payment is one transfer, and notes never merge). When no single note covers the amount but the notes in that vault do together, the error now says what they hold together and why they can't be combined for it, instead of saying that one note falls short (`planMultiNotePayment`, from `@gloamtrade/sdk`).

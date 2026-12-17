@@ -199,7 +199,7 @@ function offchainLimitsFor(plan: AccessKeyPlan, net: McpNetwork) {
     { key: "GLOAM_LIMIT_MAX_PER_DAY", value: amount },
     { key: "GLOAM_LIMIT_RECIPIENTS", value: "any", comment: "Narrow this to the receive tags the agent should pay." },
     { key: "GLOAM_LIMIT_EXPIRES", value: plan.expiry.iso },
-    { key: "GLOAM_LIMIT_TOOLS", value: "pay,shield" },
+    { key: "GLOAM_LIMIT_TOOLS", value: "pay,shield,move" },
   ];
 }
 

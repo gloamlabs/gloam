@@ -92,20 +92,23 @@ import type { NetworkKey } from "./networks.js";
  */
 export type LimitNetworkKey = NetworkKey | "solana-mainnet" | "starknet-mainnet";
 
-export type SpendTool = "pay" | "send" | "shield" | "swap";
+export type SpendTool = "pay" | "send" | "shield" | "swap" | "move";
 /**
  * The tools an agent may use when its limits list none. "swap" is not among them: an
  * owner allows private swaps by listing "swap" in tools (or GLOAM_LIMIT_TOOLS).
+ * "move" is (moving notes to a network's new vault): an owner who lists tools adds
+ * "move" to allow it.
  */
-export const SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield"];
+export const SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "move"];
 /** Every tool a limits config can name. */
-export const ALL_SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "swap"];
+export const ALL_SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "swap", "move"];
 
 const TOOL_WORDS: Record<SpendTool, string> = {
   pay: "pay privately (gloam_execute_private_pay, on Solana gloam_solana_pay and gloam_solana_cash_out, on Starknet gloam_starknet_pay and gloam_starknet_cash_out)",
   send: "send publicly (gloam_execute_transfer)",
   shield: "shield into a private balance (gloam_execute_shield, on Solana gloam_solana_add, on Starknet gloam_starknet_add)",
   swap: 'swap privately (gloam_execute_private_swap; the owner lists "swap" in tools to allow it)',
+  move: 'move notes to a network\'s new vault (gloam_move_to_new_vault; the owner lists "move" in tools to allow it)',
 };
 
 /** One money-moving action an agent asked for, before it is signed. */
@@ -322,7 +325,7 @@ const agentSchema = z
   .object({
     expiresAt: z.string().optional(),
     recipients: z.union([z.literal("any"), z.array(z.string().min(1)).min(1)]),
-    tools: z.array(z.enum(["pay", "send", "shield", "swap"])).min(1).optional(),
+    tools: z.array(z.enum(["pay", "send", "shield", "swap", "move"])).min(1).optional(),
     maxPerPayment: amount.optional(),
     maxPerDay: amount.optional(),
     assets: z.union([z.array(z.string().min(1)).min(1), z.record(assetEntry)]),
@@ -654,18 +657,8 @@ function shortRecipient(r: string): string {
  * first moved (a swap's exit pays out what the swap already spent).
  */
 export function checkSpend(policy: AgentPolicy, spend: Spend, counted: CountedSpend[], now: number, opts: { capped?: boolean } = {}): Refusal | null {
-  if (policy.expiresAt && now > policy.expiresAt.getTime()) {
-    return {
-      code: "expired",
-      message: `This agent's permission to spend ended at ${policy.expiresAt.toISOString()}. The owner can move expiresAt later in the limits config.`,
-    };
-  }
-  if (!policy.tools.includes(spend.tool)) {
-    return {
-      code: "tool_not_allowed",
-      message: `This agent is not allowed to ${TOOL_WORDS[spend.tool]}. It may: ${policy.tools.join(", ")}.`,
-    };
-  }
+  const standing = checkStanding(policy, spend.tool, now);
+  if (standing) return standing;
   const limit = findAssetLimit(policy, spend.chainId, spend.asset);
   if (!limit) {
     return {
@@ -710,6 +703,23 @@ export function checkSpend(policy: AgentPolicy, spend: Spend, counted: CountedSp
         limit.maxPerDay,
         limit
       )} a day. ${fmt(left, limit)} is left right now.${when}`,
+    };
+  }
+  return null;
+}
+
+/** The checks that do not depend on the spend itself: the permission has not ended, and the tool is allowed. */
+export function checkStanding(policy: AgentPolicy, tool: SpendTool, now: number): Refusal | null {
+  if (policy.expiresAt && now > policy.expiresAt.getTime()) {
+    return {
+      code: "expired",
+      message: `This agent's permission to spend ended at ${policy.expiresAt.toISOString()}. The owner can move expiresAt later in the limits config.`,
+    };
+  }
+  if (!policy.tools.includes(tool)) {
+    return {
+      code: "tool_not_allowed",
+      message: `This agent is not allowed to ${TOOL_WORDS[tool]}. It may: ${policy.tools.join(", ")}.`,
     };
   }
   return null;

@@ -649,8 +649,9 @@ GLOAM_VEYA_AGENT_ID=an-id-you-choose`}</code>
       <h2>Spending limits</h2>
       <p>
         An agent that can sign can spend, so the owner sets its limits and every
-        tool that moves money (pay, send, shield) checks them before anything is
-        proved or signed. A spend that breaks a limit is refused with a plain
+        tool that moves money (pay, send, shield, swap, and moving notes to a
+        network&rsquo;s new vault) checks them before anything is proved or
+        signed. A move counts only the fee the old vault keeps. A spend that breaks a limit is refused with a plain
         reason the agent can act on, for example &ldquo;that would bring today to
         14 PathUSD, over the limit of 12 a day&rdquo;.
       </p>
@@ -685,7 +686,7 @@ GLOAM_VEYA_AGENT_ID=an-id-you-choose`}</code>
             </tr>
             <tr>
               <td>Tools</td>
-              <td>Which of pay, send and shield it may use</td>
+              <td>Which of pay, send, shield, swap and move it may use</td>
             </tr>
           </tbody>
         </table>

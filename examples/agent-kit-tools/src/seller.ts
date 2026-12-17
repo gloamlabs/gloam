@@ -26,6 +26,7 @@ import {
   GloamApiClient,
   artifactProver,
   buildGloamPaymentRequirements,
+  checkGloamPaymentBinding,
   decodePaymentHeader,
   encodeRequirements,
   getGloamNetwork,
@@ -207,7 +208,10 @@ export function createGloamSeller(opts: GloamSellerOptions): GloamSeller {
       const seen = await ledger.get(key);
       if (seen?.served) return no("used", "This payment was already used for a request.");
       if (seen?.freshCommitment) {
-        // Secured before, its answer not seen then: serve once the fresh note is in the vault.
+        // Secured before, its answer not seen then: serve once the fresh note is in the vault,
+        // and only for the route and price it was made for (its age no longer matters: it is ours).
+        const unbound = await checkGloamPaymentBinding({ requirements: req, payload, note, ignoreAge: true });
+        if (unbound) return no("rejected", unbound);
         if (!(await chain.isCommitmentSeen(seen.freshCommitment as `0x${string}`))) return no("confirming", "The payment's sweep has not confirmed yet. Try again shortly.");
         await ledger.put(key, { ...seen, served: true });
         return { grantAccess: true, status: "swept", reason: null, hash: null };

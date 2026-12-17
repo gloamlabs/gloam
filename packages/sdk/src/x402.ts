@@ -310,13 +310,41 @@ export interface GloamPaymentPayload {
     /** Optional issuer-scoped compliance disclosure. */
     disclosure?: GloamComplianceDisclosure;
     /**
-     * HMAC-SHA256 keyed by the payment note's secret over the payee, pool, chain and
-     * note (gloamPaymentBinding), base64url. Only the payer and the payee know the
-     * secret, so it shows the payment was made as this x402 payment, not copied from
-     * a sealed ticket posted elsewhere (the payment board). Payers before it left it out.
+     * HMAC-SHA256 keyed by the payment note's secret (gloamPaymentBinding), base64url.
+     * Only the payer and the payee know the secret, so it shows the payment was made as
+     * this x402 payment, not copied from a sealed ticket posted elsewhere (the payment
+     * board). With `issuedAt` it is the v2 binding: over the chain, pool, payee, note,
+     * the resource, the asset, the price and issuedAt, so it is good for this resource
+     * at this price only, and only for maxTimeoutSeconds after issuedAt. Without
+     * `issuedAt` it is the v1 binding of payers before 17 December 2026 (chain, pool,
+     * payee and note only), which sellers refuse unless they allow it. Payers before
+     * 10 November 2026 sent none.
      */
     binding?: string;
+    /**
+     * When the payer presented it, in Unix seconds, covered by the v2 binding. The
+     * payer sets it again (stampGloamPayment) each time it presents the payment.
+     */
+    issuedAt?: number;
+    /**
+     * What the payer bound the payment to, as it read the requirements, so it can
+     * stamp the payment again later from the header alone. A seller never trusts it:
+     * the binding is checked against the seller's own requirements.
+     */
+    terms?: GloamPaymentTerms;
   };
+}
+
+/**
+ * The terms of the requirements a v2 binding covers, besides the chain and the pool.
+ * The resource travels as its hash (gloamResourceHash), so a token in a URL's query
+ * is not copied into every header and log that carries the payment.
+ */
+export interface GloamPaymentTerms {
+  resourceHash: string;
+  asset: string;
+  maxAmountRequired: string;
+  payTo: string;
 }
 
 export interface BuildPaymentParams {
@@ -347,6 +375,8 @@ export interface BuildPaymentParams {
   legacyUnsealed?: boolean;
   /** How a short payTo (gloamr3.…) is read: a client on its chain, or RPCs. Default: Base's public RPCs. */
   resolve?: ResolveReceiveTagOptions;
+  /** issuedAt for the binding, in Unix seconds. Default now. Stamp again (stampGloamPayment) when presenting later. */
+  issuedAt?: number;
 }
 
 export interface BuiltPayment {
@@ -361,7 +391,11 @@ export interface BuiltPayment {
   changeNote: NoteExport;
   /** True when the payment note in the header is sealed to payTo. */
   sealed: boolean;
-  /** Encoded X-PAYMENT header value. */
+  /**
+   * Encoded X-PAYMENT header value, stamped at build time with no txHash. Present
+   * gloamPaymentHeader(payment, txHash) instead once the transfer confirms: a seller
+   * refuses a payment maxTimeoutSeconds after its issuedAt.
+   */
   header: string;
 }
 
@@ -370,8 +404,11 @@ export interface BuiltPayment {
  * Constructs a private-send of exactly the required amount+asset to the payee,
  * seals the payment note to the payee's receive tag (requirements.payTo), and
  * returns the payload plus the unsigned transfer exec. It does NOT broadcast
- * (the agent signs and broadcasts, staying self-custodial); after broadcast the
- * caller sets payload.payload.txHash. Refuses a payTo that is not a receive tag.
+ * (the agent signs and broadcasts, staying self-custodial). After the transfer
+ * confirms, present it with a fresh issuedAt: stampGloamPayment({ payload,
+ * secret: paymentNote.secret, txHash }). A seller refuses a payment presented more
+ * than requirements.maxTimeoutSeconds after its issuedAt. Refuses a payTo that is
+ * not a receive tag.
  */
 export async function buildGloamPayment(
   params: BuildPaymentParams
@@ -426,15 +463,7 @@ export async function buildGloamPayment(
       )
     : encodePaymentNote(intent.paymentNote);
 
-  const binding = await gloamPaymentBinding({
-    secret: intent.paymentNote.secret,
-    network: req.network,
-    poolAddress: req.poolAddress,
-    payTo: req.payTo,
-    commitment: intent.paymentNote.commitment,
-  });
-
-  const payload: GloamPaymentPayload = {
+  const unstamped: GloamPaymentPayload = {
     x402Version: GLOAM_X402_VERSION,
     scheme: GLOAM_X402_SCHEME,
     network: req.network,
@@ -443,9 +472,15 @@ export async function buildGloamPayment(
       txHash: null,
       exec: intent.exec,
       ...(disclosure ? { disclosure } : {}),
-      binding,
     },
   };
+  const payload = await stampGloamPayment({
+    payload: unstamped,
+    requirements: req,
+    secret: intent.paymentNote.secret,
+    commitment: intent.paymentNote.commitment,
+    issuedAt: params.issuedAt,
+  });
 
   return {
     payload,
@@ -549,8 +584,13 @@ export function verifyGloamPayment(args: {
   if (note.asset.toLowerCase() !== req.asset.toLowerCase()) {
     return fail("payment note asset does not match required asset");
   }
+  // Exactly the price, as every Gloam payer pays it: a note worth more was made for
+  // another price, so most likely for another resource.
   if (BigInt(note.amountWei) < BigInt(req.maxAmountRequired)) {
     return fail("payment note amount is below the required amount");
+  }
+  if (BigInt(note.amountWei) > BigInt(req.maxAmountRequired)) {
+    return fail("payment note amount is above the required amount: it was made for another price");
   }
   const outputs = pay.payload.exec.args?.[3];
   if (
@@ -566,6 +606,9 @@ export function verifyGloamPayment(args: {
   if (pay.payload.binding !== undefined && !BINDING_SHAPE.test(String(pay.payload.binding))) {
     return fail("payment binding is malformed");
   }
+  if (pay.payload.issuedAt !== undefined && !isIssuedAt(pay.payload.issuedAt)) {
+    return fail("payment issuedAt is malformed");
+  }
 
   return {
     ok: true,
@@ -578,7 +621,7 @@ export function verifyGloamPayment(args: {
     finality: GLOAM_NOT_FINAL,
     onchainChecksRequired: [
       "verifyPaymentNoteBinding(note) === true (the claimed amount binds to the commitment; a structural check alone would trust a lying payer)",
-      "checkGloamPaymentBinding({ requirements, payload, note }) === null (the payment was made as this x402 payment, not copied from a ticket posted on the payment board); settleGloamPayment runs it",
+      "checkGloamPaymentBinding({ requirements, payload, note }) === null (the payment was made as this x402 payment, for this resource at this price, not copied from a ticket posted on the payment board, and presented within maxTimeoutSeconds); settleGloamPayment runs it",
       `pool.commitmentSeen(${note.commitment}) === true (payment note is a real leaf)`,
       pay.payload.txHash
         ? `transfer tx ${pay.payload.txHash} succeeded on ${req.poolAddress}`
@@ -616,9 +659,17 @@ export async function verifyPaymentNoteBinding(note: NoteExport): Promise<boolea
   }
 }
 
-/** Domain separator of an x402 payment's binding (gloamPaymentBinding). */
+/** Domain separator of the v1 binding (gloamPaymentBindingV1): chain, pool, payee and note only. */
 export const GLOAM_X402_BINDING_DOMAIN = "gloam-x402-binding-v1" as const;
+/** Domain separator of the v2 binding (gloamPaymentBinding): also the resource, asset, price and issuedAt. */
+export const GLOAM_X402_BINDING_V2_DOMAIN = "gloam-x402-binding-v2" as const;
+/** How far a payer's clock may differ from the seller's, in seconds, either way. */
+export const GLOAM_X402_CLOCK_SKEW_SECONDS = 60;
+/** The window a payment is good for after its issuedAt when the requirements name none (seconds). */
+export const GLOAM_X402_DEFAULT_TIMEOUT_SECONDS = 120;
 const BINDING_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
+const isIssuedAt = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
 
 function bindingKeyBytes(secret: string): Uint8Array {
   const h = BigInt(secret).toString(16).padStart(64, "0");
@@ -634,17 +685,59 @@ function base64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+async function hmac(secret: string, parts: unknown[]): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", bindingKeyBytes(secret) as unknown as ArrayBuffer, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const msg = JSON.stringify(parts);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg) as unknown as ArrayBuffer));
+  return base64url(mac);
+}
+
 /**
- * An x402 payment's binding: HMAC-SHA256, keyed by the payment note's secret, over
- * the chain, the pool, the payee's receive tag and the note's commitment, base64url
- * (43 characters). The payer makes it in buildGloamPayment; the payee, who opens the
- * note and so knows the secret, checks it (checkGloamPaymentBinding).
+ * The resource as a binding names it. An http(s) URL is parsed and written back the
+ * way URL does (scheme and host in lower case, no default port, the path's escapes
+ * made uniform) without its #fragment, which is never sent to the server; its query
+ * stays, since a query can name a different resource. Anything else (an MCP tool id,
+ * a path) is only trimmed. Payer and seller each normalize their own copy.
+ */
+export function normalizeGloamResource(resource: string): string {
+  const r = String(resource ?? "").trim();
+  if (/^https?:\/\//i.test(r)) {
+    try {
+      const u = new URL(r);
+      u.hash = "";
+      return u.toString();
+    } catch {
+      return r;
+    }
+  }
+  return r;
+}
+
+/** SHA-256 of the normalized resource (normalizeGloamResource), base64url: what a v2 binding names. */
+export async function gloamResourceHash(resource: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalizeGloamResource(resource)) as unknown as ArrayBuffer);
+  return base64url(new Uint8Array(digest));
+}
+
+function priceText(v: string | bigint): string {
+  const n = BigInt(v);
+  if (n < 0n) throw new Error("maxAmountRequired cannot be negative.");
+  return n.toString();
+}
+
+/**
+ * An x402 payment's binding (v2): HMAC-SHA256, keyed by the payment note's secret,
+ * over the chain, the pool, the payee's receive tag, the note's commitment, the
+ * resource (its gloamResourceHash), the asset, the price (maxAmountRequired) and
+ * issuedAt, base64url (43 characters). The payer makes it (buildGloamPayment,
+ * stampGloamPayment); the payee, who opens the note and so knows the secret,
+ * checks it against its own requirements (checkGloamPaymentBinding).
  *
- * Why. A sealed ticket for the payee can also be public: a payment made with the
- * app or buildPrivatePaymentWithReceipt posts it on the payment board so the payee
- * finds it. Anyone can copy that ticket into an X-PAYMENT header, and it opens and
- * verifies like a payment. Nobody but the payer and the payee can make the binding,
- * so a copied ticket has none, and the seller refuses it.
+ * Why. Only the payer and the payee know the secret, so nobody else can make it: a
+ * sealed ticket copied from the payment board has none. Naming the resource and the
+ * price means a payment made for one resource cannot be presented for another of
+ * the same seller, payee and asset, and issuedAt lets the seller refuse a header
+ * presented long after it was made (one copied from a log or a proxy).
  */
 export async function gloamPaymentBinding(args: {
   secret: string;
@@ -652,32 +745,151 @@ export async function gloamPaymentBinding(args: {
   poolAddress: string;
   payTo: string;
   commitment: string;
+  /** The resource as the requirements name it. Or give resourceHash. */
+  resource?: string;
+  /** gloamResourceHash(resource), when the resource itself is not at hand (stamping from payload.terms). */
+  resourceHash?: string;
+  asset: string;
+  maxAmountRequired: string | bigint;
+  /** Unix seconds. */
+  issuedAt: number;
 }): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", bindingKeyBytes(args.secret) as unknown as ArrayBuffer, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const msg = JSON.stringify([
-    GLOAM_X402_BINDING_DOMAIN,
+  if ((args.resource === undefined && args.resourceHash === undefined) || args.asset === undefined || args.maxAmountRequired === undefined || args.issuedAt === undefined) {
+    throw new Error(
+      "gloamPaymentBinding binds the resource, the asset, the price and issuedAt (v2): pass resource, asset, maxAmountRequired and issuedAt. gloamPaymentBindingV1 makes the older form."
+    );
+  }
+  if (!isIssuedAt(args.issuedAt)) throw new Error("issuedAt must be a whole number of seconds since 1970.");
+  return hmac(args.secret, [
+    GLOAM_X402_BINDING_V2_DOMAIN,
     args.network,
     args.poolAddress.toLowerCase(),
     String(args.payTo).trim(),
     args.commitment.toLowerCase(),
+    args.resource !== undefined ? await gloamResourceHash(args.resource) : String(args.resourceHash),
+    String(args.asset).toLowerCase(),
+    priceText(args.maxAmountRequired),
+    args.issuedAt,
   ]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(msg) as unknown as ArrayBuffer));
-  return base64url(mac);
+}
+
+/**
+ * The v1 binding of payers before 17 December 2026: the chain, the pool, the payee's
+ * receive tag and the note's commitment, nothing about the resource, the price or
+ * the time. A seller takes it only with allowV1Binding (or allowUnbound).
+ */
+export async function gloamPaymentBindingV1(args: {
+  secret: string;
+  network: number;
+  poolAddress: string;
+  payTo: string;
+  commitment: string;
+}): Promise<string> {
+  return hmac(args.secret, [GLOAM_X402_BINDING_DOMAIN, args.network, args.poolAddress.toLowerCase(), String(args.payTo).trim(), args.commitment.toLowerCase()]);
+}
+
+type BoundRequirements = Pick<GloamPaymentRequirements, "network" | "poolAddress" | "payTo" | "resource" | "asset" | "maxAmountRequired">;
+
+/**
+ * Payer side: the payment, ready to present now. Sets issuedAt (default now) and the
+ * v2 binding over it, and txHash when given. Call it right before each time the
+ * payment is presented, so a seller sees a fresh issuedAt however long the transfer
+ * took to prove and confirm. Without `requirements` it binds the terms the payload
+ * carries (payload.terms, written by buildGloamPayment); without `commitment`, the
+ * transfer's first output, which is the payment note. Returns a new payload.
+ */
+export async function stampGloamPayment(args: {
+  payload: GloamPaymentPayload;
+  /** The payment note's secret. Only the payer (and the payee) knows it. */
+  secret: string;
+  commitment?: string;
+  requirements?: BoundRequirements;
+  txHash?: Hex | null;
+  issuedAt?: number;
+}): Promise<GloamPaymentPayload> {
+  const p = args.payload;
+  const terms: GloamPaymentTerms | undefined = args.requirements
+    ? {
+        resourceHash: await gloamResourceHash(args.requirements.resource),
+        asset: args.requirements.asset,
+        maxAmountRequired: priceText(args.requirements.maxAmountRequired),
+        payTo: args.requirements.payTo,
+      }
+    : p.payload.terms;
+  if (!terms) throw new Error("This payment carries no terms to bind: pass the requirements it was made for.");
+  const network = args.requirements?.network ?? p.network;
+  const poolAddress = args.requirements?.poolAddress ?? p.payload.exec?.poolAddress;
+  const outputs = p.payload.exec?.args?.[3];
+  const commitment = args.commitment ?? (Array.isArray(outputs) && typeof outputs[0] === "string" ? outputs[0] : undefined);
+  if (!poolAddress || !commitment) throw new Error("This payment does not name its pool or its payment note: pass requirements and commitment.");
+  const issuedAt = args.issuedAt ?? Math.floor(Date.now() / 1000);
+  const binding = await gloamPaymentBinding({
+    secret: args.secret,
+    network,
+    poolAddress,
+    payTo: terms.payTo,
+    commitment,
+    resourceHash: terms.resourceHash,
+    asset: terms.asset,
+    maxAmountRequired: terms.maxAmountRequired,
+    issuedAt,
+  });
+  return {
+    ...p,
+    payload: {
+      ...p.payload,
+      ...(args.txHash !== undefined ? { txHash: args.txHash } : {}),
+      terms,
+      issuedAt,
+      binding,
+    },
+  };
+}
+
+/**
+ * Payer side: the X-PAYMENT value for a payment from buildGloamPayment, with the
+ * settlement's txHash and stamped now. Call it after the transfer confirms, and
+ * again for each later presentation.
+ */
+export async function gloamPaymentHeader(payment: Pick<BuiltPayment, "payload" | "paymentNote">, txHash?: Hex | null): Promise<string> {
+  return encodePaymentHeader(
+    await stampGloamPayment({ payload: payment.payload, secret: payment.paymentNote.secret, commitment: payment.paymentNote.commitment, ...(txHash !== undefined ? { txHash } : {}) })
+  );
+}
+
+/** stampGloamPayment on an encoded X-PAYMENT value: the same payment, with a fresh issuedAt. */
+export async function stampGloamPaymentHeader(header: string, secret: string, opts: { txHash?: Hex | null; issuedAt?: number } = {}): Promise<string> {
+  return encodePaymentHeader(await stampGloamPayment({ payload: decodePaymentHeader(header), secret, ...opts }));
 }
 
 /**
  * Payee side: whether an x402 payment carries the binding only its payer could make,
- * for these requirements and this opened note. Null when it does; otherwise why not.
- * A payment from a payer older than the binding has none: `allowUnbound` lets that
- * through (and nothing else), for a seller that still takes such payers, accepting
- * that a ticket copied from the payment board passes then too.
+ * for these requirements and this opened note, and was presented in time. Null when
+ * it was; otherwise why not.
+ *
+ * A v2 binding (the payload has issuedAt) must match the seller's own resource,
+ * asset, price, payee, pool and chain, and issuedAt must be no more than
+ * maxTimeoutSeconds old (plus GLOAM_X402_CLOCK_SKEW_SECONDS) and not ahead of the
+ * seller's clock by more than that skew. `ignoreAge` skips only the age, for a
+ * payment this seller already took (a retry of its own settle).
+ *
+ * A v1 binding names no resource, price or time: refused unless `allowV1Binding`
+ * (or `allowUnbound`), and then checked as v1. A payment with no binding at all
+ * passes only with `allowUnbound`, accepting that a ticket copied from the payment
+ * board passes then too. A binding that is there and wrong is always refused.
  */
 export async function checkGloamPaymentBinding(args: {
-  requirements: Pick<GloamPaymentRequirements, "network" | "poolAddress" | "payTo">;
+  requirements: BoundRequirements & { maxTimeoutSeconds?: number };
   payload: GloamPaymentPayload;
   note: NoteExport;
   allowUnbound?: boolean;
+  allowV1Binding?: boolean;
+  /** The seller's clock, in milliseconds. Default Date.now(). */
+  now?: number;
+  ignoreAge?: boolean;
+  clockSkewSeconds?: number;
 }): Promise<string | null> {
+  const req = args.requirements;
   const given = args.payload.payload?.binding;
   if (given === undefined || given === null || given === "") {
     return args.allowUnbound
@@ -685,21 +897,66 @@ export async function checkGloamPaymentBinding(args: {
       : "This payment carries no binding to its payee, so it may be a sealed ticket copied from the payment board. Pay with a current Gloam SDK or MCP server (it adds the binding), or have the seller allow unbound payments.";
   }
   if (typeof given !== "string" || !BINDING_SHAPE.test(given)) return "The payment binding is malformed.";
+  const issuedAt = args.payload.payload?.issuedAt;
+  const same = (expected: string) => {
+    let diff = 0;
+    for (let i = 0; i < 43; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
+    return diff === 0;
+  };
+
+  if (issuedAt === undefined || issuedAt === null) {
+    if (!args.allowV1Binding && !args.allowUnbound) {
+      return "This payment's binding is the older kind (v1), which names neither the resource nor the price nor when it was made, so a payment for another resource of this seller would pass. Pay with a current Gloam SDK or MCP server (it makes the v2 binding), or have the seller allow v1 bindings.";
+    }
+    let expected: string;
+    try {
+      expected = await gloamPaymentBindingV1({ secret: args.note.secret, network: req.network, poolAddress: req.poolAddress, payTo: req.payTo, commitment: args.note.commitment });
+    } catch {
+      return "The payment binding could not be checked.";
+    }
+    return same(expected) ? null : "The payment binding does not match: this payment was not made for this payee.";
+  }
+
+  if (!isIssuedAt(issuedAt)) return "The payment's issuedAt is malformed.";
   let expected: string;
   try {
     expected = await gloamPaymentBinding({
       secret: args.note.secret,
-      network: args.requirements.network,
-      poolAddress: args.requirements.poolAddress,
-      payTo: args.requirements.payTo,
+      network: req.network,
+      poolAddress: req.poolAddress,
+      payTo: req.payTo,
       commitment: args.note.commitment,
+      resource: req.resource,
+      asset: req.asset,
+      maxAmountRequired: req.maxAmountRequired,
+      issuedAt,
     });
   } catch {
     return "The payment binding could not be checked.";
   }
-  let diff = 0;
-  for (let i = 0; i < 43; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i);
-  return diff === 0 ? null : "The payment binding does not match: this payment was not made for this payee.";
+  if (!same(expected)) {
+    // Which term differs, from what the payer says it bound (never trusted: only the binding decides).
+    const t = args.payload.payload.terms;
+    const why =
+      t && String(t.resourceHash) !== (await gloamResourceHash(req.resource).catch(() => ""))
+        ? " It was made for another resource."
+        : t && String(t.maxAmountRequired) !== String(req.maxAmountRequired)
+          ? " It was made for another price."
+          : t && String(t.asset).toLowerCase() !== String(req.asset).toLowerCase()
+            ? " It was made for another asset."
+            : "";
+    return `The payment binding does not match: this payment was not made for this resource, price and payee.${why}`;
+  }
+  if (!args.ignoreAge) {
+    const now = Math.floor((args.now ?? Date.now()) / 1000);
+    const skew = args.clockSkewSeconds ?? GLOAM_X402_CLOCK_SKEW_SECONDS;
+    const window = typeof req.maxTimeoutSeconds === "number" && req.maxTimeoutSeconds > 0 ? req.maxTimeoutSeconds : GLOAM_X402_DEFAULT_TIMEOUT_SECONDS;
+    if (issuedAt > now + skew) return "This payment's issuedAt is ahead of the seller's clock. Check the payer's clock and present it again.";
+    if (now - issuedAt > window + skew) {
+      return `This payment was presented ${now - issuedAt} seconds after its issuedAt, past this resource's ${window}-second window. The payer can present it again with a fresh issuedAt (stampGloamPayment); the money is not lost.`;
+    }
+  }
+  return null;
 }
 
 export function encodePaymentHeader(p: GloamPaymentPayload): string {

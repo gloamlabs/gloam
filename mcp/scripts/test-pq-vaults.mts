@@ -15,7 +15,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -74,6 +74,7 @@ process.env.GLOAM_ARTIFACTS_SOURCE = "http://127.0.0.1:9";
 const networks = await import("../src/networks.js");
 const { pqCircuitProver, pqNodeBackend } = await import("../src/artifacts.js");
 const { createGloamServer } = await import("../src/server.js");
+const { authorizeSpend } = await import("../src/spendGuard.js");
 type ServerDeps = import("../src/server.js").ServerDeps;
 
 const lc = (h: string) => h.toLowerCase();
@@ -219,6 +220,15 @@ async function connect(deps: Partial<ServerDeps>) {
   };
 }
 
+/** Limits a move passes: ETH on Robinhood Chain testnet, caps well above the old vault's fee on these notes. */
+const MOVE_LIMITS: Env = {
+  GLOAM_LIMIT_ASSETS: "ETH",
+  GLOAM_LIMIT_MAX_PER_PAYMENT: "1",
+  GLOAM_LIMIT_MAX_PER_DAY: "1",
+  GLOAM_LIMIT_RECIPIENTS: "any",
+};
+const NO_LIMITS: Env = Object.fromEntries(Object.keys(MOVE_LIMITS).map((k) => [k, undefined]));
+
 function agentEnv(dir: string, over: Env = {}): Env {
   return {
     GLOAM_AGENT_ID: "mover",
@@ -226,9 +236,13 @@ function agentEnv(dir: string, over: Env = {}): Env {
     GLOAM_NOTE_STORE: join(dir, "notes.json"),
     GLOAM_SPEND_LOG: join(dir, "log.json"),
     GLOAM_USE_RELAY: "1",
+    ...MOVE_LIMITS,
     ...over,
   };
 }
+
+type LogEntry = { tool: string; amount: string; amountWei: string; status: string; counts?: boolean; detail?: string; reason?: string; hash?: string };
+const spendLog = (env: Env): LogEntry[] => (existsSync(env.GLOAM_SPEND_LOG!) ? JSON.parse(readFileSync(env.GLOAM_SPEND_LOG!, "utf8")).entries : []);
 
 /** A real Poseidon note in the old vault (on the mock chain's tree) and kept in the store. */
 async function oldNote(chain: Chain, env: Env, amount: bigint, over: Partial<NewNote> = {}) {
@@ -316,7 +330,7 @@ test("the default prover is real: a move's new note carries a hash-based shield 
   delete deps.shieldProver; // the server's own: pq-core's prover from its pinned files
   const call = await connect(deps);
   await oldNote(chain, env, 10n ** 16n);
-  const r = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(r.status, "moved", JSON.stringify(r));
   const d = chain.sent[0]!.call.args[1];
   const size = (d.proof.length - 2) / 2;
@@ -383,7 +397,7 @@ test("move: every old-vault note moves whole to a fresh note in the new vault, t
   assert.equal(listed.oldVault.balances[0].spendable, "0.013");
   assert.ok(listed.notes.every((n: { vault?: string }) => n.vault === "old"));
 
-  const r = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(r.status, "moved", JSON.stringify(r));
   assert.equal(r.via, "relay");
   assert.equal(r.oldVaultFee, "0.5% of each note, kept by the old vault");
@@ -415,7 +429,7 @@ test("move: every old-vault note moves whole to a fresh note in the new vault, t
   assert.equal(after.balances[0].spendable, formatUnits(chain.arrival(10n ** 16n) + chain.arrival(3n * 10n ** 15n), 18));
   assert.equal(after.oldVault, undefined, "nothing left in the old vault");
 
-  const again = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  const again = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(again.status, "nothing_to_move");
 
   // no secret ever left the server
@@ -448,6 +462,10 @@ test("move: a refusal leaves the old note spendable and keeps the fresh note it 
   const dead = store.list().filter((n) => n.origin === "move");
   assert.equal(dead.length, 1);
   assert.equal(dead[0]!.status, "dead", "the relay saw its proof: the fresh note is kept, dead");
+  const failed = spendLog(env);
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]!.tool, "move");
+  assert.equal(failed[0]!.status, "failed", "nothing moved, so nothing counts");
 
   refuse = false;
   const r2 = await call("gloam_move_to_new_vault", { network: "robinhood", note: a.handle });
@@ -475,14 +493,14 @@ test("move: when the old note's unshield lands on its own, the next call finishe
   });
   const call = await connect(deps);
   const a = await oldNote(chain, env, 10n ** 16n);
-  const r = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(r.outcomes[0].status, "sent", JSON.stringify(r));
   const fresh = openNoteStore(env).list().find((n) => n.origin === "move")!;
   assert.equal(fresh.status, "pending");
   assert.equal(openNoteStore(env).get(a.handle)!.status, "pending", "the old note waits on its spend");
 
   lose = false;
-  const r2 = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  const r2 = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(r2.status, "moved", JSON.stringify(r2));
   assert.equal(r2.outcomes[0].status, "finished");
   assert.equal(r2.outcomes[0].note, fresh.handle);
@@ -491,6 +509,11 @@ test("move: when the old note's unshield lands on its own, the next call finishe
   assert.equal(finish[1].commitment, fresh.commitment, "the same fresh note");
   assert.equal(openNoteStore(env).get(fresh.handle)!.status, "unspent");
   assert.ok(chain.newSeen.has(lc(fresh.commitment)));
+  const [moveEntry, finishEntry] = spendLog(env);
+  assert.equal(moveEntry!.status, "unconfirmed", "maybe sent: its fee keeps counting");
+  assert.equal(BigInt(moveEntry!.amountWei), 10n ** 16n - chain.arrival(10n ** 16n));
+  assert.equal(finishEntry!.status, "sent");
+  assert.equal(finishEntry!.counts, false, "a finish spends nothing new");
 });
 
 test("move: the wallet when no relay is set, nothing without either, and plain answers where nothing can move", async () => {
@@ -499,7 +522,7 @@ test("move: the wallet when no relay is set, nothing without either, and plain a
   const walletEnv = agentEnv(dir, { GLOAM_USE_RELAY: undefined, GLOAM_AGENT_PRIVATE_KEY: `0x${"11".repeat(32)}` });
   const a = await oldNote(chain, walletEnv, 10n ** 16n);
   const viaWallet = await connect(makeDeps(chain, walletEnv).deps);
-  const r = await viaWallet("gloam_move_to_new_vault", { network: "robinhood" });
+  const r = await viaWallet("gloam_move_to_new_vault", { network: "robinhood", all: true });
   assert.equal(r.status, "moved", JSON.stringify(r));
   assert.equal(r.via, "wallet");
   assert.equal(openNoteStore(walletEnv).get(a.handle)!.status, "spent");
@@ -508,7 +531,7 @@ test("move: the wallet when no relay is set, nothing without either, and plain a
   const bareEnv = agentEnv(dir2, { GLOAM_USE_RELAY: undefined });
   await oldNote(chain, bareEnv, 10n ** 16n);
   const bare = await connect(makeDeps(chain, bareEnv).deps);
-  assert.equal((await bare("gloam_move_to_new_vault", { network: "robinhood" })).status, "no_signer");
+  assert.equal((await bare("gloam_move_to_new_vault", { network: "robinhood", all: true })).status, "no_signer");
 
   const tempo = await bare("gloam_move_to_new_vault", { network: "tempo" });
   assert.equal(tempo.status, "not_open");
@@ -516,6 +539,112 @@ test("move: the wallet when no relay is set, nothing without either, and plain a
   const other = networks.NETWORK_KEYS.find((k) => !["robinhood", "tempo", "robinhood-mainnet"].includes(k))!;
   assert.equal((await bare("gloam_move_to_new_vault", { network: other })).status, "nothing_to_move");
   assert.match((await bare("gloam_move_to_new_vault", { network: "robinhood", note: "n-nope" })).error, /There is no note/);
+});
+
+test("move: refused while limits are unset, invalid or expired, before anything is read or sent, and logged like a payment", async () => {
+  for (const [name, over, code] of [
+    ["unset", NO_LIMITS, "limits_unset"],
+    ["invalid", { GLOAM_LIMITS: "off" }, "limits_invalid"],
+    ["expired", { GLOAM_LIMIT_EXPIRES: "2020-01-01" }, "expired"],
+  ] as const) {
+    const chain = mockChain();
+    const env = agentEnv(tmp(), over);
+    let reads = 0;
+    const { deps } = makeDeps(chain, env);
+    const pc = chain.publicClient as unknown as { readContract: (...a: unknown[]) => unknown };
+    const counted = new Proxy(pc, { get: (t, k) => (k === "readContract" ? (...a: unknown[]) => (reads++, t.readContract(...a)) : t[k as keyof typeof t]) });
+    deps.publicClient = () => counted as unknown as Signer["publicClient"];
+    const call = await connect(deps);
+    const a = await oldNote(chain, env, 15n * 10n ** 18n);
+    const r = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
+    assert.equal(r.status, "refused", `${name}: ${JSON.stringify(r)}`);
+    assert.equal(r.code, code, name);
+    assert.equal(r.notes[0].handle, a.handle);
+    assert.equal(chain.sent.length, 0, `${name}: nothing sent`);
+    assert.equal(reads, 0, `${name}: nothing read from the chain`);
+    assert.equal(openNoteStore(env).get(a.handle)!.status, "unspent");
+    const log = spendLog(env);
+    assert.equal(log.length, 1, name);
+    assert.equal(log[0]!.tool, "move");
+    assert.equal(log[0]!.status, "refused");
+    // and pay refuses alike
+    const gate = authorizeSpend({ tool: "pay", network: "robinhood", chainId: RH.chainId, asset: NATIVE_ASSET, amountWei: 1n, recipient: "gloamr1.x" }, env);
+    assert.equal(gate.ok, false);
+    assert.equal(!gate.ok && gate.refusal.code, code);
+  }
+  // GLOAM_LIMITS=off alone still moves, and still logs
+  const chain = mockChain();
+  const env = agentEnv(tmp(), { ...NO_LIMITS, GLOAM_LIMITS: "off" });
+  const call = await connect(makeDeps(chain, env).deps);
+  await oldNote(chain, env, 10n ** 16n);
+  assert.equal((await call("gloam_move_to_new_vault", { network: "robinhood", all: true })).status, "moved");
+  assert.equal(spendLog(env)[0]!.status, "sent");
+});
+
+test("move: the old vault's fee counts against the caps, the note does not; a fee over a cap is refused and the rest moves", async () => {
+  const chain = mockChain();
+  // A 0.01 ETH note pays a 0.00005 ETH fee: far above 0.0001 per payment as a note, under it as a fee.
+  const env = agentEnv(tmp(), { GLOAM_LIMIT_MAX_PER_PAYMENT: "0.0001", GLOAM_LIMIT_MAX_PER_DAY: "0.00012" });
+  const call = await connect(makeDeps(chain, env).deps);
+  const a = await oldNote(chain, env, 10n ** 16n);
+  const big = await oldNote(chain, env, 3n * 10n ** 16n); // fee 0.00015: over per payment
+  const b = await oldNote(chain, env, 10n ** 16n); // fee 0.00005: the day reaches 0.0001
+  const c = await oldNote(chain, env, 10n ** 16n); // fee 0.00005: the day would reach 0.00015
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood", all: true });
+  assert.equal(r.status, "partly_moved", JSON.stringify(r));
+  const by = new Map(r.outcomes.map((o: { note: string }) => [o.note, o])) as Map<string, { status: string; code?: string; fee?: string }>;
+  assert.equal(by.get(a.handle)!.status, "moved");
+  assert.equal(by.get(a.handle)!.fee, "0.00005 ETH");
+  assert.equal(by.get(big.handle)!.status, "refused");
+  assert.equal(by.get(big.handle)!.code, "over_per_payment");
+  assert.equal(by.get(b.handle)!.status, "moved");
+  assert.equal(by.get(c.handle)!.status, "refused");
+  assert.equal(by.get(c.handle)!.code, "over_daily");
+  assert.equal(chain.sent.length, 2);
+  const store = openNoteStore(env);
+  assert.equal(store.get(big.handle)!.status, "unspent", "a refused note stays where it is");
+  assert.equal(store.get(c.handle)!.status, "unspent");
+
+  const log = spendLog(env);
+  const sent = log.filter((e) => e.status === "sent");
+  assert.deepEqual(sent.map((e) => [e.tool, e.amount]), [["move", "0.00005"], ["move", "0.00005"]]);
+  assert.match(sent[0]!.detail!, /old vault's fee on moving 0\.01 ETH/);
+  assert.equal(log.filter((e) => e.status === "refused").length, 2);
+  const report = await call("gloam_get_spending_report", {});
+  assert.equal(report.today[0].spentToday, "0.0001");
+});
+
+test("move: an owner who lists tools must list move", async () => {
+  const chain = mockChain();
+  const env = agentEnv(tmp(), { GLOAM_LIMIT_TOOLS: "pay,shield" });
+  const call = await connect(makeDeps(chain, env).deps);
+  const a = await oldNote(chain, env, 10n ** 16n);
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood", note: a.handle });
+  assert.equal(r.status, "refused");
+  assert.equal(r.code, "tool_not_allowed");
+  assert.match(r.message, /move notes to a network's new vault/);
+  assert.equal(chain.sent.length, 0);
+
+  const env2 = { ...env, GLOAM_LIMIT_TOOLS: "pay,shield,move" };
+  const call2 = await connect(makeDeps(chain, env2).deps);
+  assert.equal((await call2("gloam_move_to_new_vault", { network: "robinhood", note: a.handle })).status, "moved");
+});
+
+test("move: with neither a note nor all: true nothing moves and the notes are listed; both is an error", async () => {
+  const chain = mockChain();
+  const env = agentEnv(tmp());
+  const call = await connect(makeDeps(chain, env).deps);
+  const a = await oldNote(chain, env, 10n ** 16n);
+  const b = await oldNote(chain, env, 2n * 10n ** 16n);
+  const r = await call("gloam_move_to_new_vault", { network: "robinhood" });
+  assert.equal(r.status, "choose", JSON.stringify(r));
+  assert.deepEqual(r.notes.map((n: { handle: string }) => n.handle).sort(), [a.handle, b.handle].sort());
+  assert.equal(chain.sent.length, 0);
+  assert.equal(spendLog(env).length, 0);
+  assert.equal(openNoteStore(env).get(a.handle)!.status, "unspent");
+  const both = await call("gloam_move_to_new_vault", { network: "robinhood", note: a.handle, all: true });
+  assert.equal(both.status, "error");
+  assert.equal(chain.sent.length, 0);
 });
 
 test("on a moved network, swaps go through its post-quantum router, and pause with that switch off", { skip: !RH_MAIN }, async () => {

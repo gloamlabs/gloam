@@ -13,9 +13,20 @@
  * which only the same fresh note can open: the next call finishes it with a new
  * shield proof of that note and no old-vault proof.
  *
- * A move is not a payment: the money stays this server's, so it does not pass
- * the spending limits. It goes through the relay when one is set
- * (GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL), else from the agent's wallet.
+ * A move goes through the spending limits like any tool that moves money: with
+ * limits unset, invalid or expired, or "move" left out of an agent's tools, it
+ * refuses before anything is read or sent, and every move is logged and settled
+ * in the spending log. What counts against the caps is the old vault's fee, not
+ * the note: the rest lands in a fresh note this server holds, so it is not spent,
+ * while the fee is gone for good. Counting the whole note would also strand any
+ * note above the per-payment cap, since a note in the old vault moves whole. A
+ * move with no fee is checked and logged without counting.
+ *
+ * The caller names one note, or passes all: true to move every note in the old
+ * vault on the network. With neither, nothing moves and the answer lists the notes.
+ *
+ * It goes through the relay when one is set (GLOAM_USE_RELAY=1 or
+ * GLOAM_RELAY_URL), else from the agent's wallet.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -36,6 +47,8 @@ import {
   type VaultMove,
 } from "@gloamtrade/sdk";
 import { isHeld, noteView, type NoteStore, type StoredNote } from "./noteStore.js";
+import type { Spend } from "./policy.js";
+import { authorizeSpend, logRefusal, settleSpend, standingRefusal, type Gate } from "./spendGuard.js";
 import { describeNetwork, networkByKey, oldVaultNetwork, type McpNetwork, type NetworkKey } from "./networks.js";
 import { poolTreeParams, type PoolTree } from "./poolTree.js";
 import type { Signer } from "./signer.js";
@@ -74,9 +87,13 @@ export type MoveOutcome = {
   note: string;
   symbol: string;
   amount: string;
-  status: "moved" | "finished" | "sent" | "retired" | "held" | "failed";
+  status: "moved" | "finished" | "sent" | "retired" | "held" | "refused" | "failed";
   /** What lands in the new vault (after the old vault's fee). */
   arrives?: string;
+  /** What the old vault keeps: the part that counts against the spending limits. */
+  fee?: string;
+  /** Why the spending limits refused it. */
+  code?: string;
   newNote?: ReturnType<typeof noteView>;
   hash?: Hex;
   reason?: string;
@@ -143,13 +160,15 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
     {
       title: "Move to the new vault",
       description:
-        "Move this server's notes from a network's old vault to its new vault, which checks post-quantum proofs. Each note moves whole in one transaction to a fresh note with a new secret (kept here before anything is sent); the old vault keeps its cash-out fee on the way out. Returns each note's outcome: moved, held (the new vault does not take it now), retired (empty or already spent) or failed (nothing moved, try again). Goes through the Gloam relay when GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL is set, else from the agent's wallet. Also finishes a move whose old note was spent without its deposit. Not a payment: the money stays this server's.",
+        "Move this server's notes from a network's old vault to its new vault, which checks post-quantum proofs. Name one note, or pass all: true to move every note in the old vault on the network; with neither, nothing moves and the answer lists the notes. Each note moves whole in one transaction to a fresh note with a new secret (kept here before anything is sent); the old vault keeps its cash-out fee on the way out. Goes through the spending limits: refused while limits are unset, invalid or expired, or when the owner lists tools without \"move\"; the fee counts against the asset's caps and the rest stays this server's. Every move is in the spending log. Returns each note's outcome: moved, held (the new vault does not take it now), refused (the limits), retired (empty or already spent) or failed (nothing moved, try again). Goes through the Gloam relay when GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL is set, else from the agent's wallet. Also finishes a move whose old note was spent without its deposit.",
       inputSchema: {
         network: ctx.networkArg("Which network to move on:"),
-        note: z.string().optional().describe("One note's handle. Omit to move every note in the old vault on this network."),
+        note: z.string().optional().describe("One note's handle. Give this or all: true."),
+        all: z.boolean().optional().describe("true moves every note in the old vault on this network. Give this or note."),
       },
     },
-    async ({ network, note }) => {
+    async ({ network, note, all }) => {
+      if (note && all) return text({ status: "error", error: "Give note or all: true, not both." });
       const net = networkByKey(network);
       const old = oldVaultNetwork(net);
       if (!old) {
@@ -179,6 +198,27 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
       if (!movable.length && !inFlight.length) {
         return text({ status: "nothing_to_move", network: net.key, message: `Nothing of this server's is in ${describeNetwork(net)}'s old vault.` });
       }
+      if (!note && !all) {
+        return text({
+          status: "choose",
+          network: net.key,
+          notes: movable.map(noteView),
+          ...(inFlight.length ? { finishing: inFlight.map(noteView) } : {}),
+          message: "Nothing moved. Name one note (note: its handle), or pass all: true to move every note listed here. The old vault keeps its cash-out fee on each.",
+        });
+      }
+
+      // The spending limits, before anything is read from the chain or sent.
+      const spendOf = (n: StoredNote, amountWei: bigint): Spend => ({ tool: "move", network: net.key, chainId: net.chainId, asset: n.asset, amountWei, recipient: null });
+      const blocked = standingRefusal("move", ctx.env);
+      if (blocked) {
+        for (const n of [...movable, ...inFlight]) {
+          const amountWei = BigInt(n.movedFrom ? n.movedFrom.amountIn : n.amountWei);
+          if (amountWei > 0n) logRefusal(spendOf(n, amountWei), blocked.refusal.message, ctx.env, Date.now(), { counts: false, detail: `moving ${n.handle} to the new vault` });
+        }
+        return text({ ...blocked.refusal, network: net.key, notes: movable.map(noteView) });
+      }
+
       if (!relay && !signer) {
         return text({
           status: "no_signer",
@@ -218,6 +258,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
       // Finish moves first: their old note is spent and the money may wait at their escrow.
       for (const f of inFlight) {
         const base = { note: f.handle, symbol: f.symbol, amount: formatUnits(BigInt(f.amountWei), f.decimals) };
+        let finishGate: Extract<Gate, { ok: true }> | undefined;
         try {
           if (await reads.seen(f.commitment)) {
             tryStore(() => void store.update(f.handle, { status: "unspent" }));
@@ -234,6 +275,13 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             if (f.status !== "dead") tryStore(() => void store.markDead(f.handle));
             continue;
           }
+          // Checked and logged, not counted: the fee was counted when the old note was spent.
+          const gate = authorizeSpend(spendOf(f, out), ctx.env, Date.now(), { counts: false, detail: `finishing the move of ${f.handle} to the new vault` });
+          if (!gate.ok) {
+            outcomes.push({ ...base, status: "refused", code: gate.refusal.code, reason: gate.refusal.message });
+            continue;
+          }
+          finishGate = gate;
           const fin = await buildVaultMoveFinish({
             router,
             nullifier: f.movedFrom!.nullifier,
@@ -243,6 +291,8 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             proveShield: await ctx.shieldProver(net),
           });
           const sent = await send(fin.call);
+          settleSpend(gate, sent.ok ? "sent" : "reverted", { hash: sent.hash });
+          finishGate = undefined;
           tryStore(() => void store.update(f.handle, sent.ok ? { status: "unspent", createdTx: sent.hash } : { createdTx: sent.hash }));
           outcomes.push(
             sent.ok
@@ -250,7 +300,10 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
               : { ...base, status: "failed", hash: sent.hash, reason: "The finish reverted. The money still waits for this note; try again." }
           );
         } catch (e) {
-          outcomes.push({ ...base, status: e instanceof MoveSendError && e.maybeSent ? "sent" : "failed", reason: errMsg(e), ...(e instanceof MoveSendError && e.hash ? { hash: e.hash } : {}) });
+          const maybe = e instanceof MoveSendError && e.maybeSent;
+          const hash = e instanceof MoveSendError ? e.hash : undefined;
+          if (finishGate) settleSpend(finishGate, maybe ? "unconfirmed" : "failed", { ...(hash ? { hash } : {}), reason: errMsg(e) });
+          outcomes.push({ ...base, status: maybe ? "sent" : "failed", reason: errMsg(e), ...(hash ? { hash } : {}) });
         }
       }
 
@@ -270,6 +323,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
         let reserved = false;
         let fresh: StoredNote | undefined;
         let sending = false;
+        let gate: Extract<Gate, { ok: true }> | undefined;
         try {
           if (await reads.spent(n.nullifier)) {
             tryStore(() => void store.update(n.handle, { status: "spent", recheck: false }));
@@ -289,6 +343,17 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             outcomes.push({ ...base, status: "held", reason: `The new vault does not take it now: ${errMsg(e)}` });
             continue;
           }
+          // The fee is what the move spends: it counts against the caps. With no fee, the move is checked and logged only.
+          const fee = amount - out;
+          const feeText = `${formatUnits(fee, n.decimals)} ${n.symbol}`;
+          const checked = fee > 0n
+            ? authorizeSpend(spendOf(n, fee), ctx.env, Date.now(), { detail: `the old vault's fee on moving ${base.amount} ${n.symbol} (${n.handle}) to the new vault` })
+            : authorizeSpend(spendOf(n, amount), ctx.env, Date.now(), { counts: false, detail: `moving ${n.handle} to the new vault, no fee` });
+          if (!checked.ok) {
+            outcomes.push({ ...base, status: "refused", fee: feeText, code: checked.refusal.code, reason: checked.refusal.message });
+            continue;
+          }
+          gate = checked;
           store.reserveForSpend(n.handle, (x) => (same(x.pool, old.pool) ? null : `Note ${x.handle} is not in the old vault.`), { move: true });
           reserved = true;
           const path = await (await ctx.syncTree(client, poolTreeParams(old))).pathForCommitment(n.commitment);
@@ -328,13 +393,17 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           tryStore(() => void store.update(n.handle, { spentTx: sent.hash }));
           tryStore(() => void store.update(fresh!.handle, { createdTx: sent.hash }));
           if (sent.ok) {
+            settleSpend(gate, "sent", { hash: sent.hash });
+            gate = undefined;
             tryStore(() => void store.update(n.handle, { status: "spent", spentTx: sent.hash }));
             tryStore(() => void store.update(fresh!.handle, { status: "unspent", createdTx: sent.hash }));
-            outcomes.push({ ...base, status: "moved", arrives: formatUnits(out, n.decimals), hash: sent.hash, newNote: noteView(store.get(fresh.handle) ?? fresh) });
+            outcomes.push({ ...base, status: "moved", arrives: formatUnits(out, n.decimals), fee: feeText, hash: sent.hash, newNote: noteView(store.get(fresh.handle) ?? fresh) });
             continue;
           }
           // Reverted. If the old note is spent anyway its money may wait at the escrow: the next call finishes it.
           const spentAnyway = await reads.spent(n.nullifier).catch(() => null);
+          settleSpend(gate, spentAnyway === false ? "reverted" : "unconfirmed", { hash: sent.hash });
+          gate = undefined;
           if (spentAnyway === false) {
             tryStore(() => void store.markDead(fresh!.handle));
             tryStore(() => void store.update(n.handle, { status: "unspent", recheck: true }));
@@ -344,6 +413,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           }
         } catch (e) {
           const maybe = e instanceof MoveSendError && e.maybeSent;
+          if (gate) settleSpend(gate, maybe ? "unconfirmed" : "failed", { ...(e instanceof MoveSendError && e.hash ? { hash: e.hash } : {}), reason: errMsg(e) });
           if (maybe) {
             if (e.hash) {
               tryStore(() => void store.update(n.handle, { spentTx: e.hash }));
@@ -361,13 +431,14 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
       }
 
       const moved = outcomes.filter((o) => o.status === "moved" || o.status === "finished").length;
-      const left = outcomes.filter((o) => o.status === "failed" || o.status === "sent" || o.status === "held").length;
+      const left = outcomes.filter((o) => o.status === "failed" || o.status === "sent" || o.status === "held" || o.status === "refused").length;
       return text({
         status: left ? (moved ? "partly_moved" : "not_moved") : "moved",
         network: net.key,
         via: relay ? "relay" : "wallet",
         ...(feeShown !== null ? { oldVaultFee: `${feeShown / 100}% of each note, kept by the old vault` } : {}),
         outcomes,
+        limits: "Each move's fee counts against this agent's spending limits for the asset; the rest stays this server's. Every move is in the spending log (gloam_get_spending_report).",
         privacy:
           "A move is public in its amount: the old vault shows that much leaving and the new vault a deposit of what arrived, in one transaction. The new note has a fresh secret, so its later spends do not link back to the move.",
       });

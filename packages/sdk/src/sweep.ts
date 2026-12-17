@@ -385,6 +385,16 @@ export interface SettleParams {
    * A binding that is there and wrong is refused either way.
    */
   allowUnbound?: boolean;
+  /**
+   * Take a v1 binding (payers before 17 December 2026), which names neither the
+   * resource nor the price nor a time, so a payment made for another resource of this
+   * seller passes too. Off by default.
+   */
+  allowV1Binding?: boolean;
+  /** The seller's clock in milliseconds, for the payment's age. Default Date.now(). */
+  now?: number;
+  /** Clock skew allowed either way, in seconds. Default GLOAM_X402_CLOCK_SKEW_SECONDS (60). */
+  clockSkewSeconds?: number;
 }
 
 export interface SettleResult {
@@ -431,7 +441,16 @@ export async function settleGloamPayment(params: SettleParams): Promise<SettleRe
   const verify = verifyGloamPayment({ requirements: req, payload, note });
   if (!verify.ok) return reject(verify.reason ?? "payment did not verify", verify);
   // made as this payment, by its payer: not a sealed ticket copied from the payment board
-  const unbound = await checkGloamPaymentBinding({ requirements: req, payload, note, allowUnbound: params.allowUnbound });
+  // made for this resource at this price, and presented within its window
+  const unbound = await checkGloamPaymentBinding({
+    requirements: req,
+    payload,
+    note,
+    allowUnbound: params.allowUnbound,
+    allowV1Binding: params.allowV1Binding,
+    now: params.now,
+    clockSkewSeconds: params.clockSkewSeconds,
+  });
   if (unbound) return reject(unbound, verify);
 
   const sweep = await sweepReceivedNote({

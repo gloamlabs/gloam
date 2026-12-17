@@ -98,7 +98,7 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 | `gloam_execute_shield` | execute | **Real private deposit** on the chosen network. Mints a note, generates the shield proof server-side (post-quantum on a mainnet that moved, Groth16 with that network's keys elsewhere), broadcasts `shieldBound()`, and returns a note handle |
 | `gloam_execute_transfer` | execute | Public transfer of test ETH on Robinhood Chain testnet (funding while practicing). Amount and recipient are visible |
 | `gloam_list_notes` | read | This server's notes as handles (network, asset, amount, status, creating tx) and the private balance per asset. `refresh` checks pending notes on chain |
-| `gloam_move_to_new_vault` | execution | On a network moved to its post-quantum vault: moves this server's notes from the old vault to fresh notes in the new one, one whole note per transaction (the old vault keeps its cash-out fee). Not a payment, so not under the spending limits |
+| `gloam_move_to_new_vault` | execution | On a network moved to its post-quantum vault: moves this server's notes from the old vault to fresh notes in the new one, one whole note per transaction (the old vault keeps its cash-out fee). Name one note, or pass `all: true`; with neither, it lists the notes and moves nothing. Under the spending limits (`move`): the old vault's fee counts against the caps |
 | `gloam_receive_tag` | read | This server's receive tag (`gloamr2.…`, post-quantum), for others to pay it. Created on first use; a key from before 0.13.0 gains its ML-KEM half and keeps its old `gloamr1.…` tag working |
 | `gloam_payment_requirements` | server | Price an agent resource in a private payment; returns the x402 requirements and the MPP challenge (`mpp.wwwAuthenticate`). `payTo` defaults to this server's receive tag |
 | `gloam_pay_x402` | agent | Plan the private payment that satisfies a 402 challenge (x402 or MPP) |
@@ -125,7 +125,7 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 
 `gloam_execute_shield` is the private-execution rail: the agent ends up with a shielded balance only this server can spend. The agent sees a note handle such as `n-k3x9p2qw7m`, never the note's secret. When no signer is configured, every execute tool returns a plan instead of acting, and we never return a fake private fill.
 
-The x402 tools are private agent payments (the MCPay pattern, but the settlement is private). `gloam_payment_requirements` prices a resource to the payee's receive tag. The paying agent calls `gloam_execute_private_pay` (or `gloam_fetch_paid` for the whole request), which settles a private send and seals the payment note to that tag, so only the payee can open it. The payee calls `gloam_verify_payment`, which opens the note, checks it binds the required amount and asset, and sweeps it into a fresh note before saying `grantAccess: true`. Unlike a Tempo Zone, no operator sees the transaction: it is private from the public and self-custodial, with an optional per-payment issuer-scoped compliance disclosure. See `TEMPO_EXPANSION.md`.
+The x402 tools are private agent payments (the MCPay pattern, but the settlement is private). `gloam_payment_requirements` prices a resource to the payee's receive tag. The paying agent calls `gloam_execute_private_pay` (or `gloam_fetch_paid` for the whole request), which settles a private send and seals the payment note to that tag, so only the payee can open it. The payee calls `gloam_verify_payment`, which opens the note, checks it carries exactly the required amount of the asset and that its binding names this resource and price and is recent, and sweeps it into a fresh note before saying `grantAccess: true`. Unlike a Tempo Zone, no operator sees the transaction: it is private from the public and self-custodial, with an optional per-payment issuer-scoped compliance disclosure. See `TEMPO_EXPANSION.md`.
 
 Scheme `gloam-cashout` is for gateways that pay out to a public address (a creator's splitter) in USDG on Robinhood Chain. `gloam_fetch_paid` pays it with a cash out of exactly the quoted amount from this server's notes to that address, through the Gloam relay, splitting a larger note privately first, and retries with `X-PAYMENT` = base64 JSON `{ scheme, txHash, quoteId }`. The payee and the amount are public; this server's wallet and balance are not. It needs `maxAmount`, and the same quote asked again is presented, never paid twice. With `gloam-private` offered too, `gloam-private` is paid unless `prefer` says `gloam-cashout`.
 
@@ -207,6 +207,7 @@ A private balance is a note, and whoever knows a note's secret can spend it. So 
 | `GLOAM_NOTE_KEY` | 32 random bytes in hex (`openssl rand -hex 32`). The store key. Recommended, and required for a server with no signer |
 | (unset) | The store key is derived from `GLOAM_AGENT_PRIVATE_KEY` with HKDF-SHA256 under a Gloam note-store label, so it is never the signing key itself |
 | `GLOAM_NOTE_STORE` | Where the store lives. Default `~/.gloam/notes.<agent>.json` |
+| `GLOAM_X402_ALLOW_V1_BINDING=1` | Seller side. Lets `gloam_verify_payment` take an x402 payment whose binding is the older kind (v1), which names the payee but not the resource, the price or a time. Off by default: such a payment could be presented for another resource of yours, or long after it was made. Turn it on only while payers on an older server or SDK upgrade |
 | `GLOAM_X402_ALLOW_UNBOUND=1` | Seller side (from 0.9.0). Lets `gloam_verify_payment` take an x402 payment with no payment binding, from a payer older than it. Off by default: a sealed ticket copied from the payment board has no binding either, so leave it off unless you must serve such payers |
 | `GLOAM_EXPOSE_NOTE_SECRETS=1` | **Unsafe, legacy only.** Brings back the old behavior: shield and pay return note secrets, pay accepts `noteSecret`, and a `payTo` that is not a receive tag is paid with an unsealed note. Off by default. Read once at startup |
 
@@ -217,7 +218,7 @@ The store is AES-256-GCM over the whole file (amounts and counts are hidden too)
 In x402 the payer builds the payment note, so the payer knows its secret too. If a server served right after checking the payment, the payer could spend the note back before the server moved it. `gloam_verify_payment` closes that gap:
 
 1. It opens the sealed note with this server's receive key (a note sealed to anyone else does not open).
-2. It checks the note binds the required amount and asset, is the payment output of the presented transfer, and sits in Gloam's pool on that network (requirements naming any other pool are refused).
+2. It checks the note carries exactly the required amount of the asset, is the payment output of the presented transfer, and sits in Gloam's pool on that network (requirements naming any other pool are refused). The payer's binding must name this resource, asset, price and payee, and the payment must be presented within `maxTimeoutSeconds` (120 by default, plus 60 seconds for clocks) of the time the payer stamped on it. A payment made for another resource or price is refused (`unbound-payment`), and a late one too (`payment-expired`); neither is swept, so the payer still holds it. The paying tools stamp a payment again each time they present it.
 3. It sweeps the note: a private transfer of the whole amount into a fresh note only this server knows. The fresh note is stored before the sweep is sent.
 4. Only when the sweep confirms does it return `grantAccess: true`. If the payer already spent the note, the sweep cannot land and the answer is `already_spent`. The same header presented twice gets `already_settled`.
 5. If the sweep has not confirmed yet, the answer is `unconfirmed`. Present the same payment again: once the sweep is on chain it answers `grantAccess: true`, once. A sweep that never reached the node (unknown to it ten minutes on, with the payment still unspent) is sent again.
@@ -282,7 +283,7 @@ VEYA's allow carries a check id (`attestation`). With `GLOAM_VEYA_ANCHOR_URL=htt
 
 ## Spending limits
 
-An agent that can sign can spend, so every tool that moves money checks the owner's limits first: `gloam_execute_private_pay` and `gloam_fetch_paid` (pay), `gloam_execute_transfer` (send) and `gloam_execute_shield` (shield). A spend that breaks a limit is refused before anything is proved or signed, with a plain reason the agent can act on, for example:
+An agent that can sign can spend, so every tool that moves money checks the owner's limits first: `gloam_execute_private_pay` and `gloam_fetch_paid` (pay), `gloam_execute_transfer` (send), `gloam_execute_shield` (shield), the private swap tools (swap) and `gloam_move_to_new_vault` (move). A move counts the fee the old vault keeps, not the note: the rest lands in a fresh note this server holds, and a note in an old vault can only move whole, so counting it all would strand any note above the per-payment cap. A move with no fee is checked and logged without counting. A spend that breaks a limit is refused before anything is proved or signed, with a plain reason the agent can act on, for example:
 
 ```json
 { "status": "refused", "code": "over_daily",
@@ -323,7 +324,7 @@ Not protected:
 
 | Limit | Meaning |
 | --- | --- |
-| `tools` | Which money tools the agent may use: `pay`, `send`, `shield`, `swap`. Default `pay`, `send` and `shield`: `swap` is allowed only when listed |
+| `tools` | Which money tools the agent may use: `pay`, `send`, `shield`, `swap`, `move`. Default `pay`, `send`, `shield` and `move`: `swap` is allowed only when listed. A list that leaves out `move` stops moves to a new vault |
 | `assets` | Which assets it may move. Required, there is no "any" |
 | `maxPerPayment` | Cap on a single payment, in the asset's units (e.g. `"5"` is 5 USDC.e) |
 | `maxPerDay` | Cap over a rolling 24 hours, so a burst cannot straddle midnight |
@@ -409,7 +410,7 @@ GLOAM_LIMIT_MAX_PER_PAYMENT=5            # required, applies to each asset
 GLOAM_LIMIT_MAX_PER_DAY=50               # required, applies to each asset
 GLOAM_LIMIT_RECIPIENTS=any               # required: any, or a comma list
 GLOAM_LIMIT_EXPIRES=2026-12-31           # optional
-GLOAM_LIMIT_TOOLS=pay,shield             # optional; add swap to allow private swaps
+GLOAM_LIMIT_TOOLS=pay,shield,move        # optional; add swap to allow private swaps
 GLOAM_LIMIT_SWAP_TO=GLOAM,ETH            # optional: what a swap may buy (else the assets above)
 GLOAM_SWAP_MAX_IMPACT_BPS=200            # optional: the most price impact a swap may take (default 200, 2%)
 ```
