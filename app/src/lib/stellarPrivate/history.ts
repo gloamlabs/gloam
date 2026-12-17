@@ -1,6 +1,7 @@
 import { Networks } from "@stellar/stellar-sdk/base";
 import { TEST_VAULT as vault } from "./deployment";
 import { fromWord, isField } from "./field";
+import { ensureActive, scanBudget } from "./scanBudget";
 import { NoteTree } from "./tree";
 import { WalletError } from "../stellarWallet";
 
@@ -28,37 +29,89 @@ function field(value: unknown): bigint {
 
 export class HistoryChanged extends WalletError {}
 
-// The vault writes these rows in the same invocation as each balance change.
-// Both count and root must be stable, since a withdrawal does not add a leaf.
-export async function readHistory(page: (cursor: Uint8Array) => Promise<unknown>): Promise<History> {
-  const tree = new NoteTree();
-  const events: TreeEvent[] = [];
-  const spent = new Set<bigint>();
-  const memos: History["memos"] = [];
-  const withdrawals: Withdrawal[] = [];
-  let offset = 0, count = -1, expected = -1n, lastLedger: number = vault.ledger;
-  const spend = (n: bigint) => { valid(!spent.has(n)); spent.add(n); };
+type Page = (cursor: Uint8Array) => Promise<unknown>;
+type Snapshot = { history: History; count: number; head: unknown[]; next: Uint8Array; lastLedger: number };
+
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a instanceof Uint8Array && b instanceof Uint8Array)
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
+}
+
+// One reader per unlock. Always query the tip, including when the root hasn't
+// changed (withdrawals). Only publish a new snapshot after all checks pass.
+export function historyReader() {
+  let previous: Snapshot | undefined;
+  return async (page: Page, signal?: AbortSignal): Promise<History> => {
+    const prior = previous;
+    const next = await collect(page, prior, signal);
+    ensureActive(signal);
+    if (previous !== prior) throw new HistoryChanged("Stellar history changed during refresh.");
+    previous = next;
+    return next.history;
+  };
+}
+
+export async function readHistory(page: Page): Promise<History> {
+  return (await collect(page)).history;
+}
+
+async function collect(page: Page, prior?: Snapshot, signal?: AbortSignal): Promise<Snapshot> {
+  let offset = 0, count = -1, expected = -1n, delta = 0;
+  let next: Uint8Array = new Uint8Array(32);
   const records: unknown[] = [];
   let cursor: Uint8Array = new Uint8Array(32);
   const seen = new Set<bigint>();
   do {
+    ensureActive(signal);
     const result = await page(cursor);
+    ensureActive(signal);
     valid(Array.isArray(result) && result.length === 4);
     const [total, rootWord, rows, nextCursor] = result;
     const root = field(rootWord);
     valid(Number.isSafeInteger(total) && total >= 0 && total <= 2 ** 21);
-    if (offset === 0) { count = total; expected = root; }
+    if (offset === 0) {
+      count = total;
+      expected = root;
+      delta = count - (prior?.count ?? 0);
+      valid(delta >= 0);
+    }
     if (count !== total || root !== expected) throw new HistoryChanged("Stellar history changed. Refresh and try again.");
     valid(Array.isArray(rows) && rows.length === Math.min(8, total - offset));
     valid(nextCursor instanceof Uint8Array && nextCursor.length === 32);
+    if (!offset) next = nextCursor;
     records.push(...rows);
     offset += rows.length;
     cursor = nextCursor;
     const id = fromWord(cursor);
     valid(!seen.has(id) && (id === 0n) === (offset === count));
     seen.add(id);
-  } while (offset < count);
+  } while (offset < delta + (prior?.head.length ?? 0));
+
+  // Rows are append-only, newest first. Match the whole previous tip across
+  // page boundaries before trusting any cached prefix.
+  if (prior) {
+    valid(same(records.slice(delta, delta + prior.head.length), prior.head));
+    if (offset === delta + prior.head.length) valid(same(cursor, prior.next));
+    if (!delta) {
+      valid(prior.history.tree.root() === expected);
+      return prior;
+    }
+  }
+  const head = records.slice(0, 8);
+  records.length = delta;
+  const tree = prior ? prior.history.tree.clone() : new NoteTree();
+  const events = prior?.history.events.slice() ?? [];
+  const spent = new Set<bigint>(prior?.history.spent);
+  const memos = prior?.history.memos.slice() ?? [];
+  const withdrawals = prior?.history.withdrawals.slice() ?? [];
+  let lastLedger: number = prior?.lastLedger ?? vault.ledger;
+  const spend = (n: bigint) => { valid(!spent.has(n)); spent.add(n); };
+  const checkpoint = scanBudget(signal);
   for (const row of records.reverse()) {
+    const pause = checkpoint();
+    if (pause) await pause;
     valid(Array.isArray(row));
     const [kind, ledger] = row;
     valid(Number.isSafeInteger(ledger) && ledger >= lastLedger);
@@ -96,5 +149,6 @@ export async function readHistory(page: (cursor: Uint8Array) => Promise<unknown>
     valid(tree.root() === next);
   }
   valid(tree.root() === expected);
-  return { vault: vault.contract, passphrase: Networks.TESTNET, tree, events, spent, memos, withdrawals };
+  const history = { vault: vault.contract, passphrase: Networks.TESTNET, tree, events, spent, memos, withdrawals };
+  return { history, count, head, next, lastLedger };
 }

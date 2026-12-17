@@ -88,7 +88,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       const unlocked = keys ?? openKeys(address, entry);
       setKeys(unlocked); setEntry(""); setBackup("");
       await reconcile();
-      const restored = await statement(unlocked);
+      const restored = await statement(unlocked, signal);
       if (!signal.aborted) setWallet(restored);
     });
   }
@@ -142,7 +142,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       await options.store(key, null);
       setInfo(label[review.kind] + " confirmed · " + display(review.amount) + " " + review.symbol);
       setAmount(""); setTo(""); setBusy("Refreshing private notes…");
-      const next = await statement(keys);
+      const next = await statement(keys, signal);
       if (!signal.aborted) { setWallet(next); void refresh(); }
     });
   }

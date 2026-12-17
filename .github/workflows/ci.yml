@@ -531,7 +531,7 @@ jobs:
         working-directory: app
         run: |
           node --experimental-strip-types --test scripts/stellar-wallet.test.mjs
-          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json --test scripts/stellar-private.test.mts scripts/stellar-proofs.test.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json --test scripts/stellar-private.test.mts scripts/stellar-proofs.test.mts scripts/stellar-history.test.mts
 
       # Every other app self-test (app/scripts/selftest-*.mts) that needs no network: bringing
       # money over privately to a post-quantum vault (selftest-bridge-private-pq), deposits,

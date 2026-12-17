@@ -38,14 +38,14 @@ This is a fresh vault. Keep old backups with the version that created them. Crea
 - Sends prefer one sufficient note, then the same-asset pair with the least change. Cash-out returns a whole note. For a combined send, shield 0.4 and 0.6 separately, then pay 0.7. Verify both staging transactions and preparation leave both notes unspent. Only settlement spends both and creates the recipient payment and 0.3 private change. If interrupted before settlement, refresh and review a new send. Staging and preparation may incur network fees.
 - After both cash-outs, lock and restore. Expand the selected asset's history. Expect two shields, one two-note send and one cash-out on the sender side. Expect receipt and cash-out on the recipient side. Check a new backup does not show someone else's history.
 - Public accounts sign the transactions. Deposits, withdrawals, fees, timing and signing accounts are visible. Transfers conceal the payment amount and recipient in the proof and encrypted memo. Timing and later cash-outs can reveal links.
-- The vault persists every successful balance change, including encrypted memos. The client reads eight rows per page, checks root and count, verifies each intermediate tree root and reconstructs activity locally. It does not need the rolling event feed. A changing snapshot gets one read-only retry. An incomplete snapshot blocks payments. Archived entries can require restoration. Testnet resets can erase everything. The [vault runbook](https://github.com/gloamtrade/gloam-stellar/tree/e2651232b4707d5dd1c7254a22043a735d615ba7/experiments/two-input) covers the read-only lifetime inventory. Test restoration after archival before launch.
+- The vault persists every successful balance change, including encrypted memos. The client reads eight rows per page, checks root and count, verifies each intermediate tree root and reconstructs activity locally. It does not need the rolling event feed. A changing snapshot gets one read-only retry. An incomplete snapshot blocks payments. Archived entries can require restoration. Testnet resets can erase everything. The [vault runbook](https://github.com/gloamtrade/gloam-stellar/tree/e2651232b4707d5dd1c7254a22043a735d615ba7/experiments/two-input) covers the read-only lifetime inventory. A live restoration drill remains outstanding.
 - Proofs use a web worker in the browser and a packaged Expo DOM component on the phone. Each verifies downloaded artifacts against the hashes in `pins.ts` before proving locally. Client code adapts [Gloam's Stellar client](https://github.com/gloamtrade/gloam-stellar/tree/80abe3f69c3ca2015dc2d3d67ad5c897f78ed358/tools/client), the Gloam PQ prover and the SDK's v2 encrypted payment format.
 
 ## Storage renewal
 
 The [testnet workflow](https://github.com/gloamtrade/gloam-stellar/actions/workflows/stellar-testnet-renewal.yml) is scheduled daily at 04:23 UTC on `pq-verifier`. It checks the vault, history, roots, spent and commitment markers and verifier dependencies. Entries below 500,000 remaining ledgers are extended toward 1,000,000 with a disposable Friendbot account. A second inventory checks the result.
 
-In `gloam-stellar/tools/client`, use Node 24 and run `node src/history-lifetime.ts` to inspect or `node src/history-lifetime.ts --auto-testnet` to renew due entries. Investigate a failed run promptly. Extension cannot recover an archived entry or survive a testnet reset. Rehearse restoration separately.
+In `gloam-stellar/tools/client`, use Node 24 and run `node src/history-lifetime.ts` to inspect or `node src/history-lifetime.ts --auto-testnet` to renew due entries. Investigate a failed run promptly. Extension cannot recover an archived entry or survive a testnet reset. The local restoration rehearsal is described below.
 
 ## Regression runs
 
@@ -60,3 +60,40 @@ With the web app running on localhost port 3000 and Playwright Chromium and WebK
 ## Previous single-input vault
 
 The web and phone libraries completed [XLM](https://stellar.expert/explorer/testnet/tx/7e3a06d0a28f1bc53f16500fc12f9a225256cff4041047057b7f3ce148418ac5) and [USDC](https://stellar.expert/explorer/testnet/tx/a96a69568dba535e986031310fa0fd1b875efe38771432fd5b9faf27a90f7509) round trips under Node. The web UI completed a [desktop send](https://stellar.expert/explorer/testnet/tx/63a33988ca682cac468a4a316b9eb1bb5580ea7382867c4a687cceb421391d6a) and [phone-width WebKit cash-out](https://stellar.expert/explorer/testnet/tx/53492fae606c2a8cc9063f6bfe39bcb95c84516c0d2f5b4c02d814498ddb0b27) with a test signing adapter. Real Freighter, Turnkey and native device approval and cancellation checks remain release requirements.
+
+## Archive and scale checks
+
+Use the [protocol 30 archive rehearsal](https://github.com/gloamtrade/gloam-stellar/tree/3272ed536ceab3c1810e97a22ed13d803e5a9fd2/tools/archive-rehearsal)
+to capture a live inventory and exercise missing, partially expired and fully
+expired state locally. After the host passes, run
+`npx tsx scripts/stellar-history-snapshot.mts "$work/snapshot.json"` in this
+client with the same snapshot. It checks the pinned contract, page cursors,
+intermediate roots, spent and commitment counts and the one-page refresh.
+The rehearsal stages restored entries locally. A network restoration still
+needs a confirmed transaction and a fresh inventory.
+
+Run `npx tsx --test scripts/stellar-history.test.mts` for the offline 100 and
+1,000 record tests. The larger benchmark adds a 5,000 record case. Each
+five-record cycle has two deposits, a combined payment with an encrypted memo
+and two cash-outs. Every tenth cycle involves the measured wallets. This is
+generated load. Times exclude generation, network, transaction proving and UI.
+
+An unlocked wallet always fetches the tip. A matching count, root, head page
+and cursor permit reuse of the prior result. On append the reader checks the
+overlap, extends a copy of the tree, then replays the wallet over the updated
+history. The append timing measures tree verification only. A new unlock
+starts cold. No history or decrypted notes are saved by the cache.
+With 5,000 records a cold scan still needs 625 sequential pages. An unchanged
+refresh needs one and a single append needs two. The tests enforce page counts
+and correctness independently of the hardware.
+
+Run both browser engines with Playwright Chromium and WebKit installed.
+
+```sh
+dir=$(mktemp -d)
+npx esbuild scripts/stellar-history-bench.ts --bundle --platform=browser --global-name=HistoryTest --outfile="$dir/bench.js"
+node scripts/stellar-history-browser.mjs "$dir/bench.js"
+```
+
+WebKit runs at a 375 pixel viewport. This measures the browser engine on the
+host computer. Check native device performance separately.

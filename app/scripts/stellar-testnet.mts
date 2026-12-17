@@ -5,6 +5,7 @@ import { Keypair, Asset, Networks, Operation, Transaction, TransactionBuilder, A
 import { Server } from "@stellar/stellar-sdk/rpc";
 import { activate, ISSUER, enableUsdc, type SignTrust } from "../src/lib/stellarWallet";
 import { execute, scan, statement, type Intent } from "../src/lib/stellarPrivate/flow";
+import { rpcRead } from "../src/lib/stellarPrivate/rpcRead";
 import { newBackup, openKeys } from "../src/lib/stellarPrivate/keys";
 import { loadFiles, proveLocal } from "../src/lib/stellarPrivate/proofEngine";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
@@ -31,11 +32,12 @@ async function participant() {
   };
   if (symbol === "USDC") await enableUsdc(address, signal, sign);
   const restore = () => openKeys(address, code);
-  return { address, key, restore,
+  const keys = restore();
+  return { address, key, keys, restore,
     run: async (intent: Intent) => {
-      const hash = await execute({ keys: restore(), intent, prove, signal, progress: console.log,
+      const hash = await execute({ keys, intent, prove, signal, progress: console.log,
         pending: (h, stage) => { console.log(stage ? "stage" : intent.kind, h); } }, sign);
-      const tx = await server.getTransaction(hash);
+      const tx = await rpcRead(() => server.getTransaction(hash), signal);
       assert.equal(tx.status, "SUCCESS");
       return tx;
     },
@@ -43,7 +45,7 @@ async function participant() {
 }
 const payer = await participant(), payee = await participant();
 if (symbol === "USDC") {
-  const tx = new TransactionBuilder(await server.getAccount(payer.address), { fee: "1000", networkPassphrase: Networks.TESTNET })
+  const tx = new TransactionBuilder(await rpcRead(() => server.getAccount(payer.address), signal), { fee: "1000", networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.pathPaymentStrictReceive({sendAsset: Asset.native(), sendMax: "10", destination: payer.address,
       destAsset: new Asset("USDC", ISSUER), destAmount: "1", path: []})).setTimeout(120).build();
   tx.sign(payer.key);
@@ -53,10 +55,10 @@ if (symbol === "USDC") {
 }
 
 async function balance(address: string) {
-  const tx = new TransactionBuilder(await server.getAccount(payer.address), { fee: "100", networkPassphrase: Networks.TESTNET })
+  const tx = new TransactionBuilder(await rpcRead(() => server.getAccount(payer.address), signal), { fee: "100", networkPassphrase: Networks.TESTNET })
     .addOperation(Operation.invokeContractFunction({contract: TEST_VAULT.assets[symbol as "XLM" | "USDC"], function: "balance",
       args: [Address.fromString(address).toScVal()]})).setTimeout(60).build();
-  const sim = await server.simulateTransaction(tx);
+  const sim = await rpcRead(() => server.simulateTransaction(tx), signal);
   if (!("result" in sim) || !sim.result) throw Error("Balance unavailable");
   return BigInt(scValToNative(sim.result.retval));
 }
@@ -64,10 +66,13 @@ const start = await balance(TEST_VAULT.contract);
 const deposits = pair ? [4000000n, 6000000n] : [10000000n];
 for (const amount of deposits) await payer.run({ kind: "shield", amount, symbol });
 assert.equal(await balance(TEST_VAULT.contract), start + 10000000n);
-assert.deepEqual((await scan(payer.restore())).map(n => n.amount), deposits);
+const funded = await scan(payer.keys);
+assert.deepEqual(funded.map(n => n.amount), deposits);
+assert.deepEqual(await scan(payer.restore()), funded);
 await payer.run({ kind: "send", inputs: pair ? 2 : 1, amount: pair ? 7000000n : 6000000n, symbol, tag: payee.restore().tag });
 for (const [person, amount] of [[payee,pair ? 7000000n : 6000000n],[payer,pair ? 3000000n : 4000000n]] as const) {
-  const notes = await scan(person.restore());
+  const notes = await scan(person.keys);
+  assert.deepEqual(await scan(person.restore()), notes);
   assert.deepEqual(notes.map(n => n.amount), [amount]);
   const before = await balance(TEST_VAULT.contract);
   const wallet = await balance(person.address);
@@ -76,6 +81,7 @@ for (const [person, amount] of [[payee,pair ? 7000000n : 6000000n],[payer,pair ?
   if (symbol === "USDC") assert.equal(await balance(person.address), wallet + amount);
   assert.ok(tx.status === "SUCCESS" && tx.returnValue && scValToNative(tx.returnValue) === amount);
   const restored = await statement(person.restore());
+  assert.deepEqual(await statement(person.keys), restored);
   assert.equal(restored.notes.length, 0);
   assert.deepEqual(restored.activity.map(r => r.label), person === payer
     ? ["Cashed out", "Sent", ...deposits.map(() => "Shielded")] : ["Cashed out", "Received"]);
