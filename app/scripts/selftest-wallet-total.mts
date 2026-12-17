@@ -5,7 +5,7 @@
  * Ethereum Sepolia read "$1.00" (the price of one unit) under rows that read
  * their value (ETH 0.0339, $80; USDC 60, $60). The card now has the dollars
  * the wallet holds in its header, names what has no dollar price beside them
- * ("$140", "+ 20 EURC") instead of adding it as $0, shows no figure while a
+ * ("$140.00", "+ 20 EURC") instead of adding it as $0, shows no figure while a
  * balance or a price is still loading, gives every row its value ($0.00 for
  * none), and lists what is held first in the Vault's order with the zero
  * balances after it.
@@ -44,11 +44,17 @@ const sepolia = [
 ];
 
 test("the total is the dollars held, with EURC named beside it, never added as $0", () => {
-  assert.deepEqual(total(sepolia), { state: "ready", figure: "$140", extra: "+ 20 EURC" });
+  assert.deepEqual(total(sepolia), { state: "ready", figure: "$140.00", extra: "+ 20 EURC" });
+});
+
+test("wallet totals and individual rows keep cents above ten dollars", () => {
+  const holding = row("USDC", 1234.56, 1, true);
+  assert.equal(walletRowValue(holding, true, formatUsd), "$1,234.56");
+  assert.deepEqual(total([holding]), { state: "ready", figure: "$1,234.56", extra: null });
 });
 
 test("everything priced: dollars alone", () => {
-  assert.deepEqual(total(sepolia.filter((r) => r.symbol !== "EURC")), { state: "ready", figure: "$140", extra: null });
+  assert.deepEqual(total(sepolia.filter((r) => r.symbol !== "EURC")), { state: "ready", figure: "$140.00", extra: null });
 });
 
 test("nothing priced held: the amount, not $0", () => {
@@ -69,12 +75,12 @@ test("no figure while a balance or a price it needs is loading", () => {
 
 test("the markets feed down: ETH is named by amount, after loading ends", () => {
   const down = [row("ETH", 0.0339, null), ...sepolia.slice(1)];
-  assert.deepEqual(total(down), { state: "ready", figure: "$60", extra: "+ 20 EURC + 0.0339 ETH" });
+  assert.deepEqual(total(down), { state: "ready", figure: "$60.00", extra: "+ 20 EURC + 0.0339 ETH" });
 });
 
 test("many without a price: two named, then a count", () => {
   const rows = [row("USDC", 10, 1, true), row("EURC", 500, null), row("ETH", 0.1, null), row("GLOAM", 3, null), row("PONS", 1, null)];
-  assert.deepEqual(total(rows), { state: "ready", figure: "$10", extra: "+ 500 EURC + 3 GLOAM + 2 more" });
+  assert.deepEqual(total(rows), { state: "ready", figure: "$10.00", extra: "+ 500 EURC + 3 GLOAM + 2 more" });
 });
 
 test("dollars off in Settings: no total", () => {
@@ -84,8 +90,8 @@ test("dollars off in Settings: no total", () => {
 test("a row shows its value, $0.00 for none, never the unit price", () => {
   const usdg = sepolia.find((r) => r.symbol === "USDG")!;
   assert.equal(walletRowValue(usdg, true, formatUsd), "$0.00", "a zero USDG row is $0.00, not $1.00");
-  assert.equal(walletRowValue(sepolia[0], true, formatUsd), "$80", "ETH 0.0339 at $2,360");
-  assert.equal(walletRowValue(sepolia[1], true, formatUsd), "$60");
+  assert.equal(walletRowValue(sepolia[0], true, formatUsd), "$80.00", "ETH 0.0339 at $2,360");
+  assert.equal(walletRowValue(sepolia[1], true, formatUsd), "$60.00");
   assert.equal(walletRowValue(sepolia[4], true, formatUsd), null, "EURC has no dollar line");
   assert.equal(walletRowValue(sepolia[1], false, formatUsd), null, "dollars off");
 });
