@@ -85,7 +85,10 @@ export default function PrivatePanel(props: PrivateProps) {
                       <p className={muted}>Available from up to two notes · {p.maximum} {p.symbol}</p>
                     </>
                   )}
-                  <input className={field} inputMode="decimal" aria-label="Amount" value={p.amount} placeholder={"0.00 " + p.symbol} onChange={e => p.setAmount(e.target.value)} />
+                  <div className="flex items-center gap-3">
+                    <input className={field + " placeholder:text-faint"} inputMode="decimal" aria-label={"Amount in " + p.symbol} value={p.amount} placeholder="0.00" onChange={e => p.setAmount(e.target.value)} />
+                    <span className="shrink-0 text-sm text-mute">{p.symbol}</span>
+                  </div>
                   <button className={primary} onClick={() => p.prepare()}>Review {label[p.mode].toLowerCase()}</button>
                 </>
               )}
