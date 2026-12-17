@@ -91,6 +91,14 @@ for (const [id, c] of Object.entries(pinned.chains)) {
   is(cashOutTargetProblem(c.address, { chainId: 46630 }), null, `${c.name}: its router is nothing on another chain`);
 }
 
+// The post-quantum swap routers, pinned in contracts/, are refused whether or not swaps run through
+// them yet (GodwinXbt, 17 December 2026: Base's and Ethereum's passed), on their own chain only.
+const pinnedPq = JSON.parse(readFileSync(new URL("../../../contracts/test/fixtures/router-pq.json", import.meta.url), "utf8"));
+for (const [id, c] of Object.entries(pinnedPq.chains)) {
+  is(cashOutTargetProblem(c.address, { chainId: Number(id) }), CASH_OUT_TO_ROUTER_MESSAGE, `${c.name}: the post-quantum router`);
+  is(cashOutTargetProblem(c.address, { chainId: 46630 }), null, `${c.name}: its post-quantum router is nothing on another chain`);
+}
+
 // WETH isn't a vault asset on Base or Ethereum, but money sent to its contract is lost all the same.
 is(cashOutTargetProblem("0x4200000000000000000000000000000000000006", { chainId: 8453 }), CASH_OUT_TO_TOKEN_MESSAGE, "WETH on Base");
 is(cashOutTargetProblem("0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", { chainId: 1 }), CASH_OUT_TO_TOKEN_MESSAGE, "WETH on Ethereum");

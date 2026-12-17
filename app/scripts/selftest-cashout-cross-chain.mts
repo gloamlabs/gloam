@@ -43,6 +43,7 @@ const {
   XCHAIN_SLIPPAGE_BPS,
   cashOutNet,
   crossChainAmountProblem,
+  crossChainContractProblem,
   crossChainDestination,
   crossChainDestinations,
   crossChainProblem,
@@ -191,6 +192,44 @@ await test("recipients: a 0x wallet for EVM chains, a Solana address for Solana"
   // like the zero address and the token contract on an EVM chain: the token's account would be opened for no one
   assert.ok(!validCrossChainRecipient(sol, "11111111111111111111111111111111"), "Solana's system program (its zero address)");
   assert.ok(!validCrossChainRecipient(sol, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "the USDC mint itself");
+});
+
+// GodwinXbt, 17 December 2026: a cash out to another chain took Gloam's own contracts there, which every
+// cash out on a vault's own chain refuses. Each of these passed against main; money Relay delivers to one
+// can't come back. Read with no flags set, as on a server where swaps or the new vaults are off.
+await test("recipients: never one of Gloam's own contracts on the destination chain", () => {
+  const eth = crossChainDestination("ethereum-usdc")!;
+  const arb = crossChainDestination("arbitrum-usdc")!;
+  const ours: [string, typeof base, string, RegExp][] = [
+    ["Base vault", base, "0xecba273cbece6b3b26d8f5c95c52a9685fab45c6", /Gloam's vault on Base/],
+    ["Base old vault", base, "0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194", /Gloam's vault on Base/],
+    ["Base swap router", base, "0x5a247cA472021d3C1DB876795072C71F459053f0", /swap router/],
+    ["Base memo board", base, "0xfCa1887e77f738ef9C5751974b3f3873d029F2DC", /message board/],
+    ["GloamProofStage", base, "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2", /GloamProofStage/],
+    ["Ethereum vault", eth, "0x0754b84232f18f6718cf4b7fc6463863a7dae51d", /Gloam's vault on Ethereum/],
+    ["Ethereum old vault", eth, "0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194", /Gloam's vault on Ethereum/],
+    ["Ethereum swap router", eth, "0x14508a97617Fd9b0ac8909F5d09cB98A12911935", /swap router/],
+    ["Ethereum memo board", eth, "0x8699D015087dE6D25d55d5ceB63b34b9d773f135", /message board/],
+    ["GloamProofStage on Arbitrum", arb, "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2", /GloamProofStage/],
+  ];
+  for (const [what, dest, addr, says] of ours) {
+    for (const a of [addr, addr.toLowerCase(), `0x${addr.slice(2).toUpperCase()}`]) {
+      assert.ok(!validCrossChainRecipient(dest, a), `${what} is refused (${a})`);
+    }
+    assert.match(crossChainContractProblem(dest, addr) ?? "", says, `${what}: says what it is`);
+  }
+  // Another token Gloam lists there is no wallet either.
+  assert.match(crossChainContractProblem(base, "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2") ?? "", /token contract/, "Base USDT");
+  // Matched on its own chain only: Base's board is just an address on Ethereum, and a wallet passes.
+  assert.equal(crossChainContractProblem(eth, "0xfCa1887e77f738ef9C5751974b3f3873d029F2DC"), null);
+  assert.ok(validCrossChainRecipient(eth, "0xfCa1887e77f738ef9C5751974b3f3873d029F2DC"));
+  assert.equal(crossChainContractProblem(base, RECIPIENT), null);
+  assert.equal(crossChainContractProblem(crossChainDestination("solana-usdc")!, "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1"), null, "Solana is read from Solana");
+});
+
+await test("the quote route says which contract it refused", () => {
+  const route = readFileSync(new URL("../src/app/api/cashout/cross-chain/route.ts", import.meta.url), "utf8");
+  assert.match(route, /if \(!validCrossChainRecipient\(destination, recipient\)\) \{\s*\/\/[^\n]*\n\s*const contract = crossChainContractProblem\(destination, recipient\);/);
 });
 
 // ------------------------------------------------------------- amounts

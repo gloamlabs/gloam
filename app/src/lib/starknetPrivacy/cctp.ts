@@ -38,6 +38,7 @@
  * private part starts after the add.
  */
 import { hash, num, type Call } from "starknet";
+import { cashOutTargetProblemOn } from "../cashOutTarget";
 import type { StarknetNetwork } from "./config";
 
 /** Circle's domain for Starknet. */
@@ -181,15 +182,28 @@ const SOLANA_MESSAGE_TRANSMITTER = "0xa65fc81ce19edcd2d2c340b02fa61be1d5badde159
  * own contracts (17 December sweep: Base's USDC contract was taken as a
  * recipient). The pages, the client and the relay (cctpOut checkCctpBurn) ask.
  */
-export function cctpRecipientRefused(dest: Pick<CctpSource, "kind" | "usdc" | "messenger">, recipient: string | bigint): boolean {
+export function cctpRecipientRefused(dest: Pick<CctpSource, "kind" | "usdc" | "messenger" | "chainId" | "name">, recipient: string | bigint): boolean {
+  return cctpRecipientProblem(dest, recipient) !== null;
+}
+
+/**
+ * What a cash out to `recipient` on `dest` is told when cctpRecipientRefused, or
+ * null when it may go there. On an EVM chain that also takes in Gloam's own
+ * contracts there (a vault, new or old, the memo board, a move or swap router,
+ * GloamProofStage) and the tokens Gloam lists: the list a cash out on a vault's
+ * own chain refuses, which this path skipped (GodwinXbt, 17 December 2026).
+ */
+export function cctpRecipientProblem(dest: Pick<CctpSource, "kind" | "usdc" | "messenger" | "chainId" | "name">, recipient: string | bigint): string | null {
   let v: bigint;
   try {
     v = BigInt(recipient);
   } catch {
-    return true;
+    return `That isn't an address on ${dest.name}.`;
   }
   const contracts = dest.kind === "evm" ? [dest.usdc, EVM_TOKEN_MESSENGER_V2, EVM_MESSAGE_TRANSMITTER_V2] : [dest.usdc, dest.messenger, SOLANA_MESSAGE_TRANSMITTER];
-  return v === 0n || contracts.some((c) => BigInt(c) === v);
+  if (v === 0n || contracts.some((c) => BigInt(c) === v)) return cctpContractMessage(dest.name);
+  if (dest.kind === "evm" && v < 1n << 160n) return cashOutTargetProblemOn(dest.chainId, `0x${v.toString(16).padStart(40, "0")}`, dest.name);
+  return null;
 }
 
 /** What a cash out to USDC's own contract or Circle's on `chain` is told. */

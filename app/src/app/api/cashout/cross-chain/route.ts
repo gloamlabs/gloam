@@ -4,6 +4,7 @@ import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { getNetwork, isNetworkKey } from "@/lib/networks";
 import {
   crossChainAmountProblem,
+  crossChainContractProblem,
   crossChainDestination,
   crossChainRelayBody,
   crossChainSource,
@@ -65,7 +66,9 @@ export async function POST(req: Request) {
 
   const recipient = typeof body.recipient === "string" ? body.recipient.trim() : "";
   if (!validCrossChainRecipient(destination, recipient)) {
-    return fail(400, destination.kind === "svm" ? "Paste the Solana wallet's own address to receive it." : `Paste a 0x address to receive it on ${destination.chain}.`);
+    // One of Gloam's own contracts there (or a token it lists): say so, as a cash out on the vault's own chain does.
+    const contract = crossChainContractProblem(destination, recipient);
+    return fail(400, contract ?? (destination.kind === "svm" ? "Paste the Solana wallet's own address to receive it." : `Paste a 0x address to receive it on ${destination.chain}.`));
   }
   const refundTo = typeof body.refundTo === "string" ? body.refundTo.trim() : "";
   if (!isAddress(refundTo) || /^0x0{40}$/i.test(refundTo)) return fail(400, "Connect a wallet, so a failed transfer can come back to you.");

@@ -16,7 +16,7 @@ import { isAddress } from "viem";
 import { chainLogoSrc } from "@/lib/chainLogo";
 import { STARKNET_CASHOUT_SOLANA, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { CCTP_DESTINATIONS, cashOutToChainCosts, type ForwardFee } from "@/lib/starknetPrivacy/cctpOut";
-import { cctpContractMessage, cctpRecipientRefused, type CctpSource } from "@/lib/starknetPrivacy/cctp";
+import { cctpContractMessage, cctpRecipientProblem, cctpRecipientRefused, type CctpSource } from "@/lib/starknetPrivacy/cctp";
 import { solanaAddress, type SolanaRecipientState } from "@/lib/starknetPrivacy/cctpOutSolana";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
@@ -177,7 +177,7 @@ export function StarknetCashOutTo({
           className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
         />
         <p className={`mt-1 min-h-5 text-[13px] ${badTo || notWallet ? "text-danger" : "text-mute"}`} role={badTo || notWallet ? "alert" : undefined}>
-          {badTo ? (contractTo ? cctpContractMessage(dest.name) : `That isn't an address on ${dest.name}`) : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
+          {badTo ? (contractTo ? (cctpRecipientProblem(dest, toText) ?? cctpContractMessage(dest.name)) : `That isn't an address on ${dest.name}`) : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
         </p>
       </div>
       <div className="mt-3">

@@ -289,6 +289,27 @@ const refused = (d: CctpBurnDecision, reason: string, msg: string) => eq(d.ok ? 
     }
     ok(!cctp.cctpRecipientRefused(dest, RECIPIENT), `${dest.name}: a wallet passes`);
   }
+  // GodwinXbt, 17 December 2026: Gloam's own contracts on the destination chain passed here, as they did
+  // through Relay. A cash out on a vault's own chain refuses each; so do the form, the client and the relay.
+  {
+    const base = out.cctpDestinationByChain(8453)!;
+    const eth = out.cctpDestinationByChain(1)!;
+    for (const [dest, what, addr, says] of [
+      [base, "the vault", "0xecba273cbece6b3b26d8f5c95c52a9685fab45c6", /Gloam's vault on Base/],
+      [base, "the old vault", "0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194", /Gloam's vault on Base/],
+      [base, "the swap router", "0x5a247cA472021d3C1DB876795072C71F459053f0", /swap router/],
+      [base, "the memo board", "0xfCa1887e77f738ef9C5751974b3f3873d029F2DC", /message board/],
+      [base, "GloamProofStage", "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2", /GloamProofStage/],
+      [eth, "the vault", "0x0754b84232f18f6718cf4b7fc6463863a7dae51d", /Gloam's vault on Ethereum/],
+      [eth, "the swap router", "0x14508a97617Fd9b0ac8909F5d09cB98A12911935", /swap router/],
+    ] as const) {
+      ok(cctp.cctpRecipientRefused(dest, addr) && cctp.cctpRecipientRefused(dest, addr.toLowerCase()), `${dest.name}: ${what} is refused as a recipient`);
+      ok(says.test(cctp.cctpRecipientProblem(dest, addr) ?? ""), `${dest.name}: ${what} is named in the refusal`);
+      refused(check(outside(calls({ domain: dest.domain, recipient: addr }))), "recipient_contract", `the relay refuses a burn to ${dest.name} minting to ${what}`);
+    }
+    ok(!cctp.cctpRecipientRefused(eth, "0xfCa1887e77f738ef9C5751974b3f3873d029F2DC"), "Base's memo board is just an address on Ethereum");
+    ok(cctp.cctpRecipientProblem(base, RECIPIENT) === null, "a wallet on Base passes");
+  }
   {
     const base = out.cctpDestinationByChain(8453)!;
     const eth = out.cctpDestinationByChain(1)!;

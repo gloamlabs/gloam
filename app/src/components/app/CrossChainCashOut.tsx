@@ -15,6 +15,7 @@ import { shortAddress } from "@/lib/chain";
 import { displayAmountText } from "@/lib/amountShort";
 import {
   crossChainAmountProblem,
+  crossChainContractProblem,
   crossChainSource,
   relayOrderUrl,
   requestCrossChainQuote,
@@ -223,6 +224,8 @@ export function CrossChainQuoteCard({
   const source = crossChainSource(chainId, asset);
   const recipient = destination.kind === "svm" ? solanaTo.trim() : (evmRecipient ?? "");
   const recipientOk = recipient !== "" && validCrossChainRecipient(destination, recipient);
+  /** One of Gloam's own contracts there (or a token it lists): the money could never come back. */
+  const contractProblem = recipient !== "" ? crossChainContractProblem(destination, recipient) : null;
   const amountProblem = source ? crossChainAmountProblem(netAmount, source.decimals) : "This can't go to another chain.";
   const key = ready && recipientOk && refundTo && !amountProblem ? `${destination.id}:${recipient}:${refundTo}:${netAmount}` : null;
   const loading = key !== null && result?.key !== key;
@@ -294,20 +297,22 @@ export function CrossChainQuoteCard({
             </p>
           </>
         ) : (
-          <p className={`mt-1.5 text-[13px] leading-relaxed ${error || (amountProblem && ready) ? "text-warn" : "text-mute"}`}>
+          <p className={`mt-1.5 text-[13px] leading-relaxed ${error || contractProblem || (amountProblem && ready) ? "text-warn" : "text-mute"}`}>
             {loading
               ? "Getting a price…"
               : error
                 ? error
-                : amountProblem && ready
-                  ? amountProblem
-                  : !recipientOk
-                    ? destination.kind === "svm"
-                      ? "Paste the Solana address to see the price."
-                      : `Pick the address on ${destination.chain} to see the price.`
-                    : !refundTo
-                      ? signInTo("see the price")
-                      : "Getting a price…"}
+                : contractProblem
+                  ? contractProblem
+                  : amountProblem && ready
+                    ? amountProblem
+                    : !recipientOk
+                      ? destination.kind === "svm"
+                        ? "Paste the Solana address to see the price."
+                        : `Pick the address on ${destination.chain} to see the price.`
+                      : !refundTo
+                        ? signInTo("see the price")
+                        : "Getting a price…"}
           </p>
         )}
       </div>
