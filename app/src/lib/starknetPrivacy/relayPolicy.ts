@@ -51,6 +51,8 @@ const FELT_MAX = (1n << 251n) + 17n * (1n << 192n); // the Stark prime; a felt i
 const U128 = 1n << 128n;
 /** Any address below this fits in 20 bytes: an EVM address, never a Starknet account. */
 const EVM_SIZED = 1n << 160n;
+/** A Starknet address is below 2^251: a felt at or above it is no one's account. */
+const ADDRESS_BOUND = 1n << 251n;
 
 export const APPROVE_SELECTOR = hash.getSelectorFromName("approve");
 export const OUTSIDE_V2_ENTRYPOINT = "execute_from_outside_v2";
@@ -246,6 +248,8 @@ function checkApply(entrypoint: string, cd: bigint[], ctx: RelayContext, proof?:
         // outs went to EVM addresses). The form and the SDK refuse it; the relay refuses it for every client.
         const dest = x.to_addr === undefined ? null : felt(x.to_addr);
         if (dest === null || dest < EVM_SIZED) return no("withdraw_to_evm_address");
+        // A felt at or above 2^251 is no address at all (the clients refuse it; 17 December sweep: the relay sent it).
+        if (dest >= ADDRESS_BOUND) return no("withdraw_to_non_address");
         // the pool itself or a token contract: no one's account, so the money could never be moved again
         if ((ctx.cfg.pool && dest === BigInt(ctx.cfg.pool)) || listedToken(ctx.cfg, dest)) return no("withdraw_to_pool_or_token");
         if (sameStarknetAddress(dest, ctx.relay)) {

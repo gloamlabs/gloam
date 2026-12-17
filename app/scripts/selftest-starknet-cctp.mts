@@ -127,6 +127,12 @@ const REAL = {
   eq(cctp.starknetToBytes32("0x355a41576c85e36cfdb0b4c2fad305b55c0d4c4523b21b9ac3f5a13b97d18a7"), "0x0355a41576c85e36cfdb0b4c2fad305b55c0d4c4523b21b9ac3f5a13b97d18a7", "a Starknet address padded to 32 bytes");
   assert.throws(() => cctp.starknetToBytes32("0x0"));
   assert.throws(() => cctp.starknetToBytes32(1n << 251n));
+  // 17 December sweep: an EVM address (20 bytes) went through as a Starknet mint recipient.
+  assert.throws(() => cctp.starknetToBytes32("0x8E74b2b85b40f36771f92392b42BBaeacDC75507"), /Not a Starknet address/);
+  assert.throws(() => cctp.starknetToBytes32((1n << 160n) - 1n));
+  eq(cctp.starknetToBytes32(1n << 160n), "0x" + (1n << 160n).toString(16).padStart(64, "0"), "2^160, the least that isn't 20 bytes, is taken");
+  ok(!cctp.isStarknetAccountValue(0n) && !cctp.isStarknetAccountValue((1n << 160n) - 1n) && !cctp.isStarknetAccountValue(1n << 251n), "nothing, 20 bytes or 2^251 is no account");
+  assert.throws(() => cctp.depositForBurnArgs({ source: cctp.cctpSourceByDomain(6)!, account: "0x8E74b2b85b40f36771f92392b42BBaeacDC75507", amount: 1_000_000n, bps: 1 }), /Not a Starknet address/);
   pass += 2;
   eq(cctp.evmToBytes32("0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d"), "0x00000000000000000000000028b5a0e9c621a5badaa536219b3a228c8168cf5d", "an EVM address left padded");
   assert.throws(() => cctp.evmToBytes32("0x1234"));
@@ -268,7 +274,7 @@ const refused = (d: CctpReceiveDecision, reason: string, msg: string) => eq(d.ok
   refused(check(burn({ body: { burnToken: cctp.evmToBytes32("0x" + "12".repeat(20)) } })), "not_usdc", "another token");
   refused(check(burn({ sourceDomain: 0, sender: BASE.messenger })), "not_usdc", "Base's USDC said to come from Ethereum");
   refused(check(burn({ nonce: cctp.ZERO_BYTES32 })), "not_signed", "a zero nonce");
-  refused(check(burn({ destinationCaller: cctp.starknetToBytes32("0x1234") })), "other_caller", "only someone else may deliver it");
+  refused(check(burn({ destinationCaller: cctp.starknetToBytes32("0x01234" + "0".repeat(59)) })), "other_caller", "only someone else may deliver it");
   refused(check(burn({ body: { hookData: "0xdead" } })), "hook_data", "hook data");
   refused(check(burn(), outside(), "0x" + "11".repeat(64)), "bad_attestation", "no attestation");
   refused(check(burn({ body: { feeExecuted: 100_000_000n } })), "nothing_minted", "Circle's fee took it all");

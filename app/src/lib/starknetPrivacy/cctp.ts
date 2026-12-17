@@ -225,10 +225,19 @@ const big = (b: Uint8Array): bigint => (b.length ? BigInt(bytesToHex(b)) : 0n);
 const u32 = (b: Uint8Array, at: number): number => ((b[at]! << 24) >>> 0) + (b[at + 1]! << 16) + (b[at + 2]! << 8) + b[at + 3]!;
 const b32 = (b: Uint8Array, at: number): string => bytesToHex(b.subarray(at, at + 32));
 
-/** A Starknet address as CCTP's bytes32 (a felt is below 2^252, so it always fits). */
+/**
+ * Whether `v` can be a Starknet account: a hash below 2^251, never one that fits in 20 bytes (that
+ * is an EVM address, and USDC minted to it on Starknet could never be moved). What the bring-in
+ * routes and starknetToBytes32 ask (17 December sweep: an EVM address passed as the mint recipient).
+ */
+export function isStarknetAccountValue(v: bigint): boolean {
+  return v >= 1n << 160n && v < 1n << 251n;
+}
+
+/** A Starknet account as CCTP's bytes32 (below 2^251, so it always fits). An EVM-sized value throws. */
 export function starknetToBytes32(address: string | bigint): string {
   const v = BigInt(address);
-  if (v <= 0n || v >= 1n << 251n) throw new Error("Not a Starknet address.");
+  if (!isStarknetAccountValue(v)) throw new Error("Not a Starknet address.");
   return "0x" + v.toString(16).padStart(64, "0");
 }
 
