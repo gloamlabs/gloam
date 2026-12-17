@@ -6,6 +6,9 @@
  * from the relay, so only an account already set up as a token account (a token
  * program's, with 165 bytes or more) counts as a plain payment.
  *
+ * A SOL cash out names no token account, so the relay reads the account it
+ * pays instead, and refuses a token account or a program there (17 December).
+ *
  * Real route (/api/solana/relay POST), real relay policy and counts (in memory,
  * as outside production without Redis); Helius faked, nothing leaves the process.
  *
@@ -189,4 +192,59 @@ assert.equal(sent, 8, "none of them was sent");
 holderState = "missing";
 t += 61_000;
 assert.equal((await post()).status, 200, "a wallet with nothing at it yet still goes");
+
+// 5. A SOL cash out opens no token account, so it names no holder: the account the pool transact pays
+// (right after the SOL interface, as @heliuslabs/spr lays out a SOL withdrawal) is read the same way
+// (17 December sweep: only the page's own read guarded it).
+async function solCashOutWire(to: string): Promise<string> {
+  const transact = {
+    programAddress: address(POOL),
+    data: Uint8Array.from([16, ...crypto.getRandomValues(new Uint8Array(8))]),
+    accounts: [
+      { address: relayer.address, role: AccountRole.WRITABLE_SIGNER },
+      { address: owner.address, role: AccountRole.READONLY_SIGNER, signer: owner },
+      { address: address(policy.RINGS_SOL_INTERFACE), role: AccountRole.WRITABLE },
+      { address: address(to), role: AccountRole.WRITABLE },
+    ],
+  };
+  const msg = pipe(
+    createTransactionMessage({ version: 1 }),
+    (m: never) => setTransactionMessageFeePayer(relayer.address, m),
+    (m: never) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: kit.getBase58Decoder().decode(crypto.getRandomValues(new Uint8Array(32))), lastValidBlockHeight: 1_000n }, m),
+    (m: never) => setTransactionMessageConfig({ computeUnitLimit: 450_000, priorityFeeLamports: 10_000n }, m),
+    (m: never) => appendTransactionMessageInstructions([transact], m)
+  );
+  const tx = await partiallySignTransactionMessageWithSigners(msg as never);
+  return Buffer.from(getTransactionEncoder().encode(tx as never)).toString("base64");
+}
+{
+  const v = policy.checkSponsoredTransaction(new Uint8Array(Buffer.from(await solCashOutWire(wallet.address), "base64")), relayer.address);
+  assert.ok(v.ok && v.kind === "transact" && v.ataAccounts.length === 0, JSON.stringify(v));
+  assert.deepEqual(v.ok && v.solRecipients, [wallet.address], "solRecipients names the account the SOL goes to");
+  const usdc = policy.checkSponsoredTransaction(new Uint8Array(Buffer.from(await cashOutWire(), "base64")), relayer.address);
+  assert.deepEqual(usdc.ok && usdc.solRecipients, [], "a token cash out pays no SOL out");
+}
+const postSol = async () => {
+  const res = await route.POST(
+    new Request("http://localhost/api/solana/relay", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.78" }, body: JSON.stringify({ tx: await solCashOutWire(wallet.address) }) })
+  );
+  return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: { code: string } } };
+};
+const sentBefore = sent;
+for (const [state, status, code] of [
+  ["token", 422, "not_a_wallet"],
+  ["program", 422, "not_a_wallet"],
+  ["down", 502, "upstream_unavailable"],
+] as const) {
+  holderState = state;
+  t += 61_000;
+  const r = await postSol();
+  console.log(`a SOL cash out to a ${state}:`, r.status, r.body.error?.code);
+  assert.deepEqual([r.status, r.body.error?.code], [status, code]);
+}
+assert.equal(sent, sentBefore, "no SOL cash out to a token account or a program was sent");
+holderState = "missing";
+t += 61_000;
+assert.equal((await postSol()).status, 200, "a SOL cash out to a wallet with nothing at it yet goes");
+assert.equal(sent, sentBefore + 1);
 console.log("solana relay rent: ok (no request left the process)");

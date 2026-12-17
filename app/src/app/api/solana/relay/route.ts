@@ -171,12 +171,13 @@ export async function POST(req: Request) {
   //
   // The same read names the wallet each token account is for: a token account, a mint or a program
   // pasted as the wallet is refused, as a cash out from Starknet to Solana refuses one
-  // (lib/solanaRecipient). The money would land in a token account no one can sign for. Solana not
-  // answering refuses too (fail closed).
+  // (lib/solanaRecipient). The money would land in a token account no one can sign for. A SOL cash
+  // out opens no token account, so the account it pays is read the same way (17 December sweep).
+  // Solana not answering refuses too (fail closed).
   let paysRent = verdict.kind === "register";
-  if (verdict.ataAccounts.length) {
+  if (verdict.ataAccounts.length || verdict.solRecipients.length) {
     const n = verdict.ataAccounts.length;
-    const keys = [...verdict.ataAccounts, ...verdict.ataHolders];
+    const keys = [...verdict.ataAccounts, ...verdict.ataHolders, ...verdict.solRecipients];
     try {
       const found = await rpc<{ value?: (unknown | null)[] }>(url, "getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }]);
       const value = found.result?.value;
