@@ -65,7 +65,7 @@ import { OnboardingCard } from "./OnboardingCard";
 import { MoveToNewVault } from "./MoveToNewVault";
 import { PaymentNoteLine } from "./PaymentNote";
 import { TokenLogo } from "./TokenLogo";
-import { HomeBreakdown, type BreakdownRow, type NoteLine } from "./HomeBreakdown";
+import { HomeBreakdown, NetworkValue, type BreakdownRow, type NoteLine } from "./HomeBreakdown";
 import { SidePanel } from "@/components/ui/SidePanel";
 import { BRIDGE_DESTINATIONS, bridgeVisible } from "@/lib/bridge";
 import { addAssetHref, pickAddAsset } from "@/lib/vaultHub";
@@ -772,26 +772,7 @@ export function PortfolioView() {
             <span>{SIGN_IN_WORDS} to see your balance.</span>
           ) : (
             <>
-              {amountsHidden ? (
-                <span>Hidden on this screen</span>
-              ) : (
-                <>
-                  {figure !== null && totals?.lines.map((line) => (
-                    <button
-                      key={line.key}
-                      type="button"
-                      aria-haspopup="dialog"
-                      aria-label={`View ${line.name} private balance`}
-                      onClick={() => openBreakdown(line.key)}
-                      className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
-                    >
-                      <span aria-hidden="true"><TokenLogo id={line.family} symbol={line.name} size={18} network /></span>
-                      {line.name}
-                    </button>
-                  ))}
-                  {coverageText && <span>{coverageText}</span>}
-                </>
-              )}
+              {amountsHidden ? <span>Hidden on this screen</span> : coverageText && <span>{coverageText}</span>}
               <button
                 type="button"
                 onClick={() => openBreakdown()}
@@ -842,162 +823,191 @@ export function PortfolioView() {
       )}
 
       <div className="grid items-start gap-4 xl:grid-cols-12">
-        {/* The public wallet, on the network the wallet is on: one row, its tokens a tap away. */}
-        <section aria-labelledby="home-public-wallet" className="@container min-w-0 rounded-[18px] border border-line bg-panel xl:col-span-7">
-          {!isConnected ? (
-            <div className="px-5 py-3 sm:px-6">
-              <p id="home-public-wallet" className="text-[15px] text-foreground">Public wallet</p>
-              <p className="text-[12.5px] text-mute">{SIGN_IN_WORDS} to see your public balances on {networkName(network)}.</p>
-            </div>
-          ) : (
-          <button
-            type="button"
-            aria-expanded={walletOpen}
-            aria-controls="home-public-wallet-list"
-            disabled={!balancesVisible}
-            onClick={() => setWalletOpen((v) => !v)}
-            className="flex min-h-[68px] w-full cursor-pointer items-center gap-3 rounded-[18px] px-5 py-3 text-left transition-colors hover:bg-surface/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50 disabled:cursor-default disabled:hover:bg-transparent sm:px-6"
-          >
-            <span className="min-w-0 flex-1">
-              <span id="home-public-wallet" className="block text-[15px] text-foreground">
-                Public wallet
+        <div className="min-w-0 space-y-4 xl:col-span-7">
+          {/* The public wallet, on the network the wallet is on: one row, its tokens a tap away. */}
+          <section aria-labelledby="home-public-wallet" className="@container min-w-0 rounded-[18px] border border-line bg-panel">
+            {!isConnected ? (
+              <div className="px-5 py-3 sm:px-6">
+                <p id="home-public-wallet" className="text-[15px] text-foreground">Public wallet</p>
+                <p className="text-[12.5px] text-mute">{SIGN_IN_WORDS} to see your public balances on {networkName(network)}.</p>
+              </div>
+            ) : (
+            <button
+              type="button"
+              aria-expanded={walletOpen}
+              aria-controls="home-public-wallet-list"
+              disabled={!balancesVisible}
+              onClick={() => setWalletOpen((v) => !v)}
+              className="flex min-h-[68px] w-full cursor-pointer items-center gap-3 rounded-[18px] px-5 py-3 text-left transition-colors hover:bg-surface/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50 disabled:cursor-default disabled:hover:bg-transparent sm:px-6"
+            >
+              <span className="min-w-0 flex-1">
+                <span id="home-public-wallet" className="block text-[15px] text-foreground">
+                  Public wallet
+                </span>
+                <span className="block text-[12.5px] text-mute">
+                  {networkName(network)}. Anyone can see it.
+                </span>
               </span>
-              <span className="block text-[12.5px] text-mute">
-                {networkName(network)}. Anyone can see it.
-              </span>
-            </span>
-            <span className="tnum shrink-0 text-right text-[15px] text-foreground">
-              {!onProduct ? (
-                <span className="text-[13px] text-mute">On another network</span>
-              ) : walletSum.state === "loading" ? (
-                <span className="gl-skeleton inline-block h-4 w-16 align-middle" role="status" aria-label="Loading the total" />
-              ) : amountsHidden ? (
-                <SealDots n={5} />
-              ) : walletSum.state === "ready" ? (
-                walletSum.figure
-              ) : (
-                formatUsd(0)
-              )}
-            </span>
-            {balancesVisible && (
-              <span className="shrink-0 text-mute">
-                <ChevronIcon open={walletOpen} />
-              </span>
-            )}
-          </button>
-          )}
-          {balancesVisible && walletOpen && (
-            <div id="home-public-wallet-list" className="border-t border-line">
-              {walletRows.length === 0 ? (
-                faucet ? (
-                  <EmptyState
-                    title="No tokens yet"
-                    body="Claim free test tokens to try paying and holding privately."
-                    action={
-                      <a
-                        href={faucet.url}
-                        target={faucetExternal ? "_blank" : undefined}
-                        rel={faucetExternal ? "noreferrer" : undefined}
-                        className="btn btn-quiet h-10 bg-surface"
-                      >
-                        Claim from the faucet
-                      </a>
-                    }
-                  />
+              <span className="tnum shrink-0 text-right text-[15px] text-foreground">
+                {!onProduct ? (
+                  <span className="text-[13px] text-mute">On another network</span>
+                ) : walletSum.state === "loading" ? (
+                  <span className="gl-skeleton inline-block h-4 w-16 align-middle" role="status" aria-label="Loading the total" />
+                ) : amountsHidden ? (
+                  <SealDots n={5} />
+                ) : walletSum.state === "ready" ? (
+                  walletSum.figure
                 ) : (
-                  <EmptyState
-                    title="No tokens yet"
-                    body={`Gloam takes ${tokenSet.map((t) => t.symbol).join(", ")} on ${network.label}. Once one is in your wallet, you can add it privately.`}
-                    action={
-                      shieldLive && bridgeVisible(network) ? (
-                        <IntentLink href="/app/vault?tab=shield" className="btn btn-quiet h-10 bg-surface">
-                          Bring money over
-                        </IntentLink>
-                      ) : undefined
-                    }
-                  />
-                )
-              ) : (
-                <>
-                  <ul className="divide-y divide-line">
-                    {walletShown.map((r) => {
-                      const value = walletRowValue(r, settings.showUsd, formatUsd);
-                      return (
-                        <li
-                          key={r.key}
-                          className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2.5 sm:px-6 @lg:flex-nowrap"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-3">
-                            <TokenLogo id={r.id} symbol={r.symbol} size={28} />
-                            <div className="min-w-0">
-                              <p className="truncate text-[14px] text-foreground">{r.symbol}</p>
-                              <p className="truncate text-[12px] text-mute">{r.name}</p>
-                            </div>
-                          </div>
-                          <div className="w-28 text-right">
-                            <p className="tnum text-[14px] text-foreground">
-                              {amountsHidden ? (
-                                <SealDots n={4} className="text-foreground/60" />
-                              ) : r.native ? (
-                                formatEth(r.raw)
-                              ) : (
-                                formatTokenAmount(r.raw, r.decimals)
-                              )}
-                            </p>
-                            {value && !amountsHidden && <p className="tnum text-[12px] text-mute">{value}</p>}
-                          </div>
-                          <div className="flex gap-1 @max-lg:w-full @max-lg:justify-start @max-lg:pl-10 @max-lg:empty:hidden @lg:w-[176px] @lg:justify-end">
-                            {r.native ? (
-                              // The gas coin. Until the pool takes it (Robinhood Chain mainnet,
-                              // before ETH's limit lands), swap it into the stablecoin it does.
-                              shieldLive && isNativeAddable(network.chainId, openGated) ? (
-                                <IntentLink href={addAssetHref("eth")} className="btn btn-quiet btn-sm h-10 bg-surface">
-                                  Add privately
-                                </IntentLink>
-                              ) : (
-                                <SwapToStableButton recipient={address ?? undefined} onArrived={() => router.push("/app/shield")} />
-                              )
-                            ) : shieldLive ? (
-                              r.addable ? (
-                                <IntentLink href={addAssetHref(r.id)} className="btn btn-quiet btn-sm h-10 bg-surface">
-                                  Add privately
-                                </IntentLink>
-                              ) : (
-                                // Add only takes the pool's tokens, so a stock or swap token can't go in as it is.
-                                <p className="text-[12px] leading-tight text-mute @lg:text-right">
-                                  Swap to {swapTo} in your wallet, then add
-                                </p>
-                              )
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-1.5 sm:px-4">
-                    {foldEmpty ? (
-                      <button
-                        type="button"
-                        aria-expanded={showEmptyRows}
-                        onClick={() => setShowEmptyRows((v) => !v)}
-                        className="btn btn-quiet btn-sm h-10 cursor-pointer text-mute hover:text-foreground"
-                      >
-                        {showEmptyRows ? "Show less" : `Show ${walletSplit.empty.length} more`}
-                        <ChevronIcon open={showEmptyRows} />
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                    {/* A public send is a wallet move, so it lives with the wallet, not in the nav. */}
-                    <IntentLink href="/app/vault?tab=send" className="btn btn-quiet btn-sm h-10">
-                      Send publicly
-                    </IntentLink>
-                  </div>
-                </>
+                  formatUsd(0)
+                )}
+              </span>
+              {balancesVisible && (
+                <span className="shrink-0 text-mute">
+                  <ChevronIcon open={walletOpen} />
+                </span>
               )}
-            </div>
+            </button>
+            )}
+            {balancesVisible && walletOpen && (
+              <div id="home-public-wallet-list" className="border-t border-line">
+                {walletRows.length === 0 ? (
+                  faucet ? (
+                    <EmptyState
+                      title="No tokens yet"
+                      body="Claim free test tokens to try paying and holding privately."
+                      action={
+                        <a
+                          href={faucet.url}
+                          target={faucetExternal ? "_blank" : undefined}
+                          rel={faucetExternal ? "noreferrer" : undefined}
+                          className="btn btn-quiet h-10 bg-surface"
+                        >
+                          Claim from the faucet
+                        </a>
+                      }
+                    />
+                  ) : (
+                    <EmptyState
+                      title="No tokens yet"
+                      body={`Gloam takes ${tokenSet.map((t) => t.symbol).join(", ")} on ${network.label}. Once one is in your wallet, you can add it privately.`}
+                      action={
+                        shieldLive && bridgeVisible(network) ? (
+                          <IntentLink href="/app/vault?tab=shield" className="btn btn-quiet h-10 bg-surface">
+                            Bring money over
+                          </IntentLink>
+                        ) : undefined
+                      }
+                    />
+                  )
+                ) : (
+                  <>
+                    <ul className="divide-y divide-line">
+                      {walletShown.map((r) => {
+                        const value = walletRowValue(r, settings.showUsd, formatUsd);
+                        return (
+                          <li
+                            key={r.key}
+                            className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2.5 sm:px-6 @lg:flex-nowrap"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-3">
+                              <TokenLogo id={r.id} symbol={r.symbol} size={28} />
+                              <div className="min-w-0">
+                                <p className="truncate text-[14px] text-foreground">{r.symbol}</p>
+                                <p className="truncate text-[12px] text-mute">{r.name}</p>
+                              </div>
+                            </div>
+                            <div className="w-28 text-right">
+                              <p className="tnum text-[14px] text-foreground">
+                                {amountsHidden ? (
+                                  <SealDots n={4} className="text-foreground/60" />
+                                ) : r.native ? (
+                                  formatEth(r.raw)
+                                ) : (
+                                  formatTokenAmount(r.raw, r.decimals)
+                                )}
+                              </p>
+                              {value && !amountsHidden && <p className="tnum text-[12px] text-mute">{value}</p>}
+                            </div>
+                            <div className="flex gap-1 @max-lg:w-full @max-lg:justify-start @max-lg:pl-10 @max-lg:empty:hidden @lg:w-[176px] @lg:justify-end">
+                              {r.native ? (
+                                // The gas coin. Until the pool takes it (Robinhood Chain mainnet,
+                                // before ETH's limit lands), swap it into the stablecoin it does.
+                                shieldLive && isNativeAddable(network.chainId, openGated) ? (
+                                  <IntentLink href={addAssetHref("eth")} className="btn btn-quiet btn-sm h-10 bg-surface">
+                                    Add privately
+                                  </IntentLink>
+                                ) : (
+                                  <SwapToStableButton recipient={address ?? undefined} onArrived={() => router.push("/app/shield")} />
+                                )
+                              ) : shieldLive ? (
+                                r.addable ? (
+                                  <IntentLink href={addAssetHref(r.id)} className="btn btn-quiet btn-sm h-10 bg-surface">
+                                    Add privately
+                                  </IntentLink>
+                                ) : (
+                                  // Add only takes the pool's tokens, so a stock or swap token can't go in as it is.
+                                  <p className="text-[12px] leading-tight text-mute @lg:text-right">
+                                    Swap to {swapTo} in your wallet, then add
+                                  </p>
+                                )
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-1.5 sm:px-4">
+                      {foldEmpty ? (
+                        <button
+                          type="button"
+                          aria-expanded={showEmptyRows}
+                          onClick={() => setShowEmptyRows((v) => !v)}
+                          className="btn btn-quiet btn-sm h-10 cursor-pointer text-mute hover:text-foreground"
+                        >
+                          {showEmptyRows ? "Show less" : `Show ${walletSplit.empty.length} more`}
+                          <ChevronIcon open={showEmptyRows} />
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      {/* A public send is a wallet move, so it lives with the wallet, not in the nav. */}
+                      <IntentLink href="/app/vault?tab=send" className="btn btn-quiet btn-sm h-10">
+                        Send publicly
+                      </IntentLink>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+
+          {isConnected && !amountsHidden && figure !== null && totals && totals.lines.length > 0 && (
+            <section aria-labelledby="home-network-balances" className="overflow-hidden rounded-[18px] border border-line bg-panel">
+              <h2 id="home-network-balances" className="px-5 py-4 text-[15px] text-foreground sm:px-6">
+                Private balance by network
+              </h2>
+              <ul className="divide-y divide-line border-t border-line">
+                {totals.lines.map((line) => (
+                  <li key={line.key}>
+                    <button
+                      type="button"
+                      aria-haspopup="dialog"
+                      onClick={() => openBreakdown(line.key)}
+                      className="flex min-h-[52px] w-full cursor-pointer items-center gap-3 px-5 py-3 text-left text-[14px] text-foreground transition-colors hover:bg-surface/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50 sm:px-6"
+                    >
+                      <span aria-hidden="true"><TokenLogo id={line.family} symbol={line.name} size={24} network /></span>
+                      <span className="min-w-0 flex-1">{line.name}</span>
+                      <span className="tnum max-w-[45%] break-words text-right">
+                        <NetworkValue usd={line.usd} unpriced={line.unpriced} />
+                      </span>
+                      <span className="-rotate-90 text-mute"><ChevronIcon open={false} /></span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
           )}
-        </section>
+        </div>
 
         <div className="min-w-0 xl:col-span-5">
           <ActivityFeed limit={3} onViewAll={() => setActivityOpen(true)} />

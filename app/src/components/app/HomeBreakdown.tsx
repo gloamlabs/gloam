@@ -300,7 +300,7 @@ function NetworkHead({
   );
 }
 
-function NetworkValue({ usd, unpriced }: { usd: number; unpriced: string[] }) {
+export function NetworkValue({ usd, unpriced }: { usd: number; unpriced: string[] }) {
   if (usd <= 0 && unpriced.length) return <>{unpriced.length === 1 ? unpriced[0] : `${unpriced.length} assets`}</>;
   return <>{formatUsdCompact(usd)}</>;
 }

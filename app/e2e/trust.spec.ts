@@ -92,13 +92,24 @@ test("Home shows private balance sources only when amounts are visible", async (
   await page.setViewportSize({ width: 375, height: 812 });
   await startDemo(page);
   await page.goto("/app");
-  const home = page.getByRole("region", { name: "Private balance" });
-  const sources = home.getByRole("button", { name: /^View .+ private balance$/ });
+  const home = page.getByRole("region", { name: "Private balance", exact: true });
+  const wallet = page.getByRole("region", { name: "Public wallet" });
+  const networks = page.getByRole("region", { name: "Private balance by network" });
+  const sources = networks.getByRole("button");
   await expect(sources.first()).toBeVisible();
   await expect(home).not.toContainText("Estimated in US dollars");
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await expect(home.getByRole("button", { name: "View breakdown" })).toBeVisible();
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    const top = await wallet.boundingBox();
+    const below = await networks.boundingBox();
+    expect(below!.x).toBeCloseTo(top!.x, 0);
+    expect(below!.width).toBeCloseTo(top!.width, 0);
+    expect(below!.y - top!.y - top!.height).toBeCloseTo(16, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
   await home.getByRole("button", { name: "Hide amounts" }).click();
-  await expect(sources).toHaveCount(0);
+  await expect(networks).toHaveCount(0);
   await home.getByRole("button", { name: "Show amounts" }).click();
   await sources.first().click();
   await expect(page.getByRole("dialog").filter({ hasText: /private balance/i })).toBeVisible();
