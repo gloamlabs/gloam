@@ -158,8 +158,7 @@ function MakeYourOwn({ from }: { from: "link" | "page" }) {
     <div className="gl-card mt-4 p-5 sm:p-7">
       <p className="text-[18px] leading-snug tracking-[-0.01em] text-foreground">Make your own proof</p>
       <p className="mt-1.5 max-w-[52ch] text-[14px] leading-relaxed text-mute">
-        Prove you hold at least an amount, that you paid someone, or what a payroll run added up to.
-        Nothing else about you shows.
+        Prove a minimum balance, a private transfer or the total of a batch of payments. Transfer proofs do not identify recipients.
       </p>
       <AppLink
         href="/app/disclose"
@@ -443,8 +442,8 @@ export default function VerifyPage() {
                 <h2 className="t-display-l max-w-[12ch]">Verify a proof</h2>
                 <p className="mt-5 max-w-[46ch] text-[16px] leading-relaxed text-mute">
                   Someone sent you a Gloam proof. Paste it here to check it: an
-                  exact balance, a minimum they hold, a private payment, or the
-                  total of a payroll run they paid. You see only what they chose
+                  exact note value, a minimum they hold, a private transfer, or a
+                  batch total. You see only what they chose
                   to prove, and nothing about who they are or what else they hold.
                 </p>
                 <ul className="mt-10 divide-y divide-line border-y border-line text-[15px]">

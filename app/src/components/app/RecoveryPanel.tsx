@@ -515,7 +515,20 @@ export function RecoveryNudge({ hasBalance, hasDeposits }: { hasBalance: boolean
   const noBackup = r.state.on && !r.state.savedAt && !r.state.paused && !older;
   const stayUp = noBackup || (older && r.state.paused) || (Boolean(fallback) && failed);
   const done = Boolean(r.message) && r.message?.tone !== "error" && !noBackup;
-  if (!r.active || !r.state.ready || (r.state.on && !done && !noBackup && !older) || (hidden && !stayUp) || (!hasBalance && !hasDeposits && !older && !done && !fallback)) return null;
+  if (!r.active || !r.state.ready) return null;
+  if ((r.state.on && !done && !noBackup && !older) || (hidden && !stayUp) || (!hasBalance && !hasDeposits && !older && !done && !fallback)) {
+    // A prior save is not evidence that subsequent changes are protected.
+    const status = r.state.paused ? "Backups paused"
+      : !r.state.on ? "Automatic backup off"
+      : r.state.error ? "Backup needs attention"
+      : r.state.busy ? "Saving backup…"
+      : r.state.savedAt ? `Last backup ${ago(r.state.savedAt)}` : "No backup saved yet";
+    return (
+      <IntentLink href="/app/settings#recovery" className="inline-flex items-center rounded-full bg-surface px-3 py-2 text-[13px] text-mute hover:text-foreground">
+        {status}
+      </IntentLink>
+    );
+  }
   // Restoring by itself, or nothing left to offer: the balance says how it's going.
   if (restoreMode && !fallback && !done && !older) return null;
   if (fallback && !done) {

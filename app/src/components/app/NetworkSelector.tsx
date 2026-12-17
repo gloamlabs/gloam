@@ -10,17 +10,12 @@
  * its container: the sidebar on desktop (where the list flies out to the right
  * so the notes have room), the sheet on mobile (where it drops down).
  *
- * Solana (lib/solanaRings) is listed right after Base while it is on (lib/networks
- * solanaSlot): Robinhood Chain, Base, Solana, BNB Chain, then the rest. It is not
- * an EVM network: picking it sets NetworkProvider's `solana` and keeps the
- * EVM network as it was, and the app's pages show their Solana side.
- *
- * Starknet (lib/starknetPrivacy) is listed the same way while it is on: after
- * Solana on a mainnet build, with the testnets on a Sepolia or devnet one.
+ * Solana and Starknet use their own pools. Keep them distinct from local
+ * proofs within each environment, including when testnets are displayed.
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { MAINNET_ENABLED, isNetworkWritable, shownNetworks, solanaSlot } from "@/lib/networks";
+import { MAINNET_ENABLED, isNetworkWritable, shownNetworks } from "@/lib/networks";
 import { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, shownAssets } from "@/lib/solanaRings/config";
 import { useNetwork } from "./NetworkProvider";
 import { useSolana } from "./SolanaAccount";
@@ -35,7 +30,7 @@ function solanaAssetLine(ready: Readonly<Record<string, boolean>>): string {
 }
 
 /** The pages that have a Solana side; from any other, picking Solana opens Portfolio. */
-const SOLANA_PAGES = new Set(["/app", "/app/vault", "/app/payroll", "/app/settings"]);
+const SOLANA_PAGES = new Set(["/app/solana", "/app", "/app/vault", "/app/payroll", "/app/settings"]);
 
 /** Solana's row sits in the mainnet list on a mainnet build, with the testnets on a devnet one. */
 const SOLANA_GROUP = SOLANA_RINGS_NETWORK === "devnet" ? "Testnet" : "Mainnet";
@@ -51,19 +46,14 @@ const STARKNET_PAGES = new Set(["/app", "/app/vault"]);
 
 type Row = GloamNetwork | "solana" | "starknet";
 
-/** A group's rows: its networks, with Solana's row in its place (after Base on mainnet, last with the testnets), then Starknet's. */
-function groupRows(title: string, list: GloamNetwork[]): Row[] {
-  let rows: Row[] = list;
-  if (SOLANA_RINGS_ENABLED && title === SOLANA_GROUP) {
-    const at = SOLANA_GROUP === "Mainnet" ? solanaSlot(list.map((n) => n.key)) : list.length;
-    rows = [...list.slice(0, at), "solana", ...list.slice(at)];
-  }
-  if (STARKNET_ENABLED && title === STARKNET_GROUP) {
-    const after = rows.indexOf("solana");
-    const at = after >= 0 ? after + 1 : rows.length;
-    rows = [...rows.slice(0, at), "starknet", ...rows.slice(at)];
-  }
-  return rows;
+function privacyGroups(title: string, list: GloamNetwork[]) {
+  const pool: Row[] = [];
+  if (SOLANA_RINGS_ENABLED && title === SOLANA_GROUP) pool.push("solana");
+  if (STARKNET_ENABLED && title === STARKNET_GROUP) pool.push("starknet");
+  return [
+    { title, hint: "Owner-only proofs", rows: list as Row[] },
+    { title, hint: "Network privacy pool", rows: pool },
+  ].filter((group) => group.rows.length > 0);
 }
 
 /** One short line per network: what it holds. Same length and shape for every row. */
@@ -85,7 +75,7 @@ function assetLine(n: GloamNetwork): string {
  * `inline`: the list opens in place, under its button, instead of flying out.
  * Home's account control (WalletMenu) holds it that way, in its own menu.
  */
-export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
+export function NetworkSelector({ inline = false, compact = false }: { inline?: boolean; compact?: boolean } = {}) {
   const { network, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet } = useNetwork();
   const solReady = useSolana()?.ready ?? {};
   const router = useRouter();
@@ -158,7 +148,7 @@ export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
   }, [open]);
 
   return (
-    <div ref={ref} className="relative w-full">
+    <div ref={ref} className={compact ? "min-w-0 max-w-[170px] flex-1" : "relative w-full"}>
       <button
         ref={trigger}
         type="button"
@@ -166,27 +156,27 @@ export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={settled ? `Network: ${shownLabel}. Change network` : "Change network"}
-        className={`flex h-[52px] w-full cursor-pointer items-center gap-3 rounded-full pl-2 pr-4 text-left text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
+        className={`flex w-full cursor-pointer items-center rounded-full ${compact ? "h-10 gap-1.5 px-2" : "h-[52px] gap-3 pl-2 pr-4"} text-left text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
           open ? "bg-surface-2" : "bg-surface"
         }`}
       >
         {settled ? (
           solana ? (
-            <TokenLogo id="solana" symbol="Solana" size={34} network />
+            <TokenLogo id="solana" symbol="Solana" size={compact ? 22 : 34} network />
           ) : starknet ? (
-            <TokenLogo id="starknet" symbol="Starknet" size={34} network />
+            <TokenLogo id="starknet" symbol="Starknet" size={compact ? 22 : 34} network />
           ) : (
-            <TokenLogo id={network.family} symbol={network.label} size={34} network />
+            <TokenLogo id={network.family} symbol={network.label} size={compact ? 22 : 34} network />
           )
         ) : (
-          <span className="h-[34px] w-[34px] shrink-0 rounded-full bg-surface-2" aria-hidden />
+          <span className={`shrink-0 rounded-full bg-surface-2 ${compact ? "size-[22px]" : "size-[34px]"}`} aria-hidden />
         )}
         {/* Until this browser's network is read, a neutral line: never a testnet label that flips to mainnet. */}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-medium leading-tight">
+          <span className={`block truncate font-medium leading-tight ${compact ? "text-[12px]" : "text-[14px]"}`}>
             {settled ? shownLabel : "Network"}
           </span>
-          <span className="mt-0.5 block truncate text-[12px] leading-tight text-mute">
+          <span className={`block truncate leading-tight text-mute ${compact ? "text-[10px]" : "mt-0.5 text-[12px]"}`}>
             {!settled ? "\u00a0" : shownNet}
           </span>
         </span>
@@ -213,18 +203,20 @@ export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
           role="menu"
           aria-label="Select network"
           className={
-            inline
+            compact
+              ? "absolute inset-x-3 top-full z-50 mx-auto mt-1 max-h-[calc(100dvh-8rem)] max-w-[380px] overflow-y-auto overscroll-contain rounded-[18px] border border-line bg-panel p-1.5 shadow-pop"
+              : inline
               ? "mt-1.5 rounded-[14px] border border-line bg-panel p-1"
-              : "absolute left-0 right-0 top-full z-50 mt-2 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop [.gl-sidebar_&]:left-full [.gl-sidebar_&]:right-auto [.gl-sidebar_&]:top-0 [.gl-sidebar_&]:ml-5 [.gl-sidebar_&]:mt-0 [.gl-sidebar_&]:w-[300px]"
+              : "absolute max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain left-0 right-0 top-full z-50 mt-2 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop [.gl-sidebar_&]:left-full [.gl-sidebar_&]:right-auto [.gl-sidebar_&]:top-0 [.gl-sidebar_&]:ml-5 [.gl-sidebar_&]:mt-0 [.gl-sidebar_&]:w-[300px]"
           }
         >
-          {groups.map((group, gi) => (
-            <div key={group.title} className={gi > 0 ? "mt-1 border-t border-line pt-1" : ""}>
+          {groups.flatMap(({ title, list }) => privacyGroups(title, list)).map((group, gi) => (
+            <div key={group.title + group.hint} className={gi > 0 ? "mt-1 border-t border-line pt-1" : ""}>
               <p className="flex items-baseline justify-between px-2.5 pb-1 pt-2">
                 <span className="t-eyebrow">{group.title}</span>
                 {group.hint && <span className="text-[11.5px] text-mute">{group.hint}</span>}
               </p>
-              {groupRows(group.title, group.list).map((n) => {
+              {group.rows.map((n) => {
                 if (n === "starknet")
                   return (
                     <button
@@ -232,7 +224,7 @@ export function NetworkSelector({ inline = false }: { inline?: boolean } = {}) {
                       type="button"
                       role="menuitemradio"
                       aria-checked={starknet}
-                      aria-label={STARKNET_LABEL}
+                      aria-label={STARKNET_NETWORK === "mainnet" ? "Starknet mainnet" : STARKNET_LABEL}
                       onClick={pickStarknet}
                       className={`flex h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-surface ${starknet ? "bg-surface" : ""}`}
                     >

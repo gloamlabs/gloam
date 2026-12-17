@@ -85,7 +85,7 @@ import { RelayGasNotice } from "./RelayGasNotice";
 import { SuccessModal } from "./SuccessModal";
 import { TokenLogo } from "./TokenLogo";
 import { TokenCheckCard } from "./TokenCheckCard";
-import { WalletMenu } from "./WalletMenu";
+import { AccountPrompt } from "./AccountPrompt";
 import { ADD_FIRST, vaultActionSearch } from "@/lib/vaultHub";
 import { BRIDGE_DESTINATIONS, bridgeVisible } from "@/lib/bridge";
 import type { NetworkKey } from "@/lib/networks";
@@ -815,14 +815,7 @@ export function VaultSwapView() {
         )}
 
         {!isConnected || !address ? (
-          <div className="space-y-4 rounded-[20px] bg-surface p-6">
-            <p className="text-[14px] leading-relaxed text-soft">
-              {linkStep?.kind === "signin"
-                ? linkStep.text
-                : "Connect the wallet you use with Gloam to swap from your private balance."}
-            </p>
-            <WalletMenu />
-          </div>
+          <AccountPrompt description="Swap from your private balance. The tokens and amounts are public." />
         ) : (
           <>
             {/* You pay */}

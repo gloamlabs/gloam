@@ -905,7 +905,7 @@ function BuyForm({ notes, feeBps, owner, connected, addressProblem }: Shared) {
               busy={busy}
               hint={
                 quote !== null
-                  ? `About ${Number(formatUnits(quote, p.decimals)).toLocaleString(undefined, { maximumFractionDigits: 2 })} $${p.symbol}`
+                  ? `About ${Number(formatUnits(quote, p.decimals)).toLocaleString("en-US", { maximumFractionDigits: 2 })} $${p.symbol}`
                   : quoteFailed
                     ? "Couldn't price this right now."
                     : most > 0n

@@ -123,6 +123,7 @@ const nav: NavItem[] = [
     href: "/app/vault?tab=shield",
     label: "Add funds",
     vaultAction: "shield",
+    tab: true,
     section: "money",
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -135,7 +136,6 @@ const nav: NavItem[] = [
     label: "Cash out",
     vaultAction: "cashout",
     section: "money",
-    tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
         <path d="M12 4.5v10m0 0l-4-4m4 4l4-4M5 19.25h14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -348,8 +348,8 @@ const SECTION_NAME: Record<NavSection, string> = {
 
 /**
  * Phones and tablets: the places used most as a tab bar along the bottom, in
- * reach of a thumb and always in view: Home, Pay, Receive, Cash out and
- * Payroll. The menu at the top keeps the rest (Add funds, Prove, the tools,
+ * reach of a thumb and always in view: Home, Pay, Receive, Add funds and
+ * Payroll. The menu at the top keeps the rest (Cash out, Prove, the tools,
  * Settings, Docs and the network).
  */
 function TabBar({ items, pathname }: { items: NavItem[]; pathname: string }) {
@@ -520,10 +520,10 @@ export function AppShell({
       {/* mobile top bar */}
       <header className="gl-mobilebar sticky top-0 z-40 border-b border-line bg-background/90 backdrop-blur-xl">
         <div className="flex h-14 items-center justify-between gap-2 px-4">
-          {/* Under 360px wide the mark alone, so the wallet and menu still fit on one line. */}
-          <Logo size={22} className="shrink-0 max-[359px]:[&>span]:hidden" />
-          <div className="flex min-w-0 items-center gap-1.5">
-            <WalletMenu withNetwork={accountHoldsNetwork} />
+          <Logo size={22} className="shrink-0 max-sm:[&>span]:hidden" />
+          <NetworkSelector compact />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <WalletMenu />
             <button
               type="button"
               className="grid h-10 w-10 place-items-center rounded-full text-foreground transition-colors hover:bg-surface"
@@ -543,8 +543,7 @@ export function AppShell({
         </div>
         {open && (
           <div className="h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line bg-background px-4 pb-8 pt-4">
-            {!accountHoldsNetwork && <NetworkSelector />}
-            <nav className={`${accountHoldsNetwork ? "" : "mt-4"} flex flex-col gap-0.5`} aria-label="Product mobile">
+            <nav className="flex flex-col gap-0.5" aria-label="Product mobile">
               <ProductNav items={navItems} pathname={pathname} size="sheet" onNavigate={() => setOpen(false)} />
               <div className="mt-2 border-t border-line pt-2" />
               <NavLink
@@ -600,7 +599,7 @@ export function AppShell({
           <div className="rise rise-1">{children}</div>
         </main>
 
-        <footer className="mx-auto w-full max-w-[1120px] px-4 pb-8 sm:px-8">
+        <footer className="mx-auto w-full max-w-[1120px] px-4 pb-12 sm:px-8 lg:pb-8">
           <div className="flex flex-col gap-3 border-t border-line pt-5 text-[12.5px] text-mute sm:flex-row sm:items-center sm:justify-between">
             <p>
               {!networkSettled
@@ -621,7 +620,7 @@ export function AppShell({
                   Testnet guide
                 </IntentLink>
               )}
-              <IntentLink href="/app/settings#help" className={FOOT_LINK}>
+              <IntentLink href="/docs" className={FOOT_LINK}>
                 Help
               </IntentLink>
               <IntentLink href="/privacy" className={FOOT_LINK}>

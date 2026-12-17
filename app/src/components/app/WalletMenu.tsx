@@ -256,7 +256,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
       const plainConnect = (
         <button type="button" onClick={openWallet} disabled={!canUseWallet || connecting} className={primary}>
           {!compact && <WalletGlyph />}
-          {connecting ? "Connecting…" : compact ? "Connect" : "Connect wallet"}
+          {connecting ? "Connecting…" : "Connect wallet"}
         </button>
       );
       return (
@@ -361,7 +361,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
           className={primary}
         >
           {!compact && <WalletGlyph />}
-          {connecting ? "Connecting…" : compact ? "Connect" : "Connect wallet"}
+          {connecting ? "Connecting…" : "Connect wallet"}
         </button>
         {error && !compact && (
           <p className="mt-2 text-[12px] leading-snug text-danger">
@@ -422,9 +422,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
           {!compact && <WalletGlyph />}
           {busy || isPending
             ? "Connecting…"
-            : compact
-              ? "Connect"
-              : "Connect a wallet"}
+            : "Connect wallet"}
         </button>
         {!compact && (
           <p className="mt-1 text-[12px] leading-snug text-mute">

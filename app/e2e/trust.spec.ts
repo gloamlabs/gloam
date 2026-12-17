@@ -1,0 +1,80 @@
+import { expect, test } from "@playwright/test";
+import { formatUsd, formatUsdCompact } from "../src/lib/markets";
+
+test("USD balances keep cents and small amounts", () => {
+  expect(formatUsd(1234.5)).toBe("$1,234.50");
+  expect(formatUsdCompact(10.01)).toBe("$10.01");
+  expect(formatUsd(0.003)).toBe("<$0.01");
+  expect(formatUsdCompact(Number.NaN)).toBe("Unavailable");
+});
+
+for (const width of [375, 390]) {
+  test(`signed-out money pages at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const tabs = page.getByRole("navigation", { name: "App tabs" });
+    await page.goto("/app");
+    await expect(tabs.getByRole("link", { name: "Add funds" })).toBeVisible();
+    const chip = page.locator("header.gl-mobilebar").getByRole("button", { name: /^Network:/ });
+    await expect(page.locator("header.gl-mobilebar").getByRole("button", { name: /^(Sign in|Connect wallet)$/ })).toBeVisible();
+    await chip.click();
+    const menu = page.getByRole("menu", { name: "Select network" });
+    await expect(menu.getByText("Owner-only proofs").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await page.locator("footer").scrollIntoViewIfNeeded();
+    const bottom = await page.locator("footer").getByRole("link").last().boundingBox();
+    const bar = await tabs.boundingBox();
+    expect(bottom!.y + bottom!.height).toBeLessThanOrEqual(bar!.y);
+    for (const [action, detail] of [["Add funds", "deposit amount"], ["Pay", "Pay from your private balance"]]) {
+      await tabs.getByRole("link", {name: action, exact: true}).click();
+      await expect(page.getByRole("main").getByText(new RegExp(detail))).toBeVisible();
+      await expect(page.getByRole("main").getByRole("button", { name: /Sign in|Connect wallet/ }).first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    await page.goto("/app/disclose");
+    await expect(page.getByText(/may already be spent/)).toBeVisible();
+    await expect(page.getByRole("link", { name: /encrypted backup/ })).toHaveAttribute("href", "/app/settings#backup");
+    await page.getByRole("tab", { name: "Payment" }).click();
+    await expect(page.getByText(/rule out a self-payment/)).toBeVisible();
+  });
+}
+
+test("payroll waits for a relay result before reporting an outage", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/relay", async route => {
+    await gate;
+    await route.fulfill({json: {ok:true, networks:[]}});
+  });
+  await page.goto("/app/payroll", { waitUntil: "domcontentloaded" });
+  const toggle = page.getByRole("switch", { name: /Hide my wallet/ });
+  await expect(page.getByText("Checking relay availability…")).toBeVisible();
+  await expect(toggle).toBeDisabled();
+  await expect(page.getByText(/Relay unavailable/)).toHaveCount(0);
+  release();
+  await expect(page.getByText(/Relay unavailable/)).toBeVisible();
+  await expect(toggle).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Pay with wallet visible" })).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test("Solana remains selected when navigating to Pay from the phone tabs", async ({page}) => {
+  test.skip(process.env.NEXT_PUBLIC_SOLANA_RINGS_ENABLED !== "1", "Requires the Solana interface");
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/app/solana");
+  const header = page.locator("header.gl-mobilebar");
+  const active = header.getByRole("button", { name: /^Network: Solana/ });
+  await expect(active).toBeVisible();
+  const icons = page.locator('aside[aria-labelledby="sol-assets-title"] li img');
+  await expect(icons.first()).toBeVisible();
+  await icons.last().scrollIntoViewIfNeeded();
+  await expect.poll(() => icons.evaluateAll(list => list.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+  await expect(page).toHaveURL(/\/app\/solana$/);
+  await expect(header.getByRole("button", {name:"Connect wallet"})).toBeVisible();
+  await page.getByRole("navigation",{name:"App tabs"}).getByRole("link",{name:"Pay",exact:true}).click();
+  await expect(page).toHaveURL(/tab=move/);
+  await expect(active).toBeVisible();
+  await expect(header.getByRole("button", {name:"Connect wallet"})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});

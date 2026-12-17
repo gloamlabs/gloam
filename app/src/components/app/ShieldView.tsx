@@ -56,6 +56,7 @@ import {
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenWallets } from "@/lib/screeningClient";
 import { useVaultStatus } from "@/lib/passkey";
+import { AccountPrompt } from "./AccountPrompt";
 import { WalletMenu } from "./WalletMenu";
 import { TokenLogo } from "./TokenLogo";
 import { Select } from "@/components/ui/Select";
@@ -72,7 +73,6 @@ import { TempoFaucetButton } from "./TempoFaucetButton";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
 import { DEPOSITS_PAUSED_MESSAGE, DEPOSITS_PAUSED_TITLE, depositsPaused } from "@/lib/depositsPause";
-import { signInTo } from "@/lib/embeddedWallet";
 import { FitText } from "@/components/ui/FitText";
 
 type TxKind = "shield" | "approve" | "pull" | null;
@@ -1198,6 +1198,15 @@ export function ShieldView() {
                 ? `Approve and add ${symbol}`
                 : `Add ${symbol} privately`;
 
+  if (!isConnected || !address) {
+    return (
+      <section className="gl-card min-w-0 p-5 sm:p-7">
+        <DevKeysBanner compact />
+        <AccountPrompt description="Move funds from your wallet into your private balance. The deposit amount and token are public." />
+      </section>
+    );
+  }
+
   return (
     <>
       <div className="grid items-start gap-6">
@@ -1334,9 +1343,7 @@ export function ShieldView() {
             {!connectedOk ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-surface px-4 py-3">
                 <p className="text-[14px] text-mute">
-                  {!isConnected
-                    ? signInTo("add money")
-                    : `Switch to ${network.label} to add money.`}
+                  Switch to {network.label} to add money.
                 </p>
                 <WalletMenu />
               </div>

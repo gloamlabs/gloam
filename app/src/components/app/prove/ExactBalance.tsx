@@ -148,7 +148,7 @@ export function ExactBalance({ notes }: { notes: LocalNote[] }) {
       <section className="gl-card min-w-0 max-sm:p-5 sm:p-7">
         <h2 className="text-[17px] text-foreground">Show one balance exactly</h2>
         <p className="mt-1 max-w-[52ch] text-[13.5px] leading-relaxed text-mute">
-          Pick a private balance. They see its exact amount and nothing else you hold.
+          Pick one note to show its original amount. Your other notes stay private.
         </p>
 
         <div className="mt-6">
@@ -246,7 +246,7 @@ function BalanceAside({
           <ul className="space-y-2.5">
             <li>Whoever has it can find the transaction behind this balance.</li>
             <li>A balance straight from a deposit, or from a send made without the relay, names your wallet. Send it to your own Gloam address first.</li>
-            <li>It shows the balance today. For one that holds over time, use At least.</li>
+            <li>The note may already be spent. Choose At least to prove a minimum at verification time.</li>
           </ul>
         }
       />

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { useConfig, useWriteContract } from "wagmi";
-import type { Address, Hex } from "viem";
+import { formatUnits, type Address, type Hex } from "viem";
+import { formatUsd } from "@/lib/markets";
 import { demoHistory, simulatePayroll, useAppAccount } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
 import { useShownAccount } from "./AccountScope";
@@ -508,20 +509,23 @@ export function PayrollView() {
   );
 
   // ---------------------------------------------------------------- relay
-  const [relayAvailable, setRelayAvailable] = useState(false);
-  const [relayOn, setRelayOn] = useState(false);
-  /** The relay's status here, for its gas ceiling (Ethereum): over it, a relayed run waits. */
-  const [relayStatus, setRelayStatus] = useState<RelayNetworkStatus | null>(null);
+  // Never use a previous network's result or assume a wallet send while checking.
+  const [relayCheck, setRelayCheck] = useState<{
+    chainId: number;
+    demo: boolean;
+    status: RelayNetworkStatus | null;
+    on: boolean;
+  } | null>(null);
+  const relayReady = relayCheck?.chainId === network.chainId && relayCheck.demo === Boolean(demo);
+  const relayStatus = relayReady ? relayCheck.status : null;
+  const relayAvailable = relayReady && (Boolean(demo) || Boolean(relayStatus?.enabled));
+  const relayOn = relayAvailable && relayCheck.on;
   useEffect(() => {
     let live = true;
-    // A demo always has the relay, with the wallet hidden.
-    const status = demo ? Promise.resolve(null) : relayFor(network.chainId);
-    void status.then((r) => {
-      if (!live) return;
-      const ok = demo || Boolean(r?.enabled);
-      setRelayStatus(r);
-      setRelayAvailable(ok);
-      setRelayOn(ok && (demo || relayPreferred()));
+    const chainId = network.chainId;
+    const status = demo ? Promise.resolve(null) : relayFor(chainId);
+    void status.then((result) => {
+      if (live) setRelayCheck({ chainId, demo: Boolean(demo), status: result, on: Boolean(demo) || relayPreferred() });
     });
     return () => {
       live = false;
@@ -634,7 +638,7 @@ export function PayrollView() {
           : treeLoading
             ? "Syncing your private balance…"
             : null;
-  const canRun = !blocker && validRows.length > 0 && plan.shortfall === 0n && !running;
+  const canRun = relayReady && !blocker && validRows.length > 0 && plan.shortfall === 0n && !running;
 
   // The list as a run, to match it against the one sent for approval. Only while approvals are required.
   const draftSchedule = loaded && fromSchedule ? fromSchedule : undefined;
@@ -662,7 +666,7 @@ export function PayrollView() {
   const draftApproved = approvals.required && draftAsk?.matches === true && draftCheck?.ok === true;
   const needsApproval = approvals.required && !draftApproved;
   const canAsk =
-    isConnected && Boolean(pool) && validRows.length > 0 && !namesPending && !(loaded && (wrongAsset || capOver > 0n)) && !importProblem && !running;
+    relayReady && isConnected && Boolean(pool) && validRows.length > 0 && !namesPending && !(loaded && (wrongAsset || capOver > 0n)) && !importProblem && !running;
 
   // A paused run and its approval: kept with the run, or asked for again.
   const runAsk = active ? approvals.askForRun(active.id) : null;
@@ -670,12 +674,17 @@ export function PayrollView() {
   const runCheck = useApprovalCheck(approvals, active, runApproval);
 
   async function execute(batch: PayrollBatch) {
-    if (!address || !pool) return;
+    if (!address || !pool || !relayReady || batch.chainId !== network.chainId) return;
+    // Resuming must preserve the sender choice recorded for this batch.
+    if (batch.relay && !relayAvailable) {
+      setRunError("The relay is unavailable. Resume when it returns to keep your wallet hidden.");
+      return;
+    }
     stopRef.current = false;
     setRunning(true);
     setRunError(null);
     setActive(batch);
-    const useRelay = batch.relay && relayAvailable;
+    const useRelay = batch.relay;
     const memoOn = isPayMemoLive();
     if (demo) {
       const played = await simulatePayroll(batch, {
@@ -822,7 +831,7 @@ export function PayrollView() {
       startGate.current = false;
       setStarting(false);
     }
-    track("payroll_run_started", { people: batch.rows.length, chainId: batch.chainId, relay: batch.relay && relayAvailable });
+    track("payroll_run_started", { people: batch.rows.length, chainId: batch.chainId, relay: batch.relay });
     if (batch.scheduleId) track("schedule_run", { people: batch.rows.length, chainId: batch.chainId });
     await execute(batch);
   }
@@ -1275,8 +1284,8 @@ export function PayrollView() {
                   Pause after this person
                 </button>
               ) : !done ? (
-                <button type="button" onClick={() => void execute(b)} className="btn btn-ink btn-lg btn-block">
-                  Resume
+                <button type="button" disabled={!relayReady || (b.relay && !relayAvailable)} onClick={() => void execute(b)} className="btn btn-ink btn-lg btn-block">
+                  {!relayReady ? "Checking relay…" : b.relay && !relayAvailable ? "Waiting for relay. Reload to retry." : "Resume"}
                 </button>
               ) : (
                 <>
@@ -1471,7 +1480,7 @@ export function PayrollView() {
                   className="btn btn-quiet btn-sm text-mute hover:text-foreground"
                 >
                   <Icon name="upload" className="h-3.5 w-3.5" />
-                  Import from…
+                  Import
                 </button>
                 <button
                   type="button"
@@ -1798,19 +1807,19 @@ export function PayrollView() {
         <aside className="space-y-4 lg:sticky lg:top-6 lg:self-start">
           <section className="gl-card max-sm:p-5 sm:p-6">
             <h2 className="text-[17px] text-foreground">This run</h2>
-            <p className="mt-4 flex items-center gap-2.5 text-foreground">
+            <p className="mt-4 flex flex-wrap items-center gap-2.5 text-foreground">
               <span
-                className={`tnum text-[40px] font-light leading-none tracking-[-0.025em] ${
+                className={`tnum min-w-0 [overflow-wrap:anywhere] text-[40px] font-light leading-none tracking-[-0.025em] ${
                   total === 0n ? "text-faint" : ""
                 }`}
               >
                 {formatAssetAmount(total, asset)}
               </span>
-              <TokenLogo id={token.logoId} symbol={token.symbol} size={24} />
+              <span className="inline-flex items-center gap-1.5"><TokenLogo id={token.logoId} symbol={token.symbol} size={24} />{token.symbol}</span>
             </p>
             <p className="mt-2 text-[13px] text-mute">
               {validRows.length > 0
-                ? `${people(validRows.length)} in ${token.symbol}, about ${minutes(validRows.length)} min`
+                ? `${payIn === "USD" ? `About ${formatUsd(Number(formatUnits(total, assetDecimals(asset))))} for ` : ""}${people(validRows.length)}, about ${minutes(validRows.length)} min`
                 : "Add your team to see the total"}
             </p>
 
@@ -1888,10 +1897,11 @@ export function PayrollView() {
             <div className="mt-3 space-y-3">
               <RelayGasNotice status={relayStatus} label={network.label} />
               <RelayToggle
+                checking={!relayReady}
                 available={relayAvailable}
                 on={relayOn}
                 onChange={(v) => {
-                  setRelayOn(v);
+                  setRelayCheck((prev) => prev && { ...prev, on: v });
                   setRelayPreferred(v);
                 }}
                 compact
@@ -1960,6 +1970,10 @@ export function PayrollView() {
                       <Spinner className="h-4 w-4" />
                       Starting…
                     </>
+                  ) : !relayReady ? (
+                    "Checking relay…"
+                  ) : !relayOn ? (
+                    "Pay with wallet visible"
                   ) : validRows.length > 0 ? (
                     `Pay ${people(validRows.length)} privately`
                   ) : (

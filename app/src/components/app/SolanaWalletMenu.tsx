@@ -79,7 +79,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           className={compact ? "btn btn-ink btn-sm" : sidebar ? "btn btn-ink btn-block" : "btn btn-ink btn-lg btn-block"}
         >
           {connecting && <Spinner />}
-          {compact ? "Connect" : "Connect Solana wallet"}
+          {compact ? "Connect wallet" : "Connect Solana wallet"}
         </button>
         {open && (
           <div role="menu" aria-label="Solana wallets" className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>

@@ -170,6 +170,7 @@ import { countLinkClaimed, countLinkCreated, countLinkOpened, countSendAfterClai
 import { codeFromHash } from "@/lib/claimLink";
 import { dropClaimLink, keepClaimLink, keptClaimLink, onForgetClaim, onGoToClaim, setClaimWaiting } from "@/lib/claimLinkStore";
 import { countPerson } from "@/lib/people";
+import { AccountPrompt } from "./AccountPrompt";
 import { WalletMenu } from "./WalletMenu";
 import { AfterClaimNext } from "./AfterClaimNext";
 import { ClaimSafetyLine } from "./ClaimSafetyLine";
@@ -4331,20 +4332,15 @@ export function MoveView() {
                 />
               </div>
             )}
-            <div className="mt-6 rounded-[16px] bg-surface px-5 py-9 text-center">
-              <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-panel text-mute shadow-card">
-                <LockIcon />
-              </span>
-              {!isConnected ? (
-                <>
-                  {/* Signed out: no balance is read, so none is said to be empty. */}
-                  <p className="mt-4 text-[15px] text-foreground">{SIGNED_OUT_BALANCE_MESSAGE}</p>
-                  <div className="mt-5 flex justify-center">
-                    <WalletMenu />
-                  </div>
-                </>
-              ) : (
-                <>
+            {!isConnected ? (
+              <AccountPrompt description={mode === "cashout"
+                ? "Cash out from your private balance. The destination, token and amount are public."
+                : "Pay from your private balance without showing the amount or recipient on the public ledger."} />
+            ) : (
+              <div className="mt-6 rounded-[16px] bg-surface px-5 py-9 text-center">
+                <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-panel text-mute shadow-card">
+                  <LockIcon />
+                </span>
                   <p className="mt-4 text-[15px] text-foreground">
                     {elsewhereAny.length > 0 ? `Nothing to ${mode === "cashout" ? "cash out" : "pay"} from on ${sourceName}` : "Nothing in your private balance yet"}
                   </p>
@@ -4370,9 +4366,8 @@ export function MoveView() {
                       Receive
                     </button>
                   </div>
-                </>
-              )}
-            </div>
+              </div>
+            )}
             </>
           ) : null}
 

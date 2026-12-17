@@ -396,13 +396,13 @@ body.welcoming { overflow: hidden; }
   <h2 class="h2" style="margin-top:40px">Who can see your payments</h2>
   <div class="grow"></div>
   <table class="matrix">
-    <tr><th style="width:17%">Who</th><th style="width:27%">Who holds the key</th><th style="width:20%">On Tempo or Robinhood Chain</th><th style="width:20%">Proof for one reader</th><th>Payroll and agents</th></tr>
+    <tr><th style="width:17%">Who</th><th style="width:27%">Who holds the key</th><th style="width:20%">On Tempo or Robinhood Chain</th><th style="width:20%">Proof scope</th><th>Payroll and agents</th></tr>
     <tr><td>Zama (FHE)</td><td>A 13-node committee, one global key</td><td class="mute">Not found</td><td>Decryption rights</td><td class="mute">Not found</td></tr>
     <tr><td>Arcium (MPC)</td><td>A node cluster</td><td class="mute">Not found (Solana)</td><td class="mute">Not found</td><td class="mute">Not found</td></tr>
     <tr><td>Tempo Zones</td><td>The zone operator sees all</td><td>Tempo, limited preview</td><td class="mute">Not found</td><td class="mute">Not found</td></tr>
     <tr><td>Helius Privacy</td><td>Its server sees your inputs</td><td class="mute">Not found (Solana)</td><td class="mute">Not found</td><td class="mute">Not found</td></tr>
     <tr><td>Railgun</td><td>Only you</td><td class="mute">Not found (Ethereum)</td><td>Viewing keys, whole history</td><td class="mute">Not found</td></tr>
-    <tr class="us"><td><b style="font-weight:500">Gloam</b></td><td>Only you</td><td>Both, on mainnet</td><td>Yes, with an expiry</td><td>Yes</td></tr>
+    <tr class="us"><td><b style="font-weight:500">Gloam</b></td><td>Only you</td><td>Both, on mainnet</td><td>Reader label and expiry</td><td>Yes</td></tr>
   </table>
   <div class="grow"></div>
   <div class="foot"><span>"Not found" means not found in their public docs, October 2026. Gloam's row is its own vaults; on Solana and Starknet it runs on each chain's shared pool.</span><span>12</span></div>
@@ -422,24 +422,24 @@ body.welcoming { overflow: hidden; }
     <div class="card" style="background:var(--surface)"><h3>Payy</h3><p>Consumer users and a Visa card today. $6M seed.</p></div>
   </div>
   <div class="grow"></div>
-  <p style="font-size:30px;max-width:56ch">We found no other product on Tempo or Robinhood Chain that combines owner-only privacy, proofs for one reader, and payroll and agent rails.</p>
+  <p style="font-size:30px;max-width:56ch">Our pilot will test whether teams switch to Gloam when a reviewer can check a payroll total without seeing individual pay.</p>
 </section></div>
-<aside class="notes"><b>Say:</b> Each of these wins somewhere. Zama is right for computing on shared data, like auctions and lending. Arcium for shared state on Solana. Tempo Zones for enterprises that want an operator. Helius for speed on weak phones. Railgun has years live, a public ceremony and external audits. Payy has consumers and a card. But we found no other product on Tempo or Robinhood Chain that combines owner-only privacy, proofs for one reader, and payroll and agent rails.</aside>
+<aside class="notes"><b>Say:</b> Each of these wins somewhere. Zama is right for computing on shared data, like auctions and lending. Arcium for shared state on Solana. Tempo Zones for enterprises that want an operator. Helius for speed on weak phones. Railgun has years live, a public ceremony and external audits. Payy has consumers and a card. We plan to ask teams using Hinkal Pay, RAILGUN or spreadsheets to compare review time, disclosure and repeat use.</aside>
 <!-- 12 what's new -->
 <div class="frame"><section class="s light glow" aria-label="What's new">
   <p class="eyebrow">What's new</p>
-  <h2 class="h2" style="margin-top:40px">Not new cryptography.<br>A new building block.</h2>
+  <h2 class="h2" style="margin-top:40px">A finance team can check the total<br>without seeing individual pay.</h2>
   <div class="grow"></div>
   <div class="cols c3">
-    <div class="rule"><h3>Payroll total proof</h3><p>Proves a run of up to 32 payments paid exactly a total, without showing who got what.</p></div>
-    <div class="rule"><h3>Proofs for one reader</h3><p>Who it is for and when it expires are sealed into the proof. Anyone checks it in a browser, no wallet.</p></div>
+    <div class="rule"><h3>Payroll total proof</h3><p>Checks the sum of up to 32 transfers. Self-payments count. Recipients are not verified.</p></div>
+    <div class="rule"><h3>Reader and expiry</h3><p>Who it is for and when it expires are sealed into the proof. Anyone checks it in a browser, no wallet.</p></div>
     <div class="rule"><h3>Private agent payments</h3><p>Our own private MPP payment method, private x402, and an MCP server with spending limits.</p></div>
   </div>
   <div class="grow"></div>
-  <p style="font-size:30px">Private payments you can prove. <span class="mute">As far as our research found, these three are new.</span></p>
-  <div class="foot"><span>Not new: the Zcash-lineage private pool and viewing keys. We build on them.</span><span>14</span></div>
+  <p style="font-size:30px">A reviewer can check the total. <span class="mute">Confirming receipt still requires a separate record.</span></p>
+  <div class="foot"><span>An exact note proof shows its original value. The note may already be spent.</span><span>14</span></div>
 </section></div>
-<aside class="notes"><b>Say:</b> So what's actually new? Not the cryptography. Three things on top of it. First, a payroll total proof: it proves a run of up to 32 payments added up to exactly a total, without showing who got what. Second, proofs for one reader: who it's for and when it expires are sealed into the proof, change either and it fails, and anyone can check it in a browser with no wallet. Third, private payments for agents: our own private payment method for MPP, the machine payments standard from Tempo and Stripe, plus private x402 and an MCP server with spending limits.</aside>
+<aside class="notes"><b>Say:</b> Here is what a reviewer can verify. First, a payroll total proof: it checks the total of up to 32 transfers without revealing individual amounts. Self-payments count. It cannot confirm who received the funds. Second, reader and expiry labels: who it's for and when it expires are sealed into the proof, change either and it fails, and anyone can check it in a browser with no wallet. Third, private payments for agents: our own private payment method for MPP, the machine payments standard from Tempo and Stripe, plus private x402 and an MCP server with spending limits.</aside>
 <!-- 13 product -->
 <div class="frame"><section class="s light" aria-label="Product">
   <p class="eyebrow">Product</p>
@@ -450,7 +450,7 @@ body.welcoming { overflow: hidden; }
     <div class="card" style="background:var(--surface)"><h3>Private payments</h3><p>Hidden amounts, claim links anyone can open, and a relay that hides your wallet.</p></div>
     <div class="card" style="background:var(--surface)"><h3>Private swaps</h3><p>From your private balance on the six EVM mainnets. Who swapped stays private; the pair and amounts are public.</p></div>
     <div class="card" style="background:var(--surface)"><h3>Payroll</h3><p>Upload a CSV, pay the team, and schedule it monthly with a cap.</p></div>
-    <div class="card" style="background:var(--surface)"><h3>Proofs</h3><p>Proof of funds, of payment, or of a payroll total. Checked at /verify.</p></div>
+    <div class="card" style="background:var(--surface)"><h3>Proofs</h3><p>Check funds, transfer amounts or a payroll total at /verify. Payment proofs omit recipient identity.</p></div>
     <div class="card" style="background:var(--surface)"><h3>Agents and builders</h3><p>x402 and MPP payments with caps, an SDK, an MCP server, and a Partner Portal for apps.</p></div>
   </div>
   <div class="grow"></div>
@@ -479,10 +479,10 @@ body.welcoming { overflow: hidden; }
     <div class="rule" style="gap:16px"><p class="big">9 Dec</p><p>post-quantum vaults live on the six EVM mainnets</p></div>
   </div>
   <div class="grow"></div>
-  <p style="font-size:28px">Since the 21 October 2026 mainnet launch. <span class="mute">The vaults are live at gloam.trade/transparency.</span></p>
+  <p style="font-size:28px">These figures measure usage. <span class="mute">They do not establish revenue, paying teams or repeat payroll runs.</span></p>
   <div class="foot"><span>Mainnet, 21 Oct to 15 Dec 2026 · gloam.trade/transparency · gloam.trade/partners</span><span>16</span></div>
 </section></div>
-<aside class="notes"><b>Say:</b> We launched on Robinhood Chain and Tempo mainnet on 21 October, added Base and Ethereum on the 26th, Elysium on 9 November, BNB Chain on 19 November, Solana on 23 November and Starknet on 1 December. Since launch we've done $100k in shielded volume, and we have 1,200+ users. On 9 December every EVM mainnet moved to post-quantum vaults. Twelve apps are live with Gloam, and the Partner Portal is open for more. Anyone can check the vaults live at gloam.trade/transparency.</aside>
+<aside class="notes"><b>Say:</b> We launched on Robinhood Chain and Tempo mainnet on 21 October, added Base and Ethereum on the 26th, Elysium on 9 November, BNB Chain on 19 November, Solana on 23 November and Starknet on 1 December. We recorded $100k in shielded volume and 1,200+ users through 15 December. We still need to measure how many outside teams return to run payroll and pay for the service. On 9 December every EVM mainnet moved to post-quantum vaults. Twelve apps are live with Gloam, and the Partner Portal is open for more. Anyone can check the vaults live at gloam.trade/transparency.</aside>
 <!-- 15 the wedge: ai agents -->
 <div class="frame"><section class="s dark glow" aria-label="The wedge: AI agents">
   <p class="eyebrow">The wedge: AI agents</p>

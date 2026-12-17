@@ -72,7 +72,7 @@ const noop = () => {};
 
 /** Solana needs a Relay API key on the server, so it stays off until that is set. */
 const CHAINS = BRIDGE_CHAINS.filter((c) => !c.needsKey || process.env.NEXT_PUBLIC_BRIDGE_SOLANA === "1");
-/** The few logos the card shows before "+N more". */
+/** The card shows up to five logos and one source count. */
 const FEATURED = [1, 8453, 4663, 792703809, 56, 8253038, 42161, 728126428];
 
 const ADDRESS_NAME: Record<string, string> = { svm: "Solana", tvm: "Tron", bvm: "Bitcoin" };
@@ -208,7 +208,7 @@ export function BridgeInCard({
   const open = opened || (startOpen && !startUsed && Boolean(recipient));
   // never offer the chain the money lands on as where it comes from
   const sources = dest ? bridgeSources(CHAINS, dest.chainId) : CHAINS;
-  const featured = FEATURED.filter((id) => sources.some((c) => c.id === id));
+  const featured = FEATURED.filter((id) => sources.some((c) => c.id === id)).slice(0, 5);
   const solanaPrivate = !network.chain.testnet && Boolean(network.pool) && sources.some(privateBridgeable);
   // No bridge into this chain yet: nothing to offer.
   if (!dest) return null;
@@ -216,11 +216,8 @@ export function BridgeInCard({
   return (
     <div className="gl-card p-5 sm:p-7">
       <p className="text-[13px] text-mute">Money on another chain?</p>
-      <div className="mt-3 flex items-center">
-        {featured.map((id, i) => (
-          <ChainLogo key={id} id={id} size={28} className={`ring-2 ring-panel ${i > 0 ? "-ml-2" : ""}`} />
-        ))}
-        <span className="ml-2.5 text-[12.5px] text-mute">+{sources.length - featured.length} more</span>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {featured.map((id) => <ChainLogo key={id} id={id} size={28} />)}
       </div>
       <p className="mt-3 text-[14px] leading-relaxed text-foreground">
         Bring money over from {sources.length} chains, or straight from an exchange.

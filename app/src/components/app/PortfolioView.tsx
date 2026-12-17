@@ -825,6 +825,12 @@ export function PortfolioView() {
       <div className="grid items-start gap-4 xl:grid-cols-12">
         {/* The public wallet, on the network the wallet is on: one row, its tokens a tap away. */}
         <section aria-labelledby="home-public-wallet" className="@container min-w-0 rounded-[18px] border border-line bg-panel xl:col-span-7">
+          {!isConnected ? (
+            <div className="px-5 py-3 sm:px-6">
+              <p id="home-public-wallet" className="text-[15px] text-foreground">Public wallet</p>
+              <p className="text-[12.5px] text-mute">{SIGN_IN_WORDS} to see your public balances on {networkName(network)}.</p>
+            </div>
+          ) : (
           <button
             type="button"
             aria-expanded={walletOpen}
@@ -842,9 +848,7 @@ export function PortfolioView() {
               </span>
             </span>
             <span className="tnum shrink-0 text-right text-[15px] text-foreground">
-              {!isConnected ? (
-                <span className="text-[13px] text-mute">{SIGN_IN_WORDS}</span>
-              ) : !onProduct ? (
+              {!onProduct ? (
                 <span className="text-[13px] text-mute">On another network</span>
               ) : walletSum.state === "loading" ? (
                 <span className="gl-skeleton inline-block h-4 w-16 align-middle" role="status" aria-label="Loading the total" />
@@ -862,6 +866,7 @@ export function PortfolioView() {
               </span>
             )}
           </button>
+          )}
           {balancesVisible && walletOpen && (
             <div id="home-public-wallet-list" className="border-t border-line">
               {walletRows.length === 0 ? (

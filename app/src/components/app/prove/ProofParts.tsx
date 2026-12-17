@@ -5,7 +5,7 @@ import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from
 import { SealDots } from "@/components/ui/SealDots";
 import { SealedField } from "@/components/ui/SealedField";
 import { TokenLogo } from "../TokenLogo";
-import { WalletMenu } from "../WalletMenu";
+import { AccountPrompt } from "../AccountPrompt";
 import {
   EXPIRY_OPTIONS,
   VERIFIER_MAX,
@@ -132,11 +132,9 @@ export function EmptyCard({
 
 export function ConnectCard({ what }: { what: string }) {
   return (
-    <EmptyCard
-      title={`Connect to prove ${what}`}
-      body="Your private balances live in this browser. Connect the wallet you used, and pick what to prove."
-      action={<WalletMenu />}
-    />
+    <section className="gl-card p-5 sm:p-7">
+      <AccountPrompt description={`Use your Gloam account to create a proof of ${what}.`} />
+    </section>
   );
 }
 

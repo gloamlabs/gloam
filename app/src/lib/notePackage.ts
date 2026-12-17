@@ -592,7 +592,7 @@ export function formatAmountEth(wei: string): string {
     if (!Number.isFinite(n)) return wei;
     if (n === 0) return "0";
     if (n < 0.0001) return "<0.0001";
-    return n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+    return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
   } catch {
     return wei;
   }

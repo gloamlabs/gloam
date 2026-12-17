@@ -50,7 +50,7 @@ export function PortfolioHelp() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls={listId}
-        aria-label="Help"
+        aria-label="Help" title="Help"
         className="grid h-10 w-10 cursor-pointer place-items-center rounded-full text-mute transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
