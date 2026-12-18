@@ -406,6 +406,9 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-approvals.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-site.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-opened.mts
+          # a phone with no Solana wallet: Open in Phantom / Solflare links in their documented
+          # formats, the page as origin and path only (no #secret, no ?query), none on a desktop
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-solana-wallet-links.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zec.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-zcash-in.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-metrics.mts

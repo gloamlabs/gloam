@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { SOLANA_NET_LABEL } from "./SolanaParts";
 import { shortSol, useSolana } from "./SolanaAccount";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
+import { SolanaOpenInWallet } from "./SolanaOpenInWallet";
 
 const glyph = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true } as const;
 
@@ -85,7 +86,9 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           <div role="menu" aria-label="Solana wallets" className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
             <p className="px-2.5 pb-1 pt-2 text-[12.5px] text-mute">Solana wallets in this browser</p>
             {sol.wallets.length === 0 ? (
-              <p className="px-2.5 pb-2.5 pt-1 text-[13px] leading-relaxed text-soft">No Solana wallet here. Install Phantom, Solflare or Backpack, then reload.</p>
+              <p className="px-2.5 pb-2.5 pt-1 text-[13px] leading-relaxed text-soft">
+                <SolanaOpenInWallet desktop="No Solana wallet here. Install Phantom, Solflare or Backpack, then reload." />
+              </p>
             ) : (
               sol.wallets.map((w) => (
                 <button
