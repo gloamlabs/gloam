@@ -64,6 +64,7 @@ export default function Settings() {
   const { appearance, setAppearance } = useTheme();
   const s = useSession();
   const who = useIdentity();
+  const web = phone?.selected === true;
   const auth = useAuth();
   const [open, setOpen] = useState<Open>(null);
   const [copied, setCopied] = useState(false);
@@ -107,9 +108,11 @@ export default function Settings() {
             </View>
           </Press>
           <T size={20} weight="bold" style={{ marginTop: 12 }}>
-            {who.label}
+            {web ? 'Web wallet' : who.label}
           </T>
-          {PREVIEW_MONEY || !who.tag ? null : (
+          {web ? (
+            <T size={14} tone="soft" style={{ marginTop: 4 }}>Read only · Receive on gloam.trade</T>
+          ) : PREVIEW_MONEY || !who.tag ? null : (
           <Press
             haptic="select"
             onPress={async () => {
@@ -125,7 +128,7 @@ export default function Settings() {
             <Icon name={copied ? 'check' : 'copy'} size={14} color={p.textSoft} />
           </Press>
           )}
-          {canClaim ? (
+          {!web && canClaim ? (
             <Press
               haptic="select"
               onPress={() => setOpen('name')}
@@ -146,12 +149,12 @@ export default function Settings() {
         </Section>
 
         {MONEY_SEND_LIVE && money.status === 'ready' && !money.error && (
-          <Section title="Receiving" note="While this wallet is open, move incoming payments to fresh private notes and collect pending refunds automatically. This submits vault transactions. Resets on sign-out or app restart.">
+          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While this wallet is open, move incoming payments to fresh private notes and collect pending refunds automatically. This submits vault transactions. Resets on sign-out or app restart.">
             <Row icon="lock" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
           </Section>
         )}
         <Section title="Payments">
-          {phone && <Row icon="globe" title="Web wallet" value={phone.linked ? 'Paired' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
+          {phone && <Row icon="globe" title="Web wallet" value={web ? 'Paired' : phone.linked ? 'Show web balance' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
@@ -161,12 +164,12 @@ export default function Settings() {
 
         {auth.live ? (
           money.status === 'nobackup' ? (
-            <Section title="Backup" note="Your sign-in brings your wallet back. Your private balance needs its own backup.">
+            <Section title={web ? "Phone wallet backup" : "Backup"} note="Your sign-in brings your wallet back. Your private balance needs its own backup.">
               <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last />
             </Section>
           ) : (
             <Section
-              title="Backup"
+              title={web ? "Phone wallet backup" : "Backup"}
               note={
                 money.backupKey === 'passkey'
                   ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'

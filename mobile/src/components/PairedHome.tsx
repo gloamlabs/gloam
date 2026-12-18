@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { FlatList, Linking, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '@/session';
@@ -15,8 +16,20 @@ import { Tray } from './Tray';
 
 export function PairTray({ onClose }: { onClose: () => void }) {
   const phone = usePhone();
+  // Arriving back from the browser after approval should land in the
+  // paired view. Opening this tray later must leave its controls accessible.
+  const awaiting = useRef(false);
+  useEffect(() => {
+    if (phone?.pending) awaiting.current = true;
+    if (awaiting.current && phone?.linked && phone.selected) {
+      awaiting.current = false;
+      onClose();
+      goTab('/');
+    }
+  }, [phone?.pending, phone?.linked, phone?.selected, onClose]);
   if (!phone) return null;
   const close = () => {
+    if (phone.busy) return;
     phone.cancel();
     onClose();
   };
@@ -25,14 +38,20 @@ export function PairTray({ onClose }: { onClose: () => void }) {
       <View style={{ gap: 14, paddingTop: 12 }}>
         {phone.linked ? (
           <>
-            <T>
-              Balances and activity update from your paired browser. Disconnecting removes this view from the phone.
-              Your wallets and backups stay intact.
-            </T>
+            <T>Paired with gloam.trade. You can view your web balance and activity here. Your phone wallet has a separate receive address and history.</T>
             <Button
-              label={phone.selected ? 'Use separate phone wallet' : 'Show web balance and history'}
+              label="Show web balance and history"
               onPress={() => {
-                phone.choose(!phone.selected);
+                phone.choose(true);
+                close();
+                goTab('/');
+              }}
+            />
+            <Button
+              kind="quiet"
+              label="Use separate phone wallet"
+              onPress={() => {
+                phone.choose(false);
                 close();
                 goTab('/');
               }}
@@ -52,7 +71,7 @@ export function PairTray({ onClose }: { onClose: () => void }) {
               Expires in five minutes. Never send this code to anyone.
             </T>
             <Button label="Open gloam.trade" onPress={phone.open} />
-            <Button label="Cancel" kind="quiet" onPress={close} />
+            <Button label="Cancel" kind="quiet" busy={phone.busy} onPress={close} />
           </>
         ) : (
           <>
@@ -137,6 +156,9 @@ export function PairedHome({ history = false }: { history?: boolean }) {
             <T tone="soft" size={14}>
               Read only{view ? ' · Web updated ' + new Date(view.at).toLocaleString() : ''}
             </T>
+            {view && !lines.length && !rows.length && (
+              <T size={14} tone="soft">The paired browser reported no holdings or activity. Open your existing web wallet in that browser and unlock it.</T>
+            )}
             {!!phone?.issue && (
               <T size={14} accessibilityRole="alert">
                 {phone.issue}

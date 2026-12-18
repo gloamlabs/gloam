@@ -79,10 +79,14 @@ export default function History() {
         </Press>
       </View>
 
-      {MONEY_LIVE && moves.length > 0 ? (
+      {phone?.linked ? (
+        <Press onPress={() => phone.choose(true)} style={{ paddingHorizontal: 22, paddingVertical: 14 }}>
+          <T size={15}>Showing phone activity · View web history</T>
+        </Press>
+      ) : MONEY_LIVE && moves.length > 0 ? (
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
           {issue || (money.backupKey === 'signature'
-            ? 'Showing this wallet backup and phone activity. For a separate passkey backup, go to Settings → Passkey backup.'
+            ? 'Phone wallet activity. To see your web activity, pair in Settings → Web wallet.'
             : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}

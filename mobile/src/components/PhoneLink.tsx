@@ -77,11 +77,12 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
       change({ code: undefined, busy: false, issue: '' });
     };
     async function read() {
+      if (working || !active) return;
       if (pending && Date.now() - pending.at > lifetime) {
         cancel();
         change({ issue: 'Pairing expired. Start again.' });
       }
-      if (working || !active || AppState.currentState !== 'active' || (!pending && !device)) return;
+      if (AppState.currentState !== 'active' || (!pending && !device)) return;
       const turn = epoch;
       working = true;
       try {
@@ -103,13 +104,15 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
             return;
           }
           const result = accept(owner, initial.write, initial.salt, initial.secret, update, initial.at - lifetime);
-          clear();
-          change({ code: undefined, busy: true });
+          // Keep the challenge until the Keychain write succeeds. iOS can
+          // briefly deny access while returning from a locked browser.
+          change({ busy: true });
           await (storing = remember(result.g, update));
           if (!active || turn !== epoch) return;
+          clear();
           cached = true;
           device = result.g;
-          change({ linked: true, view: result.view, issue: '', busy: false, other: false });
+          change({ linked: true, code: undefined, view: result.view, issue: '', busy: false, other: false });
         } else if (g) {
           const view = decryptView(g, update, cached ? g.last : g.last - 1);
           await (storing = remember(g, update));

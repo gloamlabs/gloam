@@ -153,7 +153,7 @@ export default function Home() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
             <T size={14} tone="faint">{who.label}</T>
-            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.backupKey === 'passkey' ? 'Passkey backup' : 'Wallet backup'}</T> : null}
+            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.backupKey === 'passkey' ? 'Passkey backup' : 'Phone wallet'}</T> : null}
           </View>
         </Press>
 
@@ -173,7 +173,7 @@ export default function Home() {
         ) : null}
         {phone && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
           <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
-            <T size={15} tone="soft">{phone.linked ? 'View web wallet' : 'Pair with web wallet'}</T>
+            <T size={15} tone="soft">{phone.linked ? 'Show web balance and history' : phone.pending ? 'Finish pairing' : 'Pair with web wallet'}</T>
           </Press>
         ) : null}
         {canUse && money.backupKey === 'signature' && (!phone || money.passkeyBackup) ? (
