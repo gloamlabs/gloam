@@ -29,6 +29,7 @@ import type { Move } from '@/data/mock';
 
 import type { Address, Hex } from 'viem';
 
+import { matchesReceiveAddress, payableAddress } from './receiveAddress';
 import { startBackup } from './backupCreate';
 import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
@@ -91,7 +92,7 @@ export type Money = {
   autoReceive: boolean;
   setAutoReceive: (enabled: boolean) => void;
   holdings: LiveHolding[];
-  /** gloamr1.… people pay privately, from the backup. Null until a backup is open. */
+  /** Verified receive address from this backup, short when published. */
   receiveTag: string | null;
   /** The account's @name from the names registry, when one points at this Gloam address. */
   name: string | null;
@@ -175,9 +176,9 @@ export type Money = {
   /**
    * With no backup yet: "create" makes a Gloam recovery passkey and starts the
    * backup with it; "use" opens the backup of a passkey made before (here or on
-   * gloam.trade). Null unless the account has no backup.
+   * gloam.trade). Switching from a wallet backup requires its web receive address.
    */
-  backUpWithPasskey: ((mode: 'create' | 'use') => Promise<void>) | null;
+  backUpWithPasskey: ((mode: 'create' | 'use', expected?: string) => Promise<void>) | null;
   /** With no backup and no passkey backup possible: starts one with the wallet's signature, which Turnkey could open. */
   backUpWithSignature: (() => Promise<void>) | null;
 };
@@ -283,6 +284,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const [incoming, setIncoming] = useState<Incoming[]>([]);
   const [tick, setTick] = useState(0);
   const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature' } | null>(null);
+  const generation = useRef(0);
   const walletChoices = useRef<{ address: string; choices: RecoveryKeys[] } | null>(null);
   const notes = useRef<BackupNote[]>([]);
   /** Every note the account has: the backup's, then the phone's own. */
@@ -306,13 +308,17 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     if (store.current?.address !== address) store.current = { address, store: createNoteStore(address) };
     return store.current.store;
   }, []);
+  // The name registry uses the original P-256 point for all address forms.
+  const registryKey = useRef<{ tag: string; classic: string } | null>(null);
   const nameTried = useRef<string | null>(null);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
     if (!on || !auth.address || !auth.signMessage) return;
-    let live = true;
+    let mounted = true;
+    const epoch = generation.current;
+    const live = () => mounted && generation.current === epoch && activeAccount.current === address;
     const address = auth.address;
     const sign = auth.signMessage;
     (async () => {
@@ -321,19 +327,23 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         // Keep requests local until the backup authenticates for this exact session.
         const cached = keys.current?.address === address ? keys.current : null;
         const kept = cached ? null : await passkeyKeys.get(address);
-        if (!live) return;
+        if (!live()) return;
         let selected = cached ?? (kept ? { address, keys: keysFromSecret(kept), source: 'passkey' as const } : null);
+        kept?.fill(0);
         let remote = selected ? await fetchBackup(selected.keys.id) : null;
-        if (!live) return;
+        if (!live()) return;
+        if (!remote && selected?.source === 'passkey') {
+          throw new Error('Passkey backup unavailable. Refresh to try again.');
+        }
         if (!remote) {
           // Retry lookups without asking the signer for another signature every minute.
           if (walletChoices.current?.address !== address) {
             const sig = await sign(recoveryMessageV2(address));
-            if (!live) return;
+            if (!live()) return;
             walletChoices.current = { address, choices: signatureChoices(sig) };
           }
           const found = await findWalletBackup(walletChoices.current.choices);
-          if (!live) return;
+          if (!live()) return;
           if (!found) {
             keys.current = null;
             allNotes.current = [];
@@ -363,7 +373,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const settled: PhoneNote[] = [];
         const now = Date.now();
         for (const n of combineNotes(payload.notes, mine)) {
-          if (!live) return;
+          if (!live()) return;
           if (!n.sweepPending || n.status === 'recovered' || now - n.createdAt > WAITING_READ_MS) continue;
           // Read from the vault the note is in: the new one, or the old one for a note from before the move.
           const net = networkOfNote(n);
@@ -371,14 +381,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           const seen = await clientFor(net)
             .readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [n.commitment as Hex] })
             .catch(() => false);
-          if (!live) return;
+          if (!live()) return;
           if (!seen) continue;
           if (!phoneProblem) await markNote(phoneNotes, n, { sweepPending: false, refundHeld: undefined }).catch(() => undefined);
           settled.push({ ...n, sweepPending: false, refundHeld: undefined });
         }
         if (settled.length && !phoneProblem) mine = await phoneNotes.list().catch(() => mine);
         const marks = settled.map((n) => ({ chainId: n.chainId, commitment: n.commitment, landed: { txHash: n.txHash } }));
-        if (!live) return;
+        if (!live()) return;
         const backupKeys = selected.keys;
         void backUp(backupKeys, settled).then(() => markInBackup(backupKeys, marks));
         // Settled here even when the phone's store can't be written: this read already saw them land.
@@ -388,9 +398,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const counted = all.filter((n) => !n.sweepPending);
         const prices = await pricesFor(all);
         const holdings = await readHoldings(counted, prices);
-        if (!live) return;
+        if (!live()) return;
         allNotes.current = all;
-        const tag = receiveTagOf(payload);
+        const classic = receiveTagOf(payload);
+        const current = payload.receive?.current;
+        const tag = current ? await payableAddress(current, clientFor(moneyNetwork(8453)!)).catch(() => null) : null;
+        if (!live()) return;
+        registryKey.current = tag && classic ? { tag, classic } : null;
+        if (current && !tag) phoneProblem = 'Could not verify the receive address in this backup.';
         const pendingIds = new Set(all.filter((n) => n.sweepPending).map((n) => n.id));
         // One the vault never showed in a day (a send refused after it was saved) stays out of view; it is still read for two weeks.
         const stale = new Set(all.filter((n) => n.sweepPending && now - n.createdAt > WAITING_SHOWN_MS).map((n) => n.id));
@@ -426,10 +441,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
         // The rest is slower and optional: the @name, and payments the web hasn't saved yet.
         // The name is read once per Gloam address (again only after a failed read).
-        if (tag && nameTried.current !== tag) {
+        if (tag && classic && nameTried.current !== tag) {
           nameTried.current = tag;
-          findMyName(tag)
-            .then((n) => setName({ tag, name: n }))
+          findMyName(classic)
+            .then((n) => live() && setName({ tag, name: n }))
             .catch(() => {
               nameTried.current = null;
             });
@@ -444,8 +459,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               const note = await openIncomingPayment(item, address, engine).catch(() => null);
               if (note) opened.push(note);
             }
+            if (!live()) return;
             const added = opened.length && !phoneProblem ? await phoneNotes.add(opened).catch(() => 0) : 0;
-            if (!live) return;
+            if (!live()) return;
             const openedSet = new Set(opened.map((n) => n.commitment.toLowerCase()));
             setIncoming(list.filter((i) => !openedSet.has(i.commitment.toLowerCase())));
             if (added) {
@@ -457,12 +473,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           })
           .catch(() => {});
       } catch (e) {
-        if (!live) return;
+        if (!live()) return;
         setState((s) => ({ ...s, status: s.status === 'ready' ? 'ready' : 'error', readAt: Date.now(), error: e instanceof Error ? e.message : String(e) }));
       }
     })();
     return () => {
-      live = false;
+      mounted = false;
     };
   }, [on, auth.address, auth.signMessage, tick, storeFor, refresh, autoReceive]);
 
@@ -487,6 +503,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     keys.current = null;
     notes.current = [];
     allNotes.current = [];
+    registryKey.current = null;
     store.current = null;
     resetIncoming();
     nameTried.current = null;
@@ -512,6 +529,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const [was, setWas] = useState(on ? auth.address : null);
   const now = on ? auth.address : null;
   if (was !== now) {
+    generation.current++;
     setWas(now);
     setReceiveFor(null);
     setState({ ...OFF, history: [] });
@@ -679,29 +697,74 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     const quoteNameFn = ready ? (name: string, years: number) => quoteName(name, years, address) : null;
     const planName =
       ready && tag
-        ? async (quote: NameQuote) => planNameClaim({ notes: await usableNotes(), quote, tag, owner: address, engine })
+        ? async (quote: NameQuote) => {
+            const identity = registryKey.current;
+            if (!identity || identity.tag !== tag || activeAccount.current !== address) throw new Error('Refresh your private address.');
+            return planNameClaim({ notes: await usableNotes(), quote, tag: identity.classic, owner: address, engine });
+          }
         : null;
     const claimName = ready ? (plan: NamePlan) => transact(() => executeNameClaim(plan, deps())) : null;
-    // No backup yet: start one (or find the passkey's), then read the balance with it.
+    // A wallet backup may already be open when the user chooses their web passkey.
     const noBackup = state.status === 'nobackup';
-    const backUpWithPasskey = noBackup
-      ? async (mode: 'create' | 'use') => {
+    const switching = ready && state.backupKey === 'signature';
+    const backUpWithPasskey = noBackup || switching
+      ? async (mode: 'create' | 'use', expected?: string) => {
+          let epoch = generation.current;
+          const check = () => {
+            if (activeAccount.current !== address || generation.current !== epoch) throw new Error('Account changed');
+          };
+          check();
+          if (switching && (mode !== 'use' || !expected)) throw new Error('Use an existing passkey');
           const secret = await passkeySecret(mode);
-          const k = keysFromSecret(secret);
-          if (mode === 'use') {
-            const backup = await fetchBackup(k.id);
-            if (!backup) throw new PasskeyBackupError('No backup was found for that passkey. Pick the Gloam recovery passkey, or make a new backup.', 'failed');
-            openBackup(k, backup.c);
-          } else {
-            if (!MONEY_SEND_LIVE || activeAccount.current !== address) throw new Error('Backup creation unavailable');
-            await startBackup(k);
+          try {
+            check();
+            const k = keysFromSecret(secret);
+            if (mode === 'use') {
+              const backup = await fetchBackup(k.id);
+              if (!backup) throw new PasskeyBackupError('No backup found. Choose the recovery passkey you used on gloam.trade.', 'failed');
+              const payload = openBackup(k, backup.c);
+              if (switching && !matchesReceiveAddress(payload.receive?.current, expected!)) {
+                throw new PasskeyBackupError('That passkey and address don’t match. Your backup is unchanged.', 'failed');
+              }
+            } else {
+              if (!MONEY_SEND_LIVE || keys.current) throw new Error('Backup creation unavailable');
+              await startBackup(k);
+            }
+            await withSpendLock(address, async () => {
+              check();
+              if (switching) {
+                // Invalidate unfinished scans before checking this wallet's local records.
+                epoch = ++generation.current;
+                // A wallet's local records must never be copied to a different backup.
+                const local = await storeFor(address).list();
+                const payments = await paymentStore(address).list();
+                if (local.length || payments.length || receiveOwner.current || securing.current) {
+                  throw new PasskeyBackupError('This phone has local payment records. Keep the backups separate and use your passkey on gloam.trade.', 'failed');
+                }
+              }
+              check();
+              await passkeyKeys.set(address, secret);
+              check();
+              generation.current++;
+              walletChoices.current = null;
+              keys.current = { address, keys: k, source: 'passkey' };
+              notes.current = [];
+              allNotes.current = [];
+              resetIncoming();
+              registryKey.current = null;
+              nameTried.current = null;
+              setName(null);
+              setIncoming([]);
+              setReceiveFor(null);
+              setState({ ...OFF, status: 'opening', history: [] });
+              refresh();
+            });
+          } catch (error) {
+            if (switching && activeAccount.current === address) refresh();
+            throw error;
+          } finally {
+            secret.fill(0);
           }
-          if (activeAccount.current !== address) throw new Error('Account changed');
-          await passkeyKeys.set(address, secret);
-          if (activeAccount.current !== address) throw new Error('Account changed');
-          walletChoices.current = null;
-          keys.current = { address, keys: k, source: 'passkey' };
-          refresh();
         }
       : null;
     const backUpWithSignature =

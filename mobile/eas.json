@@ -8,7 +8,7 @@
       "distribution": "internal",
       "channel": "preview",
       "environment": "preview",
-      "env": { "EXPO_PUBLIC_MONEY_LIVE": "1", "EXPO_PUBLIC_MONEY_SEND_LIVE": "0" },
+      "env": { "EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY": "1", "EXPO_PUBLIC_MONEY_LIVE": "1", "EXPO_PUBLIC_MONEY_SEND_LIVE": "0" },
       "android": {
         "buildType": "apk"
       }
@@ -19,6 +19,7 @@
       "environment": "production",
       "autoIncrement": true,
       "env": {
+        "EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY": "1",
         "EXPO_PUBLIC_MONEY_LIVE": "1",
         "EXPO_PUBLIC_MONEY_SEND_LIVE": "1"
       }

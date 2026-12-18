@@ -42,7 +42,7 @@ const CONFIG: TurnkeyProviderConfig = {
     passkey: true,
     oauth: {
       appScheme: TURNKEY.appScheme,
-      ...(TURNKEY.googleWebClientId ? { google: { primaryClientId: { webClientId: TURNKEY.googleWebClientId } } } : {}),
+      ...(TURNKEY.googleWebClientId ? { google: { redirectUri: 'https://oauth-redirect.turnkey.com', primaryClientId: { webClientId: TURNKEY.googleWebClientId } } } : {}),
       apple: { primaryClientId: { iosBundleId: TURNKEY.iosBundleId, ...(TURNKEY.appleServicesId ? { serviceId: TURNKEY.appleServicesId } : {}) } },
     },
     // A new person gets their Gloam wallet in the same step that makes their account.

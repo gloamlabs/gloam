@@ -71,7 +71,9 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
     return (
       <Tray title="Receive" stepKey="show" onClose={onClose}>
         <View style={{ alignItems: 'center', paddingTop: 18 }}>
-          <Press
+          {address.startsWith('gloamr2.') ? (
+            <T size={15} tone="soft">Copy or share your full private address. A short QR code isn’t available yet.</T>
+          ) : <Press
             haptic="none"
             onLongPress={() => copy(address)}
             accessibilityRole="image"
@@ -83,7 +85,7 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
             }}
             style={{ padding: 18, borderRadius: 28, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: p.line }}>
             <QR value={address} size={208} ink="#0B0C0E" paper="#FFFFFF" />
-          </Press>
+          </Press>}
           {name ? (
             <T size={20} weight="medium" style={{ marginTop: 16 }}>
               @{name}
@@ -272,6 +274,7 @@ function LiveRequestLink({ network, symbol, amount, value, onClose, onBack }: { 
 /** The request as a code, so someone standing next to you can scan it with Gloam and pay. Always dark on white. */
 function RequestCode({ link }: { link: string }) {
   const p = usePalette();
+  if (link.length > 1200) return <T size={14} tone="soft">Share the full link to request payment.</T>;
   return (
     <View accessibilityLabel="QR code for this request" style={{ padding: 14, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: p.line }}>
       <QR value={link} size={156} ink="#0B0C0E" paper="#FFFFFF" />

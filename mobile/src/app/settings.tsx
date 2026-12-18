@@ -19,6 +19,7 @@ import { handOff, Tray } from '@/components/Tray';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
 import { useIdentity } from '@/money/addresses';
 import { BackupTray, Words } from '@/flows/BackupTray';
+import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
 import { Avatar, Face } from '@/flows/SendFlow';
@@ -38,7 +39,7 @@ import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { ease, motion, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'lock' | 'backup' | 'livebackup' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -169,7 +170,9 @@ export default function Settings() {
                     ? "Backed up with your wallet's signature, which Turnkey could also open."
                     : 'Your sign-in brings your wallet back on any phone.'
               }>
-              <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />
+              {money.backupKey === 'signature' ? (
+                <Row icon="key" title="Passkey backup" onPress={() => setOpen('webbackup')} last />
+              ) : <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />}
             </Section>
           )
         ) : (
@@ -221,6 +224,7 @@ export default function Settings() {
       </ScrollView>
 
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'phrase' ? <PhraseTray faceId={s.prefs.faceId} onClose={() => setOpen(null)} /> : null}
       {open === 'face' ? <FaceTray onClose={() => setOpen(null)} /> : null}

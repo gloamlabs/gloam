@@ -21,6 +21,7 @@ import { useAuth } from '@/auth/Auth';
 import { MoveRow, spokenMove } from '@/components/MoveRow';
 import { ReceiptTray } from '@/flows/ReceiptTray';
 import { BackupTray } from '@/flows/BackupTray';
+import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { useMoney } from '@/money/MoneyProvider';
 import { Image } from 'expo-image';
@@ -42,7 +43,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
+type Open = null | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -147,7 +148,7 @@ export default function Home() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
             <T size={14} tone="faint">{who.label}</T>
-            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">Mainnet · Live payments</T> : null}
+            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.backupKey === 'passkey' ? 'Passkey backup' : 'Wallet backup'}</T> : null}
           </View>
         </Press>
 
@@ -164,6 +165,11 @@ export default function Home() {
               <Button label="Send" flex onPress={() => setOpen('send')} />
             </View>
           </View>
+        ) : null}
+        {canUse && money.backupKey === 'signature' ? (
+          <Press onPress={() => setOpen('webbackup')} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <T size={15} tone="soft">Using a passkey on the web?</T>
+          </Press>
         ) : null}
         {auth.live && (missing || stale) ? (
           <Press onPress={() => setOpen('snapshot')} style={{ minHeight: 44, justifyContent: 'center' }}>
@@ -374,6 +380,7 @@ export default function Home() {
         />
       ) : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (

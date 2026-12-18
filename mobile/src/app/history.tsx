@@ -77,7 +77,9 @@ export default function History() {
 
       {MONEY_LIVE && moves.length > 0 ? (
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
-          {issue || 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.'}
+          {issue || (money.backupKey === 'signature'
+            ? 'Showing this wallet backup and phone activity. For a separate passkey backup, go to Settings → Passkey backup.'
+            : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}
       {tools ? (

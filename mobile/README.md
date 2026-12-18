@@ -147,10 +147,12 @@ npx expo run:ios
 
 Same Turnkey organization as gloam.trade, so the same email opens the same Gloam wallet on both. Copy `.env.example` to `.env.local` and fill in the two public ids (the web's `NEXT_PUBLIC_TURNKEY_*`).
 
-Still to switch on, outside the code:
+Sign-in and recovery requirements
 
-- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. Authorize the exact Turnkey redirect with the gloam scheme on that client. Set `EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY=1` only once configured. Otherwise the button is hidden.
+- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. The Gloam OAuth client allows `https://oauth-redirect.turnkey.com?scheme=gloam`. The SDK adds the query string. The EAS profiles set `EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY=1`. Use that setting in a local device build with the same client. Without a client ID or the flag the button stays hidden.
 - **Apple**: Sign in with Apple on the App ID `trade.gloam.app` (app.json already asks for it), and the bundle id allowed for Apple in the Turnkey dashboard.
-- **Passkeys**: they belong to `gloam.trade`, like on the web. Apple and Android read `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` from `https://gloam.trade` without following redirects, and the bare domain redirects to www today. It needs to serve those two files itself, with the Apple Team ID and the Android signing key.
+- **Passkeys**: they belong to `gloam.trade`, like on the web. The iOS build needs the signed Associated Domains entitlement for `webcredentials:gloam.trade` and a matching entry in `https://gloam.trade/.well-known/apple-app-site-association`. Android needs the corresponding app signing key in `/.well-known/assetlinks.json`. A personal-team iPhone build lacks both the passkey association and Apple sign-in.
+
+Email sign-in identifies the EVM wallet. Wallet-signature and passkey backups are separate. From a signature backup, open Settings → Passkey backup. On a supported build, paste the public address from web Receive, then choose the existing recovery passkey. The phone checks the address locally before switching. Local payment records or active auto-receive block a switch. Never create a replacement backup to resolve missing activity. On a personal build use the browser for the passkey balance and history. A snapshot only contains display amounts.
 
 Built with Expo (SDK 58) and React Native. Type is Aeonik.
