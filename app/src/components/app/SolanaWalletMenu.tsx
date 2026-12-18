@@ -61,7 +61,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
   if (!sol || !shape) {
     return (
       <div ref={root} className={compact ? "inline-flex" : undefined}>
-        <span aria-hidden className="block h-11 w-full rounded-full bg-surface [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]" />
+        <span aria-hidden className="block h-11 w-full rounded-full bg-surface [.gl-sidebar_&]:h-9 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]" />
       </div>
     );
   }
@@ -77,7 +77,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={compact ? "btn btn-ink btn-sm" : sidebar ? "btn btn-ink btn-block" : "btn btn-ink btn-lg btn-block"}
+          className={compact ? "btn btn-ink btn-sm" : sidebar ? "btn btn-ink btn-sm btn-block" : "btn btn-ink btn-lg btn-block"}
         >
           {connecting && <Spinner />}
           {compact ? "Connect wallet" : "Connect Solana wallet"}
