@@ -264,11 +264,12 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
   const compact = v === "compact";
   const sidebar = v === "sidebar";
   // Primary pill sizing per placement. Inline stands in for a form's submit
-  // button, so it matches that height.
+  // button, so it matches that height. The sidebar's sits under 40px nav rows,
+  // so it stays small instead of being the loudest thing on the page.
   const primary = compact
     ? "btn btn-ink btn-sm"
     : sidebar
-      ? "btn btn-ink btn-block"
+      ? "btn btn-ink btn-sm btn-block"
       : "btn btn-ink btn-lg btn-block";
 
   if (!mounted) {
@@ -283,9 +284,9 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
               ? "h-9 w-[92px]"
               : variant
                 ? sidebar
-                  ? "h-11 w-full"
+                  ? "h-9 w-full"
                   : "h-12 w-full"
-                : "h-12 w-full [.gl-sidebar_&]:h-11 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]"
+                : "h-12 w-full [.gl-sidebar_&]:h-9 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]"
           }`}
         />
       </div>
