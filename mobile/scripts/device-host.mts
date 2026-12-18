@@ -15,6 +15,7 @@ import type { PhoneNote } from '../src/money/vault/seal';
 import type { RelayServer } from '../src/money/spend';
 
 type Options = {
+  webRoot?: string;
   devices: Awaited<ReturnType<typeof testDevices>>;
   reader: VaultReader;
   inputs: PhoneNote[];
@@ -33,7 +34,9 @@ export async function serveDevice(o: Options) {
     throw Error('Use a local interface');
   const dir = mkdtempSync(join(tmpdir(), 'gloam-qa-'));
   chmodSync(dir, 0o700);
-  const { server, close } = mailbox(join(dir, 'mailbox.db'));
+  const local = mailbox(join(dir, 'mailbox.db'));
+  let server = local.server;
+  let endBrowser: (() => Promise<void>) | undefined;
   const key = randomBytes(32).toString('hex'),
     browser = randomBytes(32);
   const address = receiveForms(o.devices.identity).reference!.short;
@@ -48,6 +51,25 @@ export async function serveDevice(o: Options) {
     if (grant) return grant;
     if (!setupTask)
       setupTask = (async () => {
+        if (o.webRoot) {
+          // The isolated browser receives a disposable identity and test
+          // deposits only. Only the encrypted sync mailbox is routed to iOS.
+          const { browserPeer } = await import('./web-peer-test.mts');
+          const web = await browserPeer({
+            root: o.webRoot,
+            dir,
+            phone: { device, expires },
+            devices: o.devices,
+            raw: o.raw,
+            net: o.reader.net,
+            inputs: o.inputs,
+            deposits: o.deposits,
+          });
+          endBrowser = web.close;
+          server = web.server;
+          grant = web.grant;
+          return web.grant;
+        }
         const pair = {
           ...o.devices.web.pair,
           browser: publicPart(browser),
@@ -198,6 +220,7 @@ export async function serveDevice(o: Options) {
   await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, expires - Date.now())));
   stop?.();
   listener.close();
-  close();
+  local.close();
+  await endBrowser?.();
   browser.fill(0);
 }

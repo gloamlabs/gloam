@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["fork-multi-send.mts", "selftest-spend-dry-run.mts", "selftest-device-wallet.mts", "selftest-durable-device.mts"]
+  "include": ["fork-multi-send.mts", "selftest-spend-dry-run.mts", "selftest-device-wallet.mts", "selftest-durable-device.mts", "selftest-web-peer.mts"]
 }

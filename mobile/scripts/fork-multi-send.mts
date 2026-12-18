@@ -250,11 +250,46 @@ try {
       return { hash: receipt.transactionHash };
     } },
   };
-  if (process.argv.includes('--device')) {
+  if (process.argv.includes('--browser')) {
+    loseTransferReply = false;
+    loseMemoReply = false;
+    const {browserPeer} = await import('./web-peer-test.mts');
+    const {channel} = await import('../src/money/device/channel');
+    const {nativePayments} = await import('../src/money/device/nativePayments');
+    const {readMirror} = await import('../src/money/device/mirror');
+    const reader = { net, client: client as PublicClient, openNote: appEngine.openNote };
+    const peer=await browserPeer({root,dir:build,devices,raw,net,inputs,deposits});
+    try {
+      const device=await channel({grant:peer.grant,secret:devices.phoneKey,server:peer.server,role:'device',
+        active:()=>true,expected:devices.web.pair});
+      const feed=activity(device);
+      const first=await feed.sync([]);
+      assert.equal(first.filter(r=>r.kind==='deposit').length,2);
+      assert.ok(first.some(r=>r.status==='saved'));
+      assert.ok(!JSON.stringify(first).includes('fixture-never-forward'));
+      const wallet=nativePayments(device,{...reader,...memoryStore(),engine,relay:deps.relay!,
+        confirm:async r=>r.recipient===recipient.tag && r.units==='100000'});
+      assert.equal((await wallet.send(recipient.tag,'100000')).paidWei,'100000');
+      await peer.reopen('6900000',1);
+      const updated=await feed.sync(await wallet.localEvents());
+      assert.equal(updated.filter(e=>e.kind==='link').length,1);
+      assert.ok(updated.some(e=>e.status==='used'));
+      assert.equal((await wallet.send(recipient.tag,'100000')).paidWei,'100000');
+      await peer.verify('6800000',2);
+      assert.equal((await readMirror(device,reader)).units,'6800000');
+      await peer.reopen('6800000',2);
+      await peer.verify('6800000',2);
+      assert.equal(transfers,2);
+      assert.equal(memos,2);
+      device.close();
+      await peer.recover('6800000');
+      console.log('PASS browser offline payment, browser restart, link used, automatic change and history, lock, unchanged source');
+    }finally{await peer.close()}
+  } else if (process.argv.includes('--device') || process.argv.includes('--browser-device')) {
     loseTransferReply = false;
     loseMemoReply = false;
     const {serveDevice} = await import('./device-host.mts');
-    await serveDevice({devices,reader:{net,client:client as PublicClient,openNote:appEngine.openNote},
+    await serveDevice({devices,webRoot:process.argv.includes('--browser-device')?root:undefined,reader:{net,client:client as PublicClient,openNote:appEngine.openNote},
       inputs,deposits,recipient:recipient.tag,relay:deps.relay!,path:pathOf,raw,
       unlock:async()=>passkeyFixture.slice(),fetchBackup:async id=>id===recovery.id?remote:null});
   } else if (process.argv.includes('--native')) {

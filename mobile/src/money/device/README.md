@@ -53,3 +53,23 @@ The Mac simulates the web peer and its passkey. It runs the fork and a SQLite ma
 ## Remaining work
 
 Test interrupted enrollment, recovery after expiry or device loss, and real browser enrollment. Keep production disabled pending independent review and the production ceremony.
+
+## Browser and phone on the same test wallet
+
+The isolated browser entry point is `openWebPeer` in `webPeer.ts`. It takes the current unlocked wallet binding, a passkey callback, an encrypted checkpoint store, local version storage, the device mailbox and a vault reader. Enrollment also needs the selected test notes, expiry, an exact-message signer and a read-only backup lookup. On reentry omit enrollment. Call `close` and stop following when the session locks or the account changes. The read-only phone grant is never accepted for this operation.
+
+The browser reads the selected notes once. Both peers query the fork for spendability and use the encrypted journal for history. Browser checkpoint records use a separate passkey-derived key per owner, private address and phone. The regular recovery backup has no write path here. An unlocked browser can call `recoverWebNotes` after the session ends to recheck its last saved notes against the vault. This cannot reopen a grant. Change made while the browser is offline requires a successful sync before expiry to reach that checkpoint. Keep the paired device identifier and checkpoint store for recovery.
+
+Use a checkout with the web dependencies installed under `app` and matching Playwright Chromium available. Set `GLOAM_FORK_ASSET_ROOT` as above. Run these commands from mobile.
+
+```sh
+export EXPO_NO_DOTENV=1
+npx --offline tsx scripts/selftest-web-peer.mts
+npx --offline tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts --browser
+```
+
+For an iPhone run use `--browser-device` instead of `--device` in the USB setup above. It starts the same local fork and provisions a fresh QA session. It opens the isolated Chromium peer on enrollment. The web recovery and address modules are bundled from the reference checkout in memory. A virtual WebAuthn authenticator and disposable test signer exercise the flow. The browser has no external network access. The Mac owns the disposable fork and mailbox. No production credentials, web edits or deployments are needed.
+
+The automated run closes the page, sends a payment with the native adapter, reopens the browser and updates a fixture claim. A second payment exercises automatic refresh. It checks backup immutability and recovery without a connected phone. The physical run omits the fixture claim. It only publishes the test deposits and actual device events.
+
+Before live use, integrate an opt-in browser UI with real user approval and durable storage, cover change recovery when both peers miss the sync window, verify every intended chain and asset, and complete independent review and the production ceremony. The live website and regular app still use their existing read-only pairing.

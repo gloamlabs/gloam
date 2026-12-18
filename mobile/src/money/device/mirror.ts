@@ -35,7 +35,8 @@ export function selection(notes: Pick<BackupNote, 'amountWei' | 'commitment'>[])
   };
 }
 
-export async function checkVault(c: Channel, { net, client }: VaultReader) {
+type VaultSession = Pick<Channel, 'check' | 'pair'>;
+export async function checkVault(c: VaultSession, { net, client }: VaultReader) {
   c.check();
   if (
     !c.pair.native ||
@@ -52,7 +53,7 @@ export async function checkVault(c: Channel, { net, client }: VaultReader) {
   c.check();
 }
 
-async function inspect(c: Channel, reader: VaultReader, raw: BackupNote[]) {
+export async function inspectTestNotes(c: VaultSession, reader: VaultReader, raw: BackupNote[]) {
   await checkVault(c, reader);
   const { net, client, openNote } = reader;
   const block = await client.getBlock({ blockTag: 'latest' });
@@ -131,7 +132,7 @@ export async function fundMirror(
   if (c.role !== 'browser' || !c.pair.native) throw Error('New browser consent required');
   const wanted = new Set(selected.map((s) => s.toLowerCase()));
   const raw = (await unlockTestNotes(c, usePasskey, fetch)).filter((n) => wanted.has(n.commitment.toLowerCase()));
-  const { notes } = await inspect(c, reader, raw);
+  const { notes } = await inspectTestNotes(c, reader, raw);
   const grant = selection(notes);
   if (
     notes.length !== selected.length ||
@@ -157,7 +158,7 @@ export async function readMirror(c: Channel, reader: VaultReader) {
     const initial = selection(raw.notes.filter((n) => n.id.startsWith('device-')));
     if (initial.units !== c.pair.native.units || initial.commitments !== c.pair.native.commitments)
       throw Error('Device selection changed');
-    const result = await inspect(c, reader, raw.notes);
+    const result = await inspectTestNotes(c, reader, raw.notes);
     if (BigInt(result.units) > BigInt(initial.units)) throw Error('Device balance exceeds selection');
     if ((await server.get(keys.id))?.n !== record.n) throw Error('Device balance changed during refresh');
     return { ...result, revision: record.n };
