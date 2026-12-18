@@ -9,3 +9,4 @@ export function phoneStore(_owner: string): KeyStore {
     clear: async () => {},
   };
 }
+export const pendingStore = phoneStore;

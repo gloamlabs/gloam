@@ -29,7 +29,7 @@ import type { Move } from '@/data/mock';
 
 import type { Address, Hex } from 'viem';
 
-import { matchesReceiveAddress, payableAddress } from './receiveAddress';
+import { matchesReceiveAddress, resolveReceive } from './receiveAddress';
 import { startBackup } from './backupCreate';
 import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
@@ -94,6 +94,7 @@ export type Money = {
   holdings: LiveHolding[];
   /** Verified receive address from this backup, short when published. */
   receiveTag: string | null;
+  receiveForms?: string[];
   /** The account's @name from the names registry, when one points at this Gloam address. */
   name: string | null;
   /** Money in from the backup, plus payments on their way, newest first. */
@@ -402,7 +403,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         allNotes.current = all;
         const classic = receiveTagOf(payload);
         const current = payload.receive?.current;
-        const tag = current ? await payableAddress(current, clientFor(moneyNetwork(8453)!)).catch(() => null) : null;
+        const receive = current ? await resolveReceive(current, clientFor(moneyNetwork(8453)!)).catch(() => null) : null;
+        const tag = receive?.tag ?? null;
         if (!live()) return;
         registryKey.current = tag && classic ? { tag, classic } : null;
         if (current && !tag) phoneProblem = 'Could not verify the receive address in this backup.';
@@ -418,7 +420,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source });
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;

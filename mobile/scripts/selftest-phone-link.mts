@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { pendingPair } from '../src/lib/pendingPair';
 import { accept, relay } from '../src/lib/pairedView';
 import {
   digest,
@@ -56,3 +57,40 @@ await assert.rejects(relay(write, 'read', 0));
 res = Response.json({ v: 1 }, { status: 410 });
 assert.equal(await relay(write, 'read', 0), 'gone');
 console.log('Device pairing, offline decoder, account binding, stale updates, relay privacy and disconnect passed.');
+
+// Simulate an iOS suspension/restart with a copy-on-write Keychain stand-in.
+let stored: Uint8Array | null = null;
+let locked = false;
+const store = {
+  async set(value: Uint8Array) {
+    stored = Uint8Array.from(value);
+  },
+  async get() {
+    if (locked) throw Error('locked');
+    return stored?.slice() ?? null;
+  },
+  async clear() {
+    stored = null;
+  },
+};
+const start = () => pendingPair(owner, store).save({ secret: Uint8Array.from(key), request, at, write, salt, code });
+await start();
+locked = true;
+await assert.rejects(pendingPair(owner, store).resume(at + 1));
+locked = false;
+const resumed = await pendingPair(owner, store).resume(at + 2);
+assert.ok(resumed);
+assert.equal(resumed.request, request);
+assert.equal(resumed.code, code);
+assert.deepEqual(accept(owner, resumed.write, resumed.salt, resumed.secret, packet, at).view, view);
+await pendingPair(owner, store).clear();
+assert.equal(await pendingPair(owner, store).resume(at + 3), undefined);
+await start();
+assert.equal(await pendingPair(owner, store).resume(at + lifetime), undefined);
+assert.equal(await store.get(), null);
+await start();
+assert.equal(await pendingPair('0x' + '13'.repeat(20), store).resume(at + 1), undefined);
+await store.set(Uint8Array.of(123, 125));
+assert.equal(await pendingPair(owner, store).resume(at + 1), undefined);
+assert.equal(await store.get(), null);
+console.log('Pairing restart, unlock retry, cancellation, expiry, account isolation and corruption checks passed.');

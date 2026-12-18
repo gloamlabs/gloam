@@ -8,7 +8,7 @@ import { randomBytes } from '@/money/vault/random';
 import { accept, cachedView, forgetPhone, loadDevice, relay, remember, type Device } from '@/lib/pairedView';
 import { decryptView, lifetime, message, proof, publicPart, type View } from '@/lib/phoneProtocol';
 
-type Pending = { secret: Uint8Array; request: string; at: number; code: string; write: string; salt: string };
+import { pendingPair, type Pending } from '@/lib/pendingPair';
 type Link = {
   view?: View;
   pending?: { code: string };
@@ -57,7 +57,9 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
       return () => {
         active = false;
       };
-    let working = true;
+    const handshake = pendingPair(owner);
+    let working = false;
+    let loaded = false;
     let storing: Promise<void> | undefined;
     let cached = false;
     let epoch = 0;
@@ -74,11 +76,12 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
       if (!pending) return;
       epoch++;
       clear();
+      void handshake.clear().catch(() => change({ issue: 'Unlock your phone to clear the pairing request.' }));
       change({ code: undefined, busy: false, issue: '' });
     };
     async function read() {
       if (working || !active) return;
-      if (pending && Date.now() - pending.at > lifetime) {
+      if (pending && Date.now() - pending.at >= lifetime) {
         cancel();
         change({ issue: 'Pairing expired. Start again.' });
       }
@@ -90,16 +93,20 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
         const g = device;
         const update = await relay(initial?.write ?? g!.write, 'read', cached ? (g?.last ?? 0) : 0);
         if (!active || turn !== epoch) return;
-        if (update === 'missing' && initial) return;
+        if (update === 'missing' && initial) {
+          change({ issue: '' });
+          return;
+        }
         if (update === 'gone' || update === 'missing') {
           if (g) await forgetPhone(owner);
+          else await handshake.clear();
           clear();
           device = null;
           cached = false;
           change({ linked: false, view: undefined, code: undefined, issue: 'Pairing ended. Pair this phone again.' });
         } else if (update === 'same') change({ issue: '' });
         else if (initial) {
-          if (Date.now() - initial.at > lifetime) {
+          if (Date.now() - initial.at >= lifetime) {
             cancel();
             return;
           }
@@ -110,6 +117,7 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
           await (storing = remember(result.g, update));
           if (!active || turn !== epoch) return;
           clear();
+          void handshake.clear().catch(() => {});
           cached = true;
           device = result.g;
           change({ linked: true, code: undefined, view: result.view, issue: '', busy: false, other: false });
@@ -129,6 +137,10 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
     }
     async function begin() {
       if (!active || device || pending || working || !sign.current) return;
+      if (!loaded) {
+        await restore();
+        return;
+      }
       working = true;
       change({ busy: true, issue: '' });
       try {
@@ -142,7 +154,19 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
           secret.fill(0);
           return;
         }
-        pending = { request, at, secret, ...proof(request, sig.r, sig.s) };
+        const challenge = { request, at, secret, ...proof(request, sig.r, sig.s) };
+        try {
+          await handshake.save(challenge);
+        } catch {
+          secret.fill(0);
+          change({ issue: 'Unlock this phone to save the pairing request and try again.' });
+          return;
+        }
+        if (!active) {
+          secret.fill(0);
+          return;
+        }
+        pending = challenge;
         change({ code: pending.code });
       } catch {
         change({ issue: 'Couldn’t start pairing. Check your sign-in and try again.' });
@@ -181,10 +205,25 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
           );
       },
     };
-    void (async () => {
+    async function restore() {
+      if (!active || working || loaded) return;
+      working = true;
       try {
         device = await loadDevice(owner);
-        if (!active || !device) return;
+        if (!active) return;
+        if (!device) {
+          const saved = await handshake.resume();
+          if (!active) {
+            saved?.secret.fill(0);
+            return;
+          }
+          loaded = true;
+          pending = saved;
+          change({ code: saved?.code, issue: '' });
+          return;
+        }
+        loaded = true;
+        void handshake.clear().catch(() => {});
         const view = await cachedView(device).catch(() => undefined);
         cached = !!view;
         change({ linked: true, view });
@@ -195,15 +234,17 @@ function Session({ owner, children }: { owner: string; children: ReactNode }) {
         change({ busy: false });
         void read();
       }
-    })();
+    }
+    void restore();
     const interval = setInterval(() => {
       if (pending) void read();
     }, 3000);
     const update = setInterval(() => {
-      if (device) void read();
+      if (!loaded && AppState.currentState === 'active') void restore();
+      else if (device) void read();
     }, 30000);
     const sub = AppState.addEventListener('change', (status) => {
-      if (status === 'active') void read();
+      if (status === 'active') void (loaded ? read() : restore());
     });
     return () => {
       active = false;

@@ -43,12 +43,19 @@ export function receiveForms(identity: BackupIdentity) {
 }
 
 export async function payableAddress(identity: BackupIdentity, base: Reader): Promise<string> {
-  const { full, reference } = receiveForms(identity);
+  return (await resolveReceive(identity, base)).tag;
+}
+
+// Only public address forms leave the resolver. An unpublished short form
+// is useful for comparing keys, never for displaying a payment destination.
+export async function resolveReceive(identity: BackupIdentity, base: Reader) {
+  const { classic, full, reference } = receiveForms(identity);
+  const forms = reference ? [classic, full, reference.short] : [classic];
   if (reference) {
     const code = await base.getCode({ address: reference.address }).catch(() => undefined);
-    if (code?.toLowerCase() === reference.code) return reference.short;
+    if (code?.toLowerCase() === reference.code) return { tag: reference.short, forms };
   }
-  return full;
+  return { tag: full, forms };
 }
 
 // A passkey can open a different private account even after email sign-in.

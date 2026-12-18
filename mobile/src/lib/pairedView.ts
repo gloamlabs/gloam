@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
 import { asyncStorage } from '@/money/vault/notes';
 import { GLOAM_ORIGIN } from '@/money/config';
-import { phoneStore } from './phoneStore';
+import { pendingStore, phoneStore } from './phoneStore';
 import { decryptView, digest, shared, type Envelope, type Grant } from './phoneProtocol';
 
 export type Device = Grant & { last: number };
@@ -19,6 +19,7 @@ export async function loadDevice(owner: string): Promise<Device | null> {
 }
 export async function forgetPhone(owner: string) {
   const g = await loadDevice(owner);
+  await pendingStore(owner).clear();
   await phoneStore(owner).clear();
   if (g) await asyncStorage().remove(cache(g));
 }

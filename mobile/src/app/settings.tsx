@@ -111,7 +111,7 @@ export default function Settings() {
             {web ? 'Web wallet' : who.label}
           </T>
           {web ? (
-            <T size={14} tone="soft" style={{ marginTop: 4 }}>Read only · Receive on gloam.trade</T>
+            <T size={14} tone="soft" style={{ marginTop: 4 }}>View only · Receive on gloam.trade</T>
           ) : PREVIEW_MONEY || !who.tag ? null : (
           <Press
             haptic="select"
@@ -296,6 +296,7 @@ export default function Settings() {
               haptic="select"
               onPress={() => {
                 setOpen(null);
+                phone?.cancel();
                 auth.signOut().catch(() => {});
                 s.signOut();
                 router.replace('/welcome');

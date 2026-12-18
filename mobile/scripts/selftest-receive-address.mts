@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { receiveKeyTag, shortReceiveTag, receiveTagFromPartCode, type ReceiveKeyJwk } from '@gloamtrade/sdk';
 import { base64urlnopad } from '@scure/base';
 import { newIdentity } from '../src/money/backupCreate';
-import { matchesReceiveAddress, payableAddress, receiveForms } from '../src/money/receiveAddress';
+import { matchesReceiveAddress, payableAddress, receiveForms, resolveReceive } from '../src/money/receiveAddress';
 import type { Address } from 'viem';
 
 const current = newIdentity(1, new Uint8Array(32).fill(42));
@@ -23,6 +23,8 @@ for (const byte of [1, 2]) {
   } };
   assert.equal(await payableAddress(identity, reader), short);
   assert.equal(await payableAddress(identity, unreachable), full);
+  assert.deepEqual(await resolveReceive(identity, unreachable), { tag: full, forms: [classic, full, short] });
+  assert.deepEqual(await resolveReceive(identity, reader), { tag: short, forms: [classic, full, short] });
   assert.equal(await payableAddress(identity, { async getCode() { return '0x00' as const; } }), full);
   assert.equal(matchesReceiveAddress(identity, short), true);
   assert.equal(matchesReceiveAddress(identity, full), true);
