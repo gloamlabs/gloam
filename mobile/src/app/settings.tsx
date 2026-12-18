@@ -29,7 +29,7 @@ import { useAuth } from '@/auth/Auth';
 import { useSession, type Prefs } from '@/session';
 import { buildLabel } from '@/data/build';
 import { WEB_TOOLS } from '@/data/flags';
-import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
+import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { NameFlow } from '@/flows/NameFlow';
 import { NAME_CLAIMS_OPEN } from '@/money/nameClaim';
@@ -141,6 +141,11 @@ export default function Settings() {
           <Row icon="eyeOff" title="Hide amounts on open" right={<Toggle label="Hide amounts on open" value={s.prefs.hideOnOpen} onChange={(v) => s.setPref('hideOnOpen', v)} />} last />
         </Section>
 
+        {MONEY_SEND_LIVE && money.status === 'ready' && !money.error && (
+          <Section title="Receiving" note="While this wallet is open, move incoming payments to fresh private notes and collect pending refunds automatically. This submits vault transactions. Resets on sign-out or app restart.">
+            <Row icon="lock" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
+          </Section>
+        )}
         <Section title="Payments">
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />

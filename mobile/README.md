@@ -19,6 +19,16 @@ private balances have separate formats. Stellar testnet stays isolated.
 The preview profile uses live reads and transaction simulation. It cannot submit
 EVM payments or create a backup. The production profile from the native branch
 requires both money flags. No deployment or real transfer is part of verification.
+
+For a local iPhone release, set `GLOAM_DEVICE_RELEASE=1` at both prebuild and
+archive time with the two public Turnkey IDs, `EXPO_PUBLIC_MONEY_LIVE=1`,
+`EXPO_PUBLIC_MONEY_SEND_LIVE=1` and `EXPO_PUBLIC_STELLAR_TESTNET=0`. This
+build uses runtime `2-device` with remote updates disabled. Run
+`node scripts/selftest-device-release.cjs` to check the configuration.
+Only a restored wallet can spend. A snapshot remains read-only.
+Auto-secure payments in Settings also handles pending refunds. It starts
+off and must be enabled again after sign-out or a process restart.
+
 Account deletion stays unavailable for real accounts until all backup formats
 and non-EVM holdings can be checked. Use the manual snapshot only for viewing
 amounts if native recovery is unavailable. It cannot authorize payments.

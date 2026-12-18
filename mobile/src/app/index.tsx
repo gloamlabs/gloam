@@ -157,7 +157,7 @@ export default function Home() {
         ) : null}
         {canUse ? (
           <View style={{ marginTop: 24, gap: 10 }}>
-            {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
+            {MONEY_LIVE ? <T size={14} tone="soft">{MONEY_SEND_LIVE ? 'Mainnet · Live payments' : 'Preview · Payments won’t be submitted'}</T> : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
               <Button label="Send" flex onPress={() => setOpen('send')} />

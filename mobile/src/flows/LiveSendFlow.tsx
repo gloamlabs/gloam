@@ -669,6 +669,11 @@ function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps)
           </View>
         </View>
         <View style={{ marginTop: 22, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
+          <Line label={MONEY_SEND_LIVE ? "Mainnet" : "Network"} value={pot.net.name} />
+          {cash && <View style={{ paddingVertical: 12, gap: 5 }}>
+            <T size={13} tone="soft">Destination address</T>
+            <T size={14}>{order?.recipient ?? cash.to}</T>
+          </View>}
           {payNote ? <Line label="For" value={payNote} /> : null}
           <Line label="Fee" value={cash ?`${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})` : 'Free'} />
           {order ? <Line label="Network fee" value={`About $${order.feeUsd.toFixed(2)}`} /> : null}
@@ -679,7 +684,7 @@ function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps)
           ) : null}
           {'runId' in plan ? <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} /> : null}
           {'runId' in plan ? <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} /> : null}
-          <Line label="Checked" value={plan.dryRun.ok ? `Goes through on ${pot.net.name}` : 'Would fail'} last />
+          <Line label="Checked" value={plan.dryRun.ok ? 'Simulation passed' : 'Would fail'} last />
         </View>
         {order ? (
           <T size={12} tone="faint" style={{ marginTop: 10, paddingHorizontal: 4 }}>

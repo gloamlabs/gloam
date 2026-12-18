@@ -88,6 +88,8 @@ export type MoneyStatus = 'off' | 'opening' | 'ready' | 'nobackup' | 'error';
 
 export type Money = {
   status: MoneyStatus;
+  autoReceive: boolean;
+  setAutoReceive: (enabled: boolean) => void;
   holdings: LiveHolding[];
   /** gloamr1.… people pay privately, from the backup. Null until a backup is open. */
   receiveTag: string | null;
@@ -181,6 +183,8 @@ export type Money = {
 };
 
 const OFF: Money = {
+  autoReceive: false,
+  setAutoReceive: () => {},
   status: 'off',
   holdings: [],
   receiveTag: null,
@@ -247,7 +251,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -284,6 +288,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   /** Every note the account has: the backup's, then the phone's own. */
   const allNotes = useRef<PhoneNote[]>([]);
   const securing = useRef(false);
+  // A balance refresh alone cannot authorize an on-chain sweep. This choice
+  // belongs to the active wallet and expires on sign-out or process exit.
+  const [receiveFor, setReceiveFor] = useState<string | null>(null);
+  const autoReceive = Boolean(MONEY_SEND_LIVE && on && receiveFor && receiveFor === auth.address);
+  const receiveOwner = useRef<string | null>(null);
+  receiveOwner.current = autoReceive ? receiveFor : null;
   // Payments in (Settings): read when a scan lands, without making the open effect depend on it.
   const { prefs } = useSession();
   const notifyOn = useRef(prefs.notify);
@@ -395,10 +405,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         ].sort((a, b) => b.at - a.at);
         setState({ status: 'ready', holdings, receiveTag: tag, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source });
         // Payments received here move to a note only this account knows, as on the web (sending on only).
-        if (MONEY_SEND_LIVE && !phoneProblem && !securing.current) {
+        if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;
           const passDeps = { store: phoneNotes, keys: selected.keys, engine,
-            relay: reservedRelay(paymentStore(address), relayServer, () => activeAccount.current) };
+            relay: reservedRelay(paymentStore(address), relayServer, () => AppState.currentState === 'active' ? receiveOwner.current : null) };
           // Received payments move to fresh notes; swap and name refunds waiting at an escrow come back.
           // Every note, not only the phone's: the one a refund was made from may be the backup's.
           withSpendLock(address, async () => {
@@ -454,7 +464,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false;
     };
-  }, [on, auth.address, auth.signMessage, tick, storeFor, refresh]);
+  }, [on, auth.address, auth.signMessage, tick, storeFor, refresh, autoReceive]);
 
   // Once the balance is open, the circuit files load in the background so the first send or add doesn't wait
   // for them: the post-quantum ones (about 7 MB), and the old vault's (about 7 MB more) only with money left there.
@@ -503,6 +513,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const now = on ? auth.address : null;
   if (was !== now) {
     setWas(now);
+    setReceiveFor(null);
     setState({ ...OFF, history: [] });
     setName(null);
     setIncoming([]);
@@ -714,6 +725,13 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         : null;
     return {
       ...rest,
+      autoReceive,
+      setAutoReceive: (enabled) => {
+        if (MONEY_SEND_LIVE && activeAccount.current === address && (!enabled || ready)) {
+          if (!enabled) receiveOwner.current = null;
+          setReceiveFor(enabled ? address : null);
+        }
+      },
       moves,
       name: name && name.tag === state.receiveTag ? name.name : null,
       depositAddress: auth.address,
@@ -751,7 +769,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       backUpWithPasskey,
       backUpWithSignature,
     };
-  }, [on, state, incoming, name, auth.address, auth.signMessage, refresh, sendTx, sponsorTx, storeFor]);
+  }, [on, autoReceive, state, incoming, name, auth.address, auth.signMessage, refresh, sendTx, sponsorTx, storeFor]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

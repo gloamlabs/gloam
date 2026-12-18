@@ -19,6 +19,15 @@ const withoutPaidEntitlements = (config) =>
   });
 
 module.exports = ({ config }) => {
+  // A locally signed mainnet binary must never load the shared preview bundle.
+  if (process.env.GLOAM_DEVICE_RELEASE === '1') {
+    if (process.env.EXPO_PUBLIC_MONEY_LIVE !== '1' || process.env.EXPO_PUBLIC_MONEY_SEND_LIVE !== '1' ||
+        process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ||
+        !process.env.EXPO_PUBLIC_TURNKEY_ORGANIZATION_ID?.trim() || !process.env.EXPO_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID?.trim()) {
+      throw new Error('Device release requires live wallet authentication, both money flags and no testnet.');
+    }
+    config = { ...config, runtimeVersion: '2-device', updates: { enabled: false } };
+  }
   if (process.env.GLOAM_PERSONAL_TEAM !== '1') return config;
   const drop = new Set(['expo-widgets', 'expo-notifications']);
   const { usesAppleSignIn, associatedDomains, ...ios } = config.ios ?? {};
