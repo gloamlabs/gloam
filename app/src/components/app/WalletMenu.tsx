@@ -26,7 +26,8 @@ import {
   tempoStableSymbol,
 } from "@/lib/feeSponsor";
 import { isTempoWallet, preloadTempoWallet } from "@/lib/tempoWallet";
-import { WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { WALLETCONNECT_ENABLED, WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { chooseBrowserWallet, settleBrowserPick, useBrowserWallets } from "@/lib/browserWallets";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { walletDeclined } from "@/lib/walletErrors";
 import { embeddedAvailability, onEmbeddedAvailability, openEmbeddedSheet, signOutEmbedded } from "@/lib/turnkeyBridge";
@@ -46,6 +47,8 @@ import { TurnkeyHeaderSignIn } from "./TurnkeyHeaderSignIn";
 
 // The wallet-app sheet (and its animation library) loads the first time it opens, not with every app page.
 const WalletConnectSheet = dynamic(() => import("./WalletConnectSheet").then((m) => m.WalletConnectSheet), { ssr: false });
+// Several wallet extensions in this browser: the one to connect (lib/browserWallets).
+const BrowserWalletSheet = dynamic(() => import("./BrowserWalletSheet").then((m) => m.BrowserWalletSheet), { ssr: false });
 
 /**
  * Where the wallet control sits, which sets its shape:
@@ -131,6 +134,10 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
   // mounted from its first opening on, so it can animate out when it closes
   const [wcShown, setWcShown] = useState(false);
   const closeWc = useCallback(() => setWcOpen(false), []);
+  // EVM wallet extensions in this browser (EIP-6963); a choice when there are several
+  const browserWallets = useBrowserWallets();
+  const [pickOpen, setPickOpen] = useState(false);
+  const closePick = useCallback(() => setPickOpen(false), []);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
@@ -168,15 +175,46 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
     ) ?? connectors[0];
   const wc = env.wc;
   const canUseWallet = wc || Boolean(walletConnector);
-  // A browser wallet connects in place; with none here, a wallet app does.
-  function openWallet() {
-    if (wc) {
-      setWcShown(true);
-      setWcOpen(true);
-    }
-    else if (walletConnector) connect({ connector: walletConnector });
+  function openWalletApp() {
+    setWcShown(true);
+    setWcOpen(true);
   }
-  const sheet = wc && wcShown ? <WalletConnectSheet open={wcOpen} onClose={closeWc} /> : null;
+  // A browser wallet connects in place; with several, the person picks one
+  // first; with none here, a wallet app does.
+  function openWallet() {
+    if (wc) openWalletApp();
+    else if (browserWallets.length > 1) setPickOpen(true);
+    else if (walletConnector) {
+      // one wallet announced: that one; none: window.ethereum, as before
+      settleBrowserPick();
+      connect({ connector: walletConnector });
+    }
+  }
+  function pickWallet(id: string) {
+    setPickOpen(false);
+    chooseBrowserWallet(id);
+    if (walletConnector) connect({ connector: walletConnector });
+  }
+  const sheet = (
+    <>
+      {wcShown && <WalletConnectSheet open={wcOpen} onClose={closeWc} />}
+      {pickOpen && (
+        <BrowserWalletSheet
+          wallets={browserWallets}
+          onPick={pickWallet}
+          onUseApp={
+            WALLETCONNECT_ENABLED
+              ? () => {
+                  setPickOpen(false);
+                  openWalletApp();
+                }
+              : undefined
+          }
+          onClose={closePick}
+        />
+      )}
+    </>
+  );
   // Passkey sign-in (Tempo Wallet) is offered on Tempo testnet, where it lives,
   // unless Gloam wallets are on: they sign in with a passkey on every network.
   const passkeyConnector =

@@ -77,16 +77,11 @@ export function walletParamsForChain(chain: Chain) {
  * whichever chain they selected (Robinhood or Tempo), not always Robinhood.
  */
 export async function ensureWalletOnChain(chain: Chain): Promise<boolean> {
-  const eth = (
-    globalThis as unknown as {
-      ethereum?: {
-        request: (args: {
-          method: string;
-          params?: unknown[];
-        }) => Promise<unknown>;
-      };
-    }
-  ).ethereum;
+  // the browser wallet the person connected (lib/browserWallets), not
+  // whichever extension holds window.ethereum when several are installed.
+  // Loaded here so this file, which servers and scripts import, stays free of it.
+  const { browserProvider } = await import("./browserWallets");
+  const eth = browserProvider();
   if (!eth?.request) return false;
   const params = walletParamsForChain(chain);
   try {
