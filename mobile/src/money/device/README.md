@@ -17,6 +17,7 @@ Run from mobile with Node 24, dependencies installed, Foundry available and the 
 ```sh
 export EXPO_NO_DOTENV=1
 npx --offline tsx scripts/selftest-device-wallet.mts
+npx --offline tsx scripts/selftest-durable-device.mts
 npx --offline tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts --native
 npx --offline tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts
 npx --offline tsc -p scripts/tsconfig.fork.json
@@ -26,6 +27,29 @@ npx --offline expo lint
 
 The fork reads Base Sepolia and submits only to local Anvil. The phone engine runs under Node with a disposable identity, simulated confirmation and in-memory mailbox. The browser and phone sessions are separate instances in the same process. The test closes the browser channel, sends twice, recreates the phone session and checks the recipient's encrypted memos. It then pays in the other direction of sync from the browser adapter and checks both views. The second fork command exercises the earlier per-payment approval path.
 
-## Before exposing this in the app
+## Isolated iPhone run
 
-Connect a test-only pairing screen and authenticated persistent transport. Test interrupted enrollment, rollback across cold starts, recovery after session expiry and loss of either endpoint. Verify actual device prompts and browser passkey enrollment. Extend vault coverage only for verified deployments. Keep production disabled pending independent review and the production ceremony.
+Use a separate disposable iOS build with bundle ID `trade.gloam.walletlab`, a distinct launcher label, Face ID and local network usage descriptions, and local networking enabled. Use `wallet-lab.js` as the entry in the scratch copy only. Keep the regular entry and app configuration unchanged. Build the QA copy offline without dotenv. Enable the three payment gates (`EXPO_PUBLIC_MONEY_LIVE`, `EXPO_PUBLIC_MONEY_SEND_LIVE` and `EXPO_PUBLIC_MULTI_SEND`) only in that build. The lab pins its only payment route to the local Base Sepolia fork. Never provision it with a real wallet.
+
+On a trusted private Wi-Fi network run the following on the Mac.
+
+```sh
+export EXPO_NO_DOTENV=1
+export GLOAM_LAB_IP="$(ipconfig getifaddr en0)"
+test -n "$GLOAM_LAB_IP" && npx --offline tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts --device
+```
+
+The host prints the path to a private provisioning file. Copy it over USB to the QA app container only. Keep the contents private. In another terminal set DEVICE and QA_FILE to the device identifier and the printed path.
+
+```sh
+xcrun devicectl device copy to --device "$DEVICE" --domain-type appDataContainer \
+  --domain-identifier trade.gloam.walletlab --source "$QA_FILE" --destination Documents/wallet-lab.json
+```
+
+Unlock QA with Face ID. Check the two test deposits, review the fixed payment, and approve on the phone. Check the host for successful transfer and memo receipts and one confirmed payment. Terminate and relaunch QA, then unlock again and check that history and change persist without a second payment.
+
+The Mac simulates the web peer and its passkey. It runs the fork and a SQLite mailbox of encrypted records. The iPhone stores the test session in Keychain and rejects records older than its saved revisions. The app consumes the provisioning file after pairing. Keep the host running during the four-hour session. The database alone cannot recover the host keys or fork after shutdown.
+
+## Remaining work
+
+Test interrupted enrollment, recovery after expiry or device loss, and real browser enrollment. Keep production disabled pending independent review and the production ceremony.

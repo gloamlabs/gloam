@@ -38,12 +38,14 @@ export function testPhone(
     )
       throw Error('Open the same test wallet');
   }
-  async function begin() {
+  async function begin(restoreOnly = false) {
     check();
-    const key = (await storage.get()) ?? randomBytes(32);
+    const existing = await storage.get();
+    if (!existing && restoreOnly) throw Error('Missing device key');
+    const key = existing ?? randomBytes(32);
     try {
       check();
-      await storage.set(key);
+      if (!existing) await storage.set(key);
       check();
       return { device: publicPart(key), wallet, owner };
     } finally {
@@ -126,6 +128,12 @@ function inForeground(start: () => () => void) {
   };
 }
 
+export async function waitForForeground() {
+  for (let i = 0; i < 30 && AppState.currentState === 'inactive'; i++)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  if (AppState.currentState !== 'active') throw Error('Wallet locked');
+}
+
 async function biometric(c: Channel, details: Readonly<Request>) {
   c.check();
   if (!(await LocalAuthentication.hasHardwareAsync()) || !(await LocalAuthentication.isEnrolledAsync()))
@@ -147,6 +155,7 @@ async function biometric(c: Channel, details: Readonly<Request>) {
     }),
   );
 
+  await waitForForeground();
   c.check();
   return result.success;
 }
@@ -164,5 +173,11 @@ export function openNativeTestWallet(c: Channel, ports: Omit<NativePorts, 'confi
   function follow(apply: Parameters<typeof watchMirror>[3], failed: () => void) {
     return inForeground(() => watchMirror(c, ports, payments.localEvents, apply, failed));
   }
-  return { send: payments.send, resume: payments.resume, pending: payments.pending, follow };
+  return {
+    localEvents: payments.localEvents,
+    send: payments.send,
+    resume: payments.resume,
+    pending: payments.pending,
+    follow,
+  };
 }

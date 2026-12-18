@@ -250,7 +250,14 @@ try {
       return { hash: receipt.transactionHash };
     } },
   };
-  if (process.argv.includes('--native')) {
+  if (process.argv.includes('--device')) {
+    loseTransferReply = false;
+    loseMemoReply = false;
+    const {serveDevice} = await import('./device-host.mts');
+    await serveDevice({devices,reader:{net,client:client as PublicClient,openNote:appEngine.openNote},
+      inputs,deposits,recipient:recipient.tag,relay:deps.relay!,path:pathOf,raw,
+      unlock:async()=>passkeyFixture.slice(),fetchBackup:async id=>id===recovery.id?remote:null});
+  } else if (process.argv.includes('--native')) {
     const { channel, linkMessage } = await import('../src/money/device/channel');
     const { publicPart } = await import('../src/lib/phoneProtocol');
     const { selection, fundMirror, readMirror, watchMirror } = await import('../src/money/device/mirror');

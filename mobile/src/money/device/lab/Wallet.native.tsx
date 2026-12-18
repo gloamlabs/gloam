@@ -1,0 +1,352 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { formatUnits } from 'viem';
+import { useFonts } from 'expo-font';
+import { ProverHost } from '../../prover/ProverHost';
+import { openLab, type Lab, type Summary } from './session.native';
+
+const base = require('../../../../assets/chains/base.png');
+const coin = require('../../../../assets/tokens/usdc.png');
+const format = (units: string) => formatUnits(BigInt(units), 6);
+const ink = '#121316',
+  indigo = '#3B3766';
+function Button({
+  label,
+  action,
+  secondary = false,
+  disabled = false,
+}: {
+  label: string;
+  action: () => void;
+  secondary?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={action}
+      style={({ pressed }) => [s.button, secondary && s.alt, { opacity: pressed || disabled ? 0.5 : 1 }]}
+    >
+      <Text style={[s.action, secondary && { color: ink }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export default function TestWallet() {
+  const [fonts, error] = useFonts({
+    Aeonik: require('../../../../assets/fonts/Aeonik-Regular.ttf'),
+    Medium: require('../../../../assets/fonts/Aeonik-Medium.ttf'),
+  });
+  if (!fonts && !error) return null;
+  return (
+    <SafeAreaProvider>
+      <Home />
+      <ProverHost />
+    </SafeAreaProvider>
+  );
+}
+
+function Home() {
+  const [recipient, setRecipient] = useState('');
+  const [state, set] = useState<Summary>();
+  const [stage, show] = useState<'locked' | 'home' | 'review'>('locked');
+  const [busy, working] = useState('');
+  const [message, notice] = useState('');
+  const [stale, delay] = useState(false);
+  const [expanded, expand] = useState(false);
+  const [covered, cover] = useState(false);
+  const epoch = useRef(0),
+    lab = useRef<Lab | null>(null),
+    block = useRef(false);
+  const endSession = useCallback(() => {
+    epoch.current++;
+    lab.current?.close();
+    lab.current = null;
+    block.current = false;
+  }, []);
+  const lock = useCallback(() => {
+    endSession();
+    show('locked');
+    working('');
+    notice('');
+    set(undefined);
+    setRecipient('');
+    expand(false);
+    delay(false);
+  }, [endSession]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (phase) => {
+      cover(phase !== 'active');
+      if (phase === 'background') lock();
+    });
+    return () => {
+      sub.remove();
+      endSession();
+    };
+  }, [endSession, lock]);
+  useEffect(() => {
+    if (stage !== 'home' || busy || covered) return;
+    const current = lab.current;
+    let stopped = false,
+      running = false;
+    const sync = async () => {
+      if (!current || running || block.current) return;
+      running = true;
+      try {
+        const next = await current.refresh();
+        if (!stopped && !block.current) {
+          set(next);
+          delay(false);
+        }
+      } catch {
+        if (!stopped && !block.current) delay(true);
+      } finally {
+        running = false;
+      }
+    };
+    const timer = setInterval(() => void sync(), 10000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [stage, busy, covered]);
+  const pending = state?.pending[0];
+  const to = pending?.recipient ?? recipient;
+  const units = pending?.units ?? '100000';
+  async function unlock() {
+    if (block.current) return;
+    block.current = true;
+    const mine = ++epoch.current;
+    working('Opening test wallet…');
+    notice('');
+    try {
+      const opened = await openLab(() => mine === epoch.current);
+      if (mine !== epoch.current) {
+        opened.close();
+        return;
+      }
+      lab.current = opened;
+      setRecipient(opened.recipient);
+      set(opened.initial);
+      show('home');
+      delay(false);
+    } catch (e) {
+      if (mine === epoch.current)
+        notice(
+          e instanceof Error && /^(Set up Face ID|Unlock cancelled|Connect your phone)/.test(e.message)
+            ? e.message
+            : 'Couldn’t open the test wallet. Keep your Mac on the same Wi-Fi and allow Local Network access.',
+        );
+    } finally {
+      if (mine === epoch.current) {
+        block.current = false;
+        working('');
+      }
+    }
+  }
+  async function pay() {
+    const current = lab.current,
+      mine = epoch.current;
+    if (!current || block.current || stage !== 'review') return;
+    block.current = true;
+    working(pending ? 'Checking saved payment…' : 'Preparing private payment…');
+    notice('');
+    let confirmed = false;
+    try {
+      const result = await current.pay(units, pending?.id);
+      confirmed = result.landed === result.count;
+      if (mine === epoch.current)
+        notice(result.memosPending ? 'Payment confirmed. Delivery pending.' : 'Test payment confirmed.');
+    } catch (e) {
+      if (mine === epoch.current)
+        notice(
+          e instanceof Error && e.message === 'Payment cancelled'
+            ? 'Payment cancelled.'
+            : 'Check activity before trying again.',
+        );
+    } finally {
+      try {
+        const next = await current.refresh();
+        if (mine === epoch.current) {
+          set(next);
+          delay(false);
+        }
+      } catch {
+        if (mine === epoch.current) {
+          delay(true);
+          notice(confirmed ? 'Confirmed. Waiting for sync.' : 'Reconnect to check this payment.');
+        }
+      }
+      if (mine === epoch.current) {
+        working('');
+        block.current = false;
+        show('home');
+        expand(false);
+      }
+    }
+  }
+  const review = stage === 'review';
+  return (
+    <SafeAreaView style={s.safe}>
+      <ScrollView contentContainerStyle={s.page} contentInsetAdjustmentBehavior="never">
+        <View style={s.row}>
+          <View style={s.pill}>
+            <Image source={base} style={s.mark} />
+            <Text style={s.label}>Base Sepolia · Local test</Text>
+          </View>
+          {stage !== 'locked' && (
+            <Pressable accessibilityRole="button" onPress={lock} hitSlop={10}>
+              <Text style={s.label}>Lock</Text>
+            </Pressable>
+          )}
+        </View>
+        {stage === 'locked' ? (
+          <View style={s.lock}>
+            <Text style={s.big}>Gloam</Text>
+            <Text style={s.copy}>
+              Use Face ID to open the test wallet paired with your Mac. Only test USDC is available.
+            </Text>
+            <Button label="Unlock with Face ID" action={unlock} disabled={!!busy} />
+          </View>
+        ) : (
+          <>
+            <Text style={[s.copy, { marginTop: 48 }]}>{review ? 'Review payment' : 'Private balance'}</Text>
+            <Text style={s.big} numberOfLines={1} adjustsFontSizeToFit>
+              {format(review ? units : state!.units)} <Text style={s.unit}>USDC</Text>
+            </Text>
+            {review && to ? (
+              <View>
+                <Text style={s.label}>Test recipient</Text>
+                <Text selectable style={s.copy}>
+                  {expanded ? to : to.slice(0, 18) + '…' + to.slice(-10)}
+                </Text>
+                <Pressable hitSlop={8} onPress={() => expand(!expanded)}>
+                  <Text style={s.label}>{expanded ? 'Collapse' : 'Show full address'}</Text>
+                </Pressable>
+                <Button
+                  disabled={!!busy}
+                  label={pending ? 'Resume with Face ID' : 'Confirm with Face ID'}
+                  action={pay}
+                />
+                <Button
+                  disabled={!!busy}
+                  secondary
+                  label="Cancel"
+                  action={() => {
+                    expand(false);
+                    show('home');
+                  }}
+                />
+              </View>
+            ) : (
+              <View>
+                <Text style={s.copy}>
+                  {stale
+                    ? 'Sync paused · Last known balance'
+                    : pending
+                      ? 'Saved payment · Review before continuing'
+                      : 'Test funds only'}
+                </Text>
+                <Button
+                  disabled={!!busy || stale || (!pending && BigInt(state!.units) < 100000n)}
+                  label={pending ? 'Review saved payment' : 'Send 0.1 test USDC'}
+                  action={() => {
+                    notice('');
+                    show('review');
+                  }}
+                />
+              </View>
+            )}
+          </>
+        )}
+        {!!busy && (
+          <View style={s.pill}>
+            <ActivityIndicator color={indigo} />
+            <Text style={s.label}>{busy}</Text>
+          </View>
+        )}
+        {!!message && (
+          <Text accessibilityLiveRegion="polite" style={s.copy}>
+            {message}
+          </Text>
+        )}
+        {stage === 'home' && state && (
+          <>
+            <Text style={s.title}>Activity</Text>
+            {state.events.map((event) => (
+              <View key={event.id} style={s.item}>
+                <View>
+                  <Image style={s.icon} source={coin} />
+                  <Image style={s.badge} source={base} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.label}>
+                    {event.kind === 'send'
+                      ? 'Private payment'
+                      : event.kind === 'deposit'
+                        ? 'Deposit'
+                        : event.kind}
+                  </Text>
+                  <Text style={s.small}>
+                    {event.status} ·{' '}
+                    {new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </Text>
+                </View>
+                <Text style={s.label}>{format(event.units)} USDC</Text>
+              </View>
+            ))}
+          </>
+        )}
+      </ScrollView>
+      {covered && <View style={[StyleSheet.absoluteFill, { backgroundColor: '#F4F3EF' }]} />}
+    </SafeAreaView>
+  );
+}
+const s = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#F4F3EF' },
+  page: { padding: 22, flexGrow: 1, paddingBottom: 50 },
+  lock: { flex: 1, justifyContent: 'center', paddingBottom: 72 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  pill: {
+    backgroundColor: '#fff',
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: 30,
+    marginVertical: 12,
+  },
+  label: { fontFamily: 'Medium', color: ink, fontSize: 16 },
+  small: { fontFamily: 'Aeonik', color: '#62626D', fontSize: 14, marginTop: 5 },
+  mark: { height: 18, width: 18, borderRadius: 5 },
+  copy: { fontFamily: 'Aeonik', fontSize: 17, lineHeight: 24, color: '#585864', marginVertical: 12 },
+  big: { fontFamily: 'Medium', fontSize: 46, color: ink, letterSpacing: -1.8, marginBottom: 14 },
+  unit: { fontSize: 26, color: '#656472' },
+  title: { fontFamily: 'Medium', fontSize: 22, marginTop: 38, color: ink, marginBottom: 10 },
+  button: { paddingVertical: 18, alignItems: 'center', backgroundColor: ink, borderRadius: 36, marginTop: 16 },
+  alt: { backgroundColor: '#E6E5E1' },
+  action: { fontFamily: 'Medium', color: '#fff', fontSize: 17 },
+  item: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 15,
+    paddingVertical: 17,
+    borderBottomColor: '#DDDCD9',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  icon: { height: 40, width: 40, borderRadius: 20 },
+  badge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 18,
+    height: 18,
+    borderWidth: 2,
+    borderColor: '#F4F3EF',
+    borderRadius: 6,
+  },
+});
