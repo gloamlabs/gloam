@@ -1,24 +1,27 @@
 // An opt-in, short-lived testnet channel. Never use a backup key or v1
 // view grant here. The endpoints agree on fresh device keys and a wallet
 // signature. The transport stores only versioned, authenticated ciphertext.
+import { manifest } from './scopes';
 import { gcm } from '@noble/ciphers/aes.js';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { Buffer } from 'buffer';
-import { recoverMessageAddress, type Hex } from 'viem';
+import { formatUnits, recoverMessageAddress, type Hex } from 'viem';
 import { bytes, digest, hex, publicPart, shared } from '../../lib/phoneProtocol';
 import { randomBytes } from '../vault/random';
 import type { BackupServer } from '../backupWrite';
-import { chainId, pool, type Session, type Action } from './approval';
+import { keysFromSecret, type RecoveryKeys } from '../recovery';
+import { chainId, pool, usdc, type Session, type Action } from './approval';
 
-export type Pair = Session & { browser: string; expires: number };
+export type Selection = Readonly<{ units: string; commitments: string }>;
+export type Pair = Session & { browser: string; expires: number; native?: Selection; portfolio?: true };
 export type SignedPair = { pair: Pair; signature: Hex };
 const text = (s: string) => new TextEncoder().encode(s);
 const word = /^[0-9a-f]{64}$/;
 export function linkMessage(pair: Pair) {
   const { device, browser, owner, wallet, expires } = pair;
   if (
-    ![device, browser, wallet].every((v) => word.test(v)) ||
+    ![device, browser, wallet].every((v) => typeof v === 'string' && word.test(v)) ||
     browser === device ||
     !/^0x[a-f0-9]{40}$/.test(owner) ||
     !Number.isSafeInteger(expires) ||
@@ -26,9 +29,48 @@ export function linkMessage(pair: Pair) {
     expires > Date.now() + 86400000
   )
     throw Error('Invalid device session');
+  if (pair.portfolio !== undefined && pair.portfolio !== true) throw Error('Invalid sync permission');
+  const sync = pair.portfolio
+    ? [
+        'Sync balances and activity both ways on Base Sepolia, Ethereum Sepolia, Robinhood testnet and Tempo Moderato.',
+        'Display assets ' + manifest,
+      ]
+    : [];
+  if (pair.native !== undefined) {
+    const selection = pair.native;
+    if (
+      !selection ||
+      typeof selection.units !== 'string' ||
+      !/^[1-9]\d{0,36}$/.test(selection.units) ||
+      typeof selection.commitments !== 'string' ||
+      !word.test(selection.commitments)
+    )
+      throw Error('Invalid device selection');
+    return [
+      'Gloam Wallet • Native spending v1 • Spend only on Base Sepolia testnet',
+      'Give this device spending access to ' +
+        formatUnits(BigInt(selection.units), 6) +
+        ' test USDC and its change.',
+      'The phone can pay without browser approval. Copied notes can still be spent after disconnect or expiry.',
+      'Only approve your own device. Check the device identifier on your phone.',
+      ...sync,
+      'Device ' + device,
+      'Browser ' + browser,
+      'Account ' + owner,
+      'Wallet ' + wallet,
+      'Chain ' + chainId,
+      'Vault ' + pool,
+      'Token ' + usdc,
+      'Selected notes ' + selection.commitments,
+      'Sync ends ' + new Date(expires).toISOString(),
+    ].join('\n');
+  }
   return [
-    'Gloam Wallet • Base Sepolia testnet only',
+    pair.portfolio
+      ? 'Gloam Wallet • Testnet sync • Payments only on Base Sepolia'
+      : 'Gloam Wallet • Base Sepolia testnet only',
     'Sync private activity with this device. Each payment requires a separate approval.',
+    ...sync,
     owner,
     wallet,
     device,
@@ -48,7 +90,9 @@ export async function channel(input: {
   server: BackupServer;
 }) {
   const { server, active, role, expected } = input;
-  const pair = Object.freeze({ ...input.grant.pair });
+  const copy = { ...input.grant.pair };
+  if (copy.native !== undefined) copy.native = Object.freeze({ ...copy.native });
+  const pair = Object.freeze(copy);
   const message = linkMessage(pair);
   const signer = await recoverMessageAddress({ message, signature: input.grant.signature });
   if (
@@ -72,6 +116,34 @@ export async function channel(input: {
     const derive = (label: string) =>
       hkdf(sha256, root, bytes(id), text('Gloam Wallet/testnet/v1/' + name + '/' + label), 32);
     return { slot: hex(derive('slot')), write: hex(derive('write')), key: derive('key') };
+  }
+  // A separate, temporary backup for this grant only. No passkey, receive
+  // key or ordinary wallet storage identifiers are shared with the phone.
+  async function withMirror<T>(fn: (keys: RecoveryKeys, server: BackupServer) => Promise<T>) {
+    if (!pair.native) throw Error('Native spending requires a new grant');
+    const seed = credentials('native-v1/notes').key;
+    const keys = keysFromSecret(seed);
+    seed.fill(0);
+    const name = 'native-v1/mirror';
+    try {
+      const result = await fn(keys, {
+        get: async (slot) => {
+          if (slot !== keys.id) throw Error('Wrong device backup');
+          const { n, value } = await read<string>(name);
+          return value === null ? null : { c: value, n, t: 0 };
+        },
+        put: async (b) => {
+          if (b.id !== keys.id || b.write !== keys.write) throw Error('Wrong device backup');
+          return (await put(name, b.n - 1, b.c))
+            ? { status: 200, data: { n: b.n, t: Date.now() } }
+            : { status: 409 };
+        },
+      });
+      check();
+      return result;
+    } finally {
+      keys.key.fill(0);
+    }
   }
   const high = new Map<string, number>();
   async function read<T>(name: string) {
@@ -163,6 +235,7 @@ export async function channel(input: {
     check,
     read,
     put,
+    withMirror,
     reserve,
     send,
     receive,

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { testDevices } from './device-test-kit.mts';
 import { activity, eventId, type Event } from '../src/money/device/activity';
-import { readBalance, publishBalance } from '../src/money/device/balance';
-import { channel } from '../src/money/device/channel';
+import { testScopes } from '../src/money/device/scopes';
+import { readBalance, publishBalance, portfolio } from '../src/money/device/balance';
+import { channel, linkMessage } from '../src/money/device/channel';
 import { approvalMessage, approvedRelay, chainId, pool, usdc, type Part } from '../src/money/device/approval';
 import { requestPayment } from '../src/money/device/payment';
 import { unlockTestNotes } from '../src/money/device/browserWallet';
@@ -18,6 +19,47 @@ globalThis.fetch = async () => {
 const { web, phone, owner, identity, sign, lock, base, phoneKey, db, mobile } = await testDevices();
 const { pair } = web;
 const word = (a: string) => ('0x' + a.repeat(64)) as Hex;
+// An old channel cannot opt itself in, even with the same EVM owner and wallet.
+await assert.rejects(
+  phone.withMirror(async () => undefined),
+  /new grant/,
+);
+const native = { units: '1000000', commitments: 'e'.repeat(64) };
+const nativePair = { ...pair, native };
+assert.throws(() => linkMessage({ ...pair, native: { ...native, units: '-1' } }));
+assert.throws(() => linkMessage({ ...pair, native: { ...native, commitments: 'x' } }));
+await assert.rejects(
+  channel({ ...base, role: 'device', secret: phoneKey, grant: { ...base.grant, pair: nativePair } }),
+);
+const signed = await sign(linkMessage(nativePair));
+for (const changed of [
+  pair,
+  { ...pair, native: { ...native, units: '2000000' } },
+  { ...pair, native: { ...native, commitments: '0'.repeat(64) } },
+]) {
+  await assert.rejects(
+    channel({ ...base, role: 'device', secret: phoneKey, grant: { signature: signed, pair: changed } }),
+  );
+}
+const dedicated = await channel({
+  ...base,
+  role: 'device',
+  secret: phoneKey,
+  grant: { signature: signed, pair: nativePair },
+});
+assert.notEqual(dedicated.id, phone.id);
+assert.ok(Object.isFrozen(dedicated.pair.native));
+await dedicated.withMirror(async (k, server) => {
+  assert.equal(await server.get(k.id), null);
+  await assert.rejects(server.get('another-wallet'));
+  const record = { id: k.id, write: k.write, c: 'isolated', v: 2 as const, n: 1 };
+  assert.equal((await server.put(record)).status, 200);
+  assert.equal((await server.put(record)).status, 409);
+});
+assert.equal((await phone.read('native-v1/mirror')).value, null);
+dedicated.close();
+await assert.rejects(dedicated.withMirror(async () => undefined));
+console.log('ok native scope, version conflicts, consent, isolation and closure');
 const different = { ...pair, wallet: 'a'.repeat(64) };
 await assert.rejects(channel({ ...base, role: 'device', secret: phoneKey, expected: different }));
 await assert.rejects(channel({ ...base, role: 'device', secret: randomBytes(32) }));
@@ -169,6 +211,91 @@ const rows: Event[] = Array.from({ length: 5000 }, (_, i) => ({
   status: 'saved',
   at: 1 + i,
 }));
+{
+  assert.throws(() => portfolio(phone));
+  await assert.rejects(
+    channel({
+      ...base,
+      role: 'device',
+      secret: phoneKey,
+      grant: { ...base.grant, pair: { ...pair, portfolio: true } },
+    }),
+  );
+  const linked = await testDevices({ portfolio: true });
+  const a = portfolio(linked.web),
+    b = portfolio(linked.phone);
+  const reports = testScopes.map((scope, index) => ({ ...snapshot, ...scope, units: String(index + 1) }));
+  assert.equal(new Set(reports.map((r) => r.chainId)).size, 4);
+  const entries = testScopes.map((scope) => ({ ...rows[1], ...scope, id: eventId('link', 'same-ref', scope) }));
+  const empty = { snapshots: [], events: [] };
+  await Promise.all([
+    a.sync({ snapshots: reports.slice(0, 8), events: entries.slice(0, 8) }),
+    b.sync({ snapshots: reports.slice(8), events: entries.slice(8) }),
+  ]);
+  const initial = await a.sync(empty);
+  assert.equal(initial.balances.length, testScopes.length);
+  assert.equal(initial.events.length, testScopes.length);
+  assert.deepEqual(await b.sync(empty), initial);
+  const fresh = { ...reports[1], block: 45, units: '7', observed: Date.now() };
+  await b.sync({ snapshots: [fresh], events: [{ ...entries[1], status: 'used' }] });
+  const updated = await a.sync({ snapshots: reports, events: entries });
+  assert.equal(updated.events.filter((e) => e.status === 'used').length, 1);
+  assert.equal(updated.balances.filter((e) => !e.stale).length, 1);
+  assert.deepEqual(updated, await portfolio(await linked.mobile()).sync(empty));
+  await assert.rejects(a.sync({ snapshots: [{ ...fresh, units: '8' }], events: [] }));
+  await assert.rejects(a.sync({ snapshots: [{ ...fresh, chainId: 8453 }], events: [] }));
+  await assert.rejects(a.sync({ snapshots: [{ ...fresh, asset: usdc }], events: [] }));
+  await assert.rejects(b.sync({ snapshots: [], events: [{ ...entries[1], id: entries[0].id }] }));
+  await assert.rejects(activity(phone).sync([entries[1]]));
+  await assert.rejects(linked.phone.withMirror(async () => undefined));
+  // Two independent clocks, one transient read failure and no manual sync.
+  await new Promise<void>((resolve, reject) => {
+    let failures = 0;
+    let receivedOnWeb = false;
+    let receivedOnPhone = false;
+    const timeout = setTimeout(() => {
+      finish();
+      reject(Error('Portfolio did not converge'));
+    }, 3000);
+    function finish() {
+      clearTimeout(timeout);
+      stopWeb();
+      stopPhone();
+      if (receivedOnWeb && receivedOnPhone && failures === 1) resolve();
+      else reject(Error('Unexpected sync result'));
+    }
+    const stopWeb = a.follow(
+      async () => {
+        if (!failures) throw Error('Offline');
+        return { snapshots: [{ ...fresh, block: 46, units: '4' }], events: [] };
+      },
+      (result) => {
+        receivedOnWeb = result.events.some((e) => e.id === entries[2].id && e.status === 'used');
+        if (receivedOnWeb && receivedOnPhone) finish();
+      },
+      () => {
+        failures++;
+      },
+      10,
+    );
+    const stopPhone = b.follow(
+      async () => ({ snapshots: [], events: [{ ...entries[2], status: 'used' as const }] }),
+      (result) => {
+        receivedOnPhone = result.balances.some((e) => e.snapshot.block === 46 && e.snapshot.units === '4');
+        if (receivedOnWeb && receivedOnPhone) finish();
+      },
+      () => {
+        failures++;
+      },
+      10,
+    );
+  });
+  linked.lock();
+  await assert.rejects(a.sync(empty));
+  console.log(
+    'ok four testnets, unique asset/vault history, simultaneous updates, stale and conflicting readings',
+  );
+}
 const browser = activity(web),
   device = activity(phone);
 await Promise.all([browser.sync(rows.slice(0, 2500)), device.sync(rows.slice(2500))]);

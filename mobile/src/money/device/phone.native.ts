@@ -8,15 +8,25 @@ import { randomBytes } from '../vault/random';
 import type { RelayServer } from '../spend';
 import type { BackupServer } from '../backupWrite';
 import { channel, type SignedPair, type Channel } from './channel';
+import { asyncStorage } from '../vault/notes';
+import { nativePayments, type NativePorts } from './nativePayments';
+import { portfolio } from './balance';
+import { watchMirror } from './mirror';
 import { deviceRelay } from './payment';
 import { requestId, type Request } from './approval';
 import { activity, type Event } from './activity';
 
 // Isolated credential. Never replace a view grant, a recovery key, or a
 // different phone's key. Only a user-initiated link may create a new one.
-export function testPhone(owner: string, receiveAddress: string, unlocked: () => boolean) {
+export function testPhone(
+  owner: string,
+  receiveAddress: string,
+  unlocked: () => boolean,
+  mode: 'review' | 'native' = 'review',
+) {
   const wallet = digest(receiveAddress);
-  const storage = createNativeKeyStore('gloam.testnet.device.v1.' + digest(owner + '/' + wallet));
+  const scope = mode === 'native' ? 'gloam.testnet.device.native.v1.' : 'gloam.testnet.device.v1.';
+  const storage = createNativeKeyStore(scope + digest(owner + '/' + wallet));
   let current: Channel | undefined;
   let epoch = 0;
   const active = () => unlocked() && AppState.currentState === 'active';
@@ -42,6 +52,7 @@ export function testPhone(owner: string, receiveAddress: string, unlocked: () =>
   }
   async function connect(grant: SignedPair, server: BackupServer) {
     check();
+    if ((mode === 'native') !== (grant.pair.native !== undefined)) throw Error('Choose the correct pairing mode');
     const turn = ++epoch;
     current?.close();
     const key = await storage.get();
@@ -79,25 +90,7 @@ export async function confirmPayment(c: Channel, r: Request, relay: RelayServer)
     c,
     r,
     async (details) => {
-      if (!(await LocalAuthentication.hasHardwareAsync()) || !(await LocalAuthentication.isEnrolledAsync()))
-        return false;
-      c.check();
-      const result = await whilePrompting(() =>
-        LocalAuthentication.authenticateAsync({
-          promptMessage:
-            'Send ' +
-            formatUnits(BigInt(details.units), 6) +
-            ' test USDC to ' +
-            details.recipient.slice(0, 12) +
-            '…' +
-            details.recipient.slice(-8) +
-            ' on Base Sepolia',
-          cancelLabel: 'Cancel',
-          biometricsSecurityLevel: 'strong',
-          disableDeviceFallback: true,
-        }),
-      );
-      return result.success && original === requestId(details);
+      return (await biometric(c, details)) && original === requestId(details);
     },
     relay,
   );
@@ -110,10 +103,20 @@ export function followOnPhone(
   failed: () => void,
 ) {
   const journal = activity(c);
+  return inForeground(() => journal.follow(local, apply, failed));
+}
+
+type FollowPortfolio = ReturnType<typeof portfolio>['follow'];
+export function followTestNetworks(c: Channel, ...args: Parameters<FollowPortfolio>) {
+  const sync = portfolio(c);
+  return inForeground(() => sync.follow(...args));
+}
+
+function inForeground(start: () => () => void) {
   let stop: (() => void) | undefined;
   const update = () => {
     stop?.();
-    stop = AppState.currentState === 'active' ? journal.follow(local, apply, failed) : undefined;
+    stop = AppState.currentState === 'active' ? start() : undefined;
   };
   const sub = AppState.addEventListener('change', update);
   update();
@@ -121,4 +124,45 @@ export function followOnPhone(
     sub.remove();
     stop?.();
   };
+}
+
+async function biometric(c: Channel, details: Readonly<Request>) {
+  c.check();
+  if (!(await LocalAuthentication.hasHardwareAsync()) || !(await LocalAuthentication.isEnrolledAsync()))
+    return false;
+  c.check();
+  const result = await whilePrompting(() =>
+    LocalAuthentication.authenticateAsync({
+      promptMessage:
+        'Send ' +
+        formatUnits(BigInt(details.units), 6) +
+        ' test USDC to ' +
+        details.recipient.slice(0, 12) +
+        '…' +
+        details.recipient.slice(-8) +
+        ' on Base Sepolia',
+      cancelLabel: 'Cancel',
+      biometricsSecurityLevel: 'strong',
+      disableDeviceFallback: true,
+    }),
+  );
+
+  c.check();
+  return result.success;
+}
+
+// Only a new spending grant may construct this adapter. Keep native backing
+// stores out of preview, view-only and ordinary wallet namespaces.
+export function openNativeTestWallet(c: Channel, ports: Omit<NativePorts, 'confirm' | 'keys' | 'blobs'>) {
+  const keys = createNativeKeyStore('gloam.testnet.native.journal.' + c.id);
+  const payments = nativePayments(c, {
+    ...ports,
+    keys,
+    blobs: asyncStorage(),
+    confirm: (details) => biometric(c, details),
+  });
+  function follow(apply: Parameters<typeof watchMirror>[3], failed: () => void) {
+    return inForeground(() => watchMirror(c, ports, payments.localEvents, apply, failed));
+  }
+  return { send: payments.send, resume: payments.resume, pending: payments.pending, follow };
 }

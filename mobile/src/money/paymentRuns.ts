@@ -57,12 +57,14 @@ function positive(s: string): bigint {
   requireThat(/^[1-9][0-9]*$/.test(s), 'Invalid payment amount');
   return BigInt(s);
 }
-function validate(r: NewPaymentRun) {
+function validate(r: NewPaymentRun, single: boolean) {
   requireThat(/^[0-9a-f]{32}$/.test(r.id) && address.test(r.account), 'Invalid payment identity');
   requireThat(Number.isSafeInteger(r.chainId) && r.chainId > 0 && address.test(r.pool) && address.test(r.asset), 'Invalid payment network');
   requireThat(r.recipient.length > 0 && Number.isSafeInteger(r.createdAt) && r.createdAt > 0, 'Invalid recipient or creation time');
   requireThat(r.recipientTag === undefined || (typeof r.recipientTag === 'string' && /^gloamr[123]\./.test(r.recipientTag)), 'Invalid saved recipient');
-  requireThat(r.parts.length >= 2 && r.parts.length <= 5, 'A split payment needs two to five parts');
+  if (single) requireThat(r.chainId === 84532 && same(r.pool, '0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c') &&
+    same(r.asset, '0x036cbd53842c5426634e7929541ec2318f3dcf7e'), 'Wrong device test vault');
+  requireThat((single && r.parts.length === 1) || (r.parts.length >= 2 && r.parts.length <= 5), 'A split payment needs two to five parts');
   const seen = new Set<string>();
   const commitments = new Set<string>();
   let sum = 0n;
@@ -103,10 +105,11 @@ const reservation = (r: Pick<PaymentRun, 'chainId' | 'pool'>, p: PreparedPayment
  * AAD includes the account, so copying another account's ciphertext cannot open it.
  * Serialization is shared across store instances, not just one mounted screen.
  */
-export function createPaymentRunStore(account: string, keys: KeyStore, blobs: BlobStore): PaymentRunStore {
+export function createPaymentRunStore(account: string, keys: KeyStore, blobs: BlobStore, mode?: 'device-testnet'): PaymentRunStore {
   account = account.toLowerCase();
   requireThat(address.test(account), 'Invalid payment account');
-  const slot = `gloam.payment-runs.v1:${account}`;
+  const single = mode === 'device-testnet';
+  const slot = single ? `gloam.device-runs.testnet.v1:${account}` : `gloam.payment-runs.v1:${account}`;
   const aad = new TextEncoder().encode(slot);
   async function key() {
     const k = await keys.get();
@@ -144,7 +147,7 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     const data = JSON.parse(text) as { v: number; runs: PaymentRun[] };
     requireThat(data.v === 1 && Array.isArray(data.runs), 'Invalid payment recovery format');
     for (const r of data.runs) {
-      validate(r); requireThat(r.v === 1 && r.account === account, 'Wrong payment account');
+      validate(r, single); requireThat(r.v === 1 && r.account === account, 'Wrong payment account');
       for (const p of r.parts) if (p.memoScan !== undefined) {
         requireThat(p.state === 'landed' && /^(0|[1-9][0-9]*)$/.test(p.memoFromBlock ?? '')
           && /^(0|[1-9][0-9]*)$/.test(p.memoScan.block) && word.test(p.memoScan.hash)
@@ -188,7 +191,7 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
       // Snapshot before queueing, so the caller cannot alter a pending save.
       const r = JSON.parse(JSON.stringify(input)) as NewPaymentRun;
       return serial(slot, async () => {
-      validate(r); requireThat(same(r.account, account), 'Wrong payment account');
+      validate(r, single); requireThat(same(r.account, account), 'Wrong payment account');
       const held = await read();
       requireThat(!held.some(x => x.id === r.id), 'Payment already exists; resume its saved run');
       const reserved = new Set(held.filter(x => !x.cancelled).flatMap(x => x.parts.map(p => reservation(x, p))));

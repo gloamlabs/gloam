@@ -215,12 +215,6 @@ try {
     units:n.amountWei,kind:'deposit' as const,status:'confirmed' as const}));
   await onWeb.sync(deposits);
   assert.deepEqual((await onPhone.sync([])).map(e=>e.id).sort(),deposits.map(e=>e.id).sort());
-  const requested=await requestPayment(devices.phone,recipient.tag,'6000000');
-  const plan = await planPrivateSend({ notes: inputs, net, token: net.stables[0], amountWei: 6_000_000n,
-    to: recipient.tag, owner, engine, client: client as PublicClient, spent, payNote: 'Local fork recovery test' });
-  assert.ok(isMultiSend(plan)); assert.equal(plan.parts.length, 2); assert.ok(plan.dryRun.ok, plan.dryRun.detail ?? 'dry run failed');
-  console.log('ok real 4 + 3 -> 6 + 1 payment proofs and contract dry runs');
-
   const passkeyFixture = new Uint8Array(randomBytes(32));
   const local = memoryStore(), recovery = keysFromSecret(passkeyFixture);
   const notes = createNoteStore(owner, local.keys, local.blobs);
@@ -256,6 +250,119 @@ try {
       return { hash: receipt.transactionHash };
     } },
   };
+  if (process.argv.includes('--native')) {
+    const { channel, linkMessage } = await import('../src/money/device/channel');
+    const { publicPart } = await import('../src/lib/phoneProtocol');
+    const { selection, fundMirror, readMirror, watchMirror } = await import('../src/money/device/mirror');
+    const { nativePayments } = await import('../src/money/device/nativePayments');
+    const { executeSend } = await import('../src/money/spend');
+    const reader = { net, client: client as PublicClient, openNote: appEngine.openNote };
+    const browserKey = randomBytes(32), mobileKey = randomBytes(32);
+    const pair = { ...devices.web.pair, device: publicPart(mobileKey), browser: publicPart(browserKey), native: selection(inputs) };
+    const grant = { pair, signature: await devices.sign(linkMessage(pair)) };
+    const session = { grant, server: devices.server, active: () => true, expected: pair };
+    const browser = () => channel({ ...session, role: 'browser', secret: browserKey });
+    const phone = () => channel({ ...session, role: 'device', secret: mobileKey });
+    const web = await browser();
+    await assert.rejects(readMirror(web,reader),/Awaiting device funding/);
+    await assert.rejects(fundMirror(web,reader,[inputs[0].commitment],async()=>passkeyFixture.slice(),async()=>remote),/Selected notes changed/);
+    const source = remote.c;
+    let unlocks = 0;
+    await fundMirror(web, reader, inputs.map(n => n.commitment), async () => {
+      unlocks++;
+      return passkeyFixture.slice();
+    }, async id => id === recovery.id ? remote : null);
+    await activity(web).sync(deposits);
+    web.close();
+    assert.equal(Array.from(devices.db.values()).some(r=>inputs.some(n=>r.c.includes(n.secret))),false);
+    const localPhone = memoryStore();
+    let unlocked = false;
+    let device = await phone();
+    const create = () => nativePayments(device, {
+      ...reader, engine, relay: deps.relay!, ...localPhone,
+      confirm: async r => unlocked && r.recipient === recipient.tag,
+    });
+    let wallet = create();
+    await assert.rejects(readMirror(device,{...reader,net:{...net,chainId:8453}}), /Wrong native test vault/);
+    await assert.rejects(readMirror(device,{...reader,net:{...net,pool:USDC}}), /Wrong native test vault/);
+    await assert.rejects(readMirror(device,{...reader,openNote:async()=>({commitment:toHex(0n,{size:32}),nullifier:toHex(0n,{size:32})})}),/does not match/);
+    assert.equal((await readMirror(device, reader)).units, '7000000');
+    await assert.rejects(wallet.send(recipient.tag, '6000000'), /cancelled/);
+    assert.equal(transfers, 0);
+    assert.equal((await wallet.pending()).length, 0);
+    unlocked = true;
+    await assert.rejects(wallet.send(recipient.tag, '6000000'), /Injected lost transfer reply/);
+    assert.equal(transfers, 1);
+    device.close();
+    device = await phone();
+    wallet = create();
+    await assert.rejects(wallet.send(recipient.tag,'250000'),/saved payment/);
+    const pending = await wallet.pending();
+    assert.equal(pending.length, 1);
+    const recovered = await wallet.resume(pending[0].id);
+    assert.equal(recovered.paidWei, '6000000');
+    assert.equal(recovered.memosPending, 1);
+    assert.equal((await wallet.resume(pending[0].id)).memosPending, 0);
+    assert.equal((await readMirror(device, reader)).units, '1000000');
+    assert.equal(transfers, 2);
+    assert.equal(memos, 2);
+    device.close();
+    device = await phone();
+    wallet = create();
+    const again = await wallet.send(recipient.tag, '250000');
+    assert.equal(again.paidWei, '250000');
+    assert.equal(again.memosPending, 0);
+    assert.equal((await wallet.pending()).length, 0);
+    assert.equal(transfers, 3);
+    assert.equal(memos, 3);
+    assert.equal(unlocks, 1);
+    console.log('ok native split + single payment with browser closed, cancelled prompt, restart, lost transfer and memo replies');
+    const returned = await browser();
+    const reopened = await readMirror(returned, reader);
+    assert.equal(reopened.units, '750000');
+    const webJournal = activity(returned);
+    const merged = await webJournal.sync([]);
+    assert.equal(merged.filter(x => x.kind === 'send' && x.status === 'confirmed').length, 2);
+    const back = await planPrivateSend({notes:reopened.notes,net,token:net.stables[0],amountWei:100000n,
+      to:recipient.tag,owner,engine,client:reader.client,spent});
+    assert.ok(!isMultiSend(back));
+    const result = await returned.withMirror((keys, backup) => executeSend(back, {...deps, keys, backup}));
+    await webJournal.sync([{id:eventId('send',result.hash),chainId,pool,asset:usdc,at:Date.now(),
+      units:'100000',kind:'send',status:'confirmed'}]);
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => { stop(); reject(Error('No automatic update')); }, 20000);
+      const stop = watchMirror(device,reader,wallet.localEvents,snapshot=>{
+        clearTimeout(timeout); stop();
+        if(snapshot.units==='650000' && snapshot.events.length===5) resolve();
+        else reject(Error('Wrong two-way balance or history'));
+      },()=>{clearTimeout(timeout);stop();reject(Error('Refresh failed'));});
+    });
+    assert.equal((await readMirror(returned,reader)).units,'650000');
+    assert.equal(transfers,4);
+    assert.equal(memos,4);
+    assert.equal(remote.c,source);
+    const logs=await client.getLogs({address:MEMO,event:memoAbi[1],fromBlock:BLOCK+1n,toBlock:'latest',strict:true});
+    assert.equal(logs.length,4);
+    let delivered=0n;
+    for(const log of logs){
+      const sealed=new TextDecoder().decode(Buffer.from(log.args.memo.slice(2),'hex'));
+      const received=decodeNotePackage(await openSealedTicket(sealed,recipient));
+      assert.ok(received);
+      const note=await appEngine.openNote(received.secret,BigInt(received.amountWei),received.asset);
+      assert.equal(note.commitment.toLowerCase(),log.args.paymentCommitment.toLowerCase());
+      assert.equal(await client.readContract({address:VAULT,abi:vaultAbi,functionName:'commitmentSeen',args:[note.commitment]}),true);
+      delivered+=BigInt(received.amountWei);
+    }
+    assert.equal(delivered,6350000n);
+    device.close(); returned.close();
+    console.log('ok native two-way reconciliation, 4 recipient memos, 6.35 delivered + 0.65 remaining, original backup unchanged');
+  } else {
+  const requested=await requestPayment(devices.phone,recipient.tag,'6000000');
+  const plan = await planPrivateSend({ notes: inputs, net, token: net.stables[0], amountWei: 6_000_000n,
+    to: recipient.tag, owner, engine, client: client as PublicClient, spent, payNote: 'Local fork recovery test' });
+  assert.ok(isMultiSend(plan)); assert.equal(plan.parts.length, 2); assert.ok(plan.dryRun.ok, plan.dryRun.detail ?? 'dry run failed');
+  console.log('ok real 4 + 3 -> 6 + 1 payment proofs and contract dry runs');
+
   let journal = createPaymentRunStore(owner, local.keys, local.blobs);
   await reviewPayment(devices.web,requested.id,{
     usePasskey:async()=>passkeyFixture.slice(), fetch:async id=>id===recovery.id?remote:null,
@@ -374,6 +481,7 @@ try {
   report.recipientNetWei = String(expectedRecipient); report.payerNetWei = String(expectedPayer); report.feesWei = String(expectedFees);
   report.timings = timings; report.maxRssKiB = process.resourceUsage().maxRSS; report.transactions = transactions;
   console.log(JSON.stringify(report, null, 2));
+  }
 } catch (e) {
   // Never dump an assertion's actual note/key values or a giant RPC request.
   const err = e as { shortMessage?: string; message?: string };

@@ -22,7 +22,7 @@ export function localMailbox() {
   };
   return { db, server };
 }
-export async function testDevices() {
+export async function testDevices(options: { portfolio?: true } = {}) {
   const { db, server } = localMailbox();
   const account = privateKeyToAccount(generatePrivateKey());
   const owner = account.address.toLowerCase() as `0x${string}`;
@@ -31,6 +31,7 @@ export async function testDevices() {
   const browserKey = randomBytes(32),
     phoneKey = randomBytes(32);
   const pair = {
+    ...options,
     owner,
     wallet: digest(address),
     device: publicPart(phoneKey),

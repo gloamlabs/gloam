@@ -128,7 +128,7 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       const index = r.parts.findIndex(x => x.input.nullifier === p.input.nullifier);
       const sent: PhoneNote = keepNote(p.payment, netFor(r), `pay-${r.id}-${index}`, r.account as Address, r.createdAt,
         { status: 'recovered', sent: { kind: 'out', to: r.recipient.startsWith('@') ? r.recipient : (r.recipientTag ?? r.recipient) }, ...(p.hash ? { txHash: p.hash } : {}),
-          part: { id: r.id.slice(0, 8), index: index + 1, count: r.parts.length } });
+          ...(r.parts.length > 1 ? { part: { id: r.id.slice(0, 8), index: index + 1, count: r.parts.length } } : {}) });
       await deps.store.add([sent]);
     },
     deliverMemo: async (r, p, save) => {
