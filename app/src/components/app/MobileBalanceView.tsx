@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+import { hasPhone } from "@/lib/phoneGate";
 import { useEffect, useState } from "react";
 import { useSignMessage } from "wagmi";
 import { boundAccount } from "@/lib/accountSlot";
@@ -8,11 +10,13 @@ import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
 import { sealMobileView, viewMessage } from "@/lib/mobileBalanceView";
 import type { UnifiedTotals } from "@/lib/unifiedBalance";
 
+const PhonePairing = dynamic(() => import("./PhonePairing").then(m => m.PhonePairing), { ssr:false });
 function currentRequest() {
   return /^#gloam-view=([0-9a-f]{64})$/.exec(window.location.hash)?.[1] ?? "";
 }
 
 export function MobileBalanceView({ totals, loading }: { totals: UnifiedTotals | null; loading: boolean }) {
+  const [pair,setPair] = useState("");
   const [request, setRequest] = useState("");
   const [retry, setRetry] = useState<{ request: string; owner: string; url: string }>();
   const [busy, setBusy] = useState(false);
@@ -20,13 +24,18 @@ export function MobileBalanceView({ totals, loading }: { totals: UnifiedTotals |
   const { address, connector, demo, isConnected } = useAppAccount();
   const { signMessageAsync } = useSignMessage();
   useEffect(() => {
-    const read = () => { setRequest(currentRequest()); setError(""); setRetry(undefined); };
+    const read = () => { setPair(/^#gloam-pair=(\d{13}\.[a-f0-9]{64})$/.exec(window.location.hash)?.[1] ?? ""); setRequest(currentRequest()); setError(""); setRetry(undefined); };
     read();
     window.addEventListener("hashchange", read);
     return () => window.removeEventListener("hashchange", read);
   }, []);
-  if (!request || demo) return null;
+  if (demo) return null;
   const signedIn = isConnected && connector?.id === EMBEDDED_CONNECTOR_ID;
+  if (!request && (pair || hasPhone())) {
+    if (!signedIn || !address) return pair ? <p>Sign in with the same Gloam wallet to pair.</p> : null;
+    return <PhonePairing key={address+pair} owner={address.toLowerCase()} request={pair} totals={loading ? null : totals} />;
+  }
+  if (!request) return null;
   const ready = signedIn && !loading && !!totals?.assetCount && !totals.pending;
 
   async function send() {

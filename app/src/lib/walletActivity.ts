@@ -206,6 +206,12 @@ function loadCached(k: string): Cached | null {
   }
 }
 
+/** A display copy of this browser's existing rows. No chain read or change to the window. */
+export function savedWalletActivity(net: Pick<GloamNetwork,"key"|"pool">, owner: string): readonly ActivityTx[] {
+  if (!net.pool) return [];
+  return loadCached(cacheKey(net.key,net.pool,owner))?.rows ?? [];
+}
+
 function saveCached(k: string, c: Cached) {
   memory.set(k, c);
   try {

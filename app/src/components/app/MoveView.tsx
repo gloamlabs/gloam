@@ -117,6 +117,7 @@ import { PaymentTicketShare } from "./PaymentTicketShare";
 import { SentLinks } from "./SentLinks";
 import { useShownAccount } from "./AccountScope";
 import { makeSentLink, paymentNullifier, type SentLink } from "@/lib/sentLinks";
+import { phoneReceipt } from "@/lib/phoneGate";
 import { removeSentLink, saveSentLink } from "@/lib/sentLinksStore";
 import { surelyNotSent, walletErrorForPeople } from "@/lib/walletErrors";
 import {
@@ -805,6 +806,8 @@ export function MoveView() {
   /** Analytics for the payment in flight: sent on a request, carrying a note. */
   const payTrack = useRef<{ chainId: number; request: boolean; note: boolean } | null>(null);
   /** The payment's code for Sent links, saved once the payment lands. */
+  const phoneCash = useRef<{owner:string|undefined;chainId:number;asset:string;amountWei:string} | null>(null);
+  const phoneSender = useRef<string | undefined>(undefined);
   const pendingLink = useRef<SentLink | null>(null);
   /** The saved Sent links record, dropped again if their heads-up posts. */
   const savedLinkId = useRef<string | null>(null);
@@ -877,11 +880,17 @@ export function MoveView() {
         pendingLink.current = null;
         pendingClaimLink.current = false;
         if (link) {
+          phoneReceipt(phoneSender.current,{id:link.id,chainId:link.chainId,asset:link.asset,amountWei:link.amountWei,createdAt:link.createdAt,kind:"Sent"});
           savedLinkId.current = link.id;
           void saveSentLink(link).catch(() => undefined);
         }
       }
 
+      if (pendingAction.current === "cashout" && phoneCash.current) {
+        const {owner,...row} = phoneCash.current;
+        phoneCash.current = null;
+        phoneReceipt(owner,{...row,id:txHash,createdAt:Date.now(),kind:"Cash out"});
+      }
       if (pendingAction.current === "cashout") countPerson("cashout", address, network.testnet);
 
       // From a partner's link: the server checks this transaction on chain and counts it to the link it was registered under.
@@ -1514,6 +1523,7 @@ export function MoveView() {
     reset();
     setRelayHash(undefined);
     handledHash.current = null;
+    phoneCash.current = { owner:address, chainId:selected.chainId, asset:selected.asset, amountWei:String(amount) };
     pendingAction.current = "cashout";
     pendingChange.current = null;
     setCashedOut(null);
@@ -1846,6 +1856,7 @@ export function MoveView() {
     reset();
     setRelayHash(undefined);
     handledHash.current = null;
+    phoneCash.current = { owner:address, chainId:selected.chainId, asset:selected.asset, amountWei:String(amount) };
     pendingAction.current = "cashout";
     pendingChange.current = null;
     setCashedOut(null);
@@ -2210,6 +2221,7 @@ export function MoveView() {
         /* the row shows Couldn't check */
       }
       pendingClaimLink.current = payStyle === "bearer";
+      phoneSender.current = address;
       pendingLink.current = makeSentLink({
         code: share,
         chainId: network.chainId,
