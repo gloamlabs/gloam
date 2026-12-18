@@ -11,6 +11,7 @@ import { ORIGIN_CHAINS } from "./originChains";
 import { turnkeyConnector } from "./turnkeyConnector";
 import { tempoFeeAware } from "./feeSponsor";
 import { tempoWalletConnector } from "./tempoWallet";
+import { pickedBrowserWallet } from "./browserWallets";
 import { lazyWalletConnect } from "./walletConnect";
 import { rpcListTransport } from "./rpcList";
 import { rpcProxyUrl } from "./rpcProxy";
@@ -28,9 +29,10 @@ const walletConnectFn = lazyWalletConnect();
  * Chain testnet.
  *
  * Connectors:
- * - injected: browser wallets on every network. On Tempo (testnet and mainnet)
- *   it sets a fee token first when the account has none and no pathUSD
- *   (lib/feeSponsor.ts).
+ * - injected: browser wallets on every network, one at a time: the one the
+ *   person picked when several are installed (lib/browserWallets.ts, EIP-6963),
+ *   else window.ethereum. On Tempo (testnet and mainnet) it sets a fee token
+ *   first when the account has none and no pathUSD (lib/feeSponsor.ts).
  * - Gloam wallet (Turnkey, email or passkey): every chain here, behind
  *   NEXT_PUBLIC_TURNKEY_ENABLED (lib/embeddedWallet). On Tempo it sets a fee
  *   token first like a browser wallet; elsewhere lib/embeddedGas picks who pays gas.
@@ -108,8 +110,12 @@ function guardEach<T extends Record<number, Transport>>(transports: T): T {
 
 export const wagmiConfig = createConfig({
   chains,
+  // wagmi's own EIP-6963 connectors are off: lib/browserWallets finds the same
+  // wallets and routes the one picked through the connector below, which keeps
+  // Tempo's fee token handling and the injected reconnect rules.
+  multiInjectedProviderDiscovery: false,
   connectors: [
-    tempoFeeAware(injected({ shimDisconnect: true })),
+    tempoFeeAware(pickedBrowserWallet(injected({ shimDisconnect: true }))),
     tempoFeeAware(turnkeyConnector()),
     tempoWalletConnector(),
     ...(walletConnectFn ? [tempoFeeAware(walletConnectFn)] : []),

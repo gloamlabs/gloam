@@ -252,6 +252,10 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-auto-receive.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-pay-recipient.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-request-wallet.mts
+          # several wallet extensions (EIP-6963): strict announcements, a pick kept by id only,
+          # the one browser-wallet connector reaching the picked wallet and never another,
+          # window.ethereum when nothing is picked. wagmi's own connector, a stand-in window.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-browser-wallets.mts
           # wallet notes (NEXT_PUBLIC_WALLET_NOTES): off changes nothing, refused signers, the
           # check, and a fresh browser's rebuild from a stand-in chain. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-notes.mts

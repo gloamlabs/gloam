@@ -440,16 +440,10 @@ export function SettingsView() {
 
   async function addNetwork() {
     setNetMsg(null);
-    const eth = (
-      window as Window & {
-        ethereum?: {
-          request: (a: {
-            method: string;
-            params?: unknown[];
-          }) => Promise<unknown>;
-        };
-      }
-    ).ethereum;
+    // the browser wallet picked here (lib/browserWallets), not whichever
+    // extension holds window.ethereum
+    const { browserProvider } = await import("@/lib/browserWallets");
+    const eth = browserProvider();
     if (!eth?.request) {
       setNetMsg("No wallet found.");
       return;

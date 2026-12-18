@@ -81,6 +81,7 @@ import { walletErrorText } from "@/lib/walletErrors";
 import { shortAddress } from "@/lib/chain";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { settleBrowserPick } from "@/lib/browserWallets";
 import { isTempoWallet } from "@/lib/tempoWallet";
 import { embeddedAvailability, openSignInSheet } from "@/lib/turnkeyBridge";
 import { useModalFocus } from "@/hooks/useModalFocus";
@@ -386,7 +387,11 @@ export function SolanaBridgeIn({
     const browserWallet = connectors.find((c) => c.id !== EMBEDDED_CONNECTOR_ID && c.id !== WALLETCONNECT_ID && !isTempoWallet(c));
     const viaWallet = () => {
       if (viaApp) setWc({ shown: true, open: true });
-      else if (browserWallet) connect({ connector: browserWallet });
+      else if (browserWallet) {
+        // the wallet picked in the wallet menu, or the only one here (lib/browserWallets)
+        settleBrowserPick();
+        connect({ connector: browserWallet });
+      }
     };
     if (EMBEDDED_WALLETS && embeddedAvailability() !== "unavailable") {
       setOpen(false);
