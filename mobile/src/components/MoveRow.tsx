@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { useMoney } from '@/money/MoneyProvider';
+import { usageLabel, type Usage } from '@/money/linkUsage';
 import { useWindowDimensions, View } from 'react-native';
 
 import { SmallAmount, spokenAmount } from '@/components/Amount';
@@ -66,8 +69,21 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   const k = KIND[move.kind];
   const person = move.who.startsWith('@') && !move.claimed;
   const link = move.who === 'Claim link';
+  const { sentLink, depositAddress } = useMoney();
+  const [checked, setChecked] = useState<{ owner: string; id: string; state: Usage }>();
+  const outgoing = link && move.kind === 'out';
+  useEffect(() => {
+    if (!outgoing || !sentLink || !depositAddress) return;
+    let active = true;
+    const set = (state: Usage) => {
+      if (active) setChecked({ owner: depositAddress, id: move.id, state });
+    };
+    void sentLink(move.id).then(result => set(result?.state ?? 'unknown'), () => set('unknown'));
+    return () => { active = false; };
+  }, [move.id, outgoing, sentLink, depositAddress]);
+  const usage = outgoing && sentLink && checked?.id === move.id && checked.owner === depositAddress ? usageLabel[checked.state] : '';
   const when = move.state === 'arriving' ? 'Arriving' : clock ? time(move.at) : whenLabel(move.at);
-  const sub =
+  const sub = usage ? usage + ' · ' + when :
     move.kind === 'cashout'
       ? `${move.who.replace(/^To /, '')} · ${when}`
       : move.kind === 'add'
@@ -83,7 +99,7 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
       haptic="select"
       scaleTo={0.985}
       onPress={onPress}
-      accessibilityLabel={spokenMove(move, sealed, when)}
+      accessibilityLabel={spokenMove(move, sealed, usage ? usage + ' · ' + when : when)}
       accessibilityHint="Opens the receipt"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 13 }}>
       <View>

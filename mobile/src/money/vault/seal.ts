@@ -32,6 +32,8 @@ function utf8(bytes: Uint8Array): string {
 
 /** A note the phone keeps: the web's note fields, plus a deposit still on its way. */
 export type PhoneNote = BackupNote & {
+  /** Local retry marker for an incoming payment, never a recovery credential. */
+  pendingBackupId?: string;
   bound?: boolean;
   scheme?: 'poseidon';
   from?: string;

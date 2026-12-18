@@ -7,7 +7,7 @@ import { Button } from './Button';
 import { T } from './T';
 
 const results = {
-  match: 'Matches this phone’s receive key. Pairing is still view only.',
+  match: 'Receive key matches. The phone wallet uses its own verified balance and history.',
   different: 'Different receive addresses. Keep using Receive on the web for this wallet.',
   unknown: 'This phone has no matching address format to check.',
   invalid: 'Copy the full public Gloam address from Receive on the web.',
@@ -15,7 +15,7 @@ const results = {
 };
 
 // Compare on demand. Never retain the clipboard or send the address to a service.
-export function CheckAddress({ owner }: { owner: string }) {
+export function CheckAddress({ owner, onUsePhone }: { owner: string; onUsePhone: () => void }) {
   const money = useMoney();
   const [result, setResult] = useState<{ tag: string; outcome: keyof typeof results }>();
   const { receiveForms, receiveTag } = money;
@@ -43,9 +43,12 @@ export function CheckAddress({ owner }: { owner: string }) {
       </T>
       <Button label="Paste and check" kind="secondary" onPress={compare} />
       {result?.tag === receiveTag && (
-        <T announce size={14}>
-          {results[result.outcome]}
-        </T>
+        <>
+          <T announce size={14}>
+            {results[result.outcome]}
+          </T>
+          {result.outcome === 'match' && !money.error && <Button label="View phone wallet" onPress={onUsePhone} />}
+        </>
       )}
     </View>
   );

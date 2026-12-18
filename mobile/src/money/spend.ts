@@ -48,6 +48,7 @@ import {
   type CrossChainQuote,
 } from './crossChain';
 import { GLOAM_ORIGIN, MONEY_NETWORKS, allVaults, gloamContractsOn, moneyNetwork, networkOfNote, provesOnPhone, type MoneyNetwork, type MoneyToken } from './config';
+import { checkUsage, type Usage } from './linkUsage';
 import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
 import { isPqTag, lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
@@ -930,7 +931,7 @@ export async function planClaim(info: ClaimInfo, owner: Address, engine: SpendEn
 
 // ---------------------------------------------------------------- a link this phone sent: claimed yet, and taking it back
 
-export type SentLinkState = 'open' | 'claimed' | 'taken' | 'pending';
+export type SentLinkState = Usage;
 
 export type SentLink = { note: PhoneNote; net: MoneyNetwork; url: string; state: SentLinkState };
 
@@ -943,13 +944,7 @@ export async function sentLinkState(note: PhoneNote, client?: PublicClient): Pro
   if (!note.link || !note.id.startsWith('pay-')) return null;
   const net = networkOfNote(note);
   if (!net) return null;
-  if (note.secured) return { note, net, url: note.link, state: 'taken' };
-  const c = client ?? clientFor(net);
-  const [spent, seen] = await Promise.all([
-    spentOnChain(net, [note]),
-    c.readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [note.commitment as Hex] }).catch(() => null),
-  ]);
-  const state: SentLinkState = spent.has(note.id) ? 'claimed' : seen === false ? 'pending' : 'open';
+  const state = await checkUsage(note, net.pool, client ?? clientFor(net));
   return { note, net, url: note.link, state };
 }
 
@@ -958,6 +953,7 @@ export async function planTakeBack(link: SentLink, owner: Address, engine: Spend
   if (link.state === 'claimed') throw new SpendRefused('Someone already claimed this link.');
   if (link.state === 'taken') throw new SpendRefused('You already took this link back.');
   if (link.state === 'pending') throw new SpendRefused("This link's payment hasn't landed yet. Try again in a minute.");
+  if (link.state !== 'open') throw new SpendRefused('Check the link status before taking it back.');
   mustProveOnPhone(link.net);
   return planSecure({ received: link.note, net: link.net, owner, engine, client, now });
 }

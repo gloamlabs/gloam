@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { filterLinks } from '../src/lib/pairedDisplay';
 import { pendingPair } from '../src/lib/pendingPair';
 import { accept, relay } from '../src/lib/pairedView';
 import {
@@ -37,6 +38,17 @@ try {
   Object.assign(globalThis, { TextDecoder: undefined });
   const got = accept(owner, write, salt, key, packet, at);
   assert.deepEqual(got.view, view);
+  let last = at;
+  for (const kind of ['Saved payment link', 'Link used', 'Link reclaimed']) {
+    const history = [{ ...view.history[0], kind }];
+    const next = encryptView(grant, { ...view, at: last + 1, history }, randomBytes(12));
+    const fresh = decryptView(got.g, next, last);
+    assert.equal(filterLinks(fresh.history, 'used').length, kind === 'Link used' ? 1 : 0);
+    assert.equal(fresh.history[0].at, at);
+    assert.equal(fresh.history[0].id, view.history[0].id);
+    last = fresh.at;
+    assert.throws(() => decryptView(got.g, next, last));
+  }
   assert.throws(() => decryptView(got.g, packet, got.g.last));
 } finally {
   Object.assign(globalThis, { TextDecoder: decoder });

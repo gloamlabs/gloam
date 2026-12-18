@@ -27,8 +27,9 @@ import { usePalette } from '@/theme';
 type Step = 'idle' | 'checking' | 'confirm' | 'taking' | 'checked' | 'done';
 
 const STATE_TEXT: Record<SentLink['state'], string> = {
-  open: 'Not claimed yet',
-  claimed: 'Claimed',
+  open: 'Not used yet',
+  claimed: 'Used',
+  unknown: 'Status unknown',
   taken: 'You took it back',
   pending: 'On its way',
 };
@@ -111,6 +112,7 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
           {STATE_TEXT[link.state]}
         </T>
       </View>
+      {link.state === 'unknown' && <T tone="soft" size={14}>Couldn’t verify this link. Refresh History and check again.</T>}
       {link.state === 'open' || link.state === 'pending' ? (
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <Button
@@ -143,7 +145,7 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
             {step === 'checking' ? 'Sealing it on your phone' : 'Taking it back privately'}
           </T>
         </View>
-      ) : step === 'confirm' ? (
+      ) : step === 'confirm' && link.state === 'open' ? (
         <SlideToConfirm
           key={denied}
           label="Slide to take it back"

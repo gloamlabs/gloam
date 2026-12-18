@@ -11,7 +11,7 @@ import { PasskeyBackupError } from '@/money/passkey';
 import { WEB_APP_URL } from '@/money/pq';
 
 /** Never create a new backup or send a pasted address to a server. */
-export function WebBackupTray({ onClose, onSnapshot }: { onClose: () => void; onSnapshot?: () => void }) {
+export function WebBackupTray({ onClose, onSnapshot, onRestored }: { onClose: () => void; onSnapshot?: () => void; onRestored?: () => void }) {
   const money = useMoney();
   const [expected, setExpected] = useState('');
   const [error, report] = useState('');
@@ -36,7 +36,8 @@ export function WebBackupTray({ onClose, onSnapshot }: { onClose: () => void; on
     report('');
     try {
       await money.backUpWithPasskey('use', expected);
-      onClose();
+      if (onRestored) onRestored();
+      else onClose();
     } catch (e) {
       report(e instanceof PasskeyBackupError ? e.message : 'Couldn’t open this passkey backup. Please try again.');
     } finally { wait(false); }
@@ -45,7 +46,7 @@ export function WebBackupTray({ onClose, onSnapshot }: { onClose: () => void; on
   return (
     <Tray title="Passkey backup" stepKey="web-backup" onClose={busy ? () => {} : onClose}>
       <View style={{ paddingTop: 12, gap: 14 }}>
-        <T size={15} tone="soft">This phone opened your wallet backup. A backup saved with a passkey can hold different payments, even with the same email.</T>
+        <T size={15} tone="soft">Use the passkey for your existing wallet. The same email can open different private balances.</T>
         {money.passkeyBackup ? <>
           <T size={15}>Copy your public Gloam address from Receive on the web. We’ll check it against your passkey before switching backups on this phone. The backups stay separate.</T>
           {expected && <T size={15} weight="medium">{shortTag(expected)}</T>}

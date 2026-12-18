@@ -13,9 +13,22 @@ import { goTab, useBarSpace } from './TabBar';
 import { usePhone } from './PhoneLink';
 import { Button } from './Button';
 import { Tray } from './Tray';
-import { byDay, clockText, dayText, quantityText } from '@/lib/pairedDisplay';
+import { Segmented } from './Segmented';
+import {
+  filterLinks,
+  linkFilters,
+  linkStatus,
+  linkExplanation,
+  type LinkFilter,
+  byDay,
+  clockText,
+  dayText,
+  quantityText,
+} from '@/lib/pairedDisplay';
 import type { Entry, Line } from '@/lib/phoneProtocol';
 import { PairedRow } from './PairedActivity';
+import { WebBackupTray } from '@/flows/WebBackupTray';
+import { useMoney } from '@/money/MoneyProvider';
 import { CheckAddress } from './CheckAddress';
 
 export function PairTray({ onClose }: { onClose: () => void }) {
@@ -120,8 +133,23 @@ export function PairedHome({ history = false }: { history?: boolean }) {
   const { hidden, setHidden } = useSession();
   const phone = usePhone();
   const view = phone?.view;
-  const [sheet, open] = useState<'wallet' | 'filter' | { owner: string; row: Line | Entry } | null>(null);
-  const details = sheet && typeof sheet === 'object' && sheet.owner === view?.owner ? sheet.row : null;
+  const money = useMoney();
+  const canRestore =
+    view && money.depositAddress?.toLowerCase() === view.owner && money.passkeyBackup && !!money.backUpWithPasskey;
+  const showNative = () => {
+    open(null);
+    phone?.choose(false);
+    goTab('/');
+  };
+  const [sheet, open] = useState<'wallet' | 'filter' | 'recover' | { owner: string; row: Line | Entry } | null>(
+    null,
+  );
+  const selected = sheet && typeof sheet === 'object' && sheet.owner === view?.owner ? sheet.row : null;
+  // A claim may settle while the receipt is open.
+  const details = selected && 'id' in selected ? view?.history.find((row) => row.id === selected.id) : selected;
+  const [linkFilter, setLinkFilter] = useState<LinkFilter>('all');
+  const hasLinks = useMemo(() => view?.history.some((row) => !!linkStatus(row.kind)), [view]);
+  const scope = hasLinks ? linkFilter : 'all';
   const inspect = (row: Line | Entry) => {
     if (view) open({ owner: view.owner, row });
   };
@@ -147,8 +175,8 @@ export function PairedHome({ history = false }: { history?: boolean }) {
   const network = filter && networks.includes(filter) ? filter : null;
   const sections = useMemo(() => {
     if (!history) return [{ title: '', data: view?.history.slice(0, 4) ?? [] }];
-    return byDay(view?.history ?? [], network, today);
-  }, [view, history, network, today]);
+    return byDay(filterLinks(view?.history ?? [], scope), network, today);
+  }, [view, history, network, today, scope]);
   const lines = view?.lines ?? [];
   const total = lines.every((line) => line.usd !== null)
     ? lines.reduce((n, line) => n + (line.usd ?? 0), 0)
@@ -239,7 +267,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
         )}
       </View>
       <SectionList<Entry>
-        key={network ?? 'all'}
+        key={(network ?? 'all') + '/' + scope}
         style={{ flex: 1, marginBottom: bottom - 12 }}
         contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 16 }}
         stickySectionHeadersEnabled={false}
@@ -247,6 +275,11 @@ export function PairedHome({ history = false }: { history?: boolean }) {
         keyExtractor={(item) => item.id}
         ListHeaderComponent={
           <View>
+            {history && hasLinks && (
+              <View style={{ marginTop: 12 }}>
+                <Segmented<LinkFilter> options={[...linkFilters]} value={scope} onChange={setLinkFilter} />
+              </View>
+            )}
             {!!phone?.issue && (
               <T size={14} accessibilityRole="alert">
                 {phone.issue}
@@ -359,7 +392,13 @@ export function PairedHome({ history = false }: { history?: boolean }) {
         ListFooterComponent={
           !sections[0]?.data.length ? (
             <T tone="soft" style={{ paddingVertical: 18 }}>
-              {view ? 'No saved activity' : 'Loading activity…'}
+              {!view
+                ? 'Loading activity…'
+                : scope === 'used'
+                  ? 'No confirmed uses'
+                  : scope === 'links'
+                    ? 'No saved links'
+                    : 'No saved activity'}
             </T>
           ) : undefined
         }
@@ -378,8 +417,12 @@ export function PairedHome({ history = false }: { history?: boolean }) {
             <T size={24} weight="medium">
               {hidden ? '••••' : quantityText(details.quantity)} {details.symbol}
             </T>
+            {'kind' in details && linkStatus(details.kind) && <T size={15}>{linkExplanation(details.kind)}</T>}
             {'at' in details && clockText(details.at) !== '' && (
-              <T tone="soft">{new Date(details.at).toLocaleString()}</T>
+              <T tone="soft">
+                {'kind' in details && linkStatus(details.kind) ? 'Created ' : ''}
+                {new Date(details.at).toLocaleString()}
+              </T>
             )}
           </View>
         </Tray>
@@ -402,6 +445,9 @@ export function PairedHome({ history = false }: { history?: boolean }) {
           ))}
         </Tray>
       )}
+      {sheet === 'recover' && canRestore && (
+        <WebBackupTray key={view.owner} onClose={() => open('wallet')} onRestored={showNative} />
+      )}
       {sheet === 'wallet' && (
         <Tray title="Web wallet" stepKey="paired-status" onClose={() => open(null)}>
           <View style={{ gap: 16, paddingTop: 12 }}>
@@ -422,7 +468,10 @@ export function PairedHome({ history = false }: { history?: boolean }) {
               <Button flex kind="secondary" label="Add funds" onPress={() => web('add')} />
               <Button flex kind="secondary" label="Cash out" onPress={() => web('cash')} />
             </View>
-            {view && <CheckAddress owner={view.owner} />}
+            {canRestore && (
+              <Button label="Open with web passkey" kind="secondary" onPress={() => open('recover')} />
+            )}
+            {view && <CheckAddress owner={view.owner} onUsePhone={showNative} />}
           </View>
         </Tray>
       )}

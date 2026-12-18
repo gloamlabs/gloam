@@ -28,7 +28,11 @@ export type NoteStore = {
   remove: (id: string) => Promise<void>;
 };
 
-export function createNoteStore(account: string, keys: KeyStore = deviceKeys, blobStore?: BlobStore): NoteStore {
+export type DeviceNoteStore = NoteStore & {
+  acknowledgeReceipts: (backupId: string, notes: PhoneNote[]) => Promise<void>;
+};
+
+export function createNoteStore(account: string, keys: KeyStore = deviceKeys, blobStore?: BlobStore): DeviceNoteStore {
   const blobs = blobStore ?? asyncStorage();
   const slot = `gloam.phone-notes.v1:${account.toLowerCase()}`;
   let chain: Promise<unknown> = Promise.resolve();
@@ -69,6 +73,20 @@ export function createNoteStore(account: string, keys: KeyStore = deviceKeys, bl
         const fresh = notes.filter((n) => !have.has(noteKey(n)));
         if (fresh.length) await write([...fresh, ...held]);
         return fresh.length;
+      }),
+    // A large import only re-seals the store once. IDs alone can collide across chains.
+    acknowledgeReceipts: (backupId, notes) =>
+      serial(async () => {
+        const expected = new Map(notes.map((n) => [noteKey(n), n.id]));
+        const held = await read();
+        let changed = false;
+        for (const n of held) {
+          if (n.pendingBackupId !== backupId || n.from?.toLowerCase() !== account.toLowerCase()) continue;
+          if (expected.get(noteKey(n)) !== n.id) continue;
+          delete n.pendingBackupId;
+          changed = true;
+        }
+        if (changed) await write(held);
       }),
     update: (id, patch) =>
       serial(async () => {

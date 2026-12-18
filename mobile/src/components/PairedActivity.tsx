@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { View, useWindowDimensions } from 'react-native';
 import { NETWORKS } from '@/data/networks';
-import { clockText, dayText, quantityText } from '@/lib/pairedDisplay';
+import { linkStatus, clockText, dayText, quantityText } from '@/lib/pairedDisplay';
 import type { Entry, Line } from '@/lib/phoneProtocol';
 import { tokenLogo } from '@/money/tokenLogo';
 import { usePalette } from '@/theme';
@@ -61,7 +61,8 @@ export function PairedRow({
 }) {
   const { width, fontScale } = useWindowDimensions();
   const activity = 'kind' in item;
-  const label = activity ? (item.kind === 'Saved payment link' ? 'Link saved' : item.kind) : item.symbol;
+  const status = activity ? linkStatus(item.kind) : null;
+  const label = activity ? (status ? 'Link · ' + status : item.kind) : item.symbol;
   const when = activity && item.at ? (recent ? dayText(item.at, today) : clockText(item.at)) : '';
   const detail = [item.network, when].filter(Boolean).join(' · ');
   const quantity = hidden ? '••••' : quantityText(item.quantity);

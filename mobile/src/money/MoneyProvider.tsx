@@ -30,6 +30,7 @@ import type { Move } from '@/data/mock';
 import type { Address, Hex } from 'viem';
 
 import { matchesReceiveAddress, resolveReceive } from './receiveAddress';
+import { syncReceived } from './receivedSync';
 import { startBackup } from './backupCreate';
 import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
@@ -82,7 +83,7 @@ import {
   type SwapResult,
 } from './swap';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
-import { combineNotes, createNoteStore, markNote, noteKey, type NoteStore } from './vault/notes';
+import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 
 export type MoneyStatus = 'off' | 'opening' | 'ready' | 'nobackup' | 'error';
@@ -304,7 +305,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     notifyOn.current = prefs.notify;
   }, [prefs.notify]);
   const warmed = useRef(false);
-  const store = useRef<{ address: string; store: NoteStore } | null>(null);
+  const store = useRef<{ address: string; store: DeviceNoteStore } | null>(null);
   const storeFor = useCallback((address: string) => {
     if (store.current?.address !== address) store.current = { address, store: createNoteStore(address) };
     return store.current.store;
@@ -391,6 +392,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const marks = settled.map((n) => ({ chainId: n.chainId, commitment: n.commitment, landed: { txHash: n.txHash } }));
         if (!live()) return;
         const backupKeys = selected.keys;
+        if (MONEY_SEND_LIVE && !phoneProblem) {
+          void syncReceived({
+            owner: address, keys: backupKeys, remote: payload, local: mine, store: phoneNotes,
+            active: () => live() && keys.current?.keys.id === backupKeys.id,
+          }).catch(() => { /* Kept in encrypted storage for the next refresh. */ });
+        }
         void backUp(backupKeys, settled).then(() => markInBackup(backupKeys, marks));
         // Settled here even when the phone's store can't be written: this read already saw them land.
         const landed = new Set(settled.map(noteKey));
@@ -459,7 +466,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             const opened: PhoneNote[] = [];
             for (const item of list) {
               const note = await openIncomingPayment(item, address, engine).catch(() => null);
-              if (note) opened.push(note);
+              if (note) opened.push(MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note);
             }
             if (!live()) return;
             const added = opened.length && !phoneProblem ? await phoneNotes.add(opened).catch(() => 0) : 0;
@@ -467,7 +474,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             const openedSet = new Set(opened.map((n) => n.commitment.toLowerCase()));
             setIncoming(list.filter((i) => !openedSet.has(i.commitment.toLowerCase())));
             if (added) {
-              void backUp(backupKeys, opened);
+              // The refresh below drains the durable queue, also after a restart.
               // One quiet heads-up per scan: never the amount, never who.
               if (notifyOn.current) void notifyArrived();
               refresh();
@@ -725,7 +732,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               const backup = await fetchBackup(k.id);
               if (!backup) throw new PasskeyBackupError('No backup found. Choose the recovery passkey you used on gloam.trade.', 'failed');
               const payload = openBackup(k, backup.c);
-              if (switching && !matchesReceiveAddress(payload.receive?.current, expected!)) {
+              if ((switching || expected !== undefined) && !matchesReceiveAddress(payload.receive?.current, expected ?? '')) {
                 throw new PasskeyBackupError('That passkey and address don’t match. Your backup is unchanged.', 'failed');
               }
             } else {
@@ -734,7 +741,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             }
             await withSpendLock(address, async () => {
               check();
-              if (switching) {
+              if (switching || expected !== undefined) {
                 // Invalidate unfinished scans before checking this wallet's local records.
                 epoch = ++generation.current;
                 // A wallet's local records must never be copied to a different backup.
