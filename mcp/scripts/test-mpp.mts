@@ -1275,14 +1275,16 @@ test("an answer kept for a retry is never given for a later purchase", async () 
   const served = x402Resource(S, await price(S, 1));
   let answer = "the first answer";
   let down = false;
-  // This payee serves a payment again when it is presented again.
+  // This payee serves a payment again when it is presented again. It knows the payment by its
+  // transfer, not by the header's bytes: a payment presented again carries a fresh issuedAt.
   const seen = new Set<string>();
+  const paymentOf = (pay: string) => JSON.stringify(decodePaymentHeader(pay).payload.exec);
   const fetch = (async (url: string, init?: RequestInit) => {
     const pay = new Headers(init?.headers).get("x-payment");
     if (down && pay) throw new Error("connection reset");
-    if (pay && seen.has(pay)) return new Response(answer);
+    if (pay && seen.has(paymentOf(pay))) return new Response(answer);
     const res = await served(url, init);
-    if (res.ok && pay) seen.add(pay);
+    if (res.ok && pay) seen.add(paymentOf(pay));
     return res.ok ? new Response(answer) : res;
   }) as typeof fetch;
   const slow = heldProver();
@@ -1293,8 +1295,11 @@ test("an answer kept for a retry is never given for a later purchase", async () 
   await assert.rejects(A("gloam_fetch_paid", { url: URL_ }, { timeout: 20 }), /timed out/i);
   await slow.started;
   slow.release();
+  // A second later, as on a slow machine, so the first payment is presented again with a new issuedAt.
+  await new Promise((d) => setTimeout(d, 1100));
   const untilClosed = await untilFinished(() => B("gloam_fetch_paid", { url: URL_ }));
   assert.equal(untilClosed.reused, true, JSON.stringify(untilClosed));
+  assert.equal(untilClosed.status, "ok", `the first purchase is served and closed: ${JSON.stringify(untilClosed)}`);
 
   // The other server's next purchase is paid and not yet served. A retry on the first must present that one.
   down = true;
