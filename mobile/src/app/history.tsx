@@ -1,3 +1,5 @@
+import { usePhone } from '@/components/PhoneLink';
+import { PairedHome } from '@/components/PairedHome';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { useMemo, useState } from 'react';
@@ -30,6 +32,7 @@ const FILTERS: { value: Filter; label: string }[] = [
 
 /** Every payment, newest first, a section per day. Tap one for its receipt. */
 export default function History() {
+  const phone = usePhone();
   const barSpace = useBarSpace();
   const p = usePalette();
   const insets = useSafeAreaInsets();
@@ -61,6 +64,7 @@ export default function History() {
   const chips = FILTERS.filter((f) => f.value !== 'swap' || moves.some((m) => m.kind === 'swap'));
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
+  if (phone?.selected) return <PairedHome history />;
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top + 10 }}>

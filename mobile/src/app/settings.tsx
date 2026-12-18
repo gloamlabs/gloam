@@ -1,3 +1,5 @@
+import { usePhone } from '@/components/PhoneLink';
+import { PairTray } from '@/components/PairedHome';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
@@ -39,7 +41,7 @@ import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { ease, motion, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -55,6 +57,7 @@ const LOOKS: { value: Appearance; icon: IconName; label: string }[] = [
 
 /** Settings: who you are, how the app locks, your backup, and how it looks. */
 export default function Settings() {
+  const phone = usePhone();
   const barSpace = useBarSpace();
   const p = usePalette();
   const insets = useSafeAreaInsets();
@@ -148,6 +151,7 @@ export default function Settings() {
           </Section>
         )}
         <Section title="Payments">
+          {phone && <Row icon="globe" title="Web wallet" value={phone.linked ? 'Paired' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
@@ -224,6 +228,7 @@ export default function Settings() {
       </ScrollView>
 
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'phrase' ? <PhraseTray faceId={s.prefs.faceId} onClose={() => setOpen(null)} /> : null}

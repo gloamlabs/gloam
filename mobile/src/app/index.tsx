@@ -1,3 +1,5 @@
+import { usePhone } from '@/components/PhoneLink';
+import { PairedHome, PairTray } from '@/components/PairedHome';
 import { Redirect } from 'expo-router';
 import { useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
@@ -43,12 +45,13 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
 
 export default function Home() {
+  const phone = usePhone();
   const p = usePalette();
   const stack = useWindowDimensions().fontScale >= 1.3;
   const insets = useSafeAreaInsets();
@@ -89,6 +92,8 @@ export default function Home() {
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 
+  if (phone?.selected && open === 'pair') setOpen(null);
+  if (phone?.selected && (!open || open === 'pair')) return <PairedHome />;
   if (PREVIEW_MONEY || open === 'snapshot') {
     return <SavedHome key={auth.address ?? 'signed-out'} onClose={PREVIEW_MONEY ? undefined : () => setOpen(null)} />;
   }
@@ -166,7 +171,12 @@ export default function Home() {
             </View>
           </View>
         ) : null}
-        {canUse && money.backupKey === 'signature' ? (
+        {phone && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
+          <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
+            <T size={15} tone="soft">{phone.linked ? 'View web wallet' : 'Pair with web wallet'}</T>
+          </Press>
+        ) : null}
+        {canUse && money.backupKey === 'signature' && (!phone || money.passkeyBackup) ? (
           <Press onPress={() => setOpen('webbackup')} style={{ minHeight: 44, justifyContent: 'center' }}>
             <T size={15} tone="soft">Using a passkey on the web?</T>
           </Press>
@@ -380,6 +390,7 @@ export default function Home() {
         />
       ) : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}

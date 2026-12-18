@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { PhoneProvider } from '@/components/PhoneLink';
 import { ActivityProvider } from '@/activity';
 import { AuthProvider } from '@/auth/Auth';
 import { AuthSync } from '@/auth/AuthSync';
@@ -46,13 +47,13 @@ export default function RootLayout() {
         <AuthProvider>
           <SessionProvider>
             <MoneyProvider>
-              <ActivityProvider>
+              <PhoneProvider><ActivityProvider>
                 <PeopleProvider>
                   <LockGate>
                     <Shell />
                   </LockGate>
                 </PeopleProvider>
-              </ActivityProvider>
+              </ActivityProvider></PhoneProvider>
             </MoneyProvider>
           </SessionProvider>
         </AuthProvider>

@@ -12,6 +12,7 @@ import { Tray } from '@/components/Tray';
 import { checkAccountFunds, deleteBackupOnServer, forgetAccount, type FundsCheck, type Left } from '@/money/accountFunds';
 import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
+import { forgetPhone } from '@/lib/pairedView';
 import { passkeyKeys } from '@/money/passkey';
 import { keyStore } from '@/money/vault/keyStore';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -95,6 +96,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
         },
         () => keyStore.clear(),
       ).catch(() => undefined);
+      await forgetPhone(address.toLowerCase());
       await passkeyKeys.clear(address);
     }
     onClose();
