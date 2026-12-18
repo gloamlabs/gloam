@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Platform, TextInput, View } from 'react-native';
+import { Platform, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { PASSKEY_HOME } from '@/data/platform';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,7 +28,8 @@ import { useAuth } from '@/auth/Auth';
 import { METHODS } from '@/auth/config';
 import { testContactBlocked } from '@/auth/testContacts';
 import { PREVIEW_MONEY } from '@/data/mode';
-import { authMessage } from '@/auth/types';
+import { emailCode, emailRequestGate } from '@/auth/emailCode';
+import { authMessage, WalletOpenError } from '@/auth/types';
 import { whilePrompting } from '@/security/prompting';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
@@ -37,6 +38,7 @@ type Step =
   | 'start'
   | 'email'
   | 'code'
+  | 'retryWallet'
   | 'creating'
   | 'look'
   | 'backup'
@@ -83,6 +85,7 @@ const WORDS = ['orbit', 'linen', 'quiet', 'harbor', 'velvet', 'ember', 'cobalt',
 export default function Welcome() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const { finish, introSeen, seeIntro, setAvatar } = useSession();
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [lineup, setLineup] = useState<number[]>(() => shuffled(MALE));
@@ -97,6 +100,7 @@ export default function Welcome() {
   const [phrase, setPhrase] = useState('');
   /** What the import screen asks for: the words or a single private key. */
   const [secretKind, setSecretKind] = useState<'words' | 'key'>('words');
+  const [emailRequests] = useState(emailRequestGate);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const auth = useAuth();
@@ -133,33 +137,40 @@ export default function Welcome() {
       setError('Use your own email address.');
       return;
     }
+    if (!emailRequests.begin()) return;
+    const contact = email.trim();
     setBusy(true);
     setError(null);
     try {
-      await auth.startEmail(email.trim().toLowerCase());
+      await auth.startEmail(contact);
+      setEmail(contact);
       setCode('');
       setStep('code');
     } catch (e) {
       setError(authMessage(e));
     } finally {
+      emailRequests.end();
       setBusy(false);
     }
   };
 
   const codeLength = auth.otp.length;
   const checkCode = async (c: string) => {
-    if (c.length !== codeLength) return;
+    if (c.length !== codeLength || busy || !emailRequests.begin()) return;
     setError(null);
     setStep('creating');
     try {
       await auth.finishEmail(c);
+      setCode('');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setStep('look');
     } catch (e) {
       setCode('');
-      setStep('code');
+      setStep(e instanceof WalletOpenError ? 'retryWallet' : 'code');
       setError(authMessage(e));
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      emailRequests.end();
     }
   };
 
@@ -208,9 +219,9 @@ export default function Welcome() {
     switch (step) {
       case 'email':
         return (
-        <Tray title="Your email" stepKey="email" onClose={close}>
+        <Tray title="Your email" stepKey="email" locked={busy} onClose={close}>
           <View style={{ paddingTop: 14, gap: 14 }}>
-            <Field value={email} onChange={(v) => { setEmail(v); setError(null); }} label="Email" placeholder="name@email.com" keyboard="email-address" onSubmit={sendCode} />
+            <Field editable={!busy} value={email} onChange={(v) => { setEmail(v); setError(null); }} label="Email" placeholder="name@email.com" keyboard="email-address" onSubmit={sendCode} />
             <T size={14} tone={error ? 'danger' : 'soft'}>
               {error ?? 'We send a code to sign you in. Your email never touches the chain.'}
             </T>
@@ -220,7 +231,7 @@ export default function Welcome() {
         );
       case 'code':
         return (
-        <Tray title="Enter the code" stepKey="code" onClose={close} onBack={() => setStep('email')}>
+        <Tray title="Enter the code" stepKey="code" locked={busy} onClose={close} onBack={() => { setCode(''); setError(null); setStep('email'); }}>
           <View style={{ paddingTop: 14, gap: 14 }}>
             <T size={14} tone={error ? 'danger' : 'soft'}>
               {error ?? `Sent to ${email.trim()}`}
@@ -230,6 +241,8 @@ export default function Welcome() {
               length={codeLength}
               letters={auth.otp.letters}
               onChange={(v) => {
+                if (busy) return;
+                setError(null);
                 setCode(v);
                 if (v.length === codeLength) checkCode(v);
               }}
@@ -240,6 +253,28 @@ export default function Welcome() {
             </View>
           </View>
         </Tray>
+        );
+      case 'retryWallet':
+        return (
+          <Tray title="Email verified" stepKey="retryWallet" onClose={close} locked={busy}>
+            <View style={{ paddingTop: 14, gap: 14 }}>
+              <T size={14} tone="soft" announce>We couldn’t open your wallet. You don’t need another code.</T>
+              <Button label="Retry opening wallet" busy={busy || !auth.retryWallet} onPress={async () => {
+                if (!auth.retryWallet || !emailRequests.begin()) return;
+                setBusy(true);
+                try {
+                  await auth.retryWallet();
+                  setError(null);
+                  setStep('look');
+                } catch {
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+                } finally {
+                  emailRequests.end();
+                  setBusy(false);
+                }
+              }} />
+            </View>
+          </Tray>
         );
       case 'creating':
         return (
@@ -477,57 +512,68 @@ export default function Welcome() {
 
 
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: 22 }}>
+    <View style={{ flex: 1, backgroundColor: p.bg }}>
       <Glow height={640} strength={1.2} />
-      <Mark size={30} ink={p.ink} paper={p.bg} />
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: 22 }}
+        contentInsetAdjustmentBehavior="never"
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical={false}>
+        <Mark size={30} ink={p.ink} paper={p.bg} />
 
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <DotMatrix size={210} n={9} tone="seal" period={2800} />
-      </View>
+        <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 22 }}>
+          <DotMatrix size={height < 740 ? 144 : 210} n={9} tone="seal" period={2800} />
+        </View>
 
-      <Animated.View entering={FadeInDown.delay(100).duration(500)}>
-        <T size={32} weight="bold" tight style={{ letterSpacing: -1.1 }}>
-          {'Private money\non public chains.'}
-        </T>
-        <T size={16} tone="soft" style={{ marginTop: 12, marginBottom: 28 }}>
-          A multichain, self-custodial privacy wallet. Only you hold the keys.
-        </T>
-      </Animated.View>
-
-      <Animated.View entering={FadeInDown.delay(180).duration(500)} style={{ gap: 10 }}>
-        {/* One column, every way in the same size, so Apple's sign-in is as prominent as the
-            others. Each phone's own sign-in leads: Apple on iPhone, Google on Android. */}
-        <SignInButtons onSocial={social} onEmail={() => {
-          setVia('email');
-          setError(null);
-          setStep('email');
-        }} />
-        {error && step === 'start' ? (
-          <Animated.View entering={FadeIn.duration(200)}>
-            <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
-              {error}
-            </T>
-          </Animated.View>
-        ) : null}
-        {/* A quiet way back in, not a fourth button. With real sign-in it re-opens an
-            existing Gloam account; bringing a phrase or key is the sample flow only. */}
-        <Press
-          haptic="select"
-          accessibilityLabel={auth.live ? 'Already on Gloam? Sign in' : 'I have a wallet'}
-          onPress={() => {
-            setError(null);
-            setStep(auth.live || PREVIEW_MONEY ? 'existing' : 'import');
-          }}
-          style={{ alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16 }}>
-          <T size={15} tone="soft">
-            {auth.live ? 'Already on Gloam? ' : ''}
-            <T size={15} weight="medium">
-              {auth.live ? 'Sign in' : 'I have a wallet'}
-            </T>
+        <Animated.View entering={FadeInDown.delay(100).duration(500)}>
+          <T size={32} weight="bold" tight style={{ letterSpacing: -1.1 }}>
+            {'Private money\non public chains.'}
           </T>
-        </Press>
-      </Animated.View>
+          <T size={16} tone="soft" style={{ marginTop: 12, marginBottom: 28 }}>
+            A multichain, self-custodial privacy wallet. Only you hold the keys.
+          </T>
+        </Animated.View>
 
+        <Animated.View entering={FadeInDown.delay(180).duration(500)} style={{ gap: 10 }}>
+          {/* One column, every way in the same size, so Apple's sign-in is as prominent as the
+              others. Each phone's own sign-in leads: Apple on iPhone, Google on Android. */}
+          <SignInButtons onSocial={social} onEmail={() => {
+            setVia('email');
+            setError(null);
+            setStep('email');
+          }} />
+          {error && step === 'start' ? (
+            <Animated.View entering={FadeIn.duration(200)}>
+              <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+                {error}
+              </T>
+            </Animated.View>
+          ) : null}
+          {/* A quiet way back in, not a fourth button. With real sign-in it re-opens an
+              existing Gloam account; bringing a phrase or key is the sample flow only. */}
+          <Press
+            haptic="select"
+            accessibilityLabel={auth.live ? 'Already on Gloam? Sign in' : 'I have a wallet'}
+            onPress={() => {
+              setError(null);
+              if (auth.live && !METHODS.apple && !METHODS.google) {
+                setVia('email');
+                setStep('email');
+              } else {
+                setStep(auth.live || PREVIEW_MONEY ? 'existing' : 'import');
+              }
+            }}
+            style={{ alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16 }}>
+            <T size={15} tone="soft">
+              {auth.live ? 'Already on Gloam? ' : ''}
+              <T size={15} weight="medium">
+                {auth.live ? 'Sign in' : 'I have a wallet'}
+              </T>
+            </T>
+          </Press>
+        </Animated.View>
+
+      </ScrollView>
       {sheet()}
       {!introSeen ? <Intro onDone={endIntro} /> : null}
     </View>
@@ -556,7 +602,7 @@ function SignInButtons({ onSocial, onEmail, quiet }: { onSocial: (which: 'Apple'
           />
         );
       })}
-      <Button label="Continue with email" kind="secondary" icon="mail" onPress={onEmail} />
+      <Button label="Continue with email" kind={order.length ? 'secondary' : 'primary'} icon="mail" onPress={onEmail} />
     </>
   );
 }
@@ -628,7 +674,7 @@ function useFocusSoon() {
   return ref;
 }
 
-function Field({ value, onChange, label, placeholder, keyboard, onSubmit }: { value: string; onChange: (v: string) => void; label: string; placeholder: string; keyboard?: 'email-address' | 'default'; onSubmit?: () => void }) {
+function Field({ editable = true, value, onChange, label, placeholder, keyboard, onSubmit }: { editable?: boolean; value: string; onChange: (v: string) => void; label: string; placeholder: string; keyboard?: 'email-address' | 'default'; onSubmit?: () => void }) {
   const p = usePalette();
   const ref = useFocusSoon();
   return (
@@ -637,6 +683,7 @@ function Field({ value, onChange, label, placeholder, keyboard, onSubmit }: { va
       ref={ref}
       value={value}
       onChangeText={onChange}
+      editable={editable}
       placeholder={placeholder}
       placeholderTextColor={p.textFaint}
       autoCapitalize="none"
@@ -672,9 +719,9 @@ function CodeBoxes({ value, onChange, length = 6, letters = false }: { value: st
         maxFontSizeMultiplier={1.5}
         ref={ref}
         value={value}
-        onChangeText={(v) => onChange((letters ? v.normalize('NFKC').replace(/[^a-zA-Z0-9]/g, '').toUpperCase() : v.normalize('NFKC').replace(/\D/g, '')).slice(0, length))}
+        onChangeText={(v) => onChange(emailCode(value, v, length, letters))}
         keyboardType={letters ? 'default' : 'number-pad'}
-        autoCapitalize={letters ? 'characters' : 'none'}
+        autoCapitalize="none"
         autoCorrect={false}
         textContentType="oneTimeCode"
         autoComplete="one-time-code"

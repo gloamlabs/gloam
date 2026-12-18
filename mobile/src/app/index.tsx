@@ -145,9 +145,10 @@ export default function Home() {
           <View style={{ marginTop: 10, minHeight: 56, justifyContent: 'center' }}>
             {available ? <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} /> : <T size={28} weight="medium">{label}</T>}
           </View>
-          <T size={14} tone="faint" style={{ marginTop: 6 }}>
-            {who.label}
-          </T>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
+            <T size={14} tone="faint">{who.label}</T>
+            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">Mainnet · Live payments</T> : null}
+          </View>
         </Press>
 
         {stale ? (
@@ -157,17 +158,11 @@ export default function Home() {
         ) : null}
         {canUse ? (
           <View style={{ marginTop: 24, gap: 10 }}>
-            {MONEY_LIVE ? <T size={14} tone="soft">{MONEY_SEND_LIVE ? 'Mainnet · Live payments' : 'Preview · Payments won’t be submitted'}</T> : null}
+            {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
               <Button label="Send" flex onPress={() => setOpen('send')} />
             </View>
-            {MONEY_LIVE ? (
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Button label="Add money" kind="secondary" flex onPress={() => setOpen('add')} />
-                <Button label="Cash out" kind="secondary" flex onPress={() => setOpen('cashout')} />
-              </View>
-            ) : null}
           </View>
         ) : null}
         {auth.live && (missing || stale) ? (
@@ -274,10 +269,10 @@ export default function Home() {
             <T size={16} weight="medium">
               {missing ? 'Restore your backup to see activity' : pending ? 'Loading activity…' : stale ? 'Activity unavailable' : 'No payments yet'}
             </T>
-            {!MONEY_LIVE && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+            {canUse && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
               {'Add money from any wallet or exchange.\nOnly you will see it here.'}
             </T>}
-            {!MONEY_LIVE && <View style={{ marginTop: 14 }}>
+            {canUse && <View style={{ marginTop: 14 }}>
               <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />
             </View>}
           </View>

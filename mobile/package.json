@@ -1,7 +1,7 @@
 {
   "name": "@gloam/mobile",
   "version": "0.1.0",
-  "main": "expo-router/entry",
+  "main": "index.js",
   "dependencies": {
     "@expo/ui": "~58.0.30",
     "@invertase/react-native-apple-authentication": "^2.5.1",

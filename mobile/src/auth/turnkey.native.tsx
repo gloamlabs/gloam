@@ -20,7 +20,7 @@ import { GasNotSent, sendSponsored, sponsorRefusedText, type SponsorClient } fro
 
 import { TURNKEY } from './config';
 import { testContactBlocked } from './testContacts';
-import type { AuthApi } from './types';
+import { WalletOpenError, type AuthApi } from './types';
 
 /** The same wallet name and account the web app looks for (oldest embedded wallet with an Ethereum account). */
 const WALLET_NAME = 'Gloam wallet';
@@ -114,16 +114,16 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
       },
       finishEmail: async (code) => {
         const o = otp.current;
-        // The code already worked but making the wallet failed: just finish the wallet.
-        if (!o && signedIn) {
-          await ensureWallet();
-          return;
-        }
         if (!o) throw new Error('No code was sent');
         await tk.completeOtp({ otpId: o.otpId, otpCode: code, otpEncryptionTargetBundle: o.bundle, contact: o.email, otpType: OtpType.Email });
         otp.current = null;
-        await ensureWallet();
+        try {
+          await ensureWallet();
+        } catch {
+          throw new WalletOpenError();
+        }
       },
+      retryWallet: signedIn ? ensureWallet : undefined,
       apple: async () => {
         await tk.handleAppleOauth();
         await ensureWallet();

@@ -9,6 +9,7 @@ export type AuthApi = {
   startEmail: (email: string) => Promise<void>;
   /** Checks the code, signs in (or signs up), and makes sure there is a Gloam wallet. */
   finishEmail: (code: string) => Promise<void>;
+  retryWallet?: () => Promise<void>;
   apple: () => Promise<void>;
   google: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -47,14 +48,27 @@ export type AuthApi = {
   deleteAccount: (() => Promise<void>) | null;
 };
 
-/** A message fit to show, from whatever the sign-in threw. */
+export class WalletOpenError extends Error {
+  constructor() { super('Wallet setup failed'); }
+}
+
+/** Only a specific rejection of the code means it was wrong. Never show raw SDK errors. */
 export function authMessage(e: unknown): string {
-  // Turnkey wraps errors, so read the whole chain of causes.
   const parts: string[] = [];
-  for (let x: unknown = e, i = 0; x && i < 5; x = (x as { cause?: unknown }).cause, i++) parts.push(x instanceof Error ? x.message : String(x));
+  let x = e;
+  for (let i = 0; x && i < 6; i++) {
+    if (typeof x !== 'object') { parts.push(String(x)); break; }
+    const error = x as { code?: unknown; message?: unknown; cause?: unknown };
+    parts.push(String(error.code ?? ''), String(error.message ?? ''));
+    x = error.cause;
+  }
   const raw = parts.join(' | ');
-  if (/cancel|did not complete|dismiss/i.test(raw)) return 'Sign-in was closed before it finished.';
-  if (/otp|code|verification/i.test(raw)) return "That code didn't work. Check it and try again.";
-  if (/network|fetch|timeout/i.test(raw)) return "Couldn't reach the network. Try again.";
-  return 'Sign-in didn\'t finish. Try again.';
+  if (/cancel|dismiss/i.test(raw)) return 'Sign-in was closed before it finished.';
+  if (/too many|rate.?limit|max_otp_initiated|\b429\b/i.test(raw)) return 'Too many attempts. Wait a few minutes before requesting another code.';
+  if (/network|fetch failed|failed to fetch|timeout|timed out|offline/i.test(raw)) return "Couldn’t reach the sign-in service. Check your connection and try again.";
+  if (/expired.*(otp|code)|(otp|code)[^|]*expired|no code was sent/i.test(raw)) return 'Request a new code and use the latest email.';
+  if (/invalid_otp_code|invalid (otp|code)|(otp|code) (is )?(invalid|incorrect)|incorrect (otp|code)/i.test(raw)) return 'That code didn’t match. Use the latest email.';
+  if (/getRandomValues|hpkeEncrypt|encryption target|key pair|key_pair/i.test(raw)) return 'Couldn’t secure sign-in on this device. Restart Gloam and try again.';
+  if (/wallet setup/i.test(raw)) return 'Email verified. We couldn’t open your wallet. Try opening it again.';
+  return 'Sign-in didn’t finish. Please try again.';
 }
