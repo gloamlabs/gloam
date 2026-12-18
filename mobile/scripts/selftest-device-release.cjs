@@ -37,3 +37,13 @@ for (const team of ['0', '1']) {
   if (team === '1') assert.equal(device.ios.associatedDomains, undefined);
 }
 console.log('Device release checks passed for preview, invalid configurations and both signing modes.');
+
+for (const team of ['0','1']) {
+  process.env.GLOAM_PERSONAL_TEAM=team;
+  const result=configure({config:structuredClone(config)});
+  assert.equal(result.name,'Gloam Wallet');
+  assert.equal(result.ios.bundleIdentifier,'trade.gloam.app');
+  assert.equal(result.android.package,'trade.gloam.app');
+  assert.equal(result.scheme,'gloam');
+}
+console.log('Gloam Wallet name and app identity verified.');

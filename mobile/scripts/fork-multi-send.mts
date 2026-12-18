@@ -30,7 +30,8 @@ process.env.EXPO_NO_DOTENV = '1';
 process.env.EXPO_PUBLIC_MONEY_LIVE = '1';
 process.env.EXPO_PUBLIC_MONEY_SEND_LIVE = '1';
 process.env.EXPO_PUBLIC_MULTI_SEND = '1';
-const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+// A worktree may not carry the proof helper and pinned circuit files.
+const root = resolve(process.env.GLOAM_FORK_ASSET_ROOT ?? fileURLToPath(new URL('../..', import.meta.url)));
 const BLOCK = 72_341_821n;
 const UPSTREAM = 'https://base-sepolia-rpc.publicnode.com';
 const VAULT: Address = '0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c';
@@ -77,7 +78,10 @@ const tokenAbi = parseAbi([
   'function balanceOf(address) view returns (uint256)',
 ]);
 const memoAbi = parseAbi(['function postMemo(bytes32,bytes)', 'event PaymentMemo(bytes32 indexed paymentCommitment,bytes memo)']);
-const owner = toHex(randomBytes(20)) as Address, receiver = toHex(randomBytes(20)) as Address;
+const {testDevices}=await import('./device-test-kit.mts');
+const devices=await testDevices();
+const {owner}=devices;
+const receiver = toHex(randomBytes(20)) as Address;
 const report: Record<string, unknown> = { scope: 'local Base Sepolia fork, desktop phone engine/adapters', chainId: 84532, forkBlock: String(BLOCK), vault: VAULT };
 const transactions: { label: string; hash: Hex; block: string; gas: string; bytes: number }[] = [];
 async function tx(label: string, from: Address, data: Hex, to?: Address) {
@@ -202,14 +206,25 @@ try {
   const recipient = await generateReceiveKey({ postQuantum: true });
   const spent = async (_net: MoneyNetwork, notes: PhoneNote[]) => new Set((await Promise.all(notes.map(async n =>
     await client.readContract({ address: VAULT, abi: vaultAbi, functionName: 'spent', args: [n.nullifier as Hex] }) ? n.id : null))).filter((x): x is string => !!x));
+  const {requestPayment,reviewPayment,deviceRelay}=await import('../src/money/device/payment');
+  const {activity,eventId}=await import('../src/money/device/activity');
+  const {publishBalance,readBalance}=await import('../src/money/device/balance');
+  const {chainId,pool,usdc}=await import('../src/money/device/approval');
+  const onWeb=activity(devices.web), onPhone=activity(devices.phone);
+  const deposits=inputs.map(n=>({id:eventId('deposit',n.commitment),chainId,pool,asset:usdc,at:n.createdAt,
+    units:n.amountWei,kind:'deposit' as const,status:'confirmed' as const}));
+  await onWeb.sync(deposits);
+  assert.deepEqual((await onPhone.sync([])).map(e=>e.id).sort(),deposits.map(e=>e.id).sort());
+  const requested=await requestPayment(devices.phone,recipient.tag,'6000000');
   const plan = await planPrivateSend({ notes: inputs, net, token: net.stables[0], amountWei: 6_000_000n,
     to: recipient.tag, owner, engine, client: client as PublicClient, spent, payNote: 'Local fork recovery test' });
   assert.ok(isMultiSend(plan)); assert.equal(plan.parts.length, 2); assert.ok(plan.dryRun.ok, plan.dryRun.detail ?? 'dry run failed');
   console.log('ok real 4 + 3 -> 6 + 1 payment proofs and contract dry runs');
 
-  const local = memoryStore(), recovery = keysFromSecret(new Uint8Array(randomBytes(32)));
+  const passkeyFixture = new Uint8Array(randomBytes(32));
+  const local = memoryStore(), recovery = keysFromSecret(passkeyFixture);
   const notes = createNoteStore(owner, local.keys, local.blobs);
-  let remote = { c: sealBackup(recovery, { v: 1, savedAt: Date.now(), notes: [] }), n: 0, t: Date.now() };
+  let remote = { c: sealBackup(recovery, { v: 1, savedAt: Date.now(), notes: [], receive:{current:devices.identity} }), n: 0, t: Date.now() };
   const backup = { get: async () => remote, put: async (b: { c: string; n: number }) => {
     remote = { c: b.c, n: b.n, t: Date.now() }; return { status: 200, data: { n: b.n, t: remote.t } };
   } };
@@ -242,9 +257,21 @@ try {
     } },
   };
   let journal = createPaymentRunStore(owner, local.keys, local.blobs);
-  await savePayment(plan, journal, deps);
+  await reviewPayment(devices.web,requested.id,{
+    usePasskey:async()=>passkeyFixture.slice(), fetch:async id=>id===recovery.id?remote:null,
+    prepare:async (r,opened)=>{assert.equal(r.recipient,recipient.tag);assert.equal(opened.length,2);return plan;},
+    sign:devices.sign,preserve:async()=>{await savePayment(plan,journal,deps);},
+  });
+  const underlying=deps.relay!;
+  const approve=async()=>deviceRelay(devices.phone,requested.request,async r=>r.units==='6000000'&&r.recipient===recipient.tag,underlying);
+  deps.relay=await approve();
+  console.log('ok test-only browser approval, wallet match and device-bound relay');
   await assert.rejects(resumeSavedPayment(journal, plan.runId, deps, () => owner), /Injected lost transfer reply/);
   assert.equal(transfers, 1);
+  // A fresh device session sees the spent reservation even after a lost response.
+  deps.relay=await approve();
+  await assert.rejects(deps.relay.post(plan.parts[0].proof.relay));
+  assert.equal(transfers,1);
   journal = createPaymentRunStore(owner, local.keys, local.blobs);
   deps.store = createNoteStore(owner, local.keys, local.blobs);
   assert.equal((await journal.list())[0].parts[0].state, 'uncertain');
@@ -256,6 +283,11 @@ try {
   assert.equal(complete.memosPending, 0);
   await resumeSavedPayment(journal, plan.runId, deps, () => owner);
   assert.equal(transfers, 2); assert.equal(memos, 2);
+  const activityEntry={id:eventId('send',requested.id),chainId,pool,asset:usdc,at:Date.now(),units:complete.paidWei,kind:'send' as const,status:'confirmed' as const};
+  await onPhone.sync([activityEntry]);
+  assert.deepEqual(await onWeb.sync(deposits),await onPhone.sync([]));
+  assert.equal((await onWeb.sync([])).length,3);
+  console.log('ok encrypted deposits to phone and confirmed payment back to browser');
   const history = sentMoves(await deps.store.list(), {});
   assert.equal(history.length, 1); assert.equal(history[0].parts?.complete, true);
   console.log('ok lost transfer and memo replies recovered from contract state/logs; exactly two transfers and two memos');
@@ -285,6 +317,13 @@ try {
   const spentRestored = await spent(net, restoredNotes);
   await restored.add(restoredNotes.filter(n => BigInt(n.amountWei) > 0n && !spentRestored.has(n.id)));
   assert.deepEqual((await restored.list()).map(n => n.commitment).sort(), changes.map(n => n.commitment).sort());
+  const block=await client.getBlock({blockTag:'latest'});
+  const walletNotes=await restored.list();
+  const snapshot={chainId,pool,asset:usdc,units:walletNotes.reduce((s,n)=>s+BigInt(n.amountWei),0n).toString(),
+    block:Number(block.number),hash:block.hash,observed:Date.now()};
+  await publishBalance(devices.web,snapshot);
+  assert.equal((await readBalance(devices.phone))?.snapshot.units,'1000000');
+  console.log('ok reconciled 1 test USDC balance synced after confirmation');
   console.log('ok recipient decrypt/grouping (6 USDC), payer change (1 USDC), encrypted backup restore/reconciliation');
 
   // A recipient first moves each incoming note to one only they know, using
