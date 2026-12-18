@@ -111,6 +111,11 @@ function Harness() {
       await a.run({ symbol, kind: "shield", amount: 4000000n });
       await a.run({ symbol, kind: "shield", amount: 6000000n });
       await a.run({ symbol, kind: "send", inputs: 2, amount: 7000000n, tag: b.restore().tag });
+      // A received payment is not balance until secured: its payer still knows the note's secret.
+      const arrived = await statement(b.restore());
+      if (arrived.notes.length || arrived.incoming.length !== 1 || arrived.incoming[0].amount !== 7000000n) throw Error("Wrong receipt");
+      await b.run({ symbol, kind: "secure", amount: 7000000n, commitment: arrived.incoming[0].commitment });
+      log("Secured");
       for (const [user, amount] of [
         [b, 7000000n],
         [a, 3000000n],
@@ -126,6 +131,7 @@ function Harness() {
         if (
           notes.length ||
           labels !== (user === a ? "Cashed out/Sent/Shielded/Shielded" : "Cashed out/Received") ||
+          (user === b && activity[1].status !== "final") ||
           activity[1].amount !== 7000000n ||
           (user === a && activity[1].inputs !== 2)
         )

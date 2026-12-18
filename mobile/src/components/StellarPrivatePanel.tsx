@@ -89,10 +89,12 @@ export function StellarPrivatePanel(props: PrivateProps) {
         <>
           <T size={22}>{label[review.kind]} {display(review.amount)} {review.symbol}</T>
           <T tone="soft">{review.kind === 'shield' ? 'From your public wallet into a private note.' :
-            review.kind === 'cash' ? 'Return this whole note to your public wallet.' : 'To this receive code. Change returns to your private balance.'}</T>
-          <T size={14}>{review.kind === 'send' ? review.tag.slice(0, 20) + '…' + review.tag.slice(-20) : props.address}</T>
+            review.kind === 'cash' ? 'Return this whole note to your public wallet.' :
+            review.kind === 'secure' ? 'Moves this payment into a note only your backup can spend. Until it lands, the sender can still take it back.' :
+            'To this receive code. Change returns to your private balance.'}</T>
+          {review.kind !== 'secure' ? <T size={14}>{review.kind === 'send' ? review.tag.slice(0, 20) + '…' + review.tag.slice(-20) : props.address}</T> : null}
           <T size={14} tone="soft">{p.fees} No vault fee.</T>
-          <Button label={'Confirm ' + label[review.kind].toLowerCase()} busy={!!p.busy} onPress={p.confirm} />
+          <Button label={review.kind === 'secure' ? 'Secure payment' : 'Confirm ' + label[review.kind].toLowerCase()} busy={!!p.busy} onPress={p.confirm} />
           <Button label="Edit" kind="quiet" busy={!!p.busy} onPress={p.edit} />
         </>
       ) : !p.busy ? (
@@ -105,11 +107,20 @@ export function StellarPrivatePanel(props: PrivateProps) {
                   <Button key={s} flex label={s} kind={s === p.symbol ? 'primary' : 'secondary'} onPress={() => p.choose(p.mode, s)} />
                 ))}
               </View>
+              {p.incoming.length > 0 ? (
+                <View style={{ gap: 8, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.line }}>
+                  <T weight="medium">Received, not secured · {p.incomingTotal} {p.symbol}</T>
+                  <T size={14} tone="soft">{p.legacy ? 'The sender can take these back until you cash them out.' :
+                    'The sender can take these back until you secure them. Securing moves each one into a note only your backup can spend.'}</T>
+                  {!p.legacy ? p.incoming.map(n => <Button key={String(n.commitment)} kind="secondary"
+                    label={'Secure ' + display(n.amount) + ' ' + p.symbol + ' · #' + n.index} onPress={() => p.secure(n)} />) : null}
+                </View>
+              ) : null}
               {p.legacy ? <T tone="soft">Previous testnet vault. Cash out each note, then lock and create a new backup to use the new vault.</T> : <>
               <Button kind="secondary" label={receiving ? 'Hide receive code' : 'Receive privately'} onPress={() => setReceiving(!receiving)} />
               {receiving ? (
                 <>
-                  <T size={14} tone="soft">Share this code with the payer. Refresh after they send.</T>
+                  <T size={14} tone="soft">Share this code with the payer. Refresh after they send, then secure the payment.</T>
                   <T selectable style={input}>{p.tag}</T>
                   <Button kind="quiet" label={copy} onPress={async () => {
                     try { setCopy(await Clipboard.setStringAsync(p.tag!) ? 'Copied' : 'Copy failed'); }
@@ -125,8 +136,9 @@ export function StellarPrivatePanel(props: PrivateProps) {
               </>}
               {p.mode === 'cash' ? (
                 <>
-                  <T tone="soft">{p.available.length ? 'Choose one note to cash out.' : 'No spendable notes in this asset.'}</T>
-                  {p.available.map(n => <Button key={String(n.commitment)} label={'Cash out ' + display(n.amount) + ' ' + p.symbol + ' · #' + n.index} onPress={() => p.prepare(n)} />)}
+                  <T tone="soft">{p.available.length + p.incoming.length ? 'Choose one note to cash out.' : 'No spendable notes in this asset.'}</T>
+                  {[...p.available, ...p.incoming].map(n => <Button key={String(n.commitment)}
+                    label={'Cash out ' + display(n.amount) + ' ' + p.symbol + ' · #' + n.index + (p.incoming.includes(n) ? ' · not secured' : '')} onPress={() => p.prepare(n)} />)}
                 </>
               ) : (
                 <>
@@ -151,7 +163,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
                 onPress={p.activity.length ? p.hide : p.more} />
               {p.activity.map((row, i) => (
                 <View key={i} style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <View><T>{row.label}{row.inputs === 2 ? ' · 2 notes' : ''}</T><T tone="soft" size={13}>Ledger {row.ledger}</T></View>
+                  <View><T>{row.label}{row.inputs === 2 ? ' · 2 notes' : ''}{row.status === 'open' ? ' · not secured' : ''}{row.status === 'taken back' ? ' · taken back by the sender' : ''}</T><T tone="soft" size={13}>Ledger {row.ledger}</T></View>
                   <T>{display(row.amount)} {p.symbol}</T>
                 </View>
               ))}
