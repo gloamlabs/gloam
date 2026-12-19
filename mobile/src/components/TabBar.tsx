@@ -4,7 +4,7 @@ import { Platform, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { GlassFill } from '@/components/Glass';
+import { GlassFill, useLiquidGlass } from '@/components/Glass';
 import { Icon, type IconName } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { useSession } from '@/session';
@@ -63,6 +63,7 @@ export function TabBar() {
   const path = usePathname();
   const { onboarded } = useSession();
   const hiddenByTray = useSyncExternalStore(subscribe, trayUp, trayUp);
+  const glass = useLiquidGlass();
   const index = TABS.findIndex((t) => t.href === path);
   const onTab = index >= 0 && onboarded;
   const show = onTab && !hiddenByTray;
@@ -76,7 +77,11 @@ export function TabBar() {
     shown.set(withTiming(show ? 1 : 0, motion));
   }, [show, shown]);
 
-  const bar = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 24 }] }));
+  // Glass slides away rather than fading: it does not draw below full opacity (Apple, Expo docs).
+  const away = HEIGHT + barBottom(insets.bottom) + 24;
+  const bar = useAnimatedStyle(() =>
+    glass ? { opacity: 1, transform: [{ translateY: (1 - shown.value) * away }] } : { opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 24 }] },
+  );
   const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
 
   if (!onTab) return null;
@@ -87,8 +92,12 @@ export function TabBar() {
       style={[{ position: 'absolute', left: 0, right: 0, bottom: barBottom(insets.bottom), alignItems: 'center' }, bar]}>
       <View
         accessibilityRole="tablist"
-        style={{ flexDirection: 'row', padding: PAD, height: HEIGHT, borderRadius: HEIGHT / 2, overflow: 'hidden', borderWidth: 1, borderColor: p.line, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 18, shadowOffset: { width: 0, height: 6 } }}>
-        <GlassFill radius={HEIGHT / 2} />
+        style={[
+          { flexDirection: 'row', padding: PAD, height: HEIGHT, borderRadius: HEIGHT / 2, overflow: 'hidden' },
+          // Glass brings its own edge and depth; the solid fallback gets a hairline and a soft shadow.
+          glass ? null : { borderWidth: 1, borderColor: p.line, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 18, shadowOffset: { width: 0, height: 6 } },
+        ]}>
+        <GlassFill radius={HEIGHT / 2} interactive />
         <Animated.View
           style={[{ position: 'absolute', left: PAD, top: PAD, width: ITEM, height: HEIGHT - PAD * 2, borderRadius: (HEIGHT - PAD * 2) / 2, backgroundColor: p.text }, pill]}
         />

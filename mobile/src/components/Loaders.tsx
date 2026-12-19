@@ -143,10 +143,11 @@ export function Waiting({
 export function DotMatrix({ size = 88, n = 5, tone = 'seal', period = 1300 }: { size?: number; n?: number; tone?: 'seal' | 'ink'; period?: number }) {
   const p = usePalette();
   const N = n;
+  const still = useReducedMotion();
   const t = useSharedValue(0);
   useEffect(() => {
-    t.set(withRepeat(withTiming(1, { duration: period, easing: Easing.linear }), -1));
-  }, [t, period]);
+    if (!still) t.set(withRepeat(withTiming(1, { duration: period, easing: Easing.linear }), -1));
+  }, [t, period, still]);
   const dot = size / (N * 1.9);
   const gap = (size - dot * N) / (N - 1);
   return (
@@ -165,10 +166,11 @@ export function DotMatrix({ size = 88, n = 5, tone = 'seal', period = 1300 }: { 
 /** A thin ring with one dot travelling round it. For waits measured in minutes. */
 export function Orbit({ size = 40 }: { size?: number }) {
   const p = usePalette();
+  const still = useReducedMotion();
   const r = useSharedValue(0);
   useEffect(() => {
-    r.set(withRepeat(withTiming(360, { duration: 1600, easing: Easing.inOut(Easing.cubic) }), -1));
-  }, [r]);
+    if (!still) r.set(withRepeat(withTiming(360, { duration: 1600, easing: Easing.inOut(Easing.cubic) }), -1));
+  }, [r, still]);
   const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
   const rad = size / 2 - 3;
   return (
