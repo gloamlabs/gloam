@@ -233,7 +233,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
       </View>
 
       <T size={13} tone="soft" style={{ marginTop: 12, paddingHorizontal: 4 }}>
-        {whoSees(move)}
+        {linkTaken ? "You took it back, so it's in your private balance again. The link holds nothing now." : whoSees(move)}
       </T>
 
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}

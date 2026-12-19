@@ -109,7 +109,8 @@ export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onB
   const busy = step === 'checking' || step === 'taking';
   // The receipt tray stays shut while it works: closed midway, the result would be lost and a second try could follow.
   useEffect(() => onBusy?.(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!link) return null;
+  // Taken back, the link is dead: the receipt above says so, and there is nothing left to copy or share.
+  if (!link || link.state === 'taken') return null;
   const sliding = link.state === 'open' && (step === 'checking' || step === 'confirm' || step === 'taking');
 
   return (
