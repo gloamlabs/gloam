@@ -22,6 +22,7 @@ import {
   type AddRequest,
 } from "@/lib/addPhoneProtocol";
 import { useAppAccount } from "@/lib/demo";
+import { useNetwork } from "./NetworkProvider";
 import { backupNow, keysForNewDevice, keysFromSecret, passkeySecret, RecoveryError } from "@/lib/recovery";
 import { exportReceiveKeys } from "@/lib/receiveTag";
 
@@ -52,12 +53,19 @@ export function AddPhoneFromLink() {
     return () => window.removeEventListener("hashchange", read);
   }, []);
   if (!part) return null;
-  return <AddPhone key={part} part={part} />;
+  return (
+    <div className="mb-5">
+      <AddPhone key={part} part={part} />
+    </div>
+  );
 }
 
 function AddPhone({ part }: { part: string }) {
   const { address } = useAppAccount();
   const { signMessageAsync } = useSignMessage();
+  const { network, networkKey, setNetworkKey, solana, starknet } = useNetwork();
+  // the wallet a phone uses is the account's EVM wallet, signed in from an EVM network
+  const elsewhere = !address && (solana || starknet);
   const [request] = useState<AddRequest | null>(() => parseAddLink(part));
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"ask" | "busy" | "sent" | "done" | "quiet" | "refused">("ask");
@@ -198,6 +206,14 @@ function AddPhone({ part }: { part: string }) {
         Only continue if you started this in the Gloam app on your own phone. The phone gets this wallet: it can see
         and spend your private balance.
       </p>
+      {elsewhere && (
+        <p className="text-sm">
+          Sign in on an EVM network with the wallet your phone uses ({short(request.owner)}).{" "}
+          <button type="button" className="underline" onClick={() => setNetworkKey(networkKey)}>
+            Switch to {network.label}
+          </button>
+        </p>
+      )}
       <label className="block text-sm">
         Code on your phone
         <input

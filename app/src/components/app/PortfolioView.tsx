@@ -73,8 +73,6 @@ import { addAssetHref, pickAddAsset } from "@/lib/vaultHub";
 import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { FitText } from "@/components/ui/FitText";
 
-// Opened from the Gloam app's "Add this phone" link only.
-const AddPhoneFromLink = dynamic(() => import("./AddPhone").then((m) => m.AddPhoneFromLink), { ssr: false });
 // The swap sheet is most of the bridge code and brings the animation library;
 // it loads after the page, for the one row that offers it.
 const SwapToStableButton = dynamic(() => import("./BridgeIn").then((m) => m.SwapToStableButton), { ssr: false });
@@ -745,7 +743,6 @@ export function PortfolioView() {
 
   return (
     <div className="space-y-4">
-      {!demo && <AddPhoneFromLink />}
       {!demo && !network.testnet && <MobileBalanceView totals={totals} loading={restoring || balanceSyncing} />}
       <OnboardingCard />
 

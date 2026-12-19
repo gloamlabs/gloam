@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AddPhoneSlot } from "@/components/app/AddPhoneSlot";
 import { AppShell } from "@/components/app/AppShell";
 import { PortfolioView } from "@/components/app/PortfolioView";
 import { PortfolioHelp } from "@/components/app/PortfolioHelp";
@@ -18,6 +19,7 @@ export default function AppHomePage() {
       subtitleStarknet="Your private balance on Starknet, and what sits on your Starknet account."
       actions={<PortfolioHelp />}
     >
+      <AddPhoneSlot />
       <SolanaOr solana={<SolanaPortfolioSide />} starknet={<StarknetPortfolioSide />}>
         <PortfolioView />
       </SolanaOr>
