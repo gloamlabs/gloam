@@ -243,7 +243,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         {whoSees(move)}
       </T>
 
-      {MONEY_LIVE && move.who === 'Claim link' && move.id.startsWith('pay-') ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} /> : null}
+      {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} /> : null}
 
       {canProve(move) && MONEY_LIVE ? (
         <ProvePanel moveId={move.id} />

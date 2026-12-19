@@ -33,7 +33,8 @@ import { matchesReceiveAddress, resolveReceive } from './receiveAddress';
 import { syncReceived } from './receivedSync';
 import { startBackup } from './backupCreate';
 import { absorbOlderBackup } from './absorbBackup';
-import { addNotesToBackup, isMoved, markBackupNotes, MovedBackupError, type BackupMark } from './backupWrite';
+import { addLinksToBackup, addNotesToBackup, isMoved, markBackupNotes, MovedBackupError, type BackupMark } from './backupWrite';
+import { LINK_MOVE, linkFromNote, linkMoves, parseLinks, type SentLinkRecord } from './sentLinks';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
 import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
@@ -60,6 +61,7 @@ import {
   planSend,
   potsOf,
   readClaimLink,
+  linkNoteFromCode,
   makeRequestLink,
   readRequestLink,
   secureReceived,
@@ -248,6 +250,18 @@ async function backUp(keys: RecoveryKeys, notes: PhoneNote[]) {
   await addNotesToBackup(keys, notes).catch(() => undefined);
 }
 
+/** Puts the claim links this phone sent in the backup's links, so the web and a new phone can take back one nobody claimed. Sending on only. */
+async function backUpLinks(keys: RecoveryKeys, notes: PhoneNote[]) {
+  if (!MONEY_SEND_LIVE) return;
+  const links = notes.flatMap((n) => {
+    const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
+    const symbol = net ? tokenOf(net, n.asset)?.token.symbol : undefined;
+    const r = n.link && symbol ? linkFromNote(n, symbol) : null;
+    return r ? [r] : [];
+  });
+  if (links.length) await addLinksToBackup(keys, links).catch(() => undefined);
+}
+
 /** Puts what this phone learned (landed, proven) on the backup's own copies, so the web and a new phone see it too. Sending on only. */
 async function markInBackup(keys: RecoveryKeys, marks: BackupMark[]) {
   if (!MONEY_SEND_LIVE || !marks.length) return;
@@ -300,6 +314,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const notes = useRef<BackupNote[]>([]);
   /** Every note the account has: the backup's, then the phone's own. */
   const allNotes = useRef<PhoneNote[]>([]);
+  /** The backup's claim links this phone didn't send, for their receipts. */
+  const otherLinks = useRef<SentLinkRecord[]>([]);
   const securing = useRef(false);
   // A balance refresh alone cannot authorize an on-chain sweep. This choice
   // belongs to the active wallet and expires on sign-out or process exit.
@@ -366,7 +382,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           if (!live()) return;
           if (!found) {
             keys.current = null;
-            allNotes.current = [];
+            allNotes.current = []; otherLinks.current = [];
             notes.current = [];
             setIncoming([]);
             setState({ status: 'nobackup', holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -381,7 +397,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           // the wallet lives on gloam.trade now; this copy is only a pointer to it
           if (selected.joined || selected.source === 'passkey') throw new MovedBackupError();
           keys.current = null;
-          allNotes.current = [];
+          allNotes.current = []; otherLinks.current = [];
           notes.current = [];
           setIncoming([]);
           setState({ status: 'nobackup', moved: true, holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -426,7 +442,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             active: () => live() && keys.current?.keys.id === backupKeys.id,
           }).catch(() => { /* Kept in encrypted storage for the next refresh. */ });
         }
-        void backUp(backupKeys, settled).then(() => markInBackup(backupKeys, marks));
+        void backUp(backupKeys, settled).then(() => markInBackup(backupKeys, marks)).then(() => backUpLinks(backupKeys, mine));
         // Settled here even when the phone's store can't be written: this read already saw them land.
         const landed = new Set(settled.map(noteKey));
         const all = combineNotes(payload.notes, mine).map((n) => (landed.has(noteKey(n)) && n.sweepPending ? { ...n, sweepPending: false, refundHeld: undefined } : n));
@@ -444,6 +460,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         registryKey.current = tag && classic ? { tag, classic } : null;
         if (current && !tag) phoneProblem = 'Could not verify the receive address in this backup.';
         const pendingIds = new Set(all.filter((n) => n.sweepPending).map((n) => n.id));
+        // Claim links the web (or another phone) sent: listed once, beside this phone's own.
+        const mineCodes = new Set(mine.flatMap((n) => (n.link ? [n.link.slice(n.link.indexOf('#') + 1)] : [])));
+        const links = parseLinks((payload as { links?: unknown }).links);
+        otherLinks.current = links.filter((l) => !mineCodes.has(l.code));
         // One the vault never showed in a day (a send refused after it was saved) stays out of view; it is still read for two weeks.
         const stale = new Set(all.filter((n) => n.sweepPending && now - n.createdAt > WAITING_SHOWN_MS).map((n) => n.id));
         const history = [
@@ -451,6 +471,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             .filter((m) => !stale.has(m.id))
             .map((m) => (pendingIds.has(m.id) ? { ...m, state: 'arriving' as const, eta: 'Making it private' } : m)),
           ...sentMoves(mine, prices),
+          ...linkMoves(links, mineCodes, prices),
           ...swapMoves(mine, prices),
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
@@ -539,7 +560,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     if (on && keys.current?.address === auth.address) return;
     keys.current = null;
     notes.current = [];
-    allNotes.current = [];
+    allNotes.current = []; otherLinks.current = [];
     registryKey.current = null;
     store.current = null;
     resetIncoming();
@@ -674,6 +695,11 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       : null;
     const sentLink = ready
       ? async (moveId: string) => {
+          if (moveId.startsWith(LINK_MOVE)) {
+            const r = otherLinks.current.find((l) => `${LINK_MOVE}${l.id}` === moveId);
+            const note = r ? await linkNoteFromCode(r, address, engine) : null;
+            return note ? sentLinkState(note) : null;
+          }
           const note = allNotes.current.find((n) => n.id === moveId);
           return note ? sentLinkState(note) : null;
         }
@@ -786,7 +812,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               walletChoices.current = null;
               keys.current = { address, keys: k, source: 'passkey' };
               notes.current = [];
-              allNotes.current = [];
+              allNotes.current = []; otherLinks.current = [];
               resetIncoming();
               registryKey.current = null;
               nameTried.current = null;
@@ -831,7 +857,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             walletChoices.current = null;
             keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true };
             notes.current = [];
-            allNotes.current = [];
+            allNotes.current = []; otherLinks.current = [];
             resetIncoming();
             registryKey.current = null;
             nameTried.current = null;

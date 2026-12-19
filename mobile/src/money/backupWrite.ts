@@ -20,6 +20,7 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { GLOAM_ORIGIN } from './config';
 import { fetchBackup, openBackup, type BackupNote, type BackupPayload, type RecoveryKeys } from './recovery';
+import type { SentLinkRecord } from './sentLinks';
 import { randomBytes, toB64 } from './vault/seal';
 
 const enc = new TextEncoder();
@@ -101,6 +102,38 @@ export async function addNotesToBackup(
     const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, next), n: remote.n + 1, v: 2 });
     if (res.status >= 200 && res.status < 300 && res.data) return { n: res.data.n, added: fresh.length };
     // Another device saved first: read its copy and add on top of it.
+    if (res.status === 409) continue;
+    throw new Error(`The backup service answered ${res.status}`);
+  }
+  throw new Error('The backup kept changing while saving. Try again in a moment.');
+}
+
+/**
+ * Adds claim links this phone sent to the backup's `links` (the web's list), by
+ * code, so the web and a new phone can see and take back a link nobody claimed.
+ * The web takes them in before its next save (it opens the newer copy on 409).
+ * Returns the version saved and how many were new; nothing new, nothing saved.
+ */
+export async function addLinksToBackup(
+  keys: RecoveryKeys,
+  links: SentLinkRecord[],
+  server: BackupServer = recoveryServer,
+  now: () => number = Date.now,
+): Promise<{ n: number | null; added: number }> {
+  if (!links.length) return { n: null, added: 0 };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const remote = await server.get(keys.id);
+    if (!remote) throw new NoBackupError();
+    const payload = openBackup(keys, remote.c) as BackupPayload & { links?: unknown };
+    if (isMoved(payload)) throw new MovedBackupError();
+    const held = Array.isArray(payload.links) ? payload.links : [];
+    const codes = new Set(held.map((l) => (l && typeof l === 'object' && typeof (l as { code?: unknown }).code === 'string' ? (l as { code: string }).code : '')));
+    const fresh = links.filter((l, i) => !codes.has(l.code) && links.findIndex((o) => o.code === l.code) === i);
+    if (!fresh.length) return { n: remote.n, added: 0 };
+    // Every other field, and every link already there, stays as the newest copy has it.
+    const next = { ...payload, savedAt: now(), links: [...fresh, ...held] };
+    const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, next), n: remote.n + 1, v: 2 });
+    if (res.status >= 200 && res.status < 300 && res.data) return { n: res.data.n, added: fresh.length };
     if (res.status === 409) continue;
     throw new Error(`The backup service answered ${res.status}`);
   }

@@ -948,6 +948,44 @@ export async function sentLinkState(note: PhoneNote, client?: PublicClient): Pro
   return { note, net, url: note.link, state };
 }
 
+/**
+ * A claim link another device sent (the backup's links), opened as this phone's
+ * own record of it: the payment's note under a pay- id with its link, so it can
+ * be checked and taken back like one this phone sent. Taking it back keeps that
+ * record here, marked taken. Null for a locked link (it needs its phrase), a
+ * payment to a Gloam address, or a code that doesn't open to the record.
+ */
+export async function linkNoteFromCode(
+  r: { code: string; chainId: number; amountWei: string; createdAt: number },
+  owner: Address,
+  engine: SpendEngine,
+): Promise<PhoneNote | null> {
+  if (!r.code.startsWith('gloam1.') || !engine.readClaim) return null;
+  const f = await engine.readClaim(r.code).catch(() => null);
+  if (!f || f.chainId !== r.chainId || f.amountWei !== r.amountWei) return null;
+  const net = networkOfNote(f);
+  if (!net) return null;
+  return {
+    id: `pay-${r.createdAt}`,
+    chainId: net.chainId,
+    pool: net.pool,
+    asset: f.asset,
+    amountWei: f.amountWei,
+    commitment: f.commitment,
+    secret: f.secret,
+    nullifier: f.nullifier,
+    bound: true,
+    scheme: 'poseidon',
+    from: owner,
+    createdAt: r.createdAt,
+    status: 'open',
+    source: 'local',
+    sent: { kind: 'out', to: 'Claim link' },
+    link: claimUrl(r.code),
+    ...(f.note ? { note: f.note } : {}),
+  };
+}
+
 /** Takes back a link nobody claimed: all of it to a fresh note only this account knows (the same move as claiming it). */
 export async function planTakeBack(link: SentLink, owner: Address, engine: SpendEngine, client?: PublicClient, now?: number): Promise<SecurePlan> {
   if (link.state === 'claimed') throw new SpendRefused('Someone already claimed this link.');
