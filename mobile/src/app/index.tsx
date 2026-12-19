@@ -173,7 +173,7 @@ export default function Home() {
         ) : null}
         {phone && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
           <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
-            <T size={15} tone="soft">{phone.linked ? 'Show web balance and history' : phone.pending ? 'Finish pairing' : 'Pair with web wallet'}</T>
+            <T size={15} tone="soft">{phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'}</T>
           </Press>
         ) : null}
         {canUse && money.backupKey === 'signature' && (!phone || money.passkeyBackup) ? (

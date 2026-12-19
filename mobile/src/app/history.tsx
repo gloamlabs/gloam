@@ -86,7 +86,7 @@ export default function History() {
       ) : MONEY_LIVE && moves.length > 0 ? (
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
           {issue || (money.backupKey === 'signature'
-            ? 'Phone wallet activity. To see your web activity, pair in Settings → Web wallet.'
+            ? 'To see your other wallet’s activity, pair in Settings → Wallet connection.'
             : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}

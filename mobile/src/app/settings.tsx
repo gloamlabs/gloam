@@ -108,10 +108,10 @@ export default function Settings() {
             </View>
           </Press>
           <T size={20} weight="bold" style={{ marginTop: 12 }}>
-            {web ? 'Web wallet' : who.label}
+            {web ? 'Paired wallet' : who.label}
           </T>
           {web ? (
-            <T size={14} tone="soft" style={{ marginTop: 4 }}>View only · Receive on gloam.trade</T>
+            <T size={14} tone="soft" style={{ marginTop: 4 }}>Read only</T>
           ) : PREVIEW_MONEY || !who.tag ? null : (
           <Press
             haptic="select"
@@ -154,7 +154,7 @@ export default function Settings() {
           </Section>
         )}
         <Section title="Payments">
-          {phone && <Row icon="globe" title="Web wallet" value={web ? 'Paired' : phone.linked ? 'Show web balance' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
+          {phone && <Row icon="globe" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (

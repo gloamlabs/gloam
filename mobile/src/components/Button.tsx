@@ -14,6 +14,7 @@ export function Button({
   kind = 'primary',
   icon,
   leading,
+  external,
   flex,
   busy,
 }: {
@@ -22,6 +23,7 @@ export function Button({
   kind?: 'primary' | 'secondary' | 'quiet';
   icon?: IconName;
   leading?: ReactNode;
+  external?: boolean;
   flex?: boolean;
   /** Waiting on the network: a small spinner in place of the icon, and taps do nothing. */
   busy?: boolean;
@@ -34,6 +36,7 @@ export function Button({
       onPress={busy ? undefined : onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={external ? "Opens gloam.trade in your browser" : undefined}
       accessibilityState={{ busy: !!busy }}
       style={{
         flex: flex ? 1 : undefined,
@@ -54,6 +57,7 @@ export function Button({
       <T size={16} weight="medium" tone={tone}>
         {label}
       </T>
+      {external && !busy && <Icon name="external" size={15} color={kind === 'primary' ? p.onInk : p.text} />}
     </Press>
   );
 }

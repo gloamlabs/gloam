@@ -51,16 +51,15 @@ export function PairTray({ onClose }: { onClose: () => void }) {
     onClose();
   };
   return (
-    <Tray title="Web wallet" stepKey="phone" onClose={close}>
+    <Tray title="Wallet connection" stepKey="phone" onClose={close}>
       <View style={{ gap: 14, paddingTop: 12 }}>
         {phone.linked ? (
           <>
             <T>
-              Paired with gloam.trade. You can view your web balance and activity here. Your phone wallet has a
-              separate receive address and history.
+              This connection is read only. Your separate phone wallet has a different address and history.
             </T>
             <Button
-              label="Show web balance and history"
+              label="Show paired wallet"
               onPress={() => {
                 phone.choose(true);
                 close();
@@ -76,7 +75,7 @@ export function PairTray({ onClose }: { onClose: () => void }) {
                 goTab('/');
               }}
             />
-            <Button label="Disconnect web wallet" kind="secondary" busy={phone.busy} onPress={phone.stop} />
+            <Button label="Disconnect paired wallet" kind="secondary" busy={phone.busy} onPress={phone.stop} />
           </>
         ) : phone.pending ? (
           <>
@@ -96,8 +95,7 @@ export function PairTray({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <T>
-              Pair once to see the balance and activity from your web wallet. It updates while that browser has
-              Gloam open and unlocked.
+              Pair once to see your balance and activity. Updates arrive while gloam.trade is open and unlocked.
             </T>
             <T tone="soft" size={15}>
               Read only. Your phone wallet stays separate. You won’t need to import a backup.
@@ -211,7 +209,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
           ) : (
             <Press
               onPress={() => open('wallet')}
-              accessibilityLabel="Web wallet, view only. Wallet and sync details"
+              accessibilityLabel="Read only. Wallet and sync details"
               style={{
                 ...bar,
                 backgroundColor: p.surface,
@@ -221,9 +219,9 @@ export function PairedHome({ history = false }: { history?: boolean }) {
                 gap: 7,
               }}
             >
-              <Icon name="globe" size={18} color={p.text} />
+              <Icon name="lock" size={18} color={p.text} />
               <T weight="medium" size={15} style={{ flexShrink: 1 }}>
-                Web wallet
+                Read only
               </T>
               <View style={{ transform: [{ rotate: '90deg' }] }}>
                 <Icon name="chevron" size={16} color={p.textSoft} />
@@ -300,26 +298,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
             {!history && (
               <>
                 <View style={{ marginTop: 26, gap: 8 }}>
-                  <View style={bar}>
-                    <T tone="soft">Private balance</T>
-                    <Press
-                      onPress={() => open('wallet')}
-                      hitSlop={8}
-                      style={{
-                        ...bar,
-                        gap: 4,
-                        backgroundColor: p.surface,
-                        paddingHorizontal: 9,
-                        paddingVertical: 4,
-                        borderRadius: 14,
-                      }}
-                    >
-                      <Icon name="lock" size={13} color={p.textSoft} />
-                      <T size={12} tone="soft" weight="medium">
-                        View only
-                      </T>
-                    </Press>
-                  </View>
+                  <T tone="soft">Private balance</T>
                   {!view ? (
                     <T>Loading balance…</T>
                   ) : total === null ? (
@@ -343,8 +322,8 @@ export function PairedHome({ history = false }: { history?: boolean }) {
                     ...(compact && { flexDirection: 'column', alignItems: 'stretch' }),
                   }}
                 >
-                  <Button kind="secondary" label="Receive on web" flex={!compact} onPress={() => web('receive')} />
-                  <Button label="Send on web" flex={!compact} onPress={() => web('send')} />
+                  <Button kind="secondary" label="Receive" external flex={!compact} onPress={() => web('receive')} />
+                  <Button label="Send" external flex={!compact} onPress={() => web('send')} />
                 </View>
                 {lines.length > 0 && (
                   <View style={{ marginBottom: 12 }}>
@@ -449,7 +428,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
         <WebBackupTray key={view.owner} onClose={() => open('wallet')} onRestored={showNative} />
       )}
       {sheet === 'wallet' && (
-        <Tray title="Web wallet" stepKey="paired-status" onClose={() => open(null)}>
+        <Tray title="Wallet details" stepKey="paired-status" onClose={() => open(null)}>
           <View style={{ gap: 16, paddingTop: 12 }}>
             {view && (
               <T weight="medium">
@@ -457,16 +436,16 @@ export function PairedHome({ history = false }: { history?: boolean }) {
               </T>
             )}
             <T size={15} tone="soft">
-              View only. Keep Gloam open and unlocked in the paired browser for updates. Confirm payments there.
+              Updates while gloam.trade is open and unlocked. Payments open in your browser.
             </T>
             <T size={14} tone="soft">
               History includes saved EVM activity. Older entries may be missing. A payment can have both public and
               private entries.
             </T>
-            <Button label="Open web wallet" onPress={() => web('wallet')} />
+            <Button label="Open gloam.trade" external onPress={() => web('wallet')} />
             <View style={bar}>
-              <Button flex kind="secondary" label="Add funds" onPress={() => web('add')} />
-              <Button flex kind="secondary" label="Cash out" onPress={() => web('cash')} />
+              <Button flex kind="secondary" label="Add funds" external onPress={() => web('add')} />
+              <Button flex kind="secondary" label="Cash out" external onPress={() => web('cash')} />
             </View>
             {canRestore && (
               <Button label="Open with web passkey" kind="secondary" onPress={() => open('recover')} />

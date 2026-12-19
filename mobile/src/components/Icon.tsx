@@ -1,6 +1,7 @@
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 export type IconName =
+  | 'external'
   | 'up'
   | 'down'
   | 'plus'
@@ -42,6 +43,7 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
   const s = { stroke: color, strokeWidth: 1.75, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, fill: 'none' };
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24">
+      {name === 'external' && <Path d="M14 4h6v6M20 4 10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" {...s} />}
       {name === 'up' && <Path d="M7 17 17 7M9 7h8v8" {...s} />}
       {name === 'down' && <Path d="M17 7 7 17M15 17H7V9" {...s} />}
       {name === 'plus' && <Path d="M12 5v14M5 12h14" {...s} />}
