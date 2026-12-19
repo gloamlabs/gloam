@@ -35,5 +35,8 @@ export const TURNKEY_LIVE = Platform.OS !== 'web' && !inExpoGo && TURNKEY.organi
  */
 export const METHODS = {
   google: TURNKEY.googleWebClientId !== '',
-  apple: Platform.OS === 'ios' ? Constants.expoConfig?.ios?.usesAppleSignIn === true : TURNKEY.appleServicesId !== '',
+  // A build signed by a personal Apple team can't carry Sign in with Apple: it sets EXPO_PUBLIC_APPLE_SIGN_IN=0.
+  apple:
+    process.env.EXPO_PUBLIC_APPLE_SIGN_IN !== '0' &&
+    (Platform.OS === 'ios' ? Constants.expoConfig?.ios?.usesAppleSignIn === true : TURNKEY.appleServicesId !== ''),
 };

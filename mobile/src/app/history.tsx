@@ -64,7 +64,7 @@ export default function History() {
   const chips = FILTERS.filter((f) => f.value !== 'swap' || moves.some((m) => m.kind === 'swap'));
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
-  if (phone?.selected) return <PairedHome history />;
+  if (phone?.selected && !(MONEY_LIVE && (money.joined || money.status === 'ready'))) return <PairedHome history />;
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top + 10 }}>

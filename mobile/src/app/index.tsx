@@ -1,7 +1,7 @@
 import { usePhone } from '@/components/PhoneLink';
 import { PairedHome, PairTray } from '@/components/PairedHome';
 import { Redirect } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -90,11 +90,18 @@ export default function Home() {
   const label = missing ? 'Restore balance' : stale ? 'Balance unavailable' : 'Loading balance…';
   const canUse = available && !stale;
   const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
+  // The real wallet wins: once this phone has the wallet (joined, or its backup opened), the old
+  // read-only pairing never sits in front of it, and it stops being picked on the next open.
+  const native = MONEY_LIVE && (!!money.joined || money.status === 'ready');
+  const unpick = phone?.selected && native ? phone.choose : null;
+  useEffect(() => {
+    if (unpick) unpick(false);
+  }, [unpick]);
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 
-  if (phone?.selected && open === 'pair') setOpen(null);
-  if (phone?.selected && (!open || open === 'pair')) return <PairedHome />;
+  if (phone?.selected && !native && open === 'pair') setOpen(null);
+  if (phone?.selected && !native && (!open || open === 'pair')) return <PairedHome />;
   if (PREVIEW_MONEY || open === 'snapshot') {
     return <SavedHome key={auth.address ?? 'signed-out'} onClose={PREVIEW_MONEY ? undefined : () => setOpen(null)} />;
   }
@@ -172,7 +179,7 @@ export default function Home() {
             </View>
           </View>
         ) : null}
-        {phone && !money.joined && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
+        {phone && !native && (missing || stale || phone.linked) ? (
           <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
             <T size={15} tone="soft">{phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'}</T>
           </Press>

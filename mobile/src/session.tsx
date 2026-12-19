@@ -31,7 +31,10 @@ type Session = {
   setPref: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void;
   finish: (opts: { fresh: boolean; backedUp: boolean }) => void;
   setBackedUp: (v: boolean) => void;
-  setAvatar: (a: number) => void;
+  /** Sets the face, and remembers it for `account` so signing back in skips the picker. */
+  setAvatar: (a: number, account?: string | null) => void;
+  /** The face this phone remembers for an account, or null. */
+  faceOf: (account: string | null | undefined) => number | null;
   seeIntro: () => void;
   signOut: () => void;
 };
@@ -53,7 +56,7 @@ export type Prefs = {
 const PREFS: Prefs = { faceId: true, hideOnOpen: false, notify: false, autoLock: '1m', defaultNetwork: 'Base' };
 
 const KEY = 'gloam.session.v1';
-type Saved = { onboarded: boolean; fresh: boolean; backedUp: boolean; face: string | null; introSeen: boolean; prefs: Prefs };
+type Saved = { onboarded: boolean; fresh: boolean; backedUp: boolean; face: string | null; introSeen: boolean; prefs: Prefs; faces?: Record<string, string> };
 
 const Ctx = createContext<Session>({
   onboarded: false,
@@ -71,6 +74,7 @@ const Ctx = createContext<Session>({
   finish: () => {},
   setBackedUp: () => {},
   setAvatar: () => {},
+  faceOf: () => null,
   seeIntro: () => {},
   signOut: () => {},
 });
@@ -80,6 +84,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [fresh, setFresh] = useState(false);
   const [backedUp, setBackedUp] = useState(false);
   const [avatar, setAvatar] = useState<number | null>(null);
+  /** Each account's face on this phone, kept through sign-out. */
+  const [faces, setFaces] = useState<Record<string, string>>({});
   const [introSeen, setIntroSeen] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(PREFS);
@@ -95,6 +101,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setFresh(!!s.fresh);
         setBackedUp(!!s.backedUp);
         setAvatar(faceFrom(s.face));
+        if (s.faces && typeof s.faces === 'object') setFaces(s.faces);
         setIntroSeen(!!s.introSeen);
         setPrefs(p);
         setHidden(p.hideOnOpen);
@@ -104,8 +111,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (ready) save(KEY, { onboarded, fresh, backedUp, face: faceKey(avatar), introSeen, prefs } satisfies Saved);
-  }, [ready, onboarded, fresh, backedUp, avatar, introSeen, prefs]);
+    if (ready) save(KEY, { onboarded, fresh, backedUp, face: faceKey(avatar), introSeen, prefs, faces } satisfies Saved);
+  }, [ready, onboarded, fresh, backedUp, avatar, introSeen, prefs, faces]);
   const value = useMemo<Session>(
     () => ({
       onboarded,
@@ -127,7 +134,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setOnboarded(true);
       },
       setBackedUp,
-      setAvatar,
+      setAvatar: (a, account) => {
+        setAvatar(a);
+        const k = faceKey(a);
+        if (account && k) setFaces((f) => ({ ...f, [account.toLowerCase()]: k }));
+      },
+      faceOf: (account) => (account ? faceFrom(faces[account.toLowerCase()]) : null),
       seeIntro: () => setIntroSeen(true),
       signOut: () => {
         // A bring-in still on the Lock Screen belongs to this account: it goes too.
@@ -141,7 +153,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setView(ALL);
       },
     }),
-    [onboarded, fresh, backedUp, avatar, introSeen, hidden, prefs, view],
+    [onboarded, fresh, backedUp, avatar, introSeen, hidden, prefs, view, faces],
   );
   // Nothing renders until the saved state is back, so the app never flashes the wrong screen.
   if (!ready) return null;

@@ -503,6 +503,7 @@ function PhraseTray({ faceId, onClose }: { faceId: boolean; onClose: () => void 
 /** Pick a different face, the same swipe as at sign-up. */
 function FaceTray({ onClose }: { onClose: () => void }) {
   const { avatar, setAvatar } = useSession();
+  const { address } = useAuth();
   const startMale = avatar === null || MALE.includes(avatar);
   const [gender, setGender] = useState<'male' | 'female'>(startMale ? 'male' : 'female');
   const [deal, setDeal] = useState(0);
@@ -535,7 +536,7 @@ function FaceTray({ onClose }: { onClose: () => void }) {
           <Button
             label="Use this"
             onPress={() => {
-              setAvatar(face);
+              setAvatar(face, address);
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               onClose();
             }}

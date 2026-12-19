@@ -86,7 +86,7 @@ export default function Welcome() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const { finish, introSeen, seeIntro, setAvatar } = useSession();
+  const { finish, introSeen, seeIntro, setAvatar, faceOf } = useSession();
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [lineup, setLineup] = useState<number[]>(() => shuffled(MALE));
   const [deal, setDeal] = useState(0);
@@ -203,6 +203,15 @@ export default function Welcome() {
     if (auth.live) done(true, true);
     else setStep('backup');
   };
+  const known = step === 'look' ? faceOf(auth.address) : null;
+  useEffect(() => {
+    if (known === null) return;
+    const t = setTimeout(() => {
+      setAvatar(known, auth.address);
+      afterFace();
+    }, 0);
+    return () => clearTimeout(t);
+  }, [known]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = () => {
     setError(null);
@@ -283,12 +292,14 @@ export default function Welcome() {
         </Tray>
         );
       case 'look':
+        // Signing back in: the face this account already picked, no picker.
+        if (known !== null) return <Tray title="" stepKey="creating" onClose={close} locked><Working title="Opening your wallet" sub="Only you can use it, not even Gloam" /></Tray>;
         return (
         <Tray
           title="Pick your face"
           stepKey="look"
           onClose={() => {
-            setAvatar(face ?? lineup[0]);
+            setAvatar(face ?? lineup[0], auth.address);
             afterFace();
           }}>
           <View style={{ paddingTop: 14, alignItems: 'center' }}>
@@ -331,7 +342,7 @@ export default function Welcome() {
                 label="Use this"
                 flex
                 onPress={() => {
-                  setAvatar(face ?? lineup[0]);
+                  setAvatar(face ?? lineup[0], auth.address);
                   afterFace();
                 }}
               />
@@ -482,20 +493,10 @@ export default function Welcome() {
       case 'existing':
         return (
         <Tray title="Already on Gloam?" stepKey="existing" onClose={close}>
-          <View style={{ paddingTop: 10, gap: 12 }}>
-            <T size={14} tone="soft">
-              Sign in the way you do on gloam.trade. Your wallet and private balance come back with it.
-            </T>
-            <View style={{ gap: 10, marginTop: 4 }}>
-              <SignInButtons
-                quiet
-                onSocial={social}
-                onEmail={() => {
-                  setVia('email');
-                  setStep('email');
-                }}
-              />
-            </View>
+          <View style={{ paddingTop: 10, gap: 14 }}>
+            <T size={15}>Signed in with Google or email on gloam.trade? Use the same one here.</T>
+            <T size={15}>Used a browser wallet there? Sign in here with email, then tap Add this phone. Your balance, address and history come over.</T>
+            <Button label="Got it" onPress={close} />
           </View>
         </Tray>
         );
@@ -549,25 +550,20 @@ export default function Welcome() {
               </T>
             </Animated.View>
           ) : null}
-          {/* A quiet way back in, not a fourth button. With real sign-in it re-opens an
-              existing Gloam account; bringing a phrase or key is the sample flow only. */}
+          {/* Not a fourth button: with real sign-in it says how to bring a gloam.trade wallet
+              (the same sign-in, or Add this phone); bringing a phrase or key is the sample flow only. */}
           <Press
             haptic="select"
-            accessibilityLabel={auth.live ? 'Already on Gloam? Sign in' : 'I have a wallet'}
+            accessibilityLabel={auth.live ? 'Already on Gloam? Bring your wallet' : 'I have a wallet'}
             onPress={() => {
               setError(null);
-              if (auth.live && !METHODS.apple && !METHODS.google) {
-                setVia('email');
-                setStep('email');
-              } else {
-                setStep(auth.live || PREVIEW_MONEY ? 'existing' : 'import');
-              }
+              setStep(auth.live || PREVIEW_MONEY ? 'existing' : 'import');
             }}
             style={{ alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 16 }}>
             <T size={15} tone="soft">
               {auth.live ? 'Already on Gloam? ' : ''}
               <T size={15} weight="medium">
-                {auth.live ? 'Sign in' : 'I have a wallet'}
+                {auth.live ? 'Bring your wallet' : 'I have a wallet'}
               </T>
             </T>
           </Press>
