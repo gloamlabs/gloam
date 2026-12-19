@@ -103,6 +103,9 @@ jobs:
           GLOAM_SELFTEST_OFFLINE=1 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-screening-oracle.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-sweep-web.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-montra.mts
+          # "Add this phone": the browser seals the wallet's backup keys to the Gloam app,
+          # same slot both sides, a wrong code or another wallet never opens, one envelope
+          GLOAM_PARTNERS_STORE=memory ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-add-phone.mts
 
       # Private swaps through the routers bound to the post-quantum vaults (lib/vaultSwap
       # VAULT_SWAP_PQ_*, lib/relay/server): off unless the pinned address is in and
