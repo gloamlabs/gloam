@@ -169,6 +169,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   const [asLink, setAsLink] = useState(false);
   const [copied, setCopied] = useState(false);
   const [payNote, setPayNote] = useState<string | undefined>(undefined);
+  const [details, setDetails] = useState(false);
   const [readingRequest, setReadingRequest] = useState(false);
   // Cash out only: the destination id when it lands on another chain, null for this chain.
   const [land, setLand] = useState<string | null>(null);
@@ -708,17 +709,47 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             <T size={13} tone="soft">Destination address</T>
             <T size={14}>{order?.recipient ?? cash.to}</T>
           </View>}
-          {payNote ? <Line label="For" value={payNote} /> : null}
-          <Line label="Fee" value={cash ?`${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})` : 'Free'} />
-          {order ? <Line label="Network fee" value={`About $${order.feeUsd.toFixed(2)}`} /> : null}
-          {order ? (
-            <Line label="They get" value={`About ${two(BigInt(order.receive.amountRaw), order.destination.decimals)} ${order.destination.symbol}`} />
-          ) : cash ? (
-            <Line label="They get" value={`${two(cash.fee.receives, pot.token.decimals)} ${sym}`} />
-          ) : null}
-          {'runId' in plan ? <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} /> : null}
-          {'runId' in plan ? <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} /> : null}
-          <Line label="Checked" value={plan.dryRun.ok ? 'Simulation passed' : 'Would fail'} last />
+          {(() => {
+            // A failed check already shows its reason below, so the card keeps to what the person is agreeing to.
+            const rows: [string, string][] = [];
+            if (payNote) rows.push(['For', payNote]);
+            rows.push(['Fee', cash ? `${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})` : 'Free']);
+            if (order) rows.push(['Network fee', `About $${order.feeUsd.toFixed(2)}`]);
+            if (order) rows.push(['They get', `About ${two(BigInt(order.receive.amountRaw), order.destination.decimals)} ${order.destination.symbol}`]);
+            else if (cash) rows.push(['They get', `${two(cash.fee.receives, pot.token.decimals)} ${sym}`]);
+            const split = 'runId' in plan;
+            return (
+              <>
+                {rows.map(([label, value], i) => (
+                  <Line key={label} label={label} value={value} last={!split && i === rows.length - 1} />
+                ))}
+                {split ? (
+                  <Press
+                    haptic="select"
+                    onPress={() => setDetails((d) => !d)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: details }}
+                    style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14 }}>
+                    <T size={14} tone="soft">
+                      Details
+                    </T>
+                    <View style={{ transform: [{ rotate: details ? '90deg' : '0deg' }] }}>
+                      <Icon name="chevron" size={14} color={p.textFaint} />
+                    </View>
+                  </Press>
+                ) : null}
+                {split && details ? (
+                  <View style={{ borderTopWidth: 1, borderTopColor: p.line }}>
+                    <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} />
+                    <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} last />
+                    <T size={13} tone="soft" style={{ paddingBottom: 14 }}>
+                      Parts can arrive separately. If interrupted, resume this saved payment from Send. Closely timed transfers may be linked on chain.
+                    </T>
+                  </View>
+                ) : null}
+              </>
+            );
+          })()}
         </View>
         {order ? (
           <T size={12} tone="faint" style={{ marginTop: 10, paddingHorizontal: 4 }}>
@@ -732,7 +763,6 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
               ? 'Only you and whoever opens the link can see it'
               : `Only you and ${who} can see this payment`}
         </T>
-        {'runId' in plan ? <T size={13} tone="soft" style={{ marginBottom: 12 }}>Parts can arrive separately. If interrupted, resume this saved payment from Send. Closely timed transfers may be linked on chain.</T> : null}
         {problem ? (
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
             {problem}
