@@ -4415,23 +4415,9 @@ export function MoveView() {
           {mode === "receive" && (
             <div className="mt-6 grid gap-x-10 gap-y-7 lg:grid-cols-2 [&>*]:min-w-0">
               <section id="gloam-address" tabIndex={-1} aria-labelledby="gloam-address-title" className="scroll-mt-24 outline-none">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 id="gloam-address-title" className="text-[15px] font-medium text-foreground">
-                    Your Gloam address
-                  </h3>
-                  {myIdentity && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void rotateReceiveIdentity().then(setMyIdentity);
-                      }}
-                      title="Makes a new address to share. Payments to your earlier addresses still open in this browser."
-                      className="btn btn-quiet btn-sm -my-2 -mr-2 text-mute"
-                    >
-                      New address
-                    </button>
-                  )}
-                </div>
+                <h3 id="gloam-address-title" className="text-[15px] font-medium text-foreground">
+                  Your Gloam address
+                </h3>
                 <p className="mt-1 text-[13px] leading-relaxed text-mute">
                   People use it to pay you privately. Back up your account in Settings.
                 </p>
@@ -4456,6 +4442,24 @@ export function MoveView() {
                         >
                           {tagShownFull ? "Show less" : "Show full address"}
                         </button>
+                      )}
+                      {/* A new address is rarely needed, so it sits with the full address, not beside the title. */}
+                      {(tagShownFull || myIdentity.tag.length <= 60) && (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void rotateReceiveIdentity().then((id) => {
+                                setMyIdentity(id);
+                                setTagShownFull(false);
+                              });
+                            }}
+                            className="btn btn-quiet btn-sm -ml-2 text-mute"
+                          >
+                            Make a new address
+                          </button>
+                          <span className="text-[12.5px] leading-relaxed text-mute">Your earlier addresses keep working.</span>
+                        </div>
                       )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         <button
