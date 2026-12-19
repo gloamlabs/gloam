@@ -1,59 +1,133 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { STARKNET_NETWORK, starknetExplorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
-import { fundFromExtension, observeProviders, type Extension, type NativeSession } from "@/lib/starknetPrivacy/nativeWallet";
+import { connectExtension, extensionNetwork, switchExtensionNetwork, WrongStarknetNetwork, fundFromExtension, observeProviders, type Extension, type NativeSession } from "@/lib/starknetPrivacy/nativeWallet";
 import { parseStarkAmount, shortStark, useStarknet } from "./StarknetAccount";
 
-export function StarknetExtensions() {
-  const sn = useStarknet();
+const networkLabel = STARKNET_NETWORK === "mainnet" ? "Starknet mainnet" : "Starknet Sepolia";
+
+function WalletList({ choose, disabled }: {
+  choose: (wallet: Extension, signal: AbortSignal) => Promise<void>;
+  disabled: boolean;
+}) {
   const [wallets, setWallets] = useState<Extension[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [wrong, setWrong] = useState<Extension | null>(null);
   const [error, setError] = useState("");
+  const pending = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (STARKNET_NETWORK === "sepolia") return observeProviders(window, setWallets);
+    const stop = observeProviders(window, setWallets);
+    return () => { pending.current?.abort(); stop(); };
   }, []);
-  if (!sn || STARKNET_NETWORK !== "sepolia") return null;
-  const current = sn.native;
-  async function connect(wallet: Extension) {
-    if (!sn || busy) return;
-    setError(""); setBusy(true);
-    try { await sn.connectNative(wallet); }
-    catch { setError("Couldn’t connect. Unlock your wallet, select Starknet Sepolia and try again."); }
-    finally { setBusy(false); }
+  async function connect(wallet: Extension, switching = false) {
+    if (pending.current || disabled) return;
+    const attempt = new AbortController();
+    pending.current = attempt;
+    setWrong(null);
+    setError("");
+    setBusy(wallet.id);
+    try {
+      if (switching) await switchExtensionNetwork(wallet, extensionNetwork(STARKNET_NETWORK));
+      if (!attempt.signal.aborted) await choose(wallet, attempt.signal);
+    } catch (e) {
+      if (attempt.signal.aborted) return;
+      if (e instanceof WrongStarknetNetwork || switching) {
+        setWrong(wallet);
+        setError(`Select ${networkLabel} in ${wallet.name} and reconnect.`);
+      } else if ((e as { code?: number })?.code === 4001) {
+        setError("Connection cancelled.");
+      } else {
+        setError(`Couldn’t connect to ${wallet.name}. Unlock it and try again.`);
+      }
+    } finally {
+      pending.current = null;
+      if (!attempt.signal.aborted) setBusy(null);
+    }
   }
   return <div className="mt-4 space-y-2">
-    {current ? <button type="button" className="btn btn-quiet btn-sm" disabled={!!sn.task} onClick={sn.close}>
-      Disconnect {current.wallet.name} · {shortStark(current.address)}
-    </button> : <>
-      <p className="text-[13px] text-mute">Starknet wallets · Sepolia</p>
-      {wallets.length ? <div className="grid gap-2 sm:grid-cols-2">
-        {wallets.map(w => <button key={w.id} type="button" disabled={busy || !!sn.task}
-          className="min-h-12 truncate rounded-[16px] border border-line px-4 text-left text-sm hover:bg-surface"
-          onClick={() => void connect(w)}>Connect {w.name}</button>)}
-      </div> : <p className="text-sm text-mute">Unlock Bramble, Ready X, Braavos or another compatible Starknet extension, then return here.</p>}
-      {busy && <p role="status">Approve the connection in your wallet.</p>}
-      {error && <p role="alert" className="text-sm text-warn">{error}</p>}
-    </>}
+    <p className="text-[13px] text-mute">{networkLabel}</p>
+    {wallets.length ? wallets.map(w => (
+      <button key={w.id} type="button" disabled={!!busy || disabled}
+        className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-line px-3 text-left text-[15px] hover:bg-surface disabled:opacity-60"
+        onClick={() => void connect(w)}>
+        <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-[9px] bg-surface ring-1 ring-line">
+          {w.icon ? (
+            // eslint-disable-next-line @next/next/no-img-element -- only validated inline wallet icons
+            <img src={w.icon} width={32} height={32} alt="" className="h-8 w-8 object-contain" />
+          ) : w.name.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{w.name}</span>
+        <span className="shrink-0 text-[13px] text-mute">{busy === w.id ? "Connecting…" : "Connect"}</span>
+      </button>
+    )) : <p className="text-sm text-mute">Open Bramble, Ready X, Braavos or another Starknet extension, then return here.</p>}
+    {busy && <p role="status" className="text-sm text-mute">Check your wallet.</p>}
+    {error && <p role="alert" className="text-sm text-warn">{error}</p>}
+    {wrong && wallets.some(w => w.api === wrong.api) && (
+      <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || disabled}
+        onClick={() => void connect(wrong, true)}>Switch to {networkLabel}</button>
+    )}
   </div>;
 }
 
-export function NativeFunding({ session, token, recipient }: { session: NativeSession; token: StarknetToken; recipient: string }) {
+export function StarknetExtensions() {
+  const sn = useStarknet();
+  if (!sn?.on || sn.native || STARKNET_NETWORK === "devnet") return null;
+  return <WalletList choose={sn.connectNative} disabled={!!sn.task || sn.restoring} />;
+}
+
+// Funding an already-open private account must never replace its opener,
+// sign out the EVM wallet, or create a second private account.
+export function ExtensionFunding({ token, recipient }: { token: StarknetToken; recipient: string }) {
+  const sn = useStarknet();
+  const [picking, setPicking] = useState(false);
+  const [source, setSource] = useState<NativeSession | null>(null);
+  useEffect(() => () => source?.close(), [source]);
+  if (!sn?.on || STARKNET_NETWORK === "devnet") return null;
+  const session = sn.native ?? source;
+  if (session) return <NativeFunding key={session.wallet.id + session.address} session={session}
+    token={token} recipient={recipient} disconnect={sn.native ? undefined : () => setSource(null)} />;
+  if (!picking) return <button type="button" className="btn btn-ghost mt-4 w-full"
+    disabled={!!sn.task} onClick={() => setPicking(true)}>Use a Starknet wallet</button>;
+  return <>
+    <WalletList disabled={!!sn.task} choose={async (wallet, signal) => {
+      const connected = await connectExtension(wallet, () => {
+        setSource(current => current?.valid() ? current : null);
+      }, extensionNetwork(STARKNET_NETWORK));
+      if (signal.aborted) connected.close();
+      else setSource(connected);
+    }} />
+    <button type="button" className="btn btn-quiet btn-sm mt-2" onClick={() => setPicking(false)}>Cancel</button>
+  </>;
+}
+
+function NativeFunding({ session, token, recipient, disconnect }: { disconnect?: () => void; session: NativeSession; token: StarknetToken; recipient: string }) {
   const [route, setRoute] = useState<"public" | "private">("public");
   const [amount, setAmount] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [hash, setHash] = useState("");
+  const sending = useRef<AbortController | null>(null);
+  useEffect(() => () => sending.current?.abort(), [session, recipient, token.address]);
   const value = parseStarkAmount(amount, token.decimals);
   const href = hash && starknetExplorerTx(hash);
   async function send() {
-    if (!value || pending || hash || error) return;
+    if (!value || value <= 0n || sending.current || hash || error || session.network !== STARKNET_NETWORK) return;
+    const attempt = new AbortController();
+    sending.current = attempt;
     setPending(true);
-    try { setHash(await fundFromExtension(session, token.address, recipient, value, route)); }
-    catch { setError(true); }
-    finally { setPending(false); }
+    try {
+      const tx = await fundFromExtension(session, token.address, recipient, value, route, attempt.signal);
+      if (!attempt.signal.aborted) setHash(tx);
+    } catch {
+      if (!attempt.signal.aborted) setError(true);
+    } finally {
+      sending.current = null;
+      setPending(false);
+    }
   }
   return <div className="mt-4 space-y-3">
+    {disconnect && <button type="button" className="btn btn-quiet btn-sm" disabled={pending} onClick={disconnect}>Change wallet</button>}
     <label className="block text-sm">Pay from {session.wallet.name} · {shortStark(session.address)}
       <select className="mt-2 block min-h-11 w-full rounded-[16px] border border-line bg-surface px-3"
         disabled={pending || !!hash || error} value={route}
@@ -71,7 +145,7 @@ export function NativeFunding({ session, token, recipient }: { session: NativeSe
         inputMode="decimal" placeholder="0.00" disabled={pending}
         className="mt-1 min-h-12 w-full rounded-[16px] border border-line bg-surface px-4 placeholder:text-faint" />
       </label>
-      <button type="button" className="btn btn-primary w-full" disabled={!value || value < 0n || pending} onClick={() => void send()}>
+      <button type="button" className="btn btn-ink w-full" disabled={!value || value < 0n || pending} onClick={() => void send()}>
         {pending ? "Check your wallet" : "Review " + route + " transfer"}
       </button>
     </>}

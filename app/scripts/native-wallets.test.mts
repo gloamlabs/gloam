@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { connectExtension, discoverProviders, fundFromExtension, observeProviders } from "../src/lib/starknetPrivacy/nativeWallet";
+import { connectExtension, discoverProviders, fundFromExtension, observeProviders, switchExtensionNetwork, WrongStarknetNetwork } from "../src/lib/starknetPrivacy/nativeWallet";
+import { STARKNET_CHAIN_IDS, starknetConfig } from "../src/lib/starknetPrivacy/config";
 import { injectedSolana } from "../src/lib/solanaInjected";
 import { connectSolana, reconnectSolana, signOnlySolana, signSolanaMessage, watchSolanaAccount } from "../src/lib/solanaWallet";
 import { Keypair, Transaction, SystemProgram } from "@solana/web3.js";
@@ -38,7 +39,7 @@ test("standard providers can omit an id and still deduplicate injected aliases",
   }]);
   assert.equal(found.length, 1);
   assert.equal(found[0]?.standard?.name, "Bramble");
-  const session = await connectExtension(found[0]!, () => {});
+  const session = await connectExtension(found[0]!, () => {}, "sepolia");
   assert.equal(session.valid(), true);
   session.close();
 });
@@ -56,14 +57,14 @@ test("late Wallet Standard registration, network event, disconnect and unregiste
       "standard:events":{on(_event: string, fn: () => void) { listener=fn; return () => {}; }},
     } });
   }}));
-  const session = await connectExtension(latest[0]!, () => {});
+  const session = await connectExtension(latest[0]!, () => {}, "sepolia");
   listener(); assert.equal(session.valid(),false);
   remove(); assert.equal(latest.length,0); stop();
 });
 test("a public transfer is one exact call, account events invalidate and remove listeners", async () => {
   const {wallet, events, calls} = provider();
   let changed = 0;
-  const session = await connectExtension(wallet, () => { changed++; });
+  const session = await connectExtension(wallet, () => { changed++; }, "sepolia");
   assert.equal(await fundFromExtension(session,"0x456","0x789",(1n<<128n)+7n,"public"),"0x1234");
   assert.deepEqual(calls,[{calls:[{contract_address:"0x"+"456".padStart(64,"0"),entry_point:"transfer",
     calldata:["0x"+"789".padStart(64,"0"),"0x7","0x1"]}]}]);
@@ -75,12 +76,12 @@ test("a public transfer is one exact call, account events invalidate and remove 
 test("no invocation on wrong network, declined access, invalid amount or changed account", async () => {
   const {p, wallet, calls, events} = provider();
   p.chain="0x534e5f4d41494e";
-  await assert.rejects(connectExtension(wallet,()=>{}),/Sepolia/);
+  await assert.rejects(connectExtension(wallet,()=>{}, "sepolia"),/Sepolia/);
   assert.equal(events.size,0);
   p.chain=chain; p.selected="";
-  await assert.rejects(connectExtension(wallet,()=>{}));
+  await assert.rejects(connectExtension(wallet,()=>{}, "sepolia"));
   p.selected="0x123";
-  const session=await connectExtension(wallet,()=>{});
+  const session=await connectExtension(wallet,()=>{}, "sepolia");
   for(const value of [0n,-1n,1n<<256n]) await assert.rejects(fundFromExtension(session,"0x2","0x3",value,"public"));
   p.selected="0x456";
   await assert.rejects(fundFromExtension(session,"0x2","0x3",1n,"public"));
@@ -128,7 +129,7 @@ test("legacy Solana uses a real local devnet signature, detects account changes 
 test("a rejected STRK20 transfer never falls back to public transfer", async () => {
   const {p,wallet} = provider();
   const request = p.request;
-  const session = await connectExtension(wallet,()=>{});
+  const session = await connectExtension(wallet,()=>{}, "sepolia");
   const types:string[] = [];
   p.request = async call => {
     types.push(call.type);
@@ -141,5 +142,99 @@ test("a rejected STRK20 transfer never falls back to public transfer", async () 
   };
   await assert.rejects(fundFromExtension(session,"0xabc","0xdef",42n,"private"),/declined/);
   assert.deepEqual(types,["wallet_requestAccounts","wallet_requestChainId","wallet_strk20InvokeTransaction"]);
+  session.close();
+});
+
+test("mainnet accepts both chain encodings and limits public funding to configured USDC", async () => {
+  const usdc = starknetConfig("mainnet").tokens[0]!.address;
+  for (const id of ["SN_MAIN", STARKNET_CHAIN_IDS.mainnet, "0x00534E5F4D41494E"]) {
+    const { wallet, p, calls, events } = provider("braavos");
+    p.chain = id;
+    const session = await connectExtension(wallet, () => {}, "mainnet");
+    assert.equal(session.network, "mainnet");
+    await assert.rejects(fundFromExtension(session, "0xabc", "0x123", 1n, "private"), /token/);
+    assert.equal(calls.length, 0);
+    await fundFromExtension(session, usdc, "0x123", 1_000_000n, "public");
+    assert.deepEqual(calls, [{ calls: [{
+      contract_address: usdc, entry_point: "transfer",
+      calldata: ["0x" + "123".padStart(64, "0"), "0xf4240", "0x0"],
+    }] }]);
+    p.chain = chain;
+    await assert.rejects(fundFromExtension(session, usdc, "0x123", 1n, "private"), WrongStarknetNetwork);
+    assert.equal(calls.length, 1);
+    session.close();
+    assert.equal(events.size, 0);
+  }
+});
+
+test("network switching is explicit, scoped to the picked provider and verified", async () => {
+  const { p, wallet, events } = provider("argentX");
+  const request = p.request;
+  let switches = 0;
+  wallet.api.request = async call => {
+    if (call.type !== "wallet_switchStarknetChain") return request(call);
+    assert.deepEqual(call.params, { chainId: STARKNET_CHAIN_IDS.mainnet });
+    if (++switches === 2) p.chain = "SN_MAIN";
+    return null;
+  };
+  await assert.rejects(connectExtension(wallet, () => {}, "mainnet"), WrongStarknetNetwork);
+  assert.equal(switches, 0);
+  assert.equal(events.size, 0);
+  await assert.rejects(switchExtensionNetwork(wallet, "mainnet"), WrongStarknetNetwork);
+  await switchExtensionNetwork(wallet, "mainnet");
+  const session = await connectExtension(wallet, () => {}, "mainnet");
+  assert.equal(session.valid(), true);
+  session.close();
+  assert.equal(switches, 2);
+});
+
+test("a change during approval fails closed and detaches removeListener providers", async () => {
+  const { p, events } = provider();
+  const request = p.request;
+  const api = { ...p, off: undefined, removeListener: p.off, request: async (call: Parameters<typeof request>[0]) => {
+    if (call.type === "wallet_requestChainId") p.selected = "0x999";
+    return request(call);
+  }};
+  const [wallet] = discoverProviders({ starknet: api }, []);
+  await assert.rejects(connectExtension(wallet!, () => {}, "sepolia"), /changed/);
+  assert.equal(events.size, 0);
+});
+
+test("late injected wallets without an id are discoverable without fetching icons or prompting", () => {
+  const host = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+  const api = { ...provider().p, id: undefined, icon: "https://example.org/logo.png" };
+  let last: ReturnType<typeof discoverProviders> = [];
+  const stop = observeProviders(host as unknown as Window, items => { last = items; });
+  Object.assign(host, { starknet_bramble: api, starknet: api });
+  host.dispatchEvent(new Event("starknet#initialized"));
+  assert.deepEqual(last.map(w => w.name), ["bramble"]);
+  assert.equal(last[0]?.icon, undefined);
+  stop();
+  Object.assign(host, { starknet_braavos: provider("braavos").p });
+  host.dispatchEvent(new Event("focus"));
+  assert.equal(last.length, 1);
+});
+
+test("devnet is rejected before any extension request", async () => {
+  const { wallet, p } = provider();
+  let requests = 0;
+  p.request = async () => { requests++; return []; };
+  // @ts-expect-error An unexpected runtime network must also fail closed.
+  await assert.rejects(connectExtension(wallet, () => {}, "devnet"), /unavailable/);
+  assert.equal(requests, 0);
+});
+
+test("leaving Add funds while checking the chain never opens a transfer prompt", async () => {
+  const { p, wallet, calls } = provider();
+  const session = await connectExtension(wallet, () => {}, "sepolia");
+  const attempt = new AbortController();
+  const request = p.request;
+  p.request = async call => {
+    if (call.type === "wallet_requestChainId") attempt.abort();
+    return request(call);
+  };
+  await assert.rejects(fundFromExtension(session, "0x456", "0x789", 42n, "public", attempt.signal), { name: "AbortError" });
+  assert.equal(calls.length, 0);
+  assert.equal(session.valid(), true);
   session.close();
 });

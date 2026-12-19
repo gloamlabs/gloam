@@ -155,7 +155,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
       <>
         <h2 className="t-title text-foreground">Connect a wallet</h2>
         <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
-          Your wallet opens your private account on {STARKNET_NAME}. You don&apos;t need a Starknet wallet or any STRK.
+          Use a Starknet extension, sign in or connect another wallet. Gloam covers the setup fee.
         </p>
         <div className="mt-5">
           <WalletMenu />
@@ -173,7 +173,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
     body = (
       <>
         <h2 className="t-title text-foreground">Open your private account</h2>
-        {sn.native && <p className="mt-2 text-sm text-mute">Your extension funds the public account. Keep your backup code to reopen the private balance after disconnecting.</p>}
+        {sn.native && <p className="mt-2 text-sm text-mute">{sn.native.wallet.name} · {shortStark(sn.native.address)} can fund this account. Keep your backup code to reopen it.</p>}
         <GloamRootOpen
           key={wallet.address}
           owner={wallet.address}
@@ -221,7 +221,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
       {lead}
       <section className="gl-card p-5 sm:p-7">
         {body}
-        <StarknetExtensions />
+        {wallet && !sn.native && <StarknetExtensions />}
         <div className="mt-6 border-t border-line pt-5">
           <StarknetPrivacyNote />
         </div>

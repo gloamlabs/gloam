@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { useModalFocus } from "@/hooks/useModalFocus";
@@ -15,11 +15,15 @@ const noopSubscribe = () => () => {};
  */
 export function BrowserWalletSheet({
   wallets,
+  starknet,
+  onInjected,
   onPick,
   onUseApp,
   onClose,
 }: {
   wallets: BrowserWallet[];
+  starknet?: ReactNode;
+  onInjected?: () => void;
   onPick: (id: string) => void;
   /** WalletConnect, when it is set up: a phone wallet instead. */
   onUseApp?: () => void;
@@ -74,7 +78,7 @@ export function BrowserWalletSheet({
               Choose a wallet
             </h2>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-mute">
-              This browser has more than one. Pick the one to connect.
+              {starknet ? "Choose your Starknet extension or use another wallet to open Gloam." : "This browser has more than one. Pick the one to connect."}
             </p>
           </div>
           <button
@@ -89,7 +93,12 @@ export function BrowserWalletSheet({
           </button>
         </div>
 
-        <ul className="mt-5 grid gap-2">
+        {starknet}
+        {starknet && (wallets.length > 0 || onInjected || onUseApp) && (
+          <p className="mt-5 border-t border-line pt-4 text-[13px] text-mute">Other wallets</p>
+        )}
+        <ul className={starknet ? "mt-2 grid gap-2" : "mt-5 grid gap-2"}>
+          {onInjected && <li><button type="button" className="btn btn-ghost btn-block" onClick={onInjected}>Use browser wallet</button></li>}
           {wallets.map((w) => (
             <li key={w.id}>
               <button

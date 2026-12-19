@@ -27,7 +27,7 @@ import {
   tempoStableSymbol,
 } from "@/lib/feeSponsor";
 import { isTempoWallet, preloadTempoWallet } from "@/lib/tempoWallet";
-import { WALLETCONNECT_ENABLED, WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { WALLETCONNECT_ENABLED, WALLETCONNECT_ID, hasBrowserWallet, prefersWalletConnect } from "@/lib/walletConnect";
 import { chooseBrowserWallet, settleBrowserPick, useBrowserWallets } from "@/lib/browserWallets";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { walletDeclined } from "@/lib/walletErrors";
@@ -37,7 +37,7 @@ import { useNetwork } from "./NetworkProvider";
 import { NetworkSelector } from "./NetworkSelector";
 import { TokenLogo } from "./TokenLogo";
 import type { ChainFamily } from "@/lib/networks";
-import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 import { shortStark, useStarknet } from "./StarknetAccount";
 import { SolanaWalletMenu } from "./SolanaWalletMenu";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
@@ -49,6 +49,7 @@ import { TurnkeyHeaderSignIn } from "./TurnkeyHeaderSignIn";
 // The wallet-app sheet (and its animation library) loads the first time it opens, not with every app page.
 const WalletConnectSheet = dynamic(() => import("./WalletConnectSheet").then((m) => m.WalletConnectSheet), { ssr: false });
 // Several wallet extensions in this browser: the one to connect (lib/browserWallets).
+const StarknetExtensions = dynamic(() => import("./StarknetExtensions").then((m) => m.StarknetExtensions), { ssr: false });
 const BrowserWalletSheet = dynamic(() => import("./BrowserWalletSheet").then((m) => m.BrowserWalletSheet), { ssr: false });
 
 /**
@@ -94,8 +95,10 @@ export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletM
   const sn = useStarknet();
   if (starknet && sn?.native) return (
     <button type="button" onClick={sn.close} disabled={!!sn.task}
-      className="btn btn-quiet btn-sm max-w-full truncate" title={sn.native.address}>
-      Disconnect {sn.native.wallet.name} · {shortStark(sn.native.address)}
+      className="btn btn-quiet btn-sm max-w-full" title={sn.native.address}
+      aria-label={`Disconnect ${sn.native.wallet.name} · ${shortStark(sn.native.address)}`}>
+      Disconnect
+      <span className="min-w-0 truncate [.gl-mobilebar_&]:hidden">{sn.native.wallet.name}</span>
     </button>
   );
   return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} withNetwork={withNetwork} />;
@@ -175,7 +178,8 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
       (c) => c.id !== EMBEDDED_CONNECTOR_ID && c.id !== WALLETCONNECT_ID && !isTempoWallet(c)
     ) ?? connectors[0];
   const wc = env.wc;
-  const canUseWallet = wc || Boolean(walletConnector);
+  const offerStarknet = starknet && STARKNET_ENABLED && STARKNET_NETWORK !== "devnet";
+  const canUseWallet = offerStarknet || wc || Boolean(walletConnector);
   function openWalletApp() {
     setWcShown(true);
     setWcOpen(true);
@@ -183,7 +187,8 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
   // A browser wallet connects in place; with several, the person picks one
   // first; with none here, a wallet app does.
   function openWallet() {
-    if (wc) openWalletApp();
+    if (offerStarknet) setPickOpen(true);
+    else if (wc) openWalletApp();
     else if (browserWallets.length > 1) setPickOpen(true);
     else if (walletConnector) {
       // one wallet announced: that one; none: window.ethereum, as before
@@ -201,6 +206,14 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
       {wcShown && <WalletConnectSheet open={wcOpen} onClose={closeWc} />}
       {pickOpen && (
         <BrowserWalletSheet
+          starknet={offerStarknet ? <StarknetExtensions /> : undefined}
+          onInjected={offerStarknet && !browserWallets.length && walletConnector && hasBrowserWallet()
+            ? () => {
+                setPickOpen(false);
+                settleBrowserPick();
+                connect({ connector: walletConnector });
+              }
+            : undefined}
           wallets={browserWallets}
           onPick={pickWallet}
           onUseApp={
@@ -323,7 +336,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
             }`}
             fallback={plainConnect}
             onUseWallet={canUseWallet ? openWallet : undefined}
-            walletLabel={wc ? "Use a wallet app" : "Use a browser wallet"}
+            walletLabel={offerStarknet ? "Use a Starknet or browser wallet" : wc ? "Use a wallet app" : "Use a browser wallet"}
           />
           {v === "inline" && (
             <p className="mt-1 text-center text-[12px] leading-snug text-mute">

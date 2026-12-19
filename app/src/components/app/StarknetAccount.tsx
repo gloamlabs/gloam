@@ -25,7 +25,7 @@
  * Nothing here loads the Starknet SDK until Starknet is picked.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { connectExtension, type NativeSession, type Extension } from "@/lib/starknetPrivacy/nativeWallet";
+import { connectExtension, extensionNetwork, type NativeSession, type Extension } from "@/lib/starknetPrivacy/nativeWallet";
 import { useSignMessage } from "wagmi";
 import { useNetwork } from "./NetworkProvider";
 import { useAppAccount } from "@/lib/demo";
@@ -157,7 +157,7 @@ type StarknetCtx = {
   relay: StarknetRelayInfo | null;
   /** The browser wallet that opens the private account, once connected. */
   native: NativeSession | null;
-  connectNative(wallet: Extension): Promise<void>;
+  connectNative(wallet: Extension, signal: AbortSignal): Promise<void>;
   wallet: { address: string; gloam: boolean } | null;
   /** The private account's address, once it is open. */
   address: string | null;
@@ -263,9 +263,10 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   }, []);
   const account = useAppAccount();
   const { signMessageAsync } = useSignMessage();
+  const [restoring, setRestoring] = useState(false);
   const [native, setNative] = useState<NativeSession | null>(null);
   const mainAddress = native?.address ?? (account.isConnected && account.address ? account.address.toLowerCase() : null);
-  const gloam = account.connector?.id === EMBEDDED_CONNECTOR_ID;
+  const gloam = !native && account.connector?.id === EMBEDDED_CONNECTOR_ID;
 
   const [relay, setRelay] = useState<StarknetRelayInfo | null>(null);
   const [token, setToken] = useState<StarknetToken | null>(null);
@@ -283,6 +284,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
     activeSession.current = session;
     return () => { activeSession.current = null; };
   }, [session]);
+  const busy = useRef(false);
   const pendingWallet = useRef<AbortController | null>(null);
   const closeNative = useCallback(() => {
     pendingWallet.current?.abort();
@@ -293,16 +295,26 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
     setPrivate(null);
     setPublic(null);
   }, [native]);
-  const connectNative = useCallback(async (wallet: Extension) => {
-    if (!on || STARKNET_NETWORK !== "sepolia" || native) return;
+  const connectNative = useCallback(async (wallet: Extension, signal: AbortSignal) => {
+    if (!on || signal.aborted || native || busy.current) throw Error("Wallet unavailable.");
+    const network = extensionNetwork(STARKNET_NETWORK);
     pendingWallet.current?.abort();
     const attempt = new AbortController();
     pendingWallet.current = attempt;
+    let attached = false;
     const connection = await connectExtension(wallet, () => {
-      if (!attempt.signal.aborted) closeNative();
-    });
-    if (attempt.signal.aborted || !connection.valid()) { connection.close(); return; }
+      if (attached && !attempt.signal.aborted) closeNative();
+    }, network);
+    if (signal.aborted || attempt.signal.aborted || busy.current || !connection.valid()) {
+      connection.close();
+      throw Error("Wallet changed.");
+    }
+    activeSession.current = null;
+    setRestoring(false);
+    setPrivate(null);
+    setPublic(null);
     setSession(null);
+    attached = true;
     setNative(connection);
   }, [on, native, closeNative]);
   useEffect(() => {
@@ -313,8 +325,6 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   }, [on, native, closeNative]);
   useEffect(() => () => pendingWallet.current?.abort(), [on]);
   useEffect(() => () => native?.close(), [native]);
-
-  const busy = useRef(false);
 
   /**
    * Write a move that landed into this browser's activity list (sealed with the
@@ -364,7 +374,6 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   }, [mainAddress]);
 
   // Opened on this device before: reopen it from its sealed seed, with no prompt.
-  const [restoring, setRestoring] = useState(false);
   const restoredFor = useRef<string | null>(null);
   // Signing out (Disconnect, signing out of the Gloam wallet: both call forgetClaim) forgets
   // every account this device kept. A wallet that only goes quiet (it locked itself, or
