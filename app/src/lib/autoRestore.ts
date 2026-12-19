@@ -191,7 +191,8 @@ export function runAutoRestore(
         result = { kind: "restored", added };
         break;
       } catch (e) {
-        if (recoveryCode(e) === "notfound") {
+        // a marker left after the phone joined the passkey backup reads as none: the passkey is the way in
+        if (recoveryCode(e) === "notfound" || recoveryCode(e) === "moved") {
           result = { kind: "none" };
           break;
         }

@@ -1711,6 +1711,100 @@ await test("a save that merely fails isn't called backed up either, and the stat
   assert.equal(recoveryState().error, null);
 });
 
+/** What the Gloam app leaves after folding a wallet backup into the passkey backup (mobile absorbBackup). */
+async function movedMarker(keys: Keys, n: number) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey("raw", Buffer.from(keys.key, "base64"), "AES-GCM", false, ["encrypt"]);
+  const payload = JSON.stringify({ v: 1, savedAt: 2, notes: [], receive: { current: null, previous: [] }, moved: { v: 1, at: 2 } });
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(keys.id) }, key, new TextEncoder().encode(payload));
+  const c = Buffer.concat([iv, new Uint8Array(sealed)]).toString("base64");
+  await writeBackup({ id: keys.id, write: keys.write, c, n });
+  return c;
+}
+const moved = (e: unknown) => (e as { code?: string }).code === "moved";
+
+await test("a wallet backup the Gloam app moved to the passkey backup is never restored, joined or saved over", async () => {
+  const keys = await v2Keys(ALICE);
+  const c = await movedMarker(keys, 3);
+  await assert.rejects(restoreWithWallet(walletOf(ALICE)), moved, "a restore says to use the passkey");
+  await vault.setAllNotes([note("a")]);
+  await assert.rejects(turnOnWithWallet(walletOf(ALICE)), moved, "turning on doesn't start a new wallet over it");
+  const held = await readBackup(keys.id);
+  assert.equal(held?.c, c, "the marker is untouched");
+  assert.equal(held?.n, 3);
+});
+
+await test("a browser still saving to that wallet backup stops at the marker, and says why", async () => {
+  await vault.setAllNotes([note("a")]);
+  await turnOnWithWallet(walletOf(ALICE));
+  const keys = await v2Keys(ALICE);
+  const before = await readBackup(keys.id);
+  const c = await movedMarker(keys, before!.n + 1);
+  await vault.setAllNotes([note("a"), note("b")]);
+  await assert.rejects(backupNow(), /moved to your passkey backup/);
+  assert.equal((await readBackup(keys.id))?.c, c, "nothing was saved over it");
+  assert.ok(here("b"), "this browser keeps its own notes");
+  await turnOffRecovery({ deleteBackup: false });
+});
+
+/** Reads what a backup holds, marker and all, without the app's own code. */
+async function rawPayload(keys: Keys): Promise<{ notes: { id: string }[]; moved?: { v: number } }> {
+  const backup = await readBackup(keys.id);
+  assert.ok(backup, "a backup is there");
+  const raw = Buffer.from(backup.c, "base64");
+  const key = await crypto.subtle.importKey("raw", Buffer.from(keys.key, "base64"), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.subarray(0, 12), additionalData: new TextEncoder().encode(keys.id) }, key, raw.subarray(12));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+const passkeyOf = (fill: number) => keysFromSecret("passkey", new Uint8Array(32).fill(fill));
+
+await test("moving to a passkey marks the wallet backup moved, once the passkey backup holds it all", async () => {
+  await vault.setAllNotes([note("a")]);
+  await turnOnWithWallet(walletOf(ALICE));
+  const wallet = await v2Keys(ALICE);
+  // another device saved a note to the wallet backup that this browser hasn't taken in yet
+  await vault.setAllNotes([note("a"), note("b")]);
+  await backupNow();
+  await vault.setAllNotes([note("a")]);
+  const pk = await passkeyOf(31);
+  await connectRecovery(pk, ALICE.address);
+  assert.equal(recoveryState().source, "passkey");
+  assert.deepEqual(await backupNotes(pk), ["note-a", "note-b"], "the passkey backup holds the wallet backup's notes");
+  const left = await rawPayload(wallet);
+  assert.equal(left.moved?.v, 1, "the wallet backup is now a marker");
+  assert.deepEqual(left.notes, []);
+  await newDevice();
+  await assert.rejects(restoreWithWallet(walletOf(ALICE)), moved, "a new device signing with the wallet is sent to the passkey");
+});
+
+await test("a failed mark leaves the wallet backup as it was, and the next sync finishes it with no prompt", async () => {
+  await vault.setAllNotes([note("a")]);
+  await turnOnWithWallet(walletOf(ALICE));
+  const wallet = await v2Keys(ALICE);
+  const before = await readBackup(wallet.id);
+  let refuse = true;
+  fault = (m, id) => (m === "PUT" && id === wallet.id && refuse ? broken() : null);
+  const pk = await passkeyOf(32);
+  await connectRecovery(pk, ALICE.address);
+  assert.equal(recoveryState().source, "passkey", "the switch itself went through");
+  assert.equal((await readBackup(wallet.id))?.c, before?.c, "the wallet backup is untouched");
+  refuse = false;
+  fault = null;
+  await backupNow();
+  assert.equal((await rawPayload(wallet)).moved?.v, 1, "the next sync marked it, with the keys it kept");
+});
+
+await test("a passkey backup the browser already uses never marks a wallet backup it never left", async () => {
+  await vault.setAllNotes([note("a")]);
+  const wallet = await v2Keys(BOB);
+  await earlierBackup(wallet);
+  const pk = await passkeyOf(33);
+  await connectRecovery(pk, ALICE.address);
+  await connectRecovery(pk, ALICE.address);
+  const there = await rawPayload(wallet);
+  assert.equal(there.moved, undefined, "a backup this browser never saved to is left alone");
+});
+
 console.log(`\nrecovery v2: ${passed} passed`);
 // a refused save leaves a retry timer set for tomorrow
 process.exit(0);

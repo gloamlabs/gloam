@@ -129,7 +129,8 @@ export type RecoveryKeys = {
 
 type WalletKeys = RecoveryKeys & { wallet: string };
 
-export type RecoveryErrorCode = "cancelled" | "unsupported" | "notfound" | "failed";
+/** "moved": a wallet-signature backup the Gloam app folded into the passkey backup (lib/addPhoneProtocol). */
+export type RecoveryErrorCode = "cancelled" | "unsupported" | "notfound" | "moved" | "failed";
 
 export class RecoveryError extends Error {
   constructor(
@@ -554,7 +555,16 @@ async function seal(keys: RecoveryKeys, payload: Payload): Promise<string> {
   return toB64(out);
 }
 
+const MOVED =
+  "This wallet's backup moved to your passkey backup when you added your phone. Restore with your Gloam recovery passkey.";
+
+/**
+ * Opens a backup. One the Gloam app left as a marker (no notes, no keys,
+ * `moved`) after folding it into the passkey backup is refused, so nothing
+ * restores an empty wallet from it or saves over it.
+ */
 async function open(keys: RecoveryKeys, blob: string): Promise<Payload> {
+  let p: Payload & { moved?: { v?: unknown } };
   try {
     const raw = fromB64(blob);
     const plain = await crypto.subtle.decrypt(
@@ -562,12 +572,13 @@ async function open(keys: RecoveryKeys, blob: string): Promise<Payload> {
       await aesKey(keys),
       raw.slice(12),
     );
-    const p = JSON.parse(new TextDecoder().decode(plain)) as Payload;
+    p = JSON.parse(new TextDecoder().decode(plain));
     if (p?.v !== 1 || !Array.isArray(p.notes)) throw new Error("bad payload");
-    return p;
   } catch {
     throw new RecoveryError("This key doesn't open the saved backup.", "failed");
   }
+  if (p.moved && typeof p.moved === "object" && p.moved.v === 1) throw new RecoveryError(MOVED, "moved");
+  return p;
 }
 
 /**
@@ -720,6 +731,8 @@ type Config = RecoveryKeys & {
   next?: { keys: WalletKeys; tries: number; retryAt: number };
   /** A backup already moved to these keys, still to be deleted. */
   retire?: { id: string; write: string };
+  /** The wallet-signature backup this browser left for its passkey backup, still to be marked moved (leaveWalletBackup). */
+  leave?: RecoveryKeys;
   /** This version 1 backup vanished from the server: another device moved or deleted it. */
   gone?: boolean;
   /** The server refused this version 1 backup for the end date, whatever this browser's clock says. */
@@ -1009,10 +1022,56 @@ async function moveBackup(to: WalletKeys, owner?: string | null): Promise<"newes
   }
 }
 
+/** What a wallet backup becomes once it moved to a passkey backup: no notes, no keys, and a note saying so. */
+function movedMarker(): Payload & { moved: { v: 1; at: number } } {
+  const at = Date.now();
+  return { v: 1, savedAt: at, notes: [], receive: { current: null, previous: [] }, moved: { v: 1, at } };
+}
+
+/**
+ * Marks the wallet-signature backup this browser left for its passkey backup as
+ * moved, so no device opens it as a wallet of its own: the Gloam app on a phone
+ * signed in with this wallet offers "Add this phone" instead. Everything in it
+ * goes into the passkey backup first, which is read back and checked; a save
+ * that lands on it meanwhile goes round again. Any failure leaves it as it was,
+ * with `leave` kept, so a later sync tries again with no prompt.
+ */
+async function leaveWalletBackup(c: Config): Promise<void> {
+  const from = c.leave;
+  if (!from) return;
+  const done = async () => {
+    if (stillOn(c)) await saveConfig({ ...config!, leave: undefined });
+  };
+  for (let round = 0; round < 3; round++) {
+    const there = await fetchRemote(from.id);
+    if (!there) return done();
+    let old: Payload;
+    try {
+      old = await open(from, there.c);
+    } catch (e) {
+      if (e instanceof RecoveryError && e.code === "moved") return done();
+      throw e;
+    }
+    await absorb(old);
+    const saved = await saveConfirmed(c, old);
+    if (!stillOn(c)) return;
+    await saveConfig({ ...config!, n: saved.n, savedAt: saved.t });
+    const res = await putBackup(from, await seal(from, movedMarker()), there.n + 1);
+    if (res.ok) return done();
+    // a version 1 backup past its end date takes no saves: it is deleted instead
+    if (res.status === 410) {
+      if ((await deleteRemote(from))?.ok) return done();
+      return;
+    }
+    if (res.status !== 409) throw await refusal(res);
+  }
+}
+
 /** The parts of a move still to finish. Needs no signature: the keys are already here. */
 async function finishMove(): Promise<void> {
   if (config && !stopping && moveDue(config)) await moveBackup(config.next!.keys);
   if (config?.retire && !stopping) await retireOld(config);
+  if (config?.leave && !stopping) await leaveWalletBackup(config).catch(() => {});
 }
 
 let timer: number | undefined;
@@ -1290,7 +1349,14 @@ export async function connectRecovery(
   { mustExist = false, save = true }: { mustExist?: boolean; save?: boolean } = {},
 ): Promise<number> {
   startRecoverySync();
-  await loadConfig();
+  const prev = await loadConfig();
+  // moving from a wallet-signature backup to a passkey one: the old one is marked moved once this one holds it all
+  const leave: RecoveryKeys | undefined =
+    keys.source === "passkey" && prev?.source === "wallet" && prev.id !== keys.id
+      ? { source: prev.source, id: prev.id, write: prev.write, key: prev.key, ...(prev.wallet ? { wallet: prev.wallet } : {}) }
+      : prev?.source === "passkey" && prev.id === keys.id
+        ? prev.leave
+        : undefined;
   setState({ busy: true, error: null });
   try {
     const remote = await fetchRemote(keys.id);
@@ -1308,7 +1374,7 @@ export async function connectRecovery(
       added = await mergePayload(p, owner);
       await importReceiveKeys(p.receive);
     }
-    const next: Config = { ...keys, n: remote?.n ?? 0, savedAt: remote?.t ?? null };
+    const next: Config = { ...keys, n: remote?.n ?? 0, savedAt: remote?.t ?? null, ...(leave ? { leave } : {}) };
     await saveConfig(next);
     markTurnedOff(false);
     if (save) {
@@ -1319,6 +1385,7 @@ export async function connectRecovery(
         await waitToRetry(e instanceof RecoveryError ? e : new RecoveryError("The backup didn't save. It will try again."));
       }
     }
+    if (leave && config?.leave) await alone(() => leaveWalletBackup(config!)).catch(() => {});
     return added;
   } finally {
     setState({ busy: false });
