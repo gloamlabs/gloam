@@ -109,7 +109,7 @@ export default function Settings() {
             </View>
           </Press>
           <T size={20} weight="bold" style={{ marginTop: 12 }}>
-            {web ? 'Paired wallet' : who.label}
+            {web ? 'Paired wallet' : who.name || PREVIEW_MONEY || !who.tag ? who.label : 'Your private address'}
           </T>
           {web ? (
             <T size={14} tone="soft" style={{ marginTop: 4 }}>Read only</T>
@@ -150,7 +150,7 @@ export default function Settings() {
         </Section>
 
         {MONEY_SEND_LIVE && money.status === 'ready' && !money.error && (
-          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While this wallet is open, move incoming payments to fresh private notes and collect pending refunds automatically. This submits vault transactions. Resets on sign-out or app restart.">
+          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While the app is open, it secures payments you receive and collects refunds on its own, with vault transactions. Turns off when you sign out or restart the app.">
             <Row icon="lock" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
           </Section>
         )}

@@ -1,13 +1,16 @@
 /**
- * Home on sample money, for looking at it in a debug build: the real screen,
- * with a stand-in session, sign-in and balance. Nothing here reaches a chain
+ * Home, History or Settings on sample money, for looking at them in a debug
+ * build: the real screen, with a stand-in session, sign-in and balance
+ * (gloam://dev-home, ?screen=history or ?screen=settings). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
-import { Redirect, Stack } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 
 import { ActivityProvider } from '@/activity';
+import History from '@/app/history';
 import Home from '@/app/index';
+import Settings from '@/app/settings';
 import { AuthPreview } from '@/auth/Auth';
 import { activity } from '@/data/mock';
 import { MoneyPreview } from '@/money/MoneyProvider';
@@ -27,7 +30,9 @@ const sentLink = async (moveId: string) =>
   ({ note: {}, net: { name: 'BNB Chain' }, url: 'https://www.gloam.trade/c#preview', state: moveId === 'lnk-6' ? 'taken' : 'open' }) as unknown as SentLink;
 
 export default function DevHome() {
+  const { screen } = useLocalSearchParams<{ screen?: string }>();
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
+  const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
   const moves = activity.map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: NET[m.coin] }));
   return (
     <SessionPreview value={{ onboarded: true, fresh: false }}>
@@ -35,7 +40,7 @@ export default function DevHome() {
         <MoneyPreview value={{ status: 'ready', holdings, moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink }}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
-            <Home />
+            <Screen />
           </ActivityProvider>
         </MoneyPreview>
       </AuthPreview>

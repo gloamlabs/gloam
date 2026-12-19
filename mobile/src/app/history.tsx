@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useActivity } from '@/activity';
 import { useBarSpace } from '@/components/TabBar';
+import { EdgeFade } from '@/components/EdgeFade';
 import { Icon } from '@/components/Icon';
 import { SkeletonRows } from '@/components/Loaders';
 import { MoveRow } from '@/components/MoveRow';
@@ -142,6 +143,7 @@ export default function History() {
         </>
       ) : null}
 
+      <View style={{ flex: 1 }}>
       <SectionList
         sections={sections}
         keyExtractor={(m) => m.id}
@@ -175,6 +177,8 @@ export default function History() {
           )
         }
       />
+      {tools ? <EdgeFade /> : null}
+      </View>
 
       {receipt ? <ReceiptTray move={receipt} sealed={hidden} onClose={() => setReceipt(null)} /> : null}
     </View>
