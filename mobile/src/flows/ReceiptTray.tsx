@@ -28,6 +28,8 @@ type Step = 'receipt' | 'prove' | 'proving' | 'proved';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
+  // A payment listed from the boards (rx-) or the vault's events (wa-) has no note on this phone to prove it with.
+  if (m.id.startsWith('rx-') || m.id.startsWith('wa-')) return false;
   return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed && !m.parts;
 }
 
