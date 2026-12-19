@@ -7,6 +7,10 @@
  * opens them, checks them against the backup itself (it opens, it is this
  * account's, its receive key is the one the browser named) and only then keeps
  * them (./walletKeys). Nothing here moves money or changes the backup.
+ *
+ * A browser signed in to another wallet (the one someone used on gloam.trade
+ * before the app) sends to the link's second slot instead. What comes from there
+ * says so (`other`), and the phone asks the person before keeping it.
  */
 import { Buffer } from 'buffer';
 
@@ -19,6 +23,7 @@ import {
   addMessage,
   codeLooksRight,
   newCode,
+  openChannel,
   openHandoff,
   publicPart,
   validEnvelope,
@@ -33,7 +38,8 @@ import { randomBytes } from './vault/random';
 import { fromB64 } from './vault/seal';
 import type { JoinedKeys } from './walletKeys';
 
-export type PendingAdd = { secret: Uint8Array; request: AddRequest; code: string; slot: string; salt: string };
+/** `slot`/`salt`: the browser on this wallet. `openSlot`/`openSalt`: a browser on another one. */
+export type PendingAdd = { secret: Uint8Array; request: AddRequest; code: string; slot: string; salt: string; openSlot: string; openSalt: string };
 type Sign = (message: string) => Promise<{ r: string; s: string }>;
 
 export type AddFailure = 'code' | 'expired' | 'missing' | 'mismatch' | 'unreadable';
@@ -50,10 +56,12 @@ export class AddPhoneError extends Error {
 export async function startAdd(owner: string, sign: Sign, random: (n: number) => Uint8Array = randomBytes): Promise<PendingAdd> {
   const secret = random(32);
   try {
-    const request: AddRequest = { at: Date.now(), pub: publicPart(secret), owner: owner.toLowerCase() };
+    const open = Buffer.from(random(32)).toString('hex');
+    const request: AddRequest = { at: Date.now(), pub: publicPart(secret), owner: owner.toLowerCase(), open };
     const code = newCode(random(8));
-    const sig = await sign(addMessage(request));
-    return { secret, request, code, ...addChannel(request, sig.r, sig.s) };
+    const sig = await sign(addMessage({ at: request.at, pub: request.pub, owner: request.owner }));
+    const other = openChannel(request);
+    return { secret, request, code, ...addChannel(request, sig.r, sig.s), openSlot: other.slot, openSalt: other.salt };
   } catch (e) {
     secret.fill(0);
     throw e;
@@ -83,23 +91,39 @@ export const mailbox: Mailbox = async (body) => {
 
 type Lookup = typeof fetchBackup;
 
+export type Arrived = {
+  joined: JoinedKeys;
+  /** The backup's receive address, gloamr1 form. */
+  receive: string | null;
+  /** Sent by a browser signed in to another wallet: ask before keeping it. */
+  other: boolean;
+  /** That wallet's address, as the browser named it. Display only. */
+  from: string | null;
+};
+
 /**
- * Null while the browser hasn't sent anything. Otherwise the wallet's keys,
+ * Null while no browser has sent anything. Otherwise the wallet's keys,
  * checked against the backup they open, and its receive address (gloamr1 form);
- * or an AddPhoneError. Never keeps anything: the caller does, then calls finishAdd.
+ * or an AddPhoneError. Never keeps anything: the caller does (asking first when
+ * `other`), then calls finishAdd.
  */
 export async function checkAdd(
   p: PendingAdd,
   { box = mailbox, lookup = fetchBackup, now = Date.now() }: { box?: Mailbox; lookup?: Lookup; now?: number } = {},
-): Promise<{ joined: JoinedKeys; receive: string | null } | null> {
+): Promise<Arrived | null> {
   if (!addFresh(p.request.at, now)) throw new AddPhoneError('This request expired. Start again.', 'expired');
-  const got = await box({ op: 'read', slot: p.slot });
+  let got = await box({ op: 'read', slot: p.slot });
+  let other = false;
+  if (got.status === 404) {
+    got = await box({ op: 'read', slot: p.openSlot });
+    other = true;
+  }
   if (got.status === 404) return null;
   if (got.status === 410) throw new AddPhoneError('This request was already turned down. Start again.', 'expired');
   if (got.status !== 200) throw new Error(`The server answered ${got.status}`);
   if (!validEnvelope(got.envelope, now)) throw new AddPhoneError('What arrived was unreadable. Start again.', 'unreadable');
   let opened;
-  const key = addKey(p.secret, got.envelope.pub, p.salt, p.code);
+  const key = addKey(p.secret, got.envelope.pub, other ? p.openSalt : p.salt, p.code);
   try {
     opened = openHandoff(key, p.request.owner, got.envelope, now);
   } catch {
@@ -121,17 +145,17 @@ export async function checkAdd(
   if (opened.receive !== null && receive !== opened.receive) {
     throw new AddPhoneError('The wallet on gloam.trade just changed. Start again.', 'mismatch');
   }
-  return { joined: { source: opened.source, keys }, receive };
+  return { joined: { source: opened.source, keys }, receive, other, from: other ? (opened.from ?? null) : null };
 }
 
-/** Clears the mailbox: the browser sees it gone and says the phone was added. */
+/** Clears the mailbox: the browser sees it gone and says the phone was added. Both slots: an empty one stays empty. */
 export async function finishAdd(p: PendingAdd, box: Mailbox = mailbox): Promise<void> {
-  await box({ op: 'done', slot: p.slot }).catch(() => undefined);
+  await Promise.all([p.slot, p.openSlot].map((slot) => box({ op: 'done', slot }).catch(() => undefined)));
 }
 
-/** Tells the browser this phone turned the keys down, so it never says the phone was added. */
+/** Tells the browser this phone turned the keys down, so it never says the phone was added. Marks only a slot holding something. */
 export async function refuseAdd(p: PendingAdd, box: Mailbox = mailbox): Promise<void> {
-  await box({ op: 'refuse', slot: p.slot }).catch(() => undefined);
+  await Promise.all([p.slot, p.openSlot].map((slot) => box({ op: 'refuse', slot }).catch(() => undefined)));
 }
 
 /** The waiting request in secure storage, so a switch to the browser (or a restart) doesn't lose it. */
@@ -162,6 +186,9 @@ export function pendingAdd(store: KeyStore) {
           !word(p.secret) ||
           !word(p.slot) ||
           !word(p.salt) ||
+          !word(r.open) ||
+          !word(p.openSlot) ||
+          !word(p.openSalt) ||
           typeof p.code !== 'string' ||
           !codeLooksRight(p.code)
         ) {
@@ -172,7 +199,15 @@ export function pendingAdd(store: KeyStore) {
           secret.fill(0);
           throw Error('Key mismatch');
         }
-        return { secret, request: { at: r.at, pub: r.pub, owner: r.owner }, code: p.code, slot: p.slot, salt: p.salt };
+        return {
+          secret,
+          request: { at: r.at, pub: r.pub, owner: r.owner, open: r.open },
+          code: p.code,
+          slot: p.slot,
+          salt: p.salt,
+          openSlot: p.openSlot,
+          openSalt: p.openSalt,
+        };
       } catch {
         await store.clear().catch(() => undefined);
         return null;

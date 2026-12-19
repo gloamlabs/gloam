@@ -10,16 +10,17 @@ import { Press } from '@/components/Press';
 import { SuccessMark } from '@/components/Sealing';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
-import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type PendingAdd } from '@/money/addPhone';
+import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type Arrived, type PendingAdd } from '@/money/addPhone';
 import { useMoney } from '@/money/MoneyProvider';
 import { pendingAddStore } from '@/money/walletKeyStore';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 
-type Step = 'start' | 'waiting' | 'joining' | 'done';
+type Step = 'start' | 'waiting' | 'confirm' | 'joining' | 'done';
 
 const spaced = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 const shortTag = (t: string) => `${t.slice(0, 14)}…${t.slice(-6)}`;
+const shortWallet = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /**
  * "Add this phone": brings the wallet from gloam.trade, where its backup key
@@ -38,7 +39,8 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [receive, setReceive] = useState<string | null>(null);
+  // sent from a browser on another wallet: held here until the person says it is theirs
+  const [arrived, setArrived] = useState<Arrived | null>(null);
   const live = useRef(true);
   const store = useRef(pendingAdd(pendingAddStore(owner)));
 
@@ -85,6 +87,11 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
       try {
         const got = await checkAdd(pending);
         if (!got || !active) return;
+        if (got.other) {
+          setArrived(got);
+          setStep('confirm');
+          return;
+        }
         joining = true;
         setStep('joining');
         await joinWallet(got.joined);
@@ -92,7 +99,6 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
         await store.current.clear().catch(() => {});
         pending.secret.fill(0);
         if (!active) return;
-        setReceive(got.receive);
         setPending(null);
         setStep('done');
       } catch (e) {
@@ -147,6 +153,46 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
     }
   };
 
+  /** Keeps a wallet sent from another wallet's browser, once the person said it is theirs. */
+  const keep = async () => {
+    if (!arrived || !pending || busy) return;
+    const joinWallet = join.current;
+    if (!joinWallet) return;
+    setBusy(true);
+    setError(null);
+    setStep('joining');
+    try {
+      await joinWallet(arrived.joined);
+      await finishAdd(pending);
+      await store.current.clear().catch(() => {});
+      pending.secret.fill(0);
+      if (!live.current) return;
+      setArrived(null);
+      setPending(null);
+      setStep('done');
+    } catch (e) {
+      if (!live.current) return;
+      setStep('confirm');
+      setError(e instanceof Error ? e.message : "Couldn't open the wallet. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Not theirs: the browser is told, and nothing on this phone changes. */
+  const turnDown = async () => {
+    if (pending) {
+      await refuseAdd(pending);
+      pending.secret.fill(0);
+      await store.current.clear().catch(() => {});
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    setArrived(null);
+    setPending(null);
+    setError('Turned down. Nothing changed on this phone.');
+    setStep('start');
+  };
+
   const cancel = async () => {
     if (pending) {
       pending.secret.fill(0);
@@ -170,6 +216,30 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
     );
   }
 
+  if (step === 'confirm' && arrived) {
+    return (
+      <Tray title="Is this your wallet?" stepKey="confirm" onClose={onClose}>
+        <View style={{ paddingTop: 10, gap: 14 }}>
+          <T size={15} tone="soft">
+            {arrived.from
+              ? `Sent from gloam.trade, signed in with ${shortWallet(arrived.from)}.`
+              : 'Sent from gloam.trade, signed in with another wallet.'}
+          </T>
+          <T size={15} tone="soft">
+            This phone will use that wallet&apos;s private balance and history from now on. Only keep it if you just sent it yourself.
+          </T>
+          {error ? (
+            <T size={14} accessibilityRole="alert">
+              {error}
+            </T>
+          ) : null}
+          <Button label="Keep this wallet" busy={busy} onPress={keep} />
+          <Button kind="secondary" label="Not mine" onPress={turnDown} />
+        </View>
+      </Tray>
+    );
+  }
+
   if (step === 'done') {
     return (
       <Tray bare stepKey="done" onClose={onClose}>
@@ -180,7 +250,8 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
               This phone has your wallet
             </T>
             <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {receive ? `Same balance and address as gloam.trade: ${shortTag(receive)}` : 'Same balance and history as gloam.trade.'}
+              {/* the address the app now shows, in the form gloam.trade prints it (money/receiveAddress), once the wallet has opened */}
+              {money.joined && money.receiveTag ? `Same balance and address as gloam.trade: ${shortTag(money.receiveTag)}` : 'Same balance and history as gloam.trade.'}
             </T>
           </View>
         </View>
@@ -195,7 +266,7 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
       <Tray title="Add this phone" stepKey="waiting" onClose={onClose}>
         <View style={{ paddingTop: 10, gap: 16 }}>
           <T size={15} tone="soft">
-            Open the link where you use Gloam on the web, signed in to this wallet, and type this code.
+            Open the link where you use Gloam on the web and type this code. Any wallet you use there works.
           </T>
           <View style={{ alignItems: 'center', paddingVertical: 8 }}>
             <T size={36} weight="bold" style={{ letterSpacing: 4, fontVariant: ['tabular-nums'] }} accessibilityLabel={`Code ${pending.code.split('').join(' ')}`}>

@@ -17,8 +17,8 @@ import { randomBytes as nodeRandom } from 'node:crypto';
 
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import { ADD_LIFETIME, addChannel, addKey, addMessage, parseAddLink, publicPart, sealHandoff, type AddEnvelope, type Handoff } from '../src/lib/addPhoneProtocol';
-import { AddPhoneError, addLink, checkAdd, pendingAdd, refuseAdd, startAdd, type Mailbox } from '../src/money/addPhone';
+import { ADD_LIFETIME, addChannel, addKey, addMessage, openChannel, parseAddLink, publicPart, sealHandoff, type AddEnvelope, type Handoff } from '../src/lib/addPhoneProtocol';
+import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type Mailbox } from '../src/money/addPhone';
 import { sealBackup } from '../src/money/backupWrite';
 import { keysFromSecret, type BackupPayload } from '../src/money/recovery';
 import type { KeyStore } from '../src/money/vault/keyStore';
@@ -68,6 +68,7 @@ const box: Mailbox = async ({ op, slot }) => {
     return { status: 200 };
   }
   if (op === 'refuse') {
+    if (!slots.has(slot)) return { status: 404 };
     refused.add(slot);
     return { status: 200 };
   }
@@ -95,13 +96,30 @@ async function browserSends(part: string, code: string, h: Partial<Handoff> = {}
   return slot;
 }
 
+/** A browser signed in to another wallet: no signature, the link's second slot. */
+function otherWalletSends(part: string, code: string, h: Partial<Handoff> = {}) {
+  const r = parseAddLink(part);
+  assert.ok(r?.open, 'the link carries the second slot');
+  const { slot, salt } = openChannel(r);
+  const secret = random(32);
+  const at = Date.now();
+  const envelope = sealHandoff(
+    addKey(secret, r.pub, salt, code),
+    publicPart(secret),
+    { v: 1, owner: r.owner, source: 'wallet', id: backupKeys.id, write: backupKeys.write, key: toB64(backupKeys.key), receive: `gloamr1.${spki}`, at, ...h },
+    random(12),
+  );
+  slots.set(slot, envelope);
+  return slot;
+}
+
 const linkPart = (link: string) => link.slice(link.indexOf('#gloam-add-phone=') + '#gloam-add-phone='.length);
 
 // 1. the happy path
 {
   const p = await startAdd(owner, sign, random);
   const link = addLink(p, 'https://www.gloam.trade');
-  assert.match(link, /^https:\/\/www\.gloam\.trade\/app#gloam-add-phone=\d{13}\.[a-f0-9]{64}\.0x[a-f0-9]{40}$/);
+  assert.match(link, /^https:\/\/www\.gloam\.trade\/app#gloam-add-phone=\d{13}\.[a-f0-9]{64}\.0x[a-f0-9]{40}\.[a-f0-9]{64}$/);
   assert.equal(await checkAdd(p, { box, lookup }), null, 'nothing sent yet');
   const slot = await browserSends(linkPart(link), p.code);
   assert.equal(slot, p.slot, 'phone and browser reach the same slot');
@@ -113,6 +131,33 @@ const linkPart = (link: string) => link.slice(link.indexOf('#gloam-add-phone=') 
   assert.equal(got.joined.keys.write, backupKeys.write);
   assert.deepEqual(got.joined.keys.key, backupKeys.key);
   assert.ok(slots.has(slot), 'checkAdd keeps nothing and clears nothing');
+  assert.equal(got.other, false, 'from this wallet: no question to ask');
+  assert.equal(got.from, null);
+}
+
+// 1b. a browser on another wallet (MetaMask, say): the second slot, and the phone asks
+{
+  const p = await startAdd(owner, sign, random);
+  const from = '0x' + 'c'.repeat(40);
+  const slot = otherWalletSends(linkPart(addLink(p)), p.code, { from });
+  assert.equal(slot, p.openSlot);
+  const got = await checkAdd(p, { box, lookup });
+  assert.ok(got);
+  assert.equal(got.other, true, 'it says it came from another wallet');
+  assert.equal(got.from, from);
+  assert.equal(got.joined.source, 'wallet');
+  // a claim of coming from this very wallet changes nothing: the second slot always asks
+  const q = await startAdd(owner, sign, random);
+  otherWalletSends(linkPart(addLink(q)), q.code, { from: owner });
+  assert.equal((await checkAdd(q, { box, lookup }))?.other, true);
+  // turning it down marks that slot only, and done clears both
+  const t = await startAdd(owner, sign, random);
+  otherWalletSends(linkPart(addLink(t)), t.code);
+  await refuseAdd(t, box);
+  assert.ok(refused.has(t.openSlot));
+  assert.equal(refused.has(t.slot), false, 'an empty slot is left alone');
+  await finishAdd(p, box);
+  assert.equal(slots.has(p.openSlot), false);
 }
 
 async function failsWith(kind: string, setup: (p: Awaited<ReturnType<typeof startAdd>>, part: string) => Promise<unknown>, at?: number) {
@@ -128,6 +173,8 @@ await failsWith('missing', (p, part) => browserSends(part, p.code, { id: 'a'.rep
 await failsWith('unreadable', (p, part) => browserSends(part, p.code, { key: toB64(random(32)) }));
 await failsWith('mismatch', (p, part) => browserSends(part, p.code, { receive: 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsomeoneelsesomeoneelsesomeoneelse' }));
 await failsWith('expired', async () => undefined, Date.now() + ADD_LIFETIME + 1);
+// the wrong code in the second slot is refused like anywhere else
+await failsWith('code', (p, part) => Promise.resolve(otherWalletSends(part, otherCode(p.code))));
 {
   // a handoff sealed for another wallet never opens here
   const p = await startAdd(owner, sign, random);
@@ -156,6 +203,8 @@ await failsWith('expired', async () => undefined, Date.now() + ADD_LIFETIME + 1)
   assert.deepEqual(back.request, p.request);
   assert.equal(back.code, p.code);
   assert.equal(back.slot, p.slot);
+  assert.equal(back.openSlot, p.openSlot);
+  assert.equal(back.openSalt, p.openSalt);
   assert.deepEqual(back.secret, p.secret);
   assert.equal(await pendingAdd(store).resume('0x' + '1'.repeat(40)), null, 'another account never resumes it');
   assert.equal(store.raw(), null, 'and it is cleared');
