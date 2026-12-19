@@ -26,6 +26,7 @@ import {
 } from '@/lib/addPhoneProtocol';
 
 import { GLOAM_ORIGIN } from './config';
+import { isMoved } from './backupWrite';
 import { fetchBackup, openBackup, receiveTagOf } from './recovery';
 import type { KeyStore } from './vault/keyStore';
 import { randomBytes } from './vault/random';
@@ -115,6 +116,7 @@ export async function checkAdd(
   } catch {
     throw new AddPhoneError("These keys don't open the backup. Start again.", 'unreadable');
   }
+  if (isMoved(payload)) throw new AddPhoneError('That backup moved. Open gloam.trade, check backup is on, then start again.', 'missing');
   const receive = receiveTagOf(payload);
   if (opened.receive !== null && receive !== opened.receive) {
     throw new AddPhoneError('The wallet on gloam.trade just changed. Start again.', 'mismatch');

@@ -165,9 +165,9 @@ export default function Settings() {
 
         {auth.live ? (
           money.status === 'nobackup' ? (
-            <Section title={web ? "Phone wallet backup" : "Backup"} note="Already use Gloam on the web? Add this phone to bring that wallet here.">
-              <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} />
-              <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last />
+            <Section title={web ? "Phone wallet backup" : "Backup"} note={money.moved ? 'Your wallet is on gloam.trade. Add this phone to bring it here.' : 'Already use Gloam on the web? Add this phone to bring that wallet here.'}>
+              <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} last={money.moved} />
+              {!money.moved ? <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last /> : null}
             </Section>
           ) : (
             <Section

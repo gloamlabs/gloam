@@ -1,0 +1,141 @@
+/**
+ * Folding the older signature backup into the joined wallet (src/money/absorbBackup.ts),
+ * against a stand-in for /api/recovery with the server's rule: a save must be newer than
+ * what is held, or 409.
+ *
+ *  - notes, receive keys, links and payroll the joined wallet lacks land in it; its own
+ *    Gloam address stays, the older one joins its earlier keys
+ *  - the older backup becomes a marker; adding to it is refused; a second run does nothing
+ *  - a save to the older backup during the move goes round again, so nothing is dropped
+ *  - with the joined backup missing, nothing moves and the older backup is untouched
+ *  - with no key of its own, the joined wallet keeps the older address
+ *
+ * Run: npx tsx scripts/selftest-absorb-backup.mts
+ */
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+
+import { absorbOlderBackup, holdsAll } from '../src/money/absorbBackup';
+import { addNotesToBackup, isMoved, MovedBackupError, sealBackup, type BackupServer } from '../src/money/backupWrite';
+import { keysFromSecret, openBackup, type BackupIdentity, type BackupNote, type BackupPayload, type RecoveryKeys } from '../src/money/recovery';
+
+const keys = () => keysFromSecret(new Uint8Array(randomBytes(32)));
+const id = (name: string, mlkem?: string): BackupIdentity => ({ v: 1, createdAt: 1, publicSpkiB64: `spki-${name}`, privateJwk: { kty: 'EC', d: name }, ...(mlkem ? { mlkemSeed: mlkem } : {}) });
+let seq = 0;
+const note = (over: Partial<BackupNote> = {}): BackupNote => {
+  seq++;
+  return { id: `n${seq}`, chainId: 8453, pool: '0xpool', asset: '0xusdc', amountWei: '1000', commitment: '0x' + seq.toString(16).padStart(64, '0'), secret: '0xs' + seq, createdAt: seq, ...over };
+};
+
+type Held = { c: string; n: number; t: number };
+function stand(): BackupServer & { held: Map<string, Held>; onPut?: (id: string) => void } {
+  const held = new Map<string, Held>();
+  const s: BackupServer & { held: Map<string, Held>; onPut?: (id: string) => void } = {
+    held,
+    get: async (i) => held.get(i) ?? null,
+    put: async (b) => {
+      s.onPut?.(b.id);
+      const had = held.get(b.id);
+      if (had && b.n <= had.n) return { status: 409 };
+      held.set(b.id, { c: b.c, n: b.n, t: Date.now() });
+      return { status: 200, data: { n: b.n, t: Date.now() } };
+    },
+  };
+  return s;
+}
+const save = (s: ReturnType<typeof stand>, k: RecoveryKeys, p: BackupPayload, n = 1) => s.held.set(k.id, { c: sealBackup(k, p), n, t: 1 });
+const read = (s: ReturnType<typeof stand>, k: RecoveryKeys) => openBackup(k, s.held.get(k.id)!.c) as BackupPayload & Record<string, unknown>;
+
+// 1. a full move
+{
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  const shared = note();
+  const a = note();
+  const b = note();
+  const outgoing = note({ id: 'pay-1' });
+  save(s, old, { v: 1, savedAt: 1, notes: [a, b, shared, outgoing], receive: { current: id('old', 'seedO'), previous: [id('older')] }, links: [{ code: 'L1' }, { code: 'L2' }], payroll: [{ id: 'P1' }] } as BackupPayload, 4);
+  save(s, into, { v: 1, savedAt: 1, notes: [shared], receive: { current: id('web', 'seedW'), previous: [id('web')] }, links: [{ code: 'L2' }], solana: [{ owner: 'o', secret: 's' }] } as BackupPayload, 7);
+
+  assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+  const got = read(s, into);
+  const ids = got.notes.map((n) => n.id).sort();
+  assert.deepEqual(ids, [a.id, b.id, shared.id].sort(), 'every real note, once; no outgoing record');
+  assert.equal(got.receive?.current?.publicSpkiB64, 'spki-web', 'the joined wallet keeps its own address');
+  const prev = (got.receive?.previous ?? []).map((k) => k.publicSpkiB64).sort();
+  assert.deepEqual(prev, ['spki-old', 'spki-older'], "the older addresses still open; the web key's own P-256 form folded away");
+  assert.deepEqual((got.links as { code: string }[]).map((l) => l.code).sort(), ['L1', 'L2']);
+  assert.deepEqual((got.payroll as { id: string }[]).map((x) => x.id), ['P1']);
+  assert.deepEqual(got.solana, [{ owner: 'o', secret: 's' }], 'fields only the joined wallet has stay');
+  assert.equal(s.held.get(into.id)!.n, 8);
+
+  const marker = read(s, old);
+  assert.ok(isMoved(marker));
+  assert.equal(marker.notes.length, 0);
+  assert.equal(marker.receive?.current, null, 'nothing a signature could open is left there');
+  assert.equal(s.held.get(old.id)!.n, 5);
+  await assert.rejects(addNotesToBackup(old, [note()], s), MovedBackupError, 'a marker is never added to');
+  assert.equal(await absorbOlderBackup(old, into, s), 'none', 'a second run finds the marker');
+  assert.equal(s.held.get(into.id)!.n, 8, 'and saves nothing');
+}
+
+// 2. another device saves to the older backup during the move: its note is not dropped
+{
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  const first = note();
+  const late = note();
+  save(s, old, { v: 1, savedAt: 1, notes: [first], receive: { current: id('o2'), previous: [] } });
+  save(s, into, { v: 1, savedAt: 1, notes: [], receive: { current: id('w2'), previous: [] } });
+  let once = true;
+  s.onPut = (i) => {
+    if (i === old.id && once) {
+      once = false;
+      const held = read(s, old);
+      save(s, old, { ...held, notes: [late, ...held.notes] }, s.held.get(old.id)!.n + 1);
+    }
+  };
+  assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+  assert.deepEqual(read(s, into).notes.map((n) => n.id).sort(), [first.id, late.id].sort());
+  assert.ok(isMoved(read(s, old)));
+}
+
+// 3. no joined backup: nothing moves
+{
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  save(s, old, { v: 1, savedAt: 1, notes: [note()], receive: { current: id('o3'), previous: [] } });
+  const before = s.held.get(old.id)!.c;
+  await assert.rejects(absorbOlderBackup(old, into, s), /wasn't found/);
+  assert.equal(s.held.get(old.id)!.c, before, 'the older backup is untouched');
+}
+
+// 4. a joined wallet with no key yet keeps the address people were given
+{
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  save(s, old, { v: 1, savedAt: 1, notes: [], receive: { current: id('given'), previous: [id('before')] } });
+  save(s, into, { v: 1, savedAt: 1, notes: [] });
+  assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+  const got = read(s, into);
+  assert.equal(got.receive?.current?.publicSpkiB64, 'spki-given');
+  assert.deepEqual((got.receive?.previous ?? []).map((k) => k.publicSpkiB64), ['spki-before']);
+  assert.ok(holdsAll(got, { v: 1, savedAt: 1, notes: [], receive: { current: id('given'), previous: [id('before')] } }));
+}
+
+// 5. no older backup, or the same one: nothing happens
+{
+  const s = stand();
+  const a = keys();
+  const b = keys();
+  assert.equal(await absorbOlderBackup(a, b, s), 'none');
+  save(s, a, { v: 1, savedAt: 1, notes: [note()] });
+  assert.equal(await absorbOlderBackup(a, a, s), 'none');
+  assert.equal(isMoved(read(s, a)), false);
+}
+
+console.log('absorb-backup self-test: ok');

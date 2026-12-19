@@ -41,6 +41,19 @@ export function sealBackup(keys: RecoveryKeys, payload: BackupPayload): string {
   return toB64(out);
 }
 
+/** A backup its wallet left for another one (./absorbBackup): never written to again. */
+export class MovedBackupError extends Error {
+  constructor() {
+    super('This backup moved to your wallet on gloam.trade. Add this phone to use it here.');
+    this.name = 'MovedBackupError';
+  }
+}
+
+export function isMoved(p: BackupPayload): boolean {
+  const m = (p as BackupPayload & { moved?: { v?: unknown } }).moved;
+  return Boolean(m && typeof m === 'object' && m.v === 1);
+}
+
 /** What a restore would take (web restorable): a real note with its secret, not an outgoing record. */
 export function restorable(n: BackupNote): boolean {
   if (!n?.id || !n.secret || n.secret === '0x' || !n.commitment || !n.amountWei) return false;
@@ -79,6 +92,7 @@ export async function addNotesToBackup(
     const remote = await server.get(keys.id);
     if (!remote) throw new NoBackupError();
     const payload = openBackup(keys, remote.c);
+    if (isMoved(payload)) throw new MovedBackupError();
     const held = new Set(payload.notes.map(keyOf));
     const fresh = notes.filter((n) => restorable(n) && !held.has(keyOf(n)));
     if (!fresh.length) return { n: remote.n, added: 0 };
@@ -126,6 +140,7 @@ export async function markBackupNotes(
     const remote = await server.get(keys.id);
     if (!remote) throw new NoBackupError();
     const payload = openBackup(keys, remote.c);
+    if (isMoved(payload)) throw new MovedBackupError();
     let marked = 0;
     const notes = payload.notes.map((n) => {
       const m = want.get(keyOf(n));

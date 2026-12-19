@@ -32,7 +32,8 @@ import type { Address, Hex } from 'viem';
 import { matchesReceiveAddress, resolveReceive } from './receiveAddress';
 import { syncReceived } from './receivedSync';
 import { startBackup } from './backupCreate';
-import { addNotesToBackup, markBackupNotes, type BackupMark } from './backupWrite';
+import { absorbOlderBackup } from './absorbBackup';
+import { addNotesToBackup, isMoved, markBackupNotes, MovedBackupError, type BackupMark } from './backupWrite';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
 import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
@@ -176,6 +177,8 @@ export type Money = {
   backupKey: 'passkey' | 'signature' | null;
   /** The backup opened with keys gloam.trade handed this phone ("Add this phone"): the same wallet as the browser. */
   joined?: boolean;
+  /** With no backup: this wallet's signature backup was folded into its wallet on gloam.trade. Only "Add this phone" brings it here. */
+  moved?: boolean;
   /** Keeps a wallet's keys from "Add this phone" and opens that wallet. Notes this phone made go into it first. */
   joinWallet: ((j: JoinedKeys) => Promise<void>) | null;
   /** This phone can make or open a passkey backup. */
@@ -374,6 +377,16 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
         if (!selected) throw new Error('Backup unavailable');
         const payload = openBackup(selected.keys, remote.c);
+        if (isMoved(payload)) {
+          // the wallet lives on gloam.trade now; this copy is only a pointer to it
+          if (selected.joined || selected.source === 'passkey') throw new MovedBackupError();
+          keys.current = null;
+          allNotes.current = [];
+          notes.current = [];
+          setIncoming([]);
+          setState({ status: 'nobackup', moved: true, holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
+          return;
+        }
         keys.current = selected;
         walletChoices.current = null;
         notes.current = payload.notes;
@@ -803,6 +816,11 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             if (receiveOwner.current || securing.current) throw new Error('A payment is being secured. Try again in a minute.');
             const payments = await paymentStore(address).list();
             if (payments.length) throw new Error('Finish or cancel the payment in progress first.');
+            // The older backup this phone opened with the wallet's signature: its notes and receive keys
+            // go into the joined wallet, so payments to that address still open here, then it is marked moved.
+            const older = keys.current?.address === address && keys.current.source === 'signature' && !keys.current.joined ? keys.current.keys : null;
+            if (older && MONEY_SEND_LIVE) await absorbOlderBackup(older, j.keys);
+            check();
             // One wallet: what this phone made or opened goes into the wallet it joins, nothing stays behind.
             const local = await storeFor(address).list();
             if (local.length && MONEY_SEND_LIVE) await addNotesToBackup(j.keys, local);
@@ -832,7 +850,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             const choices = signatureChoices(sig);
             const found = await findWalletBackup(choices);
             const k = found?.keys ?? choices[0];
-            if (found) openBackup(k, found.remote.c);
+            if (found && isMoved(openBackup(k, found.remote.c))) throw new MovedBackupError();
             else {
               const again = await auth.signMessage!(recoveryMessageV2(address));
               if (signatureChoices(again)[0].id !== k.id) throw new Error('Use a recovery passkey with this wallet.');

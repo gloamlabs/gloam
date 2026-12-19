@@ -25,6 +25,7 @@ import { ReceiptTray } from '@/flows/ReceiptTray';
 import { BackupTray } from '@/flows/BackupTray';
 import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
+import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { useMoney } from '@/money/MoneyProvider';
 import { Image } from 'expo-image';
 
@@ -45,7 +46,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -137,7 +138,7 @@ export default function Home() {
         <Press
           haptic="select"
           scaleTo={0.985}
-          onPress={() => canUse ? setOpen('balance') : missing ? setOpen('livebackup') : money.refresh()}
+          onPress={() => canUse ? setOpen('balance') : missing ? setOpen(money.moved ? 'addphone' : 'livebackup') : money.refresh()}
           accessibilityLabel={available ? `Private balance, ${spokenAmount(shown, sealed)}${stale ? ', last update' : ''}` : label}
           accessibilityHint={canUse ? 'Shows your coins' : missing ? 'Open recovery options' : 'Refresh balance'}
           style={{ marginTop: 44 }}>
@@ -234,7 +235,24 @@ export default function Home() {
         ) : null}
 
         {money.status === 'nobackup' ? (
-          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+          <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="globe" size={20} color={p.text} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <T size={16} weight="medium">
+                Add this phone
+              </T>
+              <T size={14} tone="soft">
+                {money.moved ? 'Your wallet is on gloam.trade' : 'Use Gloam on the web? Bring that wallet here'}
+              </T>
+            </View>
+            <Icon name="chevron" size={16} color={p.textFaint} />
+          </Press>
+        ) : null}
+
+        {money.status === 'nobackup' && !money.moved ? (
+          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="key" size={20} color={p.text} />
             </View>
@@ -393,6 +411,7 @@ export default function Home() {
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (
         <NetworkTray
