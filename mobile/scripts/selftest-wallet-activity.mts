@@ -21,7 +21,7 @@ const ok = (c: boolean, m: string) => {
 
 const dep: WalletEntry = { kind: 'deposit', chainId: 8453, network: 'Base', pool: base.pool, asset: usdc.address, amountWei: 13_550_000n, commitment: '0xabc' as Hex, at: 3 };
 const out: WalletEntry = { kind: 'cashout', chainId: 8453, network: 'Base', pool: base.pool, asset: usdc.address, amountWei: 90_000_000n, nullifier: '0xdef' as Hex, to: W, at: 5 };
-const none = { commitments: new Set<string>(), nullifiers: new Set<string>() };
+const none = { commitments: new Set<string>(), txs: new Set<string>() };
 
 {
   const rows = walletMoves([out, dep], none, {}, coin);
@@ -33,8 +33,10 @@ const none = { commitments: new Set<string>(), nullifiers: new Set<string>() };
   ok(c.id === 'wa-c-8453-0xdef' && d.id === 'wa-d-8453-0xabc', 'stable ids');
 }
 {
-  const rows = walletMoves([out, dep], { commitments: new Set(['0xabc']), nullifiers: new Set(['0xdef']) }, {}, coin);
-  ok(rows.length === 0, 'rows the notes list stay out');
+  const rows = walletMoves([out, dep], { commitments: new Set(['0xabc']), txs: new Set() }, {}, coin);
+  ok(rows.length === 1 && rows[0]!.kind === 'cashout', 'a deposit the notes hold stays out, a cash out stays in');
+  const mine = walletMoves([{ ...out, tx: '0x77' as Hex }, dep], { commitments: new Set(), txs: new Set(['0x77']) }, {}, coin);
+  ok(mine.length === 1 && mine[0]!.kind === 'add', "a cash out this phone recorded (same transaction) stays out");
 }
 {
   ok(walletMoves([dep, { ...dep }], none, {}, coin).length === 1, 'one row per deposit');
@@ -57,7 +59,7 @@ if (process.argv.includes('--live')) {
     const errors: string[] = [];
     const got = await scanWalletActivity([who], [base], (n, e) => errors.push(`${n}: ${e instanceof Error ? e.message : e}`));
     ok(errors.length === 0, `Base read without errors ${errors.join('; ')}`);
-    ok(got.some((e) => e.kind === 'deposit' && e.commitment === want && e.at > 0), 'the recent deposit comes back with its time');
+    ok(got.some((e) => e.kind === 'deposit' && e.commitment === want && e.at > 0 && /^0x[0-9a-f]{64}$/.test(e.tx ?? '')), 'the recent deposit comes back with its time and transaction');
     console.log(`live: ${got.length} entries for one recent depositor on Base`);
   }
 }

@@ -471,10 +471,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         otherLinks.current = links.filter((l) => !mineCodes.has(l.code));
         // One the vault never showed in a day (a send refused after it was saved) stays out of view; it is still read for two weeks.
         const stale = new Set(all.filter((n) => n.sweepPending && now - n.createdAt > WAITING_SHOWN_MS).map((n) => n.id));
-        // What the notes already list: a deposit by its note, a cash out by the note it spent.
+        // What the notes already list: a deposit by its note, anything this phone sent by its transaction.
         const seenOnChain = {
           commitments: new Set(all.map((n) => n.commitment?.toLowerCase()).filter((x): x is string => Boolean(x))),
-          nullifiers: new Set(all.map((n) => (n as { nullifier?: string }).nullifier?.toLowerCase()).filter((x): x is string => Boolean(x))),
+          txs: new Set(all.map((n) => (n as { txHash?: string }).txHash?.toLowerCase()).filter((x): x is string => Boolean(x))),
         };
         const history = [
           ...movesFromNotes(all, prices)

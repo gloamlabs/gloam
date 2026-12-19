@@ -41,6 +41,8 @@ export type WalletEntry = {
   /** The note a cash out spent. */
   nullifier?: Hex;
   to?: Address;
+  /** The transaction it landed in. */
+  tx?: Hex;
   at: number;
 };
 
@@ -77,6 +79,8 @@ const PARALLEL = 3;
 const cursors = new Map<string, bigint>();
 const found = new Map<string, WalletEntry[]>();
 
+const txOf = (log: Log) => (log.transactionHash ? { tx: log.transactionHash.toLowerCase() as Hex } : {});
+
 async function readVault(c: PublicClient, net: MoneyNetwork, pool: Address, deploy: bigint, wallet: Address, head: bigint): Promise<WalletEntry[]> {
   const slot = `${wallet.toLowerCase()}:${net.chainId}:${pool.toLowerCase()}`;
   const last = cursors.get(slot);
@@ -109,7 +113,7 @@ async function readVault(c: PublicClient, net: MoneyNetwork, pool: Address, depl
     const asset = log.args.asset as Address | undefined;
     const amount = log.args.amount as bigint | undefined;
     if (!commitment || !asset || amount === undefined || log.blockNumber === null) continue;
-    const e: WalletEntry = { kind: 'deposit', chainId: net.chainId, network: net.name, pool, asset, amountWei: amount, commitment: commitment.toLowerCase() as Hex, at: await timeOf(log.blockNumber) };
+    const e: WalletEntry = { kind: 'deposit', chainId: net.chainId, network: net.name, pool, asset, amountWei: amount, commitment: commitment.toLowerCase() as Hex, ...txOf(log), at: await timeOf(log.blockNumber) };
     if (!has(e)) kept.push(e);
   }
   for (const log of outs) {
@@ -117,7 +121,7 @@ async function readVault(c: PublicClient, net: MoneyNetwork, pool: Address, depl
     const asset = log.args.asset as Address | undefined;
     const amount = log.args.amount as bigint | undefined;
     if (!nullifier || !asset || amount === undefined || log.blockNumber === null) continue;
-    const e: WalletEntry = { kind: 'cashout', chainId: net.chainId, network: net.name, pool, asset, amountWei: amount, nullifier: nullifier.toLowerCase() as Hex, to: wallet, at: await timeOf(log.blockNumber) };
+    const e: WalletEntry = { kind: 'cashout', chainId: net.chainId, network: net.name, pool, asset, amountWei: amount, nullifier: nullifier.toLowerCase() as Hex, to: wallet, ...txOf(log), at: await timeOf(log.blockNumber) };
     if (!has(e)) kept.push(e);
   }
   cursors.set(slot, head);
@@ -156,11 +160,13 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /**
  * History rows for what the phone doesn't list already: a deposit whose note it
- * holds shows from that note, a cash out it made itself from its own record.
+ * holds shows from that note, a cash out it made itself from its own record
+ * (matched by transaction). Holding the note a cash out spent says nothing about
+ * where it was made, so a cash out is never left out for that.
  */
 export function walletMoves(
   entries: WalletEntry[],
-  known: { commitments: Set<string>; nullifiers: Set<string> },
+  known: { commitments: Set<string>; txs: Set<string> },
   prices: Record<string, number>,
   coinOf: (symbol: string) => Coin | undefined,
   nets: MoneyNetwork[] = MONEY_NETWORKS,
@@ -170,7 +176,8 @@ export function walletMoves(
   for (const e of entries) {
     const mark = (e.commitment ?? e.nullifier ?? '').toLowerCase();
     if (!mark || seen.has(`${e.chainId}:${mark}`)) continue;
-    if (e.kind === 'deposit' ? known.commitments.has(mark) : known.nullifiers.has(mark)) continue;
+    if (e.tx && known.txs.has(e.tx)) continue;
+    if (e.kind === 'deposit' && known.commitments.has(mark)) continue;
     const net = nets.find((n) => n.chainId === e.chainId);
     if (!net || e.amountWei <= 0n) continue;
     const value = usdOf(net, e.asset, e.amountWei, prices);
