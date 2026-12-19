@@ -1,0 +1,64 @@
+/**
+ * walletActivity: rows for a wallet's vault deposits and cash outs, minus what
+ * the notes already list. `--live` also reads Base's vault for a recent
+ * depositor (public data, read only) and checks the deposit comes back.
+ */
+import assert from 'node:assert/strict';
+import { createPublicClient, http, parseAbiItem, type Hex } from 'viem';
+
+import { MONEY_NETWORKS } from '../src/money/config';
+import { scanWalletActivity, walletMoves, type WalletEntry } from '../src/money/walletActivity';
+
+const base = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+const usdc = base.stables.find((t) => t.symbol === 'USDC')!;
+const coin = (s: string) => (s === 'USDC' ? ('USDC' as const) : undefined);
+const W = '0x00000000000000000000000000000000000000aa' as const;
+let checks = 0;
+const ok = (c: boolean, m: string) => {
+  assert.ok(c, m);
+  checks++;
+};
+
+const dep: WalletEntry = { kind: 'deposit', chainId: 8453, network: 'Base', pool: base.pool, asset: usdc.address, amountWei: 13_550_000n, commitment: '0xabc' as Hex, at: 3 };
+const out: WalletEntry = { kind: 'cashout', chainId: 8453, network: 'Base', pool: base.pool, asset: usdc.address, amountWei: 90_000_000n, nullifier: '0xdef' as Hex, to: W, at: 5 };
+const none = { commitments: new Set<string>(), nullifiers: new Set<string>() };
+
+{
+  const rows = walletMoves([out, dep], none, {}, coin);
+  ok(rows.length === 2, 'both rows');
+  const c = rows.find((r) => r.kind === 'cashout')!;
+  ok(c.usd === 90 && c.who === 'To 0x0000…00aa' && c.to === W && c.network === 'Base', 'cash out row');
+  const d = rows.find((r) => r.kind === 'add')!;
+  ok(d.usd === 13.55 && d.who === 'From Base', 'deposit row');
+  ok(c.id === 'wa-c-8453-0xdef' && d.id === 'wa-d-8453-0xabc', 'stable ids');
+}
+{
+  const rows = walletMoves([out, dep], { commitments: new Set(['0xabc']), nullifiers: new Set(['0xdef']) }, {}, coin);
+  ok(rows.length === 0, 'rows the notes list stay out');
+}
+{
+  ok(walletMoves([dep, { ...dep }], none, {}, coin).length === 1, 'one row per deposit');
+  ok(walletMoves([{ ...dep, amountWei: 0n }], none, {}, coin).length === 0, 'nothing for zero');
+  ok(walletMoves([{ ...dep, asset: '0x0000000000000000000000000000000000000bad' }], none, {}, coin).length === 0, 'unknown token left out');
+}
+
+if (process.argv.includes('--live')) {
+  const c = createPublicClient({ transport: http(base.rpc[0]) });
+  const head = await c.getBlockNumber();
+  const ev = parseAbiItem('event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)');
+  let logs: { args: { from?: `0x${string}`; commitment?: Hex } }[] = [];
+  for (let to = head, i = 0; i < 20 && !logs.length; i++, to -= 10_000n) {
+    logs = (await c.getLogs({ address: base.pool, event: ev, fromBlock: to - 9_999n, toBlock: to })) as typeof logs;
+  }
+  if (!logs.length) console.log('live: no recent deposit on Base to check against');
+  else {
+    const who = logs[logs.length - 1]!.args.from!;
+    const want = logs[logs.length - 1]!.args.commitment!.toLowerCase();
+    const errors: string[] = [];
+    const got = await scanWalletActivity([who], [base], (n, e) => errors.push(`${n}: ${e instanceof Error ? e.message : e}`));
+    ok(errors.length === 0, `Base read without errors ${errors.join('; ')}`);
+    ok(got.some((e) => e.kind === 'deposit' && e.commitment === want && e.at > 0), 'the recent deposit comes back with its time');
+    console.log(`live: ${got.length} entries for one recent depositor on Base`);
+  }
+}
+console.log(`wallet-activity self-test: ${checks} checks passed`);

@@ -145,7 +145,10 @@ export async function checkAdd(
   if (opened.receive !== null && receive !== opened.receive) {
     throw new AddPhoneError('The wallet on gloam.trade just changed. Start again.', 'mismatch');
   }
-  return { joined: { source: opened.source, keys }, receive, other, from: other ? (opened.from ?? null) : null };
+  // The wallet gloam.trade was signed in with: this account's own, or the other one it named.
+  const wallet = other ? opened.from : p.request.owner;
+  const from = typeof wallet === 'string' && /^0x[0-9a-fA-F]{40}$/.test(wallet) ? { from: wallet as `0x${string}` } : {};
+  return { joined: { source: opened.source, keys, ...from }, receive, other, from: other ? (opened.from ?? null) : null };
 }
 
 /** Clears the mailbox: the browser sees it gone and says the phone was added. Both slots: an empty one stays empty. */

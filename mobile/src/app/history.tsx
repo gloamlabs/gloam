@@ -87,8 +87,10 @@ export default function History() {
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
           {issue || (money.backupKey === 'signature' && !money.joined
             ? 'Use Gloam on the web? Add this phone in Settings to see that wallet here.'
-            : money.joined
-              ? "Cash outs made on gloam.trade don't show here yet."
+            : money.joined && !money.webWallet
+              ? 'To list deposits and cash outs made on gloam.trade, add this phone again from Settings.'
+              : money.joined
+                ? 'Includes what you did on gloam.trade.'
               : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}

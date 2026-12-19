@@ -42,6 +42,7 @@ import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quo
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
 import { engine } from './engine';
 import { coinFamily, heldRefundMoves, movesFromNotes, nameMoves, sentMoves, swapMoves } from './history';
+import { scanWalletActivity, walletMoves, type WalletEntry } from './walletActivity';
 import { resetIncoming, scanIncoming, type Incoming } from './incoming';
 import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
@@ -179,6 +180,8 @@ export type Money = {
   backupKey: 'passkey' | 'signature' | null;
   /** The backup opened with keys gloam.trade handed this phone ("Add this phone"): the same wallet as the browser. */
   joined?: boolean;
+  /** Joined, and the phone knows which wallet gloam.trade was signed in with: its deposits and cash outs are listed. */
+  webWallet?: boolean;
   /** With no backup: this wallet's signature backup was folded into its wallet on gloam.trade. Only "Add this phone" brings it here. */
   moved?: boolean;
   /** Keeps a wallet's keys from "Add this phone" and opens that wallet. Notes this phone made go into it first. */
@@ -308,7 +311,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const [name, setName] = useState<{ tag: string; name: string | null } | null>(null);
   const [incoming, setIncoming] = useState<Incoming[]>([]);
   const [tick, setTick] = useState(0);
-  const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature'; joined?: boolean } | null>(null);
+  const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature'; joined?: boolean; from?: string } | null>(null);
+  // Deposits and cash outs the vaults show for this account's wallets (./walletActivity), kept between reads.
+  const walletRows = useRef<WalletEntry[]>([]);
   const generation = useRef(0);
   const walletChoices = useRef<{ address: string; choices: RecoveryKeys[] } | null>(null);
   const notes = useRef<BackupNote[]>([]);
@@ -359,7 +364,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const kept = cached || joined ? null : await passkeyKeys.get(address);
         if (!live()) return;
         let selected = cached ?? (joined
-          ? { address, keys: joined.keys, source: joined.source === 'passkey' ? ('passkey' as const) : ('signature' as const), joined: true }
+          ? { address, keys: joined.keys, source: joined.source === 'passkey' ? ('passkey' as const) : ('signature' as const), joined: true, ...(joined.from ? { from: joined.from } : {}) }
           : kept ? { address, keys: keysFromSecret(kept), source: 'passkey' as const } : null);
         kept?.fill(0);
         let remote = selected ? await fetchBackup(selected.keys.id) : null;
@@ -382,7 +387,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           if (!live()) return;
           if (!found) {
             keys.current = null;
-            allNotes.current = []; otherLinks.current = [];
+            allNotes.current = []; otherLinks.current = []; walletRows.current = [];
             notes.current = [];
             setIncoming([]);
             setState({ status: 'nobackup', holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -397,7 +402,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           // the wallet lives on gloam.trade now; this copy is only a pointer to it
           if (selected.joined || selected.source === 'passkey') throw new MovedBackupError();
           keys.current = null;
-          allNotes.current = []; otherLinks.current = [];
+          allNotes.current = []; otherLinks.current = []; walletRows.current = [];
           notes.current = [];
           setIncoming([]);
           setState({ status: 'nobackup', moved: true, holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -466,17 +471,23 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         otherLinks.current = links.filter((l) => !mineCodes.has(l.code));
         // One the vault never showed in a day (a send refused after it was saved) stays out of view; it is still read for two weeks.
         const stale = new Set(all.filter((n) => n.sweepPending && now - n.createdAt > WAITING_SHOWN_MS).map((n) => n.id));
+        // What the notes already list: a deposit by its note, a cash out by the note it spent.
+        const seenOnChain = {
+          commitments: new Set(all.map((n) => n.commitment?.toLowerCase()).filter((x): x is string => Boolean(x))),
+          nullifiers: new Set(all.map((n) => (n as { nullifier?: string }).nullifier?.toLowerCase()).filter((x): x is string => Boolean(x))),
+        };
         const history = [
           ...movesFromNotes(all, prices)
             .filter((m) => !stale.has(m.id))
             .map((m) => (pendingIds.has(m.id) ? { ...m, state: 'arriving' as const, eta: 'Making it private' } : m)),
           ...sentMoves(mine, prices),
           ...linkMoves(links, mineCodes, prices),
+          ...walletMoves(walletRows.current, seenOnChain, prices, coinFamily),
           ...swapMoves(mine, prices),
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined) });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from) });
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;
@@ -507,6 +518,20 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               nameTried.current = null;
             });
         }
+        // The wallet's own deposits and cash outs, and those of the wallet gloam.trade added this phone from:
+        // what was done on the web shows here too. Rows the notes already list stay out.
+        scanWalletActivity([address, ...(selected.from ? [selected.from] : [])])
+          .then((entries) => {
+            if (!live() || !entries.length) return;
+            walletRows.current = entries;
+            const rows = walletMoves(entries, seenOnChain, prices, coinFamily);
+            setState((s) => {
+              if (s.status !== 'ready') return s;
+              const rest = s.history.filter((m) => !m.id.startsWith('wa-'));
+              return { ...s, history: [...rest, ...rows].sort((a, b) => b.at - a.at) };
+            });
+          })
+          .catch(() => {});
         const ids: BackupIdentity[] = [payload.receive?.current, ...(payload.receive?.previous ?? [])].filter((k): k is BackupIdentity => Boolean(k?.privateJwk));
         const known = new Set(all.map((n) => n.commitment).filter(Boolean));
         scanIncoming(ids, known)
@@ -560,7 +585,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     if (on && keys.current?.address === auth.address) return;
     keys.current = null;
     notes.current = [];
-    allNotes.current = []; otherLinks.current = [];
+    allNotes.current = []; otherLinks.current = []; walletRows.current = [];
     registryKey.current = null;
     store.current = null;
     resetIncoming();
@@ -812,7 +837,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               walletChoices.current = null;
               keys.current = { address, keys: k, source: 'passkey' };
               notes.current = [];
-              allNotes.current = []; otherLinks.current = [];
+              allNotes.current = []; otherLinks.current = []; walletRows.current = [];
               resetIncoming();
               registryKey.current = null;
               nameTried.current = null;
@@ -855,9 +880,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             check();
             generation.current++;
             walletChoices.current = null;
-            keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true };
+            keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true, ...(j.from ? { from: j.from } : {}) };
             notes.current = [];
-            allNotes.current = []; otherLinks.current = [];
+            allNotes.current = []; otherLinks.current = []; walletRows.current = [];
             resetIncoming();
             registryKey.current = null;
             nameTried.current = null;

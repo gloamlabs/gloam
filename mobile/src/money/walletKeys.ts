@@ -14,12 +14,19 @@ import type { KeyStore } from './vault/keyStore';
 import { fromB64, toB64 } from './vault/seal';
 import { walletKeyStore } from './walletKeyStore';
 
-export type JoinedKeys = { source: 'passkey' | 'wallet'; keys: RecoveryKeys };
+/**
+ * `from`: the wallet gloam.trade was signed in with when it added this phone, so the phone can read
+ * that wallet's public deposits and cash outs (./walletActivity). Read only, never a key.
+ */
+export type JoinedKeys = { source: 'passkey' | 'wallet'; keys: RecoveryKeys; from?: `0x${string}` };
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 const word = /^[a-f0-9]{64}$/;
 
 export function encodeJoined(j: JoinedKeys): Uint8Array {
-  return new Uint8Array(Buffer.from(JSON.stringify({ v: 1, source: j.source, id: j.keys.id, write: j.keys.write, key: toB64(j.keys.key) }), 'utf8'));
+  const from = j.from && ADDRESS.test(j.from) ? { from: j.from } : {};
+  return new Uint8Array(Buffer.from(JSON.stringify({ v: 1, source: j.source, id: j.keys.id, write: j.keys.write, key: toB64(j.keys.key), ...from }), 'utf8'));
 }
 
 export function decodeJoined(raw: Uint8Array): JoinedKeys {
@@ -28,7 +35,7 @@ export function decodeJoined(raw: Uint8Array): JoinedKeys {
   if (p?.v !== 1 || (p.source !== 'passkey' && p.source !== 'wallet') || !word.test(p.id) || !word.test(p.write) || key.length !== 32) {
     throw new Error('The saved wallet keys are unreadable. Add this phone again from gloam.trade.');
   }
-  return { source: p.source, keys: { id: p.id, write: p.write, key } };
+  return { source: p.source, keys: { id: p.id, write: p.write, key }, ...(typeof p.from === 'string' && ADDRESS.test(p.from) ? { from: p.from as `0x${string}` } : {}) };
 }
 
 export function joinedKeysIn(store: (owner: string) => KeyStore) {
