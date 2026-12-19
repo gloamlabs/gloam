@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectExtension, discoverProviders, fundFromExtension, observeProviders, switchExtensionNetwork, WrongStarknetNetwork } from "../src/lib/starknetPrivacy/nativeWallet";
+import { missingStarknetWallets } from "../src/lib/starknetPrivacy/walletCatalog";
 import { STARKNET_CHAIN_IDS, starknetConfig } from "../src/lib/starknetPrivacy/config";
 import { injectedSolana } from "../src/lib/solanaInjected";
 import { connectSolana, reconnectSolana, signOnlySolana, signSolanaMessage, watchSolanaAccount } from "../src/lib/solanaWallet";
@@ -237,4 +238,28 @@ test("leaving Add funds while checking the chain never opens a transfer prompt",
   assert.equal(calls.length, 0);
   assert.equal(session.valid(), true);
   session.close();
+});
+
+test("the Starknet install list works alongside an unrelated connected wallet", () => {
+  const okx = provider("okx").wallet;
+  const expected = ["Bramble", "Ready X", "Braavos"];
+  assert.deepEqual(missingStarknetWallets([]).map(w => w.name), expected);
+  const entries = missingStarknetWallets([okx]);
+  assert.deepEqual(entries.map(w => w.name), expected);
+  assert.equal(new Set(entries.map(w => w.url)).size, 3);
+  for (const entry of entries) {
+    const url = new URL(entry.url);
+    assert.equal(url.origin, "https://chromewebstore.google.com");
+    assert.match(url.pathname, /^\/detail\/[a-z-]+\/[a-p]{32}$/);
+  }
+});
+
+test("each announced provider replaces its own install link, including legacy Argent X", () => {
+  const bramble = provider("bramble").wallet;
+  const ready = provider("argentX").wallet;
+  const braavos = provider("braavos").wallet;
+  assert.deepEqual(missingStarknetWallets([ready]).map(w => w.name), ["Bramble", "Braavos"]);
+  assert.deepEqual(missingStarknetWallets([bramble, ready, braavos]), []);
+  assert.deepEqual(missingStarknetWallets([bramble, { ...ready, id: "wallet", name: "Ready X" }, braavos]), []);
+  assert.deepEqual(missingStarknetWallets([bramble, braavos]).map(w => w.name), ["Ready X"]);
 });

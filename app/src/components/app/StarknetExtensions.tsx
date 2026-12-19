@@ -3,15 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import { STARKNET_NETWORK, starknetExplorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { connectExtension, extensionNetwork, switchExtensionNetwork, WrongStarknetNetwork, fundFromExtension, observeProviders, type Extension, type NativeSession } from "@/lib/starknetPrivacy/nativeWallet";
+import { missingStarknetWallets } from "@/lib/starknetPrivacy/walletCatalog";
 import { parseStarkAmount, shortStark, useStarknet } from "./StarknetAccount";
 
 const networkLabel = STARKNET_NETWORK === "mainnet" ? "Starknet mainnet" : "Starknet Sepolia";
+
+const rowClass = "flex min-h-14 w-full items-center gap-3 rounded-2xl border border-line px-3 text-left text-[15px] hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/30 disabled:opacity-60";
+const iconClass = "grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-[9px] bg-surface ring-1 ring-line";
 
 function WalletList({ choose, disabled }: {
   choose: (wallet: Extension, signal: AbortSignal) => Promise<void>;
   disabled: boolean;
 }) {
-  const [wallets, setWallets] = useState<Extension[]>([]);
+  const [wallets, setWallets] = useState<Extension[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [wrong, setWrong] = useState<Extension | null>(null);
   const [error, setError] = useState("");
@@ -47,11 +51,11 @@ function WalletList({ choose, disabled }: {
   }
   return <div className="mt-4 space-y-2">
     <p className="text-[13px] text-mute">{networkLabel}</p>
-    {wallets.length ? wallets.map(w => (
+    {wallets?.map(w => (
       <button key={w.id} type="button" disabled={!!busy || disabled}
-        className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-line px-3 text-left text-[15px] hover:bg-surface disabled:opacity-60"
+        className={rowClass}
         onClick={() => void connect(w)}>
-        <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-[9px] bg-surface ring-1 ring-line">
+        <span className={iconClass}>
           {w.icon ? (
             // eslint-disable-next-line @next/next/no-img-element -- only validated inline wallet icons
             <img src={w.icon} width={32} height={32} alt="" className="h-8 w-8 object-contain" />
@@ -60,13 +64,28 @@ function WalletList({ choose, disabled }: {
         <span className="min-w-0 flex-1 truncate">{w.name}</span>
         <span className="shrink-0 text-[13px] text-mute">{busy === w.id ? "Connecting…" : "Connect"}</span>
       </button>
-    )) : <p className="text-sm text-mute">Open Bramble, Ready X, Braavos or another Starknet extension, then return here.</p>}
+    ))}
     {busy && <p role="status" className="text-sm text-mute">Check your wallet.</p>}
     {error && <p role="alert" className="text-sm text-warn">{error}</p>}
-    {wrong && wallets.some(w => w.api === wrong.api) && (
+    {wrong && wallets?.some(w => w.api === wrong.api) && (
       <button type="button" className="btn btn-ghost btn-sm" disabled={!!busy || disabled}
         onClick={() => void connect(wrong, true)}>Switch to {networkLabel}</button>
     )}
+    {wallets && missingStarknetWallets(wallets).map(entry => (
+      <a key={entry.name} className={rowClass} href={entry.url} target="_blank" rel="noopener noreferrer"
+        aria-label={`Install ${entry.name} from the Chrome Web Store (opens in a new tab)`}>
+        <span className={iconClass}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- small local store icons */}
+          <img src={entry.icon} alt="" width={32} height={32} />
+        </span>
+        <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+        <span className="flex shrink-0 items-center gap-1 text-[13px] text-mute">Install
+          <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M4 12l8-8M4.5 4H12v7.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      </a>
+    ))}
   </div>;
 }
 
