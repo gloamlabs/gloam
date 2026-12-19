@@ -46,7 +46,8 @@ import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@
 import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
-import { classifyRecipient, feePercent, type CashOutPlan, type Pot } from '@/money/spend';
+import { classifyRecipient, feePercent, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
+import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
@@ -202,6 +203,17 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   }, [canReadPots, readTry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pot = pots?.[at] ?? null;
+  // The vault's cash out fee, read when a cash out opens on a network, so the amount screen can say it up front.
+  const [cashBps, setCashBps] = useState<{ pool: string; bps: number } | null>(null);
+  const feePool = mode === 'cashout' ? pot?.net.pool : undefined;
+  useEffect(() => {
+    if (!feePool || !pot) return;
+    let live = true;
+    readFeeBps(clientFor(pot.net), feePool).then((bps) => live && setCashBps({ pool: feePool, bps }), () => {});
+    return () => {
+      live = false;
+    };
+  }, [feePool]); // eslint-disable-line react-hooks/exhaustive-deps
   const dests = mode === 'cashout' && pot ? crossChainDestinations(pot.net.chainId, pot.token.address) : [];
   const dest = dests.find((d) => d.id === land) ?? null;
   const amount = (() => {
@@ -393,6 +405,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           {oldOnly ? (
             <T size={12} tone="faint" style={{ textAlign: 'center', marginTop: 8 }}>
               Money in the old vault sends once you move it.
+            </T>
+          ) : mode === 'send' || cashBps?.pool === pot.net.pool ? (
+            // Space kept from the first frame, so the sheet doesn't jump when the first digit lands.
+            <T size={12} tone="faint" accessibilityElementsHidden={!(amount > 0n && !over)} style={{ textAlign: 'center', marginTop: 8, opacity: amount > 0n && !over ? 1 : 0 }}>
+              {mode === 'send' ? 'Free to send' : cashBps && cashBps.bps > 0 ? `Fee ${feePercent(cashBps.bps)}` : 'No fee'}
             </T>
           ) : null}
           <Keypad
