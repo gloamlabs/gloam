@@ -35,6 +35,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <TurnkeyAuth ctx={Ctx}>{children}</TurnkeyAuth>;
 }
 
+/** Development only: a screen rendered against a stand-in sign-in (src/app/dev-flows). */
+export function AuthPreview({ value, children }: { value: Partial<AuthApi>; children: ReactNode }) {
+  return <Ctx.Provider value={{ ...SAMPLE, ...value }}>{children}</Ctx.Provider>;
+}
+
 export function useAuth() {
   return useContext(Ctx);
 }

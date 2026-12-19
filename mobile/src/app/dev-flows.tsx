@@ -23,15 +23,19 @@ import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
 import { crossChainDestination } from '@/money/crossChain';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
+import { AddPhoneTray } from '@/flows/AddPhoneTray';
+import { AuthPreview } from '@/auth/Auth';
+import { randomBytes } from '@/money/vault/random';
 import { MoneyPreview } from '@/money/MoneyProvider';
 import type { NamePlan, NameQuote } from '@/money/nameClaim';
 import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
 import { usePalette } from '@/theme';
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk';
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
 const rh = MONEY_NETWORKS.find((n) => n.chainId === 4663)!;
 const tempo = MONEY_NETWORKS.find((n) => n.chainId === 4217)!;
 const usdg = rh.stables[0];
@@ -202,6 +206,7 @@ export default function DevFlows() {
     { key: 'link-claim', label: 'Opened from a claim link' },
     { key: 'backup', label: 'Back up, with a passkey' },
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
+    { key: 'addphone', label: 'Add this phone' },
   ];
   return (
     <MoneyPreview value={money as never}>
@@ -236,6 +241,12 @@ export default function DevFlows() {
           value={{ ...(money as object), status: 'nobackup', passkeyBackup: open === 'backup', backUpWithPasskey: () => wait(1500), backUpWithSignature: () => wait(1500) } as never}>
           <LiveBackupTray onClose={close} />
         </MoneyPreview>
+      ) : null}
+      {open === 'addphone' ? (
+        // A stand-in wallet: the code and link are real, and nothing ever arrives for them.
+        <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef', signMessage: async () => ({ r: hex(32), s: hex(32) }) }}>
+          <AddPhoneTray onClose={close} />
+        </AuthPreview>
       ) : null}
       {open === 'bridge-arb' || open === 'bridge-sol' ? (
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />
