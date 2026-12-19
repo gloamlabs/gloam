@@ -10,11 +10,17 @@ import { formatUnits, recoverMessageAddress, type Hex } from 'viem';
 import { bytes, digest, hex, publicPart, shared } from '../../lib/phoneProtocol';
 import { randomBytes } from '../vault/random';
 import type { BackupServer } from '../backupWrite';
-import { keysFromSecret, type RecoveryKeys } from '../recovery';
+import { keysFromSecret, openBackup, type RecoveryKeys } from '../recovery';
 import { chainId, pool, usdc, type Session, type Action } from './approval';
 
 export type Selection = Readonly<{ units: string; commitments: string }>;
-export type Pair = Session & { browser: string; expires: number; native?: Selection; portfolio?: true };
+export type Pair = Session & {
+  browser: string;
+  expires: number;
+  native?: Selection;
+  portfolio?: true;
+  retainChange?: true;
+};
 export type SignedPair = { pair: Pair; signature: Hex };
 const text = (s: string) => new TextEncoder().encode(s);
 const word = /^[0-9a-f]{64}$/;
@@ -30,6 +36,8 @@ export function linkMessage(pair: Pair) {
   )
     throw Error('Invalid device session');
   if (pair.portfolio !== undefined && pair.portfolio !== true) throw Error('Invalid sync permission');
+  if (pair.retainChange !== undefined && (pair.retainChange !== true || !pair.native || !pair.portfolio))
+    throw Error('Invalid change recovery permission');
   const sync = pair.portfolio
     ? [
         'Sync balances and activity both ways on Base Sepolia, Ethereum Sepolia, Robinhood testnet and Tempo Moderato.',
@@ -47,7 +55,12 @@ export function linkMessage(pair: Pair) {
     )
       throw Error('Invalid device selection');
     return [
-      'Gloam Wallet • Native spending v1 • Spend only on Base Sepolia testnet',
+      pair.retainChange
+        ? 'Gloam Wallet • Native spending v2 • Spend only on Base Sepolia testnet'
+        : 'Gloam Wallet • Native spending v1 • Spend only on Base Sepolia testnet',
+      ...(pair.retainChange
+        ? ['Keep an encrypted copy of selected notes and change for passkey recovery after sync ends.']
+        : []),
       'Give this device spending access to ' +
         formatUnits(BigInt(selection.units), 6) +
         ' test USDC and its change.',
@@ -79,6 +92,39 @@ export function linkMessage(pair: Pair) {
     pool,
     expires,
   ].join('\n');
+}
+
+type RecordData = NonNullable<Awaited<ReturnType<BackupServer['get']>>>;
+function decodeRecord<T>(slot: string, key: Uint8Array, data: RecordData) {
+  const raw = Buffer.from(data.c, 'base64');
+  const plain = gcm(key, raw.subarray(0, 12), text(slot + '/' + data.n)).decrypt(raw.subarray(12));
+  try {
+    return JSON.parse(Buffer.from(plain).toString('utf8')) as T;
+  } finally {
+    plain.fill(0);
+  }
+}
+
+// Stored only inside the browser's passkey-encrypted checkpoint. No channel
+// root, signing secret or write credential is needed to read retained notes.
+export type RecoveryReader = { slot: string; outer: string; inner: string; backupId: string };
+export function openRetainedNotes(reader: RecoveryReader, data: RecordData) {
+  if (
+    ![reader.slot, reader.outer, reader.inner, reader.backupId].every((v) => word.test(v)) ||
+    !Number.isSafeInteger(data.n) ||
+    data.n < 1
+  )
+    throw Error('Invalid retained record');
+  const key = bytes(reader.outer),
+    inner = bytes(reader.inner);
+  try {
+    const blob = decodeRecord<string>(reader.slot, key, data);
+    if (typeof blob !== 'string') throw Error('Invalid retained notes');
+    return openBackup({ id: reader.backupId, key: inner, write: '' }, blob);
+  } finally {
+    key.fill(0);
+    inner.fill(0);
+  }
 }
 
 export async function channel(input: {
@@ -145,25 +191,32 @@ export async function channel(input: {
       keys.key.fill(0);
     }
   }
+  async function recoveryReader(): Promise<RecoveryReader> {
+    if (role !== 'browser' || !pair.retainChange) throw Error('No change recovery grant');
+    return withMirror(async (keys) => {
+      const { slot, key } = credentials('native-v1/mirror');
+      try {
+        return { slot, outer: hex(key), inner: hex(keys.key), backupId: keys.id };
+      } finally {
+        key.fill(0);
+      }
+    });
+  }
   const high = new Map<string, number>();
   async function read<T>(name: string) {
     const { slot, key } = credentials(name);
     try {
       const data = await server.get(slot);
       check();
+      if (data && name === 'native-v1/mirror' && pair.retainChange && data.retainedThrough !== pair.expires)
+        throw Error('Missing recovery copy');
       const n = data?.n ?? 0;
       if (!Number.isSafeInteger(n) || n < (high.get(slot) ?? 0) || (data && n === 0))
         throw Error('Stale device record');
       if (!data) return { n, value: null };
-      const raw = Buffer.from(data.c, 'base64');
-      const plain = gcm(key, raw.subarray(0, 12), text(slot + '/' + n)).decrypt(raw.subarray(12));
-      try {
-        const value = JSON.parse(Buffer.from(plain).toString('utf8')) as T;
-        high.set(slot, n);
-        return { n, value };
-      } finally {
-        plain.fill(0);
-      }
+      const value = decodeRecord<T>(slot, key, data);
+      high.set(slot, n);
+      return { n, value };
     } finally {
       key.fill(0);
     }
@@ -180,6 +233,8 @@ export async function channel(input: {
       check();
       if (res.status === 409) return false;
       if (res.status !== 200 || res.data?.n !== n) throw Error('Device save failed');
+      if (name === 'native-v1/mirror' && pair.retainChange && res.data.retainedThrough !== pair.expires)
+        throw Error('Missing recovery acknowledgement');
       high.set(slot, Math.max(n, high.get(slot) ?? 0));
       return true;
     } finally {
@@ -236,6 +291,7 @@ export async function channel(input: {
     read,
     put,
     withMirror,
+    recoveryReader,
     reserve,
     send,
     receive,

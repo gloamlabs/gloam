@@ -1,4 +1,6 @@
 import './stub-images.mts';
+import { mailbox } from './device-mailbox.mts';
+import { channel, linkMessage } from '../src/money/device/channel';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { openNotePoseidon } from '@gloamtrade/sdk';
@@ -147,3 +149,69 @@ try {
 console.log(
   'PASS web checkpoint identity, signature guard, wrong passkey, claim minimization, lock, expired recovery and spent filtering',
 );
+
+spent = false;
+const protectedBox = mailbox(':memory:');
+try {
+  const live = {
+    ...ports,
+    versions: { ...ports.versions, get: async () => null },
+    checkpoint: localMailbox().server,
+    mailbox: protectedBox.server,
+    retention: protectedBox.retention,
+  };
+  const enrolled = await openWebPeer(live, enrollment);
+  assert.equal(enrolled.grant.pair.retainChange, true);
+  const pair = enrolled.grant.pair;
+  assert.notEqual(linkMessage(pair), linkMessage({ ...pair, retainChange: undefined }));
+  const input = {
+    ...devices.base,
+    grant: enrolled.grant,
+    role: 'device' as const,
+    secret: devices.phoneKey,
+    server: live.mailbox,
+  };
+  const mobile = await channel(input);
+  await assert.rejects(mobile.recoveryReader(), /No change/);
+  await assert.rejects(
+    channel({ ...input, grant: { ...enrolled.grant, pair: { ...pair, retainChange: undefined } } }),
+  );
+  const missingAck = await channel({
+    ...input,
+    server: { ...live.mailbox, put: async (body) => ({ status: 200, data: { n: body.n, t: Date.now() } }) },
+  });
+  await assert.rejects(
+    missingAck.withMirror(async (k, store) => {
+      const record = await store.get(k.id);
+      return store.put({ id: k.id, write: k.write, v: 2, c: record!.c, n: record!.n + 1 });
+    }),
+    /acknowledgement/,
+  );
+  missingAck.close();
+  enrolled.close();
+  Date.now = () => enrollment.expires + 1;
+  assert.throws(mobile.check, /ended/);
+  mobile.close();
+  assert.equal(protectedBox.purgeExpired().changes, 1);
+  assert.equal((await recoverWebNotes(live)).units, note.amountWei);
+  await assert.rejects(recoverWebNotes({ ...live, retention: { get: async () => null } }), /stale/);
+  await assert.rejects(
+    recoverWebNotes({
+      ...live,
+      retention: {
+        get: async (slot) => {
+          const row = await protectedBox.retention.get(slot);
+          return { ...row!, c: 'tampered' };
+        },
+      },
+    }),
+  );
+  spent = true;
+  assert.equal((await recoverWebNotes(live)).units, '0');
+  console.log(
+    'PASS consent binding, failed durability acknowledgement, expired device, corrupted copy and spent change',
+  );
+} finally {
+  Date.now = clock;
+  protectedBox.close();
+}

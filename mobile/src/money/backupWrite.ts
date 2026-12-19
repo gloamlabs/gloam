@@ -50,8 +50,8 @@ export function restorable(n: BackupNote): boolean {
 const keyOf = (n: Pick<BackupNote, 'chainId' | 'commitment'>) => `${n.chainId}:${n.commitment.toLowerCase()}`;
 
 export type BackupServer = {
-  get: (id: string) => Promise<{ c: string; n: number; t: number } | null>;
-  put: (body: { id: string; write: string; c: string; n: number; v: 2 }) => Promise<{ status: number; data?: { n: number; t: number } }>;
+  get: (id: string) => Promise<{ c: string; n: number; t: number; retainedThrough?: number | null } | null>;
+  put: (body: { id: string; write: string; c: string; n: number; v: 2 }) => Promise<{ status: number; data?: { n: number; t: number; retainedThrough?: number } }>;
 };
 
 /** gloam.trade's /api/recovery. Saving is a write, so it only happens with sending on. */

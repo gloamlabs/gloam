@@ -62,6 +62,37 @@ try {
   const last = await open();
   assert.equal((await activity(last).sync([row]))[0].status, 'used');
   last.close();
+  // Protected writes are atomic. A stale version, invalid writer or expiry
+  // cannot replace the retained copy, even after pruning the session row.
+  const id = randomBytes(32).toString('hex');
+  const write = randomBytes(32).toString('hex');
+  const expiry = Date.now() + 60000;
+  await box.retention.start(id, expiry);
+  await assert.rejects(box.retention.start(id, expiry + 1));
+  const firstWrite = { id, write, c: 'sealed-test-v1', n: 1, v: 2 as const };
+  const ack = await box.server.put(firstWrite);
+  assert.equal(ack.data?.retainedThrough, expiry);
+  assert.equal((await box.server.get(id))?.retainedThrough, expiry);
+  assert.equal((await box.server.put({ ...firstWrite, write: key, n: 2 })).status, 409);
+  const secondWrite = { ...firstWrite, n: 2, c: 'sealed-test-v2' };
+  assert.equal((await box.server.put(secondWrite)).status, 200);
+  assert.equal((await box.server.put(firstWrite)).status, 409);
+  assert.equal((await box.retention.get(id))?.c, secondWrite.c);
+  const clock = Date.now;
+  try {
+    Date.now = () => expiry;
+    await assert.rejects(box.server.put({ ...firstWrite, n: 3 }), /Recovery unavailable/);
+    assert.equal((await box.server.get(id))?.n, 2);
+    assert.equal(box.purgeExpired().changes, 1);
+    await assert.rejects(box.server.put(firstWrite), /Recovery unavailable/);
+    assert.equal(await box.server.get(id), null);
+    box.close();
+    box = mailbox(db);
+    assert.equal((await box.retention.get(id))?.c, secondWrite.c);
+  } finally {
+    Date.now = clock;
+  }
+  console.log('PASS retained revisions, write expiry, atomic rollback, session deletion and cold recovery');
   const stale = rememberVersions({ ...box.server, get: async () => null }, local, devices.phone.id);
   const older = await channel({ ...devices.base, server: stale, role: 'device', secret: devices.phoneKey });
   await assert.rejects(activity(older).sync([]), /Older device record/);

@@ -281,8 +281,15 @@ try {
       await peer.verify('6800000',2);
       assert.equal(transfers,2);
       assert.equal(memos,2);
+      // Last payment while the browser is locked. Never reopen the
+      // session. Purge its active mirror and restart the store after expiry.
+      assert.equal((await wallet.send(recipient.tag,'100000')).paidWei,'100000');
+      assert.equal(transfers,3);
+      assert.equal(memos,3);
       device.close();
-      await peer.recover('6800000');
+      await peer.expire();
+      await peer.recover('6700000');
+      console.log('PASS offline change recovered after expiry, live mirror deletion and storage restart');
       console.log('PASS browser offline payment, browser restart, link used, automatic change and history, lock, unchanged source');
     }finally{await peer.close()}
   } else if (process.argv.includes('--device') || process.argv.includes('--browser-device')) {

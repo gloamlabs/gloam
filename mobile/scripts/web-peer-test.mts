@@ -67,7 +67,7 @@ export async function browserPeer(f: Fixture) {
   const code = await bundle(web);
   const { chromium } = createRequire(join(web, 'package.json'))('@playwright/test');
   const browser = await chromium.launch({ headless: true });
-  const sync = mailbox(join(f.dir, 'browser-sync.db')),
+  let sync = mailbox(join(f.dir, 'browser-sync.db')),
     archive = mailbox(join(f.dir, 'browser-archive.db'));
   async function close() {
     await browser.close();
@@ -106,7 +106,14 @@ export async function browserPeer(f: Fixture) {
             })
           : route.abort(),
     );
-    const db = (which: string) => (which === 'archive' ? archive.server : sync.server);
+    let expired = false;
+    const db = (which: string) => {
+      if (which === 'archive') return archive.server;
+      assert.ok(!expired, 'Expired sync accessed');
+      return sync.server;
+    };
+    await page.exposeFunction('retainSlot', (id: string, expiry: number) => sync.retention.start(id, expiry));
+    await page.exposeFunction('readRetained', (id: string) => sync.retention.get(id));
     await page.exposeFunction('dbRead', (kind: string, id: string) => db(kind).get(id));
     await page.exposeFunction('dbSave', (kind: string, body: Parameters<BackupServer['put']>[0]) =>
       db(kind).put(body),
@@ -147,6 +154,7 @@ export async function browserPeer(f: Fixture) {
         wallet: digest(address),
         native: selection(f.inputs),
         portfolio: true,
+        retainChange: true,
       });
       assert.ok(message === expected && signatures++ === 0);
       return f.devices.sign(message);
@@ -200,16 +208,32 @@ export async function browserPeer(f: Fixture) {
         { timeout: 15000 },
       );
       await page.evaluate('lab.lock()');
+      await page.goto('about:blank');
+    }
+    async function expire() {
+      assert.equal(page.url(), 'about:blank');
+      const clock = Date.now;
+      try {
+        Date.now = () => expires + 1000;
+        assert.equal(sync.purgeExpired().changes, 1);
+      } finally {
+        Date.now = clock;
+      }
+      sync.close();
+      sync = mailbox(join(f.dir, 'browser-sync.db'));
+      expired = true;
+      await page.clock.setFixedTime(new Date(expires + 1000));
     }
     async function recover(units: string) {
       await load();
+      assert.ok((await page.evaluate('Date.now()')) > expires);
       const restored = await page.evaluate((data: unknown) => (globalThis as any).lab.recover(data), options);
       assert.equal(restored.units, units);
       assert.equal(restored.mark, mark);
       assert.equal(signatures, 1);
       console.log('ok independent browser recovery from passkey checkpoint without phone or device channel');
     }
-    return { close, reopen, verify, recover, grant, server: sync.server };
+    return { close, reopen, verify, expire, recover, grant, server: sync.server };
   } catch (error) {
     await close();
     throw error;

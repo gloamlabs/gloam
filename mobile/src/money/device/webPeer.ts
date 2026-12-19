@@ -10,8 +10,16 @@ import { randomBytes } from '../vault/random';
 import type { BlobStore } from '../vault/notes';
 import { eventId, followUpdates, type Event } from './activity';
 import { portfolio, type Snapshot } from './balance';
-import { channel, linkMessage, type SignedPair } from './channel';
-import { checkVault, fundMirror, readMirror, inspectTestNotes, selection, type VaultReader } from './mirror';
+import { channel, linkMessage, openRetainedNotes, type RecoveryReader, type SignedPair } from './channel';
+import {
+  checkSelection,
+  checkVault,
+  fundMirror,
+  readMirror,
+  inspectTestNotes,
+  selection,
+  type VaultReader,
+} from './mirror';
 import { validScope } from './scopes';
 import { rememberVersions } from './versions';
 
@@ -24,6 +32,7 @@ type Binding = { owner: string; address: string; device: string };
 type Archive = BackupPayload & {
   grant: SignedPair;
   browserKey: string;
+  retained?: RecoveryReader;
   revision: number;
   block: string;
   hash: string;
@@ -34,6 +43,7 @@ type Ports = {
   passkey: () => Promise<Uint8Array>;
   checkpoint: BackupServer;
   mailbox: BackupServer;
+  retention?: { start: (slot: string, expires: number) => Promise<void>; get: BackupServer['get'] };
   versions: BlobStore;
   reader: VaultReader;
 };
@@ -105,10 +115,12 @@ function archiveKeys(secret: Uint8Array, expected: ReturnType<typeof binding>['e
   }
 }
 
-// Account recovery reads only the browser's last verified checkpoint.
+// V2 checkpoints also authorize reading only the retained change record.
 // It never opens a device channel, issues a grant or writes wallet data.
 // Recheck every commitment and spent flag, even after a session has ended.
-export async function recoverWebNotes(p: Omit<Ports, 'mailbox'>) {
+export async function recoverWebNotes(
+  p: Omit<Ports, 'mailbox' | 'retention'> & { retention?: Pick<NonNullable<Ports['retention']>, 'get'> },
+) {
   const { check, expected } = binding(p);
   const secret = await p.passkey();
   try {
@@ -130,16 +142,61 @@ export async function recoverWebNotes(p: Omit<Ports, 'mailbox'>) {
         !saved.notes.every((n) => n.id.startsWith('device-'))
       )
         throw Error('Wrong browser checkpoint');
-      const verified = await inspectTestNotes({ check, pair }, p.reader, saved.notes);
+      let notes: BackupNote[] = saved.notes;
+      let asOf = saved.savedAt;
+      let unchanged = async () => true;
+      if (pair.retainChange) {
+        const reader = saved.retained;
+        if (!reader || !p.retention) throw Error('Change recovery unavailable');
+        // Keep a high-water mark across recovery attempts. Reject replay of an
+        // older (but still authentic) revision on later recovery attempts.
+        const retention = p.retention;
+        const records = rememberVersions(
+          {
+            get: async (slot) => {
+              const copy = await retention.get(slot);
+              if (
+                !copy ||
+                copy.n < saved.revision ||
+                copy.retainedThrough !== pair.expires ||
+                !Number.isSafeInteger(copy.t) ||
+                copy.t >= pair.expires
+              )
+                throw Error('Missing or stale change recovery');
+              check();
+              const data = openRetainedNotes(reader, copy);
+              checkSelection({ check, pair }, data);
+              return copy;
+            },
+            put: async () => {
+              throw Error('Recovery is read only');
+            },
+          },
+          p.versions,
+          'browser.change.' + keys.id,
+        );
+        const retained = await records.get(reader.slot);
+        check();
+        if (!retained) throw Error('Missing change recovery');
+        const raw = openRetainedNotes(reader, retained);
+        notes = raw.notes;
+        asOf = Math.max(asOf, retained.t);
+        unchanged = async () => {
+          const latest = await retention.get(reader.slot);
+          return latest?.n === retained.n && latest.c === retained.c;
+        };
+      }
+      const verified = await inspectTestNotes({ check, pair }, p.reader, notes);
       if (
         verified.block < BigInt(saved.block) ||
         (verified.block === BigInt(saved.block) && verified.hash !== saved.hash) ||
         BigInt(verified.units) > BigInt(pair.native.units)
       )
         throw Error('Check the vault again');
-      if ((await archive.get(keys.id))?.n !== record.n) throw Error('Checkpoint updated, retry recovery');
+      if (!(await unchanged()) || (await archive.get(keys.id))?.n !== record.n)
+        throw Error('Checkpoint updated, retry recovery');
       check();
-      return { notes: verified.notes, units: verified.units, asOf: saved.savedAt, block: verified.block };
+      return { notes: verified.notes, units: verified.units, asOf, block: verified.block };
     } finally {
       keys.key.fill(0);
     }
@@ -173,6 +230,7 @@ export async function openWebPeer(p: Ports, enrollment?: Enrollment) {
             ...expected,
             browser: publicPart(key),
             portfolio: true as const,
+            ...(p.retention ? { retainChange: true as const } : {}),
             native: selection(selected!),
             expires: enrollment!.expires,
           };
@@ -197,6 +255,12 @@ export async function openWebPeer(p: Ports, enrollment?: Enrollment) {
       };
       dispose = close;
       if (!c.pair.native || !c.pair.portfolio) throw Error('Approve native test sync');
+      const retained = c.pair.retainChange ? await c.recoveryReader() : undefined;
+      if (retained) {
+        if (!p.retention) throw Error('Recovery store unavailable');
+        if (enrollment) await p.retention.start(retained.slot, c.pair.expires);
+        c.check();
+      }
       const feed = portfolio(c);
       let version = old?.n ?? 0;
       async function reconcile() {
@@ -222,6 +286,7 @@ export async function openWebPeer(p: Ports, enrollment?: Enrollment) {
           notes: view.notes,
           grant,
           browserKey: hex(key),
+          retained,
           revision: view.revision,
           block: view.block.toString(),
           hash: view.hash,

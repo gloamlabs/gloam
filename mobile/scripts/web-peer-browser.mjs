@@ -56,6 +56,7 @@ export async function connect({ account, net, device, address, selected, expires
     current: () => binding,
     versions,
     mailbox: server('sync'),
+    retention: { start: window.retainSlot, get: window.readRetained },
     checkpoint: server('archive'),
     reader: { net, client, openNote: openNotePoseidon },
     passkey: async () => {
@@ -130,6 +131,7 @@ export async function lock() {
 export async function recover({ account, device, address, net }) {
   const restored = await recoverWebNotes({
     current: () => ({ owner: account, device, address }),
+    retention: { get: window.readRetained },
     versions,
     checkpoint: server('archive'),
     reader: { net, client, openNote: openNotePoseidon },

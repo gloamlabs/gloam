@@ -147,17 +147,22 @@ export async function fundMirror(
   });
 }
 
+export function checkSelection(c: VaultSession, raw: ReturnType<typeof openBackup>) {
+  if (raw.receive || !c.pair.native) throw Error('Unexpected wallet data');
+  if (raw.notes.some((n) => !n.id.startsWith('device-') && !n.id.startsWith('chg-')))
+    throw Error('Unexpected note in device backup');
+  const initial = selection(raw.notes.filter((n) => n.id.startsWith('device-')));
+  if (initial.units !== c.pair.native.units || initial.commitments !== c.pair.native.commitments)
+    throw Error('Device selection changed');
+  return initial;
+}
+
 export async function readMirror(c: Channel, reader: VaultReader) {
   return c.withMirror(async (keys, server) => {
     const record = await server.get(keys.id);
     if (!record) throw Error('Awaiting device funding');
     const raw = openBackup(keys, record.c);
-    if (raw.receive || !c.pair.native) throw Error('Unexpected wallet data');
-    if (raw.notes.some((n) => !n.id.startsWith('device-') && !n.id.startsWith('chg-')))
-      throw Error('Unexpected note in device backup');
-    const initial = selection(raw.notes.filter((n) => n.id.startsWith('device-')));
-    if (initial.units !== c.pair.native.units || initial.commitments !== c.pair.native.commitments)
-      throw Error('Device selection changed');
+    const initial = checkSelection(c, raw);
     const result = await inspectTestNotes(c, reader, raw.notes);
     if (BigInt(result.units) > BigInt(initial.units)) throw Error('Device balance exceeds selection');
     if ((await server.get(keys.id))?.n !== record.n) throw Error('Device balance changed during refresh');
