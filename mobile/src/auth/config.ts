@@ -28,8 +28,12 @@ const inExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreCl
  */
 export const TURNKEY_LIVE = Platform.OS !== 'web' && !inExpoGo && TURNKEY.organizationId !== '' && TURNKEY.authProxyConfigId !== '';
 
-/** Which ways to sign in are set up. Email works with the ids alone. */
+/**
+ * Which ways to sign in are set up. Email works with the ids alone. Google's
+ * client takes Turnkey's mobile redirect (https://oauth-redirect.turnkey.com?scheme=gloam,
+ * checked 19 Dec 2026), so the client id is enough.
+ */
 export const METHODS = {
-  google: TURNKEY.googleWebClientId !== '' && process.env.EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY === '1',
+  google: TURNKEY.googleWebClientId !== '',
   apple: Platform.OS === 'ios' ? Constants.expoConfig?.ios?.usesAppleSignIn === true : TURNKEY.appleServicesId !== '',
 };

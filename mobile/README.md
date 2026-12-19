@@ -149,7 +149,7 @@ Same Turnkey organization as gloam.trade, so the same email opens the same Gloam
 
 Sign-in and recovery requirements
 
-- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. The Gloam OAuth client allows `https://oauth-redirect.turnkey.com?scheme=gloam`. The SDK adds the query string. The EAS profiles set `EXPO_PUBLIC_GOOGLE_MOBILE_REDIRECT_READY=1`. Use that setting in a local device build with the same client. Without a client ID or the flag the button stays hidden.
+- **Google**: an OAuth web client in Google Cloud, its id in `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`, and that client id added in the Turnkey dashboard. The Gloam OAuth client allows `https://oauth-redirect.turnkey.com?scheme=gloam`. The SDK adds the query string. Google takes that redirect for the client (checked 19 Dec 2026), so the button shows whenever the client id is set, and stays hidden without it.
 - **Apple**: Sign in with Apple on the App ID `trade.gloam.app` (app.json already asks for it), and the bundle id allowed for Apple in the Turnkey dashboard.
 - **Passkeys**: they belong to `gloam.trade`, like on the web. The iOS build needs the signed Associated Domains entitlement for `webcredentials:gloam.trade` and a matching entry in `https://gloam.trade/.well-known/apple-app-site-association`. Android needs the corresponding app signing key in `/.well-known/assetlinks.json`. A personal-team iPhone build lacks both the passkey association and Apple sign-in.
 
