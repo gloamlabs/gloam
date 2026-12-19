@@ -88,15 +88,12 @@ export default function History() {
         <Press onPress={() => phone.choose(true)} style={{ paddingHorizontal: 22, paddingVertical: 14 }}>
           <T size={15}>Showing phone activity · View web history</T>
         </Press>
-      ) : MONEY_LIVE && moves.length > 0 ? (
+      ) : MONEY_LIVE && moves.length > 0 && (issue || (money.backupKey === 'signature' && !money.joined) || (money.joined && !money.webWallet)) ? (
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
-          {issue || (money.backupKey === 'signature' && !money.joined
-            ? 'Use Gloam on the web? Add this phone in Settings to see that wallet here.'
-            : money.joined && !money.webWallet
-              ? 'To list deposits and cash outs made on gloam.trade, add this phone again from Settings.'
-              : money.joined
-                ? 'Includes deposits, cash outs and payments to you from gloam.trade.'
-              : 'Deposits, cash outs and payments to you, on every network.')}
+          {issue ||
+            (money.backupKey === 'signature' && !money.joined
+              ? 'Used Gloam on the web? Add this phone in Settings.'
+              : 'Add this phone again in Settings to list your web activity.')}
         </T>
       ) : null}
       {tools ? (

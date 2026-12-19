@@ -72,7 +72,7 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
       <Tray title="Receive" stepKey="show" onClose={onClose}>
         <View style={{ alignItems: 'center', paddingTop: 18 }}>
           {address.startsWith('gloamr2.') ? (
-            <T size={15} tone="soft">Copy or share your full private address. A short QR code isn’t available yet.</T>
+            <T size={15} tone="soft">Copy or share your private address.</T>
           ) : <Press
             haptic="none"
             onLongPress={() => copy(address)}
