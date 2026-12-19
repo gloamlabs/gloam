@@ -132,13 +132,14 @@ function fakeMoney(gloamUnits: string) {
       await wait(1200);
       return { text: 'gloamfunds1:preview', url: 'https://www.gloam.trade/verify#proof=gloamfunds1:preview', verifier: q.verifier.trim(), notes: 2 };
     },
+    // About as long as a real post-quantum proof, so the early seal and the locked slider show.
     planSend: async (q: { to: string }) => {
-      await wait(1400);
+      await wait(3500);
       const to = q.to.trim();
       return { payee: { label: to.startsWith('@') ? to : `${to.slice(0, 10)}…${to.slice(-4)}` }, dryRun: { ok: true, detail: null } };
     },
     planLink: async () => {
-      await wait(1400);
+      await wait(3500);
       return { payee: { label: 'a claim link' }, link: { url: 'https://www.gloam.trade/c#preview' }, dryRun: { ok: true, detail: null } };
     },
     // To another chain: a made-up Relay price, 99.4% of what reaches Relay arriving, 99% at least.

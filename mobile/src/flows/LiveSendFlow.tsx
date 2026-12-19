@@ -1,7 +1,9 @@
 /**
  * Sending and cashing out with real money on. The phone picks the note, makes
- * the proof and dry-runs the vault call before the review shows anything, so
- * the review says whether it goes through. Sending happens only with
+ * the proof and dry-runs the vault call before the slide unlocks, so the review
+ * says whether it goes through. A private send starts sealing as soon as who
+ * and how much are settled, before Next, and Review opens at once with the
+ * slider locked until the proof is back. Sending happens only with
  * MONEY_SEND_LIVE on; otherwise the flow ends saying it checked out and nothing
  * moved.
  *
@@ -76,6 +78,20 @@ function two(v: bigint, decimals: number): string {
 
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** Who a payment goes to, as Review shows it before the proof is back: the words the finished plan uses. */
+function draftWho(raw: string): string {
+  const r = classifyRecipient(raw);
+  if (r.kind === 'name') return `@${r.name}`;
+  if (r.kind === 'gloam') return `${r.tag.slice(0, 14)}…${r.tag.slice(-6)}`;
+  return short(raw);
+}
+
+/** How long a proof sealed early stays good to use; past this, Next makes it again. */
+const EARLY_FRESH_MS = 45_000;
+type Early = { key: string; job: Promise<PrivateSendPlan | CashOutPlan>; done: number | null; failed: boolean };
+/** An early proof still usable for this payment: same inputs, didn't fail, still sealing or sealed recently. */
+const usable = (e: Early | null, key: string): e is Early => e !== null && e.key === key && !e.failed && (e.done === null || Date.now() - e.done < EARLY_FRESH_MS);
 
 /** A pot's network as people read it: "Base", or "Base, old vault" for money from before the post-quantum move. */
 const where = (net: MoneyNetwork) => (net.vault === 'old' ? `${net.name}, old vault` : net.name);
@@ -225,12 +241,57 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     }
   })();
 
-  // Proving and the dry run happen once per "Next".
+  const planInputs = () =>
+    pot ? { chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, to: to.trim(), vault: pot.net.vault, ...(payNote ? { payNote } : {}), ...(dest ? { land: dest.id } : {}) } : null;
+  type PlanInputs = NonNullable<ReturnType<typeof planInputs>>;
+  const keyOf = (q: PlanInputs) => JSON.stringify([mode, asLink, q.chainId, q.symbol, q.vault, q.amountWei.toString(), asLink ? '' : q.to, q.payNote ?? '', q.land ?? '']);
+  const makePlan = (q: PlanInputs) => (mode === 'cashout' ? planCashOut?.(q) : asLink ? planLink?.(q) : planSend?.(q));
+
+  // A private send seals before Next. Once who and how much are settled (an @name found, a Gloam
+  // address, or a link) and stay put for a moment, the phone starts the proof while the person is still
+  // on the screen, the way a photo uploads while the caption is typed. Nothing leaves the phone until
+  // the slide. A proof whose inputs changed is not used, and one left too long is made again.
+  const early = useRef<Early | null>(null);
+  const earlyKey = (() => {
+    if (mode !== 'send' || step !== 'to' || readingRequest) return null;
+    const q = planInputs();
+    if (!q || q.amountWei <= 0n) return null;
+    if (!asLink) {
+      const r = classifyRecipient(q.to);
+      if (!(r.kind === 'gloam' || (r.kind === 'name' && named?.name === r.name && named.state === 'found'))) return null;
+    }
+    return keyOf(q);
+  })();
+  useEffect(() => {
+    if (!earlyKey) return;
+    if (usable(early.current, earlyKey)) return;
+    const t = setTimeout(() => {
+      const q = planInputs();
+      const job = q ? makePlan(q) : undefined;
+      if (!job) return;
+      const entry: Early = { key: earlyKey, job, done: null, failed: false };
+      early.current = entry;
+      job.then(
+        () => {
+          entry.done = Date.now();
+        },
+        () => {
+          entry.failed = true;
+          entry.done = Date.now();
+        },
+      );
+    }, 450);
+    return () => clearTimeout(t);
+  }, [earlyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Proving and the dry run happen once per "Next", unless the proof was already sealed early for exactly this payment.
   useEffect(() => {
     if (step !== 'checking' || !pot) return;
     let live = true;
-    const q = { chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, to: to.trim(), vault: pot.net.vault, ...(payNote ? { payNote } : {}), ...(dest ? { land: dest.id } : {}) };
-    const made = mode === 'cashout' ? planCashOut?.(q) : asLink ? planLink?.(q) : planSend?.(q);
+    const q = planInputs();
+    if (!q) return;
+    const e = early.current;
+    const made = mode === 'send' && usable(e, keyOf(q)) ? e.job : makePlan(q);
     if (!made) return;
     made.then(
       (pl) => {
@@ -519,7 +580,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     );
   }
 
-  if (step === 'to' || step === 'checking') {
+  if (step === 'to' || (step === 'checking' && mode !== 'send')) {
     // What the field holds, checked as you type: a wallet address belongs in Cash out, and the reverse.
     const r = mode === 'send' ? classifyRecipient(raw) : null;
     const hint =
@@ -713,12 +774,15 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     );
   }
 
-  if (!plan) return null;
-  const order = 'fee' in plan ? (plan.crossChain ?? null) : null;
-  const who = 'payee' in plan ? (plan.link ? 'a claim link' : plan.payee.label) : short(order?.recipient ?? plan.to);
-
-  if (step === 'review' || step === 'sending') {
-    const cash = 'fee' in plan ? plan : null;
+  // Review opens the moment Next is tapped. The amount and who are already known; the proof may still be
+  // sealing (or was sealed early, while the name was on screen), and the slider unlocks once it is back.
+  const view = step === 'checking' ? null : plan;
+  if (step === 'review' || step === 'sending' || (step === 'checking' && mode === 'send')) {
+    const order = view && 'fee' in view ? (view.crossChain ?? null) : null;
+    const who = view ? ('payee' in view ? (view.link ? 'a claim link' : view.payee.label) : short(order?.recipient ?? view.to)) : asLink ? 'a claim link' : draftWho(raw);
+    const cash = view && 'fee' in view ? view : null;
+    const linkNow = view ? 'link' in view && !!view.link : asLink;
+    const parts = view && 'runId' in view ? view : null;
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'sending' ? undefined : () => setStep('to')} locked={step === 'sending'}>
         <View style={{ paddingTop: 22, alignItems: 'center' }}>
@@ -728,7 +792,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
             {logo ? <Image source={logo} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
             <T size={16} tone="soft">
-              {sym} {'link' in plan && plan.link ? 'as' : 'to'} {who}
+              {sym} {linkNow ? 'as' : 'to'} {who}
               {order ? ` on ${order.destination.chain}` : ''}
             </T>
           </View>
@@ -747,7 +811,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             if (order) rows.push(['Network fee', `About $${order.feeUsd.toFixed(2)}`]);
             if (order) rows.push(['They get', `About ${two(BigInt(order.receive.amountRaw), order.destination.decimals)} ${order.destination.symbol}`]);
             else if (cash) rows.push(['They get', `${two(cash.fee.receives, pot.token.decimals)} ${sym}`]);
-            const split = 'runId' in plan;
+            const split = parts !== null;
             return (
               <>
                 {rows.map(([label, value], i) => (
@@ -768,10 +832,10 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                     </View>
                   </Press>
                 ) : null}
-                {split && details ? (
+                {parts && details ? (
                   <View style={{ borderTopWidth: 1, borderTopColor: p.line }}>
-                    <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} />
-                    <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} last />
+                    <Line label="Exact amount" value={`${formatUnits(parts.amountWei, parts.token.decimals)} ${sym}`} />
+                    <Line label="Payment parts" value={`${parts.parts.length} separate transfers`} last />
                     <T size={13} tone="soft" style={{ paddingBottom: 14 }}>
                       Parts can arrive separately. If interrupted, resume this saved payment from Send.
                     </T>
@@ -789,9 +853,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
         <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
           {cash
             ? 'The amount and address are public. That it came from you is not.'
-            : 'link' in plan && plan.link
+            : linkNow
               ? 'Only you and whoever opens the link can see it'
-              : 'runId' in plan
+              : parts
                 ? `Only you and ${who} can see this payment. Its parts, sent close together, may be linked on chain.`
                 : `Only you and ${who} can see this payment`}
         </T>
@@ -806,16 +870,20 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
         ) : null}
         {step === 'sending' ? (
           <Waiting inline label={c.sending} />
-        ) : plan.dryRun.ok ? (
+        ) : !view || view.dryRun.ok ? (
           <SlideToConfirm
             key={denied}
             label={c.slide}
+            sealing={!view}
             onDone={async () => {
+              if (!plan) return;
               if (prefs.faceId && !(await confirmWithBiometrics(c.confirm))) {
                 setDenied((d) => d + 1);
                 return;
               }
               setProblem(null);
+              // A proof is used once: the next payment from this sheet seals its own.
+              early.current = null;
               setStep(MONEY_SEND_LIVE ? 'sending' : 'checked');
             }}
           />
@@ -825,6 +893,10 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       </Tray>
     );
   }
+
+  if (!plan) return null;
+  const order = 'fee' in plan ? (plan.crossChain ?? null) : null;
+  const who = 'payee' in plan ? (plan.link ? 'a claim link' : plan.payee.label) : short(order?.recipient ?? plan.to);
 
   if (step === 'checked') {
     return (
