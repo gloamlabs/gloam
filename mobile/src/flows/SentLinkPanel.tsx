@@ -12,7 +12,7 @@ import { Share, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { OnTheWebNotice } from '@/components/OnTheWebNotice';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { MONEY_SEND_LIVE } from '@/data/flags';
@@ -139,12 +139,7 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
         </T>
       ) : null}
       {busy ? (
-        <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-          <DotMatrix size={36} />
-          <T size={14} tone="soft">
-            {step === 'checking' ? 'Sealing it on your phone' : 'Taking it back privately'}
-          </T>
-        </View>
+        <Waiting inline label={step === 'checking' ? 'Sealing it on your phone' : 'Taking it back privately'} />
       ) : step === 'confirm' && link.state === 'open' ? (
         <SlideToConfirm
           key={denied}

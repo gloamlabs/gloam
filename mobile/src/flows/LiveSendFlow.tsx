@@ -32,7 +32,7 @@ import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/component
 import { FreeInput } from '@/components/FreeInput';
 import { PasteButton } from '@/components/PasteButton';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { Orbit, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -673,12 +673,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             </T>
           ) : null}
           {checking || readingRequest ? (
-            <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-              <DotMatrix size={40} />
-              <T size={14} tone="soft">
-                {readingRequest ? 'Reading the request' : 'Sealing it on your phone'}
-              </T>
-            </View>
+            <Waiting inline label={readingRequest ? 'Reading the request' : 'Sealing it on your phone'} />
           ) : (
             <Button label="Next" kind={ready ? 'primary' : 'secondary'} onPress={next} />
           )}
@@ -748,12 +743,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           </T>
         ) : null}
         {step === 'sending' ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-            <DotMatrix size={40} />
-            <T size={14} tone="soft">
-              {c.sending}
-            </T>
-          </View>
+          <Waiting inline label={c.sending} />
         ) : plan.dryRun.ok ? (
           <SlideToConfirm
             key={denied}

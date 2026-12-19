@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { SuccessMark } from '@/components/Sealing';
 import { T } from '@/components/T';
@@ -61,12 +61,7 @@ export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose
   if (step === 'working') {
     return (
       <Tray title="" stepKey="working" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <T size={20} weight="bold">
-            {mode === 'use' ? 'Opening your backup' : 'Sealing your backup'}
-          </T>
-        </View>
+        <Waiting label={mode === 'use' ? 'Opening your backup' : 'Sealing your backup'} />
       </Tray>
     );
   }

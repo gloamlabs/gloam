@@ -14,7 +14,7 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { OnTheWebNotice } from '@/components/OnTheWebNotice';
 import { FreeInput } from '@/components/FreeInput';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
@@ -192,12 +192,7 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
             </T>
           ) : null}
           {reading ? (
-            <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-              <DotMatrix size={40} />
-              <T size={14} tone="soft">
-                {readClaim ? 'Checking the link' : 'Opening your private balance'}
-              </T>
-            </View>
+            <Waiting inline label={readClaim ? 'Checking the link' : 'Opening your private balance'} />
           ) : (
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <PasteButton
@@ -274,12 +269,7 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
         ) : null}
         <View style={{ marginTop: 20 }}>
           {step === 'checking' ? (
-            <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-              <DotMatrix size={40} />
-              <T size={14} tone="soft">
-                Sealing it on your phone
-              </T>
-            </View>
+            <Waiting inline label="Sealing it on your phone" />
           ) : blocked ? (
             <Button label={info.state === 'pending' ? 'Check again' : 'Done'} kind="secondary" onPress={() => (info.state === 'pending' ? setStep('reading') : onClose())} />
           ) : (
@@ -317,12 +307,7 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
           </T>
         ) : null}
         {step === 'claiming' ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-            <DotMatrix size={40} />
-            <T size={14} tone="soft">
-              Claiming privately
-            </T>
-          </View>
+          <Waiting inline label="Claiming privately" />
         ) : plan.dryRun.ok ? (
           <SlideToConfirm
             key={denied}

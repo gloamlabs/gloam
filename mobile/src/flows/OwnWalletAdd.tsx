@@ -19,7 +19,7 @@ import { parseUnits, type Address } from 'viem';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/components/Keypad';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { Orbit, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal, SuccessMark } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -237,12 +237,7 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
           />
           <View style={{ marginTop: 10 }}>
             {step === 'checking' ? (
-              <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-                <DotMatrix size={40} />
-                <T size={14} tone="soft">
-                  Checking with {pick.net.name}
-                </T>
-              </View>
+              <Waiting inline label={`Checking with ${pick.net.name}`} />
             ) : (
               <Button
                 label="Next"
@@ -310,12 +305,7 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
           </T>
         ) : null}
         {step === 'sending' ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-            <DotMatrix size={40} />
-            <T size={14} tone="soft">
-              Making it private
-            </T>
-          </View>
+          <Waiting inline label="Making it private" />
         ) : plan.simulation.ok && r.kind !== 'none' ? (
           <SlideToConfirm
             key={denied}

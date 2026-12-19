@@ -11,7 +11,7 @@ import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -416,17 +416,7 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) 
 
   return (
     <Tray title={c.title} stepKey={step} onClose={onClose} locked>
-      <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-        <DotMatrix size={84} />
-        <View style={{ alignItems: 'center', gap: 4 }}>
-          <T size={20} weight="bold">
-            {phase === 'proof' ? c.sealing : c.sending}
-          </T>
-          <T size={14} tone="soft">
-            {phase === 'proof' ? 'On your phone, nowhere else' : 'Almost there'}
-          </T>
-        </View>
-      </View>
+      <Waiting label={phase === 'proof' ? c.sealing : c.sending} note={phase === 'proof' ? 'On your phone, nowhere else' : 'Almost there'} />
     </Tray>
   );
 }

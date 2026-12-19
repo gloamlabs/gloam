@@ -11,7 +11,7 @@ import { Share, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
 import { Toggle } from '@/components/Toggle';
@@ -139,12 +139,7 @@ export function ProvePanel({ moveId }: { moveId: string }) {
         </T>
       ) : null}
       {busy ? (
-        <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-          <DotMatrix size={36} />
-          <T size={14} tone="soft">
-            Making the proof on this phone
-          </T>
-        </View>
+        <Waiting inline label="Making the proof on this phone" />
       ) : (
         <Button label="Make the proof" kind={label.trim() ? 'primary' : 'secondary'} onPress={make} />
       )}

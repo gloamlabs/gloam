@@ -6,7 +6,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { Button } from '@/components/Button';
 import { Icon, type IconName } from '@/components/Icon';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { T } from '@/components/T';
@@ -56,17 +56,7 @@ export function BackupTray({ onClose }: { onClose: () => void }) {
   if (step === 'saving') {
     return (
       <Tray title="" stepKey="saving" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              {way === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'}
-            </T>
-            <T size={14} tone="soft">
-              {way === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'}
-            </T>
-          </View>
-        </View>
+        <Waiting label={way === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'} note={way === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'} />
       </Tray>
     );
   }

@@ -17,7 +17,7 @@ import { Segmented } from '@/components/Segmented';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
 import { PRIVATE_NETWORKS } from '@/data/networks';
 import { Icon, type IconName } from '@/components/Icon';
-import { DotMatrix } from '@/components/Loaders';
+import { DotMatrix, Waiting } from '@/components/Loaders';
 import { Mark } from '@/components/Mark';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
@@ -604,19 +604,7 @@ function SignInButtons({ onSocial, onEmail, quiet }: { onSocial: (which: 'Apple'
 }
 
 function Working({ title, sub }: { title: string; sub: string }) {
-  return (
-    <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-      <DotMatrix size={84} />
-      <View style={{ alignItems: 'center', gap: 4 }}>
-        <T size={20} weight="bold">
-          {title}
-        </T>
-        <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-          {sub}
-        </T>
-      </View>
-    </View>
-  );
+  return <Waiting label={title} note={sub} slowNote="Taking longer than usual. Keep Gloam open." />;
 }
 
 function Choice({ icon, title, sub, onPress, picked, tag }: { icon: IconName; title: string; sub: string; onPress: () => void; picked?: boolean; tag?: string }) {

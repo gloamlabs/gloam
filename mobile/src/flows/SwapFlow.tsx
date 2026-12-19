@@ -20,7 +20,7 @@ import { formatUnits, parseUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { LineLoader, Orbit, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -272,7 +272,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           </View>
           <View style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8, paddingHorizontal: 8 }}>
             {quoting ? (
-              <DotMatrix size={22} />
+              <LineLoader style={{ width: 96 }} />
             ) : stop ? (
               <View style={{ alignItems: 'center', gap: 6 }}>
                 <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
@@ -334,17 +334,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
   if (step === 'checking') {
     return (
       <Tray title="" stepKey="checking" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              Sealing the swap
-            </T>
-            <T size={14} tone="soft">
-              On this phone, a few seconds
-            </T>
-          </View>
-        </View>
+        <Waiting label="Sealing the swap" note="On this phone, a few seconds" />
       </Tray>
     );
   }
@@ -385,12 +375,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           </T>
         ) : null}
         {step === 'swapping' ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-            <DotMatrix size={40} />
-            <T size={14} tone="soft">
-              {plan.mode === 'split' ? 'Setting it aside, then swapping' : 'Swapping privately'}
-            </T>
-          </View>
+          <Waiting inline label={plan.mode === 'split' ? 'Setting it aside, then swapping' : 'Swapping privately'} />
         ) : plan.dryRun.ok ? (
           <SlideToConfirm
             key={denied}

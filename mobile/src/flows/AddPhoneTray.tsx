@@ -5,7 +5,7 @@ import { AppState, Linking, View } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { Button } from '@/components/Button';
-import { DotMatrix } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { SuccessMark } from '@/components/Sealing';
 import { T } from '@/components/T';
@@ -211,12 +211,11 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   if (step === 'joining') {
     return (
       <Tray title="" stepKey="joining" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <T size={20} weight="bold">
-            Opening your wallet
-          </T>
-        </View>
+        <Waiting
+          label="Opening your wallet"
+          slowNote="Taking a while. Closing this won't stop it."
+          action={{ label: 'Close', onPress: onClose }}
+        />
       </Tray>
     );
   }

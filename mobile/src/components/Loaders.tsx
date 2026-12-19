@@ -3,6 +3,7 @@ import { View, type DimensionValue, type ViewStyle } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
+import { Button } from '@/components/Button';
 import { T } from '@/components/T';
 import { usePalette } from '@/theme';
 
@@ -10,8 +11,9 @@ import { usePalette } from '@/theme';
  * Loaders, picked by how long the wait is:
  *  - under half a second: nothing;
  *  - a screen's first read (balance, activity): Skeleton shapes where the content will sit, no words;
- *  - a second or two (a proof being made on the phone): DotMatrix;
+ *  - a few seconds (a proof, a sign-in, a backup): Waiting, one short line over a running line;
  *  - minutes (money crossing chains): Orbit with an Elapsed clock.
+ * DotMatrix stays for the welcome screen, where it is the picture, not a wait.
  */
 
 function MatrixDot({ t, i, j, n, size, on, off }: { t: SharedValue<number>; i: number; j: number; n: number; size: number; on: string; off: string }) {
@@ -51,6 +53,88 @@ export function SkeletonRows({ count = 3 }: { count?: number }) {
           <Skeleton width={52} height={13} radius={6} />
         </View>
       ))}
+    </View>
+  );
+}
+
+/** A hairline with a short segment running along it. With Reduce Motion on, the segment rests in the middle and breathes. */
+export function LineLoader({ style }: { style?: ViewStyle }) {
+  const p = usePalette();
+  const still = useReducedMotion();
+  const [w, setW] = useState(0);
+  const t = useSharedValue(0);
+  useEffect(() => {
+    t.set(
+      still
+        ? withRepeat(withTiming(1, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true)
+        : withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.cubic) }), -1),
+    );
+  }, [t, still]);
+  const seg = Math.max(44, w * 0.26);
+  const run = useAnimatedStyle(() =>
+    still ? { opacity: 0.3 + t.value * 0.7, transform: [{ translateX: (w - seg) / 2 }] } : { opacity: 1, transform: [{ translateX: -seg + t.value * (w + seg) }] },
+  );
+  return (
+    <View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      accessibilityRole="progressbar"
+      style={[{ height: 2, borderRadius: 1, backgroundColor: p.line, overflow: 'hidden' }, style]}>
+      {w ? <Animated.View style={[{ width: seg, height: 2, borderRadius: 1, backgroundColor: p.text }, run]} /> : null}
+    </View>
+  );
+}
+
+/**
+ * The wait: what is happening in one short line, over a running line. Past `slowAfter` it says
+ * the wait is long, so nothing looks stuck, and offers `action` (a way out) when there is one.
+ * `inline` is the small form that stands where a button was.
+ */
+export function Waiting({
+  label,
+  note,
+  inline,
+  slowAfter = 20_000,
+  slowNote = 'Taking longer than usual.',
+  action,
+}: {
+  label: string;
+  note?: string;
+  inline?: boolean;
+  slowAfter?: number;
+  slowNote?: string;
+  action?: { label: string; onPress: () => void };
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), slowAfter);
+    return () => clearTimeout(id);
+  }, [slowAfter]);
+  if (inline) {
+    return (
+      <View style={{ gap: 12, paddingVertical: 14 }}>
+        <T size={14} tone="soft" style={{ textAlign: 'center' }} announce>
+          {slow ? `${label}. ${slowNote}` : label}
+        </T>
+        <LineLoader />
+      </View>
+    );
+  }
+  return (
+    <View style={{ paddingTop: 6, paddingBottom: 14, gap: 14 }}>
+      <T size={17} weight="medium" announce>
+        {label}
+      </T>
+      <LineLoader />
+      {slow ? (
+        <T size={14} tone="soft" announce>
+          {slowNote}
+        </T>
+      ) : note ? (
+        <T size={14} tone="soft">
+          {note}
+        </T>
+      ) : null}
+      {slow && action ? <Button label={action.label} kind="secondary" onPress={action.onPress} /> : null}
     </View>
   );
 }

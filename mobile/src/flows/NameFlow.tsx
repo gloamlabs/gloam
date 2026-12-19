@@ -17,7 +17,7 @@ import { formatUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { DotMatrix } from '@/components/Loaders';
+import { LineLoader, Waiting } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { Segmented } from '@/components/Segmented';
 import { SlideToConfirm } from '@/components/Slide';
@@ -176,7 +176,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
               onSubmitEditing={next}
               style={{ flex: 1, fontFamily: font.regular, fontSize: 20, color: p.text, paddingVertical: 12 }}
             />
-            {checking ? <DotMatrix size={20} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
+            {checking ? <LineLoader style={{ width: 28 }} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
           </View>
           <Segmented<Years>
             value={years}
@@ -227,17 +227,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
   if (step === 'checking') {
     return (
       <Tray title="" stepKey="checking" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              Sealing the claim
-            </T>
-            <T size={14} tone="soft">
-              On this phone, a few seconds
-            </T>
-          </View>
-        </View>
+        <Waiting label="Sealing the claim" note="On this phone, a few seconds" />
       </Tray>
     );
   }
@@ -275,12 +265,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
           </T>
         ) : null}
         {step === 'claiming' ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
-            <DotMatrix size={40} />
-            <T size={14} tone="soft">
-              {plan.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`}
-            </T>
-          </View>
+          <Waiting inline label={`${plan.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`}`} />
         ) : plan.dryRun.ok ? (
           <SlideToConfirm
             key={denied}

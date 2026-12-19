@@ -11,6 +11,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
+import { Waiting } from '@/components/Loaders';
+import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
@@ -32,7 +34,7 @@ import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
 import { usePalette } from '@/theme';
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone';
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -207,6 +209,7 @@ export default function DevFlows() {
     { key: 'backup', label: 'Back up, with a passkey' },
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
     { key: 'addphone', label: 'Add this phone' },
+    { key: 'wait', label: 'A long wait' },
   ];
   return (
     <MoneyPreview value={money as never}>
@@ -247,6 +250,11 @@ export default function DevFlows() {
         <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef', signMessage: async () => ({ r: hex(32), s: hex(32) }) }}>
           <AddPhoneTray onClose={close} />
         </AuthPreview>
+      ) : null}
+      {open === 'wait' ? (
+        <Tray title="" stepKey="wait" onClose={close} locked>
+          <Waiting label="Opening your wallet" note="Only you can use it, not even Gloam" slowAfter={4000} slowNote="Taking a while. Closing this won't stop it." action={{ label: 'Close', onPress: close }} />
+        </Tray>
       ) : null}
       {open === 'bridge-arb' || open === 'bridge-sol' ? (
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />

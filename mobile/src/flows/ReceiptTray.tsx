@@ -7,7 +7,7 @@ import { Share, View } from 'react-native';
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
 import { Icon, type IconName } from '@/components/Icon';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { Orbit, Waiting } from '@/components/Loaders';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE } from '@/data/mode';
 import { ProvePanel } from '@/flows/ProvePanel';
@@ -128,17 +128,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
   if (step === 'proving') {
     return (
       <Tray title="" stepKey="proving" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
-          <DotMatrix size={84} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              Making the proof
-            </T>
-            <T size={14} tone="soft">
-              On this phone, a few seconds
-            </T>
-          </View>
-        </View>
+        <Waiting label="Making the proof" note="On this phone, a few seconds" />
       </Tray>
     );
   }

@@ -13,7 +13,7 @@ import { ScrollView, View } from 'react-native';
 import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { Orbit, Waiting } from '@/components/Loaders';
 import { Seal, SuccessMark } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -212,15 +212,7 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
   if (step === 'moving') {
     return (
       <Tray title="Move to the new vault" stepKey="moving" onClose={onClose} locked>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <DotMatrix size={48} />
-          <T size={18} weight="medium">
-            {`Moving ${Math.min(settled + 1, total)} of ${total}`}
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            Keep the app open. Each one takes a few seconds to prove.
-          </T>
-        </View>
+        <Waiting label={`Moving ${Math.min(settled + 1, total)} of ${total}`} note="Keep the app open. A few seconds each." slowAfter={60_000} />
         <Rows items={items} groups={groups} />
       </Tray>
     );

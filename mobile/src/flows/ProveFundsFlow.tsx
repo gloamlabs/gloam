@@ -13,7 +13,7 @@ import { formatUnits, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { DotMatrix, Orbit } from '@/components/Loaders';
+import { Orbit, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
@@ -231,12 +231,7 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
           </T>
         ) : null}
         {busy ? (
-          <View style={{ alignItems: 'center', gap: 8, paddingVertical: 6 }}>
-            <DotMatrix size={36} />
-            <T size={14} tone="soft">
-              Making the proof on this phone
-            </T>
-          </View>
+          <Waiting inline label="Making the proof on this phone" />
         ) : (
           <Button label="Make the proof" kind={amount > 0n && label.trim() ? 'primary' : 'secondary'} onPress={make} />
         )}
