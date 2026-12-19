@@ -53,6 +53,8 @@ const SALT = sha256(new TextEncoder().encode('gloam/recovery/prf/v1'));
 
 /** iOS 18 added PRF to passkeys; Android depends on the passkey provider, so it is tried. */
 export function passkeyBackupPossible(): boolean {
+  // A build signed by a personal Apple team has no associated domains, so no passkeys: EXPO_PUBLIC_PASSKEYS=0.
+  if (process.env.EXPO_PUBLIC_PASSKEYS === '0') return false;
   try {
     if (!lib().Passkey.isSupported()) return false;
   } catch {

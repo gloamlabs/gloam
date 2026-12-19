@@ -181,8 +181,8 @@ export default function Settings() {
                     ? "Backed up with your wallet's signature, which Turnkey could also open."
                     : 'Your sign-in brings your wallet back on any phone.'
               }>
-              {!money.joined ? <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} /> : null}
-              {money.backupKey === 'signature' && !money.joined ? (
+              {!money.joined ? <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} last={money.backupKey === 'signature' && !money.passkeyBackup} /> : null}
+              {money.backupKey === 'signature' && !money.joined && !money.passkeyBackup ? null : money.backupKey === 'signature' && !money.joined ? (
                 <Row icon="key" title="Passkey backup" onPress={() => setOpen('webbackup')} last />
               ) : <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />}
             </Section>

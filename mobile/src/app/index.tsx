@@ -93,6 +93,9 @@ export default function Home() {
   // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
   // (joined, or its backup opened) or none yet (Home offers Add this phone), it stops being picked.
   const native = MONEY_LIVE && (!!money.joined || money.status === 'ready' || money.status === 'nobackup');
+  // A phone wallet with nothing in it yet: someone new here, or someone whose wallet is on gloam.trade.
+  // Home leads with Add this phone for them instead of a small link.
+  const empty = MONEY_LIVE && money.status === 'ready' && balanceOn(ALL) === 0 && moves.length === 0;
   const unpick = phone?.selected && native ? phone.choose : null;
   useEffect(() => {
     if (unpick) unpick(false);
@@ -184,8 +187,8 @@ export default function Home() {
             <T size={15} tone="soft">{phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'}</T>
           </Press>
         ) : null}
-        {canUse && money.backupKey === 'signature' && !money.joined ? (
-          <Press onPress={() => setOpen(money.passkeyBackup ? 'webbackup' : 'addphone')} style={{ minHeight: 44, justifyContent: 'center' }}>
+        {canUse && money.backupKey === 'signature' && !money.joined && !empty ? (
+          <Press onPress={() => setOpen('addphone')} style={{ minHeight: 44, justifyContent: 'center' }}>
             <T size={15} tone="soft">Use Gloam on the web? Add this phone</T>
           </Press>
         ) : null}
@@ -241,7 +244,7 @@ export default function Home() {
           </Press>
         ) : null}
 
-        {money.status === 'nobackup' ? (
+        {money.status === 'nobackup' || (canUse && money.backupKey === 'signature' && !money.joined && empty) ? (
           <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="globe" size={20} color={p.text} />
