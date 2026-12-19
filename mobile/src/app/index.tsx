@@ -103,8 +103,9 @@ export default function Home() {
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 
-  if (phone?.selected && !native && open === 'pair') setOpen(null);
-  if (phone?.selected && !native && (!open || open === 'pair')) return <PairedHome />;
+  // Builds with real money never show the read-only view: the wallet itself comes over with Add this phone.
+  if (phone?.selected && !MONEY_LIVE && open === 'pair') setOpen(null);
+  if (phone?.selected && !MONEY_LIVE && (!open || open === 'pair')) return <PairedHome />;
   if (PREVIEW_MONEY || open === 'snapshot') {
     return <SavedHome key={auth.address ?? 'signed-out'} onClose={PREVIEW_MONEY ? undefined : () => setOpen(null)} />;
   }

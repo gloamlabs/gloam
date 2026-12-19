@@ -64,7 +64,7 @@ export default function History() {
   const chips = FILTERS.filter((f) => f.value !== 'swap' || moves.some((m) => m.kind === 'swap'));
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
-  if (phone?.selected && !(MONEY_LIVE && (money.joined || money.status === 'ready' || money.status === 'nobackup'))) return <PairedHome history />;
+  if (phone?.selected && !MONEY_LIVE) return <PairedHome history />;
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top + 10 }}>
@@ -79,7 +79,7 @@ export default function History() {
         </Press>
       </View>
 
-      {phone?.linked ? (
+      {phone?.linked && !MONEY_LIVE ? (
         <Press onPress={() => phone.choose(true)} style={{ paddingHorizontal: 22, paddingVertical: 14 }}>
           <T size={15}>Showing phone activity · View web history</T>
         </Press>
@@ -87,7 +87,9 @@ export default function History() {
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
           {issue || (money.backupKey === 'signature' && !money.joined
             ? 'Use Gloam on the web? Add this phone in Settings to see that wallet here.'
-            : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
+            : money.joined
+              ? "Cash outs made on gloam.trade don't show here yet."
+              : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}
       {tools ? (

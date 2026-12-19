@@ -47,6 +47,7 @@ import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
 import { classifyRecipient, feePercent, type CashOutPlan, type Pot } from '@/money/spend';
+import { lookupName } from '@/money/names';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
 import { personLabel, usePeople } from '@/people';
@@ -94,8 +95,10 @@ export function LiveSendFlow(props: LiveSendProps) {
   return <AccountSendFlow key={depositAddress ?? 'closed'} {...props} />;
 }
 
-function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps) {
+function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSendProps) {
   const p = usePalette();
+  // A wallet address typed into Send turns it into a cash out (the button under the field), keeping the amount.
+  const [mode, setMode] = useState<Mode>(opened);
   const c = COPY[mode];
   const money = useMoney();
   const { prefs, startNetwork, hidden } = useSession();
@@ -114,6 +117,28 @@ function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps)
   const [typed, setTyped] = useState('0');
   const [shake, setShake] = useState(0);
   const [to, setTo] = useState(start ?? '');
+  // An @name typed into Send, looked up as you type: who it pays, or that no one has it.
+  const [named, setNamed] = useState<{ name: string; state: 'checking' | 'found' | 'none' | 'failed'; tag?: string } | null>(null);
+  const typedName = (() => {
+    if (mode !== 'send') return null;
+    const r = classifyRecipient(to.trim());
+    return r.kind === 'name' ? r.name : null;
+  })();
+  useEffect(() => {
+    if (!typedName) return;
+    let live = true;
+    const t = setTimeout(() => {
+      setNamed({ name: typedName, state: 'checking' });
+      lookupName(typedName).then(
+        (rec) => live && setNamed(rec === 'failed' ? { name: typedName, state: 'failed' } : rec ? { name: typedName, state: 'found', tag: rec.tag } : { name: typedName, state: 'none' }),
+        () => live && setNamed({ name: typedName, state: 'failed' }),
+      );
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [typedName]);
   // Bumped whenever code (not typing) puts text in the address field, so the field mounts again holding it.
   const [toSet, setToSet] = useState(0);
   const putTo = (v: string) => {
@@ -502,7 +527,8 @@ function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps)
                 : null;
     // A payment request link (gloam.trade/r#...) pasted here fills in who, the coin and the amount.
     const isRequest = mode === 'send' && /\/r(#|%23)[0-9A-Za-z]{8,}/.test(raw);
-    const ready = mode === 'send' ? asLink || isRequest || r?.kind === 'gloam' || r?.kind === 'name' : dest ? validCrossChainRecipient(dest, raw) : isAddress(raw);
+    const nameNow = r?.kind === 'name' && named?.name === r.name ? named : null;
+    const ready = mode === 'send' ? asLink || isRequest || r?.kind === 'gloam' || (r?.kind === 'name' && nameNow?.state !== 'none' && nameNow?.state !== 'checking') : dest ? validCrossChainRecipient(dest, raw) : isAddress(raw);
     const recent: string[] = [];
     for (const m of moves) {
       if (recent.length >= 5) break;
@@ -579,6 +605,19 @@ function AccountSendFlow({ mode, onClose, start, onAdd, onMove }: LiveSendProps)
             <T size={14} tone="danger" announce>
               {problem ?? hint}
             </T>
+          ) : r?.kind === 'name' && !asLink ? (
+            nameNow?.state === 'found' && nameNow.tag ? (
+              <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)}`}</T>
+            ) : nameNow?.state === 'none' ? (
+              <T size={14} tone="danger" announce>{`No one has @${r.name} yet. Check the spelling, or paste their Gloam address.`}</T>
+            ) : nameNow?.state === 'failed' ? (
+              <T size={14} tone="soft" announce>{`Couldn't check @${r.name} just now. Next tries again.`}</T>
+            ) : (
+              <T size={14} tone="soft">{`Checking @${r.name}…`}</T>
+            )
+          ) : null}
+          {mode === 'send' && r?.kind === 'address' && !checking ? (
+            <Button kind="secondary" label="Cash out to this address" onPress={() => { setProblem(null); setAsLink(false); setMode('cashout'); }} />
           ) : null}
           {mode === 'send' && !checking ? (
             <>
