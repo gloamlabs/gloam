@@ -1,3 +1,4 @@
+import { MONEY_LIVE } from '@/data/mode';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, SectionList, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,16 +57,20 @@ export function PairTray({ onClose }: { onClose: () => void }) {
         {phone.linked ? (
           <>
             <T>
-              This connection is read only. Your separate phone wallet has a different address and history.
+              {MONEY_LIVE
+                ? 'An older read-only connection to your web wallet. To use that wallet here, with sending, add this phone from Home.'
+                : 'This connection is read only. Your separate phone wallet has a different address and history.'}
             </T>
-            <Button
-              label="Show paired wallet"
-              onPress={() => {
-                phone.choose(true);
-                close();
-                goTab('/');
-              }}
-            />
+            {!MONEY_LIVE ? (
+              <Button
+                label="Show paired wallet"
+                onPress={() => {
+                  phone.choose(true);
+                  close();
+                  goTab('/');
+                }}
+              />
+            ) : null}
             <Button
               kind="quiet"
               label="Use separate phone wallet"

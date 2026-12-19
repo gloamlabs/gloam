@@ -90,9 +90,9 @@ export default function Home() {
   const label = missing ? 'Restore balance' : stale ? 'Balance unavailable' : 'Loading balance…';
   const canUse = available && !stale;
   const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
-  // The real wallet wins: once this phone has the wallet (joined, or its backup opened), the old
-  // read-only pairing never sits in front of it, and it stops being picked on the next open.
-  const native = MONEY_LIVE && (!!money.joined || money.status === 'ready');
+  // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
+  // (joined, or its backup opened) or none yet (Home offers Add this phone), it stops being picked.
+  const native = MONEY_LIVE && (!!money.joined || money.status === 'ready' || money.status === 'nobackup');
   const unpick = phone?.selected && native ? phone.choose : null;
   useEffect(() => {
     if (unpick) unpick(false);
