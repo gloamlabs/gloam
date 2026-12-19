@@ -780,7 +780,15 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         const sig = kind === "pay" ? await l.payPrivately(s, to, asset, amount, opts) : await l.cashOut(s, to, asset, amount, opts);
         step(1);
         setBalancesState(l.ringsBalances(s));
-        if (kind === "cashout") void readPublic();
+        if (kind === "cashout") {
+          void readPublic();
+          // The client has finished the withdrawal and any fee handling.
+          // Saving a shortcut must never delay or retry either transaction.
+          if (sig && to !== s.main.account.address) {
+            const row = { id: sig, to, createdAt: Date.now() };
+            void l.solanaRecipients(s).then(store => store.save(row)).catch(() => {});
+          }
+        }
         return sig;
       });
     },
