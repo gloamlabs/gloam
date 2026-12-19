@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useSwitchChain } from "wagmi";
-import { ensureWalletOnChain } from "@/lib/chain";
+import { ensureWalletOnChain } from "@/lib/walletChain";
 import { useAppAccount } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
 import { StatusPill } from "./StatusPill";

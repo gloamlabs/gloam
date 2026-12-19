@@ -13,7 +13,8 @@ import {
   useWriteContract,
 } from "wagmi";
 import { exitDemo, useAppAccount } from "@/lib/demo";
-import { ensureRhTestnetWallet, ensureWalletOnChain, shortAddress } from "@/lib/chain";
+import { shortAddress } from "@/lib/chain";
+import { ensureRhTestnetWallet, ensureWalletOnChain } from "@/lib/walletChain";
 import { allNetworks, networkName, type GloamChainId } from "@/lib/networks";
 import { ORIGIN_CHAINS } from "@/lib/originChains";
 import {

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { useSwitchChain } from "wagmi";
-import { ensureWalletOnChain } from "@/lib/chain";
+import { ensureWalletOnChain } from "@/lib/walletChain";
 import { useAppAccount } from "@/lib/demo";
 import { isTempoWallet } from "@/lib/tempoWallet";
 import { walletDeclined } from "@/lib/walletErrors";
