@@ -2,8 +2,9 @@
  * Sending and cashing out with real money on. The phone picks the note, makes
  * the proof and dry-runs the vault call before the slide unlocks, so the review
  * says whether it goes through. A private send starts sealing as soon as who
- * and how much are settled, before Next, and Review opens at once with the
- * slider locked until the proof is back. Sending happens only with
+ * and how much are settled, before Next. Review opens at once, for a send or
+ * a cash out, with the slider locked until the proof is back (a cash out is
+ * not sealed early: a cross-chain one opens a Relay order). Sending happens only with
  * MONEY_SEND_LIVE on; otherwise the flow ends saying it checked out and nothing
  * moved.
  *
@@ -583,7 +584,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     );
   }
 
-  if (step === 'to' || (step === 'checking' && mode !== 'send')) {
+  if (step === 'to') {
     // What the field holds, checked as you type: a wallet address belongs in Cash out, and the reverse.
     const r = mode === 'send' ? classifyRecipient(raw) : null;
     const hint =
@@ -618,7 +619,6 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       if (m.kind !== 'out' || !m.to?.startsWith('@')) continue;
       if (!people.has(m.to) && !recent.some((x) => x.toLowerCase() === m.to!.toLowerCase())) recent.push(m.to);
     }
-    const checking = step === 'checking';
     // Trust signals: someone already paid, or a first payment that deserves a second look.
     const lower = raw.toLowerCase();
     // Vouched by the address the name points at now, never by the name alone (a lapsed name can pass to someone else).
@@ -628,7 +628,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     const cashAddressOk = mode === 'cashout' && !!raw && (dest ? validCrossChainRecipient(dest, raw) : isAddress(raw));
     const cashedHereBefore = cashAddressOk && moves.some((m) => m.kind === 'cashout' && m.to?.toLowerCase() === lower);
     const next = () => {
-      if (!ready || checking || readingRequest) return;
+      if (!ready || readingRequest) return;
       if (isRequest) {
         void fillFromRequest(raw);
         return;
@@ -637,13 +637,12 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       setStep('checking');
     };
     return (
-      <Tray title={isRequest && amount === 0n ? 'Pay a request' : `${c.title} ${shown} to`} stepKey="to" onClose={onClose} onBack={checking ? undefined : () => setStep('amount')} locked={checking}>
+      <Tray title={isRequest && amount === 0n ? 'Pay a request' : `${c.title} ${shown} to`} stepKey="to" onClose={onClose} onBack={() => setStep('amount')}>
         <View style={{ paddingTop: 16, gap: 18 }}>
           <View style={{ height: 52, borderRadius: 16, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
             <FreeInput
               key={toSet}
               text={to}
-              editable={!checking}
               onChangeText={(v) => {
                 setTo(v);
                 setAsLink(false);
@@ -660,7 +659,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
               onSubmitEditing={next}
               style={{ flex: 1, fontFamily: font.regular, fontSize: 16, color: p.text }}
             />
-            {!raw && !checking ? (
+            {!raw ? (
               <PasteButton
                 onText={(got) => {
                   putTo(got);
@@ -670,12 +669,12 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                 }}
               />
             ) : null}
-            {!raw && !checking && CAN_SCAN ? (
+            {!raw && CAN_SCAN ? (
               <Press haptic="select" hitSlop={8} onPress={() => setStep('scan')} accessibilityLabel="Scan a code" style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="scan" size={18} color={p.text} />
               </Press>
             ) : null}
-            {raw && !checking ? (
+            {raw ? (
               <Press
                 haptic="select"
                 hitSlop={8}
@@ -706,15 +705,15 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             ) : (
               <T size={14} tone="soft">{`Checking @${r.name}…`}</T>
             )
-          ) : cashAddressOk && !checking ? (
+          ) : cashAddressOk ? (
             <T size={14} tone="soft" announce>
               {cashedHereBefore ? 'You cashed out here before.' : 'First cash out to this address. Check every character.'}
             </T>
           ) : null}
-          {mode === 'send' && r?.kind === 'address' && !checking ? (
+          {mode === 'send' && r?.kind === 'address' ? (
             <Button kind="secondary" label="Cash out to this address" onPress={() => { setProblem(null); setAsLink(false); setMode('cashout'); }} />
           ) : null}
-          {mode === 'send' && !checking ? (
+          {mode === 'send' ? (
             <>
               <People title="Saved" list={people.saved} chosen={raw} onPick={(r) => { setAsLink(false); putTo(r); }} />
               <People title="Recent" list={recent} chosen={raw} onPick={(r) => { setAsLink(false); putTo(r); }} />
@@ -742,7 +741,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           ) : mode === 'cashout' ? (
             <Press
               haptic="select"
-              disabled={dests.length === 0 || checking}
+              disabled={dests.length === 0}
               onPress={() => setStep('lands')}
               accessibilityLabel={`Lands on ${dest?.chain ?? pot.net.name} as ${dest?.token.symbol ?? sym}${dests.length ? '. Change where it lands' : ''}`}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: p.surface }}>
@@ -762,13 +761,13 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
               {dests.length ? <Icon name="chevron" size={14} color={p.textFaint} /> : null}
             </Press>
           ) : null}
-          {isRequest && !problem && !checking ? (
+          {isRequest && !problem ? (
             <T size={14} tone="soft">
               A payment request. Next fills in who, the coin and the amount.
             </T>
           ) : null}
-          {checking || readingRequest ? (
-            <Waiting inline label={readingRequest ? 'Reading the request' : 'Sealing it on your phone'} />
+          {readingRequest ? (
+            <Waiting inline label="Reading the request" />
           ) : (
             <Button label="Next" kind={ready ? 'primary' : 'secondary'} onPress={next} />
           )}
@@ -777,10 +776,12 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     );
   }
 
-  // Review opens the moment Next is tapped. The amount and who are already known; the proof may still be
-  // sealing (or was sealed early, while the name was on screen), and the slider unlocks once it is back.
+  // Review opens the moment Next is tapped, for sends and cash outs. The amount and who are already known; the
+  // proof may still be sealing (a send may have sealed early, while the name was on screen), and the slider
+  // unlocks once it is back. What only the plan knows (a cash out's exact fee, the bridge price) fills in then.
   const view = step === 'checking' ? null : plan;
-  if (step === 'review' || step === 'sending' || (step === 'checking' && mode === 'send')) {
+  const cashing = mode !== 'send';
+  if (step === 'review' || step === 'sending' || step === 'checking') {
     const order = view && 'fee' in view ? (view.crossChain ?? null) : null;
     const who = view ? ('payee' in view ? (view.link ? 'a claim link' : view.payee.label) : short(order?.recipient ?? view.to)) : asLink ? 'a claim link' : draftWho(raw);
     const cash = view && 'fee' in view ? view : null;
@@ -796,21 +797,25 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             {logo ? <Image source={logo} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
             <T size={16} tone="soft">
               {sym} {linkNow ? 'as' : 'to'} {who}
-              {order ? ` on ${order.destination.chain}` : ''}
+              {order ? ` on ${order.destination.chain}` : !view && dest ? ` on ${dest.chain}` : ''}
             </T>
           </View>
         </View>
         <View style={{ marginTop: 22, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
           <Line label={MONEY_SEND_LIVE ? "Mainnet" : "Network"} value={pot.net.name} />
-          {cash && <View style={{ paddingVertical: 12, gap: 5 }}>
-            <T size={13} tone="soft">Destination address</T>
-            <T size={14}>{order?.recipient ?? cash.to}</T>
-          </View>}
+          {cash || (!view && cashing) ? (
+            <View style={{ paddingVertical: 12, gap: 5 }}>
+              <T size={13} tone="soft">Destination address</T>
+              <T size={14}>{order?.recipient ?? cash?.to ?? raw.trim()}</T>
+            </View>
+          ) : null}
           {(() => {
             // A failed check already shows its reason below, so the card keeps to what the person is agreeing to.
             const rows: [string, string][] = [];
             if (payNote) rows.push(['For', payNote]);
-            rows.push(['Fee', cash ? `${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})` : 'Free']);
+            if (cash) rows.push(['Fee', `${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})`]);
+            else if (!cashing) rows.push(['Fee', 'Free']);
+            else if (cashBps?.pool === pot.net.pool) rows.push(['Fee', cashBps.bps > 0 ? feePercent(cashBps.bps) : 'No fee']);
             if (order) rows.push(['Network fee', `About $${order.feeUsd.toFixed(2)}`]);
             if (order) rows.push(['They get', `About ${two(BigInt(order.receive.amountRaw), order.destination.decimals)} ${order.destination.symbol}`]);
             else if (cash) rows.push(['They get', `${two(cash.fee.receives, pot.token.decimals)} ${sym}`]);
@@ -854,7 +859,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           </T>
         ) : null}
         <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
-          {cash
+          {cash || (!view && cashing)
             ? 'The amount and address are public. That it came from you is not.'
             : linkNow
               ? 'Only you and whoever opens the link can see it'

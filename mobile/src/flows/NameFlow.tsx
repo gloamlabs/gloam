@@ -17,7 +17,7 @@ import { formatUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { LineLoader, Waiting } from '@/components/Loaders';
+import { LineLoader } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { Segmented } from '@/components/Segmented';
 import { SlideToConfirm } from '@/components/Slide';
@@ -56,6 +56,8 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
   const [problem, setProblem] = useState<string | null>(null);
   const [result, setResult] = useState<NameResult | null>(null);
   const [denied, setDenied] = useState(0);
+  // Bumped when a claim fails, so the slider comes back to the start.
+  const [fails, setFails] = useState(0);
 
   // Spaces are left out of the name. The field is uncontrolled so fast typing never drops a letter.
   const name = cleanName(typed.replace(/\s/g, ''));
@@ -130,6 +132,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
+        setFails((n) => n + 1);
         setStep('review');
       },
     );
@@ -224,16 +227,10 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
     );
   }
 
-  if (step === 'checking') {
-    return (
-      <Tray title="" stepKey="checking" onClose={onClose} locked>
-        <Waiting label="Sealing the claim" note="On this phone, a few seconds" />
-      </Tray>
-    );
-  }
-
-  if ((step === 'review' || step === 'claiming') && plan) {
-    const q = plan.quote;
+  // Review opens at once on the quote, the slider locked with the seal turning while the claim is sealed.
+  if ((step === 'checking' && quote) || ((step === 'review' || step === 'claiming') && plan)) {
+    const view = step === 'checking' ? null : plan;
+    const q = (view?.quote ?? quote) as NameQuote;
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'claiming' ? undefined : () => setStep('pick')} locked={step === 'claiming'}>
         <View style={{ alignItems: 'center', paddingTop: 14, gap: 6 }}>
@@ -244,10 +241,9 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
         </View>
         <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
           <Line label="Price" value={`${two(q.price, 18)} GLOAM`} />
-          <Line label="Fee" value={`${two(q.noteWei - q.price, 18)} GLOAM (${feePercent(q.feeBps)})`} />
-          <Line label="Checked" value={plan.dryRun.ok ? (plan.mode === 'split' ? 'Step one goes through' : `Goes through on ${plan.net.name}`) : 'Would fail'} last />
+          <Line label="Fee" value={`${two(q.noteWei - q.price, 18)} GLOAM (${feePercent(q.feeBps)})`} last />
         </View>
-        {plan.mode === 'split' ? (
+        {view?.mode === 'split' ? (
           <T size={12} tone="faint" style={{ marginTop: 10, textAlign: 'center', paddingHorizontal: 8 }}>
             This sets the amount aside first, then claims. Two steps, about a minute.
           </T>
@@ -264,13 +260,14 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
             {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
           </T>
         ) : null}
-        {step === 'claiming' ? (
-          <Waiting inline label={`${plan.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`}`} />
-        ) : plan.dryRun.ok ? (
+        {!view || view.dryRun.ok ? (
           <SlideToConfirm
-            key={denied}
+            key={`${denied}-${fails}`}
             label="Slide to claim"
+            sealing={!view}
+            working={step === 'claiming' ? (view?.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`) : undefined}
             onDone={async () => {
+              if (!plan) return;
               if (prefs.faceId && !(await confirmWithBiometrics(`Claim @${q.name}`))) {
                 setDenied((d) => d + 1);
                 return;

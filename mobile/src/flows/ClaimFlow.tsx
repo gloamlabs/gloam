@@ -3,6 +3,12 @@
  * money on. The phone reads the link, checks the vault (landed, not claimed),
  * proves moving all of it to a fresh note only this account knows, and
  * dry-runs that, before the slide. Sending happens only with MONEY_SEND_LIVE on.
+ *
+ * Optimistic: opening a link is asking to claim it, so the proof starts as soon
+ * as the link reads as claimable. The slider is there at once, locked with the
+ * seal turning, and unlocks when the proof is back. Nothing moves until the
+ * slide. A proof older than FRESH_MS is made again inside the claim, and one
+ * that failed is never sent twice.
  */
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
@@ -33,7 +39,13 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
-type Step = 'paste' | 'scan' | 'reading' | 'show' | 'checking' | 'review' | 'claiming' | 'checked' | 'done';
+type Step = 'paste' | 'scan' | 'reading' | 'show' | 'claiming' | 'checked' | 'done';
+
+const FRESH_MS = 45_000;
+// Clock reads kept out of the component body.
+const stamp = () => Date.now();
+const stale = (at: number) => Date.now() - at > FRESH_MS;
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A token amount, two decimals, cut down; dust shows as <0.01. */
 function two(v: bigint, decimals: number): string {
@@ -59,8 +71,14 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
   const [pasted, setPasted] = useState(0);
   const [info, setInfo] = useState<ClaimInfo | null>(null);
   const [plan, setPlan] = useState<SecurePlan | null>(null);
+  const [planAt, setPlanAt] = useState(0);
+  // The proof couldn't be made, or the dry run says it would fail: Try again instead of the slider.
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [denied, setDenied] = useState(0);
+  // Bumped when a claim fails, so the slider comes back to the start.
+  const [fails, setFails] = useState(0);
 
   useEffect(() => {
     if (step !== 'reading' || !readClaim) return;
@@ -68,7 +86,10 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
     readClaim(text).then(
       (got) => {
         if (!live) return;
+        // A new link: the last one's proof is of no use to it.
         setInfo(got);
+        setPlan(null);
+        setFailed(false);
         setStep('show');
       },
       (e) => {
@@ -82,31 +103,44 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
     };
   }, [step, Boolean(readClaim)]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const claimable = step === 'show' && info?.state === 'ready' && info.onPhone && Boolean(planClaim);
+  const needsPlan = claimable && !plan && !failed;
   useEffect(() => {
-    if (step !== 'checking' || !info || !planClaim) return;
+    if (!needsPlan || !info || !planClaim) return;
     let live = true;
     planClaim(info).then(
       (made) => {
         if (!live) return;
         setPlan(made);
-        setProblem(made.dryRun.ok ? null : (made.dryRun.detail ?? 'The network says this would fail.'));
-        setStep('review');
+        setPlanAt(stamp());
+        if (!made.dryRun.ok) {
+          setProblem(made.dryRun.detail ?? 'The network says this would fail.');
+          setFailed(true);
+        }
       },
       (e) => {
         if (!live) return;
-        setProblem(e instanceof Error ? e.message : String(e));
-        setStep('show');
+        setProblem(message(e));
+        setFailed(true);
       },
     );
     return () => {
       live = false;
     };
-  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [needsPlan, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (step !== 'claiming' || !plan || !claim) return;
+    if (step !== 'claiming' || !plan || !claim || !info || !planClaim) return;
     let live = true;
-    claim(plan).then(
+    (async () => {
+      // A proof left waiting too long is made again here, behind the same slide.
+      let use = plan;
+      if (stale(planAt)) {
+        use = await planClaim(info);
+        if (!use.dryRun.ok) throw new Error(use.dryRun.detail ?? 'The network says this would fail.');
+      }
+      await claim(use);
+    })().then(
       () => {
         if (!live) return;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -114,8 +148,11 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
       },
       (e) => {
         if (!live) return;
-        setProblem(e instanceof Error ? e.message : String(e));
-        setStep('review');
+        // Never the same proof twice: drop it, and a new one starts on the claim screen.
+        setProblem(message(e));
+        setPlan(null);
+        setFails((n) => n + 1);
+        setStep('show');
       },
     );
     return () => {
@@ -249,10 +286,11 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
     );
   }
 
-  if (step === 'show' || step === 'checking') {
+  if (step === 'show' || step === 'claiming') {
     const blocked = info.state !== 'ready';
+    const claiming = step === 'claiming';
     return (
-      <Tray title="Claim a link" stepKey="show" onClose={onClose} onBack={step === 'checking' ? undefined : () => setStep('paste')} locked={step === 'checking'}>
+      <Tray title="Claim a link" stepKey="show" onClose={onClose} onBack={claiming ? undefined : () => setStep('paste')} locked={claiming}>
         {header}
         {info.state === 'claimed' ? (
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginTop: 14 }}>
@@ -266,64 +304,47 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginTop: 14 }}>
             {problem}
           </T>
-        ) : null}
+        ) : denied > 0 ? (
+          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginTop: 14 }}>
+            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
+          </T>
+        ) : (
+          <T size={13} tone="soft" style={{ textAlign: 'center', marginTop: 14, paddingHorizontal: 12 }}>
+            Free. It moves to a note only you can spend.
+          </T>
+        )}
         <View style={{ marginTop: 20 }}>
-          {step === 'checking' ? (
-            <Waiting inline label="Sealing it on your phone" />
-          ) : blocked ? (
+          {blocked ? (
             <Button label={info.state === 'pending' ? 'Check again' : 'Done'} kind="secondary" onPress={() => (info.state === 'pending' ? setStep('reading') : onClose())} />
-          ) : (
+          ) : failed ? (
             <Button
-              label="Claim"
+              label="Try again"
+              kind="secondary"
               onPress={() => {
                 setProblem(null);
-                setStep('checking');
+                setPlan(null);
+                setFailed(false);
+                setTries((n) => n + 1);
+              }}
+            />
+          ) : (
+            <SlideToConfirm
+              key={`${denied}-${fails}`}
+              label="Slide to claim"
+              sealing={!plan}
+              working={claiming ? 'Claiming privately' : undefined}
+              onDone={async () => {
+                if (!plan) return;
+                if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
+                  setDenied((d) => d + 1);
+                  return;
+                }
+                setProblem(null);
+                setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
               }}
             />
           )}
         </View>
-      </Tray>
-    );
-  }
-
-  if ((step === 'review' || step === 'claiming') && plan) {
-    return (
-      <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'claiming' ? undefined : () => setStep('show')} locked={step === 'claiming'}>
-        {header}
-        <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-          <Line label="Fee" value="Free" />
-          <Line label="Checked" value={plan.dryRun.ok ? `Goes through on ${info.net.name}` : 'Would fail'} last />
-        </View>
-        <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 14, paddingHorizontal: 12 }}>
-          It moves to a note only you can spend.
-        </T>
-        {problem ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
-            {problem}
-          </T>
-        ) : denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        {step === 'claiming' ? (
-          <Waiting inline label="Claiming privately" />
-        ) : plan.dryRun.ok ? (
-          <SlideToConfirm
-            key={denied}
-            label="Slide to claim"
-            onDone={async () => {
-              if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
-                setDenied((d) => d + 1);
-                return;
-              }
-              setProblem(null);
-              setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
-            }}
-          />
-        ) : (
-          <Button label="Back" kind="secondary" onPress={() => setStep('show')} />
-        )}
       </Tray>
     );
   }
@@ -364,19 +385,5 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
         <Button label="Done" onPress={onClose} />
       </View>
     </Tray>
-  );
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14} style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </T>
-    </View>
   );
 }

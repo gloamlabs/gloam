@@ -2,7 +2,9 @@
  * On the receipt of a claim link this phone sent (real money): the link again,
  * whether anyone claimed it, and taking it back while nobody has. Taking back
  * moves the whole payment to a fresh note only this account knows; sending it
- * happens only with MONEY_SEND_LIVE on.
+ * happens only with MONEY_SEND_LIVE on. Take back brings the slider up at once,
+ * locked with the seal turning while the proof is made; the taking back itself
+ * shows in the slider too.
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -12,7 +14,6 @@ import { Share, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { OnTheWebNotice } from '@/components/OnTheWebNotice';
-import { Waiting } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { MONEY_SEND_LIVE } from '@/data/flags';
@@ -34,7 +35,7 @@ const STATE_TEXT: Record<SentLink['state'], string> = {
   pending: 'On its way',
 };
 
-export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (busy: boolean) => void }) {
+export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onBusy?: (busy: boolean) => void; onState?: (state: SentLink['state']) => void }) {
   const p = usePalette();
   const { prefs } = useSession();
   const { sentLink, planTakeBack, claim } = useMoney();
@@ -44,6 +45,8 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [denied, setDenied] = useState(0);
+  // Bumped when taking back fails, so the slider comes back to the start.
+  const [fails, setFails] = useState(0);
 
   useEffect(() => {
     if (!sentLink) return;
@@ -88,6 +91,7 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
+        setFails((n) => n + 1);
         setStep('confirm');
       },
     );
@@ -96,10 +100,17 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
     };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The receipt's headline follows the link: taken back reads as such.
+  const state = link?.state;
+  useEffect(() => {
+    if (state) onState?.(state);
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const busy = step === 'checking' || step === 'taking';
   // The receipt tray stays shut while it works: closed midway, the result would be lost and a second try could follow.
   useEffect(() => onBusy?.(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!link) return null;
+  const sliding = link.state === 'open' && (step === 'checking' || step === 'confirm' || step === 'taking');
 
   return (
     <View style={{ marginTop: 16, gap: 10 }}>
@@ -138,12 +149,12 @@ export function SentLinkPanel({ moveId, onBusy }: { moveId: string; onBusy?: (bu
           {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
         </T>
       ) : null}
-      {busy ? (
-        <Waiting inline label={step === 'checking' ? 'Sealing it on your phone' : 'Taking it back privately'} />
-      ) : step === 'confirm' && link.state === 'open' ? (
+      {sliding ? (
         <SlideToConfirm
-          key={denied}
+          key={`${denied}-${fails}`}
           label="Slide to take it back"
+          sealing={step === 'checking'}
+          working={step === 'taking' ? 'Taking it back privately' : undefined}
           onDone={async () => {
             if (prefs.faceId && !(await confirmWithBiometrics('Take back this link'))) {
               setDenied((d) => d + 1);

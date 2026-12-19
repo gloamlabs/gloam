@@ -14,37 +14,18 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import Svg, { Circle } from 'react-native-svg';
 
 import { Icon } from '@/components/Icon';
+import { KnobSeal, PILL_H, PILL_KNOB } from '@/components/Loaders';
 import { T } from '@/components/T';
 import { motion, usePalette } from '@/theme';
 
-const H = 56;
-const KNOB = 48;
+// The same shape as the SealPill, so a wait in a slider's place doesn't jump.
+const H = PILL_H;
+const KNOB = PILL_KNOB;
 const PAD = (H - KNOB) / 2;
 const SWEEP = 140;
 const SEALING = 'Sealing on your phone';
-
-/** The seal in the knob while the proof is made: one green arc turning, small enough to sit where the arrow goes. */
-function KnobSeal({ color }: { color: string }) {
-  const turn = useSharedValue(0);
-  const still = useReducedMotion();
-  useEffect(() => {
-    if (still) return;
-    turn.set(withRepeat(withTiming(360, { duration: 1100, easing: Easing.linear }), -1));
-  }, [still, turn]);
-  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }));
-  const r = 9;
-  return (
-    <Animated.View style={[{ width: 22, height: 22 }, spin]}>
-      <Svg width={22} height={22}>
-        <Circle cx={11} cy={11} r={r} stroke={color} strokeOpacity={0.25} strokeWidth={2.5} fill="none" />
-        <Circle cx={11} cy={11} r={r} stroke={color} strokeWidth={2.5} fill="none" strokeDasharray={`${r * 1.9} ${r * 4.4}`} strokeLinecap="round" />
-      </Svg>
-    </Animated.View>
-  );
-}
 
 /** "Slide to send" is an instruction for fingers; a screen reader names the action itself: "Send". */
 function spoken(label: string) {

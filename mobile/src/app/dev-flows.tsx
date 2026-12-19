@@ -16,6 +16,7 @@ import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
+import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { LiveSendFlow } from '@/flows/LiveSendFlow';
 import { NameFlow } from '@/flows/NameFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
@@ -34,7 +35,7 @@ import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
 import { usePalette } from '@/theme';
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait';
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -181,13 +182,19 @@ function fakeMoney(gloamUnits: string) {
       await wait(800);
       if (!text.includes('/c#')) throw new Error('Preview: try gloam.trade/c#abc, or end it in claimed or pending.');
       const state = text.endsWith('claimed') ? 'claimed' : text.endsWith('pending') ? 'pending' : 'ready';
-      return { net: rh, token: usdg, amountWei: parseUnits('25', 6), note: 'Lunch on me', received: {}, state };
+      return { net: rh, token: usdg, amountWei: parseUnits('25', 6), note: 'Lunch on me', received: {}, state, onPhone: true };
     },
     planClaim: async () => {
-      await wait(1500);
+      await wait(3500);
       return { net: rh, dryRun: { ok: true, detail: null } };
     },
     claim: async () => wait(1500),
+    // A claim link this phone sent that nobody has used yet, to take back.
+    sentLink: async () => (await wait(300), { note: {}, net: rh, url: 'https://www.gloam.trade/c#previewTakeBack', state: 'open' }),
+    planTakeBack: async () => {
+      await wait(3500);
+      return { net: rh, dryRun: { ok: true, detail: null } };
+    },
   };
 }
 
@@ -214,6 +221,7 @@ export default function DevFlows() {
     { key: 'link-request', label: 'Opened from a request link' },
     { key: 'link-open', label: 'Request link, no amount' },
     { key: 'link-claim', label: 'Opened from a claim link' },
+    { key: 'takeback', label: 'Take back a link' },
     { key: 'backup', label: 'Back up, with a passkey' },
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
     { key: 'addphone', label: 'Add this phone' },
@@ -258,6 +266,11 @@ export default function DevFlows() {
         <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef', signMessage: async () => ({ r: hex(32), s: hex(32) }) }}>
           <AddPhoneTray onClose={close} />
         </AuthPreview>
+      ) : null}
+      {open === 'takeback' ? (
+        <Tray title="Receipt" stepKey="takeback" onClose={close}>
+          <SentLinkPanel moveId="pay-preview" />
+        </Tray>
       ) : null}
       {open === 'wait' ? (
         <Tray title="" stepKey="wait" onClose={close} locked>

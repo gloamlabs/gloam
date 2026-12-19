@@ -20,7 +20,7 @@ import { formatUnits, parseUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
-import { LineLoader, Orbit, Waiting } from '@/components/Loaders';
+import { LineLoader, Orbit } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -70,6 +70,8 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
   const [plan, setPlan] = useState<SwapPlan | null>(null);
   const [result, setResult] = useState<SwapResult | null>(null);
   const [denied, setDenied] = useState(0);
+  // Bumped when a swap fails, so the slider comes back to the start.
+  const [fails, setFails] = useState(0);
 
   // What there is to swap: pots on networks where swaps run, each with the coins it can go to.
   // Read once: both functions are rebuilt on every balance refresh, and a re-read would reset the pick.
@@ -172,6 +174,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
+        setFails((n) => n + 1);
         setStep('review');
       },
     );
@@ -331,16 +334,11 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
     );
   }
 
-  if (step === 'checking') {
-    return (
-      <Tray title="" stepKey="checking" onClose={onClose} locked>
-        <Waiting label="Sealing the swap" note="On this phone, a few seconds" />
-      </Tray>
-    );
-  }
-
-  if ((step === 'review' || step === 'swapping') && plan) {
-    const gets = plan.swap ? BigInt(plan.swap.amountOut) : plan.quote.amountOut;
+  // Review opens at once on the quote, the slider locked with the seal turning while the swap is sealed.
+  if ((step === 'checking' && quote) || ((step === 'review' || step === 'swapping') && plan)) {
+    const view = step === 'checking' ? null : plan;
+    const q = (view?.quote ?? quote) as SwapQuoteView;
+    const gets = view?.swap ? BigInt(view.swap.amountOut) : q.amountOut;
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'swapping' ? undefined : () => setStep('amount')} locked={step === 'swapping'}>
         <View style={{ alignItems: 'center', paddingTop: 14, gap: 6 }}>
@@ -352,12 +350,17 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           </T>
         </View>
         <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-          <Line label="You give" value={`${two(plan.amountWei, pot.token.decimals)} ${sym}`} />
-          <Line label="Fee" value={`${feePercent(plan.quote.feeBps)} vault fee, plus the pool's`} />
-          {plan.quote.impactBps != null && plan.quote.impactBps >= 50 ? <Line label="Price impact" value={`${(plan.quote.impactBps / 100).toFixed(2)}%`} /> : null}
-          <Line label="Checked" value={plan.dryRun.ok ? (plan.mode === 'split' ? 'Step one goes through' : `Goes through on ${pot.net.name}`) : 'Would fail'} last />
+          <Line label="You give" value={`${two(view?.amountWei ?? amount, pot.token.decimals)} ${sym}`} />
+          {q.impactBps != null && q.impactBps >= 50 ? (
+            <>
+              <Line label="Fee" value={`${feePercent(q.feeBps)} vault fee, plus the pool's`} />
+              <Line label="Price impact" value={`${(q.impactBps / 100).toFixed(2)}%`} last />
+            </>
+          ) : (
+            <Line label="Fee" value={`${feePercent(q.feeBps)} vault fee, plus the pool's`} last />
+          )}
         </View>
-        {plan.mode === 'split' ? (
+        {view?.mode === 'split' ? (
           <T size={12} tone="faint" style={{ marginTop: 10, textAlign: 'center', paddingHorizontal: 8 }}>
             This sets the amount aside first, then swaps it. Two steps, about a minute.
           </T>
@@ -374,13 +377,14 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
             {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
           </T>
         ) : null}
-        {step === 'swapping' ? (
-          <Waiting inline label={plan.mode === 'split' ? 'Setting it aside, then swapping' : 'Swapping privately'} />
-        ) : plan.dryRun.ok ? (
+        {!view || view.dryRun.ok ? (
           <SlideToConfirm
-            key={denied}
+            key={`${denied}-${fails}`}
             label="Slide to swap"
+            sealing={!view}
+            working={step === 'swapping' ? (view?.mode === 'split' ? 'Setting it aside, then swapping' : 'Swapping privately') : undefined}
             onDone={async () => {
+              if (!plan) return;
               if (prefs.faceId && !(await confirmWithBiometrics('Confirm this swap'))) {
                 setDenied((d) => d + 1);
                 return;

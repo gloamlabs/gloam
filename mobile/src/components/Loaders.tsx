@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { View, type DimensionValue, type ViewStyle } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { Easing, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
 import { Button } from '@/components/Button';
@@ -12,6 +12,7 @@ import { usePalette } from '@/theme';
  *  - under half a second: nothing;
  *  - a screen's first read (balance, activity): Skeleton shapes where the content will sit, no words;
  *  - a few seconds (a proof, a sign-in, a backup): Waiting, one short line over a running line;
+ *    where a button or a slider was, SealPill: the slider's shape, a seal turning in the knob;
  *  - minutes (money crossing chains): Orbit with an Elapsed clock.
  * DotMatrix stays for the welcome screen, where it is the picture, not a wait.
  */
@@ -57,6 +58,68 @@ export function SkeletonRows({ count = 3 }: { count?: number }) {
   );
 }
 
+/** The seal: one green arc turning, small enough to sit in a slider's knob. Still with Reduce Motion on. */
+export function KnobSeal({ color }: { color: string }) {
+  const turn = useSharedValue(0);
+  const still = useReducedMotion();
+  useEffect(() => {
+    if (still) return;
+    turn.set(withRepeat(withTiming(360, { duration: 1100, easing: Easing.linear }), -1));
+  }, [still, turn]);
+  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }));
+  const r = 9;
+  return (
+    <Animated.View style={[{ width: 22, height: 22 }, spin]}>
+      <Svg width={22} height={22}>
+        <Circle cx={11} cy={11} r={r} stroke={color} strokeOpacity={0.25} strokeWidth={2.5} fill="none" />
+        <Circle cx={11} cy={11} r={r} stroke={color} strokeWidth={2.5} fill="none" strokeDasharray={`${r * 1.9} ${r * 4.4}`} strokeLinecap="round" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+export const PILL_H = 56;
+export const PILL_KNOB = 48;
+const PILL_PAD = (PILL_H - PILL_KNOB) / 2;
+const SWEEP = 140;
+
+/**
+ * Work happening where a button or a slider stood: the slider's own shape, the
+ * seal turning in its knob, the words in the track and a soft light sweeping
+ * across. Same size as the slider and the buttons, so nothing jumps.
+ */
+export function SealPill({ label }: { label: string }) {
+  const p = usePalette();
+  const still = useReducedMotion();
+  const [w, setW] = useState(0);
+  const sweep = useSharedValue(0);
+  useEffect(() => {
+    if (!still) sweep.set(withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.quad) }), -1));
+  }, [still, sweep]);
+  const light = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(sweep.value, [0, 1], [-SWEEP, w]) }] }));
+  return (
+    <View
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+      accessibilityState={{ busy: true }}
+      style={{ height: PILL_H, borderRadius: PILL_H / 2, backgroundColor: p.surface, justifyContent: 'center', overflow: 'hidden' }}>
+      {w && !still ? (
+        <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, width: SWEEP, borderRadius: PILL_H / 2, backgroundColor: p.sealSoft, opacity: 0.9 }, light]} />
+      ) : null}
+      <View pointerEvents="none" style={{ position: 'absolute', left: PILL_KNOB + PILL_PAD * 2, right: PILL_PAD * 4, alignItems: 'center' }}>
+        <T size={16} weight="medium" tone="soft" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} announce>
+          {label}
+        </T>
+      </View>
+      <View style={{ position: 'absolute', left: PILL_PAD, width: PILL_KNOB, height: PILL_KNOB, borderRadius: PILL_KNOB / 2, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+        <KnobSeal color={p.seal} />
+      </View>
+    </View>
+  );
+}
+
 /** A hairline with a short segment running along it. With Reduce Motion on, the segment rests in the middle and breathes. */
 export function LineLoader({ style }: { style?: ViewStyle }) {
   const p = usePalette();
@@ -87,7 +150,7 @@ export function LineLoader({ style }: { style?: ViewStyle }) {
 /**
  * The wait: what is happening in one short line, over a running line. Past `slowAfter` it says
  * the wait is long, so nothing looks stuck, and offers `action` (a way out) when there is one.
- * `inline` is the small form that stands where a button was.
+ * `inline` is the small form that stands where a button or a slider was: the SealPill.
  */
 export function Waiting({
   label,
@@ -117,11 +180,13 @@ export function Waiting({
   }, [slowAfter, label]);
   if (inline) {
     return (
-      <View style={{ gap: 12, paddingVertical: 14 }}>
-        <T size={14} tone="soft" style={{ textAlign: 'center' }} announce>
-          {slow ? `${label}. ${slowNote}` : label}
-        </T>
-        <LineLoader />
+      <View style={{ gap: 10 }}>
+        <SealPill label={label} />
+        {slow ? (
+          <T size={13} tone="faint" style={{ textAlign: 'center' }} announce>
+            {slowNote}
+          </T>
+        ) : null}
       </View>
     );
   }
