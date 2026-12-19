@@ -6,6 +6,7 @@ import { useAuth } from '@/auth/Auth';
 import { TURNKEY_LIVE } from '@/auth/config';
 import { MONEY_LIVE } from '@/data/mode';
 import { ALL } from '@/data/networks';
+import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { useSession } from '@/session';
 
@@ -49,6 +50,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   if (snapshot && !saved) save(undefined);
 
   const money = useMoney();
+  const chains = useChains();
   // Real money never starts from the sample history.
   const empty = TURNKEY_LIVE || MONEY_LIVE || !onboarded || fresh;
   const [book, setBook] = useState<Book>(() => opening(empty));
@@ -74,8 +76,10 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Activity>(() => {
     if (MONEY_LIVE) {
       // The vaults' answer (src/money): coins by symbol across networks, networks by name.
-      const coinBalance = (symbol: string) => money.holdings.filter((h) => h.symbol === symbol).reduce((s, h) => s + h.usd, 0);
-      const balanceOn = (net: string) => money.holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + h.usd, 0);
+      // The vaults' answer (src/money) and the Solana and Starknet accounts' (src/money/chains).
+      const rows = balanceRows(money.holdings, chains.holdings);
+      const coinBalance = (symbol: string) => rows.filter((h) => h.symbol === symbol).reduce((s, h) => s + h.usd, 0);
+      const balanceOn = (net: string) => rows.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + h.usd, 0);
       // History from the backup (and payments on their way), with anything made on this phone on top.
       const ids = new Set(book.moves.map((m) => m.id));
       const moves = [...book.moves, ...money.moves.filter((m) => !ids.has(m.id))];
@@ -87,7 +91,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     };
     const balanceOn = (net: string) => holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + coinBalance(h.symbol), 0);
     return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
-  }, [book, record, saved, money.holdings, money.moves]);
+  }, [book, record, saved, money.holdings, money.moves, chains.holdings]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -11,6 +11,7 @@ import { AuthSync } from '@/auth/AuthSync';
 import { TabBar } from '@/components/TabBar';
 import { MoneyProvider } from '@/money/MoneyProvider';
 import { ChainsHost } from '@/money/chains/ChainsHost';
+import { ChainsProvider } from '@/money/chains/ChainsProvider';
 import { ProverHost } from '@/money/prover/ProverHost';
 import { PeopleProvider } from '@/people';
 import { LockGate } from '@/security/LockGate';
@@ -49,6 +50,7 @@ export default function RootLayout() {
         <AuthProvider>
           <SessionProvider>
             <MoneyProvider>
+              <ChainsProvider>
               <PhoneProvider><ActivityProvider>
                 <PeopleProvider>
                   <LockGate>
@@ -56,6 +58,7 @@ export default function RootLayout() {
                   </LockGate>
                 </PeopleProvider>
               </ActivityProvider></PhoneProvider>
+              </ChainsProvider>
             </MoneyProvider>
           </SessionProvider>
         </AuthProvider>

@@ -10,6 +10,7 @@ import { holdings } from '@/data/mock';
 import { WEB_TOOLS } from '@/data/flags';
 import { MONEY_LIVE } from '@/data/mode';
 import { networkNamed } from '@/data/networks';
+import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { PQ_COPY } from '@/money/pq';
 import { SWAPS_ON_PHONE } from '@/money/swap';
@@ -25,9 +26,10 @@ type Row = { key: string; symbol: string; name: string; network: string; logo: n
  */
 function useRows(): Row[] {
   const money = useMoney();
+  const chains = useChains();
   const { coinBalance } = useActivity();
   if (MONEY_LIVE) {
-    return money.holdings
+    return balanceRows(money.holdings, chains.holdings)
       .filter((h) => h.usd > 0)
       .sort((a, b) => b.usd - a.usd)
       .map((h) => ({ key: `${h.network}:${h.vault}:${h.symbol}`, symbol: h.symbol, name: h.symbol, network: h.network, logo: tokenLogo(h.symbol), usd: h.usd, old: h.vault === 'old' }));

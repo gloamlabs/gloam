@@ -8,7 +8,8 @@ import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { ALL, useActivity } from '@/activity';
-import { PRIVATE_NETWORKS } from '@/data/networks';
+import { ACCOUNT_NETWORKS, PRIVATE_NETWORKS } from '@/data/networks';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { usePalette } from '@/theme';
 
 export { ALL };
@@ -53,7 +54,10 @@ export function NetworkList({ value, onPick }: { value: string; onPick: (n: stri
 export function NetworkTray({ value, sealed, onPick, onClose, balances }: { balances?: Partial<Record<string, number>>; value: string; sealed: boolean; onPick: (n: string) => void; onClose: () => void }) {
   const p = usePalette();
   const { balanceOn } = useActivity();
-  const rows = [{ name: ALL, logo: null as number | null }, ...PRIVATE_NETWORKS.map((n) => ({ name: n.name, logo: n.logo as number | null }))];
+  const chains = useChains();
+  const open = new Set<string>(chains.accounts.map((a) => (a.chain === 'solana' ? 'Solana' : 'Starknet')));
+  const nets = [...PRIVATE_NETWORKS, ...ACCOUNT_NETWORKS.filter((n) => open.has(n.name) && !PRIVATE_NETWORKS.some((x) => x.name === n.name))];
+  const rows = [{ name: ALL, logo: null as number | null }, ...nets.map((n) => ({ name: n.name, logo: n.logo as number | null }))];
   return (
     <Tray title="Network" stepKey="network" onClose={onClose}>
       <View style={{ marginTop: 8 }}>

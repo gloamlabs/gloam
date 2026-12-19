@@ -24,6 +24,8 @@ import { BackupTray, Words } from '@/flows/BackupTray';
 import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
+import { ChainsTray } from '@/flows/ChainsTray';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
 import { Avatar, Face } from '@/flows/SendFlow';
 import { personLabel, usePeople } from '@/people';
@@ -42,7 +44,7 @@ import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { ease, motion, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -71,6 +73,9 @@ export default function Settings() {
   const [copied, setCopied] = useState(false);
   const people = usePeople();
   const money = useMoney();
+  const chains = useChains();
+  // Solana and Starknet accounts open in the phone app's own engine (money/chains), beside a ready wallet.
+  const liveChains = MONEY_LIVE && Platform.OS !== 'web' && money.status === 'ready';
   // With real money on and no @name yet: claim one here, paid privately (not in the store apps, see SELLS_NAMES).
   // Paused while balances move to the post-quantum vaults, as on gloam.trade (money/nameClaim NAME_CLAIMS_OPEN).
   const canClaim = NAME_CLAIMS_OPEN && SELLS_NAMES && MONEY_LIVE && money.status === 'ready' && !money.name && Boolean(money.planName);
@@ -157,7 +162,10 @@ export default function Settings() {
         <Section title="Payments">
           {phone && <Row icon="globe" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
-          <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+          <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={!liveChains && process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+          {liveChains ? (
+            <Row icon="globe" title="Solana and Starknet" value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+          ) : null}
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
             <Row icon="globe" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
           ) : null}
@@ -244,6 +252,7 @@ export default function Settings() {
       {open === 'face' ? <FaceTray onClose={() => setOpen(null)} /> : null}
       {open === 'people' ? <PeopleTray onClose={() => setOpen(null)} /> : null}
       {open === 'delete' ? <DeleteAccountTray onClose={() => setOpen(null)} /> : null}
+      {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} /> : null}
       {open === 'name' ? (
         <NameFlow
           onClose={() => setOpen(null)}

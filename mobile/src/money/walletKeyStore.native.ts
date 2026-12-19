@@ -4,3 +4,5 @@ import { createNativeKeyStore } from './vault/keyStore.native';
 export const walletKeyStore = (owner: string) => createNativeKeyStore('gloam.wallet.keys.v1:' + owner.toLowerCase());
 /** An "Add this phone" request waiting for the browser (./addPhone). Outlives a switch to the browser. */
 export const pendingAddStore = (owner: string) => createNativeKeyStore('gloam.add-phone.pending.v1:' + owner.toLowerCase());
+/** Backup codes typed on this phone for Solana and Starknet private accounts (money/chains/codes), per account. */
+export const chainCodeStore = (owner: string) => createNativeKeyStore('gloam.chain-codes.v1:' + owner.toLowerCase());

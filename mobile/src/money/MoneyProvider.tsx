@@ -88,6 +88,7 @@ import {
   type SwapQuoteView,
   type SwapResult,
 } from './swap';
+import { solanaCodesIn } from './chains/keys';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -115,6 +116,12 @@ export type Money = {
   depositAddress: string | null;
   /** When the web last saved the backup (ms). */
   savedAt: number | null;
+  /**
+   * The Solana backup-code secrets (hex) the backup carries, by Gloam account
+   * address: in a backup keyed by a passkey only. They open those accounts' private
+   * Solana accounts (money/chains).
+   */
+  backupSolana?: { owner: string; secret: string }[];
   /** When this phone last finished reading the balance (ms), success or not; 0 before the first read. */
   readAt: number;
   error: string | null;
@@ -503,7 +510,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from) });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupSolana: solanaCodesIn(payload) });
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;

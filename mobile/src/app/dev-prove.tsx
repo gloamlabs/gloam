@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
 import { chains } from '@/money/chains';
+import { backupCodeFor, secretFromBackupCode, seedFromRoot } from '@/money/chains/keys';
 import { MONEY_NETWORKS, oldVaultNetwork } from '@/money/config';
 import { engine } from '@/money/engine';
 import { prove } from '@/money/prover';
@@ -93,13 +94,18 @@ export default function DevProve() {
     try {
       const t0 = Date.now();
       const pong = await chains.ping();
-      const seed = () => globalThis.crypto.getRandomValues(new Uint8Array(32));
-      const sol = await chains.solana.open('check-sol', seed());
+      // Throwaway accounts opened the way a typed backup code opens them (money/chains/keys); never kept or registered.
+      const typed = (chain: 'solana' | 'starknet') => {
+        const secret = secretFromBackupCode(backupCodeFor(globalThis.crypto.getRandomValues(new Uint8Array(16))));
+        if (!secret) throw new Error('A backup code did not read back');
+        return seedFromRoot(chain, secret, 'code');
+      };
+      const sol = await chains.solana.open('check-sol', typed('solana'));
       const t1 = Date.now();
       const sb = await chains.solana.balances('check-sol');
       const rows = await chains.solana.history('check-sol');
       const t2 = Date.now();
-      const sn = await chains.starknet.open('check-sn', seed());
+      const sn = await chains.starknet.open('check-sn', typed('starknet'));
       const nb = await chains.starknet.balances('check-sn');
       const t3 = Date.now();
       await Promise.all([chains.solana.close('check-sol'), chains.starknet.close('check-sn')]);

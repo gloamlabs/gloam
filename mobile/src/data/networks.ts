@@ -11,6 +11,7 @@ export const NETWORKS: Network[] = [
   { name: 'BNB Chain', logo: require('../../assets/chains/bnb.png'), asset: 'USDT or USDC' },
   { name: 'Elysium', logo: require('../../assets/chains/elysium.png'), asset: 'USDC' },
   { name: 'Solana', logo: require('../../assets/chains/solana.png'), asset: 'USDC' },
+  { name: 'Starknet', logo: require('../../assets/chains/starknet.png'), asset: 'USDC' },
   { name: 'Robinhood Chain', logo: require('../../assets/chains/robinhood.png'), asset: 'USDG' },
   { name: 'Tempo', logo: require('../../assets/chains/tempo.png'), asset: 'USDC.e' },
 ];
@@ -19,7 +20,10 @@ export const NETWORKS: Network[] = [
  * Where a private balance can sit. With real money on that is only the
  * networks the app has a pool on; Solana money comes in through Add instead.
  */
-export const PRIVATE_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => MONEY_NETWORKS.some((m) => m.name === n.name)) : NETWORKS;
+export const PRIVATE_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => MONEY_NETWORKS.some((m) => m.name === n.name)) : NETWORKS.filter((n) => n.name !== 'Starknet');
+
+/** Solana and Starknet: private accounts of their own (money/chains), listed once one is open on this phone. */
+export const ACCOUNT_NETWORKS: Network[] = NETWORKS.filter((n) => n.name === 'Solana' || n.name === 'Starknet');
 
 /** A private network by name; Base when it isn't one (a default saved before the list changed). */
 export function privateNetworkNamed(name: string): Network {

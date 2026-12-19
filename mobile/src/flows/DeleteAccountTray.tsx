@@ -14,6 +14,7 @@ import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { forgetPhone } from '@/lib/pairedView';
 import { passkeyKeys } from '@/money/passkey';
+import { keptCodes } from '@/money/chains/codes';
 import { walletKeys } from '@/money/walletKeys';
 import { keyStore } from '@/money/vault/keyStore';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -100,6 +101,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
       await forgetPhone(address.toLowerCase());
       await passkeyKeys.clear(address);
       await walletKeys.clear(address).catch(() => undefined);
+      await keptCodes.clear(address).catch(() => undefined);
     }
     onClose();
     if (!auth.live) await auth.signOut().catch(() => undefined);
