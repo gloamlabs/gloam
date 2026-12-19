@@ -11,7 +11,7 @@ import { PasskeyBackupError } from '@/money/passkey';
 import { WEB_APP_URL } from '@/money/pq';
 
 /** Never create a new backup or send a pasted address to a server. */
-export function WebBackupTray({ onClose, onSnapshot, onRestored }: { onClose: () => void; onSnapshot?: () => void; onRestored?: () => void }) {
+export function WebBackupTray({ onClose, onSnapshot, onRestored, onAddPhone }: { onClose: () => void; onSnapshot?: () => void; onRestored?: () => void; onAddPhone?: () => void }) {
   const money = useMoney();
   const [expected, setExpected] = useState('');
   const [error, report] = useState('');
@@ -52,6 +52,10 @@ export function WebBackupTray({ onClose, onSnapshot, onRestored }: { onClose: ()
           {expected && <T size={15} weight="medium">{shortTag(expected)}</T>}
           {!busy && <Button kind="secondary" label="Paste web Gloam address" onPress={paste} />}
           {!!expected && <Button label="Switch to passkey backup" busy={busy} onPress={restore} />}
+        </> : onAddPhone ? <>
+          <T size={15}>Bring that wallet here with a code from gloam.trade. This phone then has the same balance, address and history.</T>
+          <Button label="Add this phone" onPress={onAddPhone} />
+          {onSnapshot && <Button kind="secondary" label="View a read-only snapshot" onPress={onSnapshot} />}
         </> : <>
           <T size={15}>This build can’t unlock your web passkey. Open Gloam in your browser for the full balance, history and payments.</T>
           <Button label="Open gloam.trade" onPress={() => void Linking.openURL(WEB_APP_URL).catch(() => report('Couldn’t open the browser.'))} />

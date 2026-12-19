@@ -154,7 +154,7 @@ export default function Home() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
             <T size={14} tone="faint">{who.label}</T>
-            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.backupKey === 'passkey' ? 'Passkey backup' : 'Phone wallet'}</T> : null}
+            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.joined ? 'Synced with gloam.trade' : money.backupKey === 'passkey' ? 'Passkey backup' : 'Phone wallet'}</T> : null}
           </View>
         </Press>
 
@@ -172,14 +172,14 @@ export default function Home() {
             </View>
           </View>
         ) : null}
-        {phone && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
+        {phone && !money.joined && (money.backupKey === 'signature' || missing || stale || phone.linked) ? (
           <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
             <T size={15} tone="soft">{phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'}</T>
           </Press>
         ) : null}
-        {canUse && money.backupKey === 'signature' && (!phone || money.passkeyBackup) ? (
-          <Press onPress={() => setOpen('webbackup')} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <T size={15} tone="soft">Using a passkey on the web?</T>
+        {canUse && money.backupKey === 'signature' && !money.joined ? (
+          <Press onPress={() => setOpen(money.passkeyBackup ? 'webbackup' : 'addphone')} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <T size={15} tone="soft">Use Gloam on the web? Add this phone</T>
           </Press>
         ) : null}
         {auth.live && (missing || stale) ? (
@@ -409,7 +409,7 @@ export default function Home() {
       ) : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
-      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} /> : null}
+      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}

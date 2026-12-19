@@ -237,7 +237,7 @@ export default function Settings() {
 
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
-      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} /> : null}
+      {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'phrase' ? <PhraseTray faceId={s.prefs.faceId} onClose={() => setOpen(null)} /> : null}

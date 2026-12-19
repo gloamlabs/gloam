@@ -85,8 +85,8 @@ export default function History() {
         </Press>
       ) : MONEY_LIVE && moves.length > 0 ? (
         <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
-          {issue || (money.backupKey === 'signature'
-            ? 'To see your other wallet’s activity, pair in Settings → Wallet connection.'
+          {issue || (money.backupKey === 'signature' && !money.joined
+            ? 'Use Gloam on the web? Add this phone in Settings to see that wallet here.'
             : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
         </T>
       ) : null}
