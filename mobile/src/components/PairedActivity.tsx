@@ -5,7 +5,6 @@ import { linkStatus, clockText, dayText, quantityText } from '@/lib/pairedDispla
 import type { Entry, Line } from '@/lib/phoneProtocol';
 import { tokenLogo } from '@/money/tokenLogo';
 import { usePalette } from '@/theme';
-import { SmallAmount } from './Amount';
 import { Press } from './Press';
 import { T } from './T';
 
@@ -100,8 +99,6 @@ export function PairedRow({
             <T size={13} tone="soft">
               {item.symbol}
             </T>
-          ) : item.usd !== null && !hidden ? (
-            <SmallAmount value={item.usd} />
           ) : null}
         </View>
       </View>

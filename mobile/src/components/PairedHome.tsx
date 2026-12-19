@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 import { GLOAM_ORIGIN } from '@/money/config';
-import { Amount } from './Amount';
+import { Amount, SmallAmount } from './Amount';
 import { Glow } from './Glow';
 import { Icon } from './Icon';
 import { Press } from './Press';
@@ -209,7 +209,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
           ) : (
             <Press
               onPress={() => open('wallet')}
-              accessibilityLabel="Read only. Wallet and sync details"
+              accessibilityLabel={stale ? 'Read only. Saved balance. Wallet and sync details' : 'Read only. Wallet and sync details'}
               style={{
                 ...bar,
                 backgroundColor: p.surface,
@@ -219,7 +219,7 @@ export function PairedHome({ history = false }: { history?: boolean }) {
                 gap: 7,
               }}
             >
-              <Icon name="lock" size={18} color={p.text} />
+              <Icon name={stale ? 'clock' : 'lock'} size={18} color={p.text} />
               <T weight="medium" size={15} style={{ flexShrink: 1 }}>
                 Read only
               </T>
@@ -288,17 +288,10 @@ export function PairedHome({ history = false }: { history?: boolean }) {
                 Couldn’t open gloam.trade. Try again.
               </T>
             )}
-            {stale && (
-              <Press onPress={() => open('wallet')} style={{ paddingVertical: 10 }}>
-                <T size={14} tone="soft">
-                  Last update · {dayText(view.at, today)}, {clockText(view.at)}
-                </T>
-              </Press>
-            )}
             {!history && (
               <>
                 <View style={{ marginTop: 26, gap: 8 }}>
-                  <T tone="soft">Private balance</T>
+                  <T tone="soft">{stale ? 'Saved balance' : 'Private balance'}</T>
                   {!view ? (
                     <T>Loading balance…</T>
                   ) : total === null ? (
@@ -396,6 +389,9 @@ export function PairedHome({ history = false }: { history?: boolean }) {
             <T size={24} weight="medium">
               {hidden ? '••••' : quantityText(details.quantity)} {details.symbol}
             </T>
+            {'usd' in details && details.usd !== null && !hidden && (
+              <SmallAmount value={details.usd} />
+            )}
             {'kind' in details && linkStatus(details.kind) && <T size={15}>{linkExplanation(details.kind)}</T>}
             {'at' in details && clockText(details.at) !== '' && (
               <T tone="soft">
