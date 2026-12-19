@@ -4,7 +4,7 @@ import type { StellarAccess } from "../stellarAccess";
 import { display, execute, outcome, parseAmount, statement, type Intent, type Request, type SymbolName } from "./flow";
 import { selectNotes, maximum } from "./selection";
 import { newBackup, openKeys, recipient, type Keys } from "./keys";
-import { TEST_VAULT, vaultFor } from "./deployment";
+import { TEST_VAULT, type StellarVault } from "./deployment";
 import type { Note } from "./note";
 import type { RunProof } from "./prover";
 
@@ -43,8 +43,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const [to, setTo] = useState("");
   const [review, setReview] = useState<Intent | null>(null);
   const lock = useRef<AbortController | null>(null);
-  const pendingKey = (legacy: boolean) => "stellar.testnet.pending/" + vaultFor(legacy).contract + "/" + address;
-  const key = pendingKey(!!keys?.legacy);
+  const pendingKey = (vault: StellarVault) => "stellar.testnet.pending/" + vault.contract + "/" + address;
+  const key = pendingKey(keys?.vault ?? TEST_VAULT);
   const available = notes?.filter(n => n.asset === TEST_VAULT.assets[symbol]) ?? [];
   // Received payments their payer can still take back: not balance until secured.
   const incoming = wallet?.incoming.filter(n => n.asset === TEST_VAULT.assets[symbol]) ?? [];
@@ -91,7 +91,7 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
       const unlocked = keys ?? openKeys(address, entry);
       setKeys(unlocked); setEntry(""); setBackup("");
       if (unlocked.legacy) setMode("cash");
-      await reconcile(pendingKey(unlocked.legacy));
+      await reconcile(pendingKey(unlocked.vault));
       const restored = await statement(unlocked, signal);
       if (!signal.aborted) setWallet(restored);
     });

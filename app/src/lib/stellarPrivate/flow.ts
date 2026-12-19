@@ -4,7 +4,7 @@ import {
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
-import { TEST_VAULT, vaultFor } from "./deployment";
+import { TEST_VAULT, type StellarVault } from "./deployment";
 import { toWord } from "./field";
 import { recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
@@ -48,8 +48,7 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
-async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, legacy = false) {
-  const vault = vaultFor(legacy);
+async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, vault: StellarVault = TEST_VAULT) {
   // History is an unsigned read. Every operation that can be submitted
   // still needs the account's real sequence number.
   const address = validateAddress(source);
@@ -65,15 +64,15 @@ async function simulate(source: string, method: string, args: xdr.ScVal[] = [], 
 
 const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
 async function snapshot(keys: Keys, signal?: AbortSignal) {
-  const vault = vaultFor(keys.legacy);
+  const { vault } = keys;
   ensureActive(signal);
   const [network, health] = await Promise.all([rpcRead(() => server.getNetwork(), signal), rpcRead(() => server.getHealth(), signal)]);
   if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
     throw new WalletError("Stellar testnet is unavailable.");
   if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
-  const reader = sessions.get(keys) ?? historyReader(keys.legacy);
+  const reader = sessions.get(keys) ?? historyReader(vault);
   sessions.set(keys, reader);
-  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal, keys.legacy)).value, signal, keys.legacy ? undefined : recordBatch(server));
+  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal, vault)).value, signal, keys.legacy ? undefined : recordBatch(server));
   try {
     return await read();
   } catch (err) {
@@ -112,11 +111,13 @@ async function submit(request: Request, sign: SignTrust, method: "shield" | "sta
   const { keys: { address }, signal, progress, pending } = request;
   ensureActive(signal);
   progress("Checking " + method + " on testnet…");
-  const { sim, tx } = await simulate(address, method, args, signal, request.keys.legacy);
+  const { sim, tx } = await simulate(address, method, args, signal, request.keys.vault);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
-  // Test XLM only. Persistent payment rows include the full encrypted memo.
-  const feeLimit = method === "transfer" || method === "settle2" ? 20000000n
-    : method === "shield" || method === "unshield" ? 5000000n : 2500000n;
+  // Test XLM only. Persistent payment rows include the full encrypted memo, and the current vault
+  // keeps every new entry 120 days (the mainnet minimum), so a send pays about 3.3 test XLM of
+  // rent at testnet's rate on 20 December 2026, a shield or cash out about 0.6.
+  const feeLimit = method === "transfer" || method === "settle2" ? 60000000n
+    : method === "shield" || method === "unshield" ? 15000000n : 2500000n;
   if (BigInt(assembled.fee) > feeLimit || assembled.source !== address || assembled.operations.length !== 1)
     throw new WalletError("Unexpected testnet fee (" + display(BigInt(assembled.fee)) + " XLM) or operation. Nothing signed.");
   progress("Signing " + method + "…");
@@ -145,7 +146,7 @@ export async function execute(request: Request, sign: SignTrust) {
   const { address } = keys;
   const { amount } = intent;
   if (keys.legacy && intent.kind !== "cash") throw new WalletError("Previous vault is withdrawal only.");
-  const asset = vaultFor(keys.legacy).assets[intent.symbol];
+  const asset = keys.vault.assets[intent.symbol];
   if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? cap : assetLimit)) throw new WalletError("Invalid testnet amount or asset.");
   ensureActive(signal);
   progress("Checking vault history…");
@@ -174,7 +175,7 @@ export async function execute(request: Request, sign: SignTrust) {
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
   if (intent.kind === "cash") {
-    const { value } = await simulate(address, "fee", [], signal, keys.legacy);
+    const { value } = await simulate(address, "fee", [], signal, keys.vault);
     if (value.bps !== 0) throw new WalletError("Unexpected vault withdrawal fee.");
     const { proof } = await prover.unshield({ root, note, path, recipient: address });
     const parts = await stage(request, sign, proof);

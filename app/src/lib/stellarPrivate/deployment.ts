@@ -17,7 +17,8 @@ export const LEGACY_VAULT = {
   "owner": "GACQCKTYW7D5TYVICQ5MFH3SD64HCSO4AFNBVGQ2D3LY2MJBOSQPGD26"
 } as const;
 
-export const TEST_VAULT = {
+/** The 17 December app vault: withdrawal only since 20 December. */
+export const PREVIOUS_VAULT = {
   "network": "testnet",
   "contract": "CD4FDXTNLNC3RPNFW4V2EWZCKWM3MJTHQPI6Z77OW7OHTLNG6465XJN3",
   "ledger": 6300168,
@@ -37,6 +38,31 @@ export const TEST_VAULT = {
   "owner": "GDUEMWCCBMARZJHNFGSU6CR5PJTGV474GQFVX4JSZBQGABCIHUYBC245"
 } as const;
 
-// Backup checksums select one of two pinned testnet contracts. Never take a
-// contract address from the backup, a URL or a signing request.
-export const vaultFor = (legacy: boolean) => legacy ? LEGACY_VAULT : TEST_VAULT;
+/** The current app vault: the mainnet build of the Stellar vault and verifiers, on testnet. */
+export const TEST_VAULT = {
+  "network": "testnet",
+  "contract": "CA27TNJSGLLOL2BJ2DAS3HLTLB4Z6TGZS2AIRZMECC2UHN6CVXXUYRXS",
+  "ledger": 6339826,
+  "tx": "8ab8f5801282885c873a633cb1d7457db59e5935be3f98607982c6944cf57207",
+  "assets": {
+    "XLM": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "USDC": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "verifiers": {
+    "shield": "CCCACTBLIY5IF5PG6FZRYLERNJKLLX4KBZZY2QA7PXIWPHGBRM2CML4M",
+    "transfer": "CBNH74U3OUAIP2TB5XWOV6FJSPRBE5BNARENQDUZTR2KIWCTTAPY7QJQ",
+    "unshield": "CD7SJQSF5ONKRU67KYBB7NHTVFTZSZW4WIA2JMPFUWJ2RWTSEDJSYTJZ"
+  },
+  "combine": "CCHQFP22GXPSEKDX6O67JB3MWSHFA66KXLC2AXALX3CVXVDZQIRVSCON",
+  "code_hash": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
+  "verifier_code_hash": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad",
+  "owner": "GCV4YYLLWXBL4KT5HHQQE5CST2TJ7NA5KYO7CPLGDBX4NX2MRLHPJ63O"
+} as const;
+
+export type StellarVault = typeof TEST_VAULT | typeof PREVIOUS_VAULT | typeof LEGACY_VAULT;
+/**
+ * Every pinned testnet vault, the current one first. Only TEST_VAULT takes deposits and payments;
+ * a backup for an earlier one opens withdrawal only. Backup checksums select one of these
+ * contracts. Never take a contract address from the backup, a URL or a signing request.
+ */
+export const VAULTS: readonly StellarVault[] = [TEST_VAULT, PREVIOUS_VAULT, LEGACY_VAULT];
