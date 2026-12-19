@@ -57,10 +57,27 @@ if (process.argv.includes('--live')) {
     const who = logs[logs.length - 1]!.args.from!;
     const want = logs[logs.length - 1]!.args.commitment!.toLowerCase();
     const errors: string[] = [];
-    const got = await scanWalletActivity([who], [base], (n, e) => errors.push(`${n}: ${e instanceof Error ? e.message : e}`));
+    const { entries: got, messages } = await scanWalletActivity([who], [base], (n, e) => errors.push(`${n}: ${e instanceof Error ? e.message : e}`));
+    ok(Array.isArray(messages), 'board messages come back with the rows');
     ok(errors.length === 0, `Base read without errors ${errors.join('; ')}`);
     ok(got.some((e) => e.kind === 'deposit' && e.commitment === want && e.at > 0 && /^0x[0-9a-f]{64}$/.test(e.tx ?? '')), 'the recent deposit comes back with its time and transaction');
     console.log(`live: ${got.length} entries for one recent depositor on Base`);
+  }
+  // The whole history from gloam.trade's copy: a depositor from the copy's oldest deposit, older than the chain read's window.
+  const res = await fetch(`https://www.gloam.trade/api/vault-history?network=${base.key}`);
+  if (!res.ok) console.log(`live: vault copy answered ${res.status}, skipped`);
+  else {
+    const copy = (await res.json()) as { events: { k: string; f?: string; c: string[]; bn: string }[] };
+    const oldest = copy.events.find((e) => e.k === 's' && e.f);
+    if (!oldest) console.log('live: no deposit in the copy');
+    else {
+      const errors: string[] = [];
+      const { entries } = await scanWalletActivity([oldest.f!], [base], (n, e) => errors.push(`${n}: ${e instanceof Error ? e.message : e}`));
+      ok(errors.length === 0, `copy read without errors ${errors.join('; ')}`);
+      const row = entries.find((e) => e.kind === 'deposit' && e.commitment === oldest.c[0]!.toLowerCase());
+      ok(row && row.at > 0, 'the oldest deposit in the copy comes back, checked on chain, with its time');
+      console.log(`live: oldest copy deposit ${Math.round((Date.now() - row!.at) / 86_400_000)} days back found; ${entries.length} rows for that wallet`);
+    }
   }
 }
 console.log(`wallet-activity self-test: ${checks} checks passed`);

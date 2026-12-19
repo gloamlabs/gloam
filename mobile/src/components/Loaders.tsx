@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import { View, type DimensionValue, type ViewStyle } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import Svg, { Circle } from 'react-native-svg';
 
 import { T } from '@/components/T';
@@ -9,6 +9,7 @@ import { usePalette } from '@/theme';
 /**
  * Loaders, picked by how long the wait is:
  *  - under half a second: nothing;
+ *  - a screen's first read (balance, activity): Skeleton shapes where the content will sit, no words;
  *  - a second or two (a proof being made on the phone): DotMatrix;
  *  - minutes (money crossing chains): Orbit with an Elapsed clock.
  */
@@ -22,6 +23,36 @@ function MatrixDot({ t, i, j, n, size, on, off }: { t: SharedValue<number>; i: n
     return { opacity: 0.18 + lit * 0.82, transform: [{ scale: 0.7 + lit * 0.35 }], backgroundColor: lit > 0.5 ? on : off };
   });
   return <Animated.View style={[{ width: size, height: size, borderRadius: size }, s]} />;
+}
+
+/** A quiet block that breathes where content is about to appear: the shape of what loads, no words. Still with Reduce Motion on. */
+export function Skeleton({ width, height, radius = 8, style }: { width: DimensionValue; height: number; radius?: number; style?: ViewStyle }) {
+  const p = usePalette();
+  const still = useReducedMotion();
+  const o = useSharedValue(1);
+  useEffect(() => {
+    if (!still) o.set(withRepeat(withTiming(0.45, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true));
+  }, [o, still]);
+  const breathe = useAnimatedStyle(() => ({ opacity: o.value }));
+  return <Animated.View accessible={false} style={[{ width, height, borderRadius: radius, backgroundColor: p.surface }, breathe, style]} />;
+}
+
+/** Activity rows standing in while activity loads: the row's circle, two lines and the amount. */
+export function SkeletonRows({ count = 3 }: { count?: number }) {
+  return (
+    <View accessibilityLabel="Loading activity" accessibilityRole="progressbar">
+      {Array.from({ length: count }).map((_, i) => (
+        <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 13 }}>
+          <Skeleton width={44} height={44} radius={22} />
+          <View style={{ flex: 1, gap: 8 }}>
+            <Skeleton width={i === 1 ? '42%' : '55%'} height={13} radius={6} />
+            <Skeleton width={i === 2 ? '24%' : '32%'} height={11} radius={6} />
+          </View>
+          <Skeleton width={52} height={13} radius={6} />
+        </View>
+      ))}
+    </View>
+  );
 }
 
 /** A 5 x 5 grid of dots with a ripple running out from the centre: Gloam's dots, at work. */

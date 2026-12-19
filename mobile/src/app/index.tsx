@@ -10,7 +10,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Amount, SmallAmount, spokenAmount } from '@/components/Amount';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { Orbit } from '@/components/Loaders';
+import { Orbit, Skeleton, SkeletonRows } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { usePullRefresh } from '@/components/PullRefresh';
 import { T } from '@/components/T';
@@ -46,7 +46,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -87,7 +87,8 @@ export default function Home() {
   const missing = MONEY_LIVE && money.status === 'nobackup';
   const stale = MONEY_LIVE && !!money.error;
   const pending = !available && !missing && !stale;
-  const label = missing ? 'Restore balance' : stale ? 'Balance unavailable' : 'Loading balance…';
+  // No backup on this account: someone new (or a web wallet not added here yet), or a wallet that moved to gloam.trade.
+  const label = missing ? (money.moved ? 'On gloam.trade' : 'Not set up yet') : stale ? 'Balance unavailable' : 'Loading balance…';
   const canUse = available && !stale;
   const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
   // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
@@ -149,9 +150,9 @@ export default function Home() {
         <Press
           haptic="select"
           scaleTo={0.985}
-          onPress={() => canUse ? setOpen('balance') : missing ? setOpen(money.moved ? 'addphone' : 'livebackup') : money.refresh()}
+          onPress={() => canUse ? setOpen('balance') : missing ? setOpen(money.moved ? 'addphone' : 'start') : money.refresh()}
           accessibilityLabel={available ? `Private balance, ${spokenAmount(shown, sealed)}${stale ? ', last update' : ''}` : label}
-          accessibilityHint={canUse ? 'Shows your coins' : missing ? 'Open recovery options' : 'Refresh balance'}
+          accessibilityHint={canUse ? 'Shows your coins' : missing ? (money.moved ? 'Adds this phone' : 'Sets up your private balance') : 'Refresh balance'}
           style={{ marginTop: 44 }}>
           {/* The label leads to the coins behind the number, so it carries the chevron, not a status dot. */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -161,7 +162,7 @@ export default function Home() {
             <Icon name="chevron" size={14} color={p.textSoft} />
           </View>
           <View style={{ marginTop: 10, minHeight: 56, justifyContent: 'center' }}>
-            {available ? <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} /> : <T size={28} weight="medium">{label}</T>}
+            {available ? <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} /> : pending ? <Skeleton width={196} height={44} radius={12} style={{ marginVertical: 6 }} /> : <T size={28} weight="medium">{label}</T>}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
             <T size={14} tone="faint">{who.label}</T>
@@ -245,8 +246,26 @@ export default function Home() {
           </Press>
         ) : null}
 
+        {missing && !money.moved ? (
+          // Someone new: one clear start. The tray points web users to Add this phone before anything is made.
+          <Press haptic="select" onPress={() => setOpen('start')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.ink }}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.onInk, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="plus" size={20} color={p.ink} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <T size={16} weight="medium" style={{ color: p.onInk }}>
+                Start your private balance
+              </T>
+              <T size={14} style={{ color: p.onInk, opacity: 0.7 }}>
+                Takes a few seconds
+              </T>
+            </View>
+            <Icon name="chevron" size={16} color={p.onInk} />
+          </Press>
+        ) : null}
+
         {money.status === 'nobackup' || (canUse && money.backupKey === 'signature' && !money.joined && empty) ? (
-          <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
+          <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: missing && !money.moved ? 12 : 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="globe" size={20} color={p.text} />
             </View>
@@ -255,27 +274,16 @@ export default function Home() {
                 Add this phone
               </T>
               <T size={14} tone="soft">
-                {money.moved ? 'Your wallet is on gloam.trade' : 'Use Gloam on the web? Bring that wallet here'}
+                {money.moved ? 'Your wallet is on gloam.trade' : 'Already on Gloam? Bring that wallet here'}
               </T>
             </View>
             <Icon name="chevron" size={16} color={p.textFaint} />
           </Press>
         ) : null}
 
-        {money.status === 'nobackup' && !money.moved ? (
-          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="key" size={20} color={p.text} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium">
-                Open your backup
-              </T>
-              <T size={14} tone="soft">
-                Use your existing recovery method
-              </T>
-            </View>
-            <Icon name="chevron" size={16} color={p.textFaint} />
+        {missing && !money.moved && money.passkeyBackup ? (
+          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ minHeight: 44, justifyContent: 'center', marginTop: 6, alignSelf: 'center' }}>
+            <T size={14} tone="soft">Open a passkey backup</T>
           </Press>
         ) : null}
 
@@ -309,10 +317,11 @@ export default function Home() {
             </Press>
           ) : null}
         </View>
-        {settled.length === 0 ? (
+        {settled.length === 0 && pending ? <SkeletonRows count={3} /> : null}
+        {settled.length === 0 && !pending ? (
           <View style={{ alignItems: 'center', paddingVertical: 36, gap: 6 }}>
             <T size={16} weight="medium">
-              {missing ? 'Restore your backup to see activity' : pending ? 'Loading activity…' : stale ? 'Activity unavailable' : 'No payments yet'}
+              {missing ? 'Your activity will show here' : stale ? 'Activity unavailable' : 'No payments yet'}
             </T>
             {canUse && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
               {'Add money from any wallet or exchange.\nOnly you will see it here.'}
@@ -422,6 +431,7 @@ export default function Home() {
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'start' ? <LiveBackupTray start onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (

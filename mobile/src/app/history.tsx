@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActivity } from '@/activity';
 import { useBarSpace } from '@/components/TabBar';
 import { Icon } from '@/components/Icon';
+import { SkeletonRows } from '@/components/Loaders';
 import { MoveRow } from '@/components/MoveRow';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
@@ -38,16 +39,22 @@ export default function History() {
   const insets = useSafeAreaInsets();
   const { moves } = useActivity();
   const money = useMoney();
-  const issue = PREVIEW_MONEY ? 'Read-only snapshot' : !MONEY_LIVE ? '' : money.error ? 'Activity may be out of date' : money.status === 'nobackup' ? 'Restore your balance on Home' : money.status !== 'ready' ? 'Loading activity…' : '';
+  const issue = PREVIEW_MONEY ? 'Read-only snapshot' : !MONEY_LIVE ? '' : money.error ? 'Activity may be out of date' : money.status === 'nobackup' ? 'Restore your balance on Home' : '';
   const { hidden, setHidden } = useSession();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [receipt, setReceipt] = useState<Move | null>(null);
 
+  // A chip for each kind the history has: one that would show nothing isn't offered.
+  const chips = useMemo(() => FILTERS.filter((f) => f.value === 'all' || moves.some((m) => m.kind === f.value)), [moves]);
+  // a chip that went away (its last payment moved on) falls back to All
+  const current: Filter = chips.some((c) => c.value === filter) ? filter : 'all';
+  const loading = MONEY_LIVE && !PREVIEW_MONEY && !money.error && money.status !== 'ready' && money.status !== 'nobackup' && moves.length === 0;
+
   const sections = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@/, '');
     const shown = moves
-      .filter((m) => filter === 'all' || m.kind === filter)
+      .filter((m) => current === 'all' || m.kind === current)
       .filter((m) => !q || m.who.toLowerCase().includes(q) || (m.note ?? '').toLowerCase().includes(q))
       .sort((a, b) => b.at - a.at);
     const out: { title: string; data: Move[] }[] = [];
@@ -58,10 +65,8 @@ export default function History() {
       else out.push({ title, data: [m] });
     }
     return out;
-  }, [moves, filter, query]);
+  }, [moves, current, query]);
 
-  // Swaps live on the web app; their chip shows only when one is in the history.
-  const chips = FILTERS.filter((f) => f.value !== 'swap' || moves.some((m) => m.kind === 'swap'));
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
   if (phone?.selected && !MONEY_LIVE) return <PairedHome history />;
@@ -90,8 +95,8 @@ export default function History() {
             : money.joined && !money.webWallet
               ? 'To list deposits and cash outs made on gloam.trade, add this phone again from Settings.'
               : money.joined
-                ? 'Includes what you did on gloam.trade.'
-              : 'Includes backed-up deposits and incoming payments. Sends and cash-outs are recorded on this phone.')}
+                ? 'Includes deposits, cash outs and payments to you from gloam.trade.'
+              : 'Deposits, cash outs and payments to you, on every network.')}
         </T>
       ) : null}
       {tools ? (
@@ -120,7 +125,7 @@ export default function History() {
           <View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 22, gap: 8, paddingVertical: 14 }}>
               {chips.map((f) => {
-                const on = f.value === filter;
+                const on = f.value === current;
                 return (
                   <Press
                     key={f.value}
@@ -157,6 +162,11 @@ export default function History() {
           </Animated.View>
         )}
         ListEmptyComponent={
+          loading ? (
+            <View style={{ paddingTop: 8 }}>
+              <SkeletonRows count={6} />
+            </View>
+          ) : (
           <View style={{ alignItems: 'center', paddingTop: 60, gap: 6 }}>
             <T size={16} weight="medium">
               {issue || (moves.length === 0 ? 'No payments yet' : 'Nothing here')}
@@ -165,6 +175,7 @@ export default function History() {
               {issue ? 'History needs an open wallet backup.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
             </T>
           </View>
+          )
         }
       />
 

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useMoney } from '@/money/MoneyProvider';
 import { usageLabel, type Usage } from '@/money/linkUsage';
-import { useWindowDimensions, View } from 'react-native';
+import { Image, useWindowDimensions, View } from 'react-native';
 
 import { SmallAmount, spokenAmount } from '@/components/Amount';
 import { Icon, type IconName } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import type { Coin, Move } from '@/data/mock';
+import { NETWORKS } from '@/data/networks';
 import { time, whenLabel } from '@/data/time';
 import { Avatar } from '@/flows/SendFlow';
 import { usePalette } from '@/theme';
@@ -94,12 +95,14 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
             ? `${when} · ${move.note}`
             : when;
   const dir: IconName = move.kind === 'swap' ? 'exchange' : move.kind === 'in' || move.kind === 'add' ? 'down' : 'up';
+  // The network it happened on, as a badge; the direction arrow where there is none (samples, older records).
+  const chain = move.network ? NETWORKS.find((n) => n.name === move.network)?.logo : undefined;
   return (
     <Press
       haptic="select"
       scaleTo={0.985}
       onPress={onPress}
-      accessibilityLabel={spokenMove(move, sealed, usage ? usage + ' · ' + when : when)}
+      accessibilityLabel={spokenMove(move, sealed, usage ? usage + ' · ' + when : when) + (move.network ? `, on ${move.network}` : '')}
       accessibilityHint="Opens the receipt"
       style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 13 }}>
       <View>
@@ -111,9 +114,13 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
           </View>
         )}
         <View style={{ position: 'absolute', right: -3, bottom: -3, width: 22, height: 22, borderRadius: 11, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={dir} size={11} color={p.onInk} />
-          </View>
+          {chain ? (
+            <Image source={chain} style={{ width: 18, height: 18, borderRadius: 9 }} />
+          ) : (
+            <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name={dir} size={11} color={p.onInk} />
+            </View>
+          )}
         </View>
       </View>
       <View style={{ flex: 1, gap: 3 }}>

@@ -11,9 +11,10 @@ import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { PASSKEY_HOME } from '@/data/platform';
 import { useMoney } from '@/money/MoneyProvider';
+import { usePalette } from '@/theme';
 import { PasskeyBackupError } from '@/money/passkey';
 
-type Step = 'choose' | 'signature' | 'working' | 'done';
+type Step = 'start' | 'choose' | 'signature' | 'working' | 'done';
 
 /** What the tray says about a backup made with the Gloam wallet's signature (web: TURNKEY_CAN_OPEN_TEXT). */
 const TURNKEY_CAN_OPEN = "Turnkey makes your wallet's signatures and keeps a record of them, so Turnkey could also open a backup made this way. Only you can open a passkey backup.";
@@ -23,10 +24,15 @@ const TURNKEY_CAN_OPEN = "Turnkey makes your wallet's signatures and keeps a rec
  * "nobackup"), as the web does it (lib/embeddedRecovery): a passkey first; the
  * wallet's signature only where this phone can't make a passkey backup, and
  * only after saying Turnkey could open it.
+ *
+ * `start`: someone new setting up. Nothing is made until they tap, and the tray
+ * first points anyone who already used Gloam on the web to Add this phone, so a
+ * returning user doesn't start an empty wallet by mistake.
  */
-export function LiveBackupTray({ onClose }: { onClose: () => void }) {
+export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose: () => void; start?: boolean; onAddPhone?: () => void }) {
   const money = useMoney();
-  const [step, setStep] = useState<Step>(money.passkeyBackup ? 'choose' : 'signature');
+  const [step, setStep] = useState<Step>(start && MONEY_SEND_LIVE ? 'start' : money.passkeyBackup ? 'choose' : 'signature');
+  const p = usePalette();
   const [mode, setMode] = useState<'create' | 'use' | 'signature'>('create');
   const [error, setError] = useState<string | null>(null);
 
@@ -42,13 +48,13 @@ export function LiveBackupTray({ onClose }: { onClose: () => void }) {
     } catch (e) {
       const kind = e instanceof PasskeyBackupError ? e.kind : 'failed';
       if (kind === 'cancelled') {
-        setStep(m === 'signature' ? 'signature' : 'choose');
+        setStep(start && (m === 'create' || !money.passkeyBackup) ? 'start' : m === 'signature' ? 'signature' : 'choose');
         return;
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       setError(e instanceof Error ? e.message : "The backup didn't finish. Try again.");
       // This phone can't make a passkey backup after all: the wallet's signature is the other way.
-      setStep(kind === 'unsupported' && m === 'create' ? 'signature' : m === 'signature' ? 'signature' : 'choose');
+      setStep(kind === 'unsupported' && m === 'create' ? 'signature' : start && m !== 'use' ? (m === 'signature' && !money.passkeyBackup ? 'start' : m === 'create' ? 'start' : 'signature') : m === 'signature' ? 'signature' : 'choose');
     }
   };
 
@@ -72,7 +78,7 @@ export function LiveBackupTray({ onClose }: { onClose: () => void }) {
           <SuccessMark haptic />
           <View style={{ alignItems: 'center', gap: 4 }}>
             <T size={20} weight="bold">
-              {mode === 'use' ? 'Your balance is back' : "You're backed up"}
+              {mode === 'use' ? 'Your balance is back' : start ? 'Your private balance is ready' : "You're backed up"}
             </T>
             <T size={14} tone="soft" style={{ textAlign: 'center' }}>
               {mode === 'signature' ? 'Signing in to Gloam brings it back' : 'Your passkey brings it back, here or on gloam.trade'}
@@ -95,9 +101,47 @@ export function LiveBackupTray({ onClose }: { onClose: () => void }) {
     );
   }
 
+  if (step === 'start') {
+    return (
+      <Tray title="Start your private balance" stepKey="start" onClose={onClose}>
+        <View style={{ paddingTop: 10, gap: 14 }}>
+          <T size={15} tone="soft">
+            {money.passkeyBackup
+              ? 'A passkey seals your balance and history. It brings them back here or on gloam.trade.'
+              : 'Your Gloam wallet signs a key that seals your balance and history. Signing in to Gloam brings them back.'}
+          </T>
+          {onAddPhone ? (
+            <Press haptic="select" onPress={onAddPhone} accessibilityRole="button" style={{ paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: p.line }}>
+              <T size={14} weight="medium">Used Gloam on the web?</T>
+              <T size={14} tone="soft">Add this phone instead, so your balance comes with you.</T>
+            </Press>
+          ) : null}
+          {money.passkeyBackup ? (
+            <>
+              <Button label="Create a passkey" onPress={() => run('create')} />
+              <Press haptic="select" onPress={() => setStep('signature')} style={{ alignSelf: 'center', paddingVertical: 12 }}>
+                <T size={14} tone="soft">Use my wallet’s signature instead</T>
+              </Press>
+            </>
+          ) : (
+            <>
+              <T size={13} tone="faint">{TURNKEY_CAN_OPEN}</T>
+              {error ? (
+                <T size={14} accessibilityRole="alert">
+                  {error}
+                </T>
+              ) : null}
+              <Button label="Set up with my wallet" onPress={() => run('signature')} />
+            </>
+          )}
+        </View>
+      </Tray>
+    );
+  }
+
   if (step === 'signature') {
     return (
-      <Tray title="Back up your balance" stepKey="signature" onClose={onClose} onBack={money.passkeyBackup ? () => setStep('choose') : undefined}>
+      <Tray title={start ? 'Start your private balance' : 'Back up your balance'} stepKey="signature" onClose={onClose} onBack={start ? () => setStep('start') : money.passkeyBackup ? () => setStep('choose') : undefined}>
         <View style={{ paddingTop: 10, gap: 14 }}>
           <T size={15} tone="soft">
             {money.passkeyBackup ? 'Your Gloam wallet can sign a backup key instead of a passkey.' : "This phone can't make a passkey backup. Your Gloam wallet can sign a backup key instead."}
