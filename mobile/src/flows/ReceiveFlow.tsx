@@ -68,23 +68,27 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
   }
 
   if (step === 'show') {
+    // A post-quantum address is too long for a code a camera reads. The @name (only ever one that points
+    // at this address) stands in: Gloam's scanner pays an @name.
+    const long = address.startsWith('gloamr2.');
+    const qrValue = long ? (name ? `@${name}` : null) : address;
     return (
       <Tray title="Receive" stepKey="show" onClose={onClose}>
         <View style={{ alignItems: 'center', paddingTop: 18 }}>
-          {address.startsWith('gloamr2.') ? (
+          {!qrValue ? (
             <T size={15} tone="soft">Copy or share your private address.</T>
           ) : <Press
             haptic="none"
             onLongPress={() => copy(address)}
             accessibilityRole="image"
-            accessibilityLabel="Your private address as a QR code"
+            accessibilityLabel={long ? `@${name} as a QR code` : 'Your private address as a QR code'}
             accessibilityHint="Long press to copy the address"
             accessibilityActions={[{ name: 'longpress', label: 'Copy the address' }]}
             onAccessibilityAction={(e) => {
               if (e.nativeEvent.actionName === 'longpress') copy(address);
             }}
             style={{ padding: 18, borderRadius: 28, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: p.line }}>
-            <QR value={address} size={208} ink="#0B0C0E" paper="#FFFFFF" />
+            <QR value={qrValue} size={208} ink="#0B0C0E" paper="#FFFFFF" />
           </Press>}
           {name ? (
             <T size={20} weight="medium" style={{ marginTop: 16 }}>
