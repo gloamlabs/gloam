@@ -76,7 +76,8 @@ export function Amount({
 }
 
 /** The small inline form for list rows. */
-export function SmallAmount({ value, sealed, sign, coin }: { value: number; sealed?: boolean; sign?: '+' | '−'; coin?: Coin }) {
+/** `struck`: money that went out and came back (a claim link taken back): shown, crossed out, not counted. */
+export function SmallAmount({ value, sealed, sign, coin, struck }: { value: number; sealed?: boolean; sign?: '+' | '−'; coin?: Coin; struck?: boolean }) {
   const p = usePalette();
   if (sealed) {
     return (
@@ -91,8 +92,8 @@ export function SmallAmount({ value, sealed, sign, coin }: { value: number; seal
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
       {coin ? <Image source={coinLogo[coin]} style={{ width: 18, height: 18, borderRadius: 9 }} accessibilityLabel={coin} /> : null}
-      <T size={16} weight="medium" tone={sign === '+' ? 'text' : 'soft'}>
-        {sign ?? ''}${whole}.{cents}
+      <T size={16} weight="medium" tone={struck ? 'faint' : sign === '+' ? 'text' : 'soft'} style={struck ? { textDecorationLine: 'line-through' } : undefined}>
+        {struck ? '' : (sign ?? '')}${whole}.{cents}
       </T>
     </View>
   );

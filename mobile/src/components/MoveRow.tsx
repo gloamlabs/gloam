@@ -83,6 +83,9 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
     return () => { active = false; };
   }, [move.id, outgoing, sentLink, depositAddress]);
   const usage = outgoing && sentLink && checked?.id === move.id && checked.owner === depositAddress ? usageLabel[checked.state] : '';
+  // A link taken back left and came back: no minus, the amount crossed out.
+  const back = usage !== '' && checked?.state === 'taken';
+  const sign = back ? undefined : k.sign;
   const when = move.state === 'arriving' ? 'Arriving' : clock ? time(move.at) : whenLabel(move.at);
   const sub = usage ? usage + ' · ' + when :
     move.kind === 'cashout'
@@ -132,11 +135,11 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
         </T>
         {stack ? (
           <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
-            <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={k.sign} coin={moveCoin(move)} />
+            <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={sign} struck={back} coin={moveCoin(move)} />
           </View>
         ) : null}
       </View>
-      {stack ? null : <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={k.sign} coin={moveCoin(move)} />}
+      {stack ? null : <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={sign} struck={back} coin={moveCoin(move)} />}
     </Press>
   );
 }

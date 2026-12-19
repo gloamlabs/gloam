@@ -76,6 +76,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
   const [step, setStep] = useState<Step>('receipt');
   const [copied, setCopied] = useState<'ref' | 'link' | null>(null);
   const [linkBusy, setLinkBusy] = useState(false);
+  const [linkTaken, setLinkTaken] = useState(false);
   const k = KIND[move.kind];
   const net = NETWORKS.find((n) => n.name === (move.network ?? COIN_NETWORK[move.coin]));
   const logo = moveCoin(move);
@@ -172,7 +173,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
           </View>
         )}
         <T size={14} tone="soft" style={{ marginTop: 12 }}>
-          {headline(move)}
+          {linkTaken ? 'Claim link taken back' : headline(move)}
         </T>
         <View style={{ marginTop: 6 }}>
           <Amount value={move.usd} size={44} sealed={sealed || move.hiddenAmount} />
@@ -235,7 +236,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         {whoSees(move)}
       </T>
 
-      {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} /> : null}
+      {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}
 
       {canProve(move) && MONEY_LIVE ? (
         <ProvePanel moveId={move.id} />
