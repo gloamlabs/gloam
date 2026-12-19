@@ -1,3 +1,4 @@
+import type { Review } from './draft';
 import { rememberVersions } from '../versions';
 // Separate entry point for a disposable local fork. Never loaded by the app router.
 import { File, Paths } from 'expo-file-system';
@@ -45,6 +46,7 @@ const net: MoneyNetwork = {
   lookbackSec: 3600,
 };
 export type Summary = {
+  localRecipient: string;
   units: string;
   events: Event[];
   pending: { id: string; units: string; recipient?: string }[];
@@ -78,7 +80,8 @@ export async function openLab(active: () => boolean) {
   const saved: Saved | undefined = bytes ? JSON.parse(Buffer.from(bytes).toString('utf8')) : undefined;
   bytes?.fill(0);
   const setup: Setup = file.exists ? JSON.parse(await file.text()) : saved?.setup;
-  if (!setup || setup.expires <= Date.now()) throw Error('Connect your phone to the Mac for a new test session.');
+  if (!setup || setup.expires <= Date.now())
+    throw Error('Connect your phone to the Mac for a new test session.');
   const restoring = saved?.setup.key === setup.key;
   const transport = labTransport(setup, active);
   const phone = testPhone(setup.owner, setup.address, active, 'native');
@@ -139,7 +142,7 @@ export async function openLab(active: () => boolean) {
         wallet.pending(),
       ]);
       c.check();
-      return { units: view.units, events: merged.events, pending };
+      return { units: view.units, events: merged.events, pending, localRecipient: setup.recipient };
     };
     const initial = await refresh();
     // Share the checked transfer files with proveSend. No note or payment is
@@ -152,13 +155,17 @@ export async function openLab(active: () => boolean) {
     return {
       initial,
       refresh,
-      recipient: setup.recipient,
       restoring,
       close: () => c.close(),
-      pay: async (units: string, runId?: string) => {
+      pay: async ({ units, recipient, runId }: Review) => {
         c.check();
+        if (runId) {
+          const saved = (await wallet.pending()).find((r) => r.id === runId);
+          if (!saved || saved.recipient !== recipient || saved.units !== units)
+            throw Error('Review saved payment');
+        }
         void status('review');
-        const paid = runId ? await wallet.resume(runId) : await wallet.send(setup.recipient, units);
+        const paid = runId ? await wallet.resume(runId) : await wallet.send(recipient, units);
         if (paid.landed !== paid.count) throw Error('Review saved payment');
         void status(runId ? 'restored' : 'confirmed');
         return paid;

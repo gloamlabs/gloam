@@ -46,7 +46,7 @@ xcrun devicectl device copy to --device "$DEVICE" --domain-type appDataContainer
   --domain-identifier trade.gloam.walletlab --source "$QA_FILE" --destination Documents/wallet-lab.json
 ```
 
-Unlock QA with Face ID. Check the two test deposits, review the fixed payment, and approve on the phone. Check the host for successful transfer and memo receipts and one confirmed payment. Terminate and relaunch QA, then unlock again and check that history and change persist without a second payment.
+Unlock QA with Face ID. Check the two test deposits. Tap Send, enter an amount in test USDC and choose the local test recipient or paste a full gloamr2 test address. Review the recipient and amount, then approve on the phone. Names and short addresses are excluded to avoid external lookups. Check the host for successful transfer and memo receipts and one confirmed payment. Terminate and relaunch QA, then unlock again and check that history and change persist without a second payment.
 
 The Mac simulates the web peer and its passkey. It runs the fork and a SQLite mailbox of encrypted records. The iPhone stores the test session in Keychain and rejects records older than its saved revisions. The app consumes the provisioning file after pairing. Keep the host running during the four-hour session. The database alone cannot recover the host keys or fork after shutdown.
 
@@ -68,12 +68,13 @@ Use a checkout with the web dependencies installed under `app` and matching Play
 
 ```sh
 export EXPO_NO_DOTENV=1
+npx --offline tsx scripts/selftest-payment-draft.mts
 npx --offline tsx scripts/selftest-web-peer.mts
 npx --offline tsx --tsconfig tsconfig.json scripts/fork-multi-send.mts --browser
 ```
 
 For an iPhone run use `--browser-device` instead of `--device` in the USB setup above. It starts the same local fork and provisions a fresh QA session. It opens the isolated Chromium peer on enrollment. The web recovery and address modules are bundled from the reference checkout in memory. A virtual WebAuthn authenticator and disposable test signer exercise the flow. The browser has no external network access. The Mac owns the disposable fork and mailbox. No production credentials, web edits or deployments are needed.
 
-The automated run closes the page, sends a payment with the native adapter, reopens the browser and updates a fixture claim. A second payment exercises automatic refresh. The third payment runs with the browser offline. The test advances the clock past expiry, deletes the active mirror, reopens the database and recovers 6.70 of the initial 7 test USDC without a connected phone. It also checks the original backup is unchanged. The physical run omits the fixture claim. It only publishes the test deposits and actual device events.
+The automated run closes the page, sends a payment with the native adapter, reopens the browser and updates a fixture claim. A second payment exercises automatic refresh. The third payment runs with the browser offline. The test advances the clock past expiry, deletes the active mirror, reopens the database and recovers 6.676544 of the initial 7 test USDC after payments of 0.1, 0.1 and 0.123456 without a connected phone. It also checks the original backup is unchanged. The physical run omits the fixture claim. It only publishes the test deposits and actual device events.
 
 Before live use, integrate an opt-in browser UI with real user approval and durable storage, define retention and deletion policy, test independent backup restoration, verify every intended chain and asset, and complete independent review and the production ceremony. The live website and regular app still use their existing read-only pairing.

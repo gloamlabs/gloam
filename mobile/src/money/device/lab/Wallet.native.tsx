@@ -1,9 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  Image,
+  Keyboard,
+  TextInput,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { formatUnits } from 'viem';
 import { useFonts } from 'expo-font';
 import { ProverHost } from '../../prover/ProverHost';
+import { paymentReview, savedReview, type Review } from './draft';
 import { openLab, type Lab, type Summary } from './session.native';
 
 const base = require('../../../../assets/chains/base.png');
@@ -51,8 +63,10 @@ export default function TestWallet() {
 
 function Home() {
   const [recipient, setRecipient] = useState('');
+  const [amount, setAmount] = useState('');
+  const [order, setOrder] = useState<Review>();
   const [state, set] = useState<Summary>();
-  const [stage, show] = useState<'locked' | 'home' | 'review'>('locked');
+  const [stage, show] = useState<'locked' | 'home' | 'compose' | 'review'>('locked');
   const [busy, working] = useState('');
   const [message, notice] = useState('');
   const [stale, delay] = useState(false);
@@ -74,6 +88,8 @@ function Home() {
     notice('');
     set(undefined);
     setRecipient('');
+    setAmount('');
+    setOrder(undefined);
     expand(false);
     delay(false);
   }, [endSession]);
@@ -114,8 +130,24 @@ function Home() {
     };
   }, [stage, busy, covered]);
   const pending = state?.pending[0];
-  const to = pending?.recipient ?? recipient;
-  const units = pending?.units ?? '100000';
+  function prepare() {
+    if (!state || !lab.current || block.current || stale) return;
+    Keyboard.dismiss();
+    notice('');
+    try {
+      setOrder(pending ? savedReview(pending) : paymentReview(recipient, amount, state.units));
+      show('review');
+    } catch (e) {
+      notice(e instanceof Error ? e.message : 'Check your payment details.');
+    }
+  }
+  function cancel() {
+    Keyboard.dismiss();
+    notice('');
+    expand(false);
+    setOrder(undefined);
+    show(stage === 'review' && !pending ? 'compose' : 'home');
+  }
   async function unlock() {
     if (block.current) return;
     block.current = true;
@@ -129,7 +161,7 @@ function Home() {
         return;
       }
       lab.current = opened;
-      setRecipient(opened.recipient);
+      setRecipient('');
       set(opened.initial);
       show('home');
       delay(false);
@@ -150,13 +182,13 @@ function Home() {
   async function pay() {
     const current = lab.current,
       mine = epoch.current;
-    if (!current || block.current || stage !== 'review') return;
+    if (!current || !order || block.current || stage !== 'review') return;
     block.current = true;
     working(pending ? 'Checking saved payment…' : 'Preparing private payment…');
     notice('');
     let confirmed = false;
     try {
-      const result = await current.pay(units, pending?.id);
+      const result = await current.pay(order);
       confirmed = result.landed === result.count;
       if (mine === epoch.current)
         notice(result.memosPending ? 'Payment confirmed. Delivery pending.' : 'Test payment confirmed.');
@@ -184,14 +216,26 @@ function Home() {
         working('');
         block.current = false;
         show('home');
+        setOrder(undefined);
+        if (confirmed) {
+          setAmount('');
+          setRecipient('');
+        }
         expand(false);
       }
     }
   }
-  const review = stage === 'review';
+  const review = stage === 'review' && order;
+  const to = order?.recipient;
   return (
     <SafeAreaView style={s.safe}>
-      <ScrollView contentContainerStyle={s.page} contentInsetAdjustmentBehavior="never">
+      <ScrollView
+        contentContainerStyle={s.page}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
         <View style={s.row}>
           <View style={s.pill}>
             <Image source={base} style={s.mark} />
@@ -211,11 +255,75 @@ function Home() {
             </Text>
             <Button label="Unlock with Face ID" action={unlock} disabled={!!busy} />
           </View>
+        ) : stage === 'compose' ? (
+          <View style={{ gap: 12 }}>
+            <Text style={s.title}>Send test USDC</Text>
+            <Text style={s.small}>{format(state!.units)} USDC available</Text>
+            <TextInput
+              accessibilityLabel="Test USDC amount"
+              value={amount}
+              onChangeText={(text) => {
+                setAmount(text);
+                notice('');
+              }}
+              placeholder="0.00"
+              placeholderTextColor="#73737D"
+              keyboardType="decimal-pad"
+              style={[s.field, { fontSize: 30 }]}
+            />
+            <Text style={s.label}>Recipient</Text>
+            {recipient && recipient === state?.localRecipient ? (
+              <View style={s.field}>
+                <Text style={s.label}>Local test recipient</Text>
+                <Text style={s.small}>
+                  {recipient.slice(0, 18)}…{recipient.slice(-10)}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  style={{ paddingVertical: 12 }}
+                  onPress={() => setRecipient('')}
+                >
+                  <Text style={s.label}>Change</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <>
+                <TextInput
+                  accessibilityLabel="Full Gloam test address"
+                  value={recipient}
+                  onChangeText={(text) => {
+                    setRecipient(text);
+                    notice('');
+                  }}
+                  placeholder="Paste a gloamr2 address"
+                  placeholderTextColor="#73737D"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  multiline
+                  style={[s.field, { height: 94, textAlignVertical: 'top' }]}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  style={{ paddingVertical: 12 }}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setRecipient(state?.localRecipient ?? '');
+                    notice('');
+                  }}
+                >
+                  <Text style={s.label}>Use local test recipient</Text>
+                </Pressable>
+              </>
+            )}
+            <Button label="Review payment" action={prepare} disabled={!amount || !recipient.trim()} />
+            <Button label="Cancel" secondary action={cancel} />
+          </View>
         ) : (
           <>
             <Text style={[s.copy, { marginTop: 48 }]}>{review ? 'Review payment' : 'Private balance'}</Text>
             <Text style={s.big} numberOfLines={1} adjustsFontSizeToFit>
-              {format(review ? units : state!.units)} <Text style={s.unit}>USDC</Text>
+              {format(review ? review.units : state!.units)} <Text style={s.unit}>USDC</Text>
             </Text>
             {review && to ? (
               <View>
@@ -234,11 +342,8 @@ function Home() {
                 <Button
                   disabled={!!busy}
                   secondary
-                  label="Cancel"
-                  action={() => {
-                    expand(false);
-                    show('home');
-                  }}
+                  label={pending ? 'Cancel' : 'Edit payment'}
+                  action={cancel}
                 />
               </View>
             ) : (
@@ -251,11 +356,14 @@ function Home() {
                       : 'Test funds only'}
                 </Text>
                 <Button
-                  disabled={!!busy || stale || (!pending && BigInt(state!.units) < 100000n)}
-                  label={pending ? 'Review saved payment' : 'Send 0.1 test USDC'}
+                  disabled={!!busy || stale || (!pending && BigInt(state!.units) === 0n)}
+                  label={pending ? 'Review saved payment' : 'Send'}
                   action={() => {
+                    if (pending) return prepare();
                     notice('');
-                    show('review');
+                    setAmount('');
+                    setRecipient('');
+                    show('compose');
                   }}
                 />
               </View>
@@ -320,6 +428,14 @@ const s = StyleSheet.create({
     borderRadius: 30,
     marginVertical: 12,
   },
+  field: {
+    backgroundColor: '#fff',
+    padding: 16,
+    borderRadius: 18,
+    fontFamily: 'Aeonik',
+    color: ink,
+    fontSize: 16,
+  },
   label: { fontFamily: 'Medium', color: ink, fontSize: 16 },
   small: { fontFamily: 'Aeonik', color: '#62626D', fontSize: 14, marginTop: 5 },
   mark: { height: 18, width: 18, borderRadius: 5 },
@@ -327,7 +443,13 @@ const s = StyleSheet.create({
   big: { fontFamily: 'Medium', fontSize: 46, color: ink, letterSpacing: -1.8, marginBottom: 14 },
   unit: { fontSize: 26, color: '#656472' },
   title: { fontFamily: 'Medium', fontSize: 22, marginTop: 38, color: ink, marginBottom: 10 },
-  button: { paddingVertical: 18, alignItems: 'center', backgroundColor: ink, borderRadius: 36, marginTop: 16 },
+  button: {
+    paddingVertical: 18,
+    alignItems: 'center',
+    backgroundColor: ink,
+    borderRadius: 36,
+    marginTop: 16,
+  },
   alt: { backgroundColor: '#E6E5E1' },
   action: { fontFamily: 'Medium', color: '#fff', fontSize: 17 },
   item: {

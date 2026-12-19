@@ -254,6 +254,7 @@ try {
     loseTransferReply = false;
     loseMemoReply = false;
     const {browserPeer} = await import('./web-peer-test.mts');
+    const {paymentReview} = await import('../src/money/device/lab/draft');
     const {channel} = await import('../src/money/device/channel');
     const {nativePayments} = await import('../src/money/device/nativePayments');
     const {readMirror} = await import('../src/money/device/mirror');
@@ -268,7 +269,7 @@ try {
       assert.ok(first.some(r=>r.status==='saved'));
       assert.ok(!JSON.stringify(first).includes('fixture-never-forward'));
       const wallet=nativePayments(device,{...reader,...memoryStore(),engine,relay:deps.relay!,
-        confirm:async r=>r.recipient===recipient.tag && r.units==='100000'});
+        confirm:async r=>r.recipient===recipient.tag && r.units===(transfers===2?'123456':'100000')});
       assert.equal((await wallet.send(recipient.tag,'100000')).paidWei,'100000');
       await peer.reopen('6900000',1);
       const updated=await feed.sync(await wallet.localEvents());
@@ -283,12 +284,13 @@ try {
       assert.equal(memos,2);
       // Last payment while the browser is locked. Never reopen the
       // session. Purge its active mirror and restart the store after expiry.
-      assert.equal((await wallet.send(recipient.tag,'100000')).paidWei,'100000');
+      const draft=paymentReview(recipient.tag,'0.123456',(await readMirror(device,reader)).units);
+      assert.equal((await wallet.send(draft.recipient,draft.units)).paidWei,'123456');
       assert.equal(transfers,3);
       assert.equal(memos,3);
       device.close();
       await peer.expire();
-      await peer.recover('6700000');
+      await peer.recover('6676544');
       console.log('PASS offline change recovered after expiry, live mirror deletion and storage restart');
       console.log('PASS browser offline payment, browser restart, link used, automatic change and history, lock, unchanged source');
     }finally{await peer.close()}
