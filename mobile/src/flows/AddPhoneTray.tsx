@@ -83,35 +83,40 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
       const joinWallet = join.current;
       if (!active || checking || !joinWallet) return;
       checking = true;
-      let joining = false;
+      let got: Arrived | null;
       try {
-        const got = await checkAdd(pending);
-        if (!got || !active) return;
-        if (got.other) {
-          setArrived(got);
-          setStep('confirm');
-          return;
-        }
-        joining = true;
-        setStep('joining');
+        got = await checkAdd(pending);
+      } catch (e) {
+        if (!active) return;
+        if (e instanceof AddPhoneError) await fail(e.message);
+        else setError("Couldn't reach gloam.trade. Still waiting.");
+        return;
+      } finally {
+        checking = false;
+      }
+      if (!got || !active) return;
+      if (got.other) {
+        setArrived(got);
+        setStep('confirm');
+        return;
+      }
+      // Moving to 'joining' ends this wait (its cleanup turns `active` off), so the join
+      // reports to the tray for as long as the tray is open, not for as long as the wait runs.
+      setError(null);
+      setStep('joining');
+      try {
         await joinWallet(got.joined);
         await finishAdd(pending);
         await store.current.clear().catch(() => {});
         pending.secret.fill(0);
-        if (!active) return;
+        if (!live.current) return;
         setPending(null);
         setStep('done');
       } catch (e) {
-        if (!active) return;
-        if (e instanceof AddPhoneError) await fail(e.message);
-        else if (!joining) setError("Couldn't reach gloam.trade. Still waiting.");
-        else {
-          // the keys are fine and still in the mailbox: the next check tries again
-          setStep('waiting');
-          setError(e instanceof Error ? e.message : "Couldn't open the wallet. Trying again.");
-        }
-      } finally {
-        checking = false;
+        if (!live.current) return;
+        // the keys are fine and still in the mailbox: waiting again checks again
+        setError(e instanceof Error ? e.message : "Couldn't open the wallet. Trying again.");
+        setStep('waiting');
       }
     };
     const first = setTimeout(() => void check(), 0);
