@@ -1,0 +1,246 @@
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
+import { useEffect, useRef, useState } from 'react';
+import { AppState, Linking, View } from 'react-native';
+
+import { useAuth } from '@/auth/Auth';
+import { Button } from '@/components/Button';
+import { DotMatrix } from '@/components/Loaders';
+import { Press } from '@/components/Press';
+import { SuccessMark } from '@/components/Sealing';
+import { T } from '@/components/T';
+import { Tray } from '@/components/Tray';
+import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type PendingAdd } from '@/money/addPhone';
+import { useMoney } from '@/money/MoneyProvider';
+import { pendingAddStore } from '@/money/walletKeyStore';
+import { confirmWithBiometrics } from '@/security/biometrics';
+import { useSession } from '@/session';
+
+type Step = 'start' | 'waiting' | 'joining' | 'done';
+
+const spaced = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
+const shortTag = (t: string) => `${t.slice(0, 14)}…${t.slice(-6)}`;
+
+/**
+ * "Add this phone": brings the wallet from gloam.trade, where its backup key
+ * lives (a passkey, usually), onto this phone, once. The browser sends the keys
+ * after the person types the code shown here; this phone checks them against
+ * the backup and keeps them. From then on the phone opens the same wallet by
+ * itself, with no browser (money/addPhone, lib/addPhoneProtocol).
+ */
+export function AddPhoneTray({ onClose }: { onClose: () => void }) {
+  const auth = useAuth();
+  const money = useMoney();
+  const { prefs } = useSession();
+  const owner = auth.address?.toLowerCase() ?? '';
+  const [step, setStep] = useState<Step>('start');
+  const [pending, setPending] = useState<PendingAdd | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [receive, setReceive] = useState<string | null>(null);
+  const live = useRef(true);
+  const store = useRef(pendingAdd(pendingAddStore(owner)));
+
+  useEffect(() => {
+    live.current = true;
+    store.current = pendingAdd(pendingAddStore(owner));
+    if (!owner) return;
+    // a request made before a switch to the browser, or a restart
+    void store.current.resume(owner).then((p) => {
+      if (p && live.current) {
+        setPending(p);
+        setStep('waiting');
+      } else p?.secret.fill(0);
+    }).catch(() => {});
+    return () => {
+      live.current = false;
+    };
+  }, [owner]);
+
+  // the latest joinWallet, without restarting the wait on every balance change
+  const join = useRef(money.joinWallet);
+  useEffect(() => {
+    join.current = money.joinWallet;
+  }, [money.joinWallet]);
+
+  useEffect(() => {
+    if (step !== 'waiting' || !pending) return;
+    let active = true;
+    let checking = false;
+    const fail = async (message: string) => {
+      await store.current.clear().catch(() => {});
+      await refuseAdd(pending);
+      if (!active) return;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      setPending(null);
+      setError(message);
+      setStep('start');
+    };
+    const check = async () => {
+      const joinWallet = join.current;
+      if (!active || checking || !joinWallet) return;
+      checking = true;
+      let joining = false;
+      try {
+        const got = await checkAdd(pending);
+        if (!got || !active) return;
+        joining = true;
+        setStep('joining');
+        await joinWallet(got.joined);
+        await finishAdd(pending);
+        await store.current.clear().catch(() => {});
+        pending.secret.fill(0);
+        if (!active) return;
+        setReceive(got.receive);
+        setPending(null);
+        setStep('done');
+      } catch (e) {
+        if (!active) return;
+        if (e instanceof AddPhoneError) await fail(e.message);
+        else if (!joining) setError("Couldn't reach gloam.trade. Still waiting.");
+        else {
+          // the keys are fine and still in the mailbox: the next check tries again
+          setStep('waiting');
+          setError(e instanceof Error ? e.message : "Couldn't open the wallet. Trying again.");
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    const first = setTimeout(() => void check(), 0);
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void check();
+    }, 3000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void check();
+    });
+    return () => {
+      active = false;
+      clearTimeout(first);
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [step, pending]);
+
+  const begin = async () => {
+    if (busy || !auth.signMessage || !owner) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (prefs.faceId && !(await confirmWithBiometrics('Add this phone'))) return;
+      const p = await startAdd(owner, auth.signMessage);
+      try {
+        await store.current.save(p);
+      } catch {
+        p.secret.fill(0);
+        setError('Unlock this phone and try again.');
+        return;
+      }
+      if (!live.current) return;
+      setPending(p);
+      setStep('waiting');
+    } catch {
+      setError("Couldn't start. Check you're signed in and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancel = async () => {
+    if (pending) {
+      pending.secret.fill(0);
+      await store.current.clear().catch(() => {});
+    }
+    setPending(null);
+    setError(null);
+    setStep('start');
+  };
+
+  if (step === 'joining') {
+    return (
+      <Tray title="" stepKey="joining" onClose={onClose} locked>
+        <View style={{ alignItems: 'center', paddingVertical: 26, gap: 18 }}>
+          <DotMatrix size={84} />
+          <T size={20} weight="bold">
+            Opening your wallet
+          </T>
+        </View>
+      </Tray>
+    );
+  }
+
+  if (step === 'done') {
+    return (
+      <Tray bare stepKey="done" onClose={onClose}>
+        <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
+          <SuccessMark haptic />
+          <View style={{ alignItems: 'center', gap: 4 }}>
+            <T size={20} weight="bold">
+              This phone has your wallet
+            </T>
+            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+              {receive ? `Same balance and address as gloam.trade: ${shortTag(receive)}` : 'Same balance and history as gloam.trade.'}
+            </T>
+          </View>
+        </View>
+        <Button label="Done" onPress={onClose} />
+      </Tray>
+    );
+  }
+
+  if (step === 'waiting' && pending) {
+    const link = addLink(pending);
+    return (
+      <Tray title="Add this phone" stepKey="waiting" onClose={onClose}>
+        <View style={{ paddingTop: 10, gap: 16 }}>
+          <T size={15} tone="soft">
+            Open the link where you use Gloam on the web, signed in to this wallet, and type this code.
+          </T>
+          <View style={{ alignItems: 'center', paddingVertical: 8 }}>
+            <T size={36} weight="bold" style={{ letterSpacing: 4, fontVariant: ['tabular-nums'] }} accessibilityLabel={`Code ${pending.code.split('').join(' ')}`}>
+              {spaced(pending.code)}
+            </T>
+          </View>
+          {error ? (
+            <T size={14} accessibilityRole="alert">
+              {error}
+            </T>
+          ) : null}
+          <Button label="Open gloam.trade on this phone" onPress={() => void Linking.openURL(link).catch(() => setError("Couldn't open your browser."))} />
+          <Button
+            kind="secondary"
+            label={copied ? 'Link copied' : 'Copy link for a computer'}
+            onPress={async () => {
+              await Clipboard.setStringAsync(link);
+              setCopied(true);
+              setTimeout(() => live.current && setCopied(false), 2500);
+            }}
+          />
+          <Press haptic="select" onPress={cancel} style={{ alignSelf: 'center', paddingVertical: 10 }}>
+            <T size={14} tone="soft">Cancel</T>
+          </Press>
+        </View>
+      </Tray>
+    );
+  }
+
+  return (
+    <Tray title="Add this phone" stepKey="start" onClose={onClose}>
+      <View style={{ paddingTop: 10, gap: 14 }}>
+        <T size={15} tone="soft">
+          Bring your wallet from gloam.trade. This phone gets the same private balance, address and history, and works on its own after this.
+        </T>
+        <T size={14} tone="soft">
+          You confirm once on the web with a code. Your backup must be on there.
+        </T>
+        {error ? (
+          <T size={14} accessibilityRole="alert">
+            {error}
+          </T>
+        ) : null}
+        <Button label="Get a code" busy={busy} onPress={begin} />
+      </View>
+    </Tray>
+  );
+}

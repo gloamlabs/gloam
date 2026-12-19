@@ -23,6 +23,7 @@ import { useIdentity } from '@/money/addresses';
 import { BackupTray, Words } from '@/flows/BackupTray';
 import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
+import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
 import { Avatar, Face } from '@/flows/SendFlow';
 import { personLabel, usePeople } from '@/people';
@@ -41,7 +42,7 @@ import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { ease, motion, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -164,20 +165,24 @@ export default function Settings() {
 
         {auth.live ? (
           money.status === 'nobackup' ? (
-            <Section title={web ? "Phone wallet backup" : "Backup"} note="Your sign-in brings your wallet back. Your private balance needs its own backup.">
+            <Section title={web ? "Phone wallet backup" : "Backup"} note="Already use Gloam on the web? Add this phone to bring that wallet here.">
+              <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} />
               <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last />
             </Section>
           ) : (
             <Section
               title={web ? "Phone wallet backup" : "Backup"}
               note={
-                money.backupKey === 'passkey'
+                money.joined
+                  ? 'The same wallet as gloam.trade. Both stay in sync.'
+                  : money.backupKey === 'passkey'
                   ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'
                   : money.backupKey === 'signature'
                     ? "Backed up with your wallet's signature, which Turnkey could also open."
                     : 'Your sign-in brings your wallet back on any phone.'
               }>
-              {money.backupKey === 'signature' ? (
+              {!money.joined ? <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} /> : null}
+              {money.backupKey === 'signature' && !money.joined ? (
                 <Row icon="key" title="Passkey backup" onPress={() => setOpen('webbackup')} last />
               ) : <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />}
             </Section>
@@ -234,6 +239,7 @@ export default function Settings() {
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
+      {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'phrase' ? <PhraseTray faceId={s.prefs.faceId} onClose={() => setOpen(null)} /> : null}
       {open === 'face' ? <FaceTray onClose={() => setOpen(null)} /> : null}
       {open === 'people' ? <PeopleTray onClose={() => setOpen(null)} /> : null}

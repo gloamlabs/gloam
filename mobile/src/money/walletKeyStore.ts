@@ -1,0 +1,12 @@
+import type { KeyStore } from './vault/keyStore';
+
+// Expo's web preview never holds a wallet: nothing is kept, and adding a phone is native only.
+const none: KeyStore = {
+  get: async () => null,
+  set: async () => {
+    throw Error('Native app required');
+  },
+  clear: async () => {},
+};
+export const walletKeyStore = (_owner: string): KeyStore => none;
+export const pendingAddStore = (_owner: string): KeyStore => none;

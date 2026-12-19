@@ -1,0 +1,181 @@
+/**
+ * "Add this phone" (src/money/addPhone.ts, src/money/walletKeys.ts), with a
+ * stand-in browser doing what app/src/components/app/AddPhone.tsx does:
+ *
+ *  - the phone and the browser, one wallet, reach the same mailbox slot
+ *  - the phone opens the keys, checks them against the real sealed backup and
+ *    its receive key, and returns them; nothing is kept by checkAdd itself
+ *  - a wrong code, a missing backup, keys that don't open it, another receive
+ *    key and an expired request all fail with their own reason
+ *  - the waiting request survives in secure storage, for this account only
+ *  - the joined keys round-trip through secure storage
+ *
+ * Run: npx tsx scripts/selftest-add-phone.mts
+ */
+import assert from 'node:assert/strict';
+import { randomBytes as nodeRandom } from 'node:crypto';
+
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
+
+import { ADD_LIFETIME, addChannel, addKey, addMessage, parseAddLink, publicPart, sealHandoff, type AddEnvelope, type Handoff } from '../src/lib/addPhoneProtocol';
+import { AddPhoneError, addLink, checkAdd, pendingAdd, refuseAdd, startAdd, type Mailbox } from '../src/money/addPhone';
+import { sealBackup } from '../src/money/backupWrite';
+import { keysFromSecret, type BackupPayload } from '../src/money/recovery';
+import type { KeyStore } from '../src/money/vault/keyStore';
+import { toB64 } from '../src/money/vault/seal';
+import { joinedKeysIn } from '../src/money/walletKeys';
+
+const random = (n: number) => new Uint8Array(nodeRandom(n));
+const memoryStore = (): KeyStore & { raw: () => Uint8Array | null } => {
+  let held: Uint8Array | null = null;
+  return {
+    get: async () => (held ? held.slice() : null),
+    set: async (k) => {
+      held = k.slice();
+    },
+    clear: async () => {
+      held = null;
+    },
+    raw: () => held,
+  };
+};
+
+const wallet = privateKeyToAccount(generatePrivateKey());
+const owner = wallet.address.toLowerCase();
+const sign = async (message: string) => {
+  const sig = await wallet.signMessage({ message });
+  return { r: sig.slice(2, 66), s: sig.slice(66, 130) };
+};
+
+// the wallet's backup on gloam.trade, as the browser keeps it
+const backupKeys = keysFromSecret(random(32));
+const spki = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE' + toB64(random(64)).replace(/=+$/, '');
+const payload: BackupPayload = {
+  v: 1,
+  savedAt: Date.now(),
+  notes: [],
+  receive: { current: { v: 1, createdAt: 1, publicSpkiB64: spki, privateJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' } } },
+};
+const server = new Map<string, { c: string; n: number; t: number }>([[backupKeys.id, { c: sealBackup(backupKeys, payload), n: 1, t: Date.now() }]]);
+const lookup = async (id: string) => server.get(id) ?? null;
+
+// the mailbox, with the route's rules: one envelope per slot
+const slots = new Map<string, AddEnvelope>();
+const refused = new Set<string>();
+const box: Mailbox = async ({ op, slot }) => {
+  if (op === 'done') {
+    slots.delete(slot);
+    return { status: 200 };
+  }
+  if (op === 'refuse') {
+    refused.add(slot);
+    return { status: 200 };
+  }
+  if (refused.has(slot)) return { status: 410 };
+  const e = slots.get(slot);
+  return e ? { status: 200, envelope: e } : { status: 404 };
+};
+
+/** What the browser does once the person typed `code`. */
+async function browserSends(part: string, code: string, h: Partial<Handoff> = {}) {
+  const r = parseAddLink(part);
+  assert.ok(r, 'the link parses on the web');
+  const sig = await wallet.signMessage({ message: addMessage(r) });
+  const { slot, salt } = addChannel(r, sig.slice(2, 66), sig.slice(66, 130));
+  const secret = random(32);
+  const at = Date.now();
+  const envelope = sealHandoff(
+    addKey(secret, r.pub, salt, code),
+    publicPart(secret),
+    { v: 1, owner: r.owner, source: 'passkey', id: backupKeys.id, write: backupKeys.write, key: toB64(backupKeys.key), receive: `gloamr1.${spki}`, at, ...h },
+    random(12),
+  );
+  assert.equal(slots.has(slot), false);
+  slots.set(slot, envelope);
+  return slot;
+}
+
+const linkPart = (link: string) => link.slice(link.indexOf('#gloam-add-phone=') + '#gloam-add-phone='.length);
+
+// 1. the happy path
+{
+  const p = await startAdd(owner, sign, random);
+  const link = addLink(p, 'https://www.gloam.trade');
+  assert.match(link, /^https:\/\/www\.gloam\.trade\/app#gloam-add-phone=\d{13}\.[a-f0-9]{64}\.0x[a-f0-9]{40}$/);
+  assert.equal(await checkAdd(p, { box, lookup }), null, 'nothing sent yet');
+  const slot = await browserSends(linkPart(link), p.code);
+  assert.equal(slot, p.slot, 'phone and browser reach the same slot');
+  const got = await checkAdd(p, { box, lookup });
+  assert.ok(got);
+  assert.equal(got.receive, `gloamr1.${spki}`);
+  assert.equal(got.joined.source, 'passkey');
+  assert.equal(got.joined.keys.id, backupKeys.id);
+  assert.equal(got.joined.keys.write, backupKeys.write);
+  assert.deepEqual(got.joined.keys.key, backupKeys.key);
+  assert.ok(slots.has(slot), 'checkAdd keeps nothing and clears nothing');
+}
+
+async function failsWith(kind: string, setup: (p: Awaited<ReturnType<typeof startAdd>>, part: string) => Promise<unknown>, at?: number) {
+  const p = await startAdd(owner, sign, random);
+  await setup(p, linkPart(addLink(p)));
+  await assert.rejects(checkAdd(p, { box, lookup, now: at }), (e: unknown) => e instanceof AddPhoneError && e.kind === kind, kind);
+}
+
+// 2. every way it can go wrong
+const otherCode = (code: string) => (code === '00000000' ? '11111117' : '00000000');
+await failsWith('code', (p, part) => browserSends(part, otherCode(p.code)));
+await failsWith('missing', (p, part) => browserSends(part, p.code, { id: 'a'.repeat(64) }));
+await failsWith('unreadable', (p, part) => browserSends(part, p.code, { key: toB64(random(32)) }));
+await failsWith('mismatch', (p, part) => browserSends(part, p.code, { receive: 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsomeoneelsesomeoneelsesomeoneelse' }));
+await failsWith('expired', async () => undefined, Date.now() + ADD_LIFETIME + 1);
+{
+  // a handoff sealed for another wallet never opens here
+  const p = await startAdd(owner, sign, random);
+  const stranger = privateKeyToAccount(generatePrivateKey());
+  const r = parseAddLink(linkPart(addLink(p)))!;
+  const sig = await stranger.signMessage({ message: addMessage(r) });
+  assert.notEqual(addChannel(r, sig.slice(2, 66), sig.slice(66, 130)).slot, p.slot);
+}
+
+{
+  // turned down once, a request never opens again
+  const p = await startAdd(owner, sign, random);
+  await browserSends(linkPart(addLink(p)), p.code);
+  await refuseAdd(p, box);
+  await assert.rejects(checkAdd(p, { box, lookup }), (e: unknown) => e instanceof AddPhoneError && e.kind === 'expired');
+}
+
+// 3. the waiting request in secure storage
+{
+  const store = memoryStore();
+  const saved = pendingAdd(store);
+  const p = await startAdd(owner, sign, random);
+  await saved.save(p);
+  const back = await saved.resume(owner);
+  assert.ok(back);
+  assert.deepEqual(back.request, p.request);
+  assert.equal(back.code, p.code);
+  assert.equal(back.slot, p.slot);
+  assert.deepEqual(back.secret, p.secret);
+  assert.equal(await pendingAdd(store).resume('0x' + '1'.repeat(40)), null, 'another account never resumes it');
+  assert.equal(store.raw(), null, 'and it is cleared');
+  await saved.save(p);
+  assert.equal(await saved.resume(owner, Date.now() + ADD_LIFETIME + 1), null, 'an expired request is dropped');
+}
+
+// 4. the joined keys in secure storage
+{
+  const stores = new Map<string, ReturnType<typeof memoryStore>>();
+  const keys = joinedKeysIn((o) => {
+    if (!stores.has(o)) stores.set(o, memoryStore());
+    return stores.get(o)!;
+  });
+  assert.equal(await keys.get(owner), null);
+  await keys.set(owner, { source: 'wallet', keys: backupKeys });
+  const back = await keys.get(owner);
+  assert.deepEqual(back, { source: 'wallet', keys: { id: backupKeys.id, write: backupKeys.write, key: backupKeys.key } });
+  await stores.get(owner)!.set(new TextEncoder().encode('{"v":1,"source":"passkey","id":"x"}'));
+  await assert.rejects(keys.get(owner), /Add this phone again/);
+}
+
+console.log('add-phone (phone) self-test: ok');

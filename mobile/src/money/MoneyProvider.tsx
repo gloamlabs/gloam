@@ -44,6 +44,7 @@ import { resetIncoming, scanIncoming, type Incoming } from './incoming';
 import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
 import { PasskeyBackupError, passkeyBackupPossible, passkeyKeys, passkeySecret } from './passkey';
+import { walletKeys, type JoinedKeys } from './walletKeys';
 import { openIncomingPayment } from './receiveOpen';
 import {
   relayServer,
@@ -173,6 +174,10 @@ export type Money = {
   claimName: ((plan: NamePlan) => Promise<NameResult>) | null;
   /** What opened the backup: a passkey (only the person can), or the Gloam wallet's signature (Turnkey could too). */
   backupKey: 'passkey' | 'signature' | null;
+  /** The backup opened with keys gloam.trade handed this phone ("Add this phone"): the same wallet as the browser. */
+  joined?: boolean;
+  /** Keeps a wallet's keys from "Add this phone" and opens that wallet. Notes this phone made go into it first. */
+  joinWallet: ((j: JoinedKeys) => Promise<void>) | null;
   /** This phone can make or open a passkey backup. */
   passkeyBackup: boolean;
   /**
@@ -229,6 +234,7 @@ const OFF: Money = {
   claimName: null,
   backupKey: null,
   passkeyBackup: false,
+  joinWallet: null,
   backUpWithPasskey: null,
   backUpWithSignature: null,
 };
@@ -254,7 +260,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -285,7 +291,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const [name, setName] = useState<{ tag: string; name: string | null } | null>(null);
   const [incoming, setIncoming] = useState<Incoming[]>([]);
   const [tick, setTick] = useState(0);
-  const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature' } | null>(null);
+  const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature'; joined?: boolean } | null>(null);
   const generation = useRef(0);
   const walletChoices = useRef<{ address: string; choices: RecoveryKeys[] } | null>(null);
   const notes = useRef<BackupNote[]>([]);
@@ -328,12 +334,21 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         setState((s) => (s.status === 'ready' ? s : { ...s, status: 'opening', error: null }));
         // Keep requests local until the backup authenticates for this exact session.
         const cached = keys.current?.address === address ? keys.current : null;
-        const kept = cached ? null : await passkeyKeys.get(address);
+        // The wallet gloam.trade handed this phone comes first: it is the browser's own backup.
+        const joined = cached ? null : await walletKeys.get(address);
         if (!live()) return;
-        let selected = cached ?? (kept ? { address, keys: keysFromSecret(kept), source: 'passkey' as const } : null);
+        const kept = cached || joined ? null : await passkeyKeys.get(address);
+        if (!live()) return;
+        let selected = cached ?? (joined
+          ? { address, keys: joined.keys, source: joined.source === 'passkey' ? ('passkey' as const) : ('signature' as const), joined: true }
+          : kept ? { address, keys: keysFromSecret(kept), source: 'passkey' as const } : null);
         kept?.fill(0);
         let remote = selected ? await fetchBackup(selected.keys.id) : null;
         if (!live()) return;
+        if (!remote && selected?.joined) {
+          // never fall back to another backup: that would be another wallet
+          throw new Error('Your wallet’s backup wasn’t found. Check backup is on at gloam.trade, then add this phone again.');
+        }
         if (!remote && selected?.source === 'passkey') {
           throw new Error('Passkey backup unavailable. Refresh to try again.');
         }
@@ -427,7 +442,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined) });
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;
@@ -715,7 +730,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     const claimName = ready ? (plan: NamePlan) => transact(() => executeNameClaim(plan, deps())) : null;
     // A wallet backup may already be open when the user chooses their web passkey.
     const noBackup = state.status === 'nobackup';
-    const switching = ready && state.backupKey === 'signature';
+    const switching = ready && state.backupKey === 'signature' && !state.joined;
     const backUpWithPasskey = noBackup || switching
       ? async (mode: 'create' | 'use', expected?: string) => {
           let epoch = generation.current;
@@ -774,6 +789,40 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           } finally {
             secret.fill(0);
           }
+        }
+      : null;
+    const joinWallet = state.status !== 'off'
+      ? async (j: JoinedKeys) => {
+          let epoch = generation.current;
+          const check = () => {
+            if (activeAccount.current !== address || generation.current !== epoch) throw new Error('Account changed');
+          };
+          await withSpendLock(address, async () => {
+            check();
+            epoch = ++generation.current;
+            if (receiveOwner.current || securing.current) throw new Error('A payment is being secured. Try again in a minute.');
+            const payments = await paymentStore(address).list();
+            if (payments.length) throw new Error('Finish or cancel the payment in progress first.');
+            // One wallet: what this phone made or opened goes into the wallet it joins, nothing stays behind.
+            const local = await storeFor(address).list();
+            if (local.length && MONEY_SEND_LIVE) await addNotesToBackup(j.keys, local);
+            check();
+            await walletKeys.set(address, j);
+            check();
+            generation.current++;
+            walletChoices.current = null;
+            keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true };
+            notes.current = [];
+            allNotes.current = [];
+            resetIncoming();
+            registryKey.current = null;
+            nameTried.current = null;
+            setName(null);
+            setIncoming([]);
+            setReceiveFor(null);
+            setState({ ...OFF, status: 'opening', history: [] });
+            refresh();
+          });
         }
       : null;
     const backUpWithSignature =
@@ -838,6 +887,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       planName,
       claimName,
       passkeyBackup: passkeyBackupPossible(),
+      joinWallet,
       backUpWithPasskey,
       backUpWithSignature,
     };
