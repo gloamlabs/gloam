@@ -129,4 +129,37 @@ assert.equal((await call({ op: "refuse", slot: other })).status, 200);
 assert.equal((await call({ op: "read", slot: other })).status, 410);
 assert.equal((await call({ op: "put", slot: other, envelope })).status, 409, "a turned-down slot takes no second envelope");
 
+// a browser signed in to another wallet: the link's second slot, no signature
+const secretOpen = randomBytes(32).toString("hex");
+const asked: web.AddRequest = { ...request, open: secretOpen };
+const longPart = phone.addLinkPart(asked);
+assert.deepEqual(web.parseAddLink(longPart, at), asked, "the long link carries the open secret");
+assert.deepEqual(web.parseAddLink(part, at), request, "a short link still reads, with no open secret");
+const fromPhoneOpen = phone.openChannel(asked);
+const fromWebOpen = web.openChannel(asked);
+assert.deepEqual(fromPhoneOpen, fromWebOpen, "both sides reach the same second slot");
+assert.notEqual(fromWebOpen.slot, slot, "the second slot is not the signed one");
+assert.notEqual(fromWebOpen.salt, salt);
+assert.notDeepEqual(web.openChannel({ ...asked, open: randomBytes(32).toString("hex") }), fromWebOpen, "another secret, another slot");
+assert.throws(() => web.openChannel(request), "no secret, no second slot");
+const viaOther: web.Handoff = { ...handoff, from: "0x" + "c".repeat(40), at: Date.now() };
+const otherBrowser = randomBytes(32);
+const openEnvelope = web.sealHandoff(web.addKey(otherBrowser, asked.pub, fromWebOpen.salt, code), web.publicPart(otherBrowser), viaOther, randomBytes(12));
+const openedOther = phone.openHandoff(phone.addKey(device, openEnvelope.pub, fromPhoneOpen.salt, code), owner, openEnvelope);
+assert.equal(openedOther.from, viaOther.from, "the phone sees which wallet sent it");
+// the open slot's salt never opens what was sealed for the signed one, and the other way round
+assert.throws(() => phone.openHandoff(phone.addKey(device, envelope.pub, fromPhoneOpen.salt, code), owner, envelope));
+assert.throws(() => phone.openHandoff(phone.addKey(device, openEnvelope.pub, salt, code), owner, openEnvelope));
+// holding the link without the code is not enough
+const linkHolder = randomBytes(32);
+const guessed = web.sealHandoff(web.addKey(linkHolder, asked.pub, fromWebOpen.salt, phone.newCode(randomBytes(8))), web.publicPart(linkHolder), viaOther, randomBytes(12));
+assert.throws(() => phone.openHandoff(phone.addKey(device, guessed.pub, fromPhoneOpen.salt, code), owner, guessed));
+// Solana and Starknet senders read; anything else is refused
+for (const from of ["7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV", "0x" + "1".repeat(64)]) {
+  const e = web.sealHandoff(web.addKey(otherBrowser, asked.pub, fromWebOpen.salt, code), web.publicPart(otherBrowser), { ...viaOther, from }, randomBytes(12));
+  assert.equal(phone.openHandoff(phone.addKey(device, e.pub, fromPhoneOpen.salt, code), owner, e).from, from);
+}
+const badFrom = web.sealHandoff(web.addKey(otherBrowser, asked.pub, fromWebOpen.salt, code), web.publicPart(otherBrowser), { ...viaOther, from: "<script>" }, randomBytes(12));
+assert.throws(() => phone.openHandoff(phone.addKey(device, badFrom.pub, fromPhoneOpen.salt, code), owner, badFrom));
+
 console.log("add-phone self-test: ok");

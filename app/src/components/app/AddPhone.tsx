@@ -5,6 +5,11 @@
  * gloam.trade/app#gloam-add-phone=…, the person types the code the phone shows,
  * and this browser sends the phone its backup keys, once. After that the phone
  * opens the same backup on its own: one wallet, one balance, one history.
+ *
+ * Signed in to the phone's own wallet, this browser signs to reach the slot.
+ * Signed in to another (MetaMask, Phantom, a Starknet wallet: whatever this
+ * account used before the app), it uses the link's second slot, and the phone
+ * shows which wallet sent it and asks before keeping it.
  */
 import { useEffect, useRef, useState } from "react";
 import { useSignMessage } from "wagmi";
@@ -16,6 +21,7 @@ import {
   addKey,
   addMessage,
   codeLooksRight,
+  openChannel,
   parseAddLink,
   publicPart,
   sealHandoff,
@@ -64,9 +70,12 @@ function AddPhone({ part }: { part: string }) {
   const { address } = useAppAccount();
   const { signMessageAsync } = useSignMessage();
   const { network, networkKey, setNetworkKey, solana, starknet } = useNetwork();
-  // the wallet a phone uses is the account's EVM wallet, signed in from an EVM network
-  const elsewhere = !address && (solana || starknet);
   const [request] = useState<AddRequest | null>(() => parseAddLink(part));
+  const same = (r: AddRequest) => Boolean(address) && address!.toLowerCase() === r.owner && boundAccount() === r.owner;
+  // signed in to another wallet: the phone's link carries the second slot for that (app builds from Dec 2026)
+  const otherWallet = request !== null && !same(request) && Boolean(request.open) && boundAccount() !== null;
+  // an old link, or nobody signed in: the phone's own wallet is the way, from an EVM network
+  const elsewhere = request !== null && !same(request) && !otherWallet && !address && (solana || starknet);
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"ask" | "busy" | "sent" | "done" | "quiet" | "refused">("ask");
   const [error, setError] = useState("");
@@ -102,8 +111,13 @@ function AddPhone({ part }: { part: string }) {
     setError("");
     const r = parseAddLink(part);
     if (!r) return setError("This request expired. Start again on your phone.");
-    if (!address || address.toLowerCase() !== r.owner || boundAccount() !== r.owner) {
-      return setError(`Sign in here with the wallet your phone uses (${short(r.owner)}).`);
+    const sameWallet = same(r);
+    if (!sameWallet && (!r.open || boundAccount() === null)) {
+      return setError(
+        r.open
+          ? "Sign in here first, with the wallet you use Gloam with."
+          : `Sign in here with the wallet your phone uses (${short(r.owner)}), or update Gloam on your phone.`,
+      );
     }
     if (!codeLooksRight(code)) return setError("Check the code: a digit looks wrong.");
     setStep("busy");
@@ -119,8 +133,16 @@ function AddPhone({ part }: { part: string }) {
       }
       // the phone reads the backup as it is now; a failed save still leaves the last one
       await backupNow().catch(() => undefined);
-      const sig = await signMessageAsync({ account: r.owner as `0x${string}`, message: addMessage(r) });
-      const { slot, salt } = addChannel(r, sig.slice(2, 66), sig.slice(66, 130));
+      let channel: { slot: string; salt: string };
+      if (sameWallet) {
+        const sig = await signMessageAsync({ account: r.owner as `0x${string}`, message: addMessage(r) });
+        channel = addChannel(r, sig.slice(2, 66), sig.slice(66, 130));
+      } else {
+        channel = openChannel(r);
+      }
+      const { slot, salt } = channel;
+      // shown on the phone before it keeps anything; a Solana address loses its case in boundAccount, so it is left out
+      const from = sameWallet ? undefined : (address?.toLowerCase() ?? (boundAccount()?.startsWith("0x") ? boundAccount()! : undefined));
       const { current } = await exportReceiveKeys();
       const secret = crypto.getRandomValues(new Uint8Array(32));
       let at = 0;
@@ -139,6 +161,7 @@ function AddPhone({ part }: { part: string }) {
             key: keys.key,
             receive: current ? `gloamr1.${current.publicSpkiB64}` : null,
             at,
+            ...(from ? { from } : {}),
           },
           crypto.getRandomValues(new Uint8Array(12)),
         );
@@ -206,6 +229,12 @@ function AddPhone({ part }: { part: string }) {
         Only continue if you started this in the Gloam app on your own phone. The phone gets this wallet: it can see
         and spend your private balance.
       </p>
+      {otherWallet && (
+        <p className="text-sm">
+          Your phone signed in with another wallet ({short(request.owner)}). It will use this one&apos;s private balance
+          and history from now on, and asks you to confirm.
+        </p>
+      )}
       {elsewhere && (
         <p className="text-sm">
           Sign in on an EVM network with the wallet your phone uses ({short(request.owner)}).{" "}
