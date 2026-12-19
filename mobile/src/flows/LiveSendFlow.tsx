@@ -182,6 +182,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     return () => { live = false; };
   }, [canReadPayments, money.depositAddress, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [denied, setDenied] = useState(0);
+  // Bumped when a send fails, so the slider comes back to the start for another try.
+  const [sendFails, setSendFails] = useState(0);
   const [savedNow, setSavedNow] = useState(false);
   const [asLink, setAsLink] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -329,6 +331,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
+        setSendFails((n) => n + 1);
         if (mode === 'send' && isMultiSend(plan as PrivateSendPlan)) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
         setStep('review');
       },
@@ -868,13 +871,12 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
           </T>
         ) : null}
-        {step === 'sending' ? (
-          <Waiting inline label={c.sending} />
-        ) : !view || view.dryRun.ok ? (
+        {!view || view.dryRun.ok ? (
           <SlideToConfirm
-            key={denied}
+            key={`${denied}-${sendFails}`}
             label={c.slide}
             sealing={!view}
+            working={step === 'sending' ? c.sending : undefined}
             onDone={async () => {
               if (!plan) return;
               if (prefs.faceId && !(await confirmWithBiometrics(c.confirm))) {

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { PanResponder, View } from 'react-native';
 import Animated, {
   Easing,
+  FadeIn,
   interpolate,
   interpolateColor,
   useAnimatedStyle,
@@ -61,8 +62,12 @@ function spoken(label: string) {
  * is already there but locked: a seal turns in the knob and a soft light
  * sweeps the track. When the proof is ready the knob fills, the arrow springs
  * in with a light tap, and it slides.
+ *
+ * `working`: what is happening after the slide ("Sending privately"). The knob
+ * stays at the end with the seal turning in it, the words in the filled track,
+ * instead of a separate loader taking the slider's place.
  */
-export function SlideToConfirm({ label, onDone, sealing = false }: { label: string; onDone: () => void; sealing?: boolean }) {
+export function SlideToConfirm({ label, onDone, sealing = false, working }: { label: string; onDone: () => void; sealing?: boolean; working?: string }) {
   const p = usePalette();
   const still = useReducedMotion();
   const x = useSharedValue(0);
@@ -148,9 +153,9 @@ export function SlideToConfirm({ label, onDone, sealing = false }: { label: stri
       // and the double-tap is the deliberate second step the slide gives everyone else.
       accessible
       accessibilityRole="button"
-      accessibilityLabel={sealing ? SEALING : spoken(label)}
-      accessibilityHint={sealing ? undefined : 'Double-tap to confirm'}
-      accessibilityState={{ busy: sealing, disabled: sealing }}
+      accessibilityLabel={working ?? (sealing ? SEALING : spoken(label))}
+      accessibilityHint={sealing || working ? undefined : 'Double-tap to confirm'}
+      accessibilityState={{ busy: sealing || !!working, disabled: sealing || !!working }}
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => {
         if (e.nativeEvent.actionName !== 'activate' || done.get() || locked.get()) return;
@@ -172,6 +177,13 @@ export function SlideToConfirm({ label, onDone, sealing = false }: { label: stri
           {label}
         </T>
       </Animated.View>
+      {working ? (
+        <Animated.View entering={FadeIn.duration(220)} style={{ position: 'absolute', left: 0, right: KNOB + PAD * 2, alignItems: 'center' }} pointerEvents="none">
+          <T size={16} weight="medium" tone="soft">
+            {working}
+          </T>
+        </Animated.View>
+      ) : null}
       <Animated.View
         {...responder.panHandlers}
         style={[
@@ -189,9 +201,15 @@ export function SlideToConfirm({ label, onDone, sealing = false }: { label: stri
         <Animated.View style={[{ position: 'absolute' }, seal]}>
           <KnobSeal color={p.seal} />
         </Animated.View>
-        <Animated.View style={arrow}>
-          <Icon name="chevron" size={20} color={p.onInk} />
-        </Animated.View>
+        {working ? (
+          <Animated.View entering={FadeIn.duration(220)}>
+            <KnobSeal color={p.onInk} />
+          </Animated.View>
+        ) : (
+          <Animated.View style={arrow}>
+            <Icon name="chevron" size={20} color={p.onInk} />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );

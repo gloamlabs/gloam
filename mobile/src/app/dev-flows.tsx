@@ -161,8 +161,15 @@ function fakeMoney(gloamUnits: string) {
       };
       return { ...plan, to: crossChain.depositAddress, crossChain };
     },
-    send: async () => wait(1500),
-    cashOut: async () => wait(1500),
+    // A result like the real ones: no saved payment waiting on its memos.
+    send: async () => {
+      await wait(1500);
+      return {};
+    },
+    cashOut: async () => {
+      await wait(1500);
+      return {};
+    },
     // Any gloam.trade/r# link reads as 25 USDG asked for; ending it in "open" leaves the amount to the payer.
     readRequest: async (text: string) => {
       await wait(700);
