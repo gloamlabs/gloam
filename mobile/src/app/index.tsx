@@ -1,5 +1,6 @@
 import { usePhone } from '@/components/PhoneLink';
 import { PairedHome, PairTray } from '@/components/PairedHome';
+import * as Haptics from 'expo-haptics';
 import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
@@ -153,6 +154,11 @@ export default function Home() {
           onPress={() => canUse ? setOpen('balance') : missing ? setOpen(money.moved ? 'addphone' : 'start') : money.refresh()}
           accessibilityLabel={available ? `Private balance, ${spokenAmount(shown, sealed)}${stale ? ', last update' : ''}` : label}
           accessibilityHint={canUse ? 'Shows your coins' : missing ? (money.moved ? 'Adds this phone' : 'Sets up your private balance') : 'Refresh balance'}
+          // Hold the number to hide or show it, the way you'd cover a screen in a queue.
+          onLongPress={available ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); session.setHidden(!sealed); } : undefined}
+          delayLongPress={350}
+          accessibilityActions={available ? [{ name: 'longpress', label: sealed ? 'Show balance' : 'Hide balance' }] : undefined}
+          onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'longpress') session.setHidden(!sealed); }}
           style={{ marginTop: 44 }}>
           {/* The label leads to the coins behind the number, so it carries the chevron, not a status dot. */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
