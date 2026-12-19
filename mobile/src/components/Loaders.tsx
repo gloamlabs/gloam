@@ -42,7 +42,7 @@ export function Skeleton({ width, height, radius = 8, style }: { width: Dimensio
 /** Activity rows standing in while activity loads: the row's circle, two lines and the amount. */
 export function SkeletonRows({ count = 3 }: { count?: number }) {
   return (
-    <View accessibilityLabel="Loading activity" accessibilityRole="progressbar">
+    <View accessible accessibilityLabel="Loading activity" accessibilityRole="progressbar">
       {Array.from({ length: count }).map((_, i) => (
         <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 13 }}>
           <Skeleton width={44} height={44} radius={22} />
@@ -104,11 +104,17 @@ export function Waiting({
   slowNote?: string;
   action?: { label: string; onPress: () => void };
 }) {
+  // Slow counts per step: a new label (the next part of a long job moving along) starts the clock again.
   const [slow, setSlow] = useState(false);
+  const [step, setStep] = useState(label);
+  if (step !== label) {
+    setStep(label);
+    setSlow(false);
+  }
   useEffect(() => {
     const id = setTimeout(() => setSlow(true), slowAfter);
     return () => clearTimeout(id);
-  }, [slowAfter]);
+  }, [slowAfter, label]);
   if (inline) {
     return (
       <View style={{ gap: 12, paddingVertical: 14 }}>
@@ -125,13 +131,14 @@ export function Waiting({
         {label}
       </T>
       <LineLoader />
+      {note ? (
+        <T size={14} tone="soft">
+          {note}
+        </T>
+      ) : null}
       {slow ? (
         <T size={14} tone="soft" announce>
           {slowNote}
-        </T>
-      ) : note ? (
-        <T size={14} tone="soft">
-          {note}
         </T>
       ) : null}
       {slow && action ? <Button label={action.label} kind="secondary" onPress={action.onPress} /> : null}

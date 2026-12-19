@@ -117,8 +117,11 @@ async function onChain(c: PublicClient, pool: Address, e: WalletEntry, wallet: A
     try {
       const receipt = await c.getTransactionReceipt({ hash: e.tx });
       logs = parseEventLogs({ abi: [SHIELDED, UNSHIELDED], logs: receipt.logs.filter((l) => l.address.toLowerCase() === pool.toLowerCase()) }) as unknown as Log[];
-    } catch {
-      // this node keeps no receipt that old: the vault's state below
+    } catch (err) {
+      // This node keeps no receipt that old: the vault's state below. Any other failure (a timeout,
+      // a node down) proves nothing either way, so the row waits for the next read instead of
+      // taking the copy's word for who and how much.
+      if (!(err instanceof Error && err.name === 'TransactionReceiptNotFoundError')) return false;
     }
     if (logs) {
       return logs.some((l) => {
@@ -186,7 +189,13 @@ function clock(c: PublicClient, head: bigint) {
         const [a, b] = await Promise.all([c.getBlock({ blockNumber: probe }), c.getBlock({ blockNumber: head })]);
         return { at: Number(b.timestamp) * 1000, sec: Math.max(0.05, Number(b.timestamp - a.timestamp) / Number(head - probe || 1n)) };
       })();
-      const p = await pace;
+      let p: { at: number; sec: number };
+      try {
+        p = await pace;
+      } catch (err) {
+        pace = null;
+        throw err;
+      }
       at = Math.round(p.at - Number(head - n) * p.sec * 1000);
     }
     times.set(n, at);
@@ -227,7 +236,15 @@ async function rowsFromCopy(c: PublicClient, net: MoneyNetwork, pool: Address, w
   }
   // a few at a time: a long history means one receipt per row on the first read
   for (let i = 0; i < todo.length; i += PARALLEL) {
-    const part = await Promise.all(todo.slice(i, i + PARALLEL).map(async ({ e, bn }) => ((await onChain(c, pool, e, wallet)) ? { ...e, at: await timeOf(bn) } : null)));
+    const part = await Promise.all(
+      todo.slice(i, i + PARALLEL).map(async ({ e, bn }) => {
+        try {
+          return (await onChain(c, pool, e, wallet)) ? { ...e, at: await timeOf(bn) } : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
     for (const row of part) if (row) out.push(row);
   }
   return out;

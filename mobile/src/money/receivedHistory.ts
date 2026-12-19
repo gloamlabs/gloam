@@ -15,7 +15,7 @@ import type { Coin, Move } from '@/data/mock';
 
 import { usdOf } from './balance';
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
-import { openWithKeys, readPackage } from './incoming';
+import { openWithKeys, readPackage, type OpenedPackage } from './incoming';
 import { groupPaymentMoves } from './paymentHistory';
 import type { BackupIdentity, BackupNote } from './recovery';
 import type { BoardMessage } from './walletActivity';
@@ -38,8 +38,11 @@ const sameWord = (a: string, b: string) => {
 };
 
 type Found = { move: Move; note: BackupNote } | null;
+type Verified = { net: MoneyNetwork; pack: OpenedPackage; amount: bigint } | null;
 /** What each message came to, per receive key set: opening and checking runs once per message. */
 const checked = new Map<string, Found>();
+/** The slow half (opening the message, the engine's check), kept once done; the vault and price reads repeat until they answer. */
+const verified = new Map<string, Verified>();
 
 /**
  * History rows for payments to these receive keys that the phone doesn't list
@@ -53,19 +56,34 @@ export async function receivedMoves(
   coinOf: (symbol: string) => Coin | undefined,
   checks: ReceivedChecks,
   nets: MoneyNetwork[] = MONEY_NETWORKS,
+  /** Filled with every payment to this account that checked out, listed or not (so a caller can drop its own copy). */
+  opened?: Set<string>,
 ): Promise<Move[]> {
   const usable = keys.filter((k) => k?.privateJwk);
   if (!usable.length) return [];
   const scope = usable.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
   const found: { move: Move; note: BackupNote }[] = [];
+  let fresh = 0;
   for (const msg of messages) {
     const slot = `${scope}:${msg.chainId}:${msg.commitment}:${msg.text.length}:${msg.block}`;
     let result = checked.get(slot);
     if (result === undefined) {
-      result = await check(msg, usable, prices, coinOf, checks, nets).catch(() => undefined);
+      let v = verified.get(slot);
+      if (v === undefined) {
+        // Opening a message is slow, synchronous math, and the first read goes through every message on
+        // every network: hand the thread back now and then so the screen keeps answering.
+        if (++fresh % 2 === 0) await new Promise((r) => setTimeout(r, 0));
+        v = await verify(msg, usable, checks, nets).catch(() => undefined);
+        if (v !== undefined) verified.set(slot, v);
+      }
       // a failed read is tried again next time; a message that isn't this account's stays out for good
-      if (result !== undefined) checked.set(slot, result);
+      if (v === null) checked.set(slot, null);
+      if (v) {
+        result = await finish(msg, v, prices, coinOf, checks).catch(() => undefined);
+        if (result !== undefined) checked.set(slot, result);
+      }
     }
+    if (result) opened?.add(result.note.commitment.toLowerCase());
     if (result && !known.has(result.note.commitment.toLowerCase())) found.push(result);
   }
   const seen = new Set<string>();
@@ -76,14 +94,13 @@ export async function receivedMoves(
   ).sort((a, b) => b.at - a.at);
 }
 
-async function check(
+/** Whether a message is a payment to these keys that opens exactly the note it names. Null: not ours, for good. */
+async function verify(
   msg: BoardMessage,
   keys: Pick<BackupIdentity, 'privateJwk' | 'mlkemSeed'>[],
-  prices: Record<string, number>,
-  coinOf: (symbol: string) => Coin | undefined,
   checks: ReceivedChecks,
   nets: MoneyNetwork[],
-): Promise<Found> {
+): Promise<Verified> {
   const opened = openWithKeys(msg.text.trim(), keys);
   const pack = opened ? readPackage(opened) : null;
   if (!pack?.secret) return null;
@@ -95,9 +112,21 @@ async function check(
   if (amount <= 0n) return null;
   const made = await checks.open(pack.secret, amount, pack.asset);
   if (!sameWord(made.commitment, msg.commitment)) return null;
-  if (!(await checks.seen(net, msg.commitment))) return null;
+  return { net, pack, amount };
+}
+
+/** The row for a verified payment, once the vault shows it and it has a price. */
+async function finish(
+  msg: BoardMessage,
+  { net, pack, amount }: NonNullable<Verified>,
+  prices: Record<string, number>,
+  coinOf: (symbol: string) => Coin | undefined,
+  checks: ReceivedChecks,
+): Promise<Found> {
+  // Ours, but not shown by the vault yet (a lagging node) or not priced yet: asked again next time, never kept as "not ours".
+  if (!(await checks.seen(net, msg.commitment))) throw new Error('The vault does not show this payment yet');
   const value = usdOf(net, pack.asset, amount, prices);
-  if (!value) return null;
+  if (!value) throw new Error('No price for this payment yet');
   const commitment = msg.commitment.toLowerCase();
   const at = await checks.time(msg.chainId, msg.block);
   const id = `rx-${msg.chainId}-${commitment}`;

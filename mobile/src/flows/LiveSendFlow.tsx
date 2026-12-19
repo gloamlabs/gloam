@@ -261,6 +261,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       (out) => {
         if (!live) return;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        if (mode === 'send' && 'payee' in plan && plan.payee.tag) people.markPaid(plan.payee.tag);
         if ('payment' in out && out.payment?.memosPending) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
         else setStep('done');
       },
@@ -408,7 +409,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             </T>
           ) : mode === 'send' || cashBps?.pool === pot.net.pool ? (
             // Space kept from the first frame, so the sheet doesn't jump when the first digit lands.
-            <T size={12} tone="faint" accessibilityElementsHidden={!(amount > 0n && !over)} style={{ textAlign: 'center', marginTop: 8, opacity: amount > 0n && !over ? 1 : 0 }}>
+            <T size={12} tone="faint" accessibilityElementsHidden={!(amount > 0n && !over)} importantForAccessibility={amount > 0n && !over ? 'auto' : 'no-hide-descendants'} style={{ textAlign: 'center', marginTop: 8, opacity: amount > 0n && !over ? 1 : 0 }}>
               {mode === 'send' ? 'Free to send' : cashBps && cashBps.bps > 0 ? `Fee ${feePercent(cashBps.bps)}` : 'No fee'}
             </T>
           ) : null}
@@ -556,7 +557,10 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     const checking = step === 'checking';
     // Trust signals: someone already paid, or a first payment that deserves a second look.
     const lower = raw.toLowerCase();
-    const paidBefore = r?.kind === 'name' && (people.has(`@${r.name}`) || moves.some((m) => m.kind === 'out' && m.to?.toLowerCase() === `@${r.name}`));
+    // Vouched by the address the name points at now, never by the name alone (a lapsed name can pass to someone else).
+    // A name paid before whose address this phone didn't keep says neither.
+    const paidBefore = r?.kind === 'name' && !!nameNow?.tag && people.paidTo(nameNow.tag);
+    const nameUsedBefore = r?.kind === 'name' && (people.has(`@${r.name}`) || moves.some((m) => m.kind === 'out' && m.to?.toLowerCase() === `@${r.name}`));
     const cashAddressOk = mode === 'cashout' && !!raw && (dest ? validCrossChainRecipient(dest, raw) : isAddress(raw));
     const cashedHereBefore = cashAddressOk && moves.some((m) => m.kind === 'cashout' && m.to?.toLowerCase() === lower);
     const next = () => {
@@ -630,7 +634,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             </T>
           ) : r?.kind === 'name' && !asLink ? (
             nameNow?.state === 'found' && nameNow.tag ? (
-              <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)} · ${paidBefore ? 'Paid before' : 'First time'}`}</T>
+              <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)}${paidBefore ? ' · Paid before' : nameUsedBefore ? '' : ' · First time'}`}</T>
             ) : nameNow?.state === 'none' ? (
               <T size={14} tone="danger" announce>{`No one has @${r.name} yet. Check the spelling, or paste their Gloam address.`}</T>
             ) : nameNow?.state === 'failed' ? (
@@ -769,7 +773,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                     <Line label="Exact amount" value={`${formatUnits(plan.amountWei, plan.token.decimals)} ${sym}`} />
                     <Line label="Payment parts" value={`${plan.parts.length} separate transfers`} last />
                     <T size={13} tone="soft" style={{ paddingBottom: 14 }}>
-                      Parts can arrive separately. If interrupted, resume this saved payment from Send. Closely timed transfers may be linked on chain.
+                      Parts can arrive separately. If interrupted, resume this saved payment from Send.
                     </T>
                   </View>
                 ) : null}
@@ -787,7 +791,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             ? 'The amount and address are public. That it came from you is not.'
             : 'link' in plan && plan.link
               ? 'Only you and whoever opens the link can see it'
-              : `Only you and ${who} can see this payment`}
+              : 'runId' in plan
+                ? `Only you and ${who} can see this payment. Its parts, sent close together, may be linked on chain.`
+                : `Only you and ${who} can see this payment`}
         </T>
         {problem ? (
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>

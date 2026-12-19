@@ -113,6 +113,11 @@ export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose
           ) : null}
           {money.passkeyBackup ? (
             <>
+              {error ? (
+                <T size={14} accessibilityRole="alert">
+                  {error}
+                </T>
+              ) : null}
               <Button label="Create a passkey" onPress={() => run('create')} />
               <Press haptic="select" onPress={() => setStep('signature')} style={{ alignSelf: 'center', paddingVertical: 12 }}>
                 <T size={14} tone="soft">Use my wallet’s signature instead</T>

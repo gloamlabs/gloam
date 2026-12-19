@@ -323,6 +323,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   // Payments to this account found on the payment boards (./receivedHistory), and the ids the scans last added to history.
   const boardRows = useRef<Move[]>([]);
   const scanIds = useRef<Set<string>>(new Set());
+  // Every payment to this account the boards showed (checked), so an "Arriving" copy of one isn't listed beside it.
+  const boardSeen = useRef<Set<string>>(new Set());
+  // One history scan at a time: the first one reads every network's whole copy and can outlast the 60 s refresh.
+  const scanning = useRef(false);
   const generation = useRef(0);
   const walletChoices = useRef<{ address: string; choices: RecoveryKeys[] } | null>(null);
   const notes = useRef<BackupNote[]>([]);
@@ -396,7 +400,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           if (!live()) return;
           if (!found) {
             keys.current = null;
-            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set();
+            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
             notes.current = [];
             setIncoming([]);
             setState({ status: 'nobackup', holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -411,7 +415,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           // the wallet lives on gloam.trade now; this copy is only a pointer to it
           if (selected.joined || selected.source === 'passkey') throw new MovedBackupError();
           keys.current = null;
-          allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set();
+          allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
           notes.current = [];
           setIncoming([]);
           setState({ status: 'nobackup', moved: true, holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -485,14 +489,16 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           commitments: new Set(all.map((n) => n.commitment?.toLowerCase()).filter((x): x is string => Boolean(x))),
           txs: new Set(all.map((n) => (n as { txHash?: string }).txHash?.toLowerCase()).filter((x): x is string => Boolean(x))),
         };
+        const fromNotes = movesFromNotes(all, prices)
+          .filter((m) => !stale.has(m.id))
+          .map((m) => (pendingIds.has(m.id) ? { ...m, state: 'arriving' as const, eta: 'Making it private' } : m));
+        const noteIds = new Set(fromNotes.map((m) => m.id));
         const history = [
-          ...movesFromNotes(all, prices)
-            .filter((m) => !stale.has(m.id))
-            .map((m) => (pendingIds.has(m.id) ? { ...m, state: 'arriving' as const, eta: 'Making it private' } : m)),
+          ...fromNotes,
           ...sentMoves(mine, prices),
           ...linkMoves(links, mineCodes, prices),
           ...walletMoves(walletRows.current, seenOnChain, prices, coinFamily),
-          ...boardRows.current.filter((m) => !(m.id.startsWith('rx-') && seenOnChain.commitments.has(m.id.slice(m.id.lastIndexOf('-') + 1)))),
+          ...boardRows.current.filter((m) => !(m.id.startsWith('rx-') && seenOnChain.commitments.has(m.id.slice(m.id.lastIndexOf('-') + 1))) && !noteIds.has(m.id)),
           ...swapMoves(mine, prices),
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
@@ -531,27 +537,40 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const ids: BackupIdentity[] = [payload.receive?.current, ...(payload.receive?.previous ?? [])].filter((k): k is BackupIdentity => Boolean(k?.privateJwk));
         // The whole history: the wallet's own deposits and cash outs, and those of the wallet gloam.trade added this
         // phone from, then every payment made to this account's addresses, spent or not. Rows the notes list stay out.
-        scanWalletActivity([address, ...(selected.from ? [selected.from] : [])])
-          .then(async ({ entries, messages }) => {
-            if (!live()) return;
-            walletRows.current = entries;
-            const received = await receivedMoves(messages, ids, seenOnChain.commitments, prices, coinFamily, {
-              open: (secret, amountWei, asset) => engine.openNote(secret, amountWei, asset),
-              seen: (net, commitment) => clientFor(net).readContract({ address: net.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment as `0x${string}`] }),
-              time: (chainId, block) => blockTime(moneyNetwork(chainId)!, block),
-            }).catch(() => boardRows.current);
-            if (!live()) return;
-            boardRows.current = received;
-            const rows = [...walletMoves(entries, seenOnChain, prices, coinFamily), ...received];
-            const before = scanIds.current;
-            scanIds.current = new Set(rows.map((m) => m.id));
-            setState((s) => {
-              if (s.status !== 'ready') return s;
-              const rest = s.history.filter((m) => !before.has(m.id) && !scanIds.current.has(m.id));
-              return { ...s, history: [...rest, ...rows].sort((a, b) => b.at - a.at) };
+        if (!scanning.current) {
+          scanning.current = true;
+          scanWalletActivity([address, ...(selected.from ? [selected.from] : [])])
+            .then(async ({ entries, messages }) => {
+              if (!live()) return;
+              walletRows.current = entries;
+              const seenOnBoard = new Set<string>();
+              const received = await receivedMoves(messages, ids, seenOnChain.commitments, prices, coinFamily, {
+                open: (secret, amountWei, asset) => engine.openNote(secret, amountWei, asset),
+                seen: (net, commitment) => clientFor(net).readContract({ address: net.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment as `0x${string}`] }),
+                time: (chainId, block) => blockTime(moneyNetwork(chainId)!, block),
+              }, undefined, seenOnBoard).catch(() => null);
+              if (!live()) return;
+              if (received) {
+                boardRows.current = received;
+                boardSeen.current = seenOnBoard;
+              }
+              const rows = [...walletMoves(entries, seenOnChain, prices, coinFamily), ...boardRows.current];
+              const before = scanIds.current;
+              setState((s) => {
+                if (s.status !== 'ready') return s;
+                // The last scan's rows give way to this one's; a row the notes list (same id) stays and wins.
+                const rest = s.history.filter((m) => !before.has(m.id));
+                const restIds = new Set(rest.map((m) => m.id));
+                const fresh = rows.filter((m) => !restIds.has(m.id));
+                scanIds.current = new Set(fresh.map((m) => m.id));
+                return { ...s, history: [...rest, ...fresh].sort((a, b) => b.at - a.at) };
+              });
+            })
+            .catch(() => {})
+            .finally(() => {
+              scanning.current = false;
             });
-          })
-          .catch(() => {});
+        }
         const known = new Set(all.map((n) => n.commitment).filter(Boolean));
         scanIncoming(ids, known)
           .then(async (list) => {
@@ -604,7 +623,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     if (on && keys.current?.address === auth.address) return;
     keys.current = null;
     notes.current = [];
-    allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set();
+    allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
     registryKey.current = null;
     store.current = null;
     resetIncoming();
@@ -644,7 +663,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Money>(() => {
     if (!on) return OFF;
     const { history, ...rest } = state;
-    const moves = [...incoming.map(arrivingMove), ...history];
+    const moves = [...incoming.filter((i) => !boardSeen.current.has(i.commitment.toLowerCase())).map(arrivingMove), ...history];
     const address = auth.address as Address;
     const ready = state.status === 'ready' && !state.error;
     const planAdd = ready
@@ -856,7 +875,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               walletChoices.current = null;
               keys.current = { address, keys: k, source: 'passkey' };
               notes.current = [];
-              allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set();
+              allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
               resetIncoming();
               registryKey.current = null;
               nameTried.current = null;
@@ -901,7 +920,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             walletChoices.current = null;
             keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true, ...(j.from ? { from: j.from } : {}) };
             notes.current = [];
-            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set();
+            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
             resetIncoming();
             registryKey.current = null;
             nameTried.current = null;
