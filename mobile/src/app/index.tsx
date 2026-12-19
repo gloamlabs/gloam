@@ -194,7 +194,8 @@ export default function Home() {
             <T size={15} tone="soft">Use Gloam on the web? Add this phone</T>
           </Press>
         ) : null}
-        {auth.live && (missing || stale) ? (
+        {auth.live && ((missing && money.moved) || stale) ? (
+          // Someone new has nothing to look at yet: the read-only view is for a wallet that lives on gloam.trade.
           <Press onPress={() => setOpen('snapshot')} style={{ minHeight: 44, justifyContent: 'center' }}>
             <T size={15} tone="soft">View a read-only snapshot</T>
           </Press>

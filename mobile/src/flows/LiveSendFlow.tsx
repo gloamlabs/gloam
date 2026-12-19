@@ -537,6 +537,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       if (!people.has(m.to) && !recent.some((x) => x.toLowerCase() === m.to!.toLowerCase())) recent.push(m.to);
     }
     const checking = step === 'checking';
+    // Trust signals: someone already paid, or a first payment that deserves a second look.
+    const lower = raw.toLowerCase();
+    const paidBefore = r?.kind === 'name' && (people.has(`@${r.name}`) || moves.some((m) => m.kind === 'out' && m.to?.toLowerCase() === `@${r.name}`));
+    const cashAddressOk = mode === 'cashout' && !!raw && (dest ? validCrossChainRecipient(dest, raw) : isAddress(raw));
+    const cashedHereBefore = cashAddressOk && moves.some((m) => m.kind === 'cashout' && m.to?.toLowerCase() === lower);
     const next = () => {
       if (!ready || checking || readingRequest) return;
       if (isRequest) {
@@ -608,7 +613,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             </T>
           ) : r?.kind === 'name' && !asLink ? (
             nameNow?.state === 'found' && nameNow.tag ? (
-              <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)}`}</T>
+              <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)} · ${paidBefore ? 'Paid before' : 'First time'}`}</T>
             ) : nameNow?.state === 'none' ? (
               <T size={14} tone="danger" announce>{`No one has @${r.name} yet. Check the spelling, or paste their Gloam address.`}</T>
             ) : nameNow?.state === 'failed' ? (
@@ -616,6 +621,10 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             ) : (
               <T size={14} tone="soft">{`Checking @${r.name}…`}</T>
             )
+          ) : cashAddressOk && !checking ? (
+            <T size={14} tone="soft" announce>
+              {cashedHereBefore ? 'You cashed out here before.' : 'First cash out to this address. Check every character.'}
+            </T>
           ) : null}
           {mode === 'send' && r?.kind === 'address' && !checking ? (
             <Button kind="secondary" label="Cash out to this address" onPress={() => { setProblem(null); setAsLink(false); setMode('cashout'); }} />
