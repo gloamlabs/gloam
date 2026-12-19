@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown, LinearTransition, useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
@@ -17,6 +17,7 @@ import { usePullRefresh } from '@/components/PullRefresh';
 import { T } from '@/components/T';
 import { goTab } from '@/components/TabBar';
 import { Glow } from '@/components/Glow';
+import { HomeHeader } from '@/components/HomeHeader';
 import type { Move } from '@/data/mock';
 import { useIdentity } from '@/money/addresses';
 import { useActivity } from '@/activity';
@@ -58,6 +59,7 @@ export default function Home() {
   const stack = useWindowDimensions().fontScale >= 1.3;
   const insets = useSafeAreaInsets();
   const pullRefresh = usePullRefresh(insets.top + 10);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const session = useSession();
   const who = useIdentity();
   const [open, setOpen] = useState<Open>(null);
@@ -70,7 +72,8 @@ export default function Home() {
   const net = session.view;
 
   const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
-  const arriving = moves.find((m) => m.state === 'arriving' && onNet(m));
+  // Payments still on their way (an add being made private, a payment waiting to be secured, a refund): one small pill.
+  const inflight = moves.filter((m) => m.state === 'arriving' && onNet(m));
   const settled = moves.filter((m) => m.state !== 'arriving' && onNet(m));
   const openReceipt = (m: Move) => {
     setReceipt(m);
@@ -115,7 +118,7 @@ export default function Home() {
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <Glow height={520} />
-      <Animated.ScrollView {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
         {pullRefresh.spacer}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
           <Press
@@ -176,6 +179,33 @@ export default function Home() {
           </View>
         </Press>
 
+        {inflight.length > 0 ? (
+          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
+            <Press
+              haptic="select"
+              scaleTo={0.97}
+              onPress={() => (inflight.length === 1 ? openReceipt(inflight[0]) : goTab('/history'))}
+              accessibilityLabel={inflight.length === 1 ? spokenMove(inflight[0], sealed, inflight[0].eta ? `arriving, ${inflight[0].eta.toLowerCase()}` : 'arriving') : `${inflight.length} payments on their way`}
+              accessibilityHint={inflight.length === 1 ? 'Opens the receipt' : 'Opens your activity'}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingLeft: 8, paddingRight: 14, borderRadius: 18, backgroundColor: p.surface }}>
+              <Orbit size={20} />
+              {inflight.length === 1 ? (
+                <>
+                  {inflight[0].hiddenAmount ? (
+                    <T size={14} weight="medium" numberOfLines={1}>{inflight[0].who}</T>
+                  ) : (
+                    <SmallAmount value={inflight[0].usd} sealed={sealed} sign={inflight[0].kind === 'cashout' || inflight[0].kind === 'out' ? '−' : '+'} />
+                  )}
+                  <T size={14} tone="soft" numberOfLines={stack ? 2 : 1} style={{ flexShrink: 1 }}>
+                    {inflight[0].eta ?? 'On its way'}
+                  </T>
+                </>
+              ) : (
+                <T size={14} weight="medium">{`${inflight.length} on their way`}</T>
+              )}
+            </Press>
+          </Animated.View>
+        ) : null}
         {stale ? (
           <Press onPress={money.refresh} style={{ paddingVertical: 14 }}>
             <T size={15} announce>{available ? 'Showing the last balance. Tap to retry.' : 'Couldn’t refresh. Tap to retry.'}</T>
@@ -205,34 +235,6 @@ export default function Home() {
           <Press onPress={() => setOpen('snapshot')} style={{ minHeight: 44, justifyContent: 'center' }}>
             <T size={15} tone="soft">View a read-only snapshot</T>
           </Press>
-        ) : null}
-
-        {arriving ? (
-          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: 28 }}>
-            <Press
-              haptic="select"
-              scaleTo={0.985}
-              onPress={() => openReceipt(arriving)}
-              accessibilityLabel={spokenMove(arriving, sealed, arriving.eta ? `arriving, ${arriving.eta.toLowerCase()}` : 'arriving')}
-              accessibilityHint="Opens the receipt"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-            <Orbit size={40} />
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium" numberOfLines={stack ? 2 : 1}>
-                {arriving.who}
-              </T>
-              <T size={14} tone="soft" numberOfLines={stack ? 2 : 1}>
-                {arriving.eta ? `Arriving, ${arriving.eta.toLowerCase()}` : 'Arriving'}
-              </T>
-              {stack ? (
-                <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
-                  <SmallAmount value={arriving.usd} sealed={sealed} sign="+" coin={arriving.coin} />
-                </View>
-              ) : null}
-            </View>
-            {stack ? null : <SmallAmount value={arriving.usd} sealed={sealed} sign="+" coin={arriving.coin} />}
-            </Press>
-          </Animated.View>
         ) : null}
 
         {canUse && oldVault > 0 ? (
@@ -294,7 +296,7 @@ export default function Home() {
           </Press>
         ) : null}
 
-        {!session.backedUp && !auth.live ? (
+        {!session.backedUp && !auth.live && !(canUse && oldVault > 0) ? (
           <Press haptic="select" onPress={() => setOpen('backup')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="key" size={20} color={p.text} />
@@ -347,6 +349,7 @@ export default function Home() {
         </Animated.View>
       </Animated.ScrollView>
       {pullRefresh.indicator}
+      <HomeHeader y={pullRefresh.y} value={canUse ? shown : null} sealed={sealed} onTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} />
 
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 150 }}>
         <Svg width="100%" height="100%">

@@ -11,6 +11,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withRepeat,
+  type SharedValue,
   withSequence,
   withSpring,
   withTiming,
@@ -52,6 +53,8 @@ export function usePullRefresh(top: number): {
   scroll: { onScroll?: ReturnType<typeof useAnimatedScrollHandler>; scrollEventThrottle?: number; refreshControl?: ReactElement };
   spacer: ReactNode;
   indicator: ReactNode;
+  /** How far the screen has scrolled, for headers that change once the top is gone. */
+  y: SharedValue<number>;
 } {
   const p = usePalette();
   const money = useMoney();
@@ -113,14 +116,23 @@ export function usePullRefresh(top: number): {
     },
   );
 
+  const y = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler({
     onScroll: (e) => {
+      y.set(e.contentOffset.y);
       pull.set(Math.max(0, -e.contentOffset.y));
     },
     onEndDrag: (e) => {
       if (busy.value || -e.contentOffset.y < PULL) return;
       busy.set(true);
       scheduleOnRN(start);
+    },
+  });
+
+  // Android keeps its own refresh control; the scroll position still goes to the header.
+  const onScrollOnly = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      y.set(e.contentOffset.y);
     },
   });
 
@@ -151,14 +163,16 @@ export function usePullRefresh(top: number): {
 
   if (Platform.OS !== 'ios') {
     return {
-      scroll: { refreshControl: <RefreshControl refreshing={on} onRefresh={start} colors={[p.ink]} progressBackgroundColor={p.surfaceRaised} /> },
+      scroll: { onScroll: onScrollOnly, scrollEventThrottle: 16, refreshControl: <RefreshControl refreshing={on} onRefresh={start} colors={[p.ink]} progressBackgroundColor={p.surfaceRaised} /> },
       spacer: null,
       indicator: null,
+      y,
     };
   }
 
   return {
     scroll: { onScroll, scrollEventThrottle: 16 },
+    y,
     spacer: <Animated.View style={spacerStyle} />,
     indicator: (
       <View pointerEvents="none" style={{ position: 'absolute', top, left: 0, right: 0, alignItems: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
