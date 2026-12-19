@@ -17,6 +17,12 @@
 // (Turnkey, for a Gloam wallet) could rebuild the slot, but not open what is in
 // it (no X25519 secret) or forge it (no code: it is shown on the phone and typed
 // into the page, and reaches no server). Never log or store a Handoff.
+//
+// A browser signed in to another wallet (the one someone used on gloam.trade
+// before the Gloam app, say) can't sign as the phone's wallet. It uses a second
+// slot instead (openChannel), from a random secret in the link. Anyone holding
+// the link reaches that slot, but what lands there opens only with the code, and
+// the phone always shows where it came from and asks before keeping it.
 import { gcm } from "@noble/ciphers/aes.js";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -35,18 +41,20 @@ export const ADD_LIFETIME = 10 * 60_000;
 /** The link fragment's name: https://www.gloam.trade/app#gloam-add-phone=… */
 export const ADD_LINK_KEY = "gloam-add-phone";
 
-export type AddRequest = { at: number; pub: string; owner: string };
+/** `open`: the secret behind the slot for a browser on another wallet (openChannel). */
+export type AddRequest = { at: number; pub: string; owner: string; open?: string };
 
-/** `at.pub.owner`, the part of the link after `#gloam-add-phone=`. */
+/** `at.pub.owner[.open]`, the part of the link after `#gloam-add-phone=`. */
 export function addLinkPart(r: AddRequest): string {
-  return `${r.at}.${r.pub}.${r.owner}`;
+  return `${r.at}.${r.pub}.${r.owner}${r.open ? `.${r.open}` : ""}`;
 }
 
 export function parseAddLink(part: string, now = Date.now()): AddRequest | null {
-  const m = /^(\d{13})\.([a-f0-9]{64})\.(0x[a-f0-9]{40})$/.exec(part);
+  const m = /^(\d{13})\.([a-f0-9]{64})\.(0x[a-f0-9]{40})(?:\.([a-f0-9]{64}))?$/.exec(part);
   if (!m) return null;
   const at = Number(m[1]);
-  return Math.abs(now - at) < ADD_LIFETIME ? { at, pub: m[2], owner: m[3] } : null;
+  if (Math.abs(now - at) >= ADD_LIFETIME) return null;
+  return { at, pub: m[2], owner: m[3], ...(m[4] ? { open: m[4] } : {}) };
 }
 
 export function addFresh(at: number, now = Date.now()): boolean {
@@ -84,6 +92,25 @@ export function addChannel(r: AddRequest, sigR: string, sigS: string): { slot: s
     return { slot: derive("slot"), salt: derive("channel") };
   } finally {
     rs.fill(0);
+  }
+}
+
+/**
+ * The slot and channel salt for a browser signed in to another wallet: from the
+ * link's own secret, with no signature. The phone asks before keeping anything
+ * that arrives here (see the top of this file).
+ */
+export function openChannel(r: AddRequest): { slot: string; salt: string } {
+  if (!r.open || !word.test(r.open) || !word.test(r.pub) || !Number.isSafeInteger(r.at)) {
+    throw Error("Start again on your phone.");
+  }
+  const secret = bytes(r.open);
+  try {
+    const salt = sha256(text(`gloam/add-phone/v1/open/${r.owner}/${r.at}.${r.pub}`));
+    const derive = (name: string) => hex(hkdf(sha256, secret, salt, text(name), 32));
+    return { slot: derive("slot"), salt: derive("channel") };
+  } finally {
+    secret.fill(0);
   }
 }
 
@@ -142,7 +169,12 @@ export type Handoff = {
   /** The backup's current receive key, gloamr1 form, for the phone to check against the backup. */
   receive: string | null;
   at: number;
+  /** The wallet the browser is signed in to, when it isn't the phone's. Shown on the phone; proves nothing. */
+  from?: string;
 };
+
+/** An EVM or Starknet address, or a Solana one. */
+const WALLET = /^(0x[0-9a-fA-F]{40,64}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 
 export type AddEnvelope = { pub: string; at: number; blob: string };
 export const MAX_ENVELOPE = 16_000;
@@ -194,6 +226,7 @@ export function openHandoff(key: Uint8Array, owner: string, e: AddEnvelope, now 
       !word.test(h.id) ||
       !word.test(h.write) ||
       keyLength !== 32 ||
+      !(h.from === undefined || (typeof h.from === "string" && WALLET.test(h.from))) ||
       !(h.receive === null || (typeof h.receive === "string" && /^gloamr1\.[A-Za-z0-9+/=_-]{40,200}$/.test(h.receive)))
     ) {
       throw Error("Invalid handoff");
