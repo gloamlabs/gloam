@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CashOutAddresses } from "./CashOutAddresses";
+import { evmRecipients, landedDestination, type CashOutDestination } from "@/lib/evmCashOutRecipients";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { formatUnits, isAddress, type Address, type Hex } from "viem";
@@ -551,7 +553,7 @@ export function MoveView() {
   const { writeContractAsync } = useWriteContract();
 
   const txHash = relayHash ?? hash;
-  const { isLoading: confirming, isSuccess, isError: receiptLost } = useAppTxReceipt({
+  const { data: receipt, isLoading: confirming, isSuccess, isError: receiptLost } = useAppTxReceipt({
     hash: txHash,
     chainId: network.chainId,
   });
@@ -790,6 +792,7 @@ export function MoveView() {
     if (kept.linkId) void removeSentLink(kept.linkId).catch(() => undefined);
     keptBeforeSend.current = null;
   };
+  const destination = useRef<CashOutDestination | null>(null);
   const spentNoteId = useRef<string | null>(null);
   /** Change only, never store the payment note on the sender */
   const pendingChange = useRef<LocalNote | null>(null);
@@ -886,6 +889,16 @@ export function MoveView() {
         }
       }
 
+      const dest = destination.current;
+      destination.current = null;
+      if (pendingAction.current === "cashout" && dest && dest.owner === address && dest.chainId === network.chainId) {
+        // Optional history must never interrupt settlement or trigger a retry.
+        void (async () => {
+          if (landedDestination(dest, receipt)) {
+            await evmRecipients(dest.owner, dest.chainId)?.save({ id: txHash, to: dest.to, createdAt: Date.now() });
+          }
+        })().catch(() => {});
+      }
       if (pendingAction.current === "cashout" && phoneCash.current) {
         const {owner,...row} = phoneCash.current;
         phoneCash.current = null;
@@ -1011,7 +1024,7 @@ export function MoveView() {
       setBusy(false);
       setStatus(null);
     })();
-  }, [isSuccess, txHash, network.chainId, network.testnet, address, refreshNotes, refreshTree, writeContract]);
+  }, [isSuccess, txHash, receipt, network.chainId, network.testnet, address, refreshNotes, refreshTree, writeContract]);
 
   // Wallet reject / tx fail: drop ephemeral payment secrets
   useEffect(() => {
@@ -1032,6 +1045,7 @@ export function MoveView() {
     pendingMemo.current = null;
     pendingLink.current = null;
     pendingClaimLink.current = false;
+    destination.current = null;
     spentNoteId.current = null;
     payTrack.current = null;
     // the wallet refused or the write failed: a memo's failure comes after the payment was reported
@@ -1060,6 +1074,7 @@ export function MoveView() {
     pendingMemo.current = null;
     pendingLink.current = null;
     pendingClaimLink.current = false;
+    destination.current = null;
     spentNoteId.current = null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the receipt wait gave up on a busy network: stop the spinner and say the payment may still land
     setBusy(false);
@@ -1258,6 +1273,10 @@ export function MoveView() {
   const xDestinations = mode === "cashout" && selected && !demoMode ? crossChainDestinations(network.chainId, selected.asset) : [];
   const xDestination = xDestinations.find((d) => d.id === xDestId) ?? null;
   const xActive = xDestination != null;
+  const loadRecipients = useCallback(async () => {
+    if (!address || !shownAccount || demoMode) return [];
+    return evmRecipients(address, network.chainId)?.load() ?? [];
+  }, [address, shownAccount, demoMode, network.chainId]);
   /** What reaches Relay's deposit address: the cash out less the vault's fee. */
   const xNet = cashOutNet(cashOutAmount, cashOutFeeBps);
   /** The price, only while it still fits what is on screen: the amount after the fee, the chain, the wallets. */
@@ -1670,6 +1689,9 @@ export function MoveView() {
         });
         return;
       }
+      destination.current = !demoMode && !xOrder && !fromLink && address && call.to.toLowerCase() !== address.toLowerCase()
+        ? { owner: address, chainId: call.chainId, pool: target.pool, to: call.to, nullifier: call.nullifier }
+        : null;
       partnerSend.current = fromLink ? { chainId: network.chainId } : null;
       if (relayOn) {
         cashOutStep("Sending through the Gloam relay…");
@@ -4083,6 +4105,10 @@ export function MoveView() {
                           placeholder="0x… a wallet that never added money to Gloam"
                           className="gl-input tnum mt-3"
                         />
+                        {!xActive && address && shownAccount && !demoMode && (
+                          <CashOutAddresses key={address + network.chainId} family="evm" own={address}
+                            load={loadRecipients} disabled={working} onSelect={setOtherTo} />
+                        )}
                         {otherToClean && !isAddress(otherToClean) && (
                           <p className="mt-2 text-[12.5px] text-warn">That isn&apos;t a valid 0x address. Check it and paste it again.</p>
                         )}

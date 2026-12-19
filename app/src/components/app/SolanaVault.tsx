@@ -13,6 +13,7 @@
  * show, adding shows the wallet it came from, and a cash out shows where it
  * went. Never say or suggest that the sender or the recipient is hidden.
  */
+import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -485,6 +486,12 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   // Making a link waits on its flag (config SOLANA_CLAIM_LINKS_ENABLED); claiming one never does.
   const byLink = SOLANA_CLAIM_LINKS_ENABLED && kind === "pay" && style === "link";
   const working = sol.task?.kind === (byLink ? "link" : kind);
+  const session = sol.session;
+  const loadRecipients = useCallback(async () => {
+    if (!session) return [];
+    const { solanaRecipients } = await import("@/lib/solanaRings/client");
+    return (await solanaRecipients(session)).load();
+  }, [session]);
   const target = byLink ? "" : to.trim();
   const shape = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(target);
   const toProblem = !target
@@ -612,6 +619,10 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
               disabled={working}
               aria-invalid={Boolean(toProblem) || undefined}
             />
+            {kind === "cashout" && session && (
+              <CashOutAddresses key={session.address + session.network} family="solana" own={own}
+                load={loadRecipients} disabled={working} onSelect={setTo} />
+            )}
             {toProblem ? (
               <p role="alert" className="mt-1.5 text-[13px] text-danger">
                 {toProblem}

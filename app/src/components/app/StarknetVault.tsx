@@ -14,9 +14,10 @@
  * payment request (components/app/StarknetRequests) fills in Pay and never
  * touches the chain.
  */
+import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
 import { ExtensionFunding } from "./StarknetExtensions";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
@@ -377,6 +378,13 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
   const { show, modal } = useSuccess(token);
   const balance = sn.privateBalance;
   const pay = kind === "pay";
+  const activity = sn.activity;
+  const loadRecipients = useCallback(async () => {
+    if (!activity) return [];
+    const { records } = await activity.local();
+    return records.flatMap(r => r.kind === "cashout" && r.chainId == null && r.to
+      ? [{ id: r.txHash, to: r.to, createdAt: r.createdAt }] : []);
+  }, [activity]);
   // A request link fills in who and how much, once per link (set while rendering, so it is there on the first paint).
   const [request, setRequest] = useState<StarknetRequest | null>(null);
   const [filledFor, setFilledFor] = useState<StarknetRequestOnPay | null>(null);
@@ -467,6 +475,10 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
         <>
           <div className={destinations.length > 0 ? "mt-3 space-y-3" : "mt-5 space-y-3"}>
             <StarknetAddressField label={pay ? "To (their private account)" : "To (any Starknet address)"} value={to} onChange={setTo} placeholder="0x..." disabled={working} />
+            {!pay && activity && sn.address && (
+              <CashOutAddresses key={sn.address + sn.network} family="starknet" own={sn.address}
+                load={loadRecipients} disabled={working} onSelect={setTo} />
+            )}
             <StarknetAmountCard
               id={`sn-${kind}-amount`}
               label={pay ? "Pay" : "Cash out"}

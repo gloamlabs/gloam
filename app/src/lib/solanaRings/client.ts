@@ -900,6 +900,10 @@ export async function cashOut(s: RingsSession, to: string, asset: RingsAsset, am
   const { cashOutSplit, SOLANA_FEE_RECIPIENT } = await import("./cashOutFee");
   const { out, fee } = cashOutSplit(amount, to);
   const sig = await withdraw(s, to, asset, out, opts);
+  if (sig && to !== s.main.account.address && to !== SOLANA_FEE_RECIPIENT) {
+    // Record only the user's landed withdrawal. Storage failure never retries it.
+    await solanaRecipients(s).then(store => store.save({ id: sig, to, createdAt: Date.now() })).catch(() => {});
+  }
   if (fee > 0n && SOLANA_FEE_RECIPIENT) {
     try {
       await withdraw(s, SOLANA_FEE_RECIPIENT, asset, fee, { onStep: opts?.onStep });
@@ -908,6 +912,12 @@ export async function cashOut(s: RingsSession, to: string, asset: RingsAsset, am
     }
   }
   return sig;
+}
+
+export async function solanaRecipients(s: RingsSession) {
+  const { recipientStore } = await import("../cashOutRecipients");
+  const key = `gloam:cashout-recipients:v1:solana:${s.network}:${s.address}`;
+  return recipientStore(key, await accountCipher(s, key));
 }
 
 async function withdraw(s: RingsSession, to: string, asset: RingsAsset, amount: bigint, opts?: SendOptions): Promise<string> {
