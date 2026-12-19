@@ -15,7 +15,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes as join, bytesToHex, utf8ToBytes as utf8 } from "@noble/hashes/utils.js";
 import type { Accelerate } from "./scanEngine";
 import { base64, base64urlnopad as b64 } from "@scure/base";
-import { vaultFor } from "./deployment";
+import { TEST_VAULT, VAULTS, type StellarVault } from "./deployment";
 import { fromWord, isField, toWord } from "./field";
 import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
@@ -32,10 +32,10 @@ export type Activity = {
   payment?: bigint;
 };
 
-const domain = (legacy: boolean) => "gloam/stellar/testnet/v1/" + vaultFor(legacy).contract + "/";
-const check = (scope: string, body: string, legacy: boolean) => bytesToHex(sha256(utf8(domain(legacy) + scope + "/" + body))).slice(0, 12);
-function wrap(scope: string, body: string, legacy = false) {
-  return body + "." + check(scope, body, legacy);
+const domain = (vault: StellarVault) => "gloam/stellar/testnet/v1/" + vault.contract + "/";
+const check = (scope: string, body: string, vault: StellarVault) => bytesToHex(sha256(utf8(domain(vault) + scope + "/" + body))).slice(0, 12);
+function wrap(scope: string, body: string, vault: StellarVault = TEST_VAULT) {
+  return body + "." + check(scope, body, vault);
 }
 export function newBackup(address: string) {
   const entropy = crypto.getRandomValues(new Uint8Array(32));
@@ -61,18 +61,19 @@ function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: U
 export function openKeys(address: string, backup: string, accelerate?: Accelerate) {
   const body = backup.trim().split(".")[1];
   const account = validateAddress(address);
-  const legacy = backup.trim() !== wrap(account, "gst-key1." + body);
-  if (!body || !/^[\w-]{43}$/.test(body) || backup.trim() !== wrap(account, "gst-key1." + body, legacy))
-    throw new WalletError("Use the testnet backup for this Stellar account and vault.");
-  const vault = vaultFor(legacy);
-  const context = domain(legacy);
+  // The vault whose checksum the backup carries; any vault but the current one is withdrawal only.
+  const found = body && /^[\w-]{43}$/.test(body) ? VAULTS.find(v => backup.trim() === wrap(account, "gst-key1." + body, v)) : undefined;
+  if (!found) throw new WalletError("Use the testnet backup for this Stellar account and vault.");
+  const vault: StellarVault = found;
+  const legacy = vault !== TEST_VAULT;
+  const context = domain(vault);
   const seed = b64.decode(body);
   const derive = (purpose: string, size = 32) => hkdf(sha256, seed, undefined, utf8(context + address + "/" + purpose), size);
   const secret = (purpose: string) => fromWord(join(Uint8Array.of(0), derive(purpose, 31)));
   const sk = derive("p256");
   const point = p256.getPublicKey(sk, false);
   const kem = ml_kem768.keygen(derive("mlkem", 64));
-  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)), legacy);
+  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)), vault);
   const deposit = (asset: string, amount: bigint, ordinal: number) =>
     makeNote(amount, asset, secret("shield/" + asset + "/" + amount + "/" + ordinal));
   const changeKey = (nullifier: bigint, payment: bigint) => secret("change/" + nullifier + "/" + payment);
@@ -291,6 +292,6 @@ export function openKeys(address: string, backup: string, accelerate?: Accelerat
     }
   }
   const recover = (history: History) => replay(history).notes;
-  return { legacy, tag, address, deposit, changeKey, secured, seal, replay, replayAsync, recover, accelerate };
+  return { legacy, vault, tag, address, deposit, changeKey, secured, seal, replay, replayAsync, recover, accelerate };
 }
 export type Keys = ReturnType<typeof openKeys>;

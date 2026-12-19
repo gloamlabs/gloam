@@ -1,6 +1,6 @@
 import type { ReadBatch } from "./recordBatch";
 import { Networks } from "@stellar/stellar-sdk/base";
-import { vaultFor } from "./deployment";
+import { TEST_VAULT, type StellarVault } from "./deployment";
 import { fromWord, isField } from "./field";
 import type { Accelerate } from "./scanEngine";
 import { ensureActive, scanBudget } from "./scanBudget";
@@ -51,11 +51,11 @@ export function verifiedAppend(previous: History, current: History) {
 
 // One reader per unlock. Always query the tip, including when the root hasn't
 // changed (withdrawals). Only publish a new snapshot after all checks pass.
-export function historyReader(accelerate?: Accelerate, legacy = false) {
+export function historyReader(accelerate?: Accelerate, vault: StellarVault = TEST_VAULT) {
   let previous: Snapshot | undefined;
   return async (page: Page, signal?: AbortSignal, bulk?: ReadBatch): Promise<History> => {
     const prior = previous;
-    const next = await collect(page, prior, bulk, signal, accelerate, legacy);
+    const next = await collect(page, prior, bulk, signal, accelerate, vault);
     ensureActive(signal);
     if (previous !== prior) throw new HistoryChanged("Stellar history changed during refresh.");
     if (next !== prior) {
@@ -75,8 +75,7 @@ export async function readHistory(page: Page): Promise<History> {
   return (await collect(page)).history;
 }
 
-async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: AbortSignal, accelerate?: Accelerate, legacy = false): Promise<Snapshot> {
-  const vault = vaultFor(legacy);
+async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: AbortSignal, accelerate?: Accelerate, vault: StellarVault = TEST_VAULT): Promise<Snapshot> {
   let offset = 0, count = -1, expected = -1n, delta = 0;
   let next: Uint8Array = new Uint8Array(32);
   const records: unknown[] = [];
