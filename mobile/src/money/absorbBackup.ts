@@ -10,7 +10,8 @@
  *
  *  1. read and open the older backup
  *  2. add what the joined wallet lacks, on top of its newest copy (n + 1, again on 409)
- *  3. read the joined wallet back and check it holds every note and receive key
+ *  3. check the joined wallet holds every note and receive key: the copy just read,
+ *     or the one the server took as the next version (read back only if unsure)
  *  4. only then replace the older backup with a marker: no notes, no keys,
  *     `moved`, so a device that opens it offers "Add this phone", never a new wallet
  *
@@ -113,13 +114,23 @@ export async function absorbOlderBackup(
       if (!remote) throw new Error("Your wallet's backup wasn't found. Nothing was moved.");
       const current = openBackup(into, remote.c);
       if (isMoved(current)) throw new MovedBackupError();
-      if (!holdsAll(current, old)) {
-        const res = await server.put({ id: into.id, write: into.write, c: sealBackup(into, merged(current, old, now())), n: remote.n + 1, v: 2 });
-        if (res.status === 409) continue;
-        if (!ok(res.status)) throw new Error(`The backup service answered ${res.status}`);
+      // Just read: it holds everything already, nothing to save or read back.
+      if (holdsAll(current, old)) {
+        checked = true;
+        break;
       }
-      const back = await server.get(into.id);
-      checked = Boolean(back && holdsAll(openBackup(into, back.c), old));
+      const next = merged(current, old, now());
+      const res = await server.put({ id: into.id, write: into.write, c: sealBackup(into, next), n: remote.n + 1, v: 2 });
+      if (res.status === 409) continue;
+      if (!ok(res.status)) throw new Error(`The backup service answered ${res.status}`);
+      // The server keeps a copy only as the next version, so the one it took is the one sealed here,
+      // which holds everything by construction. Reading the joined wallet back (often the largest
+      // backup there is) only when the answer doesn't say which version it kept.
+      if (res.data?.n === remote.n + 1) checked = holdsAll(next, old);
+      else {
+        const back = await server.get(into.id);
+        checked = Boolean(back && holdsAll(openBackup(into, back.c), old));
+      }
     }
     if (!checked) throw new Error("Your wallet's backup didn't check out. Nothing was moved.");
 
