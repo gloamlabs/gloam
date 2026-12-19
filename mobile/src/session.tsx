@@ -163,3 +163,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 export function useSession() {
   return useContext(Ctx);
 }
+
+/** Dev screens only: the session above with some fields set, so Home can be looked at on sample money. */
+export function SessionPreview({ value, children }: { value: Partial<Session>; children: ReactNode }) {
+  const parent = useContext(Ctx);
+  return <Ctx.Provider value={{ ...parent, ...value }}>{children}</Ctx.Provider>;
+}
