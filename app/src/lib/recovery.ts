@@ -1262,6 +1262,18 @@ export async function backupNow(): Promise<void> {
 }
 
 /**
+ * The keys of the backup this browser saves to, for adding a phone
+ * (lib/addPhoneProtocol): the phone then opens and saves to the same backup.
+ * Null with recovery off here, with nothing saved yet, or with a version 1 key,
+ * which is moving to a newer one (the phone would hold a backup about to go).
+ */
+export async function keysForNewDevice(): Promise<RecoveryKeys | null> {
+  const c = await loadConfig();
+  if (!c || !c.savedAt || isVersion1(c) || c.next) return null;
+  return { source: c.source, id: c.id, write: c.write, key: c.key, ...(c.wallet ? { wallet: c.wallet } : {}) };
+}
+
+/**
  * Turns recovery on with these keys. A backup that already exists for them
  * (made on another device) is merged in first, so turning it on also restores.
  * With `mustExist`, a missing backup is an error ("restore" rather than
