@@ -46,3 +46,4 @@ example
 /scripts/stellar-history-fixture.local.json
 # Proving page (scripts/vendor-snarkjs.mjs, on postinstall)
 src/money/prover/*.generated.ts
+src/money/chains/*.generated.ts

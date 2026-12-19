@@ -58,11 +58,16 @@
   },
   "devDependencies": {
     "@gloamtrade/sdk": "0.16.0",
+    "@heliuslabs/spr": "0.9.0-alpha",
+    "@hpke/dhkem-x25519": "1.8.0",
+    "@solana/kit": "8.6.0",
+    "@starkware-libs/starknet-privacy-sdk": "file:vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz",
     "@types/react": "~19.3.0",
     "esbuild": "0.25.10",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
     "snarkjs": "0.7.5",
+    "starknet": "10.5.0",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -71,7 +76,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "postinstall": "node scripts/vendor-snarkjs.mjs && node scripts/vendor-engine.mjs",
+    "postinstall": "node scripts/vendor-snarkjs.mjs && node scripts/vendor-engine.mjs && node scripts/vendor-chains.mjs",
     "update": "bash scripts/publish-update.sh"
   },
   "private": true

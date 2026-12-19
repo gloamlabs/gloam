@@ -10,6 +10,7 @@ import { AuthProvider } from '@/auth/Auth';
 import { AuthSync } from '@/auth/AuthSync';
 import { TabBar } from '@/components/TabBar';
 import { MoneyProvider } from '@/money/MoneyProvider';
+import { ChainsHost } from '@/money/chains/ChainsHost';
 import { ProverHost } from '@/money/prover/ProverHost';
 import { PeopleProvider } from '@/people';
 import { LockGate } from '@/security/LockGate';
@@ -32,6 +33,7 @@ function Shell() {
       <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: p.bg }, statusBarStyle: scheme === 'dark' ? 'light' : 'dark' }} />
       <TabBar />
       <ProverHost />
+      <ChainsHost />
     </>
   );
 }

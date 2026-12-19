@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
+import { chains } from '@/money/chains';
 import { MONEY_NETWORKS, oldVaultNetwork } from '@/money/config';
 import { engine } from '@/money/engine';
 import { prove } from '@/money/prover';
@@ -25,6 +26,7 @@ export default function DevProve() {
   const [error, setError] = useState<string | null>(null);
   const [engineLine, setEngineLine] = useState<string | null>(null);
   const [swapLine, setSwapLine] = useState<string | null>(null);
+  const [chainsLine, setChainsLine] = useState<string | null>(null);
 
   // Debug builds, or a test build made with EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
@@ -84,6 +86,35 @@ export default function DevProve() {
     }
   };
 
+  // Solana and Starknet on this device, read only: a throwaway private account on each (never registered), synced and read.
+  const checkChains = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const t0 = Date.now();
+      const pong = await chains.ping();
+      const seed = () => globalThis.crypto.getRandomValues(new Uint8Array(32));
+      const sol = await chains.solana.open('check-sol', seed());
+      const t1 = Date.now();
+      const sb = await chains.solana.balances('check-sol');
+      const rows = await chains.solana.history('check-sol');
+      const t2 = Date.now();
+      const sn = await chains.starknet.open('check-sn', seed());
+      const nb = await chains.starknet.balances('check-sn');
+      const t3 = Date.now();
+      await Promise.all([chains.solana.close('check-sol'), chains.starknet.close('check-sn')]);
+      setChainsLine(
+        `Engine up in ${t1 - t0} ms (WebAssembly ${pong.wasm ? 'yes' : 'no'}, WebCrypto ${pong.subtle ? 'yes' : 'no'}). ` +
+          `Solana ${sol.address.slice(0, 6)}… USDC ${sb.balances.usdc ?? '?'}, ${rows.length} moves, synced in ${t2 - t1} ms. ` +
+          `Starknet ${sn.address.slice(0, 8)}… USDC ${nb.balances.usdc?.private ?? '?'} private, ${nb.balances.usdc?.public ?? '?'} public, read in ${t3 - t2} ms.`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={{ padding: 20, paddingTop: insets.top + 20, gap: 16 }}>
       <T size={20} weight="bold">
@@ -95,6 +126,12 @@ export default function DevProve() {
       <Button label={busy ? 'Proving' : 'Make a proof'} busy={busy} onPress={go} />
       <Button label="Check post-quantum proving" kind="secondary" busy={busy} onPress={checkEngine} />
       <Button label="Check swaps" kind="secondary" busy={busy} onPress={checkSwaps} />
+      <Button label="Check Solana and Starknet" kind="secondary" busy={busy} onPress={checkChains} />
+      {chainsLine ? (
+        <T size={14} testID="chains-line">
+          {chainsLine}
+        </T>
+      ) : null}
       {swapLine ? (
         <T size={14} testID="swap-line">
           {swapLine}
