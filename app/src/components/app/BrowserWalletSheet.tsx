@@ -15,6 +15,7 @@ const noopSubscribe = () => () => {};
  */
 export function BrowserWalletSheet({
   wallets,
+  lastWalletId = chosenWalletId,
   starknet,
   onInjected,
   onPick,
@@ -22,6 +23,7 @@ export function BrowserWalletSheet({
   onClose,
 }: {
   wallets: BrowserWallet[];
+  lastWalletId?: () => string | null;
   starknet?: ReactNode;
   onInjected?: () => void;
   onPick: (id: string) => void;
@@ -32,7 +34,7 @@ export function BrowserWalletSheet({
   const reduce = useReducedMotion();
   const mounted = useSyncExternalStore(noopSubscribe, () => true, () => false);
   const dialog = useRef<HTMLDivElement>(null);
-  const last = useSyncExternalStore(noopSubscribe, chosenWalletId, () => null);
+  const last = useSyncExternalStore(noopSubscribe, lastWalletId, () => null);
 
   useModalFocus(dialog, onClose, { open: true });
 

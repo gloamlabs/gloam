@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
-import { WALLETCONNECT_ENABLED, WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { WALLETCONNECT_ENABLED, hasBrowserWallet } from "@/lib/walletConnect";
+import { useBrowserWallets } from "@/lib/browserWallets";
+import { voteInjected, voteWalletChoice } from "./voteBrowserWallet";
 import type { Ballot } from "@/lib/vote/core";
 import type { VoteSummary, VoterStanding } from "@/lib/vote/results";
 
@@ -29,36 +31,35 @@ export function useNow(every = 30_000): number | null {
 /** The wallet: who is connected, and how to connect here (a browser wallet, or a wallet app over WalletConnect). */
 export function useVoteWallet() {
   const { address, isConnected, status, chainId } = useAccount();
-  const { connect, connectors, isPending, error } = useConnect();
+  const { connect, isPending, error } = useConnect();
   const { disconnect } = useDisconnect();
-  const [env, setEnv] = useState<{ mounted: boolean; wc: boolean; wallet: boolean }>({ mounted: false, wc: false, wallet: false });
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const wallets = useBrowserWallets();
+  const [mounted, setMounted] = useState(false);
+  const [sheet, setSheet] = useState<"picker" | "phone" | null>(null);
 
   useEffect(() => {
-    const t = window.setTimeout(
-      () =>
-        setEnv({
-          mounted: true,
-          wc: prefersWalletConnect(),
-          wallet: Boolean((window as { ethereum?: unknown }).ethereum),
-        }),
-      0,
-    );
+    const t = window.setTimeout(() => setMounted(true), 0);
     return () => window.clearTimeout(t);
   }, []);
 
-  const injectedConnector = connectors.find((c) => c.id !== WALLETCONNECT_ID);
-  const canConnect = env.wc || (env.wallet && Boolean(injectedConnector));
-
-  const open = useCallback(() => {
-    if (env.wc) setSheetOpen(true);
-    else if (injectedConnector && env.wallet) connect({ connector: injectedConnector });
-  }, [env.wc, env.wallet, injectedConnector, connect]);
+  const canConnect = mounted && (WALLETCONNECT_ENABLED || wallets.length > 0 || hasBrowserWallet());
+  const closeSheet = useCallback(() => setSheet(null), []);
+  const openPhone = WALLETCONNECT_ENABLED ? () => setSheet("phone") : undefined;
+  function pick(id: string) {
+    closeSheet();
+    connect({ connector: voteInjected(id) });
+  }
+  function open() {
+    const choice = voteWalletChoice();
+    if (choice === "picker") setSheet("picker");
+    else if (choice) pick(choice);
+    else openPhone?.();
+  }
 
   return {
     address: isConnected ? address : undefined,
     chainId,
-    mounted: env.mounted,
+    mounted,
     reconnecting: status === "reconnecting" || status === "connecting",
     connecting: isPending,
     connectFailed: Boolean(error),
@@ -66,8 +67,7 @@ export function useVoteWallet() {
     walletConnectOn: WALLETCONNECT_ENABLED,
     open,
     disconnect: () => disconnect(),
-    sheetOpen,
-    closeSheet: () => setSheetOpen(false),
+    wallets, sheet, pick, openPhone, closeSheet,
   };
 }
 

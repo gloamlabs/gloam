@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { WagmiProvider, createConfig, createStorage, cookieStorage, http } from "wagmi";
-import { injected } from "wagmi/connectors";
+import { voteInjected } from "./voteBrowserWallet";
 import { robinhood } from "@/lib/chain";
 import { lazyWalletConnect } from "@/lib/walletConnect";
 
@@ -18,7 +18,8 @@ const walletConnectFn = lazyWalletConnect();
  */
 const voteWagmiConfig = createConfig({
   chains: [robinhood],
-  connectors: [injected({ shimDisconnect: true }), ...(walletConnectFn ? [walletConnectFn] : [])],
+  multiInjectedProviderDiscovery: false,
+  connectors: [voteInjected(), ...(walletConnectFn ? [walletConnectFn] : [])],
   transports: { [robinhood.id]: http() },
   ssr: true,
   storage: createStorage({ storage: cookieStorage, key: "gloam.vote" }),
