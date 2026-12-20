@@ -11,3 +11,4 @@ const none: KeyStore = {
 export const walletKeyStore = (_owner: string): KeyStore => none;
 export const pendingAddStore = (_owner: string): KeyStore => none;
 export const chainCodeStore = (_owner: string): KeyStore => none;
+export const chainSeedStore = (_owner: string): KeyStore => none;

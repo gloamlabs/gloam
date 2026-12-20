@@ -62,7 +62,8 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
 /**
  * The Solana and Starknet private accounts open on this phone, a way to open
  * one with its backup code, and Send and Cash out from each one that holds
- * something (ChainSendFlow). Adding from a public wallet is on gloam.trade.
+ * something (ChainSendFlow). Adding from a public wallet is on gloam.trade;
+ * accounts open there come with Add this phone (money/chains/codes keptSeeds).
  */
 export function ChainsTray({ onClose }: { onClose: () => void }) {
   const p = usePalette();
@@ -163,7 +164,7 @@ export function ChainsTray({ onClose }: { onClose: () => void }) {
         {chains.status === 'reading' && chains.accounts.length ? <LineLoader style={{ marginTop: 4 }} /> : null}
       </View>
       <View style={{ gap: 12, paddingTop: 14 }}>
-        <T size={13} tone="faint">To add from a public wallet, use gloam.trade.</T>
+        <T size={13} tone="faint">To add from a public wallet, use gloam.trade. Accounts open there come along when you add this phone.</T>
         <Button label="Open with a backup code" kind="secondary" onPress={() => setStep('code')} />
       </View>
     </Tray>

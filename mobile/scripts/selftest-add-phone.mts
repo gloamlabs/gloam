@@ -9,6 +9,9 @@
  *    key and an expired request all fail with their own reason
  *  - the waiting request survives in secure storage, for this account only
  *  - the joined keys round-trip through secure storage
+ *  - Solana and Starknet account seeds the browser sends come through, are
+ *    kept per account (money/chains/codes keptSeeds) and list once
+ *    (money/chains/sources)
  *
  * Run: npx tsx scripts/selftest-add-phone.mts
  */
@@ -24,6 +27,9 @@ import { keysFromSecret, type BackupPayload } from '../src/money/recovery';
 import type { KeyStore } from '../src/money/vault/keyStore';
 import { toB64 } from '../src/money/vault/seal';
 import { joinedKeysIn } from '../src/money/walletKeys';
+import { decodeCodes, encodeCodes, keptSeedsIn } from '../src/money/chains/codes';
+import { seedFromRoot } from '../src/money/chains/keys';
+import { idOf, seedOf, sourcesFrom } from '../src/money/chains/sources';
 
 const random = (n: number) => new Uint8Array(nodeRandom(n));
 const memoryStore = (): KeyStore & { raw: () => Uint8Array | null } => {
@@ -133,6 +139,53 @@ const linkPart = (link: string) => link.slice(link.indexOf('#gloam-add-phone=') 
   assert.ok(slots.has(slot), 'checkAdd keeps nothing and clears nothing');
   assert.equal(got.other, false, 'from this wallet: no question to ask');
   assert.equal(got.from, null);
+  assert.deepEqual(got.chains, [], 'a browser with no Solana or Starknet account sends none');
+}
+
+// 1a. the Solana and Starknet accounts the browser had open come with it
+{
+  const p = await startAdd(owner, sign, random);
+  const chains = [
+    { chain: 'solana' as const, seed: Buffer.from(random(32)).toString('hex') },
+    { chain: 'starknet' as const, seed: Buffer.from(random(32)).toString('hex') },
+  ];
+  await browserSends(linkPart(addLink(p)), p.code, { chains });
+  const got = await checkAdd(p, { box, lookup });
+  assert.deepEqual(got?.chains, chains);
+  await finishAdd(p, box);
+
+  // kept per account in secure storage, never twice, bad ones left out
+  const stores = new Map<string, ReturnType<typeof memoryStore>>();
+  const seeds = keptSeedsIn((who) => stores.get(who) ?? stores.set(who, memoryStore()).get(who)!);
+  const kept = await seeds.addAll(owner, [...chains, chains[0], { chain: 'solana', seed: 'zz'.repeat(32) }, { chain: 'ethereum' as 'solana', seed: chains[0].seed }]);
+  assert.deepEqual(kept, { solana: [chains[0].seed], starknet: [chains[1].seed] });
+  assert.deepEqual(await seeds.get(owner), kept);
+  assert.deepEqual(await seeds.get('0x' + 'd'.repeat(40)), { solana: [], starknet: [] }, 'another account on this phone sees none');
+  const more = Buffer.from(random(32)).toString('hex');
+  assert.deepEqual((await seeds.addAll(owner, [{ chain: 'solana', seed: more }])).solana, [chains[0].seed, more], 'adding keeps what was there');
+  await seeds.clear(owner);
+  assert.deepEqual(await seeds.get(owner), { solana: [], starknet: [] });
+  // the typed-code store never reads a seed list, and the seed store never a code list
+  assert.deepEqual(decodeCodes(encodeCodes({ solana: [chains[0].seed], starknet: [] })), { solana: [], starknet: [] });
+
+  // an account sent as a seed and also kept as its code lists once, as the code
+  const code = Buffer.from(random(16)).toString('hex');
+  const fromCode = seedFromRoot('starknet', Buffer.from(code, 'hex'), 'code');
+  const list = sourcesFrom(undefined, {
+    codes: { solana: [], starknet: [code] },
+    seeds: { solana: [chains[0].seed], starknet: [Buffer.from(fromCode).toString('hex'), chains[1].seed] },
+  });
+  assert.deepEqual(
+    list.map((x) => [x.chain, x.source]),
+    [
+      ['starknet', 'code'],
+      ['solana', 'browser'],
+      ['starknet', 'browser'],
+    ],
+  );
+  const seedBack = seedOf(list[1]);
+  assert.equal(Buffer.from(seedBack).toString('hex'), chains[0].seed, 'a browser source opens its seed as sent');
+  assert.equal(list[1].id, idOf('solana', seedBack));
 }
 
 // 1b. a browser on another wallet (MetaMask, say): the second slot, and the phone asks

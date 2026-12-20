@@ -6,7 +6,9 @@
  * signed in to the same wallet, seals its backup keys to the phone. The phone
  * opens them, checks them against the backup itself (it opens, it is this
  * account's, its receive key is the one the browser named) and only then keeps
- * them (./walletKeys). Nothing here moves money or changes the backup.
+ * them (./walletKeys), with the Solana and Starknet private accounts the
+ * browser had open (money/chains/codes keptSeeds). Nothing here moves money or
+ * changes the backup.
  *
  * A browser signed in to another wallet (the one someone used on gloam.trade
  * before the app) sends to the link's second slot instead. What comes from there
@@ -28,6 +30,7 @@ import {
   publicPart,
   validEnvelope,
   type AddRequest,
+  type ChainSeed,
 } from '@/lib/addPhoneProtocol';
 
 import { GLOAM_ORIGIN } from './config';
@@ -99,6 +102,8 @@ export type Arrived = {
   other: boolean;
   /** That wallet's address, as the browser named it. Display only. */
   from: string | null;
+  /** Solana and Starknet private accounts the browser had open, as their seeds (kept with the wallet). */
+  chains: ChainSeed[];
 };
 
 /**
@@ -148,7 +153,7 @@ export async function checkAdd(
   // The wallet gloam.trade was signed in with: this account's own, or the other one it named.
   const wallet = other ? opened.from : p.request.owner;
   const from = typeof wallet === 'string' && /^0x[0-9a-fA-F]{40}$/.test(wallet) ? { from: wallet as `0x${string}` } : {};
-  return { joined: { source: opened.source, keys, ...from }, receive, other, from: other ? (opened.from ?? null) : null };
+  return { joined: { source: opened.source, keys, ...from }, receive, other, from: other ? (opened.from ?? null) : null, chains: opened.chains ?? [] };
 }
 
 /** Clears the mailbox: the browser sees it gone and says the phone was added. Both slots: an empty one stays empty. */

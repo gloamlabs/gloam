@@ -6,3 +6,5 @@ export const walletKeyStore = (owner: string) => createNativeKeyStore('gloam.wal
 export const pendingAddStore = (owner: string) => createNativeKeyStore('gloam.add-phone.pending.v1:' + owner.toLowerCase());
 /** Backup codes typed on this phone for Solana and Starknet private accounts (money/chains/codes), per account. */
 export const chainCodeStore = (owner: string) => createNativeKeyStore('gloam.chain-codes.v1:' + owner.toLowerCase());
+/** Solana and Starknet private account seeds gloam.trade sent with Add this phone (money/chains/codes keptSeeds), per account. */
+export const chainSeedStore = (owner: string) => createNativeKeyStore('gloam.chain-seeds.v1:' + owner.toLowerCase());

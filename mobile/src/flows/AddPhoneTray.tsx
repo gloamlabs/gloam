@@ -11,6 +11,7 @@ import { SuccessMark } from '@/components/Sealing';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type Arrived, type PendingAdd } from '@/money/addPhone';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { pendingAddStore } from '@/money/walletKeyStore';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -21,6 +22,14 @@ type Step = 'start' | 'waiting' | 'confirm' | 'joining' | 'done';
 const spaced = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 const shortTag = (t: string) => `${t.slice(0, 14)}…${t.slice(-6)}`;
 const shortWallet = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const CHAIN_NAME = { solana: 'Solana', starknet: 'Starknet' } as const;
+
+/** "Your Solana and Starknet private accounts came too.", or null when none came. */
+function cameToo(chains: readonly ('solana' | 'starknet')[]): string | null {
+  const names = [...new Set(chains)].map((c) => CHAIN_NAME[c]);
+  if (!names.length) return null;
+  return `Your ${names.join(' and ')} private account${names.length > 1 ? 's' : ''} came too.`;
+}
 
 /**
  * "Add this phone": brings the wallet from gloam.trade, where its backup key
@@ -32,6 +41,7 @@ const shortWallet = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   const auth = useAuth();
   const money = useMoney();
+  const chainAccounts = useChains();
   const { prefs } = useSession();
   const owner = auth.address?.toLowerCase() ?? '';
   const [step, setStep] = useState<Step>('start');
@@ -41,6 +51,8 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   // sent from a browser on another wallet: held here until the person says it is theirs
   const [arrived, setArrived] = useState<Arrived | null>(null);
+  // the Solana and Starknet accounts that came with the wallet, for the done screen
+  const [brought, setBrought] = useState<('solana' | 'starknet')[]>([]);
   const live = useRef(true);
   const store = useRef(pendingAdd(pendingAddStore(owner)));
 
@@ -65,6 +77,20 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     join.current = money.joinWallet;
   }, [money.joinWallet]);
+  const keepSeeds = useRef(chainAccounts.addSeeds);
+  useEffect(() => {
+    keepSeeds.current = chainAccounts.addSeeds;
+  }, [chainAccounts.addSeeds]);
+  /** Keeps the accounts that came with the wallet. One that can't be kept still opens from its backup code. */
+  const keepChains = async (got: Arrived) => {
+    if (!got.chains.length) return;
+    try {
+      await keepSeeds.current(got.chains);
+      if (live.current) setBrought(got.chains.map((c) => c.chain));
+    } catch {
+      /* the wallet itself is kept; these stay on gloam.trade */
+    }
+  };
 
   useEffect(() => {
     if (step !== 'waiting' || !pending) return;
@@ -106,6 +132,7 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
       setStep('joining');
       try {
         await joinWallet(got.joined);
+        await keepChains(got);
         await finishAdd(pending);
         await store.current.clear().catch(() => {});
         pending.secret.fill(0);
@@ -168,6 +195,7 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
     setStep('joining');
     try {
       await joinWallet(arrived.joined);
+      await keepChains(arrived);
       await finishAdd(pending);
       await store.current.clear().catch(() => {});
       pending.secret.fill(0);
@@ -257,6 +285,11 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
               {/* the address the app now shows, in the form gloam.trade prints it (money/receiveAddress), once the wallet has opened */}
               {money.joined && money.receiveTag ? `Same balance and address as gloam.trade: ${shortTag(money.receiveTag)}` : 'Same balance and history as gloam.trade.'}
             </T>
+            {cameToo(brought) && (
+              <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+                {cameToo(brought)}
+              </T>
+            )}
           </View>
         </View>
         <Button label="Done" onPress={onClose} />

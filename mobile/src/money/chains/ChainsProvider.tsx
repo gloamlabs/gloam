@@ -3,15 +3,15 @@
  * opened in the chains WebView (./ChainsHost), with their balances.
  *
  * Where they come from (./keys): the Solana backup codes the recovery backup
- * carries (MoneyProvider backupSolana, a passkey-keyed backup only) and the codes
- * typed on this phone (./codes). Each is opened here to read its balance, and
- * to pay or cash out from it (act); nothing is registered or added. A Solana
+ * carries (MoneyProvider backupSolana, a passkey-keyed backup only), the codes
+ * typed on this phone, and the account seeds gloam.trade sent with Add this
+ * phone (./codes, ./sources). Each is opened here to read its balance, and to
+ * pay or cash out from it (act); nothing is registered or added. A Solana
  * account's sealed snapshot is kept between reads so a sync only reads what is
  * new. What each account sent from this phone is kept sealed here too (./moves)
  * and listed in Activity.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { sha256 } from '@noble/hashes/sha2';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
@@ -22,10 +22,11 @@ import { MONEY_LIVE } from '@/data/mode';
 import { useMoney } from '../MoneyProvider';
 import { usdPrices } from '../prices';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
-import { keptCodes, type KeptCodes } from './codes';
+import { keptCodes, keptSeeds, type KeptCodes, type SentSeed } from './codes';
 import { onPageLost } from './host';
 import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
+import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
 import { movesKey, movesStorageKey, openMoves, recordMove, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
 
 export type ChainAccount = {
@@ -33,7 +34,8 @@ export type ChainAccount = {
   /** The app's name for it: a hash of its seed, never the seed. */
   id: string;
   address: string;
-  source: 'backup' | 'code';
+  /** Where this phone got it: the recovery backup, a typed code, or gloam.trade with Add this phone. */
+  source: SourceKind;
   /** Private balance per listed asset id, base units. */
   balances: Record<string, bigint>;
   /** Starknet: what sits at the account's own address, ready to add (not private yet). */
@@ -51,6 +53,8 @@ export type Chains = {
   holdings: ChainHolding[];
   /** Opens the private account a typed backup code is for and keeps the code on this phone. Resolves to its address. */
   addCode: (chain: ChainKey, text: string) => Promise<string>;
+  /** Keeps the account seeds gloam.trade sent with Add this phone (lib/addPhoneProtocol Handoff.chains). */
+  addSeeds: (list: readonly SentSeed[]) => Promise<void>;
   /**
    * Run a payment or cash out from account `id`: it is opened in the page first
    * if it isn't, a Solana snapshot the run returns is kept, and the balances
@@ -66,28 +70,11 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
-
-type Source = { chain: ChainKey; id: string; secret: string; source: 'backup' | 'code' };
 
 const READ_GAP_MS = 20_000;
 const snapshotKey = (id: string) => `gloam.solana-snapshot.v1:${id}`;
-const idOf = (chain: ChainKey, seed: Uint8Array) => `${chain}:${toHex(sha256(seed)).slice(0, 24)}`;
-
-function sourcesFrom(backup: { owner: string; secret: string }[] | undefined, kept: KeptCodes): Source[] {
-  const out = new Map<string, Source>();
-  const add = (chain: ChainKey, secret: string, source: Source['source']) => {
-    const seed = seedFromRoot(chain, fromHex(secret), 'code');
-    const id = idOf(chain, seed);
-    seed.fill(0);
-    if (!out.has(id)) out.set(id, { chain, id, secret, source });
-  };
-  for (const e of backup ?? []) add('solana', e.secret, 'backup');
-  for (const s of kept.solana) add('solana', s, 'code');
-  for (const s of kept.starknet) add('starknet', s, 'code');
-  return [...out.values()];
-}
 
 function units(v: string | undefined): bigint {
   try {
@@ -101,7 +88,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const money = useMoney();
   const owner = MONEY_LIVE && auth.signedIn === true && auth.address ? auth.address.toLowerCase() : null;
-  const [kept, setKept] = useState<{ owner: string; codes: KeptCodes } | null>(null);
+  const [kept, setKept] = useState<({ owner: string } & Kept) | null>(null);
   const [accounts, setAccounts] = useState<ChainAccount[]>([]);
   const [status, setStatus] = useState<Chains['status']>('idle');
   const [prices, setPrices] = useState<Record<string, number>>({});
@@ -132,10 +119,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!owner) return;
     let live = true;
-    keptCodes
-      .get(owner)
-      .then((codes) => live && setKept({ owner, codes }))
-      .catch(() => live && setKept({ owner, codes: { solana: [], starknet: [] } }));
+    const none = (): KeptCodes => ({ solana: [], starknet: [] });
+    void Promise.all([keptCodes.get(owner).catch(none), keptSeeds.get(owner).catch(none)]).then(([codes, seeds]) => live && setKept({ owner, codes, seeds }));
     const map = opened.current;
     const keys = moveKeys.current;
     return () => {
@@ -149,9 +134,9 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, [owner]);
   useEffect(() => onPageLost(() => opened.current.clear()), []);
 
-  const codes = kept && kept.owner === owner ? kept.codes : null;
+  const mine = kept && kept.owner === owner ? kept : null;
   const backup = money.status === 'ready' ? money.backupSolana : undefined;
-  const sources = useMemo(() => (owner && codes ? sourcesFrom(backup, codes) : []), [owner, codes, backup]);
+  const sources = useMemo(() => (owner && mine ? sourcesFrom(backup, mine) : []), [owner, mine, backup]);
   const sourcesRef = useRef(sources);
   // Each read of the backup makes a new list; only a different set of accounts is a change.
   const sig = sources.map((x) => x.id).join(',');
@@ -159,7 +144,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const readOne = useCallback(async (s: Source): Promise<ChainAccount> => {
     let address = opened.current.get(s.id);
     if (!address) {
-      const seed = seedFromRoot(s.chain, fromHex(s.secret), 'code');
+      const seed = seedOf(s);
       try {
         if (s.chain === 'solana') {
           const snapshot = (await AsyncStorage.getItem(snapshotKey(s.id)).catch(() => null)) ?? undefined;
@@ -247,7 +232,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const keyOf = useCallback((s: Source) => {
     let k = moveKeys.current.get(s.id);
     if (!k) {
-      const seed = seedFromRoot(s.chain, fromHex(s.secret), 'code');
+      const seed = seedOf(s);
       try {
         k = movesKey(seed, s.id);
       } finally {
@@ -356,12 +341,22 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       const next = await keptCodes.add(who, chain, hex);
       if (current.current === who) {
         setAccounts((before) => [...before.filter((b) => b.id !== account.id), account]);
-        setKept({ owner: who, codes: next });
+        setKept((k) => ({ owner: who, codes: next, seeds: k?.owner === who ? k.seeds : { solana: [], starknet: [] } }));
       }
       return account.address;
     },
     [readOne],
   );
+
+  const addSeeds = useCallback(async (list: readonly SentSeed[]) => {
+    const who = current.current;
+    if (!who) throw new Error('Sign in first.');
+    if (!list.length) return;
+    const seeds = await keptSeeds.addAll(who, list);
+    const codes = await keptCodes.get(who).catch((): KeptCodes => ({ solana: [], starknet: [] }));
+    // The read that follows (the sources changed) opens them and shows their balances.
+    if (current.current === who) setKept({ owner: who, codes, seeds });
+  }, []);
 
   const act = useCallback(
     async <T,>(id: string, run: () => Promise<T>, reread = true): Promise<T> => {
@@ -402,8 +397,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
       }
     }
-    return { status, accounts: shown, holdings, addCode, act, moves, remember, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, records, addCode, act, remember, readAll]);
+    return { status, accounts: shown, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
+  }, [owner, sig, status, accounts, prices, records, addCode, addSeeds, act, remember, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
