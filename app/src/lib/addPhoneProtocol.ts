@@ -10,7 +10,8 @@
 //  2. The browser, signed in to the same wallet, signs the same message: both
 //     sides now derive one mailbox slot (addChannel). The person types the code.
 //  3. The browser seals the backup keys to a key from X25519 and the code
-//     (addKey) and leaves them in the slot. The phone opens them, checks them
+//     (addKey) and leaves them in the slot, with the Solana and Starknet
+//     private accounts it has open (chains). The phone opens them, checks them
 //     against the backup itself, keeps them, and clears the slot.
 //
 // The wallet signature only proves both sides are the same wallet. Its maker
@@ -157,6 +158,15 @@ export function addKey(secret: Uint8Array, otherPub: string, salt: string, code:
   }
 }
 
+/**
+ * A Solana or Starknet private account the browser had open: its 32-byte account
+ * seed (hex), never the passkey output, backup code or wallet signature it came
+ * from, which would open every account index.
+ */
+export type ChainSeed = { chain: "solana" | "starknet"; seed: string };
+/** At most this many ride along: one account per chain per wallet, with room to spare. */
+export const MAX_CHAIN_SEEDS = 4;
+
 /** The wallet's backup keys, as the browser keeps them (app/src/lib/recovery.ts RecoveryKeys). */
 export type Handoff = {
   v: 1;
@@ -171,7 +181,21 @@ export type Handoff = {
   at: number;
   /** The wallet the browser is signed in to, when it isn't the phone's. Shown on the phone; proves nothing. */
   from?: string;
+  /** The Solana and Starknet private accounts the browser had open for this wallet. Phones before Dec 2026 leave them. */
+  chains?: ChainSeed[];
 };
+
+function validChains(v: unknown): v is ChainSeed[] {
+  if (!Array.isArray(v) || v.length > MAX_CHAIN_SEEDS) return false;
+  const seen = new Set<string>();
+  for (const c of v as ChainSeed[]) {
+    if (!c || typeof c !== "object" || Object.keys(c).length !== 2) return false;
+    if ((c.chain !== "solana" && c.chain !== "starknet") || typeof c.seed !== "string" || !word.test(c.seed)) return false;
+    if (seen.has(c.seed)) return false;
+    seen.add(c.seed);
+  }
+  return true;
+}
 
 /** An EVM or Starknet address, or a Solana one. */
 const WALLET = /^(0x[0-9a-fA-F]{40,64}|[1-9A-HJ-NP-Za-km-z]{32,44})$/;
@@ -227,6 +251,7 @@ export function openHandoff(key: Uint8Array, owner: string, e: AddEnvelope, now 
       !word.test(h.write) ||
       keyLength !== 32 ||
       !(h.from === undefined || (typeof h.from === "string" && WALLET.test(h.from))) ||
+      !(h.chains === undefined || validChains(h.chains)) ||
       !(h.receive === null || (typeof h.receive === "string" && /^gloamr1\.[A-Za-z0-9+/=_-]{40,200}$/.test(h.receive)))
     ) {
       throw Error("Invalid handoff");
