@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaHistoryRow, StarknetBalances } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaHistoryRow, SolanaSent, StarknetBalances, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaHistoryRow } from './types';
+export type { SolanaCashedOut, SolanaHistoryRow, SolanaSent, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
@@ -25,11 +25,19 @@ export const chains = {
     open: (id: string, seed: Uint8Array, snapshot?: string) => ask<Opened>({ op: 'solana.open', id, seed: seedHex(seed), ...(snapshot ? { snapshot } : {}) }),
     balances: (id: string) => ask<SolanaBalances>({ op: 'solana.balances', id }),
     history: (id: string) => ask<{ rows: SolanaHistoryRow[] }>({ op: 'solana.history', id }).then((r) => r.rows),
+    pay: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaSent>({ op: 'solana.pay', id, to, asset, amount: amount.toString() }),
+    cashOut: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaCashedOut>({ op: 'solana.cashOut', id, to, asset, amount: amount.toString() }),
     close: (id: string) => ask<{ closed: true }>({ op: 'solana.close', id }),
   },
   starknet: {
     open: (id: string, seed: Uint8Array) => ask<Opened>({ op: 'starknet.open', id, seed: seedHex(seed) }),
     balances: (id: string) => ask<StarknetBalances>({ op: 'starknet.balances', id }),
+    relay: (id: string) => ask<StarknetRelay>({ op: 'starknet.relay', id }),
+    payee: (id: string, to: string, asset: string) => ask<StarknetPayee>({ op: 'starknet.payee', id, to, asset }),
+    pay: (id: string, to: string, asset: string, amount: bigint, maxFee?: bigint) =>
+      ask<StarknetSent>({ op: 'starknet.pay', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
+    cashOut: (id: string, to: string, asset: string, amount: bigint, maxFee?: bigint) =>
+      ask<StarknetSent>({ op: 'starknet.cashOut', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
     close: (id: string) => ask<{ closed: true }>({ op: 'starknet.close', id }),
   },
 };

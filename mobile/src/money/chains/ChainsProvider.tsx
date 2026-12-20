@@ -4,9 +4,10 @@
  *
  * Where they come from (./keys): the Solana backup codes the recovery backup
  * carries (MoneyProvider backupSolana, a passkey-keyed backup only) and the codes
- * typed on this phone (./codes). Each is opened read-only here; nothing is
- * registered, added or sent. A Solana account's sealed snapshot is kept between
- * reads so a sync only reads what is new.
+ * typed on this phone (./codes). Each is opened here to read its balance, and
+ * to pay or cash out from it (act); nothing is registered or added. A Solana
+ * account's sealed snapshot is kept between reads so a sync only reads what is
+ * new.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '@noble/hashes/sha2';
@@ -47,10 +48,18 @@ export type Chains = {
   holdings: ChainHolding[];
   /** Opens the private account a typed backup code is for and keeps the code on this phone. Resolves to its address. */
   addCode: (chain: ChainKey, text: string) => Promise<string>;
+  /**
+   * Run a payment or cash out from account `id`: it is opened in the page first
+   * if it isn't, a Solana snapshot the run returns is kept, and the balances
+   * are read again afterwards, whatever happened (`reread` false: a look that
+   * moves nothing, like the relay's fee).
+   */
+  act: <T>(id: string, run: () => Promise<T>, reread?: boolean) => Promise<T>;
   refresh: () => void;
 };
 
-const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: () => Promise.reject(new Error('Sign in first.')), refresh: () => {} };
+const signIn = () => Promise.reject(new Error('Sign in first.'));
+const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, act: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 type Source = { chain: ChainKey; id: string; secret: string; source: 'backup' | 'code' };
@@ -92,6 +101,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const [rerun, setRerun] = useState(0);
   const opened = useRef(new Map<string, string>()); // id -> address, open in the page now
   const reading = useRef<Promise<void> | null>(null);
+  const again = useRef(false); // asked for while a read ran: read once more after it
   const lastRead = useRef(0);
   const current = useRef<string | null>(null);
   useEffect(() => {
@@ -164,7 +174,10 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
 
   const readAll = useCallback(
     (force = false): Promise<void> => {
-      if (reading.current) return reading.current;
+      if (reading.current) {
+        if (force) again.current = true;
+        return reading.current;
+      }
       if (!force && Date.now() - lastRead.current < READ_GAP_MS) return Promise.resolve();
       const who = current.current;
       const list = sourcesRef.current;
@@ -194,7 +207,9 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         reading.current = null;
         // Accounts added while this read ran are read next, not at the next timer.
         const now = sourcesRef.current.map((x) => x.id).join(',');
-        if (current.current === who && now !== list.map((x) => x.id).join(',')) setRerun((n) => n + 1);
+        const more = again.current;
+        again.current = false;
+        if (current.current === who && (more || now !== list.map((x) => x.id).join(','))) setRerun((n) => n + 1);
       });
       reading.current = run;
       return run;
@@ -242,6 +257,23 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     [readOne],
   );
 
+  const act = useCallback(
+    async <T,>(id: string, run: () => Promise<T>, reread = true): Promise<T> => {
+      const s = sourcesRef.current.find((x) => x.id === id);
+      if (!s) throw new Error('That account is not on this phone.');
+      if (!opened.current.has(id)) await readOne(s);
+      try {
+        const out = await run();
+        const snap = out && typeof out === 'object' ? (out as { snapshot?: unknown }).snapshot : undefined;
+        if (typeof snap === 'string') await AsyncStorage.setItem(snapshotKey(id), snap).catch(() => {});
+        return out;
+      } finally {
+        if (reread) void readAll(true);
+      }
+    },
+    [readOne, readAll],
+  );
+
   const value = useMemo<Chains>(() => {
     if (!owner) return OFF;
     // Only the accounts this account still has (a code or backup entry gone takes its row with it).
@@ -257,8 +289,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         holdings.push({ chain: a.chain, network: CHAIN_NETWORK[a.chain], symbol: asset.symbol, units: u, decimals: asset.decimals, usd });
       }
     }
-    return { status, accounts: shown, holdings, addCode, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, addCode, readAll]);
+    return { status, accounts: shown, holdings, addCode, act, refresh: () => void readAll(true) };
+  }, [owner, sig, status, accounts, prices, addCode, act, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

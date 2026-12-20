@@ -16,12 +16,31 @@
 import {
   SOLANA_ASSETS,
   SOLANA_RINGS_SOL_MINT,
+  SolanaRelayError,
+  cashOutSolana,
   closeSolanaAccount,
+  isSolanaAddress,
+  paySolanaPrivately,
+  solanaEndpoints,
   solanaErrorMessage,
   solanaRingsClient,
   syncSolanaAccount,
 } from '@gloamtrade/sdk/solana';
-import { STARKNET_ASSETS, closeStarknetAccount, openStarknetAccount, starknetBalances, starknetErrorMessage } from '@gloamtrade/sdk/starknet';
+import {
+  STARKNET_ASSETS,
+  STARKNET_MAINNET_POOL,
+  cashOutStarknet,
+  closeStarknetAccount,
+  openStarknetAccount,
+  payStarknetPrivately,
+  sameStarknetAddress,
+  starknetBalances,
+  starknetErrorMessage,
+  starknetPayeeState,
+  starknetRelayFee,
+  starknetRelayStatus,
+} from '@gloamtrade/sdk/starknet';
+import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
@@ -141,6 +160,108 @@ function solanaHistory(req) {
   return { rows };
 }
 
+/** The SPL Token and Token-2022 programs: what owns a token account or a mint. */
+const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
+
+/**
+ * Whether a cash out can land at `to`, read from Solana (gloam.trade's
+ * lib/solanaRecipient): a token account, a mint or a program can't be a
+ * destination (no one could sign for the money there). A node that doesn't
+ * answer stops the cash out (fail closed).
+ */
+async function solanaWalletCheck(to) {
+  let value;
+  try {
+    const res = await fetch(solanaEndpoints(location.origin).rpc, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [[to], { encoding: 'base64', commitment: 'confirmed' }] }),
+    });
+    const json = await res.json();
+    value = json?.result?.value;
+  } catch {
+    value = undefined;
+  }
+  if (!Array.isArray(value) || value.length !== 1) throw new Error('Solana is slow to answer. Try again.');
+  const a = value[0];
+  if (a && (a.executable === true || (typeof a.owner === 'string' && TOKEN_PROGRAMS.includes(a.owner)))) {
+    throw new Error("That's a token account or a program, not a wallet. Enter the wallet's own address.");
+  }
+}
+
+function solanaAssetOf(account, id) {
+  const a = SOLANA_ASSETS[account.network].find((x) => x.id === id);
+  if (!a) throw new Error('Gloam does not list that token on Solana.');
+  return a;
+}
+
+function amountOf(v) {
+  let n;
+  try {
+    n = BigInt(v);
+  } catch {
+    n = 0n;
+  }
+  if (n <= 0n) throw new Error('Enter an amount.');
+  return n;
+}
+
+/** A relay refusal after the send may have gone out: say so, so the money isn't sent twice. */
+function maybeSent(e) {
+  if (e instanceof SolanaRelayError && e.maybeSent) {
+    const err = new Error(`${e.message} It may still go through: check the balance before sending again.`);
+    err.maybeSent = true;
+    throw err;
+  }
+  throw e;
+}
+
+function sent(e, r) {
+  return { signature: r.signature, state: r.state, explorer: r.explorer, snapshot: e.changed ? e.snapshot : null };
+}
+
+/** Pay another Gloam private account on Solana, by its address. Hidden: the token and the amount. */
+async function solanaPay(req) {
+  const e = solanaOf(req.id);
+  const to = String(req.to ?? '').trim();
+  const bad = solanaAddressProblem(to, e.account.address) ?? (isSolanaAddress(to) ? null : 'Not a Solana address');
+  if (bad) throw new Error(`${bad}. Nothing was sent.`);
+  const asset = solanaAssetOf(e.account, req.asset);
+  const amount = amountOf(req.amount);
+  e.changed = false;
+  const r = await paySolanaPrivately(e.account, { to, asset, amount }).catch(maybeSent);
+  return sent(e, r);
+}
+
+/**
+ * Cash out to any Solana wallet, with Gloam's fee as gloam.trade takes it
+ * (src/money/chains/rules.ts): the amount less the fee to `to` first, then the
+ * fee to the treasury. Once the first lands the cash out is done; a fee that
+ * fails to go out is let go, never taken from the balance later.
+ */
+async function solanaCashOut(req) {
+  const e = solanaOf(req.id);
+  const to = String(req.to ?? '').trim();
+  const bad = solanaAddressProblem(to) ?? (isSolanaAddress(to) ? null : 'Not a Solana address');
+  if (bad) throw new Error(`${bad}. Nothing was sent.`);
+  const asset = solanaAssetOf(e.account, req.asset);
+  const amount = amountOf(req.amount);
+  await solanaWalletCheck(to);
+  const { out, fee } = solanaCashOutSplit(amount, to);
+  e.changed = false;
+  const r = await cashOutSolana(e.account, { to, asset, amount: out }).catch(maybeSent);
+  let feeSent = false;
+  if (fee > 0n) {
+    try {
+      await cashOutSolana(e.account, { to: SOLANA_TREASURY, asset, amount: fee });
+      feeSent = true;
+    } catch {
+      // let go, as gloam.trade does
+    }
+  }
+  return { ...sent(e, r), out: big(out), fee: big(feeSent ? fee : 0n) };
+}
+
 function closeSolana(req) {
   const e = solana.get(req.id);
   if (e) closeSolanaAccount(e.account);
@@ -182,6 +303,66 @@ async function starknetBalancesOp(req) {
   return { balances };
 }
 
+function starknetAssetOf(account, id) {
+  const a = STARKNET_ASSETS[account.network].find((x) => x.id === id);
+  if (!a) throw new Error('Gloam does not list that token on Starknet.');
+  return a;
+}
+
+/**
+ * Where a Starknet payment or cash out may go (src/money/chains/rules.ts, as
+ * gloam.trade checks it), plus the pool and tokens the SDK itself lists.
+ */
+function starknetTarget(account, raw) {
+  const t = String(raw ?? '').trim();
+  const contract = sameStarknetAddress(t, STARKNET_MAINNET_POOL) || STARKNET_ASSETS[account.network].some((x) => sameStarknetAddress(x.address, t));
+  const bad = starknetAddressProblem(t, account.address) ?? (contract ? "That's a contract, not an account" : null);
+  if (bad) throw new Error(`${bad}. Nothing was sent.`);
+  return t;
+}
+
+/** Whether Gloam's relay sends moves now, and its fee for one per listed token. */
+async function starknetRelay(req) {
+  const account = starknetOf(req.id);
+  const info = await starknetRelayStatus({ network: account.network, baseUrl: location.origin });
+  const fees = {};
+  for (const a of STARKNET_ASSETS[account.network]) {
+    try {
+      fees[a.id] = big(starknetRelayFee(info, a));
+    } catch {
+      fees[a.id] = null;
+    }
+  }
+  return { on: Boolean(info.on && info.moves !== 'off'), funded: Boolean(info.funded), fees };
+}
+
+/** Whether `to` can be paid privately yet: closed, a first payment (it shows their private account), or ready. */
+async function starknetPayee(req) {
+  const account = starknetOf(req.id);
+  const to = starknetTarget(account, req.to);
+  return { state: await starknetPayeeState(account, to, starknetAssetOf(account, req.asset)) };
+}
+
+async function starknetPay(req) {
+  const account = starknetOf(req.id);
+  const to = starknetTarget(account, req.to);
+  const asset = starknetAssetOf(account, req.asset);
+  const amount = amountOf(req.amount);
+  const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
+  const r = await payStarknetPrivately(account, { to, amount, asset, ...(maxFee !== undefined ? { maxFee } : {}) });
+  return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee), firstPayment: r.firstPayment };
+}
+
+async function starknetCashOut(req) {
+  const account = starknetOf(req.id);
+  const to = starknetTarget(account, req.to);
+  const asset = starknetAssetOf(account, req.asset);
+  const amount = amountOf(req.amount);
+  const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
+  const r = await cashOutStarknet(account, { to, amount, asset, ...(maxFee !== undefined ? { maxFee } : {}) });
+  return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
+}
+
 function closeStarknet(req) {
   const a = starknet.get(req.id);
   if (a) closeStarknetAccount(a);
@@ -196,21 +377,44 @@ const ops = {
   'solana.open': openSolana,
   'solana.balances': solanaBalances,
   'solana.history': solanaHistory,
+  'solana.pay': solanaPay,
+  'solana.cashOut': solanaCashOut,
   'solana.close': closeSolana,
   'starknet.open': openStarknet,
   'starknet.balances': starknetBalancesOp,
+  'starknet.relay': starknetRelay,
+  'starknet.payee': starknetPayee,
+  'starknet.pay': starknetPay,
+  'starknet.cashOut': starknetCashOut,
   'starknet.close': closeStarknet,
 };
+
+/**
+ * One request at a time per account: a balance read's sync and a payment's
+ * sync on the same account would otherwise run over each other's notes.
+ */
+const lanes = new Map();
+function inLane(id, run) {
+  if (typeof id !== 'string') return run();
+  const before = lanes.get(id) ?? Promise.resolve();
+  const next = before.catch(() => undefined).then(run);
+  const tail = next.catch(() => undefined);
+  lanes.set(id, tail);
+  tail.then(() => {
+    if (lanes.get(id) === tail) lanes.delete(id);
+  });
+  return next;
+}
 
 window.gloamChains = {
   handle(req) {
     const op = ops[req?.op];
     if (!op) return Promise.reject(new Error(`Unknown chains request: ${req?.op}`));
     const chain = String(req.op).split('.')[0];
-    return Promise.resolve()
-      .then(() => op(req))
-      .catch((e) => {
-        throw new Error(chain === 'solana' ? solanaErrorMessage(e) : chain === 'starknet' ? starknetErrorMessage(e) : String(e?.message ?? e));
-      });
+    return inLane(req.id, () => op(req)).catch((e) => {
+      // a lost answer after a send keeps its own words: check before sending again
+      if (e?.maybeSent) throw e;
+      throw new Error(chain === 'solana' ? solanaErrorMessage(e) : chain === 'starknet' ? starknetErrorMessage(e) : String(e?.message ?? e));
+    });
   },
 };
