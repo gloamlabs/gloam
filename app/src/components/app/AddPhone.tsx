@@ -3,8 +3,9 @@
 /**
  * Adding a phone to this wallet (lib/addPhoneProtocol). The Gloam app opens
  * gloam.trade/app#gloam-add-phone=…, the person types the code the phone shows,
- * and this browser sends the phone its backup keys, once. After that the phone
- * opens the same backup on its own: one wallet, one balance, one history.
+ * and this browser sends the phone its backup keys, once, with the Solana and
+ * Starknet private accounts it has open (lib/addPhoneChains). After that the
+ * phone opens the same backup on its own: one wallet, one balance, one history.
  *
  * Signed in to the phone's own wallet, this browser signs to reach the slot.
  * Signed in to another (MetaMask, Phantom, a Starknet wallet: whatever this
@@ -29,6 +30,7 @@ import {
 } from "@/lib/addPhoneProtocol";
 import { useAppAccount } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
+import { chainSeedsToSend } from "@/lib/addPhoneChains";
 import { backupNow, keysForNewDevice, keysFromSecret, passkeySecret, RecoveryError } from "@/lib/recovery";
 import { exportReceiveKeys } from "@/lib/receiveTag";
 
@@ -144,6 +146,8 @@ function AddPhone({ part }: { part: string }) {
       // shown on the phone before it keeps anything; a Solana address loses its case in boundAccount, so it is left out
       const from = sameWallet ? undefined : (address?.toLowerCase() ?? (boundAccount()?.startsWith("0x") ? boundAccount()! : undefined));
       const { current } = await exportReceiveKeys();
+      // the Solana and Starknet private accounts open here: the phone can't ask this passkey or wallet for them
+      const chains = await chainSeedsToSend(address ?? null);
       const secret = crypto.getRandomValues(new Uint8Array(32));
       let at = 0;
       try {
@@ -162,6 +166,7 @@ function AddPhone({ part }: { part: string }) {
             receive: current ? `gloamr1.${current.publicSpkiB64}` : null,
             at,
             ...(from ? { from } : {}),
+            ...(chains.length ? { chains } : {}),
           },
           crypto.getRandomValues(new Uint8Array(12)),
         );
