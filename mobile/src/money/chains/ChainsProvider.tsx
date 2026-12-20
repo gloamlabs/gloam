@@ -7,7 +7,8 @@
  * typed on this phone (./codes). Each is opened here to read its balance, and
  * to pay or cash out from it (act); nothing is registered or added. A Solana
  * account's sealed snapshot is kept between reads so a sync only reads what is
- * new.
+ * new. What each account sent from this phone is kept sealed here too (./moves)
+ * and listed in Activity.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '@noble/hashes/sha2';
@@ -15,6 +16,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
+import type { Move } from '@/data/mock';
 import { MONEY_LIVE } from '@/data/mode';
 
 import { useMoney } from '../MoneyProvider';
@@ -24,6 +26,7 @@ import { keptCodes, type KeptCodes } from './codes';
 import { onPageLost } from './host';
 import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
+import { movesKey, movesStorageKey, openMoves, recordMove, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
 
 export type ChainAccount = {
   chain: ChainKey;
@@ -55,11 +58,15 @@ export type Chains = {
    * moves nothing, like the relay's fee).
    */
   act: <T>(id: string, run: () => Promise<T>, reread?: boolean) => Promise<T>;
+  /** What the accounts sent from this phone, as Activity rows. */
+  moves: Move[];
+  /** Write down a move account `id` sent and saw land (sealed on this phone). */
+  remember: (id: string, r: ChainMoveRecord) => Promise<void>;
   refresh: () => void;
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, act: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 type Source = { chain: ChainKey; id: string; secret: string; source: 'backup' | 'code' };
@@ -99,6 +106,11 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Chains['status']>('idle');
   const [prices, setPrices] = useState<Record<string, number>>({});
   const [rerun, setRerun] = useState(0);
+  const [records, setRecords] = useState<Record<string, ChainMoveRecord[]>>({});
+  const recordsRef = useRef(records);
+  const pricesRef = useRef(prices);
+  const moveKeys = useRef(new Map<string, Uint8Array>()); // id -> the key its moves are sealed under
+  const writing = useRef<Promise<void>>(Promise.resolve()); // one change to the kept moves at a time
   const opened = useRef(new Map<string, string>()); // id -> address, open in the page now
   const reading = useRef<Promise<void> | null>(null);
   const again = useRef(false); // asked for while a read ran: read once more after it
@@ -114,6 +126,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     setWas(owner);
     setKept(null);
     setAccounts([]);
+    setRecords({});
     setStatus('idle');
   }
   useEffect(() => {
@@ -124,8 +137,11 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       .then((codes) => live && setKept({ owner, codes }))
       .catch(() => live && setKept({ owner, codes: { solana: [], starknet: [] } }));
     const map = opened.current;
+    const keys = moveKeys.current;
     return () => {
       live = false;
+      for (const k of keys.values()) k.fill(0);
+      keys.clear();
       const open = [...map.keys()];
       map.clear();
       for (const id of open) (id.startsWith('solana:') ? chains.solana.close(id) : chains.starknet.close(id)).catch(() => {});
@@ -222,6 +238,96 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     sourcesRef.current = sources;
   }, [sources]);
   useEffect(() => {
+    recordsRef.current = records;
+  }, [records]);
+  useEffect(() => {
+    pricesRef.current = prices;
+  }, [prices]);
+
+  const keyOf = useCallback((s: Source) => {
+    let k = moveKeys.current.get(s.id);
+    if (!k) {
+      const seed = seedFromRoot(s.chain, fromHex(s.secret), 'code');
+      try {
+        k = movesKey(seed, s.id);
+      } finally {
+        seed.fill(0);
+      }
+      moveKeys.current.set(s.id, k);
+    }
+    return k;
+  }, []);
+
+  /** A change to one account's kept moves, read from storage, sealed back, one at a time. */
+  const change = useCallback(
+    (id: string, f: (list: ChainMoveRecord[]) => ChainMoveRecord[]): Promise<void> => {
+      const who = current.current;
+      const s = sourcesRef.current.find((x) => x.id === id);
+      if (!who || !s) return Promise.reject(new Error('That account is not on this phone.'));
+      const run = writing.current.then(async () => {
+        const slot = movesStorageKey(who, id);
+        const key = keyOf(s);
+        const list = f(openMoves(key, id, await AsyncStorage.getItem(slot).catch(() => null)));
+        // Signed out meanwhile: its key is wiped, so nothing is sealed with it.
+        if (current.current !== who) return;
+        await AsyncStorage.setItem(slot, sealMoves(key, id, list));
+        if (current.current === who) setRecords((r) => ({ ...r, [id]: list }));
+      });
+      writing.current = run.catch(() => {});
+      return run;
+    },
+    [keyOf],
+  );
+
+  // Each account's kept moves, read when the accounts change (after any change still being written).
+  useEffect(() => {
+    const who = current.current;
+    if (!who || !sig) return;
+    let live = true;
+    const list = sourcesRef.current;
+    const run = writing.current.then(async () => {
+      const out: Record<string, ChainMoveRecord[]> = {};
+      for (const s of list) out[s.id] = openMoves(keyOf(s), s.id, await AsyncStorage.getItem(movesStorageKey(who, s.id)).catch(() => null));
+      if (live && current.current === who) setRecords(out);
+    });
+    writing.current = run.catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [sig, keyOf]);
+
+  // A Solana move sent but not confirmed yet: asked again after each read, until it lands (or never can).
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      for (const [id, list] of Object.entries(recordsRef.current)) {
+        for (const r of list) {
+          if (!live || r.chain !== 'solana' || !r.pending) continue;
+          try {
+            const st = await chains.solana.status(r.tx, r.pending.blockhash);
+            if (live && st.state !== 'pending') await change(id, (l) => settled(l, r.tx, st.state));
+          } catch {
+            // asked again after the next read
+          }
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [accounts, change]);
+
+  const remember = useCallback(
+    (id: string, r: ChainMoveRecord) => {
+      // A token with no dollar price when it landed gets today's, if there is one.
+      const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset);
+      const price = asset?.coingecko ? pricesRef.current[asset.coingecko] : undefined;
+      const usd = r.usd ?? (asset && price !== undefined ? (Number(BigInt(r.amount)) / 10 ** asset.decimals) * price : null);
+      return change(id, (l) => withMove(l, { ...r, usd }));
+    },
+    [change],
+  );
+  useEffect(() => {
     if (sig) readAll(true);
   }, [sig, rerun, readAll]);
   useEffect(() => {
@@ -289,8 +395,15 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         holdings.push({ chain: a.chain, network: CHAIN_NETWORK[a.chain], symbol: asset.symbol, units: u, decimals: asset.decimals, usd });
       }
     }
-    return { status, accounts: shown, holdings, addCode, act, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, addCode, act, readAll]);
+    const moves: Move[] = [];
+    for (const id of ids) {
+      for (const r of records[id] ?? []) {
+        const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset);
+        moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
+      }
+    }
+    return { status, accounts: shown, holdings, addCode, act, moves, remember, refresh: () => void readAll(true) };
+  }, [owner, sig, status, accounts, prices, records, addCode, act, remember, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

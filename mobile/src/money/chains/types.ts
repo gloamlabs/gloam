@@ -11,6 +11,7 @@ export type ChainsRequest =
   | { op: 'solana.history'; id: string }
   | { op: 'solana.pay'; id: string; to: string; asset: string; amount: string }
   | { op: 'solana.cashOut'; id: string; to: string; asset: string; amount: string }
+  | { op: 'solana.status'; signature: string; blockhash: string }
   | { op: 'solana.close'; id: string }
   | { op: 'starknet.open'; id: string; seed: string }
   | { op: 'starknet.balances'; id: string }
@@ -37,7 +38,9 @@ export type SolanaHistoryRow = {
 export type StarknetBalances = { balances: Record<string, { private: string; public: string }> };
 
 /** A Solana send: its signature, whether it landed yet, and the sealed snapshot if it changed. */
-export type SolanaSent = { signature: string; state: 'landed' | 'pending'; explorer: string; snapshot: string | null };
+export type SolanaSent = { signature: string; blockhash: string; state: 'landed' | 'pending'; explorer: string; snapshot: string | null };
+/** Where a sent Solana transaction stands: failed and dropped moved nothing, and a dropped one never can. */
+export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending' };
 /** A Solana cash out: what went to the address and Gloam's fee (0 when none went out). */
 export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
 /** Gloam's relay on Starknet: whether it sends moves now, and its fee per move per listed token (null when unpriced). */

@@ -33,7 +33,7 @@ export default function DevHome() {
   const { screen } = useLocalSearchParams<{ screen?: string }>();
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
-  const moves = activity.map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: NET[m.coin] }));
+  const moves = activity.map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: m.network ?? NET[m.coin] }));
   return (
     <SessionPreview value={{ onboarded: true, fresh: false }}>
       <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef' }}>

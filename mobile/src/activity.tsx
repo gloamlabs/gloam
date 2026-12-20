@@ -75,14 +75,14 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Activity>(() => {
     if (MONEY_LIVE) {
-      // The vaults' answer (src/money): coins by symbol across networks, networks by name.
       // The vaults' answer (src/money) and the Solana and Starknet accounts' (src/money/chains).
       const rows = balanceRows(money.holdings, chains.holdings);
       const coinBalance = (symbol: string) => rows.filter((h) => h.symbol === symbol).reduce((s, h) => s + h.usd, 0);
       const balanceOn = (net: string) => rows.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + h.usd, 0);
-      // History from the backup (and payments on their way), with anything made on this phone on top.
+      // History from the backup (and payments on their way), with anything made on this phone on top,
+      // and what the Solana and Starknet accounts sent from this phone.
       const ids = new Set(book.moves.map((m) => m.id));
-      const moves = [...book.moves, ...money.moves.filter((m) => !ids.has(m.id))];
+      const moves = [...book.moves, ...money.moves.filter((m) => !ids.has(m.id)), ...chains.moves].sort((a, b) => b.at - a.at);
       return { saved, save, moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
     }
     const coinBalance = (symbol: string) => {
@@ -91,7 +91,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     };
     const balanceOn = (net: string) => holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + coinBalance(h.symbol), 0);
     return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
-  }, [book, record, saved, money.holdings, money.moves, chains.holdings]);
+  }, [book, record, saved, money.holdings, money.moves, chains.holdings, chains.moves]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

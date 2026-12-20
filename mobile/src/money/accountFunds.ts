@@ -23,6 +23,7 @@ import { createPublicClient, erc20Abi, fallback, formatUnits, http, type Hex } f
 
 import { spendable, tokenOf, usdOf, pricesFor } from './balance';
 import { MONEY_NETWORKS, GLOAM_ORIGIN, type MoneyNetwork, type MoneyToken } from './config';
+import { isOwnersMovesKey } from './chains/moves';
 import { passkeyKeys } from './passkey';
 import { fetchBackup, keysFromSecret, openBackup, recoveryMessageV2, secretFromSignature, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, type BlobStore } from './vault/notes';
@@ -225,6 +226,8 @@ const NOTES_SLOT = 'gloam.phone-notes.v1:';
 export async function forgetAccount(address: string, store: Keys, clearNotesKey: () => Promise<void>): Promise<void> {
   await store.remove(`${NOTES_SLOT}${address.toLowerCase()}`);
   for (const k of ACCOUNT_KEYS) await store.remove(k);
+  // What its Solana and Starknet accounts sent from this phone (money/chains/moves).
+  for (const k of await store.all()) if (isOwnersMovesKey(k, address)) await store.remove(k);
   const rest = await store.all();
   if (!rest.some((k) => k.startsWith(NOTES_SLOT))) await clearNotesKey();
 }

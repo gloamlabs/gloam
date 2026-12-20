@@ -24,6 +24,7 @@ import {
   solanaEndpoints,
   solanaErrorMessage,
   solanaRingsClient,
+  solanaTxStatus,
   syncSolanaAccount,
 } from '@gloamtrade/sdk/solana';
 import {
@@ -217,7 +218,18 @@ function maybeSent(e) {
 }
 
 function sent(e, r) {
-  return { signature: r.signature, state: r.state, explorer: r.explorer, snapshot: e.changed ? e.snapshot : null };
+  return { signature: r.signature, blockhash: r.blockhash, state: r.state, explorer: r.explorer, snapshot: e.changed ? e.snapshot : null };
+}
+
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,90}$/;
+
+/** Where a sent Solana transaction stands, read once: landed, failed, dropped (it never can land) or pending. */
+async function solanaStatus(req) {
+  const signature = String(req.signature ?? '');
+  const blockhash = String(req.blockhash ?? '');
+  if (!BASE58.test(signature) || !BASE58.test(blockhash)) throw new Error('That is not a Solana transaction.');
+  const st = await solanaTxStatus({ signature, blockhash }, { network: 'mainnet', baseUrl: location.origin });
+  return { state: st.state };
 }
 
 /** Pay another Gloam private account on Solana, by its address. Hidden: the token and the amount. */
@@ -379,6 +391,7 @@ const ops = {
   'solana.history': solanaHistory,
   'solana.pay': solanaPay,
   'solana.cashOut': solanaCashOut,
+  'solana.status': solanaStatus,
   'solana.close': closeSolana,
   'starknet.open': openStarknet,
   'starknet.balances': starknetBalancesOp,

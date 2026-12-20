@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Share, View } from 'react-native';
+import { Linking, Share, View } from 'react-native';
 
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
@@ -30,6 +30,8 @@ type Step = 'receipt' | 'prove' | 'proving' | 'proved';
 export function canProve(m: Move) {
   // A payment listed from the boards (rx-) or the vault's events (wa-) has no note on this phone to prove it with.
   if (m.id.startsWith('rx-') || m.id.startsWith('wa-')) return false;
+  // A Solana or Starknet account's move: the vaults' proof of payment doesn't cover those networks.
+  if (m.account) return false;
   return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed && !m.parts;
 }
 
@@ -55,6 +57,7 @@ function headline(m: Move) {
 const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add: 'Private now', cashout: 'Done', swap: 'Private' };
 
 function whoSees(m: Move) {
+  if (m.account) return m.account.sees;
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Open gloam.trade to secure it.';
   if (m.state === 'arriving' && m.kind === 'swap') return "It didn't go through, so your money comes back privately. It counts once it lands.";
   if (m.claimed) return 'Nobody can see which wallet paid for it. The name and who holds it are public, like any name.';
@@ -211,9 +214,14 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
           </Line>
         ) : null}
         <Line label="Fee">
-          <T size={14}>{move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
+          <T size={14}>{move.account ? (sealed && move.account.fee !== 'Free' ? 'Hidden' : move.account.fee) : move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
         </Line>
-        {move.kind === 'cashout' && !sealed ? (
+        {move.account && !sealed && move.account.fee !== 'Free' ? (
+          <Line label="They got">
+            <T size={14}>{move.account.got}</T>
+          </Line>
+        ) : null}
+        {move.kind === 'cashout' && !sealed && !move.account ? (
           <Line label="They got">
             <T size={14}>${usd(move.usd - cashOutFee(move.usd)).whole}.{usd(move.usd - cashOutFee(move.usd)).cents}</T>
           </Line>
@@ -235,6 +243,12 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
       <T size={13} tone="soft" style={{ marginTop: 12, paddingHorizontal: 4 }}>
         {linkTaken ? "You took it back, so it's in your private balance again. The link holds nothing now." : whoSees(move)}
       </T>
+
+      {move.account?.explorer ? (
+        <View style={{ marginTop: 16 }}>
+          <Button label="View on the explorer" kind="secondary" icon="external" onPress={() => void Linking.openURL(move.account!.explorer!)} />
+        </View>
+      ) : null}
 
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}
 

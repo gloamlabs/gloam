@@ -1,0 +1,146 @@
+/**
+ * What the phone keeps of its Solana and Starknet accounts' moves
+ * (src/money/chains/moves.ts), and the Activity rows made from it:
+ *
+ *  - the list opens only with its own account's key and id; anything else,
+ *    or a changed byte, opens to nothing
+ *  - one record per transaction, newest first, capped
+ *  - a Solana move still confirming clears on landed, goes on failed or
+ *    dropped (nothing moved), and stays while pending
+ *  - rows say what the move said: the 0.5% on a Solana cash out, the relay's
+ *    fee on Starknet, the dollar value only where a price gives one
+ *
+ * Run: npx tsx scripts/selftest-chain-moves.mts
+ */
+import assert from 'node:assert/strict';
+
+import {
+  KEEP_MOVES,
+  isMoveRecord,
+  isOwnersMovesKey,
+  movesKey,
+  movesStorageKey,
+  openMoves,
+  recordMove,
+  sealMoves,
+  settled,
+  withMove,
+  type ChainMoveRecord,
+} from '../src/money/chains/moves.ts';
+
+const seedA = new Uint8Array(32).fill(7);
+const seedB = new Uint8Array(32).fill(8);
+const idA = 'solana:aaaaaaaaaaaaaaaaaaaaaaaa';
+const idB = 'starknet:bbbbbbbbbbbbbbbbbbbbbbbb';
+const keyA = movesKey(seedA, idA);
+
+const solCashOut: ChainMoveRecord = {
+  v: 1,
+  chain: 'solana',
+  tx: '5'.repeat(88),
+  kind: 'cashout',
+  asset: 'sol',
+  amount: '500000000',
+  got: '497500000',
+  fee: '2500000',
+  to: 'HzBmGsdh5WkKDg2ZAgn6yW9pyXR3qbUHNLL2Jb1F1gA9',
+  at: 1_766_000_000_000,
+  explorer: 'https://solscan.io/tx/x',
+  usd: 100,
+};
+const snPay: ChainMoveRecord = {
+  v: 1,
+  chain: 'starknet',
+  tx: '0x4b1d',
+  kind: 'out',
+  asset: 'usdc',
+  amount: '10000000',
+  got: '10000000',
+  fee: '250000',
+  to: '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde',
+  at: 1_766_000_100_000,
+  explorer: null,
+  usd: null,
+  first: true,
+};
+
+// Sealed: only its own key and id open it.
+const sealed = sealMoves(keyA, idA, [solCashOut]);
+assert.deepEqual(openMoves(keyA, idA, sealed), [solCashOut]);
+assert.deepEqual(openMoves(movesKey(seedB, idA), idA, sealed), [], 'another account’s key');
+assert.deepEqual(openMoves(movesKey(seedA, idB), idB, sealed), [], 'another id');
+assert.deepEqual(openMoves(keyA, idB, sealed), [], 'the id is bound in');
+const [v, n, b] = sealed.split('.');
+const bytes = Buffer.from(b, 'base64');
+bytes[3] ^= 1;
+assert.deepEqual(openMoves(keyA, idA, `${v}.${n}.${bytes.toString('base64')}`), [], 'a changed byte');
+assert.deepEqual(openMoves(keyA, idA, null), []);
+assert.deepEqual(openMoves(keyA, idA, 'not sealed'), []);
+assert.notEqual(sealMoves(keyA, idA, [solCashOut]), sealed, 'a fresh nonce each time');
+assert.ok(!sealed.includes('HzBm') && !sealed.includes('500000000'), 'nothing readable');
+
+// Records: malformed ones are dropped on open.
+assert.ok(isMoveRecord(solCashOut) && isMoveRecord(snPay));
+assert.ok(!isMoveRecord({ ...solCashOut, asset: 'eth' }));
+assert.ok(!isMoveRecord({ ...snPay, asset: 'sol' }), 'Starknet lists no SOL');
+assert.ok(!isMoveRecord({ ...solCashOut, amount: '-1' }));
+assert.ok(!isMoveRecord({ ...solCashOut, kind: 'in' }));
+assert.ok(!isMoveRecord({ ...solCashOut, explorer: 'javascript:alert(1)' }));
+assert.ok(!isMoveRecord({ ...solCashOut, pending: { blockhash: '' } }));
+assert.deepEqual(openMoves(keyA, idA, sealMoves(keyA, idA, [solCashOut, { ...snPay, at: 'soon' } as unknown as ChainMoveRecord])), [solCashOut]);
+
+// One per transaction, newest first, capped.
+let list = withMove([], solCashOut);
+list = withMove(list, snPay);
+assert.deepEqual(list.map((r) => r.tx), [snPay.tx, solCashOut.tx]);
+list = withMove(list, { ...solCashOut, at: snPay.at + 1 });
+assert.equal(list.length, 2);
+assert.equal(list[0].tx, solCashOut.tx);
+let many: ChainMoveRecord[] = [];
+for (let i = 0; i < KEEP_MOVES + 5; i++) many = withMove(many, { ...snPay, tx: `0x${(i + 1).toString(16)}`, at: 1_000 + i });
+assert.equal(many.length, KEEP_MOVES);
+assert.equal(many[0].tx, `0x${(KEEP_MOVES + 5).toString(16)}`, 'the newest stay');
+
+// Pending Solana moves.
+const pend: ChainMoveRecord = { ...solCashOut, pending: { blockhash: '9'.repeat(44) } };
+assert.deepEqual(settled([pend, snPay], pend.tx, 'pending'), [pend, snPay]);
+assert.equal(settled([pend, snPay], pend.tx, 'landed')[0].pending, undefined);
+assert.deepEqual(settled([pend, snPay], pend.tx, 'dropped'), [snPay]);
+assert.deepEqual(settled([pend, snPay], pend.tx, 'failed'), [snPay]);
+assert.deepEqual(settled([solCashOut, snPay], solCashOut.tx, 'dropped'), [solCashOut, snPay], 'a confirmed move is never taken away');
+
+// Rows.
+const r1 = recordMove(solCashOut);
+assert.equal(r1.kind, 'cashout');
+assert.equal(r1.network, 'Solana');
+assert.equal(r1.symbol, 'SOL');
+assert.equal(r1.usd, 100, 'the value when it landed');
+assert.equal(r1.who, 'To HzBmGs…1gA9');
+assert.equal(r1.account?.fee, '0.0025 SOL (0.5%)');
+assert.equal(r1.account?.got, '0.4975 SOL');
+assert.ok(r1.id.startsWith('acct-solana-'));
+assert.equal(r1.state, undefined);
+assert.match(r1.account!.sees, /address are public/);
+
+const r2 = recordMove(snPay);
+assert.equal(r2.kind, 'out');
+assert.equal(r2.usd, 10, 'a dollar is a dollar');
+assert.equal(r2.account?.fee, '0.25 USDC');
+assert.equal(r2.account?.got, '10.00 USDC');
+assert.match(r2.account!.sees, /first payment/i);
+assert.equal(recordMove({ ...snPay, first: undefined }).account?.sees, 'Only you and they can see this payment.');
+
+const noPrice = recordMove({ ...solCashOut, usd: null });
+assert.equal(noPrice.hiddenAmount, true, 'no made-up dollar value');
+assert.equal(recordMove({ ...solCashOut, usd: null }, 200).usd, 100, "today's price when it had none");
+assert.equal(recordMove({ ...solCashOut, kind: 'out', fee: '0', got: solCashOut.amount }).account?.fee, 'Free');
+assert.equal(recordMove(pend).state, 'arriving');
+
+// Kept per signed-in account; deleting the account finds every list.
+const slot = movesStorageKey('0xAbC', idA);
+assert.equal(slot, `gloam.chain-moves.v1:0xabc:${idA}`);
+assert.ok(isOwnersMovesKey(slot, '0xabc'));
+assert.ok(!isOwnersMovesKey(slot, '0xab'));
+assert.ok(!isOwnersMovesKey('gloam.solana-snapshot.v1:x', '0xabc'));
+
+console.log('selftest-chain-moves: ok');

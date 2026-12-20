@@ -29,6 +29,7 @@ import { networkNamed } from '@/data/networks';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
+import type { ChainMoveRecord } from '@/money/chains/moves';
 import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -45,6 +46,8 @@ type Result = {
 };
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+/** When this phone saw a move land (called from the slide's handler, never while drawing). */
+const landedAt = () => Date.now();
 const percent = (bps: number) => `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2)}%`;
 
 export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccount; mode: ChainSendMode; onClose: () => void }) {
@@ -152,11 +155,21 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     setStep('sending');
     try {
       let r: Result;
+      let kept: ChainMoveRecord;
+      const base = { v: 1 as const, chain: account.chain, kind: mode === 'send' ? ('out' as const) : ('cashout' as const), asset: asset.id, to: toText, usd: null };
       if (solana) {
-        const got = await chains.act(account.id, () =>
-          mode === 'send' ? engine.solana.pay(account.id, toText, asset.id, value) : engine.solana.cashOut(account.id, toText, asset.id, value),
-        );
-        r = { explorer: got.explorer, pending: got.state !== 'landed' };
+        if (mode === 'send') {
+          const got = await chains.act(account.id, () => engine.solana.pay(account.id, toText, asset.id, value));
+          r = { explorer: got.explorer, pending: got.state !== 'landed' };
+          kept = { ...base, tx: got.signature, amount: value.toString(), got: value.toString(), fee: '0', at: landedAt(), explorer: got.explorer, ...(r.pending ? { pending: { blockhash: got.blockhash } } : {}) };
+        } else {
+          const got = await chains.act(account.id, () => engine.solana.cashOut(account.id, toText, asset.id, value));
+          r = { explorer: got.explorer, pending: got.state !== 'landed' };
+          // What left the private balance: what reached the address, and the fee if it went out.
+          const out = BigInt(got.out);
+          const taken = BigInt(got.fee);
+          kept = { ...base, tx: got.signature, amount: (out + taken).toString(), got: out.toString(), fee: taken.toString(), at: landedAt(), explorer: got.explorer, ...(r.pending ? { pending: { blockhash: got.blockhash } } : {}) };
+        }
       } else {
         const got = await chains.act(account.id, () =>
           mode === 'send'
@@ -168,7 +181,10 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           pending: false,
           firstPayment: got.firstPayment,
         };
+        kept = { ...base, tx: got.txHash, amount: value.toString(), got: value.toString(), fee: BigInt(got.fee).toString(), at: landedAt(), explorer: got.explorer, ...(got.firstPayment ? { first: true } : {}) };
       }
+      // Written down for Activity; a write that fails never turns a sent move into an error.
+      await chains.remember(account.id, kept).catch(() => {});
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setResult(r);
       setStep('done');
