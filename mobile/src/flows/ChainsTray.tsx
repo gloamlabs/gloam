@@ -63,13 +63,14 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
  * The Solana and Starknet private accounts open on this phone, a way to open
  * one with its backup code, and Send and Cash out from each one that holds
  * something (ChainSendFlow). Adding from a public wallet is on gloam.trade;
- * accounts open there come with Add this phone (money/chains/codes keptSeeds).
+ * accounts open there come with Add this phone (`onAddPhone`, money/chains/codes
+ * keptSeeds), which this offers before a code.
  */
-export function ChainsTray({ onClose }: { onClose: () => void }) {
+export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAddPhone?: () => void }) {
   const p = usePalette();
   const chains = useChains();
   const { hidden } = useSession();
-  const [step, setStep] = useState<'list' | 'code'>(chains.accounts.length || chains.status === 'reading' ? 'list' : 'code');
+  const [step, setStep] = useState<'list' | 'code'>(chains.accounts.length || chains.status === 'reading' || onAddPhone ? 'list' : 'code');
   const [chain, setChain] = useState<ChainKey>('solana');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -96,7 +97,7 @@ export function ChainsTray({ onClose }: { onClose: () => void }) {
 
   if (step === 'code') {
     return (
-      <Tray title="Open with a backup code" stepKey="code" onClose={busy ? () => {} : onClose} onBack={chains.accounts.length && !busy ? () => setStep('list') : undefined} locked={busy}>
+      <Tray title="Open with a backup code" stepKey="code" onClose={busy ? () => {} : onClose} onBack={(chains.accounts.length || onAddPhone) && !busy ? () => setStep('list') : undefined} locked={busy}>
         <View style={{ paddingTop: 10, gap: 14 }}>
           <T size={15} tone="soft">The 32-character code gloam.trade showed when you made the account. It stays on this phone.</T>
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -154,6 +155,8 @@ export function ChainsTray({ onClose }: { onClose: () => void }) {
 
   if (moving) return <ChainSendFlow account={moving.account} mode={moving.mode} onClose={() => setMoving(null)} />;
 
+  const empty = !chains.accounts.length && chains.status !== 'reading';
+
   return (
     <Tray title="Solana and Starknet" stepKey="list" onClose={onClose}>
       <View style={{ paddingTop: 6 }}>
@@ -162,9 +165,15 @@ export function ChainsTray({ onClose }: { onClose: () => void }) {
           <AccountRow key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
         ))}
         {chains.status === 'reading' && chains.accounts.length ? <LineLoader style={{ marginTop: 4 }} /> : null}
+        {empty ? (
+          <T size={15} tone="soft" style={{ paddingVertical: 6 }}>
+            {onAddPhone ? 'Opened them on gloam.trade? Add this phone brings them here.' : 'Open one with the backup code gloam.trade showed you.'}
+          </T>
+        ) : null}
       </View>
       <View style={{ gap: 12, paddingTop: 14 }}>
-        <T size={13} tone="faint">To add from a public wallet, use gloam.trade. Accounts open there come along when you add this phone.</T>
+        {empty ? null : <T size={13} tone="faint">To add from a public wallet, use gloam.trade.</T>}
+        {onAddPhone ? <Button label="Bring from gloam.trade" kind={empty ? 'primary' : 'secondary'} onPress={onAddPhone} /> : null}
         <Button label="Open with a backup code" kind="secondary" onPress={() => setStep('code')} />
       </View>
     </Tray>

@@ -337,7 +337,9 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
     <Tray title="Add this phone" stepKey="start" onClose={onClose}>
       <View style={{ paddingTop: 10, gap: 14 }}>
         <T size={15} tone="soft">
-          Bring your wallet from gloam.trade. This phone gets the same private balance, address and history, and works on its own after this.
+          {money.joined
+            ? 'This phone already has your wallet. Adding it again brings the Solana and Starknet accounts open on gloam.trade.'
+            : 'Bring your wallet from gloam.trade. This phone gets the same private balance, address and history, and works on its own after this.'}
         </T>
         <T size={14} tone="soft">
           You confirm once on the web with a code. Your backup must be on there.
