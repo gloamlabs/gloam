@@ -38,6 +38,7 @@ import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
 import { BalanceTray } from '@/flows/BalanceTray';
+import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
@@ -51,7 +52,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -85,6 +86,11 @@ export default function Home() {
       setOpen('chainmove');
     } else setOpen('chains');
   };
+  // Receive there shows that chain's private account; with none on this phone yet, how to bring one.
+  const chainHere = chainView ? chains.accounts.filter((a) => a.chain === chainView && a.address) : [];
+  // Funded first, so the account you use is the one shown.
+  const receiveOn = [...chainHere].sort((x, y) => Number(Object.values(y.balances).some((u) => u > 0n)) - Number(Object.values(x.balances).some((u) => u > 0n)));
+  const startReceive = () => setOpen(!chainView ? 'receive' : receiveOn.length ? 'chainreceive' : 'chains');
 
   const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
   // Payments still on their way (an add being made private, a payment waiting to be secured, a refund): one small pill.
@@ -229,7 +235,7 @@ export default function Home() {
           <View style={{ marginTop: 24, gap: 10 }}>
             {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
+              <Button label="Receive" kind="secondary" flex onPress={startReceive} />
               <Button label="Send" flex onPress={() => startMove('send')} />
             </View>
           </View>
@@ -458,6 +464,7 @@ export default function Home() {
       {open === 'start' ? <LiveBackupTray start onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
+      {open === 'chainreceive' && receiveOn.length ? <ChainReceiveFlow accounts={receiveOn} onClose={() => setOpen(null)} /> : null}
       {open === 'chainmove' && chainMove ? <ChainSendFlow account={chainMove.account} mode={chainMove.mode} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (

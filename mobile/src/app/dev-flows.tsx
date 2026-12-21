@@ -14,6 +14,7 @@ import { Button } from '@/components/Button';
 import { Waiting } from '@/components/Loaders';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
+import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
@@ -35,7 +36,12 @@ import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
 import { usePalette } from '@/theme';
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback';
+// Stand-in accounts with made-up addresses: no keys behind them, nothing reads a chain.
+const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ chain, id: `${chain}:sample${i}`, address, source: 'code' as const, balances: {}, readAt: 0, error: null });
+const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
+const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
+
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -226,6 +232,8 @@ export default function DevFlows() {
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
+    { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
+    { key: 'receive-stark', label: 'Receive on Starknet' },
   ];
   return (
     <MoneyPreview value={money as never}>
@@ -267,6 +275,7 @@ export default function DevFlows() {
           <AddPhoneTray onClose={close} />
         </AuthPreview>
       ) : null}
+      {open === 'receive-sol' || open === 'receive-stark' ? <ChainReceiveFlow key={open} accounts={open === 'receive-sol' ? SAMPLE_SOL : SAMPLE_STARK} onClose={close} /> : null}
       {open === 'takeback' ? (
         <Tray title="Receipt" stepKey="takeback" onClose={close}>
           <SentLinkPanel moveId="pay-preview" />
