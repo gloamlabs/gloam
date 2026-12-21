@@ -21,6 +21,7 @@ export type ChainsRequest =
   | { op: 'solana.readLink'; link: string }
   | { op: 'solana.unlockLink'; link: string; phrase: string }
   | { op: 'solana.claimLink'; id: string; link: string }
+  | { op: 'starknet.add'; id: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.linkStart'; id: string; amount: string; maxFee?: string }
   | { op: 'starknet.linkGo'; id: string; pending: string }
   | { op: 'starknet.linkStop'; pending: string }
@@ -97,7 +98,7 @@ export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending'
 /** A Solana cash out: what went to the address and Gloam's fee (0 when none went out). */
 export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
 /** Gloam's relay on Starknet: whether it sends moves now, and its fee per move per listed token (null when unpriced). */
-export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null> };
+export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null>; maxAdd?: Record<string, string | null> };
 export type StarknetPayee = { state: 'closed' | 'first' | 'ready' };
 export type StarknetSent = { txHash: string; explorer: string | null; fee: string; firstPayment?: boolean };
 

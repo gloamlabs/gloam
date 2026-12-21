@@ -48,6 +48,9 @@ export const chains = {
     unlockLink: (link: string, phrase: string) => ask<{ link: string }>({ op: 'starknet.unlockLink', link, phrase }).then((r) => r.link),
     /** Claim an unlocked link into account `id`. */
     claimLink: (id: string, link: string) => ask<StarknetClaimed>({ op: 'starknet.claimLink', id, link }),
+    /** Add `amount` of what sits at the account's own address to its private balance (Gloam's fee comes from it). */
+    add: (id: string, asset: string, amount: bigint, maxFee?: bigint) =>
+      ask<StarknetSent>({ op: 'starknet.add', id, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
     /** Start a claim link of `amount`: the link, before anything is sent. Keep it, then linkGo (or linkStop). */
     linkStart: (id: string, amount: bigint, maxFee?: bigint) =>
       ask<StarknetLinkStarted>({ op: 'starknet.linkStart', id, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),

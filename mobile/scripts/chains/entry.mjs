@@ -31,6 +31,7 @@ import {
 import {
   STARKNET_ASSETS,
   STARKNET_MAINNET_POOL,
+  addToStarknetPrivate,
   cashOutStarknet,
   claimStarknetLink,
   closeStarknetAccount,
@@ -482,19 +483,38 @@ function starknetTarget(account, raw) {
   return t;
 }
 
-/** Whether Gloam's relay sends moves now, and its fee for one per listed token. */
+/** Whether Gloam's relay sends moves now, its fee for one per listed token, and the most one add may move. */
 async function starknetRelay(req) {
   const account = starknetOf(req.id);
   const info = await starknetRelayStatus({ network: account.network, baseUrl: location.origin });
   const fees = {};
+  const maxAdd = {};
   for (const a of STARKNET_ASSETS[account.network]) {
     try {
       fees[a.id] = big(starknetRelayFee(info, a));
     } catch {
       fees[a.id] = null;
     }
+    const cap = info.maxApprove?.[`0x${BigInt(a.address).toString(16)}`];
+    maxAdd[a.id] = typeof cap === 'bigint' ? big(cap) : null;
   }
-  return { on: Boolean(info.on && info.moves !== 'off'), funded: Boolean(info.funded), fees };
+  return { on: Boolean(info.on && info.moves !== 'off'), funded: Boolean(info.funded), fees, maxAdd };
+}
+
+/**
+ * Add `amount` of what sits at the account's own address to its private
+ * balance (USDC sent there from any wallet or exchange): the account approves
+ * the pool, Gloam's relay sends it, then one proof deposits it and pays
+ * Gloam's fee from it. Public on chain: the account and the amount.
+ */
+async function starknetAdd(req) {
+  const account = starknetOf(req.id);
+  const asset = starknetAssetOf(account, req.asset);
+  const amount = amountOf(req.amount);
+  const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
+  const r = await addToStarknetPrivate(account, { amount, asset, ...(maxFee !== undefined ? { maxFee } : {}) });
+  starknetHistories.delete(req.id);
+  return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
 }
 
 /** Whether `to` can be paid privately yet: closed, a first payment (it shows their private account), or ready. */
@@ -759,6 +779,7 @@ const ops = {
   'starknet.unlockLink': starknetUnlockLink,
   'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,
+  'starknet.add': starknetAdd,
   'starknet.linkStart': starknetLinkStart,
   'starknet.linkGo': starknetLinkGo,
   'starknet.linkStop': starknetLinkStop,

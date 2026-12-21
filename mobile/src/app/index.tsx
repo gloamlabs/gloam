@@ -39,9 +39,12 @@ import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
 import { BalanceTray } from '@/flows/BalanceTray';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
+import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
+import { CHAIN_ASSETS } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
+import { unitsText } from '@/money/chains/rules';
 import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
 import { ClaimFlow } from '@/flows/ClaimFlow';
@@ -52,7 +55,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -91,6 +94,11 @@ export default function Home() {
   // Funded first, so the account you use is the one shown.
   const receiveOn = [...chainHere].sort((x, y) => Number(Object.values(y.balances).some((u) => u > 0n)) - Number(Object.values(x.balances).some((u) => u > 0n)));
   const startReceive = () => setOpen(!chainView ? 'receive' : receiveOn.length ? 'chainreceive' : 'chains');
+  // USDC that reached a Starknet account's own address (from an exchange or a wallet) and isn't private yet.
+  const waitingOn = chainView === 'starknet' ? chainHere.find((a) => Object.values(a.waiting ?? {}).some((u) => u > 0n)) : undefined;
+  // The sheet keeps the account as it read when it opened: the add empties what it shows.
+  const [adding, setAdding] = useState<ChainAccount | null>(null);
+  const waitingAsset = waitingOn ? CHAIN_ASSETS.starknet.find((x) => (waitingOn.waiting?.[x.id] ?? 0n) > 0n) : undefined;
 
   const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
   // Payments still on their way (an add being made private, a payment waiting to be secured, a refund): one small pill.
@@ -223,6 +231,28 @@ export default function Home() {
               ) : (
                 <T size={14} weight="medium">{`${inflight.length} on their way`}</T>
               )}
+            </Press>
+          </Animated.View>
+        ) : null}
+        {waitingOn && waitingAsset ? (
+          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: inflight.length ? 8 : 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
+            <Press
+              haptic="select"
+              scaleTo={0.97}
+              onPress={() => {
+                setAdding(waitingOn);
+                setOpen('chainadd');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`${sealed ? 'Some' : unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol} on your account, not private yet`}
+              accessibilityHint="Add it privately"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: p.surface }}>
+              <T size={14} weight="medium" numberOfLines={1}>
+                {sealed ? '••••' : `${unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol}`}
+              </T>
+              <T size={14} tone="soft" numberOfLines={1} style={{ flexShrink: 1 }}>
+                not private yet · Add
+              </T>
             </Press>
           </Animated.View>
         ) : null}
@@ -472,6 +502,7 @@ export default function Home() {
       {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
       {open === 'chainreceive' && receiveOn.length ? <ChainReceiveFlow accounts={receiveOn} onClose={() => setOpen(null)} /> : null}
       {open === 'chainmove' && chainMove ? <ChainSendFlow account={chainMove.account} mode={chainMove.mode} onClose={() => setOpen(null)} /> : null}
+      {open === 'chainadd' && adding ? <ChainAddFlow account={adding} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (
         <NetworkTray

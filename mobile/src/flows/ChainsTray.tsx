@@ -9,6 +9,7 @@ import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { networkNamed } from '@/data/networks';
+import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
@@ -19,7 +20,7 @@ import { font, usePalette } from '@/theme';
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
-function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; onMove: (mode: ChainSendMode) => void }) {
+function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; onMove: (mode: ChainSendMode | 'add') => void }) {
   const p = usePalette();
   const held = CHAIN_ASSETS[a.chain].filter((x) => (a.balances[x.id] ?? 0n) > 0n);
   const waiting = CHAIN_ASSETS[a.chain].filter((x) => (a.waiting?.[x.id] ?? 0n) > 0n);
@@ -55,6 +56,11 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
           <Button label="Cash out" kind="secondary" flex onPress={() => onMove('cashout')} />
         </View>
       ) : null}
+      {a.chain === 'starknet' && waiting.length && a.address ? (
+        <View style={{ paddingLeft: 50 }}>
+          <Button label="Add privately" kind={held.length ? 'secondary' : 'primary'} onPress={() => onMove('add')} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -62,7 +68,8 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
 /**
  * The Solana and Starknet private accounts open on this phone, a way to open
  * one with its backup code, and Send and Cash out from each one that holds
- * something (ChainSendFlow). Adding from a public wallet is on gloam.trade;
+ * something (ChainSendFlow), and Add privately for USDC that sits on a Starknet
+ * account's own address (ChainAddFlow). Adding from a public wallet is on gloam.trade;
  * accounts open there come with Add this phone (`onAddPhone`, money/chains/codes
  * keptSeeds), which this offers before a code.
  */
@@ -76,7 +83,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // The sheet keeps the account as it read when it opened, until it closes.
-  const [moving, setMoving] = useState<{ account: ChainAccount; mode: ChainSendMode } | null>(null);
+  const [moving, setMoving] = useState<{ account: ChainAccount; mode: ChainSendMode | 'add' } | null>(null);
 
   const open = async () => {
     if (busy) return;
@@ -153,6 +160,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
     );
   }
 
+  if (moving?.mode === 'add') return <ChainAddFlow account={moving.account} onClose={() => setMoving(null)} />;
   if (moving) return <ChainSendFlow account={moving.account} mode={moving.mode} onClose={() => setMoving(null)} />;
 
   const empty = !chains.accounts.length && chains.status !== 'reading';
