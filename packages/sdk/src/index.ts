@@ -77,7 +77,7 @@
  * sealedSwap) is retired: its on-chain path reverts on every live pool.
  */
 
-export const SDK_VERSION = "0.16.0";
+export const SDK_VERSION = "0.17.0";
 
 export * from "./intents.js";
 export * from "./rates.js";
