@@ -222,6 +222,22 @@ Known edges:
   needs: anyone can top up the escrow address, then finish.
 - A coin sent to a token escrow (or the reverse) stays there.
 
+### The next router: GloamVaultMigrate2, with an exit (not deployed)
+
+`GloamVaultMigrate2` is the same router with a way out of the first edge above and of two the
+Sage report (13 Dec 2026, A1) found: someone plays the new note's public shield proof first (the
+commitment is then taken for good), or the token's issuer blocks the router. Each move names a
+one-time exit key, which is part of the escrow's address (`escrowFor(..., exitKey)`,
+`migrate(spend, deposit, exitKey)`). Once the old note is spent and the escrow holds money but is
+not opened, `exit(key, recipient, signature)`, sent by anyone, has the escrow pay everything it
+holds straight to `recipient`, in the clear, if the exit key signed
+`keccak256(abi.encode(keccak256("gloam.vault-migrate.exit.v1"), chainid, router, escrow, recipient))`.
+The escrow opens once, so a move and an exit never both happen, and a copied exit can only pay
+the signed recipient. Refused recipients: zero, the escrow, the router, either vault, the asset,
+GloamProofStage. On Tempo the recipient's virtual address and receive policy are checked as in
+`GloamVaultSwapTempo2`. It goes next to the first router, between the same vaults
+(`script/DeployVaultMigrate2.s.sol`); the app and SDK then move to its address.
+
 ## Rehearse first
 
 ```bash
