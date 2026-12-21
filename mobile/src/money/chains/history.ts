@@ -1,8 +1,9 @@
 /**
- * A Solana account's private history (the Rings wallet's, solana.history) as
- * Activity rows: payments in and out, money added and cash outs, including the
- * ones made on gloam.trade or another phone.
+ * A Solana or Starknet account's private history as Activity rows: payments in
+ * and out, money added and cash outs, including the ones made on gloam.trade
+ * or another phone.
  *
+ * Solana (the Rings wallet's history, solana.history):
  * The parts of a move that only shift money between the account's own notes
  * (split, merge, ring entry, a transfer to itself) aren't rows, and neither is
  * a token Gloam doesn't list. A move this phone sent and wrote down (./moves)
@@ -13,7 +14,8 @@
  */
 import type { Coin, Move } from '../../data/mock';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
-import type { SolanaHistoryRow } from './types';
+import { unitsText } from './rules';
+import type { SolanaHistoryRow, StarknetHistoryTx } from './types';
 
 /** Who a private payment was from or to: the history never says. */
 export const PRIVATE_PAYMENT = 'Private payment';
@@ -87,3 +89,122 @@ export function historyMoves(
   }
   return out;
 }
+
+/* ------------------------------------------------------------------ Starknet */
+
+/**
+ * Starknet (Starknet's discovery service, starknet.history), by gloam.trade's
+ * rules (lib/starknetPrivacy/activity there): a transaction that paid this
+ * account is the payer's, so only the payment shows (its fee and change are
+ * theirs); an add shows what reached the private balance (its fee comes out
+ * of it); the relay's fee is never a move of its own; notes merged inside the
+ * account, a swap and the account's opening aren't rows. The history names
+ * the other side, so rows do too; the relay's fee on a payment or cash out
+ * shows when the transaction carries it. The time comes from the block clock
+ * (./starknetClock), never from asking a node about the block.
+ */
+const STARKNET_SEES = {
+  in: 'The amount does not show on chain. A first payment to someone shows their private account.',
+  out: 'The amount does not show on chain. A first payment to someone shows their private account.',
+  add: 'Adding money shows the account and the amount. Where it goes after does not.',
+  cashout: 'The amount and the address are public. That it came from you is not.',
+} as const;
+
+const TX_HEX = /^0x[0-9a-fA-F]{1,64}$/;
+
+/** A Starknet hash or address as 0x and 64 hex digits, one spelling for every source. */
+export function starknetHex(v: string): string {
+  return `0x${BigInt(v).toString(16).padStart(64, '0')}`;
+}
+
+const shortHex = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+/**
+ * Activity rows for Starknet account `id` (its private address `self`) from
+ * its history `txs`. `kept`: the transactions this phone wrote down for the
+ * account, as starknetHex spells them (they keep their own rows). `when`: a
+ * block's time (ms).
+ */
+export function starknetHistoryMoves(
+  id: string,
+  self: string,
+  txs: readonly StarknetHistoryTx[],
+  kept: ReadonlySet<string>,
+  when: (block: number) => number,
+): Move[] {
+  const out: Move[] = [];
+  let me: string | null = null;
+  try {
+    me = starknetHex(self);
+  } catch {
+    return out;
+  }
+  for (const t of txs) {
+    if (!t || typeof t.tx !== 'string' || !TX_HEX.test(t.tx) || !Number.isSafeInteger(t.block) || t.block <= 0 || !Array.isArray(t.actions)) continue;
+    const tx = starknetHex(t.tx);
+    if (kept.has(tx)) continue;
+    const at = when(t.block);
+    const explorer = `https://voyager.online/tx/${tx}`;
+    const listed = (a: StarknetHistoryTx['actions'][number]) => {
+      const asset = a.asset ? CHAIN_ASSETS.starknet.find((x) => x.id === a.asset) : undefined;
+      if (!asset || typeof a.amount !== 'string' || !DIGITS.test(a.amount) || BigInt(a.amount) === 0n) return null;
+      return { asset, amount: BigInt(a.amount) };
+    };
+    const other = (a: StarknetHistoryTx['actions'][number]) => {
+      try {
+        return a.other && TX_HEX.test(a.other) ? starknetHex(a.other) : null;
+      } catch {
+        return null;
+      }
+    };
+    const row = (i: number, kind: Shown, asset: (typeof CHAIN_ASSETS.starknet)[number], amount: bigint, who: string, fee: bigint | null): Move => ({
+      id: `acct-starknet-${tx}-${i}-${id}`,
+      kind,
+      who,
+      at,
+      usd: asset.stable ? Number(amount) / 10 ** asset.decimals : 0,
+      ...(asset.stable ? {} : { hiddenAmount: true }),
+      coin: asset.symbol === 'USDT' ? 'USDT' : 'USDC',
+      symbol: asset.symbol,
+      network: CHAIN_NETWORK.starknet,
+      account: {
+        fee: kind === 'in' ? 'Free' : fee !== null && fee > 0n ? `${unitsText(fee, asset.decimals, asset.stable)} ${asset.symbol}` : null,
+        got: null,
+        explorer,
+        sees: STARKNET_SEES[kind],
+        history: true,
+      },
+    });
+
+    const received = t.actions.map((a, i) => [a, i] as const).filter(([a]) => a.type === 'transferReceived');
+    if (received.length) {
+      // Paid by another account: its transaction, so anything else in it (its fee, its change) is theirs.
+      for (const [a, i] of received) {
+        const got = listed(a);
+        const from = other(a);
+        if (!got || !from || from === me) continue;
+        out.push(row(i, 'in', got.asset, got.amount, shortHex(from), null));
+      }
+      continue;
+    }
+    const feeOf = (assetId: string) =>
+      t.actions.reduce((sum, a) => (a.type === 'fee' && a.asset === assetId && typeof a.amount === 'string' && DIGITS.test(a.amount) ? sum + BigInt(a.amount) : sum), 0n);
+    t.actions.forEach((a, i) => {
+      const got = listed(a);
+      if (!got) return;
+      const to = other(a);
+      const fee = feeOf(got.asset.id);
+      if (a.type === 'deposit') {
+        // An add's fee comes out of what is added (inside its proof): the private balance grows by the rest.
+        out.push(row(i, 'add', got.asset, got.amount > fee ? got.amount - fee : got.amount, to ? `From ${shortHex(to)}` : FROM_A_WALLET, null));
+      } else if (a.type === 'withdrawal') {
+        out.push(row(i, 'cashout', got.asset, got.amount, to ? `To ${shortHex(to)}` : TO_A_WALLET, fee));
+      } else if (a.type === 'transferSent' && to && to !== me) {
+        out.push(row(i, 'out', got.asset, got.amount, shortHex(to), fee));
+      }
+      // fee: the relay's, shown on its move. transferSelf: notes merged inside the account. swap, register: not money moved.
+    });
+  }
+  return out;
+}
+

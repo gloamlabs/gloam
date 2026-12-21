@@ -36,11 +36,13 @@ import {
   payStarknetPrivately,
   sameStarknetAddress,
   starknetBalances,
+  starknetEndpoints,
   starknetErrorMessage,
   starknetPayeeState,
   starknetRelayFee,
   starknetRelayStatus,
 } from '@gloamtrade/sdk/starknet';
+import { IndexerDiscoveryProvider, classifyTransaction } from '@starkware-libs/starknet-privacy-sdk';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
@@ -375,10 +377,95 @@ async function starknetCashOut(req) {
   return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
 }
 
+/** Rows asked for per page of the history, and pages read at most per call (newest first). */
+const STARKNET_HISTORY_PAGE = 20;
+const STARKNET_HISTORY_PAGES = 5;
+/** A history this fresh is given again rather than read again (unless the app asks for a fresh one). */
+const STARKNET_HISTORY_KEEP_MS = 120_000;
+const starknetHistories = new Map();
+
+const hex = (v) => `0x${BigInt(v).toString(16)}`;
+
+/**
+ * The account's history on mainnet, as gloam.trade reads it
+ * (lib/starknetPrivacy/activityHistory there): Starknet's discovery service
+ * lists the account's transactions with their blocks, sealed to the service
+ * (OHTTP) and passed on by Gloam's relay, so Gloam sees that this phone asked,
+ * never what; the SDK's classifier names what each one did, with the relay as a
+ * fee recipient so its fee isn't read as a cash out. Newest first, up to
+ * STARKNET_HISTORY_PAGES pages. No block's time is asked of anyone.
+ */
+async function starknetHistoryOp(req) {
+  const account = starknetOf(req.id);
+  if (account.network !== 'mainnet') return { txs: [], done: true };
+  const kept = starknetHistories.get(req.id);
+  if (kept && !req.fresh && Date.now() - kept.at < STARKNET_HISTORY_KEEP_MS) return kept.value;
+  const keys = account._ && account._.keys;
+  if (!keys || !keys.viewingKey) throw new Error('That Starknet account is not open.');
+  const me = BigInt(account.address);
+  const vk = keys.viewingKey;
+  const source = new IndexerDiscoveryProvider(starknetEndpoints(location.origin).discovery, STARKNET_MAINNET_POOL, { ohttp: true });
+  let relayer = null;
+  try {
+    relayer = (await starknetRelayStatus({ network: account.network, baseUrl: location.origin })).relayer;
+  } catch {
+    // Without the relay's address its fee reads as a move of its own; the app shows only listed moves.
+  }
+  const feeRecipients = relayer ? [BigInt(relayer)] : [];
+  const [notes, channels] = await Promise.all([
+    source.discoverNotes(me, vk, { blockIdentifier: 'latest' }),
+    source.discoverChannels(me, vk, 'all', { blockIdentifier: 'latest' }),
+  ]);
+  const channelCursor = { channels: channels.channels };
+  const assets = STARKNET_ASSETS[account.network];
+  const assetOf = (token) => {
+    const a = assets.find((x) => BigInt(x.address) === token);
+    return a ? a.id : null;
+  };
+  const txs = [];
+  const seen = new Set();
+  let blockRef;
+  let cursor;
+  let done = false;
+  for (let i = 0; i < STARKNET_HISTORY_PAGES && !done; i++) {
+    const page = await source.fetchHistory(me, notes.cursor, channelCursor, {
+      maxTransactions: STARKNET_HISTORY_PAGE,
+      // The first page pins the block; later ones read at it, from where the last one stopped.
+      blockIdentifier: blockRef ?? 'latest',
+      ...(cursor ? { historyCursor: cursor } : {}),
+    });
+    const stuck = page.transactions.length === 0 && cursor !== undefined && JSON.stringify(cursor, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)) === JSON.stringify(page.cursor, (_k, x) => (typeof x === 'bigint' ? x.toString() : x));
+    blockRef = page.blockRef;
+    cursor = page.cursor;
+    for (const raw of page.transactions) {
+      const t = classifyTransaction(raw, { feeRecipients });
+      const tx = hex(t.transactionHash);
+      if (seen.has(tx)) continue;
+      seen.add(tx);
+      txs.push({
+        tx,
+        block: t.blockNumber,
+        actions: t.actions.map((a) => ({
+          type: a.type,
+          asset: 'token' in a ? assetOf(a.token) : null,
+          amount: 'amount' in a ? a.amount.toString() : null,
+          other: 'fromAddress' in a ? hex(a.fromAddress) : 'toAddress' in a ? hex(a.toAddress) : null,
+        })),
+      });
+    }
+    // A page that read nothing and moved the cursor nowhere would only repeat: the history ends there.
+    done = Boolean(page.cursor && page.cursor.historyComplete) || stuck;
+  }
+  const value = { txs, done };
+  starknetHistories.set(req.id, { at: Date.now(), value });
+  return value;
+}
+
 function closeStarknet(req) {
   const a = starknet.get(req.id);
   if (a) closeStarknetAccount(a);
   starknet.delete(req.id);
+  starknetHistories.delete(req.id);
   return { closed: true };
 }
 
@@ -397,6 +484,7 @@ const ops = {
   'starknet.balances': starknetBalancesOp,
   'starknet.relay': starknetRelay,
   'starknet.payee': starknetPayee,
+  'starknet.history': starknetHistoryOp,
   'starknet.pay': starknetPay,
   'starknet.cashOut': starknetCashOut,
   'starknet.close': closeStarknet,

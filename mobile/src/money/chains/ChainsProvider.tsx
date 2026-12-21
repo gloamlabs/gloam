@@ -9,9 +9,9 @@
  * pay or cash out from it (act); nothing is registered or added. A Solana
  * account's sealed snapshot is kept between reads so a sync only reads what is
  * new. What each account sent from this phone is kept sealed here too (./moves)
- * and listed in Activity, with what a Solana account's own history shows
+ * and listed in Activity, with what each account's own history shows
  * (./history: moves made on gloam.trade or another phone too), placed in time
- * by the slot clock (./solanaClock).
+ * by the block clocks (./solanaClock, ./starknetClock).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -30,10 +30,12 @@ import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
 import { movesKey, movesStorageKey, openMoves, recordMove, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
-import { historyMoves } from './history';
+import { historyMoves, starknetHex, starknetHistoryMoves } from './history';
 import { CLOCK_STORAGE_KEY, parsePoints, slotTime, withPoint, type ClockPoint } from './solanaClock';
 import { solanaSlotNow } from './solanaTip';
-import type { SolanaHistoryRow } from './types';
+import { STARKNET_CLOCK_KEY, starknetClock } from './starknetClock';
+import { starknetBlockNow } from './starknetTip';
+import type { SolanaHistoryRow, StarknetHistoryTx } from './types';
 
 export type ChainAccount = {
   chain: ChainKey;
@@ -48,6 +50,8 @@ export type ChainAccount = {
   waiting?: Record<string, bigint>;
   /** Solana: the account's private history, newest first (the last one read, if this read couldn't). */
   history?: readonly SolanaHistoryRow[];
+  /** Starknet: the account's history, newest first (the last one read, if this read couldn't). */
+  starknetHistory?: readonly StarknetHistoryTx[];
   readAt: number;
   error: string | null;
 };
@@ -72,7 +76,7 @@ export type Chains = {
    * moves nothing, like the relay's fee).
    */
   act: <T>(id: string, run: () => Promise<T>, reread?: boolean) => Promise<T>;
-  /** What the accounts sent from this phone, and what a Solana account's history shows, as Activity rows. */
+  /** What the accounts sent from this phone, and what each account's history shows, as Activity rows. */
   moves: Move[];
   /** Write down a move account `id` sent and saw land (sealed on this phone). */
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
@@ -84,6 +88,20 @@ const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCo
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
+
+/** Each network's block clock: where the points this phone saw are kept, and how one more is added. */
+const CLOCKS: Record<ChainKey, { key: string; withPoint: typeof withPoint; parse: typeof parsePoints }> = {
+  solana: { key: CLOCK_STORAGE_KEY, withPoint, parse: parsePoints },
+  starknet: { key: STARKNET_CLOCK_KEY, withPoint: starknetClock.withPoint, parse: starknetClock.parse },
+};
+type Clocks = Record<ChainKey, ClockPoint[]>;
+
+/** A balance as text, to see whether it moved since the last read. */
+const balanceSig = (b: Record<string, bigint>) =>
+  Object.keys(b)
+    .sort()
+    .map((k) => `${k}:${b[k]}`)
+    .join(',');
 const snapshotKey = (id: string) => `gloam.solana-snapshot.v1:${id}`;
 
 function units(v: string | undefined): bigint {
@@ -105,8 +123,9 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const [rerun, setRerun] = useState(0);
   const [records, setRecords] = useState<Record<string, ChainMoveRecord[]>>({});
   const recordsRef = useRef(records);
-  const [clock, setClock] = useState<ClockPoint[]>([]);
+  const [clock, setClock] = useState<Clocks>({ solana: [], starknet: [] });
   const clockRef = useRef(clock);
+  const lastBalance = useRef(new Map<string, string>()); // Starknet id -> its balance at the last read
   const pricesRef = useRef(prices);
   const moveKeys = useRef(new Map<string, Uint8Array>()); // id -> the key its moves are sealed under
   const writing = useRef<Promise<void>>(Promise.resolve()); // one change to the kept moves at a time
@@ -146,25 +165,29 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, [owner]);
   useEffect(() => onPageLost(() => opened.current.clear()), []);
 
-  // The slot clock's points this phone saw (no secret, kept across accounts), and one more after each read.
-  const tick = useCallback((p: ClockPoint) => {
-    const next = withPoint(clockRef.current, p, Date.now());
-    clockRef.current = next;
-    setClock(next);
-    AsyncStorage.setItem(CLOCK_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  // The block clocks' points this phone saw (no secret, kept across accounts), and one more after each read.
+  const tick = useCallback((chain: ChainKey, p: ClockPoint) => {
+    const c = CLOCKS[chain];
+    const next = c.withPoint(clockRef.current[chain], p, Date.now());
+    clockRef.current = { ...clockRef.current, [chain]: next };
+    setClock(clockRef.current);
+    AsyncStorage.setItem(c.key, JSON.stringify(next)).catch(() => {});
   }, []);
   useEffect(() => {
     let live = true;
-    void AsyncStorage.getItem(CLOCK_STORAGE_KEY)
-      .catch(() => null)
-      .then((text) => {
-        if (!live) return;
-        // A point read while storage was opening is kept too.
-        let next = parsePoints(text);
-        for (const p of clockRef.current) next = withPoint(next, p, Date.now());
-        clockRef.current = next;
-        setClock(next);
-      });
+    for (const chain of Object.keys(CLOCKS) as ChainKey[]) {
+      const c = CLOCKS[chain];
+      void AsyncStorage.getItem(c.key)
+        .catch(() => null)
+        .then((text) => {
+          if (!live) return;
+          // A point read while storage was opening is kept too.
+          let next = c.parse(text);
+          for (const p of clockRef.current[chain]) next = c.withPoint(next, p, Date.now());
+          clockRef.current = { ...clockRef.current, [chain]: next };
+          setClock(clockRef.current);
+        });
+    }
     return () => {
       live = false;
     };
@@ -208,7 +231,13 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       balances[a.id] = units(got.balances[a.id]?.private);
       waiting[a.id] = units(got.balances[a.id]?.public);
     }
-    return { chain: s.chain, id: s.id, address, source: s.source, balances, waiting, readAt: Date.now(), error: null };
+    // The history as the discovery service lists it (the engine gives a fresh one again for a little while,
+    // unless the balance moved since the last read); a failure keeps the last one.
+    const sigNow = balanceSig(balances);
+    const moved = lastBalance.current.get(s.id) !== sigNow;
+    lastBalance.current.set(s.id, sigNow);
+    const starknetHistory = await chains.starknet.history(s.id, moved).catch(() => undefined);
+    return { chain: s.chain, id: s.id, address, source: s.source, balances, waiting, starknetHistory, readAt: Date.now(), error: null };
   }, []);
 
   const readAll = useCallback(
@@ -226,6 +255,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         const ids = list.flatMap((s) => CHAIN_ASSETS[s.chain].map((a) => a.coingecko).filter((x): x is string => !!x));
         const priced = usdPrices(ids).catch(() => ({}) as Record<string, number>);
         const tip = list.some((s) => s.chain === 'solana') ? solanaSlotNow() : Promise.resolve(null);
+        const starkTip = list.some((s) => s.chain === 'starknet') ? starknetBlockNow() : Promise.resolve(null);
         const out: ChainAccount[] = [];
         for (const s of list) {
           try {
@@ -238,17 +268,21 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         }
         const p = await priced;
         const point = await tip;
+        const starkPoint = await starkTip;
         if (current.current !== who) return;
         lastRead.current = Date.now();
         setPrices(p);
-        if (point) tick(point);
+        if (point) tick('solana', point);
+        if (starkPoint) tick('starknet', starkPoint);
         // An account that failed this time keeps the balance it last showed, marked with the error;
         // one whose history couldn't be read keeps the history it showed.
         setAccounts((before) =>
           out.map((a) => {
             const was = before.find((b) => b.id === a.id);
             if (a.error) return { ...(was ?? a), error: a.error };
-            return a.chain === 'solana' && a.history === undefined && was?.history ? { ...a, history: was.history } : a;
+            if (a.chain === 'solana' && a.history === undefined && was?.history) return { ...a, history: was.history };
+            if (a.chain === 'starknet' && a.starknetHistory === undefined && was?.starknetHistory) return { ...a, starknetHistory: was.starknetHistory };
+            return a;
           }),
         );
         setStatus('ready');
@@ -445,10 +479,21 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
       }
     }
-    const when = (slot: number) => slotTime(slot, clock);
+    const when = (slot: number) => slotTime(slot, clock.solana);
+    const whenBlock = (block: number) => starknetClock.time(block, clock.starknet);
+    const hexOrNone = (tx: string) => {
+      try {
+        return starknetHex(tx);
+      } catch {
+        return tx;
+      }
+    };
     for (const a of shown) {
-      if (a.chain !== 'solana' || !a.history) continue;
-      moves.push(...historyMoves(a.id, a.history, new Set((records[a.id] ?? []).map((r) => r.tx)), when, prices));
+      if (a.chain === 'solana' && a.history) {
+        moves.push(...historyMoves(a.id, a.history, new Set((records[a.id] ?? []).map((r) => r.tx)), when, prices));
+      } else if (a.chain === 'starknet' && a.starknetHistory && a.address) {
+        moves.push(...starknetHistoryMoves(a.id, a.address, a.starknetHistory, new Set((records[a.id] ?? []).map((r) => hexOrNone(r.tx))), whenBlock));
+      }
     }
     return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
   }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, readAll]);

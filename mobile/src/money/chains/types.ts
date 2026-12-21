@@ -17,6 +17,7 @@ export type ChainsRequest =
   | { op: 'starknet.balances'; id: string }
   | { op: 'starknet.relay'; id: string }
   | { op: 'starknet.payee'; id: string; to: string; asset: string }
+  | { op: 'starknet.history'; id: string; fresh?: boolean }
   | { op: 'starknet.pay'; id: string; to: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.cashOut'; id: string; to: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.close'; id: string };
@@ -35,6 +36,19 @@ export type SolanaHistoryRow = {
   mint: string;
   amount: string;
 };
+/** One action of a Starknet history transaction, as the SDK's classifier named it. */
+export type StarknetHistoryAction = {
+  /** deposit, withdrawal, fee, transferSent, transferReceived, transferSelf, swap or register. */
+  type: string;
+  /** The listed asset's id (usdc), or null for a token Gloam doesn't list or an action with none. */
+  asset: string | null;
+  /** Base units, or null for an action with none. */
+  amount: string | null;
+  /** The other side, 0x hex: who paid, who was paid, where a cash out or fee went. */
+  other: string | null;
+};
+/** One transaction of a Starknet account's history: its hash (0x hex, no padding), block and actions. */
+export type StarknetHistoryTx = { tx: string; block: number; actions: StarknetHistoryAction[] };
 export type StarknetBalances = { balances: Record<string, { private: string; public: string }> };
 
 /** A Solana send: its signature, whether it landed yet, and the sealed snapshot if it changed. */
