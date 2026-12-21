@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.cryptoduke01/gloam",
+  "name": "trade.gloam/gloam",
   "title": "Gloam",
   "description": "Private stablecoin payments for people and AI agents on mainnet, hosted or local with limits.",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "websiteUrl": "https://gloam.trade/docs/agents",
   "repository": {
     "url": "https://github.com/gloamlabs/gloam",
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@gloamtrade/mcp",
-      "version": "0.17.0",
+      "version": "0.18.0",
       "transport": {
         "type": "stdio"
       },

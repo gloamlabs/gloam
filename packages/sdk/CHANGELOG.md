@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (21 December 2026)
 
 **x402 payments are bound to the resource and the price, and expire (security).** A `gloam-private` payment's binding named only the payee, so a payment made for one resource of a seller settled at any other resource of the same seller and payee, a note larger than the price settled at a cheaper one, and a payload had no time in it, so `maxTimeoutSeconds` was never enforced. Reported by GodwinXbt.
 

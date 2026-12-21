@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (21 December 2026)
+
+**New MCP Registry name: `trade.gloam/gloam`.** It is proven by gloam.trade, so it no longer depends on a GitHub account. The listing under `io.github.cryptoduke01/gloam` stays for older versions and points here.
+
+Needs `@gloamtrade/sdk` 0.17.0 (publish it first).
 
 **Moving notes to the new vault is under the spending limits (security).** `gloam_move_to_new_vault` checked no limits: with limits unset, invalid or expired, or the tool not allowed, it still moved notes, and an agent could pass nothing and move every note. Reported by GodwinXbt.
 
