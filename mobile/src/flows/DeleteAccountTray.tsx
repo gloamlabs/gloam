@@ -14,7 +14,9 @@ import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { forgetPhone } from '@/lib/pairedView';
 import { passkeyKeys } from '@/money/passkey';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { keptCodes, keptSeeds } from '@/money/chains/codes';
+import { chainsLeft } from '@/money/chains/left';
 import { walletKeys } from '@/money/walletKeys';
 import { keyStore } from '@/money/vault/keyStore';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -34,24 +36,38 @@ function line(l: Left): string {
   return l.kind === 'private' ? `${what}, private on ${l.network}` : `${what} in your Gloam wallet on ${l.network}`;
 }
 
+/** Long enough for a slow node on every Solana and Starknet account; then the check says it couldn't read them. */
+const CHAINS_WAIT_MS = 45_000;
+
 /**
- * Settings, Delete account. Checks the account is empty, asks once, then deletes
- * it at Turnkey, removes its backup and this phone's copy, and signs out.
+ * Settings, Delete account. Checks the account is empty (the networks above,
+ * and the Solana and Starknet accounts on this phone, read again once it opens),
+ * asks once, then deletes it at Turnkey, removes its backup and this phone's
+ * copy, and signs out.
  */
 export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
   const p = usePalette();
   const auth = useAuth();
   const s = useSession();
   const money = useMoney();
+  const chains = useChains();
   const [step, setStep] = useState<Step>(auth.live ? 'checking' : 'confirm');
+  // Solana and Starknet balances count only once read after this.
+  const [since, setSince] = useState(() => Date.now());
+  const onChains = chainsLeft(chains, since);
   const [left, setLeft] = useState<Left[]>([]);
   const arriving = money.moves.filter((m) => m.state === 'arriving').length;
 
   const check = useCallback(async (): Promise<FundsCheck> => {
     if (!auth.live) return { kind: 'empty', backup: null };
     if (!auth.address || !auth.signMessage) return { kind: 'unread' };
-    return checkAccountFunds({ address: auth.address as `0x${string}`, sign: auth.signMessage, arriving, bringInOpen: bringInOpen(auth.address) });
-  }, [auth.live, auth.address, auth.signMessage, arriving]);
+    // The backup lists Solana accounts too: until it has been opened (or there is none), they can't all be counted.
+    if ((money.status !== 'ready' && money.status !== 'nobackup') || onChains.kind !== 'read') return { kind: 'unread' };
+    const r = await checkAccountFunds({ address: auth.address as `0x${string}`, sign: auth.signMessage, arriving, bringInOpen: bringInOpen(auth.address) });
+    if (r.kind === 'unread') return r;
+    const left = [...(r.kind === 'left' ? r.left : []), ...onChains.left];
+    return left.length ? { kind: 'left', left } : r;
+  }, [auth.live, auth.address, auth.signMessage, arriving, money.status, onChains]);
 
   const show = useCallback((r: FundsCheck) => {
     if (r.kind === 'left') {
@@ -61,14 +77,29 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
   }, []);
 
   const recheck = useCallback(() => {
+    setSince(Date.now());
     setStep('checking');
-    check().then(show);
-  }, [check, show]);
+    chains.refresh();
+  }, [chains]);
 
+  // Read Solana and Starknet again on open; the check runs once they have been read (or one failed).
   useEffect(() => {
-    if (auth.live) check().then(show);
-    // Checked once on open; "Check again" reads it fresh.
+    if (auth.live) chains.refresh();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const chainsDone = onChains.kind !== 'reading';
+  useEffect(() => {
+    if (!auth.live || step !== 'checking') return;
+    if (!chainsDone) {
+      const t = setTimeout(() => setStep('unread'), CHAINS_WAIT_MS);
+      return () => clearTimeout(t);
+    }
+    let live = true;
+    check().then((r) => live && show(r));
+    return () => {
+      live = false;
+    };
+    // Runs again for "Check again" (since) and when the chain reads finish, not on every render.
+  }, [chainsDone, since, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const deleteNow = async () => {
     if (s.prefs.faceId && !(await confirmWithBiometrics('Delete your Gloam account'))) return;
@@ -166,7 +197,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
           {"Your sign-in, your backup and this phone's copy go with it. Payments sent to your @name or receive code after this can't be opened."}
         </T>
         <T size={14} tone="soft">
-          {"Money on Solana or Starknet, or kept only in a browser on gloam.trade, is tied to this account too, and this app can't see it. Cash it out there first."}
+          {"Solana or Starknet accounts this phone hasn't added, and money kept only in a browser on gloam.trade, go with it too, and this app can't see them. Cash them out there first."}
         </T>
         <Press haptic="select" onPress={deleteNow} style={{ alignSelf: 'center', paddingVertical: 12 }}>
           <T size={15} weight="medium" tone="danger">

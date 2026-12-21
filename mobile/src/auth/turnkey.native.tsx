@@ -151,8 +151,14 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
             return hash as `0x${string}`;
           }
         : null,
-      // Account deletion must first cover every backup type and non-EVM wallet.
-      deleteAccount: null,
+      // Delete account (Settings) checks the account is empty first, Solana and Starknet included.
+      // Its wallets were never exported, so Turnkey deletes them with the account: the keys are gone for good.
+      deleteAccount: signedIn
+        ? async () => {
+            await tk.deleteSubOrganization({ deleteWithoutExport: true });
+            await tk.logout().catch(() => undefined);
+          }
+        : null,
       sendSponsored: signedIn && MONEY_SEND_LIVE
         ? async ({ chainId, to, data, value, coin }) => {
             const walletAccount = gloamWallet(tk.wallets)?.acct;

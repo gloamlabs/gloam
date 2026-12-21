@@ -49,6 +49,8 @@ export type ChainHolding = { chain: ChainKey; network: 'Solana' | 'Starknet'; sy
 export type Chains = {
   status: 'off' | 'idle' | 'reading' | 'ready';
   accounts: ChainAccount[];
+  /** How many accounts this phone keeps, read yet or not (accounts lists only the ones read). */
+  known: number;
   /** Every private balance above zero, with its dollar value (null while its price can't be read). */
   holdings: ChainHolding[];
   /** Opens the private account a typed backup code is for and keeps the code on this phone. Resolves to its address. */
@@ -70,7 +72,7 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
@@ -397,7 +399,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
       }
     }
-    return { status, accounts: shown, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
+    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
   }, [owner, sig, status, accounts, prices, records, addCode, addSeeds, act, remember, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

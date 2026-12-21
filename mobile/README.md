@@ -29,9 +29,14 @@ Only a restored wallet can spend. A snapshot remains read-only.
 Auto-secure payments in Settings also handles pending refunds. It starts
 off and must be enabled again after sign-out or a process restart.
 
-Account deletion stays unavailable for real accounts until all backup formats
-and non-EVM holdings can be checked. Use the manual snapshot only for viewing
-amounts if native recovery is unavailable. It cannot authorize payments.
+Delete account (Settings) works for real accounts, as the App Store requires.
+It refuses while the account holds anything it can see: private notes, wallet
+balances, payments arriving, open bring-ins, and the Solana and Starknet
+accounts on the phone, read again when it opens. A read that fails counts as
+not empty. Accounts the phone hasn't added and browser-only money on gloam.trade
+are named in the warning, because the phone can't see them. Use the manual
+snapshot only for viewing amounts if native recovery is unavailable. It cannot
+authorize payments.
 
 ## Earlier continuation checkpoint, 16 December 2026
 
