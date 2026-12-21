@@ -228,8 +228,11 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
         });
       }
 
-      /** Send a router call and wait for it. Throws a MoveSendError saying whether it may be on chain. */
-      const send = async (call: VaultMove["call"]): Promise<{ hash: Hex; ok: boolean }> => {
+      /**
+       * Send a router call and wait for it. Throws a MoveSendError saying whether it may be on chain.
+       * From the wallet, the receipt's fee goes to the spend's gate, success or revert.
+       */
+      const send = async (call: VaultMove["call"], gate: Extract<Gate, { ok: true }>): Promise<{ hash: Hex; ok: boolean }> => {
         let hash: Hex | undefined;
         try {
           hash = relay
@@ -243,6 +246,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
         }
         try {
           const receipt = await client.waitForTransactionReceipt({ hash });
+          if (!relay) gate.gas.add(receipt, signer!.account.address);
           return { hash, ok: receipt.status === "success" };
         } catch (e) {
           throw new MoveSendError(`Sent (${hash}), but its receipt did not come back: ${errMsg(e)}`, true, hash);
@@ -276,7 +280,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             continue;
           }
           // Checked and logged, not counted: the fee was counted when the old note was spent.
-          const gate = authorizeSpend(spendOf(f, out), ctx.env, Date.now(), { counts: false, detail: `finishing the move of ${f.handle} to the new vault` });
+          const gate = authorizeSpend(spendOf(f, out), ctx.env, Date.now(), { counts: false, relay: Boolean(relay), detail: `finishing the move of ${f.handle} to the new vault` });
           if (!gate.ok) {
             outcomes.push({ ...base, status: "refused", code: gate.refusal.code, reason: gate.refusal.message });
             continue;
@@ -290,7 +294,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             fresh: { secretHex: f.secret, amount: out },
             proveShield: await ctx.shieldProver(net),
           });
-          const sent = await send(fin.call);
+          const sent = await send(fin.call, gate);
           settleSpend(gate, sent.ok ? "sent" : "reverted", { hash: sent.hash });
           finishGate = undefined;
           tryStore(() => void store.update(f.handle, sent.ok ? { status: "unspent", createdTx: sent.hash } : { createdTx: sent.hash }));
@@ -347,8 +351,8 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           const fee = amount - out;
           const feeText = `${formatUnits(fee, n.decimals)} ${n.symbol}`;
           const checked = fee > 0n
-            ? authorizeSpend(spendOf(n, fee), ctx.env, Date.now(), { detail: `the old vault's fee on moving ${base.amount} ${n.symbol} (${n.handle}) to the new vault` })
-            : authorizeSpend(spendOf(n, amount), ctx.env, Date.now(), { counts: false, detail: `moving ${n.handle} to the new vault, no fee` });
+            ? authorizeSpend(spendOf(n, fee), ctx.env, Date.now(), { relay: Boolean(relay), detail: `the old vault's fee on moving ${base.amount} ${n.symbol} (${n.handle}) to the new vault` })
+            : authorizeSpend(spendOf(n, amount), ctx.env, Date.now(), { counts: false, relay: Boolean(relay), detail: `moving ${n.handle} to the new vault, no fee` });
           if (!checked.ok) {
             outcomes.push({ ...base, status: "refused", fee: feeText, code: checked.refusal.code, reason: checked.refusal.message });
             continue;
@@ -389,7 +393,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             label: `moved from ${n.handle}`,
           });
           sending = true;
-          const sent = await send(mv.call);
+          const sent = await send(mv.call, gate);
           tryStore(() => void store.update(n.handle, { spentTx: sent.hash }));
           tryStore(() => void store.update(fresh!.handle, { createdTx: sent.hash }));
           if (sent.ok) {

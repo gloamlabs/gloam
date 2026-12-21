@@ -97,8 +97,9 @@ import {
 import { SharedCountUnavailable, addRateCount, hitRateLimit, readRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenAddresses } from "@/lib/screeningServer";
-import { TIP403_RECEIVE_UNCHECKED_MESSAGE } from "@/lib/tip403";
-import { cashOutTargetProblem } from "@/lib/cashOutTarget";
+import { TIP1022_UNRESOLVED_MESSAGE, TIP403_RECEIVE_UNCHECKED_MESSAGE } from "@/lib/tip403";
+import { cashOutTargetProblem, forwardedCashOutProblem } from "@/lib/cashOutTarget";
+import { tempoPayoutReceiver } from "@/lib/tip403Server";
 import { LockStoreDown, RECEIPT_WATCH_MS, forgetNonce, inSendLanes, inflightKey, inflightTtlSec, isSwapEscrow, markSwapEscrow, readSent, recordSent, relayStoreDown, releaseIfReverted, takeInflight, type InflightLock, type SentRecord } from "@/lib/relay/inflight";
 import { jobKeyReady } from "@/lib/relay/jobSeal";
 import { datedOff } from "@/lib/relay/scheduled";
@@ -727,6 +728,24 @@ export function assertCashOutTarget(net: Pick<GloamNetwork, "chainId" | "pool" |
   if (problem) throw new RelayError(problem, 400, "vault_recipient");
 }
 
+/**
+ * assertCashOutTarget on the address and on where it lands. On Tempo a TIP-1022 virtual
+ * address forwards what it is sent to its master, which may be the vault, a router or
+ * GloamProofStage (Sage A3), so the master gets the same refusal. When the master can't be
+ * read nothing is sent (check_failed), and it can be tried again.
+ */
+export async function assertCashOutTargetResolved(net: GloamNetwork, to: Address): Promise<void> {
+  assertCashOutTarget(net, to);
+  let receiver: Address;
+  try {
+    receiver = await tempoPayoutReceiver(net, to);
+  } catch {
+    throw new RelayError(TIP1022_UNRESOLVED_MESSAGE, 503, "check_failed");
+  }
+  const problem = forwardedCashOutProblem(to, receiver, net);
+  if (problem) throw new RelayError(problem, 400, "vault_recipient");
+}
+
 export const CASH_OUT_TO_ESCROW_MESSAGE = "This address is a private swap's escrow. The relay sends money there only as part of its swap. Pick another address.";
 
 /**
@@ -934,7 +953,7 @@ export async function screenCall(call: Call, net?: GloamNetwork): Promise<void> 
     if (!message || message === SCREEN_BLOCKED_MESSAGE) {
       throw new RelayError(SCREEN_BLOCKED_MESSAGE, 403, "screened");
     }
-    if (message === TIP403_RECEIVE_UNCHECKED_MESSAGE) throw new RelayError(message, 503, "check_failed");
+    if (message === TIP403_RECEIVE_UNCHECKED_MESSAGE || message === TIP1022_UNRESOLVED_MESSAGE) throw new RelayError(message, 503, "check_failed");
     throw new RelayError(message, 403, "asset_policy");
   }
 }
@@ -1898,7 +1917,7 @@ async function unshieldCall(net: GloamNetwork, body: Record<string, unknown>): P
   const asset = asAddress(body.asset, "asset");
   const to = asAddress(body.to, "recipient");
   const amount = asAmount(body.amount);
-  assertCashOutTarget(net, to);
+  await assertCashOutTargetResolved(net, to);
   // a swap's own unshield, sent alone, is the swap's business, never a cash out's
   await assertNotSwapEscrow(net, to);
   // The recipient and amount are public inputs of the unshield proof, so the
@@ -2352,7 +2371,7 @@ export async function relayMontraExit(net: GloamNetwork, body: Record<string, un
   const asset = asAddress(body.asset, "asset");
   if (!isMontraVaultAsset(asset)) throw new RelayError("Montra doesn't pair launches with this asset.", 400, "montra_asset");
   const to = asAddress(body.to, "recipient");
-  assertCashOutTarget(net, to);
+  await assertCashOutTargetResolved(net, to);
   await assertNotSwapEscrow(net, to);
   if ([launcher, MONTRA_FACTORY, MONTRA_REGISTRY, MONTRA_HOLDERS].some((a) => a.toLowerCase() === to.toLowerCase())) {
     throw new RelayError("An exit can't go to that address. Pick a wallet address.", 400, "vault_recipient");
@@ -2667,7 +2686,7 @@ export async function relayVaultSwapExit(moved: GloamNetwork, body: Record<strin
   const asset = asAddress(body.asset, "asset");
   if (!isSwapAsset(net.chainId, asset, config.address)) throw new RelayError("This asset cannot be swapped here.", 400, "swap_asset");
   const to = asAddress(body.to, "recipient");
-  assertCashOutTarget(net, to);
+  await assertCashOutTargetResolved(net, to);
   await assertNotSwapEscrow(net, to);
   if (typeof body.signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(body.signature)) throw new RelayError("Invalid exit signature.");
   const k = (body.key ?? {}) as Record<string, unknown>;
@@ -2857,7 +2876,7 @@ export async function relayGasStation(net: GloamNetwork, body: Record<string, un
   const wallet = asAddress(body.wallet, "wallet");
   const step = body.step;
   if (step !== "make" && step !== "pump") throw new RelayError(STATION_BAD_STEP_MESSAGE, 400, "bad_step");
-  assertCashOutTarget(net, wallet);
+  await assertCashOutTargetResolved(net, wallet);
   // The wallet is who these two calls pay. Neither call names it as a payee, so it is screened here.
   if (!(await screenAddresses([wallet])).allowed) throw new RelayError(SCREEN_BLOCKED_MESSAGE, 403, "screened");
   if (!(await relayCount(requester, "relay-station-ip", STATION_IP_HOURLY, Date.now(), 3600)).allowed) {

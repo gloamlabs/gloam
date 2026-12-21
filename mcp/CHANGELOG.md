@@ -13,6 +13,12 @@ Needs `@gloamtrade/sdk` 0.17.0 (publish it first).
 - The tool moves one named `note`, or every note with `all: true`. With neither it lists the notes and moves nothing.
 - `move` is in the default tools. A limits file that lists its own `tools` has to add `move` to allow moves. `npx @gloamtrade/mcp limits` writes `pay,shield,move`.
 
+**Failed spends and network fees are capped too (security).** The caps counted only the amounts of pending, sent and unconfirmed spends, so an agent could retry a failing or reverting payment without end, and the fees its wallet paid were never counted.
+
+- `maxAttemptsPerDay` (`GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY`, default 200) caps spend attempts over a rolling 24 hours, failed and reverted ones included. A refusal is not an attempt.
+- `maxGasPerDay` (`GLOAM_LIMIT_MAX_GAS_PER_DAY="ETH=0.02,USD=10"`) caps the network fee the agent's wallet pays per network over a rolling 24 hours, by gas token (defaults ETH 0.05, USD on Tempo 50, USDC on Arc 50, BNB 0.1, HYPE 2). Each spend's fee is read from its receipts (`gasUsed` times `effectiveGasPrice`), success or revert, and kept in the spending log as `gasWei`. A relay spend pays no wallet fee: it counts as an attempt only.
+- Refusals are `over_attempts` and `over_gas`. `gloam_get_limits` and `gloam_get_spending_report` show both caps and what is used. An older spending log reads as no fee.
+
 **x402 payments are bound to the resource and the price, and expire (security).** Reported by GodwinXbt.
 
 - `gloam_verify_payment` refuses an x402 payment made for another resource, asset or price of this server (`unbound-payment`), a payment note above the price, and one presented more than `maxTimeoutSeconds` after the payer stamped it (`payment-expired`). Nothing is swept for a refused payment. A payment this server already swept still settles from its record.

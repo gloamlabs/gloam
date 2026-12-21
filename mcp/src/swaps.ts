@@ -638,7 +638,8 @@ export function registerSwapTools(server: McpServer, ctx: SwapToolContext): void
         assetOut: outRef.address,
         pool: net.pool,
       };
-      const gate = authorizeSpend(spend, env);
+      // the relay sends a swap: an attempt, never a fee from the agent's wallet
+      const gate = authorizeSpend(spend, env, Date.now(), { relay: true });
       if (!gate.ok) return text(gate.refusal);
       const url = swapRelayUrl(env);
 
@@ -892,7 +893,7 @@ export function registerSwapTools(server: McpServer, ctx: SwapToolContext): void
           pool: net.pool,
         };
         // the recipient, the tool and the expiry are checked; the amount is not counted again (the swap already counted it)
-        const gate = authorizeSpend(spend, env, Date.now(), { counts: false });
+        const gate = authorizeSpend(spend, env, Date.now(), { counts: false, relay: true });
         if (!gate.ok) return text(gate.refusal);
         try {
           const call = await buildSwapExit(rec, { client, to: getAddress(to) });

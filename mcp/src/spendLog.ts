@@ -7,11 +7,16 @@
  * "unconfirmed" (broadcast, receipt unknown), "reverted" or "failed" (nothing
  * moved). Pending, sent and unconfirmed count against the limit; refusals are
  * logged too, so the owner can see what an agent tried.
+ *
+ * Every entry but a refusal is also an attempt, whatever became of it, and
+ * counts against the attempt cap; the network fee the agent's wallet paid for
+ * it (gasWei, from its receipts) counts against the fee cap. An entry written
+ * before gasWei existed reads as no fee.
  */
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Address } from "viem";
 import { withFileLock } from "./fileLock.js";
-import { DAY_MS, type CountedSpend, type SpendTool } from "./policy.js";
+import { DAY_MS, type AttemptRecord, type CountedSpend, type SpendTool } from "./policy.js";
 
 export type SpendStatus = "pending" | "sent" | "unconfirmed" | "reverted" | "failed" | "refused";
 
@@ -38,6 +43,10 @@ export type SpendEntry = {
   /** why it was refused or failed */
   reason?: string;
   hash?: string;
+  /** The network fee the agent's wallet paid for this attempt, raw units of the chain's gas token (each receipt's gasUsed x effectiveGasPrice). Absent: none known. */
+  gasWei?: string;
+  /** Sent through the relay: the agent's wallet pays no fee. */
+  relay?: true;
   at: string;
   settledAt?: string;
 };
@@ -70,11 +79,12 @@ export class SpendLog {
   private write(entries: SpendEntry[], now: number) {
     const cutoff = now - KEEP_MS;
     const recent = entries.filter((e) => Date.parse(e.at) > cutoff);
-    // Over the cap, drop the oldest entries that no longer count. A spend that
-    // still counts against today's limit is never dropped: otherwise a burst of
-    // refused calls would push it out of the log and reset the daily budget.
+    // Over the cap, drop the oldest entries that no longer count. An attempt that
+    // still counts against today's limits (its amount, or as an attempt and its
+    // fee) is never dropped: otherwise a burst of refused calls would push it out
+    // of the log and reset the daily budget.
     let drop = recent.length - KEEP_MAX;
-    const counts = (e: SpendEntry) => COUNTED_STATUSES.includes(e.status) && Date.parse(e.at) > now - 2 * DAY_MS;
+    const counts = (e: SpendEntry) => e.status !== "refused" && Date.parse(e.at) > now - 2 * DAY_MS;
     const kept = drop > 0 ? recent.filter((e) => (drop > 0 && !counts(e) ? (drop--, false) : true)) : recent;
     // Owner-only, like the note store: the log lists every payee, amount and hash the agent paid.
     const tmp = `${this.path}.${process.pid}.tmp`;
@@ -85,16 +95,17 @@ export class SpendLog {
 
   /**
    * Check and reserve in one step: `decide` sees everything that counts right
-   * now and returns a refusal reason, or null to reserve `entry` as pending.
+   * now (the amounts, and every attempt with its fee) and returns a refusal
+   * reason, or null to reserve `entry` as pending.
    */
   reserve(
     entry: Omit<SpendEntry, "status">,
-    decide: (counted: CountedSpend[]) => string | null,
+    decide: (counted: CountedSpend[], attempts: AttemptRecord[]) => string | null,
     now: number = Date.now()
   ): { ok: true } | { ok: false; reason: string } {
     return this.locked(() => {
       const entries = this.read();
-      const reason = decide(counted(entries, entry.agent));
+      const reason = decide(counted(entries, entry.agent), attempts(entries, entry.agent));
       entries.push(reason ? { ...entry, status: "refused", reason } : { ...entry, status: "pending" });
       this.write(entries, now);
       return reason ? { ok: false as const, reason } : { ok: true as const };
@@ -106,11 +117,13 @@ export class SpendLog {
     this.locked(() => this.write([...this.read(), entry], now));
   }
 
-  settle(id: string, status: Exclude<SpendStatus, "pending" | "refused">, extra: { hash?: string; reason?: string } = {}) {
+  settle(id: string, status: Exclude<SpendStatus, "pending" | "refused">, extra: { hash?: string; reason?: string; gasWei?: bigint } = {}) {
     const now = Date.now();
+    const { gasWei, ...rest } = extra;
+    const fee = gasWei && gasWei > 0n ? { gasWei: gasWei.toString() } : {};
     this.locked(() => {
       const entries = this.read().map((e) =>
-        e.id === id ? { ...e, status, ...extra, settledAt: new Date(now).toISOString() } : e
+        e.id === id ? { ...e, status, ...rest, ...fee, settledAt: new Date(now).toISOString() } : e
       );
       this.write(entries, now);
     });
@@ -122,4 +135,16 @@ export function counted(entries: SpendEntry[], agent: string): CountedSpend[] {
   return entries
     .filter((e) => e.agent === agent && e.counts !== false && COUNTED_STATUSES.includes(e.status))
     .map((e) => ({ chainId: e.chainId, asset: e.asset, amountWei: BigInt(e.amountWei), at: Date.parse(e.at) }));
+}
+
+/** A logged fee as a bigint; anything that is not a whole number reads as no fee. */
+function gasOf(e: SpendEntry): bigint {
+  return typeof e.gasWei === "string" && /^\d{1,78}$/.test(e.gasWei) ? BigInt(e.gasWei) : 0n;
+}
+
+/** Every attempt an agent made (each entry but a refusal, counted or not, whatever became of it), with the fee its wallet paid. */
+export function attempts(entries: SpendEntry[], agent: string): AttemptRecord[] {
+  return entries
+    .filter((e) => e.agent === agent && e.status !== "refused")
+    .map((e) => ({ chainId: e.chainId, at: Date.parse(e.at), gasWei: e.relay ? 0n : gasOf(e) }));
 }
