@@ -49,13 +49,13 @@ export default function DocsProductionPage() {
             {MAINNET_PROOFS_SENTENCE} The old vaults, which keep the notes made
             before the move until their owner moves them, use the final keys
             from the production trusted setup (see the{" "}
-            <a href="https://github.com/gloamtrade/gloam/releases/tag/ceremony-final">transcript</a>).
+            <a href="https://github.com/gloamlabs/gloam/releases/tag/ceremony-final">transcript</a>).
           </>
         ) : (
           <>
             On mainnet the proofs use the
             final keys from the production trusted setup (see the{" "}
-            <a href="https://github.com/gloamtrade/gloam/releases/tag/ceremony-final">transcript</a>).
+            <a href="https://github.com/gloamlabs/gloam/releases/tag/ceremony-final">transcript</a>).
           </>
         )}{" "}
         The Robinhood Chain and Tempo testnets keep development keys, which

@@ -34,7 +34,7 @@ const EXPLORER_URL = `${RH_EXPLORER}/token/${GLOAM_TOKEN}`;
 const DEXSCREENER_URL = "https://dexscreener.com/robinhood/0xc5f373710186d788eee3048f9ff92608d344e3360b2a35bea98068146e18dd1a";
 const BURN_URL = `${RH_EXPLORER}/token/${GLOAM_TOKEN}?a=${BURN_ADDRESS}`;
 const RH_TX = (hash: string) => `${RH_EXPLORER}/tx/${hash}`;
-const GITHUB = "https://github.com/gloamtrade/gloam";
+const GITHUB = "https://github.com/gloamlabs/gloam";
 
 /**
  * Independent review. Says only that one is requested, never that it started

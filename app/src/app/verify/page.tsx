@@ -79,7 +79,7 @@ function assetAddress(asset: string): string {
   }
 }
 
-const GITHUB = "https://github.com/gloamtrade/gloam";
+const GITHUB = "https://github.com/gloamlabs/gloam";
 
 type Fact = { title: string; body: string; link?: { href: string; label: string } };
 

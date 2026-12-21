@@ -281,7 +281,7 @@ export default function DocsStarknetPage() {
       </p>
       <pre>
         <code>{`npm i @gloamtrade/sdk starknet@10.5.0
-npm i https://github.com/gloamtrade/gloam/raw/main/app/vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz`}</code>
+npm i https://github.com/gloamlabs/gloam/raw/main/app/vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz`}</code>
       </pre>
       <pre>
         <code>{`import { privateKeyToAccount } from "viem/accounts";
@@ -365,7 +365,7 @@ await claimStarknetLink({ link: link.url, to: claimerAddress });   // their Gloa
         the account read it, or is above <code>maxFee</code>) and{" "}
         <code>StarknetInsufficientError</code>. On mainnet the SDK proves only
         into Starknet&apos;s canonical pool. More in the{" "}
-        <a href="https://github.com/gloamtrade/gloam/tree/main/packages/sdk#starknet-not-open-yet">SDK readme</a>.
+        <a href="https://github.com/gloamlabs/gloam/tree/main/packages/sdk#starknet-not-open-yet">SDK readme</a>.
       </p>
 
       <h2 id="mcp">MCP tools</h2>

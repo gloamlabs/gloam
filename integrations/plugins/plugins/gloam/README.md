@@ -17,7 +17,7 @@ Critical, High or Medium issues (report: gloam.trade/security).
 ## What it runs, reads and contacts
 
 - **Runs:** the `@gloamtrade/mcp` package from npm, pinned to 0.17.0. Source:
-  https://github.com/gloamtrade/gloam/tree/main/mcp
+  https://github.com/gloamlabs/gloam/tree/main/mcp
 - **Reads:** settings from `~/.gloam/agent.env` on your machine (agent key, Tempo account,
   spending limits, note store key). Nothing secret is stored in the plugin's files.
 - **Contacts:** the public Tempo, Robinhood Chain, Base, Ethereum, Elysium and BNB Chain RPC nodes (mainnet and testnet, or your own

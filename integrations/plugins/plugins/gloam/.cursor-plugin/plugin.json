@@ -8,7 +8,7 @@
     "email": "hello@gloam.trade"
   },
   "homepage": "https://gloam.trade/docs/agents",
-  "repository": "https://github.com/gloamtrade/gloam",
+  "repository": "https://github.com/gloamlabs/gloam",
   "license": "MIT",
   "logo": "./assets/gloam-mark.svg",
   "keywords": ["gloam", "tempo", "payments", "privacy", "x402", "mpp", "mcp", "stablecoins", "access-keys"],

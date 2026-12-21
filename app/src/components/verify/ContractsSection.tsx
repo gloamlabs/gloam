@@ -32,7 +32,7 @@ import { CheckMark, CopyButton, ExplorerLink } from "./VerifyBits";
  * while people see them (lib/showTestnets).
  */
 
-const GITHUB = "https://github.com/gloamtrade/gloam";
+const GITHUB = "https://github.com/gloamlabs/gloam";
 const ENTRIES = contractDirectory();
 const READ_TIMEOUT_MS = 20_000;
 

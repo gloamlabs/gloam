@@ -18,7 +18,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/docs/integrate" },
 };
 
-const REPO = "https://github.com/gloamtrade/gloam/tree/main";
+const REPO = "https://github.com/gloamlabs/gloam/tree/main";
 
 /** Gloam's vaults on Robinhood Chain a gloam-cashout payment can come from: the first one, and its post-quantum vault once deployed. */
 const CASHOUT_VAULTS = gloamCashoutVaults();

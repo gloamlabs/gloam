@@ -4,7 +4,7 @@
   "version": "0.17.0",
   "description": "Private stablecoin payments for agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium and BNB Chain, live on mainnet: pay x402 and MPP resources, shield, get paid, with onchain spending limits.",
   "homepage": "https://gloam.trade/docs/agents",
-  "repository": "https://github.com/gloamtrade/gloam",
+  "repository": "https://github.com/gloamlabs/gloam",
   "license": "MIT",
   "keywords": ["gloam", "tempo", "payments", "privacy", "x402", "mpp", "mcp", "stablecoins", "access-keys"],
   "author": {

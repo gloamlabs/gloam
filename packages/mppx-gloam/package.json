@@ -8,11 +8,11 @@
   "homepage": "https://gloam.trade/docs/sdk",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/gloamtrade/gloam.git",
+    "url": "git+https://github.com/gloamlabs/gloam.git",
     "directory": "packages/mppx-gloam"
   },
   "bugs": {
-    "url": "https://github.com/gloamtrade/gloam/issues"
+    "url": "https://github.com/gloamlabs/gloam/issues"
   },
   "keywords": [
     "mpp",

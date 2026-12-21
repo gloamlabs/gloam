@@ -67,7 +67,7 @@ ${solanaLine()}${starknetLine()}
 - [x402 and MPP payments](https://www.npmjs.com/package/@gloamtrade/mppx-gloam): \`@gloamtrade/mppx-gloam\`, a private payment method for paid endpoints.
 - [Virtuals GAME plugin](https://www.npmjs.com/package/@gloamtrade/game-plugin-gloam): \`@gloamtrade/game-plugin-gloam\`.
 - [Starter app](https://www.npmjs.com/package/create-gloam-app): \`npx create-gloam-app\`.
-- [Plugins for Claude Code, Codex and Cursor](https://github.com/gloamtrade/gloam-plugins)
+- [Plugins for Claude Code, Codex and Cursor](https://github.com/gloamlabs/gloam-plugins)
 
 ## Docs
 
@@ -82,7 +82,7 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 - [Security](${SITE}/security)
 - [$GLOAM](${SITE}/token)
 - [Status](https://status.gloam.trade)
-- [Source code](https://github.com/gloamtrade/gloam): MIT
+- [Source code](https://github.com/gloamlabs/gloam): MIT
 `;
 }
 
