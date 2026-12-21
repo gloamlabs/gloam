@@ -6,6 +6,11 @@
  * hours, who it may pay, and a date after which it cannot spend at all. Every
  * spend tool checks the policy before it signs anything.
  *
+ * Two caps count what the amount caps can't: spend attempts in a rolling 24
+ * hours, whatever became of them (a failed or reverted one too), and the network
+ * fee the agent's own wallet paid on each network in that time. A reverted send
+ * moves no money, so it never touches the amount caps, but its fee is gone.
+ *
  * Honest scope: these limits are enforced by this MCP server, off-chain. The
  * vault contract does not know about them, so anyone holding the agent's key
  * outside this server is not bound by them. Pair them with a key that only this
@@ -148,6 +153,10 @@ export type AgentPolicy = {
   assets: AssetLimit[];
   /** What a swap may buy. null: only the agent's own assets (`assets`). */
   swapTo: SwapTarget[] | null;
+  /** Spend attempts allowed in a rolling 24 hours, failed and reverted ones included. */
+  maxAttemptsPerDay: number;
+  /** The most network fee the agent's wallet may pay on one network in a rolling 24 hours, by that network's gas token (raw, 18 decimals). */
+  maxGasPerDay: Record<GasToken, bigint>;
 };
 
 /** What the server runs with: enforced limits, an explicit opt-out, or nothing (every spend refused). */
@@ -204,6 +213,70 @@ function networkChainId(key: LimitNetworkKey): number {
   const id = NETWORK_CHAIN_IDS[key];
   if (!id) throw new Error(`${key} is not available in this version of @gloamtrade/mcp yet. Update the package.`);
   return id;
+}
+
+// ------------------------------------------------------------------ attempts and network fees
+
+/** What a network's fees are paid in: ETH, Tempo's dollar fee token (USD), USDC on Arc, BNB, HYPE on Elysium. Each counts at 18 decimals. */
+export type GasToken = "ETH" | "USD" | "USDC" | "BNB" | "HYPE";
+export const GAS_TOKENS: readonly GasToken[] = ["ETH", "USD", "USDC", "BNB", "HYPE"];
+
+const GAS_TOKEN_OF: Record<string, GasToken> = {
+  robinhood: "ETH",
+  base: "ETH",
+  ethereum: "ETH",
+  arbitrum: "ETH",
+  tempo: "USD",
+  arc: "USDC",
+  bnb: "BNB",
+  elysium: "HYPE",
+};
+
+/** Spend attempts a day when the owner names none: room for a busy agent, a stop for one stuck retrying. */
+export const DEFAULT_MAX_ATTEMPTS_PER_DAY = 200;
+
+/**
+ * The network fee the agent's own wallet may pay on one network a day when the owner names none,
+ * by gas token. About 50 to 200 dollars' worth: several post-quantum payments from the wallet on
+ * most networks (their proofs go out in parts), and a ceiling on what a run of failing sends can burn.
+ */
+export const DEFAULT_MAX_GAS_PER_DAY: Readonly<Record<GasToken, string>> = { ETH: "0.05", USD: "50", USDC: "50", BNB: "0.1", HYPE: "2" };
+
+/** The gas token of a Gloam EVM network, or null (Solana, Starknet, or a chain this build does not know). */
+export function gasTokenFor(chainId: number): GasToken | null {
+  if (!chainId) return null;
+  const key = (Object.keys(NETWORK_CHAIN_IDS) as NetworkKey[]).find((k) => NETWORK_CHAIN_IDS[k] === chainId);
+  return key ? (GAS_TOKEN_OF[key.replace(/-mainnet$/, "")] ?? null) : null;
+}
+
+function resolveAttempts(raw: string | number | undefined): number {
+  if (raw === undefined) return DEFAULT_MAX_ATTEMPTS_PER_DAY;
+  const s = String(raw).trim();
+  if (!/^\d+$/.test(s) || Number(s) < 1 || Number(s) > 1_000_000) {
+    throw new Error(`maxAttemptsPerDay must be a whole number from 1 to 1000000, got "${s}".`);
+  }
+  return Number(s);
+}
+
+function resolveGasBudgets(raw: Record<string, string> | undefined): Record<GasToken, bigint> {
+  const out = Object.fromEntries(GAS_TOKENS.map((t) => [t, parseUnits(DEFAULT_MAX_GAS_PER_DAY[t], 18)])) as Record<GasToken, bigint>;
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    const token = GAS_TOKENS.find((t) => t === key.trim().toUpperCase());
+    if (!token) throw new Error(`maxGasPerDay: "${key}" is not a gas token. Use ${GAS_TOKENS.join(", ")}.`);
+    out[token] = toRaw(value, 18, `maxGasPerDay ${token}`);
+  }
+  return out;
+}
+
+/** GLOAM_LIMIT_MAX_GAS_PER_DAY: "ETH=0.02,USD=10". */
+function parseGasEnv(v: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of list(v)) {
+    const m = /^([A-Za-z]+)\s*=\s*(.+)$/.exec(pair);
+    if (!m) throw new Error(`GLOAM_LIMIT_MAX_GAS_PER_DAY takes gas token and amount pairs, like "ETH=0.02,USD=10". Got "${pair}".`);
+    out[m[1]!] = m[2]!.trim();
+  }
+  return out;
 }
 
 // Testnet assets first: a symbol on both sides resolves to the testnet unless a network is named.
@@ -343,6 +416,10 @@ const agentSchema = z
     assets: z.union([z.array(z.string().min(1)).min(1), z.record(assetEntry)]),
     /** What a private swap may buy; left out, only the assets above. */
     swapTo: z.union([z.array(z.string().min(1)).min(1), z.record(z.object({ network: network.optional() }).strict())]).optional(),
+    /** Spend attempts in a rolling 24 hours, whatever became of them; left out, DEFAULT_MAX_ATTEMPTS_PER_DAY. */
+    maxAttemptsPerDay: z.union([z.string(), z.number()]).optional(),
+    /** Network fee the agent's wallet may pay on one network a day, by gas token ({ "ETH": "0.02" }); a token left out keeps its default. */
+    maxGasPerDay: z.record(amount).optional(),
   })
   .strict();
 
@@ -491,6 +568,8 @@ export function resolveAgent(agent: string, raw: AgentConfig, source: string): A
     tools: cfg.tools ?? SPEND_TOOLS,
     assets,
     swapTo: cfg.swapTo === undefined ? null : resolveSwapTargets(cfg.swapTo),
+    maxAttemptsPerDay: resolveAttempts(cfg.maxAttemptsPerDay),
+    maxGasPerDay: resolveGasBudgets(cfg.maxGasPerDay),
   };
 }
 
@@ -526,6 +605,8 @@ const ENV_KEYS = [
   "GLOAM_LIMIT_TOOLS",
   "GLOAM_LIMIT_NETWORK",
   "GLOAM_LIMIT_SWAP_TO",
+  "GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY",
+  "GLOAM_LIMIT_MAX_GAS_PER_DAY",
 ] as const;
 
 function list(v: string): string[] {
@@ -540,7 +621,10 @@ function list(v: string): string[] {
  *   GLOAM_LIMITS=off            explicit opt-out (no limits, still logged)
  *   GLOAM_LIMITS_FILE=path      a JSON file with an "agents" map, keyed by GLOAM_AGENT_ID
  *   GLOAM_LIMIT_*               one agent's limits inline (GLOAM_LIMIT_NETWORK
- *                               names the network of every asset listed there)
+ *                               names the network of every asset listed there;
+ *                               GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY and
+ *                               GLOAM_LIMIT_MAX_GAS_PER_DAY="ETH=0.02,USD=10"
+ *                               change the attempt and fee caps)
  * With none of these, every spend is refused until the owner sets limits.
  */
 export function loadPolicy(env: Record<string, string | undefined>, readFile: (path: string) => string): LoadedPolicy {
@@ -615,7 +699,9 @@ export function loadPolicy(env: Record<string, string | undefined>, readFile: (p
       const to = list(env.GLOAM_LIMIT_SWAP_TO);
       raw.swapTo = limitNetwork ? Object.fromEntries(to.map((k) => [k, { network: limitNetwork }])) : to;
     }
+    if (env.GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY?.trim()) raw.maxAttemptsPerDay = env.GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY.trim();
     try {
+      if (env.GLOAM_LIMIT_MAX_GAS_PER_DAY?.trim()) raw.maxGasPerDay = parseGasEnv(env.GLOAM_LIMIT_MAX_GAS_PER_DAY);
       return { mode: "enforced", policy: resolveAgent(agent, raw as AgentConfig, source) };
     } catch (e) {
       return { mode: "invalid", agent, source, error: (e as Error).message.replace(/^assets: /, "GLOAM_LIMIT_ASSETS: ") };
@@ -715,6 +801,53 @@ export function checkSpend(policy: AgentPolicy, spend: Spend, counted: CountedSp
         limit.maxPerDay,
         limit
       )} a day. ${fmt(left, limit)} is left right now.${when}`,
+    };
+  }
+  return null;
+}
+
+/** One spend attempt in the log, whatever became of it: when, on which chain, and the network fee the agent's wallet paid for it. */
+export type AttemptRecord = { chainId: number; at: number; gasWei: bigint };
+
+/** Attempts in the rolling 24 hours, and the fee the wallet paid on `chainId` in them. */
+export function usageWindow(attempts: AttemptRecord[], chainId: number, now: number) {
+  const recent = attempts.filter((a) => a.at > now - DAY_MS);
+  const paid = recent.filter((a) => a.chainId === chainId && a.gasWei > 0n);
+  const oldest = (xs: AttemptRecord[]) => xs.reduce<number | null>((m, a) => (m == null || a.at < m ? a.at : m), null);
+  const firstAttempt = oldest(recent);
+  const firstFee = oldest(paid);
+  return {
+    count: recent.length,
+    gasWei: paid.reduce((s, a) => s + a.gasWei, 0n),
+    nextAttemptAt: firstAttempt == null ? null : firstAttempt + DAY_MS,
+    nextFeeAt: firstFee == null ? null : firstFee + DAY_MS,
+  };
+}
+
+/**
+ * The attempt and fee caps, for a spend about to be reserved. null means allowed. Every attempt
+ * counts, failed and reverted ones too, since each can cost a fee and none moves money. A spend
+ * the relay sends (`relay`) costs the agent's wallet nothing, so only the attempt cap applies.
+ * The fee cap applies on Gloam's EVM networks; elsewhere the fee is not metered.
+ */
+export function checkUsage(policy: AgentPolicy, chainId: number, attempts: AttemptRecord[], now: number, opts: { relay?: boolean } = {}): Refusal | null {
+  const w = usageWindow(attempts, chainId, now);
+  if (w.count >= policy.maxAttemptsPerDay) {
+    const when = w.nextAttemptAt ? ` More frees up from ${new Date(w.nextAttemptAt).toISOString()}.` : "";
+    return {
+      code: "over_attempts",
+      message: `This agent has made ${w.count} spend attempts in the last 24 hours, its limit of ${policy.maxAttemptsPerDay} a day (maxAttemptsPerDay). Failed and reverted attempts count too.${when}`,
+    };
+  }
+  if (opts.relay) return null;
+  const token = gasTokenFor(chainId);
+  if (!token) return null;
+  const cap = policy.maxGasPerDay[token];
+  if (w.gasWei >= cap) {
+    const when = w.nextFeeAt ? ` More frees up from ${new Date(w.nextFeeAt).toISOString()}.` : "";
+    return {
+      code: "over_gas",
+      message: `This agent's wallet has paid ${formatUnits(w.gasWei, 18)} ${token} in network fees on ${networkName(chainId)} in the last 24 hours, and its limit is ${formatUnits(cap, 18)} ${token} a day (maxGasPerDay). Failed and reverted sends count too.${when} A payment through the Gloam relay (GLOAM_USE_RELAY=1) costs the wallet no fee.`,
     };
   }
   return null;

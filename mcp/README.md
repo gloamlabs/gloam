@@ -328,6 +328,8 @@ Not protected:
 | `assets` | Which assets it may move. Required, there is no "any" |
 | `maxPerPayment` | Cap on a single payment, in the asset's units (e.g. `"5"` is 5 USDC.e) |
 | `maxPerDay` | Cap over a rolling 24 hours, so a burst cannot straddle midnight |
+| `maxAttemptsPerDay` | Spend attempts over a rolling 24 hours, whatever became of them: a failed or reverted one counts too. Default `200` |
+| `maxGasPerDay` | The network fee the agent's own wallet may pay on each network over a rolling 24 hours, by gas token: `{ "ETH": "0.02", "USD": "10" }`. Defaults `ETH` 0.05, `USD` (Tempo) 50, `USDC` (Arc) 50, `BNB` 0.1, `HYPE` (Elysium) 2. `"0"` means the wallet pays no fees there |
 | `recipients` | `"any"`, or a list of Gloam receive tags and `0x` addresses. Required. Shields go to the agent's own balance and skip this |
 | `expiresAt` | After this the agent cannot spend. `"2026-12-31"` means through the end of that day (UTC); a full ISO timestamp is taken as written |
 
@@ -412,6 +414,8 @@ GLOAM_LIMIT_RECIPIENTS=any               # required: any, or a comma list
 GLOAM_LIMIT_EXPIRES=2026-12-31           # optional
 GLOAM_LIMIT_TOOLS=pay,shield,move        # optional; add swap to allow private swaps
 GLOAM_LIMIT_SWAP_TO=GLOAM,ETH            # optional: what a swap may buy (else the assets above)
+GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY=200     # optional: spend attempts a day, failed and reverted ones too (default 200)
+GLOAM_LIMIT_MAX_GAS_PER_DAY=ETH=0.02,USD=10  # optional: network fees the wallet may pay a day, per gas token (defaults above)
 GLOAM_SWAP_MAX_IMPACT_BPS=200            # optional: the most price impact a swap may take (default 200, 2%)
 ```
 
@@ -419,7 +423,16 @@ Use the file or the variables, not both. The variables have one pair of caps for
 
 ### The spending log
 
-Every spend is written to a local JSON file before it is signed (`~/.gloam/spend-log.<agent>.json`, or `GLOAM_SPEND_LOG`). The check and that reservation happen under a lock, so two calls at once, or two server processes sharing the log, cannot both squeeze under the daily cap. Each entry is then settled as `sent`, `unconfirmed` (broadcast, receipt unknown), `reverted` or `failed`. Pending, sent and unconfirmed count against the limit; failed, reverted and refused do not. Refusals are logged too, so you can see what an agent tried. If the log cannot be read, the agent cannot spend.
+Every spend is written to a local JSON file before it is signed (`~/.gloam/spend-log.<agent>.json`, or `GLOAM_SPEND_LOG`). The check and that reservation happen under a lock, so two calls at once, or two server processes sharing the log, cannot both squeeze under the daily cap. Each entry is then settled as `sent`, `unconfirmed` (broadcast, receipt unknown), `reverted` or `failed`. Pending, sent and unconfirmed count against the amount limits; failed, reverted and refused do not. Refusals are logged too, so you can see what an agent tried. If the log cannot be read, the agent cannot spend.
+
+### Attempts and network fees
+
+A failed or reverted spend moves no money, so it never uses the amount caps, but each one the wallet sent still paid a network fee. Two more caps cover that, and both are on by default:
+
+- **Attempts.** Every spend but a refusal counts against `maxAttemptsPerDay` (default 200), whatever became of it, so an agent stuck retrying a payment that keeps failing stops there.
+- **Network fees.** After each transaction the agent's wallet sends for a spend (an approval, each part of a post-quantum proof, the payment itself), its fee is read from the receipt (`gasUsed` times `effectiveGasPrice`) and kept on the spend's entry as `gasWei`, success or revert. Once the fees the wallet paid on a network in the last 24 hours reach `maxGasPerDay` for that network's gas token, the next spend there is refused (`over_gas`) with the time more frees up. A spend the relay sends (`GLOAM_USE_RELAY=1`, swaps, cash outs) costs the wallet no fee: it counts as an attempt, not toward the fee cap. Fees are metered on the EVM networks; Solana and Starknet spends count as attempts only, and `gloam_execute_transfer` (testnet) does not wait for its receipt, so its fee is not metered.
+
+A log written by an older version has no `gasWei` and reads as no fee. `gloam_get_spending_report` shows the attempts in the last 24 hours and the fees paid per network.
 
 `gloam_get_limits` shows the limits as the server sees them, and `gloam_get_spending_report` shows spent and remaining for the last 24 hours, the recent payments and the recent refusals. When there is no signer, the execute tools still return a plan, now with a `limits` preview saying whether it would be allowed.
 

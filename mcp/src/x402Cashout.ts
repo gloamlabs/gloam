@@ -167,7 +167,8 @@ export async function payGloamCashoutQuote(
       });
     }
 
-    const gate = authorizeSpend({ tool: "pay", network: net!.key, chainId: net!.chainId, asset: GLOAM_CASHOUT_ASSET, amountWei: gross, recipient: payTo }, env);
+    // the relay sends a cash out (and any split before it): an attempt, never a fee from the agent's wallet
+    const gate = authorizeSpend({ tool: "pay", network: net!.key, chainId: net!.chainId, asset: GLOAM_CASHOUT_ASSET, amountWei: gross, recipient: payTo }, env, Date.now(), { relay: true });
     if (!gate.ok) return fail(gate.refusal);
 
     // VEYA, when the operator turned it on: the same check as a private payment, before any note moves.

@@ -817,6 +817,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
                 args: [net.pool, 0n],
               });
               const reset = await signer.publicClient.waitForTransactionReceipt({ hash: resetHash });
+              gate.gas.add(reset, signer.account.address);
               if (reset.status !== "success") throw new Error(`Clearing the old approval reverted (${resetHash}). Nothing moved.`);
             }
           }
@@ -826,7 +827,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
             functionName: "approve",
             args: [net.pool, amountWei],
           });
-          await signer.publicClient.waitForTransactionReceipt({ hash: approveHash });
+          gate.gas.add(await signer.publicClient.waitForTransactionReceipt({ hash: approveHash }), signer.account.address);
         }
         hash = await walletSend(signer, (wallet) =>
           wallet.writeContract({
@@ -840,6 +841,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         const sentHash = hash;
         const storeWarning = tryStore(() => notes.update(held!.handle, { createdTx: sentHash }));
         const receipt = await signer.publicClient.waitForTransactionReceipt({ hash });
+        gate.gas.add(receipt, signer.account.address);
         if (receipt.status !== "success") {
           settleSpend(gate, "reverted", { hash });
           tryStore(() => notes.remove(held!.handle));
@@ -1402,7 +1404,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       return fail({
         status: "no_signer",
         plan: { action: "private_pay_x402", network: net.key, pay: req.maxAmountRequired, asset: req.asset, payTo: req.payTo, pool: req.poolAddress },
-        limits: previewSpend(spend, env),
+        limits: previewSpend(spend, env, Date.now(), { relay: Boolean(relayUrl()) }),
         message: NO_SIGNER,
         notVsZone: GLOAM_VS_ZONE.oneLine,
       });
@@ -1492,7 +1494,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       input = { secret: chosen.secret, amountWei: BigInt(chosen.amountWei), handle: chosen.handle };
     }
 
-    const gate = authorizeSpend(spend, env);
+    // Through the relay the agent's wallet pays no fee: only the attempt counts, not toward the fee cap.
+    const gate = authorizeSpend(spend, env, Date.now(), { relay: Boolean(relayUrl()) });
     if (!gate.ok) return fail(gate.refusal);
     // Agent Wormhole, when the operator turned it on: it sees the payment request only, and anything but allow stops here.
     const wormhole = await checkBeforePay(opts.quote ?? quoteText(req, opts.mpp), env);
@@ -1610,10 +1613,12 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       sending = true;
       hash = relay
         ? await deps.relay(payment.intent, { url: relay })
-        : await walletTransfer(signer, payment.intent.exec.poolAddress, transferCallArgs(payment.intent));
+        : await walletTransfer(signer, payment.intent.exec.poolAddress, transferCallArgs(payment.intent), gate.gas);
       const sentHash = hash;
       const storeWarnings = noteSent(sentHash);
       const receipt = await signer.publicClient.waitForTransactionReceipt({ hash });
+      // the wallet's fee for the send, success or revert (the relay's own send adds nothing)
+      if (!relay) gate.gas.add(receipt, signer.account.address);
       if (receipt.status !== "success") {
         // A revert usually means nothing moved, unless the note was already spent elsewhere.
         const nullifier = fieldToHex(await noteNullifierPoseidon(hexToField(input.secret), hexToField(commitment)));
@@ -2988,7 +2993,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     {
       title: "Spending limits",
       description:
-        "This agent's spending limits as the owner set them: which money tools it may use, which assets, the cap per payment and per rolling 24 hours, allowed recipients, and when its permission expires. Check this before planning a payment. This MCP server enforces them before it signs (off-chain). When the agent's key is a Tempo access key, the result also has `onchain`: the owner's AccountKeychain authorization (expiry, the remaining periodic limit and call scopes), which the Tempo protocol enforces on every transaction whatever this server does. The vault contract itself does not know about limits.",
+        "This agent's spending limits as the owner set them: which money tools it may use, which assets, the cap per payment and per rolling 24 hours, allowed recipients, when its permission expires, and the caps on spend attempts and on network fees its wallet pays each day (failed and reverted spends count toward both). Check this before planning a payment. This MCP server enforces them before it signs (off-chain). When the agent's key is a Tempo access key, the result also has `onchain`: the owner's AccountKeychain authorization (expiry, the remaining periodic limit and call scopes), which the Tempo protocol enforces on every transaction whatever this server does. The vault contract itself does not know about limits.",
     },
     async () => {
       const report = limitsReport(env);
@@ -3014,7 +3019,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     {
       title: "Spending report",
       description:
-        "What this agent has spent in the last 24 hours and how much is left under its daily limit, per asset, plus its most recent payments and any refused attempts. Read from the local spending log this server keeps.",
+        "What this agent has spent in the last 24 hours and how much is left under its daily limit, per asset, its spend attempts and the network fees its wallet paid per network in that time, plus its most recent payments and any refused attempts. Read from the local spending log this server keeps.",
       inputSchema: {
         recent: z.number().int().min(1).max(50).default(10).describe("How many recent payments to list."),
       },
