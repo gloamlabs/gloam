@@ -49,7 +49,18 @@ import {
 } from '@gloamtrade/sdk/starknet';
 import { IndexerDiscoveryProvider, classifyTransaction } from '@starkware-libs/starknet-privacy-sdk';
 import { scryptAsync } from '@noble/hashes/scrypt';
-import { MISTYPED_LINK, WRONG_PHRASE, openLockedStarknetLink, readLockedStarknetBody, starknetLinkBody as linkBodyOf } from '../../src/money/chains/starknetLinks.ts';
+import {
+  MISTYPED_LINK,
+  NEWER_LINK,
+  WRONG_PHRASE,
+  openLockedSolanaLink,
+  openLockedStarknetLink,
+  readLockedStarknetBody,
+  readSolanaBody,
+  solanaClaimSeed,
+  solanaLinkBody,
+  starknetLinkBody as linkBodyOf,
+} from '../../src/money/chains/claimLinks.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
@@ -281,6 +292,128 @@ async function solanaCashOut(req) {
     }
   }
   return { ...sent(e, r), out: big(out), fee: big(feeSent ? fee : 0n) };
+}
+
+/* ------------------------------------------------------------ Solana claim links */
+
+/**
+ * Claim links on Solana, as gloam.trade makes and claims them
+ * (lib/solanaRings/claimLink and claim there): gloam.trade/c#sol=<base58>, a
+ * one-time private account whose key comes from the 16 bytes the link carries
+ * (src/money/chains/claimLinks.ts reads, opens and derives). The claim is one
+ * private payment per token the account holds, which that account signs and
+ * Gloam's relay pays the fee for, to the claimer's own private account: the
+ * proof and the signature fix where it goes. Solana spends each note once, so
+ * a second claim can only fail. The one-time account is kept in this page by
+ * its link (never stored) until it is claimed or the page closes.
+ */
+const solanaLinks = new Map();
+
+function solanaLinkOf(link) {
+  const body = solanaLinkBody(String(link ?? ''));
+  if (!body) throw new Error("That isn't a Solana claim link.");
+  const r = readSolanaBody(body);
+  if (r.kind === 'damaged') throw new Error(MISTYPED_LINK);
+  if (r.kind === 'newer') throw new Error(NEWER_LINK);
+  if (r.network !== 'mainnet') throw new Error('This link is for a Solana test network. Open it on gloam.trade.');
+  return { body, r };
+}
+
+/** The link's one-time account, opened as gloam.trade opens it (lib/solanaRings/client openClaimAccount). */
+async function solanaLinkAccount(body, r) {
+  const kept = solanaLinks.get(body);
+  if (kept) return kept;
+  await initializePoseidon();
+  const seed = await solanaClaimSeed(r.secret, r.network, crypto.subtle);
+  let keypair;
+  try {
+    keypair = ShieldedKeypair.fromKeypair(SigningKey.fromEd25519Bytes(seed));
+  } finally {
+    seed.fill(0);
+  }
+  const opts = { network: r.network, baseUrl: location.origin };
+  const client = await solanaRingsClient(opts);
+  const keys = LocalKeys.fromKeypair(keypair, client.proofService);
+  const rings = new Wallet({ identity: keypair.shieldedAddress() });
+  const address = keypair.toSolanaSigner().address;
+  const wallet = { address, signMessage: noMainWallet, signTransaction: noMainWallet };
+  const store = { load: async () => undefined, save: async () => {} };
+  const account = { network: r.network, index: -1, mainAddress: address, address, _: { opts, wallet, keypair, keys, rings, client, store } };
+  await knowAssets(account);
+  solanaLinks.set(body, account);
+  return account;
+}
+
+/** What the one-time account holds, read from Solana now: notes it ever held, and what is unspent by token. */
+async function solanaLinkHolding(account) {
+  await syncSolanaAccount(account);
+  const utxos = account._.rings.utxos();
+  const unspent = {};
+  for (const a of SOLANA_ASSETS[account.network]) unspent[a.id] = 0n;
+  for (const u of utxos) {
+    if (u.spent) continue;
+    const mint = String(u.utxo.asset);
+    const a = SOLANA_ASSETS[account.network].find((x) => (x.mint ?? SOLANA_RINGS_SOL_MINT) === mint);
+    if (a) unspent[a.id] += BigInt(u.utxo.amount);
+  }
+  return { notes: utxos.length, unspent };
+}
+
+/** What a link shows, and for an unlocked one what its account holds now. */
+async function solanaReadLink(req) {
+  const { body, r } = solanaLinkOf(req.link);
+  const head = { network: r.network, asset: r.asset, amount: big(r.amount) };
+  if (r.kind === 'locked') return { locked: true, ...head };
+  const h = await solanaLinkHolding(await solanaLinkAccount(body, r));
+  const unspent = {};
+  for (const [k, v] of Object.entries(h.unspent)) unspent[k] = big(v);
+  return { locked: false, ...head, notes: h.notes, unspent };
+}
+
+/** A locked link opened with its phrase: the unlocked link. The phrase is used here only and never kept. */
+async function solanaUnlockLink(req) {
+  const { body } = solanaLinkOf(req.link);
+  const open = await openLockedSolanaLink(body, String(req.phrase ?? ''), scryptAsync, crypto.subtle);
+  if (!open) throw new Error(WRONG_PHRASE);
+  return { link: `${location.origin}/c#sol=${open}` };
+}
+
+/**
+ * Claim everything the link's account holds into account `id`. A payment that
+ * fails is read back: when the money is gone from the link by then, it left
+ * (this claim's payment landing after all, or someone else's claim first).
+ */
+async function solanaClaimLinkOp(req) {
+  const e = solanaOf(req.id);
+  const { body, r } = solanaLinkOf(req.link);
+  if (r.kind === 'locked') throw new Error('Open the link with its phrase first.');
+  if (r.network !== e.account.network) throw new Error('This link is for another Solana network.');
+  const link = await solanaLinkAccount(body, r);
+  const first = await solanaLinkHolding(link);
+  const held = Object.entries(first.unspent).filter(([, v]) => v > 0n);
+  if (!held.length) return { state: first.notes > 0 ? 'used' : 'empty' };
+  const moved = [];
+  for (const [assetId, amount] of held) {
+    try {
+      const res = await paySolanaPrivately(link, { to: e.account.address, asset: solanaAssetOf(link, assetId), amount });
+      moved.push({ asset: assetId, amount: big(amount), signature: res.signature, explorer: res.explorer });
+    } catch (err) {
+      let after = null;
+      try {
+        after = await solanaLinkHolding(link);
+      } catch {
+        after = null;
+      }
+      if (after && after.notes > 0 && (after.unspent[assetId] ?? 0n) === 0n) {
+        if (moved.length) continue;
+        return { state: 'gone' };
+      }
+      maybeSent(err);
+    }
+  }
+  solanaLinks.delete(body);
+  closeSolanaAccount(link);
+  return moved.length ? { state: 'claimed', moved } : { state: 'gone' };
 }
 
 function closeSolana(req) {
@@ -555,6 +688,9 @@ const ops = {
   'starknet.payee': starknetPayee,
   'starknet.history': starknetHistoryOp,
   'starknet.readLink': starknetReadLink,
+  'solana.readLink': solanaReadLink,
+  'solana.unlockLink': solanaUnlockLink,
+  'solana.claimLink': solanaClaimLinkOp,
   'starknet.unlockLink': starknetUnlockLink,
   'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,

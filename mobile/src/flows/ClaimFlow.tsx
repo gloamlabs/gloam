@@ -31,7 +31,7 @@ import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
-import { isStarknetLinkText } from '@/money/chains/starknetLinks';
+import { claimLinkIn } from '@/money/chains/claimLinks';
 import { useMoney } from '@/money/MoneyProvider';
 import { readScanned } from '@/money/scanned';
 import type { ClaimInfo, SecurePlan } from '@/money/spend';
@@ -40,7 +40,7 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
-import { StarknetClaimFlow } from './StarknetClaimFlow';
+import { ChainClaimFlow } from './ChainClaimFlow';
 
 type Step = 'paste' | 'scan' | 'reading' | 'show' | 'claiming' | 'checked' | 'done';
 
@@ -62,16 +62,17 @@ const NOT_OPEN = "Claiming needs your private balance, and it isn't open on this
 
 /**
  * `start`: a claim link the app was opened with; the flow opens reading it. A
- * Starknet link (#sn=), opened or pasted, is claimed by StarknetClaimFlow into
- * the Starknet account on this phone; every other link here.
+ * Solana (#sol=) or Starknet (#sn=) link, opened or pasted, is claimed by
+ * ChainClaimFlow into that network's account on this phone; a vault link here.
  */
 export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: string }) {
-  const [starknet, setStarknet] = useState<string | null>(start && isStarknetLinkText(start) ? start : null);
-  if (starknet) return <StarknetClaimFlow link={starknet} onClose={onClose} onBack={() => setStarknet(null)} />;
-  return <VaultClaimFlow onClose={onClose} start={start && !isStarknetLinkText(start) ? start : undefined} onStarknet={setStarknet} />;
+  const [chainLink, setChainLink] = useState<string | null>(start && claimLinkIn(start) ? start : null);
+  const found = chainLink ? claimLinkIn(chainLink) : null;
+  if (chainLink && found) return <ChainClaimFlow chain={found.chain} link={chainLink} onClose={onClose} onBack={() => setChainLink(null)} />;
+  return <VaultClaimFlow onClose={onClose} start={start && !claimLinkIn(start) ? start : undefined} onChainLink={setChainLink} />;
 }
 
-function VaultClaimFlow({ onClose, start, onStarknet }: { onClose: () => void; start?: string; onStarknet: (link: string) => void }) {
+function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; start?: string; onChainLink: (link: string) => void }) {
   const p = usePalette();
   const { prefs } = useSession();
   const { readClaim, planClaim, claim, status } = useMoney();
@@ -185,9 +186,9 @@ function VaultClaimFlow({ onClose, start, onStarknet }: { onClose: () => void; s
       setText(s.text);
       setPasted((n) => n + 1);
       setProblem(null);
-      if (isStarknetLinkText(s.text)) {
+      if (claimLinkIn(s.text)) {
         setStep('paste');
-        onStarknet(s.text);
+        onChainLink(s.text);
         return;
       }
       setStep('reading');
@@ -207,8 +208,8 @@ function VaultClaimFlow({ onClose, start, onStarknet }: { onClose: () => void; s
     const next = () => {
       if (!text.trim()) return;
       setProblem(null);
-      if (isStarknetLinkText(text)) {
-        onStarknet(text.trim());
+      if (claimLinkIn(text)) {
+        onChainLink(text.trim());
         return;
       }
       setStep('reading');

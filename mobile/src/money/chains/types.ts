@@ -18,6 +18,9 @@ export type ChainsRequest =
   | { op: 'starknet.relay'; id: string }
   | { op: 'starknet.payee'; id: string; to: string; asset: string }
   | { op: 'starknet.history'; id: string; fresh?: boolean }
+  | { op: 'solana.readLink'; link: string }
+  | { op: 'solana.unlockLink'; link: string; phrase: string }
+  | { op: 'solana.claimLink'; id: string; link: string }
   | { op: 'starknet.readLink'; link: string }
   | { op: 'starknet.unlockLink'; link: string; phrase: string }
   | { op: 'starknet.claimLink'; id: string; link: string }
@@ -39,6 +42,22 @@ export type SolanaHistoryRow = {
   mint: string;
   amount: string;
 };
+/**
+ * A Solana claim link, read: a locked one shows only what it was made for; an
+ * unlocked one also how many notes its one-time account ever held and what it
+ * holds unspent now, by token id (base units).
+ */
+export type SolanaLinkRead =
+  | { locked: true; network: string; asset: string; amount: string }
+  | { locked: false; network: string; asset: string; amount: string; notes: number; unspent: Record<string, string> };
+/**
+ * A Solana claim: what moved (one payment per token), or nothing because it
+ * was used, nothing has arrived yet (empty), or the money left while claiming
+ * (gone: this claim landing after all, or someone else's first).
+ */
+export type SolanaClaimed =
+  | { state: 'claimed'; moved: { asset: string; amount: string; signature: string; explorer: string }[] }
+  | { state: 'used' | 'empty' | 'gone' };
 /**
  * A Starknet claim link, read: a locked one shows only what it was made for;
  * an unlocked one also its one-time account, whether that account is open,

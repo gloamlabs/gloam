@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
@@ -25,6 +25,12 @@ export const chains = {
     open: (id: string, seed: Uint8Array, snapshot?: string) => ask<Opened>({ op: 'solana.open', id, seed: seedHex(seed), ...(snapshot ? { snapshot } : {}) }),
     balances: (id: string) => ask<SolanaBalances>({ op: 'solana.balances', id }),
     history: (id: string) => ask<{ rows: SolanaHistoryRow[] }>({ op: 'solana.history', id }).then((r) => r.rows),
+    /** What a claim link holds (read only; its one-time account stays open in the page until claimed). */
+    readLink: (link: string) => ask<SolanaLinkRead>({ op: 'solana.readLink', link }),
+    /** A locked link opened with its phrase: the unlocked link (wrong phrase: it throws). */
+    unlockLink: (link: string, phrase: string) => ask<{ link: string }>({ op: 'solana.unlockLink', link, phrase }).then((r) => r.link),
+    /** Claim an unlocked link into account `id`. */
+    claimLink: (id: string, link: string) => ask<SolanaClaimed>({ op: 'solana.claimLink', id, link }),
     pay: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaSent>({ op: 'solana.pay', id, to, asset, amount: amount.toString() }),
     cashOut: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaCashedOut>({ op: 'solana.cashOut', id, to, asset, amount: amount.toString() }),
     status: (signature: string, blockhash: string) => ask<SolanaTxState>({ op: 'solana.status', signature, blockhash }),
