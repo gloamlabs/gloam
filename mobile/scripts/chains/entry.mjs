@@ -419,7 +419,7 @@ async function solanaClaimLinkOp(req) {
   }
   solanaLinks.delete(body);
   closeSolanaAccount(link);
-  return moved.length ? { state: 'claimed', moved } : { state: 'gone' };
+  return moved.length ? { state: 'claimed', from: link.address, moved } : { state: 'gone' };
 }
 
 function closeSolana(req) {

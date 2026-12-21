@@ -51,12 +51,13 @@ export type SolanaLinkRead =
   | { locked: true; network: string; asset: string; amount: string }
   | { locked: false; network: string; asset: string; amount: string; notes: number; unspent: Record<string, string> };
 /**
- * A Solana claim: what moved (one payment per token), or nothing because it
+ * A Solana claim: what moved (one payment per token) and the link's one-time
+ * account it came from, or nothing because it
  * was used, nothing has arrived yet (empty), or the money left while claiming
  * (gone: this claim landing after all, or someone else's first).
  */
 export type SolanaClaimed =
-  | { state: 'claimed'; moved: { asset: string; amount: string; signature: string; explorer: string }[] }
+  | { state: 'claimed'; from: string; moved: { asset: string; amount: string; signature: string; explorer: string }[] }
   | { state: 'used' | 'empty' | 'gone' };
 /**
  * A Starknet claim link, read: a locked one shows only what it was made for;

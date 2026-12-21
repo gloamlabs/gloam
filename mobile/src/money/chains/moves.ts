@@ -1,6 +1,7 @@
 /**
  * Moves sent from this phone's Solana and Starknet private accounts
- * (flows/ChainSendFlow), written down when they land: what the review showed,
+ * (flows/ChainSendFlow), and claim links claimed into them
+ * (flows/ChainClaimFlow), written down when they land: what the review showed,
  * where it went, its transaction and when this phone saw it land. Neither
  * network's history says who a move went to or what it cost, and neither says
  * when it happened (a block's time would be asked of Gloam's node proxy, which
@@ -45,7 +46,8 @@ export type ChainMoveRecord = {
   chain: ChainKey;
   /** The transaction: a Solana signature, a Starknet hash. One record per transaction. */
   tx: string;
-  kind: 'out' | 'cashout';
+  /** out: a payment; cashout: to a public address; claim: a claim link claimed into this account. */
+  kind: 'out' | 'cashout' | 'claim';
   /** The listed asset's id (CHAIN_ASSETS). */
   asset: string;
   /**
@@ -58,7 +60,7 @@ export type ChainMoveRecord = {
   got: string;
   /** Gloam's fee, base units ("0" when none). */
   fee: string;
-  /** The address it went to, as it was entered. */
+  /** The address it went to, as it was entered. A claim: the link's one-time account it came from. */
   to: string;
   /** When this phone saw it land, ms. */
   at: number;
@@ -72,7 +74,7 @@ export type ChainMoveRecord = {
 };
 
 const DIGITS = /^\d+$/;
-const KINDS: ReadonlySet<string> = new Set(['out', 'cashout']);
+const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim']);
 
 export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   const r = v as Partial<ChainMoveRecord> | null;
@@ -137,6 +139,11 @@ const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first'>): string {
   if (r.kind === 'cashout') return 'The amount and the address are public. That it came from you is not.';
+  if (r.kind === 'claim') {
+    return r.chain === 'solana'
+      ? "The link's one-time account and yours show on chain. The amount and the token do not."
+      : 'The claim showed your private account on chain, never the link or who sent it.';
+  }
   if (r.chain === 'solana') return 'Both private accounts show on chain. The amount and the token do not.';
   if (r.first) return 'A first payment to them showed their private account on chain. The amount did not.';
   return 'Only you and they can see this payment.';
@@ -156,8 +163,8 @@ export function recordMove(r: ChainMoveRecord, price?: number): Move {
   const coin: Coin = asset.symbol === 'USDT' ? 'USDT' : 'USDC';
   return {
     id: `acct-${r.chain}-${r.tx}`,
-    kind: r.kind,
-    who: r.kind === 'cashout' ? `To ${short(r.to)}` : short(r.to),
+    kind: r.kind === 'claim' ? 'in' : r.kind,
+    who: r.kind === 'claim' ? 'Claimed a link' : r.kind === 'cashout' ? `To ${short(r.to)}` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),

@@ -26,6 +26,7 @@ import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
 import { chains as engine } from '@/money/chains';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
+import type { ChainMoveRecord } from '@/money/chains/moves';
 import { useChains } from '@/money/chains/ChainsProvider';
 import type { ChainKey } from '@/money/chains/keys';
 import { unitsText } from '@/money/chains/rules';
@@ -46,6 +47,8 @@ type LinkInfo = {
   holds: bigint | null;
   /** ready: money waits in it. unpaid: nothing has arrived. used: it held money and holds none now. */
   state: 'ready' | 'unpaid' | 'used' | null;
+  /** Starknet: the link's one-time account (null while locked, and on Solana, where the claim says it). */
+  from: string | null;
 };
 type Claimed = { amount: bigint; explorer: string | null };
 
@@ -61,15 +64,15 @@ async function readLink(chain: ChainKey, link: string): Promise<LinkInfo> {
   if (chain === 'solana') {
     const r = await engine.solana.readLink(link);
     const asset = assetFor('solana', r.asset);
-    if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null };
+    if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null, from: null };
     const any = Object.values(r.unspent).some((v) => BigInt(v) > 0n);
-    return { asset, amount: BigInt(r.amount), locked: false, holds: BigInt(r.unspent[asset.id] ?? '0'), state: any ? 'ready' : r.notes > 0 ? 'used' : 'unpaid' };
+    return { asset, amount: BigInt(r.amount), locked: false, holds: BigInt(r.unspent[asset.id] ?? '0'), state: any ? 'ready' : r.notes > 0 ? 'used' : 'unpaid', from: null };
   }
   const r = await engine.starknet.readLink(link);
   const asset = assetFor('starknet', r.asset);
-  if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null };
+  if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null, from: null };
   const holds = BigInt(r.balance);
-  return { asset, amount: BigInt(r.amount), locked: false, holds, state: holds > 0n ? 'ready' : r.open ? 'used' : 'unpaid' };
+  return { asset, amount: BigInt(r.amount), locked: false, holds, state: holds > 0n ? 'ready' : r.open ? 'used' : 'unpaid', from: r.address };
 }
 
 export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain: ChainKey; link: string; onClose: () => void; onBack?: () => void }) {
@@ -161,6 +164,14 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   useEffect(() => {
     if (step !== 'claiming' || !account) return;
     let live = true;
+    // Written down for Activity ("Claimed a link"); a write that fails never turns a claim into an error.
+    const keep = (rows: { tx: string; asset: string; got: bigint; fee: bigint; explorer: string | null }[], from: string) =>
+      Promise.all(
+        rows.map((x) => {
+          const r: ChainMoveRecord = { v: 1, chain, tx: x.tx, kind: 'claim', asset: x.asset, amount: x.got.toString(), got: x.got.toString(), fee: x.fee.toString(), to: from, at: Date.now(), explorer: x.explorer, usd: null };
+          return chains.remember(account.id, r).catch(() => {});
+        }),
+      );
     const done = (c: Claimed) => {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setClaimed(c);
@@ -176,6 +187,7 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
         const r = await chains.act(account.id, () => engine.solana.claimLink(account.id, link));
         if (!live) return;
         if (r.state === 'claimed') {
+          await keep(r.moved.map((m) => ({ tx: m.signature, asset: m.asset, got: BigInt(m.amount), fee: 0n, explorer: m.explorer ?? null })), r.from);
           const mine = r.moved.find((m) => m.asset === asset.id) ?? r.moved[0]!;
           return done({ amount: BigInt(mine.amount), explorer: mine.explorer ?? null });
         }
@@ -185,7 +197,10 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
       }
       const r = await chains.act(account.id, () => engine.starknet.claimLink(account.id, link));
       if (!live) return;
-      if (r.state === 'claimed') return done({ amount: BigInt(r.amount), explorer: r.explorer });
+      if (r.state === 'claimed') {
+        await keep([{ tx: r.txHash, asset: asset.id, got: BigInt(r.amount), fee: BigInt(r.fee), explorer: r.explorer }], info?.from ?? 'link');
+        return done({ amount: BigInt(r.amount), explorer: r.explorer });
+      }
       refused(r.state === 'too_small' ? `There is less in this link than Gloam’s fee to move it (${tokens(BigInt(r.fee))}).` : r.open ? USED : NOT_PAID);
     };
     run().catch((e) => live && refused(message(e)));

@@ -136,6 +136,20 @@ assert.equal(recordMove({ ...solCashOut, usd: null }, 200).usd, 100, "today's pr
 assert.equal(recordMove({ ...solCashOut, kind: 'out', fee: '0', got: solCashOut.amount }).account?.fee, 'Free');
 assert.equal(recordMove(pend).state, 'arriving');
 
+// A claimed link: money in, named as a claim, never as the link's one-time account.
+const snClaim: ChainMoveRecord = { ...snPay, tx: '0x77', kind: 'claim', amount: '9750000', got: '9750000', fee: '250000', first: undefined };
+assert.ok(isMoveRecord(snClaim));
+const rc = recordMove(snClaim);
+assert.equal(rc.kind, 'in');
+assert.equal(rc.who, 'Claimed a link');
+assert.equal(rc.usd, 9.75);
+assert.equal(rc.account?.fee, '0.25 USDC');
+assert.equal(rc.account?.sees, 'The claim showed your private account on chain, never the link or who sent it.');
+const solClaim = recordMove({ ...solCashOut, tx: '6'.repeat(88), kind: 'claim', amount: '250000000', got: '250000000', fee: '0', usd: 50 });
+assert.equal(solClaim.kind, 'in');
+assert.equal(solClaim.account?.fee, 'Free');
+assert.ok(!isMoveRecord({ ...snClaim, kind: 'gift' }));
+
 // Kept per signed-in account; deleting the account finds every list.
 const slot = movesStorageKey('0xAbC', idA);
 assert.equal(slot, `gloam.chain-moves.v1:0xabc:${idA}`);
