@@ -21,6 +21,7 @@ import {
   closeSolanaAccount,
   isSolanaAddress,
   paySolanaPrivately,
+  registerSolanaAccount,
   solanaEndpoints,
   solanaErrorMessage,
   solanaRingsClient,
@@ -392,6 +393,11 @@ async function solanaClaimLinkOp(req) {
   const first = await solanaLinkHolding(link);
   const held = Object.entries(first.unspent).filter(([, v]) => v > 0n);
   if (!held.length) return { state: first.notes > 0 ? 'used' : 'empty' };
+  // A payment finds this account through the registry. gloam.trade registers
+  // every account the first time it opens it; one that never was is registered
+  // here the same way (Gloam's relay pays the record), and nothing happens for
+  // one that is.
+  await registerSolanaAccount(e.account);
   const moved = [];
   for (const [assetId, amount] of held) {
     try {
