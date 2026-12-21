@@ -11,7 +11,7 @@ import { DOCS_TABS, DocsNavList, activeTab } from "./DocsNav";
 import { SearchField, SearchIconButton, useSearchShortcut } from "./DocsSearchTriggers";
 import { CloseIcon, GitHubIcon, MenuIcon } from "./docsUi";
 
-const GITHUB_URL = "https://github.com/gloamtrade/gloam";
+const GITHUB_URL = "https://github.com/gloamlabs/gloam";
 
 // The search index and palette load apart from the page: fetched once the page
 // is idle, so they are there by the time someone searches, and never in the

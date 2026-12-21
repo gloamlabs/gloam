@@ -606,7 +606,7 @@ export default function DocsNetworksPage() {
           the final keys from the 13-contributor
           trusted setup (drand round 6561386, release{" "}
           <a
-            href="https://github.com/gloamtrade/gloam/releases/tag/ceremony-final"
+            href="https://github.com/gloamlabs/gloam/releases/tag/ceremony-final"
             target="_blank"
             rel="noreferrer"
           >

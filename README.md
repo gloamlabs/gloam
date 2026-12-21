@@ -10,7 +10,7 @@
 
 </div>
 
-![Gloam: private money on public chains](https://raw.githubusercontent.com/gloamtrade/gloam/main/app/public/media/readme-home.jpg)
+![Gloam: private money on public chains](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-home.jpg)
 
 ---
 
@@ -39,7 +39,7 @@ The vault app is the reference implementation, not the whole product.
 | **Vault** | The live app on all six mainnets that proves the whole path works. | [`app/`](./app) |
 | **Partner API** | Apps add private payments with an API key, set their own fee (flat per private payment, a share of cash outs and deposits), and see attributed volume and the fees they charged live in the partner portal. The fee is an interface fee: the user pays it on top, as one private payment to the partner's Gloam address, added by the client (the Gloam app on partner links, the partner's own app with its key) and not enforced by the vault. Fees count once their transfer lands, with the reported amount. Gloam's own 0.5% cash-out fee is separate. Live keys (`gloam_live_`) are for the mainnets, test keys (`gloam_test_`) for the testnets. | [`/partners`](https://gloam.trade/partners) · [`/docs/partners`](https://gloam.trade/docs/partners) · `GloamApiClient` |
 
-![The Gloam app: a private balance only you can see](https://raw.githubusercontent.com/gloamtrade/gloam/main/app/public/media/readme-app.jpg)
+![The Gloam app: a private balance only you can see](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-app.jpg)
 
 All of them share one core: a Poseidon note scheme, a depth-20 incremental Merkle tree, circom witness builders, real Groth16 verification, and one canonical intent shape.
 

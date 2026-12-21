@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 (21 December 2026)
 
 **x402 payments are bound to the resource and the price, and expire (security).** A `gloam-private` payment's binding named only the payee, so a payment made for one resource of a seller settled at any other resource of the same seller and payee, a note larger than the price settled at a cheaper one, and a payload had no time in it, so `maxTimeoutSeconds` was never enforced. Reported by GodwinXbt.
 
@@ -222,13 +222,13 @@ Security fixes. If you check payment receipts with `checkPaymentReceipt`, or run
 - New `cashoutGrossKey(payTo, gross)`: the store key, one open quote per key.
 - `verifyGloamCashout` takes `openQuoteIds` (your store's ids at that key) and `quote.quoteId`. With them, `ok` is false unless the quote is the only one open at its `payTo` and G: `ambiguous_quote` when another quote holds the same G, `quote_not_open` when this one is not held there. Without them it behaves as before.
 
-- Advisories: [SECURITY.md](https://github.com/gloamtrade/gloam/blob/main/SECURITY.md#advisories).
+- Advisories: [SECURITY.md](https://github.com/gloamlabs/gloam/blob/main/SECURITY.md#advisories).
 
 ## 0.7.0 (10 November 2026)
 
 Security release. If you sell anything over x402 with `@gloamtrade/sdk` 0.6.0 or older, upgrade.
 
-- **x402 payments are now bound to their payee.** `buildGloamPayment` adds `payload.binding`, an HMAC keyed by the payment note's secret over the chain, the pool, the payee's receive tag and the note's commitment. `settleGloamPayment` checks it (`checkGloamPaymentBinding`) and refuses a payment with no binding or a wrong one. Up to 0.6.0 a sealed ticket copied from the public payment board was accepted as an x402 payment. Advisory: [SECURITY.md](https://github.com/gloamtrade/gloam/blob/main/SECURITY.md#advisories).
+- **x402 payments are now bound to their payee.** `buildGloamPayment` adds `payload.binding`, an HMAC keyed by the payment note's secret over the chain, the pool, the payee's receive tag and the note's commitment. `settleGloamPayment` checks it (`checkGloamPaymentBinding`) and refuses a payment with no binding or a wrong one. Up to 0.6.0 a sealed ticket copied from the public payment board was accepted as an x402 payment. Advisory: [SECURITY.md](https://github.com/gloamlabs/gloam/blob/main/SECURITY.md#advisories).
 - **Unbound payments are refused by default.** A seller that must still serve payers on 0.6.0 or older can pass `allowUnbound: true` to `settleGloamPayment`, accepting that a copied ticket passes then too. A malformed or wrong binding is refused either way. Payers should upgrade as well: 0.6.0 and older send no binding.
 - `verifyGloamPayment` returns `ok: false` ("payment binding is malformed") for a binding that is not 43 base64url characters. It is still a structural check only; serve on `settleGloamPayment`.
 - New exports: `gloamPaymentBinding`, `checkGloamPaymentBinding`, `GLOAM_X402_BINDING_DOMAIN`.
