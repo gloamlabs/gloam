@@ -66,7 +66,7 @@ type Step = 'amount' | 'to' | 'scan' | 'lands' | 'checking' | 'review' | 'sendin
 
 const COPY = {
   send: { title: 'Send', placeholder: '@name or address', slide: 'Slide to send', confirm: 'Confirm this payment', sending: 'Sending privately', done: 'Sent' },
-  cashout: { title: 'Cash out', placeholder: 'Wallet address', slide: 'Slide to cash out', confirm: 'Confirm this cash out', sending: 'On its way', done: 'On its way' },
+  cashout: { title: 'Cash out', placeholder: 'Wallet address', slide: 'Slide to cash out', confirm: 'Confirm this cash out', sending: 'Sending', done: 'Sent' },
 };
 
 /** A token amount, two decimals, cut down; dust shows as <0.01. */

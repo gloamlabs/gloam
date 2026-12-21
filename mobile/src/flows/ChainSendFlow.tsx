@@ -207,7 +207,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
           <Seal done size={76} />
           <T size={14} tone="soft">
-            {result.pending ? 'Sent, confirming' : mode === 'send' ? 'Sent' : 'On its way'}
+            {result.pending ? 'Sent, confirming' : 'Sent'}
           </T>
           <T size={44} weight="light">
             {hidden ? '••••' : shown}

@@ -48,8 +48,8 @@ const COPY = {
     placeholder: 'Wallet address',
     hold: 'Slide to cash out',
     sealing: 'Sealing your cash out',
-    sending: 'On its way',
-    done: 'On its way',
+    sending: 'Sending',
+    done: 'Sent',
   },
 };
 
@@ -355,7 +355,7 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) 
           <Seal done size={76} />
           <View style={{ alignItems: 'center', gap: 4 }}>
             <T size={14} tone="soft">
-              {mode === 'cashout' ? 'On its way' : asLink ? 'Link ready' : 'Sent'}
+              {asLink && mode === 'send' ? 'Link ready' : 'Sent'}
             </T>
             <Amount value={value} size={44} sealed={hidden} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>

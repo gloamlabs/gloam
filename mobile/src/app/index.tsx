@@ -38,6 +38,9 @@ import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
 import { BalanceTray } from '@/flows/BalanceTray';
+import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
+import { ChainsTray } from '@/flows/ChainsTray';
+import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
 import { ClaimFlow } from '@/flows/ClaimFlow';
@@ -48,7 +51,7 @@ import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { ease, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove';
 
 /** Home keeps the last few; the rest live in History. */
 const RECENT = 5;
@@ -70,6 +73,18 @@ export default function Home() {
   const [receipt, setReceipt] = useState<Move | null>(null);
   // Kept in the session, so it holds across tabs and Receive, Add and Send start on it.
   const net = session.view;
+  const chains = useChains();
+  // Home on Solana or Starknet: Send and Cash out go from that chain's account, never from a vault elsewhere.
+  const chainView = net === 'Solana' ? 'solana' : net === 'Starknet' ? 'starknet' : null;
+  const [chainMove, setChainMove] = useState<{ account: ChainAccount; mode: ChainSendMode } | null>(null);
+  const startMove = (mode: ChainSendMode) => {
+    if (!chainView) return setOpen(mode);
+    const funded = chains.accounts.filter((a) => a.chain === chainView && a.address && Object.values(a.balances).some((u) => u > 0n));
+    if (funded.length === 1) {
+      setChainMove({ account: funded[0], mode });
+      setOpen('chainmove');
+    } else setOpen('chains');
+  };
 
   const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
   // Payments still on their way (an add being made private, a payment waiting to be secured, a refund): one small pill.
@@ -216,7 +231,7 @@ export default function Home() {
             {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Button label="Receive" kind="secondary" flex onPress={() => setOpen('receive')} />
-              <Button label="Send" flex onPress={() => setOpen('send')} />
+              <Button label="Send" flex onPress={() => startMove('send')} />
             </View>
           </View>
         ) : null}
@@ -421,7 +436,7 @@ export default function Home() {
           onClose={() => setOpen(null)}
           onCashOut={() => {
             handOff();
-            setOpen('cashout');
+            startMove('cashout');
           }}
           onSwap={() => {
             handOff();
@@ -443,6 +458,8 @@ export default function Home() {
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'start' ? <LiveBackupTray start onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
+      {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
+      {open === 'chainmove' && chainMove ? <ChainSendFlow account={chainMove.account} mode={chainMove.mode} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (
         <NetworkTray

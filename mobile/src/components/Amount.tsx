@@ -37,7 +37,8 @@ export function Amount({
 
   if (sealed) {
     const dot = Math.max(5, Math.round(size * 0.17));
-    const groups = [4, 3];
+    // Four, like every other hidden amount in the app.
+    const groups = [4];
     return (
       <View accessible accessibilityLabel="Hidden" style={{ height: size * 1.04, flexDirection: 'row', alignItems: 'center', gap: dot * 1.4 }}>
         {groups.map((n, g) => (
