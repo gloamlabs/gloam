@@ -31,18 +31,25 @@ import {
   STARKNET_ASSETS,
   STARKNET_MAINNET_POOL,
   cashOutStarknet,
+  claimStarknetLink,
   closeStarknetAccount,
   openStarknetAccount,
   payStarknetPrivately,
+  readStarknetClaimBody,
+  readStarknetLink,
   sameStarknetAddress,
   starknetBalances,
+  starknetClaimLinkUrl,
   starknetEndpoints,
   starknetErrorMessage,
+  starknetExplorerTx,
   starknetPayeeState,
   starknetRelayFee,
   starknetRelayStatus,
 } from '@gloamtrade/sdk/starknet';
 import { IndexerDiscoveryProvider, classifyTransaction } from '@starkware-libs/starknet-privacy-sdk';
+import { scryptAsync } from '@noble/hashes/scrypt';
+import { MISTYPED_LINK, WRONG_PHRASE, openLockedStarknetLink, readLockedStarknetBody, starknetLinkBody as linkBodyOf } from '../../src/money/chains/starknetLinks.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
@@ -461,6 +468,68 @@ async function starknetHistoryOp(req) {
   return value;
 }
 
+/* ---------------------------------------------------------- Starknet claim links */
+
+/**
+ * Claim links on Starknet, as gloam.trade makes them (lib/starknetPrivacy/
+ * claimLink there): gloam.trade/c#sn=<base58>, a one-time private account
+ * whose key comes from the 16 bytes the link carries. Versions 1 and 3 carry
+ * them as they are (the SDK reads those); 2 and 4 carry them sealed with a
+ * phrase (lib/claimLock there: scrypt N 2^17, r 8, p 1 over the phrase, salted
+ * with the lock's context and the link's salt, giving an AES-256-GCM key and
+ * nonce; a 96-bit tag; the link's head bound as associated data). Opening one
+ * with its phrase gives the unlocked link, which is claimed as any other.
+ * Claiming moves everything the link's account holds into an account open on
+ * this phone, less Gloam's fee for the move; the relay sends it.
+ */
+const linkAsset = (network, token) => (STARKNET_ASSETS[network] && STARKNET_ASSETS[network][token] ? STARKNET_ASSETS[network][token].id : null);
+
+function mainnetOnly(network) {
+  if (network !== 'mainnet') throw new Error('This link is for a Starknet test network. Open it on gloam.trade.');
+}
+
+function starknetLinkBody(link) {
+  const body = linkBodyOf(String(link ?? ''));
+  if (!body) throw new Error("That isn't a Starknet claim link.");
+  return body;
+}
+
+/** What a link holds: its amount, and for an unlocked one its account, whether it is open and its private balance. */
+async function starknetReadLink(req) {
+  const body = starknetLinkBody(req.link);
+  const claim = readStarknetClaimBody(body);
+  if (claim) {
+    mainnetOnly(claim.network);
+    const r = await readStarknetLink(req.link, { baseUrl: location.origin });
+    return { locked: false, network: r.network, asset: linkAsset(r.network, claim.token), amount: big(claim.amount), address: r.address, open: r.open, balance: big(r.balance) };
+  }
+  const locked = readLockedStarknetBody(body);
+  if (!locked) throw new Error(MISTYPED_LINK);
+  mainnetOnly(locked.network);
+  return { locked: true, network: locked.network, asset: linkAsset(locked.network, locked.token), amount: big(locked.amount) };
+}
+
+/** A locked link opened with its phrase: the unlocked link. The phrase is used here only and never kept. */
+async function starknetUnlockLink(req) {
+  const opened = await openLockedStarknetLink(starknetLinkBody(req.link), String(req.phrase ?? ''), scryptAsync, crypto.subtle);
+  if (!opened) throw new Error(WRONG_PHRASE);
+  return { link: starknetClaimLinkUrl(opened, location.origin) };
+}
+
+/** Claim an unlocked link into account `id` (open on this phone). */
+async function starknetClaimLinkOp(req) {
+  const account = starknetOf(req.id);
+  const claim = readStarknetClaimBody(starknetLinkBody(req.link));
+  if (!claim) throw new Error(readLockedStarknetBody(starknetLinkBody(req.link)) ? 'Open the link with its phrase first.' : MISTYPED_LINK);
+  mainnetOnly(claim.network);
+  if (claim.network !== account.network) throw new Error('This link is for another Starknet network.');
+  const r = await claimStarknetLink({ network: account.network, baseUrl: location.origin, link: req.link, to: account.address });
+  starknetHistories.delete(req.id);
+  if (r.state === 'claimed') return { state: 'claimed', amount: big(r.amount), fee: big(r.fee), txHash: r.txHash, explorer: starknetExplorerTx(r.txHash, account.network) };
+  if (r.state === 'too_small') return { state: 'too_small', balance: big(r.balance), fee: big(r.fee) };
+  return { state: 'empty', open: Boolean(r.open) };
+}
+
 function closeStarknet(req) {
   const a = starknet.get(req.id);
   if (a) closeStarknetAccount(a);
@@ -485,6 +554,9 @@ const ops = {
   'starknet.relay': starknetRelay,
   'starknet.payee': starknetPayee,
   'starknet.history': starknetHistoryOp,
+  'starknet.readLink': starknetReadLink,
+  'starknet.unlockLink': starknetUnlockLink,
+  'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,
   'starknet.cashOut': starknetCashOut,
   'starknet.close': closeStarknet,

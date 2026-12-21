@@ -18,6 +18,9 @@ export type ChainsRequest =
   | { op: 'starknet.relay'; id: string }
   | { op: 'starknet.payee'; id: string; to: string; asset: string }
   | { op: 'starknet.history'; id: string; fresh?: boolean }
+  | { op: 'starknet.readLink'; link: string }
+  | { op: 'starknet.unlockLink'; link: string; phrase: string }
+  | { op: 'starknet.claimLink'; id: string; link: string }
   | { op: 'starknet.pay'; id: string; to: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.cashOut'; id: string; to: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.close'; id: string };
@@ -36,6 +39,19 @@ export type SolanaHistoryRow = {
   mint: string;
   amount: string;
 };
+/**
+ * A Starknet claim link, read: a locked one shows only what it was made for;
+ * an unlocked one also its one-time account, whether that account is open,
+ * and what it holds now (base units).
+ */
+export type StarknetLinkRead =
+  | { locked: false; network: string; asset: string | null; amount: string; address: string; open: boolean; balance: string }
+  | { locked: true; network: string; asset: string | null; amount: string };
+/** A claim: moved (what arrived and Gloam's fee), less in it than the fee, or nothing in it (not paid yet when `open` is false). */
+export type StarknetClaimed =
+  | { state: 'claimed'; amount: string; fee: string; txHash: string; explorer: string }
+  | { state: 'too_small'; balance: string; fee: string }
+  | { state: 'empty'; open: boolean };
 /** One action of a Starknet history transaction, as the SDK's classifier named it. */
 export type StarknetHistoryAction = {
   /** deposit, withdrawal, fee, transferSent, transferReceived, transferSelf, swap or register. */

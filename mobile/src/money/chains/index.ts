@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetBalances, StarknetHistoryTx, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetHistoryTx, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaHistoryRow, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
@@ -36,6 +36,12 @@ export const chains = {
     relay: (id: string) => ask<StarknetRelay>({ op: 'starknet.relay', id }),
     payee: (id: string, to: string, asset: string) => ask<StarknetPayee>({ op: 'starknet.payee', id, to, asset }),
     /** `fresh`: read it again even if the engine read it a moment ago (the balance moved). */
+    /** What a claim link holds (read only). */
+    readLink: (link: string) => ask<StarknetLinkRead>({ op: 'starknet.readLink', link }),
+    /** A locked link opened with its phrase: the unlocked link (wrong phrase: it throws). */
+    unlockLink: (link: string, phrase: string) => ask<{ link: string }>({ op: 'starknet.unlockLink', link, phrase }).then((r) => r.link),
+    /** Claim an unlocked link into account `id`. */
+    claimLink: (id: string, link: string) => ask<StarknetClaimed>({ op: 'starknet.claimLink', id, link }),
     history: (id: string, fresh = false) => ask<{ txs: StarknetHistoryTx[]; done: boolean }>({ op: 'starknet.history', id, ...(fresh ? { fresh } : {}) }).then((r) => r.txs),
     pay: (id: string, to: string, asset: string, amount: bigint, maxFee?: bigint) =>
       ask<StarknetSent>({ op: 'starknet.pay', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),

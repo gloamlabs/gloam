@@ -31,6 +31,7 @@ import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
+import { isStarknetLinkText } from '@/money/chains/starknetLinks';
 import { useMoney } from '@/money/MoneyProvider';
 import { readScanned } from '@/money/scanned';
 import type { ClaimInfo, SecurePlan } from '@/money/spend';
@@ -38,6 +39,8 @@ import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
+
+import { StarknetClaimFlow } from './StarknetClaimFlow';
 
 type Step = 'paste' | 'scan' | 'reading' | 'show' | 'claiming' | 'checked' | 'done';
 
@@ -57,8 +60,18 @@ function two(v: bigint, decimals: number): string {
 
 const NOT_OPEN = "Claiming needs your private balance, and it isn't open on this phone yet.";
 
-/** `start`: a claim link the app was opened with; the flow opens reading it. */
+/**
+ * `start`: a claim link the app was opened with; the flow opens reading it. A
+ * Starknet link (#sn=), opened or pasted, is claimed by StarknetClaimFlow into
+ * the Starknet account on this phone; every other link here.
+ */
 export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: string }) {
+  const [starknet, setStarknet] = useState<string | null>(start && isStarknetLinkText(start) ? start : null);
+  if (starknet) return <StarknetClaimFlow link={starknet} onClose={onClose} onBack={() => setStarknet(null)} />;
+  return <VaultClaimFlow onClose={onClose} start={start && !isStarknetLinkText(start) ? start : undefined} onStarknet={setStarknet} />;
+}
+
+function VaultClaimFlow({ onClose, start, onStarknet }: { onClose: () => void; start?: string; onStarknet: (link: string) => void }) {
   const p = usePalette();
   const { prefs } = useSession();
   const { readClaim, planClaim, claim, status } = useMoney();
@@ -172,6 +185,11 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
       setText(s.text);
       setPasted((n) => n + 1);
       setProblem(null);
+      if (isStarknetLinkText(s.text)) {
+        setStep('paste');
+        onStarknet(s.text);
+        return;
+      }
       setStep('reading');
     };
     return (
@@ -189,6 +207,10 @@ export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: str
     const next = () => {
       if (!text.trim()) return;
       setProblem(null);
+      if (isStarknetLinkText(text)) {
+        onStarknet(text.trim());
+        return;
+      }
       setStep('reading');
     };
     return (
