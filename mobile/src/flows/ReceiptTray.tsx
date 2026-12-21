@@ -11,6 +11,7 @@ import { Orbit, Waiting } from '@/components/Loaders';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE } from '@/data/mode';
 import { ProvePanel } from '@/flows/ProvePanel';
+import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
@@ -45,6 +46,7 @@ function headline(m: Move) {
   if (m.claimed) return `Claimed @${m.claimed}`;
   if (m.state === 'arriving') return `Arriving ${m.who.replace(/^From /, 'from ')}`;
   if (m.who === 'Claim link') return 'Sent as a claim link';
+  if (m.who === 'Claimed a link' || m.who === 'Took back a link') return m.who;
   if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Received privately';
   if (m.kind === 'in') return `Received from ${m.who}`;
   if (m.kind === 'out' && m.who === UNKNOWN_PAYER) return 'Sent privately';
@@ -254,6 +256,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </View>
       ) : null}
 
+      {move.account?.link ? <ChainLinkPanel link={move.account.link} onBusy={setLinkBusy} /> : null}
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}
 
       {canProve(move) && MONEY_LIVE ? (

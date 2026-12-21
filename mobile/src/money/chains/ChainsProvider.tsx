@@ -80,11 +80,13 @@ export type Chains = {
   moves: Move[];
   /** Write down a move account `id` sent and saw land (sealed on this phone). */
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
+  /** A change to account `id`'s kept moves (a link paid or used), sealed back. */
+  edit: (id: string, f: (list: ChainMoveRecord[]) => ChainMoveRecord[]) => Promise<void>;
   refresh: () => void;
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, edit: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
@@ -335,8 +337,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         const slot = movesStorageKey(who, id);
         const key = keyOf(s);
         const list = f(openMoves(key, id, await AsyncStorage.getItem(slot).catch(() => null)));
-        // Signed out meanwhile: its key is wiped, so nothing is sealed with it.
-        if (current.current !== who) return;
+        // Signed out meanwhile: its key is wiped, so nothing is sealed with it (and the caller is told: a link not kept is never paid).
+        if (current.current !== who) throw new Error('Signed out, so nothing was written down.');
         await AsyncStorage.setItem(slot, sealMoves(key, id, list));
         if (current.current === who) setRecords((r) => ({ ...r, [id]: list }));
       });
@@ -476,7 +478,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     for (const id of ids) {
       for (const r of records[id] ?? []) {
         const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset);
-        moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
+        moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined, id));
       }
     }
     const when = (slot: number) => slotTime(slot, clock.solana);
@@ -495,8 +497,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(...starknetHistoryMoves(a.id, a.address, a.starknetHistory, new Set((records[a.id] ?? []).map((r) => hexOrNone(r.tx))), whenBlock));
       }
     }
-    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, readAll]);
+    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, edit: change, refresh: () => void readAll(true) };
+  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

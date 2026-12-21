@@ -1,13 +1,18 @@
 /**
  * Moves sent from this phone's Solana and Starknet private accounts
- * (flows/ChainSendFlow), and claim links claimed into them
- * (flows/ChainClaimFlow), written down when they land: what the review showed,
+ * (flows/ChainSendFlow), claim links made there, and claim links claimed into
+ * them (flows/ChainClaimFlow), written down when they land: what the review showed,
  * where it went, its transaction and when this phone saw it land. Neither
  * network's history says who a move went to or what it cost, and neither says
  * when it happened (a block's time would be asked of Gloam's node proxy, which
  * would tie this phone to its private payments). A Solana account's history
  * rows (./history) are placed by the slot clock (./solanaClock) instead; a
  * move written down here keeps its own row in their place.
+ *
+ * A link this phone made is written down before any money moves for it (the
+ * record holds the link, the only copy of its key, as gloam.trade keeps the
+ * Starknet links it sends sealed in the browser), and it is never dropped
+ * while nobody has used it.
  *
  * Kept on this phone only, never in a backup: sealed with AES-256-GCM under a
  * key from the account's own seed, the account's id bound in, as gloam.trade
@@ -25,7 +30,7 @@ import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
 import type { ChainKey } from './keys';
 import { unitsText } from './rules';
 
-/** Moves kept per account, newest first. */
+/** Moves kept per account, newest first, besides links nobody has used yet (those are always kept). */
 export const KEEP_MOVES = 200;
 
 const SALT = new Uint8Array(Buffer.from('gloam/chain-moves/v1', 'utf8'));
@@ -46,8 +51,11 @@ export type ChainMoveRecord = {
   chain: ChainKey;
   /** The transaction: a Solana signature, a Starknet hash. One record per transaction. */
   tx: string;
-  /** out: a payment; cashout: to a public address; claim: a claim link claimed into this account. */
-  kind: 'out' | 'cashout' | 'claim';
+  /**
+   * out: a payment; cashout: to a public address; claim: a claim link claimed
+   * into this account; link: a claim link this account made.
+   */
+  kind: 'out' | 'cashout' | 'claim' | 'link';
   /** The listed asset's id (CHAIN_ASSETS). */
   asset: string;
   /**
@@ -60,7 +68,11 @@ export type ChainMoveRecord = {
   got: string;
   /** Gloam's fee, base units ("0" when none). */
   fee: string;
-  /** The address it went to, as it was entered. A claim: the link's one-time account it came from. */
+  /**
+   * The address it went to, as it was entered. A claim: the link's one-time
+   * account it came from. A link: its one-time account (and `tx` too, until
+   * the payment into it lands).
+   */
   to: string;
   /** When this phone saw it land, ms. */
   at: number;
@@ -71,10 +83,17 @@ export type ChainMoveRecord = {
   pending?: { blockhash: string };
   /** Starknet: a first payment to them, which showed their private account. */
   first?: boolean;
+  /** A link: the link itself (https://www.gloam.trade/c#sn=...). Whoever holds it can claim the money. */
+  link?: string;
+  /** A link: claimed, or taken back. Until then it is never dropped. */
+  used?: 'claimed' | 'taken';
+  /** A claim: of a link this account made (taking it back). */
+  back?: boolean;
 };
 
 const DIGITS = /^\d+$/;
-const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim']);
+const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link']);
+const LINK = /^https:\/\/[^\s#]+\/c#sn=[1-9A-HJ-NP-Za-km-z]{20,90}$/;
 
 export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   const r = v as Partial<ChainMoveRecord> | null;
@@ -89,6 +108,9 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
+  if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK.test(r.link) || r.chain !== 'starknet' : r.link !== undefined) return false;
+  if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
+  if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
   return true;
 }
 
@@ -119,9 +141,36 @@ export function openMoves(key: Uint8Array, id: string, text: string | null): Cha
   }
 }
 
-/** A record added: one per transaction (the newer copy wins), newest first, the oldest dropped past KEEP_MOVES. */
+/**
+ * A record added: one per transaction (the newer copy wins), newest first, the
+ * oldest dropped past KEEP_MOVES. A link nobody has used is never dropped: it
+ * may be the only copy of money still waiting in it.
+ */
 export function withMove(list: readonly ChainMoveRecord[], r: ChainMoveRecord): ChainMoveRecord[] {
-  return [r, ...list.filter((x) => x.tx !== r.tx)].sort((a, b) => b.at - a.at).slice(0, KEEP_MOVES);
+  const all = [r, ...list.filter((x) => x.tx !== r.tx)].sort((a, b) => b.at - a.at);
+  const out: ChainMoveRecord[] = [];
+  let others = 0;
+  for (const x of all) if ((x.kind === 'link' && !x.used) || others++ < KEEP_MOVES) out.push(x);
+  return out;
+}
+
+/**
+ * A link written down before it was paid, once the payment into it landed:
+ * kept under that payment from then on (so it stands in for the history's row
+ * of it), with what the payment cost. A list without that link is unchanged.
+ */
+export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid: { tx: string; fee: string; explorer: string | null; at: number }): ChainMoveRecord[] {
+  const r = list.find((x) => x.kind === 'link' && x.to === address);
+  if (!r) return [...list];
+  return withMove(
+    list.filter((x) => x !== r),
+    { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at },
+  );
+}
+
+/** A link marked claimed or taken back (it may be dropped from then on, like any move). */
+export function linkUsed(list: readonly ChainMoveRecord[], link: string, used: 'claimed' | 'taken'): ChainMoveRecord[] {
+  return list.map((x) => (x.kind === 'link' && x.link === link && x.used !== 'taken' ? { ...x, used } : x));
 }
 
 /**
@@ -137,9 +186,11 @@ export function settled(list: readonly ChainMoveRecord[], tx: string, state: 'la
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
-export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first'>): string {
+export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back'>): string {
   if (r.kind === 'cashout') return 'The amount and the address are public. That it came from you is not.';
+  if (r.kind === 'link') return "Paying the link showed the link's one-time account on chain, never yours.";
   if (r.kind === 'claim') {
+    if (r.back) return 'Taking it back moved it into your private account. The link is empty now.';
     return r.chain === 'solana'
       ? "The link's one-time account and yours show on chain. The amount and the token do not."
       : 'The claim showed your private account on chain, never the link or who sent it.';
@@ -152,9 +203,10 @@ export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first'>): st
 /**
  * The row for Activity. `price`: the token's dollar price now, for a move that
  * had none when it landed. A dollar value nothing gives is not made up: the
- * row hides its amount instead.
+ * row hides its amount instead. `id`: the account it is from (a link's receipt
+ * takes it back into that account).
  */
-export function recordMove(r: ChainMoveRecord, price?: number): Move {
+export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Move {
   const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset)!;
   const tokens = (u: string) => `${unitsText(BigInt(u), asset.decimals, asset.stable)} ${asset.symbol}`;
   const whole = Number(BigInt(r.amount)) / 10 ** asset.decimals;
@@ -163,8 +215,8 @@ export function recordMove(r: ChainMoveRecord, price?: number): Move {
   const coin: Coin = asset.symbol === 'USDT' ? 'USDT' : 'USDC';
   return {
     id: `acct-${r.chain}-${r.tx}`,
-    kind: r.kind === 'claim' ? 'in' : r.kind,
-    who: r.kind === 'claim' ? 'Claimed a link' : r.kind === 'cashout' ? `To ${short(r.to)}` : short(r.to),
+    kind: r.kind === 'claim' ? 'in' : r.kind === 'link' ? 'out' : r.kind,
+    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.kind === 'cashout' ? `To ${short(r.to)}` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),
@@ -177,6 +229,7 @@ export function recordMove(r: ChainMoveRecord, price?: number): Move {
       got: tokens(r.got),
       explorer: r.explorer,
       sees: seenBy(r),
+      ...(r.kind === 'link' && r.link && id ? { link: { url: r.link, account: id, paid: r.tx !== r.to, ...(r.used ? { used: r.used } : {}) } } : {}),
     },
   };
 }

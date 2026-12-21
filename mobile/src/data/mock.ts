@@ -49,7 +49,15 @@ export type Move = {
    * said it (money/chains/moves), or as the network's history says it
    * (money/chains/history, `history`), which knows no fee or what they got (null).
    */
-  account?: { fee: string | null; got: string | null; explorer: string | null; sees: string; history?: true };
+  account?: {
+    fee: string | null;
+    got: string | null;
+    explorer: string | null;
+    sees: string;
+    history?: true;
+    /** A claim link this account made: the link (whoever holds it can claim it), the account to take it back into, and whether it was used. */
+    link?: { url: string; account: string; paid: boolean; used?: 'claimed' | 'taken' };
+  };
 };
 
 const MIN = 60_000;

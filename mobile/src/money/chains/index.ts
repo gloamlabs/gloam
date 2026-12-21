@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkRead, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
@@ -48,6 +48,13 @@ export const chains = {
     unlockLink: (link: string, phrase: string) => ask<{ link: string }>({ op: 'starknet.unlockLink', link, phrase }).then((r) => r.link),
     /** Claim an unlocked link into account `id`. */
     claimLink: (id: string, link: string) => ask<StarknetClaimed>({ op: 'starknet.claimLink', id, link }),
+    /** Start a claim link of `amount`: the link, before anything is sent. Keep it, then linkGo (or linkStop). */
+    linkStart: (id: string, amount: bigint, maxFee?: bigint) =>
+      ask<StarknetLinkStarted>({ op: 'starknet.linkStart', id, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
+    /** Open the started link's account and pay it (only once the link is kept). */
+    linkGo: (id: string, pending: string) => ask<StarknetLinkMade>({ op: 'starknet.linkGo', id, pending }),
+    /** Send nothing for a started link. */
+    linkStop: (pending: string) => ask<{ stopped: true }>({ op: 'starknet.linkStop', pending }),
     history: (id: string, fresh = false) => ask<{ txs: StarknetHistoryTx[]; done: boolean }>({ op: 'starknet.history', id, ...(fresh ? { fresh } : {}) }).then((r) => r.txs),
     pay: (id: string, to: string, asset: string, amount: bigint, maxFee?: bigint) =>
       ask<StarknetSent>({ op: 'starknet.pay', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),

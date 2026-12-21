@@ -18,6 +18,8 @@ import {
   KEEP_MOVES,
   isMoveRecord,
   isOwnersMovesKey,
+  linkPaid,
+  linkUsed,
   movesKey,
   movesStorageKey,
   openMoves,
@@ -149,6 +151,38 @@ const solClaim = recordMove({ ...solCashOut, tx: '6'.repeat(88), kind: 'claim', 
 assert.equal(solClaim.kind, 'in');
 assert.equal(solClaim.account?.fee, 'Free');
 assert.ok(!isMoveRecord({ ...snClaim, kind: 'gift' }));
+assert.equal(recordMove({ ...snClaim, back: true }).who, 'Took back a link');
+
+// A link this account made: kept before it is paid, re-keyed to its payment, never dropped while unused.
+const URL = 'https://www.gloam.trade/c#sn=tJ9Nxe1jVRCnF84UqMjEjoi9aYjr5zwJ44651nkNA';
+const addr = '0x0abc000000000000000000000000000000000000000000000000000000000001';
+const snLink: ChainMoveRecord = { ...snPay, tx: addr, to: addr, kind: 'link', amount: '5000000', got: '5000000', fee: '750000', first: undefined, link: URL };
+assert.ok(isMoveRecord(snLink));
+assert.ok(!isMoveRecord({ ...snLink, link: 'https://evil.example/c#claim=x' }), 'only a Starknet claim link');
+assert.ok(!isMoveRecord({ ...snLink, link: undefined }), 'a link record holds its link');
+assert.ok(!isMoveRecord({ ...snPay, link: URL }), 'only a link record holds one');
+assert.ok(!isMoveRecord({ ...snLink, chain: 'solana' }));
+assert.ok(!isMoveRecord({ ...snPay, used: 'claimed' }));
+const rl = recordMove(snLink, undefined, idB);
+assert.equal(rl.kind, 'out');
+assert.equal(rl.who, 'Claim link');
+assert.deepEqual(rl.account?.link, { url: URL, account: idB, paid: false });
+let ll = withMove([], snLink);
+ll = linkPaid(ll, addr, { tx: '0x99', fee: '750000', explorer: 'https://voyager.online/tx/0x99', at: snLink.at + 5 });
+assert.equal(ll.length, 1);
+assert.equal(ll[0].tx, '0x99');
+assert.equal(recordMove(ll[0], undefined, idB).account?.link?.paid, true);
+assert.deepEqual(linkPaid(ll, '0xnone', { tx: '0x1', fee: '0', explorer: null, at: 1 }), ll);
+// a full list never drops an unused link, and drops it once used
+let full = ll;
+for (let i = 0; i < KEEP_MOVES + 5; i++) full = withMove(full, { ...snPay, tx: `0x${(1000 + i).toString(16)}`, at: snLink.at + 100 + i, first: undefined });
+assert.ok(full.some((x) => x.kind === 'link'), 'kept while unused');
+assert.equal(full.length, KEEP_MOVES + 1);
+full = linkUsed(full, URL, 'claimed');
+assert.equal(full.find((x) => x.kind === 'link')?.used, 'claimed');
+full = withMove(full, { ...snPay, tx: '0xfffff', at: snLink.at + 10_000, first: undefined });
+assert.ok(!full.some((x) => x.kind === 'link'), 'dropped once used and oldest');
+assert.equal(linkUsed(linkUsed([{ ...snLink, used: 'taken' }], URL, 'claimed'), URL, 'claimed')[0].used, 'taken', 'taken back stays taken back');
 
 // Kept per signed-in account; deleting the account finds every list.
 const slot = movesStorageKey('0xAbC', idA);

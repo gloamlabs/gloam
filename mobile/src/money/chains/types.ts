@@ -21,6 +21,9 @@ export type ChainsRequest =
   | { op: 'solana.readLink'; link: string }
   | { op: 'solana.unlockLink'; link: string; phrase: string }
   | { op: 'solana.claimLink'; id: string; link: string }
+  | { op: 'starknet.linkStart'; id: string; amount: string; maxFee?: string }
+  | { op: 'starknet.linkGo'; id: string; pending: string }
+  | { op: 'starknet.linkStop'; pending: string }
   | { op: 'starknet.readLink'; link: string }
   | { op: 'starknet.unlockLink'; link: string; phrase: string }
   | { op: 'starknet.claimLink'; id: string; link: string }
@@ -97,3 +100,8 @@ export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
 export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null> };
 export type StarknetPayee = { state: 'closed' | 'first' | 'ready' };
 export type StarknetSent = { txHash: string; explorer: string | null; fee: string; firstPayment?: boolean };
+
+/** A Starknet claim link handed over before anything is sent for it: keep it, then let it go (or stop it). */
+export type StarknetLinkStarted = { pending: string; url: string; address: string; amount: string };
+/** A Starknet claim link made: paid, with Gloam's fee per proof and what it all cost (the amount and three fees). */
+export type StarknetLinkMade = { url: string; address: string; amount: string; txHash: string; explorer: string; fee: string; cost: string };

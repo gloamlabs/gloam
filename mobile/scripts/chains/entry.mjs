@@ -34,6 +34,7 @@ import {
   cashOutStarknet,
   claimStarknetLink,
   closeStarknetAccount,
+  makeStarknetClaimLink,
   openStarknetAccount,
   payStarknetPrivately,
   readStarknetClaimBody,
@@ -523,6 +524,64 @@ async function starknetCashOut(req) {
   return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
 }
 
+/**
+ * Making a Starknet claim link, in two steps so the phone has the link written
+ * down before any money moves for it (the SDK's makeStarknetClaimLink keeps it
+ * first; it is the only copy of the link's key). starknet.linkStart answers
+ * with the link once the SDK hands it over and waits there; starknet.linkGo,
+ * sent once the phone has sealed it away, lets it open the link's account and
+ * pay it; starknet.linkStop sends nothing. A link started and never let go
+ * waits until this page closes, with nothing sent.
+ */
+const starknetMaking = new Map();
+let starknetMakingNext = 1;
+
+function starknetLinkStart(req) {
+  const account = starknetOf(req.id);
+  const amount = amountOf(req.amount);
+  const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
+  const pending = `make-${starknetMakingNext++}`;
+  return new Promise((resolve, reject) => {
+    const m = { go: null, stop: null, done: null };
+    let kept = false;
+    m.done = makeStarknetClaimLink(account, {
+      amount,
+      ...(maxFee !== undefined ? { maxFee } : {}),
+      keep: (l) =>
+        new Promise((go, stop) => {
+          kept = true;
+          m.go = go;
+          m.stop = stop;
+          starknetMaking.set(pending, m);
+          resolve({ pending, url: l.url, address: l.address, amount: big(l.amount) });
+        }),
+    });
+    m.done.catch((e) => {
+      if (!kept) reject(e);
+    });
+  });
+}
+
+async function starknetLinkGo(req) {
+  const m = starknetMaking.get(String(req.pending));
+  if (!m) throw new Error('That link was not started here. Nothing was sent for it.');
+  starknetMaking.delete(String(req.pending));
+  m.go();
+  const r = await m.done;
+  const account = starknetOf(req.id);
+  return { url: r.url, address: r.address, amount: big(r.amount), txHash: r.txHash, explorer: starknetExplorerTx(r.txHash, account.network), fee: big(r.fee), cost: big(r.cost) };
+}
+
+function starknetLinkStop(req) {
+  const m = starknetMaking.get(String(req.pending));
+  if (m) {
+    starknetMaking.delete(String(req.pending));
+    m.done.catch(() => {});
+    m.stop(new Error('Not sent.'));
+  }
+  return { stopped: true };
+}
+
 /** Rows asked for per page of the history, and pages read at most per call (newest first). */
 const STARKNET_HISTORY_PAGE = 20;
 const STARKNET_HISTORY_PAGES = 5;
@@ -700,6 +759,9 @@ const ops = {
   'starknet.unlockLink': starknetUnlockLink,
   'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,
+  'starknet.linkStart': starknetLinkStart,
+  'starknet.linkGo': starknetLinkGo,
+  'starknet.linkStop': starknetLinkStop,
   'starknet.cashOut': starknetCashOut,
   'starknet.close': closeStarknet,
 };
