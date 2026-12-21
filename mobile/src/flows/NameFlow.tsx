@@ -17,7 +17,7 @@ import { formatUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { LineLoader } from '@/components/Loaders';
+import { KnobSeal } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { Segmented } from '@/components/Segmented';
 import { SlideToConfirm } from '@/components/Slide';
@@ -179,7 +179,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
               onSubmitEditing={next}
               style={{ flex: 1, fontFamily: font.regular, fontSize: 20, color: p.text, paddingVertical: 12 }}
             />
-            {checking ? <LineLoader style={{ width: 28 }} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
+            {checking ? <KnobSeal color={p.seal} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
           </View>
           <Segmented<Years>
             value={years}

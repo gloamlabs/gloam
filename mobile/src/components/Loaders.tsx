@@ -11,7 +11,7 @@ import { usePalette } from '@/theme';
  * Loaders, picked by how long the wait is:
  *  - under half a second: nothing;
  *  - a screen's first read (balance, activity): Skeleton shapes where the content will sit, no words;
- *  - a few seconds (a proof, a sign-in, a backup): Waiting, one short line over a running line;
+ *  - a few seconds (a proof, a sign-in, a backup): Waiting, the seal turning beside one short line;
  *    where a button or a slider was, SealPill: the slider's shape, a seal turning in the knob;
  *  - minutes (money crossing chains): Orbit with an Elapsed clock.
  * DotMatrix stays for the welcome screen, where it is the picture, not a wait.
@@ -120,35 +120,8 @@ export function SealPill({ label }: { label: string }) {
   );
 }
 
-/** A hairline with a short segment running along it. With Reduce Motion on, the segment rests in the middle and breathes. */
-export function LineLoader({ style }: { style?: ViewStyle }) {
-  const p = usePalette();
-  const still = useReducedMotion();
-  const [w, setW] = useState(0);
-  const t = useSharedValue(0);
-  useEffect(() => {
-    t.set(
-      still
-        ? withRepeat(withTiming(1, { duration: 900, easing: Easing.inOut(Easing.quad) }), -1, true)
-        : withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.cubic) }), -1),
-    );
-  }, [t, still]);
-  const seg = Math.max(44, w * 0.26);
-  const run = useAnimatedStyle(() =>
-    still ? { opacity: 0.3 + t.value * 0.7, transform: [{ translateX: (w - seg) / 2 }] } : { opacity: 1, transform: [{ translateX: -seg + t.value * (w + seg) }] },
-  );
-  return (
-    <View
-      onLayout={(e) => setW(e.nativeEvent.layout.width)}
-      accessibilityRole="progressbar"
-      style={[{ height: 2, borderRadius: 1, backgroundColor: p.line, overflow: 'hidden' }, style]}>
-      {w ? <Animated.View style={[{ width: seg, height: 2, borderRadius: 1, backgroundColor: p.text }, run]} /> : null}
-    </View>
-  );
-}
-
 /**
- * The wait: what is happening in one short line, over a running line. Past `slowAfter` it says
+ * The wait: what is happening in one short line, the seal turning beside it. Past `slowAfter` it says
  * the wait is long, so nothing looks stuck, and offers `action` (a way out) when there is one.
  * `inline` is the small form that stands where a button or a slider was: the SealPill.
  */
@@ -167,6 +140,7 @@ export function Waiting({
   slowNote?: string;
   action?: { label: string; onPress: () => void };
 }) {
+  const p = usePalette();
   // Slow counts per step: a new label (the next part of a long job moving along) starts the clock again.
   const [slow, setSlow] = useState(false);
   const [step, setStep] = useState(label);
@@ -191,11 +165,13 @@ export function Waiting({
     );
   }
   return (
-    <View style={{ paddingTop: 6, paddingBottom: 14, gap: 14 }}>
-      <T size={17} weight="medium" announce>
-        {label}
-      </T>
-      <LineLoader />
+    <View style={{ paddingTop: 6, paddingBottom: 14, gap: 12 }}>
+      <View accessibilityRole="progressbar" accessibilityState={{ busy: true }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <KnobSeal color={p.seal} />
+        <T size={17} weight="medium" announce style={{ flex: 1 }}>
+          {label}
+        </T>
+      </View>
       {note ? (
         <T size={14} tone="soft">
           {note}

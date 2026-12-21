@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { TextInput, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { LineLoader } from '@/components/Loaders';
+import { Skeleton } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -160,11 +160,18 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
   return (
     <Tray title="Solana and Starknet" stepKey="list" onClose={onClose}>
       <View style={{ paddingTop: 6 }}>
-        {chains.status === 'reading' && !chains.accounts.length ? <LineLoader style={{ marginVertical: 18 }} /> : null}
+        {chains.status === 'reading' && !chains.accounts.length ? (
+          <View accessible accessibilityLabel="Loading accounts" style={{ flexDirection: 'row', gap: 14, paddingVertical: 14 }}>
+            <Skeleton width={36} height={36} radius={11} />
+            <View style={{ flex: 1, gap: 8, paddingTop: 2 }}>
+              <Skeleton width="46%" height={14} radius={6} />
+              <Skeleton width="30%" height={12} radius={6} />
+            </View>
+          </View>
+        ) : null}
         {chains.accounts.map((a, i) => (
           <AccountRow key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
         ))}
-        {chains.status === 'reading' && chains.accounts.length ? <LineLoader style={{ marginTop: 4 }} /> : null}
         {empty ? (
           <T size={15} tone="soft" style={{ paddingVertical: 6 }}>
             {onAddPhone ? 'Opened them on gloam.trade? Add this phone brings them here.' : 'Open one with the backup code gloam.trade showed you.'}

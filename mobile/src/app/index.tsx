@@ -190,7 +190,6 @@ export default function Home() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
             <T size={14} tone="faint">{who.label}</T>
-            {canUse && MONEY_LIVE && MONEY_SEND_LIVE ? <T size={13} tone="soft">{money.joined ? 'Synced with gloam.trade' : money.backupKey === 'passkey' ? 'Passkey backup' : 'Phone wallet'}</T> : null}
           </View>
         </Press>
 

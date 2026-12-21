@@ -18,7 +18,7 @@ import { Linking, TextInput, View } from 'react-native';
 
 import { BIO_NAME } from '@/data/platform';
 import { Button } from '@/components/Button';
-import { LineLoader } from '@/components/Loaders';
+import { Skeleton } from '@/components/Loaders';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
@@ -480,7 +480,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           </T>
         )}
 
-        {!solana && !relay ? <LineLoader /> : null}
+        {!solana && !relay ? <Skeleton width="58%" height={13} radius={6} /> : null}
         {problem ? (
           <T size={14} tone="danger" announce>
             {problem}

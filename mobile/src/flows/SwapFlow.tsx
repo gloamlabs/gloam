@@ -20,7 +20,7 @@ import { formatUnits, parseUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
-import { LineLoader, Orbit } from '@/components/Loaders';
+import { Orbit, Skeleton } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -275,7 +275,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           </View>
           <View style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8, paddingHorizontal: 8 }}>
             {quoting ? (
-              <LineLoader style={{ width: 96 }} />
+              <Skeleton width={150} height={14} radius={7} />
             ) : stop ? (
               <View style={{ alignItems: 'center', gap: 6 }}>
                 <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
