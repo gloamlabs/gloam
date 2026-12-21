@@ -2,6 +2,8 @@
 
 ## 0.17.0 (21 December 2026)
 
+**Never approve `GloamProofStage` or send it funds.** Its `forward()` makes any call for anyone, so whatever it holds or may pull is anyone's. Every builder now refuses `PROOF_STAGE_ADDRESS` as `poolAddress` before it proves (`PROOF_STAGE_NOT_A_VAULT_MESSAGE`), `isProofStage(address)` is exported, and a new self-test checks that no SDK flow sends tokens to the stage or approves it. The README says so where the stage is described.
+
 **x402 payments are bound to the resource and the price, and expire (security).** A `gloam-private` payment's binding named only the payee, so a payment made for one resource of a seller settled at any other resource of the same seller and payee, a note larger than the price settled at a cheaper one, and a payload had no time in it, so `maxTimeoutSeconds` was never enforced. Reported by GodwinXbt.
 
 - The binding is now v2 (`gloam-x402-binding-v2`): HMAC-SHA256, keyed by the payment note's secret, over the chain, the pool, the payTo, the note's commitment, the resource (`gloamResourceHash` of `normalizeGloamResource`), the asset (lowercased), `maxAmountRequired` and `issuedAt` (unix seconds, set by the payer when it presents the payment). The payload also echoes the terms it bound (`terms`: the resource hash, asset, price and payTo) so the payer can stamp it again from the header; the seller never trusts them and checks the binding against its own requirements.

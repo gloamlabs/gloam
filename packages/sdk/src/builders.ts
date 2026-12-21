@@ -31,6 +31,7 @@ import {
   poolForChainId,
 } from "./constants.js";
 import { ETHEREUM_SEPOLIA_POOL, MAINNET_POOLS } from "./mainnet.js";
+import { PROOF_STAGE_NOT_A_VAULT_MESSAGE, isProofStage } from "./proofStage.js";
 import { makeBoundNotePoseidon, type BoundNote } from "./note.js";
 import type { GloamIntent, IntentExec, TradeSide } from "./intents.js";
 import type { PoseidonMerklePath } from "./merkle.js";
@@ -65,8 +66,12 @@ const isEthereumSepoliaVault = (pool: Address) =>
  * Sepolia), so it can't name its chain, and the testnet default would be wrong
  * for it: refused. Ethereum Sepolia's vault is refused the same way, since the
  * default is a different chain, as a Base Sepolia pool is.
+ *
+ * GloamProofStage passed as the vault is refused whatever the chain: a deposit would
+ * approve it or send it the coin, and anything it holds or may pull is anyone's.
  */
 function resolveChainId(params: { chainId?: number; poolAddress?: Address }): number {
+  if (isProofStage(params.poolAddress)) throw new Error(PROOF_STAGE_NOT_A_VAULT_MESSAGE);
   if (params.chainId != null) return params.chainId;
   if (params.poolAddress && isMainnetVault(params.poolAddress)) {
     throw new Error(

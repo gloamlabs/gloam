@@ -16,11 +16,27 @@
  * GloamProofStage has the same address on every chain (CREATE2 deployer, salt 0). An
  * address with no code accepts any call and does nothing, so check proofStageReady()
  * before sending to it.
+ *
+ * Never approve GloamProofStage for a token or send it funds. forward() makes any call
+ * for anyone, as the stage, so whatever it holds or is allowed to pull can be taken by
+ * whoever calls it next. Only the writes and the forward() a plan returns go to it, with
+ * no value; the SDK never builds an approve, a transfer or a deposit to it (a builder
+ * given it as the vault refuses, PROOF_STAGE_NOT_A_VAULT_MESSAGE), and
+ * test/proofStageFunds.selftest.mjs holds that.
  */
 import { concatHex, encodeFunctionData, getAddress, hexToBigInt, keccak256, size, sliceHex, toHex, type Address, type Hex } from "viem";
 
 /** GloamProofStage on every chain (deployed by Duke with contracts/script/DeployProofStage.s.sol). */
 export const PROOF_STAGE_ADDRESS: Address = "0x2c00706190Ea23f8c56Fe6f8706e83b5F9D177d2";
+
+/** Why a builder given GloamProofStage as the vault refuses. */
+export const PROOF_STAGE_NOT_A_VAULT_MESSAGE =
+  "That address is GloamProofStage, not a Gloam vault. Never approve it or send it funds: anything it holds or may pull can be taken by whoever calls it next.";
+
+/** True for GloamProofStage's address (any case). */
+export function isProofStage(address: string | null | undefined): boolean {
+  return typeof address === "string" && address.trim().toLowerCase() === PROOF_STAGE_ADDRESS.toLowerCase();
+}
 
 /** The most bytes one written part holds (EIP-170 code limit, less the leading 0x00). */
 export const PROOF_STAGE_PART_MAX = 24_575;
