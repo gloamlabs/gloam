@@ -3,21 +3,22 @@
  * claim links), and that the app may use gloam.trade passkeys. Apple reads it from
  * https://gloam.trade and https://www.gloam.trade, as JSON, and follows no redirect.
  *
- * APPLE_TEAM_ID is the Apple Developer team that signs trade.gloam.app. Until it is
- * set this answers 404, so no phone ties these links to a team.
+ * APPLE_TEAM_ID names the Apple Developer teams that sign trade.gloam.app, comma
+ * separated: the Gloam Labs team that signs the App Store app, and the team that
+ * signs builds put straight on a phone. Until one is set this answers 404, so no
+ * phone ties these links to a team.
  */
-const BUNDLE_ID = "trade.gloam.app";
+import { appIds } from "@/lib/appleAppIds";
 
 export function GET() {
-  const team = process.env.APPLE_TEAM_ID?.trim() ?? "";
-  if (!/^[A-Z0-9]{10}$/.test(team)) return new Response("Not found", { status: 404 });
-  const app = `${team}.${BUNDLE_ID}`;
+  const apps = appIds(process.env.APPLE_TEAM_ID);
+  if (!apps.length) return new Response("Not found", { status: 404 });
   return Response.json(
     {
       applinks: {
         details: [
           {
-            appIDs: [app],
+            appIDs: apps,
             components: [
               { "/": "/r", "#": "?*", comment: "A payment request" },
               { "/": "/c", "#": "?*", comment: "A claim link" },
@@ -26,7 +27,7 @@ export function GET() {
           },
         ],
       },
-      webcredentials: { apps: [app] },
+      webcredentials: { apps },
     },
     { headers: { "Cache-Control": "public, max-age=3600" } },
   );
