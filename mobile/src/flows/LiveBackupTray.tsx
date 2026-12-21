@@ -17,7 +17,7 @@ import { PasskeyBackupError } from '@/money/passkey';
 type Step = 'start' | 'choose' | 'signature' | 'working' | 'done';
 
 /** What the tray says about a backup made with the Gloam wallet's signature (web: TURNKEY_CAN_OPEN_TEXT). */
-const TURNKEY_CAN_OPEN = "Turnkey makes your wallet's signatures and keeps a record of them, so Turnkey could also open a backup made this way. Only you can open a passkey backup.";
+const TURNKEY_CAN_OPEN = "The service behind your sign-in makes your wallet's signatures, so it could also open a backup made this way. Only you can open a passkey backup.";
 
 /**
  * The private-balance backup for a real account that has none (money status
@@ -89,7 +89,7 @@ export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose
     return (
       <Tray title="Open your backup" stepKey="unavailable" onClose={onClose}>
         <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">No backup matched this wallet signature. This build can’t open a Gloam recovery passkey. A read-only snapshot can show amounts without unlocking the wallet.</T>
+          <T size={15} tone="soft">No backup matched this wallet. This build can’t open a passkey backup.</T>
           <Button label="Check wallet again" onPress={() => { onClose(); money.refresh(); }} />
         </View>
       </Tray>
@@ -154,7 +154,7 @@ export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose
               {error}
             </T>
           ) : null}
-          <T size={14} tone="soft">If you already have a passkey backup, use it on a supported device. A new backup won’t restore those funds.</T>
+          <T size={14} tone="soft">Already have a passkey backup? Open it on gloam.trade instead. A new backup here won’t bring that money back.</T>
           <Button label="Back up with my wallet" onPress={() => run('signature')} />
         </View>
       </Tray>

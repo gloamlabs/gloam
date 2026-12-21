@@ -9,7 +9,8 @@ import { Button } from '@/components/Button';
 import { Icon, type IconName } from '@/components/Icon';
 import { Orbit, Waiting } from '@/components/Loaders';
 import { KIND, moveCoin } from '@/components/MoveRow';
-import { MONEY_LIVE } from '@/data/mode';
+import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
+import { useMoney } from '@/money/MoneyProvider';
 import { ProvePanel } from '@/flows/ProvePanel';
 import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
@@ -61,7 +62,7 @@ const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add
 
 function whoSees(m: Move) {
   if (m.account) return m.account.sees;
-  if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Open gloam.trade to secure it.';
+  if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Only you and whoever paid you can see it.';
   if (m.state === 'arriving' && m.kind === 'swap') return "It didn't go through, so your money comes back privately. It counts once it lands.";
   if (m.claimed) return 'Nobody can see which wallet paid for it. The name and who holds it are public, like any name.';
   if (m.who === 'Claim link') return 'Only you and whoever opened the link can see it.';
@@ -256,6 +257,8 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </View>
       ) : null}
 
+      {MONEY_SEND_LIVE && move.state === 'arriving' && move.who === UNKNOWN_PAYER ? <SecureNow /> : null}
+
       {move.account?.link ? <ChainLinkPanel link={move.account.link} onBusy={setLinkBusy} /> : null}
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}
 
@@ -267,6 +270,23 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </View>
       ) : null}
     </Tray>
+  );
+}
+
+/** A payment waiting to be secured: the app secures it while open once Auto-secure is on (Settings), so turn that on here. */
+function SecureNow() {
+  const money = useMoney();
+  if (money.autoReceive) {
+    return (
+      <T size={14} tone="soft" style={{ marginTop: 16, textAlign: 'center' }}>
+        Securing it while the app is open.
+      </T>
+    );
+  }
+  return (
+    <View style={{ marginTop: 16 }}>
+      <Button label="Secure it now" icon="seal" onPress={() => money.setAutoReceive(true)} />
+    </View>
   );
 }
 

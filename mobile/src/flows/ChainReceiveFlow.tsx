@@ -20,7 +20,7 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 // What paying this address does on each chain, as gloam.trade's Receive says it.
 const NOTE: Record<ChainAccount['chain'], string> = {
   solana: 'People on Gloam pay you privately here. The amount stays hidden; the address shows on Solana.',
-  starknet: 'The first payment to it shows this address. After that, nothing about a payment shows.',
+  starknet: 'People on Gloam pay you privately here. USDC sent from an exchange lands here too, and Home offers to add it privately.',
 };
 
 /**

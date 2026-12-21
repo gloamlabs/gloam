@@ -155,26 +155,26 @@ export default function Settings() {
         </Section>
 
         {MONEY_SEND_LIVE && money.status === 'ready' && !money.error && (
-          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While the app is open, it secures payments you receive and collects refunds on its own, with vault transactions. Turns off when you sign out or restart the app.">
-            <Row icon="lock" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
+          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While the app is open, it secures payments and collects refunds for you. It turns off when you sign out or restart the app.">
+            <Row icon="seal" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
           </Section>
         )}
         <Section title="Payments">
-          {phone && <Row icon="globe" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
+          {phone && <Row icon="link" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
           <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={!liveChains && process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {liveChains ? (
-            <Row icon="globe" title="Solana and Starknet" value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+            <Row icon="stack" title="Solana and Starknet" value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           ) : null}
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
-            <Row icon="globe" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
+            <Row icon="wallet" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
           ) : null}
         </Section>
 
         {auth.live ? (
           money.status === 'nobackup' ? (
             <Section title={web ? "Phone wallet backup" : "Backup"} note={money.moved ? 'Your wallet is on gloam.trade. Add this phone to bring it here.' : 'Already use Gloam on the web? Add this phone to bring that wallet here.'}>
-              <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} last={money.moved} />
+              <Row icon="phone" title="Add this phone" onPress={() => setOpen('addphone')} last={money.moved} />
               {!money.moved ? <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last /> : null}
             </Section>
           ) : (
@@ -186,11 +186,11 @@ export default function Settings() {
                   : money.backupKey === 'passkey'
                   ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'
                   : money.backupKey === 'signature'
-                    ? "Backed up with your wallet's signature, which Turnkey could also open."
+                    ? "Backed up with your wallet's signature, which your sign-in service could also open."
                     : 'Your sign-in brings your wallet back on any phone.'
               }>
               {/* Also once joined: adding again brings the Solana and Starknet accounts gloam.trade has open. */}
-              <Row icon="globe" title="Add this phone" onPress={() => setOpen('addphone')} last={money.backupKey === 'signature' && !money.joined && !money.passkeyBackup} />
+              <Row icon="phone" title="Add this phone" onPress={() => setOpen('addphone')} last={money.backupKey === 'signature' && !money.joined && !money.passkeyBackup} />
               {money.backupKey === 'signature' && !money.joined && !money.passkeyBackup ? null : money.backupKey === 'signature' && !money.joined ? (
                 <Row icon="key" title="Passkey backup" onPress={() => setOpen('webbackup')} last />
               ) : <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />}
@@ -220,12 +220,12 @@ export default function Settings() {
             }
             last={Platform.OS !== 'ios'}
           />
-          {Platform.OS === 'ios' ? <Row icon="phone" title="Live Activities" onPress={() => router.push('/live')} last /> : null}
+          {Platform.OS === 'ios' ? <Row icon="clock" title="Live Activities" onPress={() => router.push('/live')} last /> : null}
         </Section>
 
         <Section title="About">
           <Row icon="help" title="Help" onPress={() => Linking.openURL('https://gloam.trade/docs')} />
-          <Row icon="lock" title="How privacy works" onPress={() => Linking.openURL('https://gloam.trade/security')} />
+          <Row icon="eye" title="How privacy works" onPress={() => Linking.openURL('https://gloam.trade/security')} />
           <Row icon="doc" title="Terms" onPress={() => Linking.openURL('https://gloam.trade/terms')} />
           <Row icon="doc" title="Privacy" onPress={() => Linking.openURL('https://gloam.trade/privacy')} last />
         </Section>

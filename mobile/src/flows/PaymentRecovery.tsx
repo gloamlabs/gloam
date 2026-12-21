@@ -47,19 +47,18 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
   };
   return <Tray title="Saved payments" stepKey="payment-recovery" onClose={onClose} locked={busy}>
     <ScrollView contentContainerStyle={{ paddingVertical: 16, gap: 16 }}>
-      <T size={14} tone="soft">Each part is a separate private payment. Some parts can arrive before the rest.</T>
-      <T size={13} tone="soft">Private-message history is checked in batches. If delivery stays pending, resume continues from saved progress.</T>
+      <T size={14} tone="soft">A payment sent in parts stopped partway. Resume picks up where it left off.</T>
       {message ? <T size={14} announce>{message}</T> : null}
       {problem ? <T size={14} tone="danger" announce>{problem}</T> : null}
       {runs.map(r => <View key={r.id} style={{ backgroundColor: p.surface, borderRadius: 20, padding: 16, gap: 10 }}>
         <T size={16} weight="medium">{r.recipient}</T>
         <T size={14}>{formatUnits(BigInt(r.paidWei), r.decimals)} of {formatUnits(BigInt(r.totalWei), r.decimals)} {r.symbol} confirmed</T>
         <T size={13} tone="soft">{r.landed} of {r.count} parts · {r.network}</T>
-        {r.memosPending > 0 ? <T size={13} tone="soft">{r.memosPending} private {r.memosPending === 1 ? 'message' : 'messages'} still awaiting delivery</T> : null}
-        {r.uncertain ? <T size={13} tone="soft">A submitted part is awaiting confirmation. Resume checks it before sending the remaining parts.</T> : null}
-        {r.conflict ? <T size={13} tone="danger">An input was spent elsewhere. This payment needs review; do not pay the full amount again.</T> : null}
+        {r.memosPending > 0 ? <T size={13} tone="soft">{`${r.memosPending} ${r.memosPending === 1 ? 'part still needs its' : 'parts still need their'} private note sent`}</T> : null}
+        {r.uncertain ? <T size={13} tone="soft">One part is still confirming. Resume checks it before sending the rest.</T> : null}
+        {r.conflict ? <T size={13} tone="danger">Money for one part was spent elsewhere. Don’t pay the full amount again.</T> : null}
         {selected === r.id ? <>
-          <T size={13}>Resume the saved payment for {formatUnits(BigInt(r.totalWei), r.decimals)} {r.symbol}. Up to {formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals)} {r.symbol} remains unconfirmed. The original inputs and outputs will be used.</T>
+          <T size={13}>{`Up to ${formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals)} ${r.symbol} of ${formatUnits(BigInt(r.totalWei), r.decimals)} is left to send, exactly as first planned.`}</T>
           {busy ? <Button label="Checking payment" busy onPress={() => {}} /> : <SlideToConfirm key={attempt} label="Slide to resume" onDone={() => { void act(r); }} />}
         </> : <Button label="Review and resume" kind="secondary" busy={busy} onPress={() => setSelected(r.id)} />}
         {r.cancellable ? <Button label="Cancel unsent payment" kind="quiet" busy={busy} onPress={() => { void act(r, true); }} /> : null}

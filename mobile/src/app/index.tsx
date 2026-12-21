@@ -326,7 +326,7 @@ export default function Home() {
         {money.status === 'nobackup' || (canUse && money.backupKey === 'signature' && !money.joined && empty) ? (
           <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: missing && !money.moved ? 12 : 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="globe" size={20} color={p.text} />
+              <Icon name="phone" size={20} color={p.text} />
             </View>
             <View style={{ flex: 1 }}>
               <T size={16} weight="medium">
