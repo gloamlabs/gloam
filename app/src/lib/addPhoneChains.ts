@@ -9,12 +9,13 @@
  *
  * Only mainnet accounts (the app's only network on the phone) and only the
  * signed-in person's: the Starknet account of the EVM wallet signed in here, and
- * the account of the Solana wallet this browser reconnects (lib/solanaRings/keep
- * keptWallet, the Gloam account for a Gloam wallet). One not kept here (never
+ * the accounts of the Solana wallet this browser reconnects (lib/solanaRings/keep
+ * keptWallet) and of the signed-in Gloam account's Solana address (kept even
+ * when another Solana wallet was connected since). One not kept here (never
  * opened in this browser, signed out, or past KEEP_DAYS) is left out; the phone
- * still opens it from its backup code.
+ * still opens it from its backup code, and chainsToBring says so first.
  */
-import type { ChainSeed } from "./addPhoneProtocol";
+import { MAX_CHAIN_SEEDS, type ChainSeed } from "./addPhoneProtocol";
 import { SOLANA_RINGS_NETWORK, type RingsNetwork } from "./solanaRings/config";
 import { browserKeepDb, keptAccount, keptWallet, type KeepDb as SolanaDb } from "./solanaRings/keep";
 import { browserStorage, openedBefore, type OpenedStorage } from "./solanaRings/opened";
@@ -33,8 +34,19 @@ const browser = (): ChainSources => ({
   starknet: { db: starknetKeepDb(), network: STARKNET_NETWORK },
 });
 
-/** What rides to the phone for the EVM wallet `evm` (null: none signed in here). Never throws; nothing kept is nothing sent. */
-export async function chainSeedsToSend(evm: string | null, from: ChainSources = browser()): Promise<ChainSeed[]> {
+/** Who is signed in here: the EVM wallet, and the Gloam account's Solana address (lib/turnkeySolana), each null when none. */
+export type SignedIn = { evm: string | null; solana?: string | null };
+
+/** The Solana wallets whose kept account could ride along: the one this browser reconnects, then the Gloam account's. */
+function solanaOwners(who: SignedIn, storage: OpenedStorage | null): string[] {
+  const out: string[] = [];
+  for (const a of [keptWallet(storage)?.address, who.solana]) if (a && !out.includes(a)) out.push(a);
+  return out;
+}
+
+/** What rides to the phone for who is signed in here. Never throws; nothing kept is nothing sent. */
+export async function chainSeedsToSend(who: SignedIn, from: ChainSources = browser()): Promise<ChainSeed[]> {
+  const evm = who.evm;
   const out: ChainSeed[] = [];
   const add = (chain: ChainSeed["chain"], seed: Uint8Array | null) => {
     if (!seed) return;
@@ -53,10 +65,24 @@ export async function chainSeedsToSend(evm: string | null, from: ChainSources = 
   }
 
   const sol = from.solana;
-  const main = sol.db && sol.network === "mainnet" ? keptWallet(sol.storage) : null;
-  if (sol.db && main) {
-    const { index } = openedBefore(sol.storage, sol.network, main.address);
-    add("solana", await keptAccount(sol.db, { network: sol.network, owner: main.address, index }).catch(() => null));
+  if (sol.db && sol.network === "mainnet") {
+    for (const owner of solanaOwners(who, sol.storage)) {
+      if (out.length >= MAX_CHAIN_SEEDS) break;
+      const { index } = openedBefore(sol.storage, sol.network, owner);
+      add("solana", await keptAccount(sol.db, { network: sol.network, owner, index }).catch(() => null));
+    }
   }
   return out;
+}
+
+/**
+ * Shown before the code is typed: which accounts go with the wallet, and whether
+ * a Solana account this browser opened before stays behind because it isn't
+ * open here now (open it first to bring it). The seeds are read and dropped.
+ */
+export async function chainsToBring(who: SignedIn, from: ChainSources = browser()): Promise<{ going: ChainSeed["chain"][]; solanaClosed: boolean }> {
+  const going = [...new Set((await chainSeedsToSend(who, from)).map((c) => c.chain))];
+  const sol = from.solana;
+  const openedHere = sol.network === "mainnet" && solanaOwners(who, sol.storage).some((o) => openedBefore(sol.storage, sol.network, o).seen);
+  return { going, solanaClosed: openedHere && !going.includes("solana") };
 }

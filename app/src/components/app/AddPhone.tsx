@@ -30,7 +30,8 @@ import {
 } from "@/lib/addPhoneProtocol";
 import { useAppAccount } from "@/lib/demo";
 import { useNetwork } from "./NetworkProvider";
-import { chainSeedsToSend } from "@/lib/addPhoneChains";
+import { chainSeedsToSend, chainsToBring } from "@/lib/addPhoneChains";
+import { gloamSolana } from "@/lib/turnkeySolana";
 import { backupNow, keysForNewDevice, keysFromSecret, passkeySecret, RecoveryError } from "@/lib/recovery";
 import { exportReceiveKeys } from "@/lib/receiveTag";
 
@@ -81,6 +82,15 @@ function AddPhone({ part }: { part: string }) {
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"ask" | "busy" | "sent" | "done" | "quiet" | "refused">("ask");
   const [error, setError] = useState("");
+  // which Solana and Starknet accounts go with the wallet, said before the code is typed
+  const [bring, setBring] = useState<{ going: ("solana" | "starknet")[]; solanaClosed: boolean } | null>(null);
+  useEffect(() => {
+    let on = true;
+    void chainsToBring({ evm: address ?? null, solana: gloamSolana().address }).then((b) => on && setBring(b), () => {});
+    return () => {
+      on = false;
+    };
+  }, [address]);
   const live = useRef(true);
   useEffect(
     () => () => {
@@ -147,7 +157,7 @@ function AddPhone({ part }: { part: string }) {
       const from = sameWallet ? undefined : (address?.toLowerCase() ?? (boundAccount()?.startsWith("0x") ? boundAccount()! : undefined));
       const { current } = await exportReceiveKeys();
       // the Solana and Starknet private accounts open here: the phone can't ask this passkey or wallet for them
-      const chains = await chainSeedsToSend(address ?? null);
+      const chains = await chainSeedsToSend({ evm: address ?? null, solana: gloamSolana().address });
       const secret = crypto.getRandomValues(new Uint8Array(32));
       let at = 0;
       try {
@@ -246,6 +256,13 @@ function AddPhone({ part }: { part: string }) {
           <button type="button" className="underline" onClick={() => setNetworkKey(networkKey)}>
             Switch to {network.label}
           </button>
+        </p>
+      )}
+      {bring && (bring.going.length > 0 || bring.solanaClosed) && (
+        <p className="text-sm text-soft">
+          {bring.going.length > 0 &&
+            `Your ${bring.going.map((c) => (c === "solana" ? "Solana" : "Starknet")).join(" and ")} private account${bring.going.length > 1 ? "s go" : " goes"} too. `}
+          {bring.solanaClosed && "Your Solana account isn't open in this browser: open it first to bring it too."}
         </p>
       )}
       <label className="block text-sm">
