@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Linking, Platform, ScrollView, View } from 'react-native';
 import { BIO_NAME, SELLS_NAMES } from '@/data/platform';
-import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AvatarCarousel } from '@/components/AvatarCarousel';
@@ -42,9 +42,9 @@ import { NAME_CLAIMS_OPEN } from '@/money/nameClaim';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
-import { ease, motion, usePalette, useTheme, type Appearance } from '@/theme';
+import { ease, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'look' | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -52,13 +52,13 @@ const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: '5m', label: 'After 5 minutes', short: '5 min' },
 ];
 
-const LOOKS: { value: Appearance; icon: IconName; label: string }[] = [
-  { value: 'system', icon: 'contrast', label: 'Match phone' },
-  { value: 'light', icon: 'sun', label: 'Light' },
-  { value: 'dark', icon: 'moon', label: 'Dark' },
+const LOOKS: { value: Appearance; label: string }[] = [
+  { value: 'system', label: 'Match phone' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ];
 
-/** Settings: who you are, how the app locks, your backup, and how it looks. */
+/** Settings: who you are, how the app locks, your backup, and how it looks (Display). */
 export default function Settings() {
   const phone = usePhone();
   const barSpace = useBarSpace();
@@ -101,7 +101,6 @@ export default function Settings() {
           <T size={20} weight="bold">
             Settings
           </T>
-          <LookSwitch value={appearance} onChange={setAppearance} />
         </View>
 
         <View style={{ alignItems: 'center', marginTop: 22 }}>
@@ -223,6 +222,10 @@ export default function Settings() {
           {Platform.OS === 'ios' ? <Row icon="clock" title="Live Activities" onPress={() => router.push('/live')} last /> : null}
         </Section>
 
+        <Section title="Display">
+          <Row icon="contrast" title="Appearance" value={LOOKS.find((l) => l.value === appearance)?.label} onPress={() => setOpen('look')} last />
+        </Section>
+
         <Section title="About">
           <Row icon="help" title="Help" onPress={() => Linking.openURL('https://gloam.trade/docs')} />
           <Row icon="eye" title="How privacy works" onPress={() => Linking.openURL('https://gloam.trade/security')} />
@@ -268,6 +271,18 @@ export default function Settings() {
         />
       ) : null}
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'look' ? (
+        <Tray title="Appearance" stepKey="look" onClose={() => setOpen(null)}>
+          <Choices
+            value={appearance}
+            options={LOOKS}
+            onPick={(v) => {
+              setAppearance(v);
+              setOpen(null);
+            }}
+          />
+        </Tray>
+      ) : null}
       {open === 'lock' ? (
         <Tray title="Lock again" stepKey="lock" onClose={() => setOpen(null)}>
           <Choices
@@ -403,36 +418,6 @@ function Choices<V extends string>({ value, options, onPick }: { value: V; optio
               {o.label}
             </T>
             {on ? <Icon name="check" size={18} color={p.text} /> : null}
-          </Press>
-        );
-      })}
-    </View>
-  );
-}
-
-const LOOK = 38;
-
-/** Match the phone, light or dark: three icons at the top of Settings, so it's one tap. */
-function LookSwitch({ value, onChange }: { value: Appearance; onChange: (a: Appearance) => void }) {
-  const p = usePalette();
-  const index = Math.max(0, LOOKS.findIndex((l) => l.value === value));
-  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: withTiming(index * LOOK, motion) }] }));
-  return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={{ flexDirection: 'row', padding: 3, borderRadius: 20, backgroundColor: p.surface }}>
-      <Animated.View style={[{ position: 'absolute', left: 3, top: 3, width: LOOK, height: 34, borderRadius: 17, backgroundColor: p.ink }, pill]} />
-      {LOOKS.map((l) => {
-        const on = l.value === value;
-        return (
-          <Press
-            key={l.value}
-            haptic="select"
-            onPress={() => onChange(l.value)}
-            accessibilityRole="radio"
-            accessibilityLabel={l.label}
-            accessibilityState={{ selected: on }}
-            hitSlop={6}
-            style={{ width: LOOK, height: 34, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={l.icon} size={18} color={on ? p.onInk : p.textSoft} />
           </Press>
         );
       })}
