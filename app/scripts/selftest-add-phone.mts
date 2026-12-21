@@ -189,7 +189,7 @@ assert.deepEqual(phone.openHandoff(phone.addKey(device, none.pub, salt, code), o
 
 // what the browser sends: only kept mainnet accounts of the signed-in wallets (lib/addPhoneChains)
 {
-  const { chainSeedsToSend } = await import("../src/lib/addPhoneChains");
+  const { chainSeedsToSend, chainsToBring } = await import("../src/lib/addPhoneChains");
   const solKeep = await import("../src/lib/solanaRings/keep");
   const snKeep = await import("../src/lib/starknetPrivacy/keep");
   const memDb = () => {
@@ -222,14 +222,27 @@ assert.deepEqual(phone.openHandoff(phone.addKey(device, none.pub, salt, code), o
     solana: { db: solDb, storage, network: over.solNet ?? "mainnet" },
     starknet: { db: snDb, network: over.snNet ?? "mainnet" },
   });
-  const sent = await chainSeedsToSend(wallet.address, sources());
+  const sent = await chainSeedsToSend({ evm: wallet.address }, sources());
   assert.deepEqual(sent, [
     { chain: "starknet", seed: snSeed.toString("hex") },
     { chain: "solana", seed: solSeed.toString("hex") },
   ]);
-  assert.deepEqual(await chainSeedsToSend(stranger.address, sources()), [{ chain: "solana", seed: solSeed.toString("hex") }], "another EVM wallet's Starknet account stays");
-  assert.deepEqual(await chainSeedsToSend(null, sources({ solNet: "devnet", snNet: "sepolia" })), [], "test networks never ride to the phone");
-  assert.deepEqual(await chainSeedsToSend(wallet.address, { solana: { db: null, storage: null, network: "mainnet" }, starknet: { db: null, network: "mainnet" } }), []);
+  assert.deepEqual(await chainSeedsToSend({ evm: stranger.address }, sources()), [{ chain: "solana", seed: solSeed.toString("hex") }], "another EVM wallet's Starknet account stays");
+  assert.deepEqual(await chainSeedsToSend({ evm: null }, sources({ solNet: "devnet", snNet: "sepolia" })), [], "test networks never ride to the phone");
+  assert.deepEqual(await chainSeedsToSend({ evm: wallet.address }, { solana: { db: null, storage: null, network: "mainnet" }, starknet: { db: null, network: "mainnet" } }), []);
+  // the Gloam account's Solana account rides along even when another Solana wallet was connected since
+  const gloamSol = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  const gloamSeed = randomBytes(32);
+  await solKeep.keepAccount(solDb, { network: "mainnet", owner: gloamSol, index: 0, seed: new Uint8Array(gloamSeed) });
+  const both = await chainSeedsToSend({ evm: wallet.address, solana: gloamSol }, sources());
+  assert.deepEqual(both.map((c) => c.chain), ["starknet", "solana", "solana"]);
+  assert.equal(both[2].seed, gloamSeed.toString("hex"));
+  assert.deepEqual(await chainSeedsToSend({ evm: null, solana: solAddr }, sources()), [{ chain: "solana", seed: solSeed.toString("hex") }], "the same wallet twice goes once");
+  // said before the code: what goes, and a Solana account opened here before that isn't open now
+  assert.deepEqual(await chainsToBring({ evm: wallet.address }, sources()), { going: ["starknet", "solana"], solanaClosed: false });
+  await solKeep.forgetAccount(solDb, { network: "mainnet", owner: solAddr, index: 1 });
+  assert.deepEqual(await chainsToBring({ evm: wallet.address }, sources()), { going: ["starknet"], solanaClosed: true });
+  assert.deepEqual(await chainsToBring({ evm: null }, { solana: { db: solDb, storage: memStorage({}), network: "mainnet" }, starknet: { db: null, network: "mainnet" } }), { going: [], solanaClosed: false }, "never opened here: nothing to say");
   // what it sends opens on the phone
   const fromBrowser = sealWith(sent);
   assert.deepEqual(phone.openHandoff(phone.addKey(device, fromBrowser.pub, salt, code), owner, fromBrowser).chains, sent);
