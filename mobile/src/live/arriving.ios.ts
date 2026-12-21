@@ -11,6 +11,9 @@ let current: Activity | null = null;
  * the widget module, and the app must still open there.
  */
 function load(): { start: (p: ArrivingProps, url: string) => Activity } | null {
+  // A build signed without the App Group (a personal team) can't hand the layout to the widget:
+  // iOS would show an empty card, so it shows none.
+  if (process.env.EXPO_PUBLIC_LIVE_ACTIVITIES === '0') return null;
   // Ask first: requiring the module where it isn't built in reports an error even when caught.
   if (!requireOptionalNativeModule('ExpoWidgets')) return null;
   try {
