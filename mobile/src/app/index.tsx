@@ -353,10 +353,15 @@ export default function Home() {
               {missing ? 'Your activity will show here' : stale ? 'Activity unavailable' : 'No payments yet'}
             </T>
             {canUse && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {'Add money from any wallet or exchange.\nOnly you will see it here.'}
+              {chainView ? `Share your private address to get paid on ${net}.\nOnly you will see it here.` : 'Add money from any wallet or exchange.\nOnly you will see it here.'}
             </T>}
             {canUse && <View style={{ marginTop: 14 }}>
-              <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />
+              {chainView ? (
+                // Adding on Solana or Starknet goes to that chain's account, never a Base or Ethereum deposit.
+                <Button label="Receive" kind="secondary" onPress={startReceive} />
+              ) : (
+                <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />
+              )}
             </View>}
           </View>
         ) : null}
@@ -438,6 +443,7 @@ export default function Home() {
       {open === 'balance' ? (
         <BalanceTray
           sealed={sealed}
+          network={net === ALL ? undefined : net}
           onClose={() => setOpen(null)}
           onCashOut={() => {
             handOff();

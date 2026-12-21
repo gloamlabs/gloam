@@ -80,6 +80,7 @@ export function BalanceTray({
   onSwap,
   onProve,
   onMove,
+  network,
 }: {
   sealed: boolean;
   onClose: () => void;
@@ -88,21 +89,26 @@ export function BalanceTray({
   onProve?: () => void;
   /** Opens the move to the new vault, offered beside money left in an old vault. */
   onMove?: () => void;
+  /** The network Home shows; the tray lists that network's coins, as the balance above it counts them. All when unset. */
+  network?: string;
 }) {
   const p = usePalette();
-  const rows = useRows();
+  const all = useRows();
+  const rows = network ? all.filter((r) => r.network === network) : all;
+  // Swaps and balance proofs run on the vault networks, never from a Solana or Starknet account.
+  const vaultNet = network !== 'Solana' && network !== 'Starknet';
   const current = rows.filter((r) => !r.old);
   const old = rows.filter((r) => r.old);
   const { swapCoins, proveFunds } = useMoney();
   // Private swaps with real money only (the sample has none), and only while new swaps are switched on (flags PQ_SWAPS).
-  const canSwap = MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && Boolean(swapCoins) && Boolean(onSwap);
+  const canSwap = MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && vaultNet && Boolean(swapCoins) && Boolean(onSwap);
   return (
     <Tray title="Private balance" stepKey="balance" onClose={onClose}>
       <View style={{ paddingTop: 12 }}>
         <View style={{ marginTop: 6 }}>
           {rows.length === 0 ? (
             <T size={14} tone="soft" style={{ paddingVertical: 14 }}>
-              Nothing private yet. Add money and it shows here.
+              {network ? `Nothing private on ${network} yet.` : 'Nothing private yet. Add money and it shows here.'}
             </T>
           ) : null}
           {current.map((h, i) => (
@@ -133,7 +139,7 @@ export function BalanceTray({
           {rows.length > 0 && canSwap ? <Button label="Swap" kind="secondary" icon="exchange" flex onPress={onSwap!} /> : null}
           {rows.length > 0 ? <Button label="Cash out" kind="secondary" flex={canSwap} onPress={onCashOut} /> : null}
         </View>
-        {rows.length > 0 && MONEY_LIVE && WEB_TOOLS && proveFunds && onProve ? (
+        {rows.length > 0 && MONEY_LIVE && WEB_TOOLS && vaultNet && proveFunds && onProve ? (
           <View style={{ marginTop: 4 }}>
             <Button label="Prove your balance" kind="quiet" icon="seal" onPress={onProve} />
           </View>
