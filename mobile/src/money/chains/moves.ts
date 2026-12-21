@@ -2,9 +2,11 @@
  * Moves sent from this phone's Solana and Starknet private accounts
  * (flows/ChainSendFlow), written down when they land: what the review showed,
  * where it went, its transaction and when this phone saw it land. Neither
- * network's history says when a move happened (a block's time would be asked
- * of Gloam's node proxy, which would tie this phone to its private payments),
- * so these are the rows Activity can place by day.
+ * network's history says who a move went to or what it cost, and neither says
+ * when it happened (a block's time would be asked of Gloam's node proxy, which
+ * would tie this phone to its private payments). A Solana account's history
+ * rows (./history) are placed by the slot clock (./solanaClock) instead; a
+ * move written down here keeps its own row in their place.
  *
  * Kept on this phone only, never in a backup: sealed with AES-256-GCM under a
  * key from the account's own seed, the account's id bound in, as gloam.trade

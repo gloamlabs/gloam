@@ -9,7 +9,9 @@
  * pay or cash out from it (act); nothing is registered or added. A Solana
  * account's sealed snapshot is kept between reads so a sync only reads what is
  * new. What each account sent from this phone is kept sealed here too (./moves)
- * and listed in Activity.
+ * and listed in Activity, with what a Solana account's own history shows
+ * (./history: moves made on gloam.trade or another phone too), placed in time
+ * by the slot clock (./solanaClock).
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -28,6 +30,10 @@ import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
 import { movesKey, movesStorageKey, openMoves, recordMove, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
+import { historyMoves } from './history';
+import { CLOCK_STORAGE_KEY, parsePoints, slotTime, withPoint, type ClockPoint } from './solanaClock';
+import { solanaSlotNow } from './solanaTip';
+import type { SolanaHistoryRow } from './types';
 
 export type ChainAccount = {
   chain: ChainKey;
@@ -40,6 +46,8 @@ export type ChainAccount = {
   balances: Record<string, bigint>;
   /** Starknet: what sits at the account's own address, ready to add (not private yet). */
   waiting?: Record<string, bigint>;
+  /** Solana: the account's private history, newest first (the last one read, if this read couldn't). */
+  history?: readonly SolanaHistoryRow[];
   readAt: number;
   error: string | null;
 };
@@ -64,7 +72,7 @@ export type Chains = {
    * moves nothing, like the relay's fee).
    */
   act: <T>(id: string, run: () => Promise<T>, reread?: boolean) => Promise<T>;
-  /** What the accounts sent from this phone, as Activity rows. */
+  /** What the accounts sent from this phone, and what a Solana account's history shows, as Activity rows. */
   moves: Move[];
   /** Write down a move account `id` sent and saw land (sealed on this phone). */
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
@@ -97,6 +105,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   const [rerun, setRerun] = useState(0);
   const [records, setRecords] = useState<Record<string, ChainMoveRecord[]>>({});
   const recordsRef = useRef(records);
+  const [clock, setClock] = useState<ClockPoint[]>([]);
+  const clockRef = useRef(clock);
   const pricesRef = useRef(prices);
   const moveKeys = useRef(new Map<string, Uint8Array>()); // id -> the key its moves are sealed under
   const writing = useRef<Promise<void>>(Promise.resolve()); // one change to the kept moves at a time
@@ -136,6 +146,30 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, [owner]);
   useEffect(() => onPageLost(() => opened.current.clear()), []);
 
+  // The slot clock's points this phone saw (no secret, kept across accounts), and one more after each read.
+  const tick = useCallback((p: ClockPoint) => {
+    const next = withPoint(clockRef.current, p, Date.now());
+    clockRef.current = next;
+    setClock(next);
+    AsyncStorage.setItem(CLOCK_STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    let live = true;
+    void AsyncStorage.getItem(CLOCK_STORAGE_KEY)
+      .catch(() => null)
+      .then((text) => {
+        if (!live) return;
+        // A point read while storage was opening is kept too.
+        let next = parsePoints(text);
+        for (const p of clockRef.current) next = withPoint(next, p, Date.now());
+        clockRef.current = next;
+        setClock(next);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const mine = kept && kept.owner === owner ? kept : null;
   const backup = money.status === 'ready' ? money.backupSolana : undefined;
   const sources = useMemo(() => (owner && mine ? sourcesFrom(backup, mine) : []), [owner, mine, backup]);
@@ -164,7 +198,9 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       const got = await chains.solana.balances(s.id);
       if (got.snapshot) AsyncStorage.setItem(snapshotKey(s.id), got.snapshot).catch(() => {});
       for (const a of CHAIN_ASSETS.solana) balances[a.id] = units(got.balances[a.id]);
-      return { chain: s.chain, id: s.id, address, source: s.source, balances, readAt: Date.now(), error: null };
+      // The history the sync just read (offline, from the wallet); a failure keeps the last one.
+      const history = await chains.solana.history(s.id).catch(() => undefined);
+      return { chain: s.chain, id: s.id, address, source: s.source, balances, history, readAt: Date.now(), error: null };
     }
     const got = await chains.starknet.balances(s.id);
     const waiting: Record<string, bigint> = {};
@@ -189,6 +225,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       const run = (async () => {
         const ids = list.flatMap((s) => CHAIN_ASSETS[s.chain].map((a) => a.coingecko).filter((x): x is string => !!x));
         const priced = usdPrices(ids).catch(() => ({}) as Record<string, number>);
+        const tip = list.some((s) => s.chain === 'solana') ? solanaSlotNow() : Promise.resolve(null);
         const out: ChainAccount[] = [];
         for (const s of list) {
           try {
@@ -200,11 +237,20 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
           if (current.current !== who) return;
         }
         const p = await priced;
+        const point = await tip;
         if (current.current !== who) return;
         lastRead.current = Date.now();
         setPrices(p);
-        // An account that failed this time keeps the balance it last showed, marked with the error.
-        setAccounts((before) => out.map((a) => (a.error ? { ...(before.find((b) => b.id === a.id) ?? a), error: a.error } : a)));
+        if (point) tick(point);
+        // An account that failed this time keeps the balance it last showed, marked with the error;
+        // one whose history couldn't be read keeps the history it showed.
+        setAccounts((before) =>
+          out.map((a) => {
+            const was = before.find((b) => b.id === a.id);
+            if (a.error) return { ...(was ?? a), error: a.error };
+            return a.chain === 'solana' && a.history === undefined && was?.history ? { ...a, history: was.history } : a;
+          }),
+        );
         setStatus('ready');
       })().finally(() => {
         reading.current = null;
@@ -217,7 +263,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       reading.current = run;
       return run;
     },
-    [readOne],
+    [readOne, tick],
   );
 
   // Read when the sources change and after each read of the private balance (Home's refresh, the timer).
@@ -399,8 +445,13 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined));
       }
     }
+    const when = (slot: number) => slotTime(slot, clock);
+    for (const a of shown) {
+      if (a.chain !== 'solana' || !a.history) continue;
+      moves.push(...historyMoves(a.id, a.history, new Set((records[a.id] ?? []).map((r) => r.tx)), when, prices));
+    }
     return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, records, addCode, addSeeds, act, remember, readAll]);
+  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

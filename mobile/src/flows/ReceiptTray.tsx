@@ -47,6 +47,7 @@ function headline(m: Move) {
   if (m.who === 'Claim link') return 'Sent as a claim link';
   if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Received privately';
   if (m.kind === 'in') return `Received from ${m.who}`;
+  if (m.kind === 'out' && m.who === UNKNOWN_PAYER) return 'Sent privately';
   if (m.kind === 'out') return `Sent to ${m.who}`;
   if (m.kind === 'add') return `Added ${m.who.replace(/^From /, 'from ')}`;
   if (m.kind === 'swap') return m.who === 'Swap refunded' ? 'Swap refunded' : `Swapped ${m.who}`;
@@ -213,10 +214,13 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
             <T size={14}>{sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`}</T>
           </Line>
         ) : null}
-        <Line label="Fee">
-          <T size={14}>{move.account ? (sealed && move.account.fee !== 'Free' ? 'Hidden' : move.account.fee) : move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
-        </Line>
-        {move.account && !sealed && move.account.fee !== 'Free' ? (
+        {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
+        {move.account?.fee === null ? null : (
+          <Line label="Fee">
+            <T size={14}>{move.account ? (sealed && move.account.fee !== 'Free' ? 'Hidden' : move.account.fee) : move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
+          </Line>
+        )}
+        {move.account?.got && !sealed && move.account.fee !== 'Free' ? (
           <Line label="They got">
             <T size={14}>{move.account.got}</T>
           </Line>

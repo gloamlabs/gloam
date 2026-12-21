@@ -44,8 +44,12 @@ export type Move = {
   claimed?: string;
   /** A swap: what it gave, two decimals ("100 USDG"); `usd`, `symbol` and `coin` are what came in. */
   gave?: { symbol: string; amount: string };
-  /** A move from a Solana or Starknet private account (money/chains/moves): its receipt, as the move said it. */
-  account?: { fee: string; got: string; explorer: string | null; sees: string };
+  /**
+   * A move from a Solana or Starknet private account: its receipt, as the move
+   * said it (money/chains/moves), or as the network's history says it
+   * (money/chains/history, `history`), which knows no fee or what they got (null).
+   */
+  account?: { fee: string | null; got: string | null; explorer: string | null; sees: string; history?: true };
 };
 
 const MIN = 60_000;
