@@ -52,6 +52,19 @@ export function cashOutTargetProblem(to: string, net: VaultAddresses): string | 
 }
 
 /**
+ * Why a cash out to `to` would be lost at `receiver`, the wallet it forwards to, or null
+ * when that is fine. On Tempo a TIP-1022 virtual address forwards whatever it is sent to
+ * its master, which can be the vault, a router or GloamProofStage as much as a wallet, so
+ * the same rule is read for the master too (the literal address is checked on its own by
+ * cashOutTargetProblem). The master is read from the chain (lib/tip403Server).
+ */
+export function forwardedCashOutProblem(to: string, receiver: string, net: VaultAddresses): string | null {
+  if (receiver.trim().toLowerCase() === to.trim().toLowerCase()) return null;
+  const problem = cashOutTargetProblem(receiver, net);
+  return problem ? `That Tempo address forwards everything to ${receiver}. ${problem.replace(/^That address is /, "That one is ")}` : null;
+}
+
+/**
  * Why a cash out that lands on another chain would be lost at `to` there, or
  * null when it is fine. The same rule as cashOutTargetProblem, read for the
  * chain the money lands on: a cash out through Relay, or through Circle from

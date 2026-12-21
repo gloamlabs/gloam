@@ -231,16 +231,28 @@ export async function isAuthorizedAs(
   }
 }
 
-/** A recipient as the token will see it: virtual addresses resolve to their master. */
-async function effectiveRecipient(reader: Tip403Reader, to: Address): Promise<Address> {
+/**
+ * TIP-1022: the wallet a virtual address forwards to (its master), read from Tempo's
+ * address registry; any other address comes back as it is. Throws when the registry
+ * can't answer or answers with something that is not an address: a payout refuses then,
+ * since what it pays would land somewhere unchecked.
+ */
+export async function resolveVirtualRecipient(reader: Tip403Reader, to: Address): Promise<Address> {
   if (!isVirtualAddress(to)) return to;
+  const master = await reader.readContract({
+    address: TEMPO_ADDRESS_REGISTRY,
+    abi: addressRegistryAbi,
+    functionName: "resolveRecipient",
+    args: [to],
+  });
+  if (typeof master !== "string" || !EVM.test(master)) throw new Error("The address registry gave no wallet for this address.");
+  return master as Address;
+}
+
+/** A recipient as the token will see it: virtual addresses resolve to their master (the issuer check fails open). */
+async function effectiveRecipient(reader: Tip403Reader, to: Address): Promise<Address> {
   try {
-    return (await reader.readContract({
-      address: TEMPO_ADDRESS_REGISTRY,
-      abi: addressRegistryAbi,
-      functionName: "resolveRecipient",
-      args: [to],
-    })) as Address;
+    return await resolveVirtualRecipient(reader, to);
   } catch {
     return to;
   }
@@ -294,6 +306,8 @@ export const TIP403_RECEIVE_POLICY_MESSAGE =
   "The receiving wallet's Tempo receive policy doesn't accept payments from Gloam, so this cash out would be held instead of arriving. Change that policy or cash out to another wallet.";
 export const TIP403_RECEIVE_UNCHECKED_MESSAGE =
   "Couldn't read the receiving wallet's Tempo receive policy, so nothing was sent. Try again shortly.";
+export const TIP1022_UNRESOLVED_MESSAGE =
+  "Couldn't read which wallet this Tempo address forwards to, so nothing was sent. Try again shortly.";
 
 /**
  * The warning for the vault itself, if the issuer's policy (or a pause) would
@@ -312,9 +326,11 @@ export type Tip403Verdict =
       allowed: false;
       /**
        * pool: the issuer's policy stops the vault. wallet: it stops this address.
-       * receive: the recipient's own TIP-1028 policy. unchecked: that policy could not be read.
+       * receive: the recipient's own TIP-1028 policy. unchecked: that policy, or the wallet a
+       * virtual address forwards to, could not be read. target: a virtual address forwards
+       * to somewhere a cash out may not go (lib/cashOutTarget).
        */
-      reason: "pool" | "wallet" | "receive" | "unchecked";
+      reason: "pool" | "wallet" | "receive" | "unchecked" | "target";
       message: string;
     };
 
@@ -333,14 +349,7 @@ export async function checkReceivePolicy(
 ): Promise<Tip403Verdict> {
   const accepted = await Promise.all(
     addresses.map(async (a) => {
-      const to = isVirtualAddress(a)
-        ? ((await reader.readContract({
-            address: TEMPO_ADDRESS_REGISTRY,
-            abi: addressRegistryAbi,
-            functionName: "resolveRecipient",
-            args: [a],
-          })) as Address)
-        : a;
+      const to = await resolveVirtualRecipient(reader, a);
       const [authorized] = (await reader.readContract({
         address: TIP403_REGISTRY,
         abi: tip403RegistryAbi,
