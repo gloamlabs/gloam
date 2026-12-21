@@ -23,6 +23,7 @@
         ]
       },
       "infoPlist": {
+        "CFBundleDisplayName": "Gloam",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
