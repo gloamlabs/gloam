@@ -1133,12 +1133,17 @@ function swapInfoOf(v: unknown): VaultSwapRefundInfo | undefined {
   );
   if (route.some((k) => k === null)) return undefined;
   const sent = o.sent && typeof o.sent.hash === "string" && HEX_32.test(o.sent.hash) && timeOrNone(o.sent.at) ? { hash: o.sent.hash, at: o.sent.at } : undefined;
+  // A v3 swap's exit key and deadline are part of its escrow's key (refundEscrowKey): both, or it names an escrow that never held the money.
+  const v3 = o.exitKey !== undefined || o.deadline !== undefined;
+  if (v3 && (!addr(o.exitKey) || typeof o.deadline !== "string" || !DIGITS.test(o.deadline))) return undefined;
   return {
     router: o.router,
     assetIn: o.assetIn,
     amountIn: o.amountIn,
     out: { commitment: out.commitment, asset: out.asset, amount: out.amount },
     route: route as VaultSwapRefundInfo["route"],
+    ...(v3 ? { exitKey: o.exitKey, deadline: o.deadline } : {}),
+    ...(typeof o.unshieldTx === "string" && HEX_32.test(o.unshieldTx) ? { unshieldTx: o.unshieldTx } : {}),
     ...(sent ? { sent } : {}),
   };
 }
