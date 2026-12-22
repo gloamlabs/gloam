@@ -129,6 +129,19 @@ export class StarknetSession {
   readonly provider: RpcProvider;
   readonly transfers: PrivateTransfersInterface;
   private readonly signer: Account;
+  /**
+   * Called once the relay has taken a payment, a cash out or an add (it has a
+   * transaction hash), before the wait for Starknet to confirm it: the page
+   * says Sent from here. Set by the page for one move; never throws into it.
+   */
+  onSent: (() => void) | null = null;
+  private sentNow(): void {
+    try {
+      this.onSent?.();
+    } catch {
+      /* the page's handler never stops a move */
+    }
+  }
   /** The block of the last transaction this session saw land (0: none yet). */
   private lastBlock = 0;
   /**
@@ -382,6 +395,7 @@ export class StarknetSession {
         await sleep(this.pollMs * 2 ** (tries + 1));
       }
     }
+    this.sentNow();
     await this.confirm(hash);
     return hash;
   }
@@ -519,6 +533,7 @@ export class StarknetSession {
     const r = await cashOutAction(this.transfers, { token: token.address, self: this.keys.address, to: recipient, amount, fee: this.feeFor(token), provingBlockId: at });
     if (!opts.send) return this.sendProven(r);
     const hash = await opts.send(r.callAndProof);
+    this.sentNow();
     await this.confirm(hash);
     return hash;
   }

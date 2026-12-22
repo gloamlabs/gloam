@@ -80,7 +80,9 @@ import {
   relayIntent,
   relaySwapCall,
   relayVaultMove,
+  relayVaultMoveExit,
   type VaultMove,
+  type VaultMoveExit,
   relayStatus as readRelayStatus,
   GloamRelayError,
   assertDepositAllowed,
@@ -210,6 +212,8 @@ export interface ServerDeps {
   relaySwap(call: SwapRelayCall, opts: RelayOptions): Promise<Hex>;
   /** A move from a network's old vault to its new vault, through the relay. */
   relayMove(chainId: number, call: VaultMove["call"], opts: RelayOptions): Promise<Hex>;
+  /** A stuck move's exit (the router with an exit), through the relay. */
+  relayMoveExit(exit: VaultMoveExit["relay"], opts: RelayOptions): Promise<Hex>;
   /** The relay's state per network (whether it is on, gas over its ceiling). */
   relayStatus(opts: RelayOptions): Promise<RelayNetworkStatus[]>;
   fetch: typeof fetch;
@@ -241,6 +245,7 @@ function defaultDeps(env: Env): ServerDeps {
     relay: relayIntent,
     relaySwap: relaySwapCall,
     relayMove: relayVaultMove,
+    relayMoveExit: relayVaultMoveExit,
     relayStatus: readRelayStatus,
     fetch: guardedFetch(env),
     shortAddressReader: () => baseShortAddressReader(env),
@@ -558,7 +563,12 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
             keys: n.proofSystem === "pq" ? "none: hash-based proofs need no trusted setup" : n.ceremony === "production" ? "the trusted setup's final keys" : "dev keys",
             proofs: n.proofSystem === "pq" ? "post-quantum (hash-based)" : "Groth16",
             ...(n.legacyVault
-              ? { oldVault: n.legacyVault.pool, moveRouter: n.moveRouter, move: "Notes in the old vault move with gloam_move_to_new_vault." }
+              ? {
+                  oldVault: n.legacyVault.pool,
+                  moveRouter: n.moveRouter,
+                  ...(n.moveRouter2 ? { moveRouterWithExit: n.moveRouter2 } : {}),
+                  move: "Notes in the old vault move with gloam_move_to_new_vault.",
+                }
               : {}),
           })),
           {
@@ -590,6 +600,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           "gloam_execute_transfer: sign and broadcast a public transfer of test ETH on Robinhood Chain testnet, for funding (execution; needs a signer)",
           "gloam_list_notes: this server's private notes as handles, and the private balance per asset (read; with refresh it also moves a note a reverted swap left held)",
           "gloam_move_to_new_vault: on a network moved to its post-quantum vault, move one named note or all: true from the old vault to fresh notes in the new one; the old vault keeps its cash-out fee, which counts against the spending limits (execution; move)",
+          "gloam_move_exit: a move through a move router with an exit whose money waits at its escrow and can't land: send it to one 0x address, in public; the whole amount counts against the spending limits (execution; move)",
           "gloam_receive_tag: this server's receive tag, for others to pay it privately (read)",
           "gloam_payment_requirements: price an agent resource in a private payment, as x402 requirements and an MPP challenge (server side)",
           "gloam_pay_x402: plan the private payment for a 402 challenge, x402 or MPP (agent side)",
@@ -668,6 +679,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     syncTree: deps.syncTree,
     relayUrl,
     relayMove: (chainId, call, opts) => deps.relayMove(chainId, call, opts),
+    relayMoveExit: (exit, opts) => deps.relayMoveExit(exit, opts),
   });
 
   // Solana (src/solana.ts): its own tools, on Helius Solana Privacy Rings, under the same limits.

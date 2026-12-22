@@ -112,9 +112,16 @@ export interface McpNetwork {
   legacyVault: { pool: Address; deployBlock: bigint } | null;
   /** The router that moves a note from the old vault to the new one; null when there is none yet. */
   moveRouter: Address | null;
+  /**
+   * The move router with an exit (GloamVaultMigrate2): new moves go through it once it is set, and a
+   * move of it whose money waits at its escrow but can't land can be taken out (gloam_move_exit).
+   * From the SDK's PQ_VAULTS router2, which is null on every network until it is deployed: until
+   * then moves go through moveRouter, as before, and nothing here changes.
+   */
+  moveRouter2: Address | null;
 }
 
-type BaseNetwork = Omit<McpNetwork, "proofSystem" | "legacyVault" | "moveRouter">;
+type BaseNetwork = Omit<McpNetwork, "proofSystem" | "legacyVault" | "moveRouter" | "moveRouter2">;
 
 type Env = Record<string, string | undefined>;
 
@@ -134,8 +141,8 @@ export function pqVaultsOn(env: Env = process.env): boolean {
  */
 export function withPqVault(net: BaseNetwork, env: Env = process.env): McpNetwork {
   // Born post-quantum (Arc, Arbitrum One): its one vault proves post-quantum whatever GLOAM_PQ_VAULTS says; nothing older to move from.
-  if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null };
-  const base: McpNetwork = { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null };
+  if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null, moveRouter2: null };
+  const base: McpNetwork = { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
   if (!pqVaultsOn(env)) return base;
   const pq = pqVaultFor(net.chainId);
   if (!pq || pq.pool.toLowerCase() === net.pool.toLowerCase()) return base;
@@ -146,6 +153,7 @@ export function withPqVault(net: BaseNetwork, env: Env = process.env): McpNetwor
     proofSystem: "pq",
     legacyVault: { pool: net.pool, deployBlock: net.deployBlock },
     moveRouter: pq.router,
+    moveRouter2: pq.router2,
   };
 }
 
@@ -327,7 +335,7 @@ const samePool = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
  */
 export function oldVaultNetwork(net: McpNetwork): McpNetwork | null {
   if (!net.legacyVault) return null;
-  return { ...net, pool: net.legacyVault.pool, deployBlock: net.legacyVault.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null };
+  return { ...net, pool: net.legacyVault.pool, deployBlock: net.legacyVault.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
 }
 
 /** The network as the vault at `pool`: its old vault when `pool` is the old one, else as it is. */

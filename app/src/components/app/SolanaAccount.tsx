@@ -31,7 +31,7 @@ import { useNetwork } from "./NetworkProvider";
 import { useDemo } from "@/lib/demo";
 import { ringsAmount } from "@/lib/solanaRings/amount";
 import { RINGS_PROXY_PATHS, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets, ringsBalancesFrom, walletChain, type RingsAsset, type RingsNetwork } from "@/lib/solanaRings/config";
-import type { RelayStatus, RingsSession } from "@/lib/solanaRings/client";
+import type { PublicSendQuote, RelayStatus, RingsSession } from "@/lib/solanaRings/client";
 import type { PayrollDeps } from "@/lib/solanaRings/payroll";
 import type { PayrollStore } from "@/lib/solanaRings/payrollStore";
 import { browserStorage, openedBefore, rememberOpened } from "@/lib/solanaRings/opened";
@@ -53,7 +53,7 @@ import type { SolanaSentLinksStore } from "@/lib/solanaRings/sentLinks";
 const lib = () => import("@/lib/solanaRings/client");
 
 /** "link": making a claim link; "claim": claiming one; "takeback": taking one of yours back (Sent links). */
-export type SolanaTaskKind = "connect" | "setup" | "add" | "pay" | "cashout" | "refresh" | "link" | "claim" | "takeback";
+export type SolanaTaskKind = "connect" | "setup" | "add" | "pay" | "cashout" | "send" | "refresh" | "link" | "claim" | "takeback";
 
 /** What a claim link's one-time account holds now (lib/solanaRings/claim). */
 export type SolanaLinkRead = { state: LinkState; unspent: Record<string, bigint> };
@@ -64,7 +64,11 @@ export type SolanaLinkRead = { state: LinkState; unspent: Record<string, bigint>
  * own words (lib/solanaRings/client ringsStepLabel): sending, waiting for
  * Solana, sending again, checking.
  */
-export type SolanaTask = { kind: SolanaTaskKind; steps: string[]; at: number; detail?: string };
+/**
+ * A wait under way. `sent`: Solana (or Gloam's relay) has taken the
+ * transaction, so the page can say Sent while it confirms; never before.
+ */
+export type SolanaTask = { kind: SolanaTaskKind; steps: string[]; at: number; detail?: string; sent?: boolean };
 
 /** What a payroll run needs from the account (components/app/SolanaPayrollView). */
 export type SolanaPayrollEngine = {
@@ -130,6 +134,10 @@ type SolanaCtx = {
   add(asset: RingsAsset, amount: bigint): Promise<string | null>;
   pay(to: string, asset: RingsAsset, amount: bigint): Promise<string | null>;
   cashOut(to: string, asset: RingsAsset, amount: bigint): Promise<string | null>;
+  /** What a public send from the main wallet needs: the recipient checked, its fee and the wallet's SOL (client quotePublicSend). Throws with plain words. */
+  quoteSend(asset: RingsAsset, to: string, amount: bigint): Promise<PublicSendQuote>;
+  /** Send publicly from the main wallet (Send from your wallet). The signature, or null with the error kept. */
+  sendPublic(q: PublicSendQuote): Promise<string | null>;
   /**
    * Make a claim link for `amount` of `asset`: kept here (sealed, under Sent
    * links) before it is paid, then paid privately to its one-time account.
@@ -431,7 +439,12 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
     async <T,>(
       kind: SolanaTaskKind,
       steps: string[],
-      fn: (step: (i: number) => void, detail: (text: string) => void, restep: (steps: string[], at: number) => void) => Promise<T>
+      fn: (
+        step: (i: number) => void,
+        detail: (text: string) => void,
+        restep: (steps: string[], at: number) => void,
+        sent: () => void
+      ) => Promise<T>
     ): Promise<T | null> => {
       if (busy.current) return null;
       busy.current = true;
@@ -452,8 +465,13 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         current = { kind, steps: next, at: Math.min(at, next.length - 1) };
         setTask(current);
       };
+      // Taken by Solana or the relay: from here the page says Sent while it confirms.
+      const sent = () => {
+        current = { ...current, sent: true };
+        setTask(current);
+      };
       try {
-        return await fn(step, detail, restep);
+        return await fn(step, detail, restep, sent);
       } catch (e) {
         if (process.env.NODE_ENV !== "production") console.error("solana:", e);
         const message = demo ? "Something went wrong. Try again." : (await lib()).ringsErrorMessage(e);
@@ -722,12 +740,13 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   const add = useCallback(
     (asset: RingsAsset, amount: bigint) => {
       const name = main?.wallet.name ?? "your wallet";
-      return run("add", ["Getting it ready", `Confirm in ${name}`, "Adding to your private balance"], async (step, detail) => {
+      return run("add", ["Getting it ready", `Confirm in ${name}`, "Adding to your private balance"], async (step, detail, _restep, sent) => {
         if (demo) {
           await sleep(800);
           step(1);
           await sleep(1400);
           step(2);
+          sent();
           await sleep(1800);
           demoBal.set({ ...demoBal.get(), [asset.id]: (demoBal.get()[asset.id] ?? 0n) + amount });
           setBalancesState({ ...demoBal.get() });
@@ -739,7 +758,10 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         const l = await lib();
         hook.current = { ask: () => step(1), answer: () => step(2) };
         const sig = await l.addToPrivate(s, asset, amount, {
-          onStep: (_step, label) => detail(label),
+          onStep: (st, label) => {
+            detail(label);
+            if (st === "waiting") sent();
+          },
           // Done once Solana confirms it: the private balance's read catches up behind the success screen.
           syncLater: (sync) => void sync.then(() => setBalancesState(l.ringsBalances(s))).catch(() => {}),
         });
@@ -758,9 +780,10 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   const spend = useCallback(
     (kind: "pay" | "cashout", to: string, asset: RingsAsset, amount: bigint) => {
       const first = kind === "pay" ? "Paying privately" : "Cashing out";
-      return run(kind, [first, "Updating your private balance"], async (step, detail) => {
+      return run(kind, [first, "Updating your private balance"], async (step, detail, _restep, sent) => {
         if (demo) {
           await sleep(2600);
+          sent();
           step(1);
           await sleep(700);
           demoBal.set({ ...demoBal.get(), [asset.id]: (demoBal.get()[asset.id] ?? 0n) - amount });
@@ -776,7 +799,12 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         if (kind === "pay" && !(await l.isRegistered(s, to))) {
           throw new Error("That address has no Gloam private account. Use Cash out to pay any Solana address.");
         }
-        const opts = { onStep: (_step: unknown, label: string) => detail(label) };
+        const opts = {
+          onStep: (st: string, label: string) => {
+            detail(label);
+            if (st === "waiting") sent();
+          },
+        };
         const sig = kind === "pay" ? await l.payPrivately(s, to, asset, amount, opts) : await l.cashOut(s, to, asset, amount, opts);
         step(1);
         setBalancesState(l.ringsBalances(s));
@@ -793,6 +821,52 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       });
     },
     [run, demo, readPublic, demoBal]
+  );
+
+  const quoteSend = useCallback(
+    async (asset: RingsAsset, to: string, amount: bigint): Promise<PublicSendQuote> => {
+      const from = main?.account.address;
+      if (!from) throw new Error("Connect a wallet first.");
+      const [ps, l] = await Promise.all([import("@/lib/solanaRings/publicSend"), demo ? null : lib()]);
+      if (demo || !l) {
+        const opensAccount = Boolean(asset.mint);
+        const units = ps.sendUnits(asset, opensAccount);
+        const priority = ps.sendPriorityFee(null, units);
+        return { asset, from: from as never, to: to as never, amount, recipientExists: true, opensAccount, units, priority, cost: ps.publicSendCost({ priority, opensAccount, asset }), lamports: walletBalances?.sol ?? 0n };
+      }
+      return l.quotePublicSend(from as never, asset, to as never, amount);
+    },
+    [main, demo, walletBalances]
+  );
+
+  const sendPublic = useCallback(
+    (q: PublicSendQuote) => {
+      const name = main?.wallet.name ?? "your wallet";
+      return run("send", [`Confirm in ${name}`, "Sending on Solana"], async (step, detail, _restep, sent) => {
+        if (demo) {
+          await sleep(1200);
+          step(1);
+          sent();
+          await sleep(1400);
+          setWalletBalances((w) => (w ? { ...w, [q.asset.id]: (w[q.asset.id] ?? 0n) > q.amount ? (w[q.asset.id] ?? 0n) - q.amount : 0n } : w));
+          return demoSig();
+        }
+        const m = main;
+        if (!m) throw new Error("Connect a wallet first.");
+        const l = await lib();
+        hook.current = { ask: () => step(0), answer: () => step(1) };
+        const sig = await l.sendFromWallet(m, q, network, {
+          onStep: (st, label) => {
+            detail(label);
+            if (st === "waiting") sent();
+          },
+        });
+        step(1);
+        void readPublic();
+        return sig;
+      });
+    },
+    [main, run, demo, network, readPublic]
   );
 
   const pay = useCallback((to: string, asset: RingsAsset, amount: bigint) => spend("pay", to, asset, amount), [spend]);
@@ -979,6 +1053,8 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       add,
       pay,
       cashOut,
+      quoteSend,
+      sendPublic,
       makeLink,
       readLink,
       readLinks,
@@ -989,7 +1065,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       setBalances,
       payroll,
     }),
-    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, add, pay, cashOut, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, setBalances, payroll]
+    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, add, pay, cashOut, quoteSend, sendPublic, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, setBalances, payroll]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

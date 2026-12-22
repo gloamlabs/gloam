@@ -20,6 +20,7 @@ import {
   relayTransfer,
   relayUnshield,
   relayMove,
+  relayMoveExit,
   relayShortAddress,
   vaultNetwork,
   relayVaultSwap,
@@ -43,7 +44,7 @@ export async function GET() {
  * Submit an already-proven private action through the Gloam relay.
  * The body is JSON, sent as it is or gzipped (Content-Encoding: gzip), up to
  * RELAY_MAX_BODY before and after decompression (lib/relay/body).
- * Body: { chainId, action: "transfer" | "unshield" | "memo" | "swap" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit", ...args }
+ * Body: { chainId, action: "transfer" | "unshield" | "memo" | "swap" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit" | "move" | "moveExit", ...args }
  * Returns { ok: true, hash } as soon as the transaction is sent; the client
  * waits for the receipt itself. A transfer also returns `memoTicket` for its
  * payment (commitments[0]), null when the relay has no memo secret: sent back
@@ -142,6 +143,10 @@ export async function POST(req: Request) {
         break;
       case "move":
         hash = await relayMove(net, body, requester);
+        break;
+      case "moveExit":
+        // a move through the router with an exit, stuck at its escrow: its money to the address its exit key signed for
+        hash = await relayMoveExit(net, body, requester);
         break;
       case "gas-station":
         hash = await relayGasStation(net, body, requester);

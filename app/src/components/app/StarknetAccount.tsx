@@ -74,7 +74,8 @@ export type StarknetBringInPlan =
  * money between networks also has its `route`: the stops, and where the money
  * is at each step (RouteStream draws it).
  */
-export type StarknetTask = { kind: StarknetTaskKind; steps: string[]; at: number; detail?: string; route?: StarknetRoute };
+/** A wait under way. `sent`: the relay has taken it (a transaction hash), so the page can say Sent while Starknet confirms; never before. */
+export type StarknetTask = { kind: StarknetTaskKind; steps: string[]; at: number; detail?: string; route?: StarknetRoute; sent?: boolean };
 export type StarknetRoute = { stops: RouteStop[]; where: number[] };
 
 type ActivityRecordInput = Parameters<typeof import("@/lib/starknetPrivacy/activity").activityRecord>[0];
@@ -491,14 +492,29 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
   }, [session, on, readBalances]);
 
   const run = useCallback(
-    async <T,>(kind: StarknetTaskKind, work: (step: (at: number, detail?: string) => void) => Promise<T>, named?: string[], route?: StarknetRoute): Promise<T | null> => {
+    async <T,>(
+      kind: StarknetTaskKind,
+      work: (step: (at: number, detail?: string) => void, sent: () => void) => Promise<T>,
+      named?: string[],
+      route?: StarknetRoute
+    ): Promise<T | null> => {
       if (busy.current) return null;
       busy.current = true;
       setError(null);
       const steps = named ?? (kind === "refresh" ? ["Reading your balance"] : STEPS[kind]);
-      setTask({ kind, steps, at: 0, route });
+      let current: StarknetTask = { kind, steps, at: 0, route };
+      setTask(current);
       try {
-        return await work((at, detail) => setTask({ kind, steps, at: Math.min(at, steps.length - 1), detail, route }));
+        return await work(
+          (at, detail) => {
+            current = { ...current, at: Math.min(at, steps.length - 1), detail };
+            setTask(current);
+          },
+          () => {
+            current = { ...current, sent: true };
+            setTask(current);
+          }
+        );
       } catch (e) {
         setError({ kind, message: say(e) });
         return null;
@@ -578,7 +594,15 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       const s = session;
       const t = token;
       if (!s || !t) return null;
-      const hash = await run(kind, (step) => work(s, t, step));
+      const hash = await run(kind, async (step, sent) => {
+        // the relay took it: the page says Sent while Starknet confirms (session onSent)
+        s.onSent = sent;
+        try {
+          return await work(s, t, step);
+        } finally {
+          s.onSent = null;
+        }
+      });
       // The relay as the move last read it (a new fee, a pause), and the balances after it,
       // whether it went through or not: a move that failed late may still have landed.
       // Read behind the result: the success shows as soon as the move is done, not after these reads.

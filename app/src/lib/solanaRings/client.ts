@@ -26,6 +26,7 @@
  *    visits as a snapshot sealed with the account's viewing key.
  */
 import {
+  AccountRole,
   appendTransactionMessageInstructions,
   compileTransaction,
   createTransactionMessage,
@@ -932,6 +933,209 @@ async function withdraw(s: RingsSession, to: string, asset: RingsAsset, amount: 
     }),
     opts
   );
+}
+
+// ------------------------------------------------------------------ public send (lib/solanaRings/publicSend)
+
+/**
+ * A public send as the page shows it before it goes: where, what, whether it
+ * opens the recipient's token account (or pays a new address in SOL), and what
+ * it costs the wallet in SOL. Read just before, through Gloam's RPC proxy.
+ */
+export type PublicSendQuote = {
+  asset: RingsAsset;
+  from: Address;
+  to: Address;
+  amount: bigint;
+  /** The recipient's address holds an account already (a wallet that has been used). */
+  recipientExists: boolean;
+  /** A token send that opens the recipient's token account (and pays its rent). */
+  opensAccount: boolean;
+  units: number;
+  priority: bigint;
+  /** Lamports: the network fee, the rent of a token account it opens, and the two together. */
+  cost: { network: bigint; rent: bigint; total: bigint };
+  /** The wallet's SOL now, in lamports. */
+  lamports: bigint;
+};
+
+export const SEND_FAILED = "That didn't go through on Solana, and nothing moved. Try again.";
+export const SEND_NOT_CONFIRMED = "Solana hasn't confirmed it yet. Check the wallet's balance in a minute before you send again.";
+export const SEND_DIDNT_LAND = "Solana didn't take it, twice, and nothing moved. Try again in a minute.";
+
+/**
+ * Read what a send of `amount` of `asset` from `from` to `to` needs: whether
+ * `to` is a wallet (a token account, a mint or a program is refused, and
+ * Solana not answering stops it: lib/solanaRecipient), whether the
+ * recipient's token account is there, the wallet's SOL, and the fee at the
+ * network's price now.
+ */
+export async function quotePublicSend(from: Address, asset: RingsAsset, to: Address, amount: bigint): Promise<PublicSendQuote> {
+  const [{ SOLANA_WALLET_CHECK_MESSAGE, solanaNotAWallet }, ps] = await Promise.all([import("@/lib/solanaRecipient"), import("./publicSend")]);
+  const ata = asset.mint ? await associatedTokenAccount(to, asset) : null;
+  const addresses = [to, from, ...(ata ? [ata] : [])];
+  const [read, status] = await Promise.all([
+    proxyRpc<{ value?: unknown }>("getMultipleAccounts", [addresses, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: 0 } }]).catch(() => null),
+    relayStatus(),
+  ]);
+  const seen = Array.isArray(read?.value) && read.value.length === addresses.length ? (read.value as ({ owner?: unknown; executable?: unknown; lamports?: unknown } | null)[]) : null;
+  if (!seen) throw new Error(SOLANA_WALLET_CHECK_MESSAGE.unavailable);
+  if (solanaNotAWallet(seen[0])) throw new Error(SOLANA_WALLET_CHECK_MESSAGE.not_a_wallet);
+  const lamportsOf = (a: { lamports?: unknown } | null | undefined) => (typeof a?.lamports === "number" && Number.isSafeInteger(a.lamports) && a.lamports >= 0 ? BigInt(a.lamports) : 0n);
+  const opensAccount = ata ? !seen[2] : false;
+  const units = ps.sendUnits(asset, opensAccount);
+  const priority = ps.sendPriorityFee(status.priorityMicroLamports, units);
+  return {
+    asset,
+    from,
+    to,
+    amount,
+    recipientExists: Boolean(seen[0]),
+    opensAccount,
+    units,
+    priority,
+    cost: ps.publicSendCost({ priority, opensAccount, asset }),
+    lamports: lamportsOf(seen[1]),
+  };
+}
+
+async function associatedTokenAccount(owner: Address, asset: RingsAsset): Promise<Address> {
+  const { getAssociatedTokenAddress } = await import("@heliuslabs/spr/addresses");
+  return getAssociatedTokenAddress(owner, asset.mint as Address, tokenProgram(asset));
+}
+
+/**
+ * The send as an unsigned version 0 transaction, the wallet its fee payer and
+ * only signer: compute budget, the recipient's token account opened when the
+ * quote says so (paid by the wallet), and one transfer. The one shape Gloam's
+ * proxy forwards for it (publicSend isPublicSendWire).
+ */
+export async function buildPublicSend(q: PublicSendQuote, lifetime: { blockhash: string; lastValidBlockHeight: bigint }): Promise<Uint8Array> {
+  const { ATA_PROGRAM, SYSTEM_PROGRAM, sendUnitPrice } = await import("./publicSend");
+  const ixs: Instruction[] = [
+    { programAddress: COMPUTE_BUDGET, data: Uint8Array.of(2, ...u32le(q.units)) },
+    { programAddress: COMPUTE_BUDGET, data: Uint8Array.of(3, ...u64le(sendUnitPrice(q.priority, q.units))) },
+  ];
+  if (q.asset.mint) {
+    const mint = q.asset.mint as Address;
+    const program = tokenProgram(q.asset);
+    const [source, destination] = await Promise.all([associatedTokenAccount(q.from, q.asset), associatedTokenAccount(q.to, q.asset)]);
+    if (q.opensAccount) {
+      ixs.push({
+        programAddress: ATA_PROGRAM as Address,
+        accounts: [
+          { address: q.from, role: AccountRole.WRITABLE_SIGNER },
+          { address: destination, role: AccountRole.WRITABLE },
+          { address: q.to, role: AccountRole.READONLY },
+          { address: mint, role: AccountRole.READONLY },
+          { address: SYSTEM_PROGRAM as Address, role: AccountRole.READONLY },
+          { address: program, role: AccountRole.READONLY },
+        ],
+        data: Uint8Array.of(1),
+      });
+    }
+    ixs.push({
+      programAddress: program,
+      accounts: [
+        { address: source, role: AccountRole.WRITABLE },
+        { address: mint, role: AccountRole.READONLY },
+        { address: destination, role: AccountRole.WRITABLE },
+        { address: q.from, role: AccountRole.READONLY_SIGNER },
+      ],
+      data: Uint8Array.of(12, ...u64le(q.amount), q.asset.decimals),
+    });
+  } else {
+    ixs.push({
+      programAddress: SYSTEM_PROGRAM as Address,
+      accounts: [
+        { address: q.from, role: AccountRole.WRITABLE_SIGNER },
+        { address: q.to, role: AccountRole.WRITABLE },
+      ],
+      data: Uint8Array.of(...u32le(2), ...u64le(q.amount)),
+    });
+  }
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(q.from, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime as never, m),
+    (m) => appendTransactionMessageInstructions(ixs, m),
+  );
+  return encodeTx(compileTransaction(message as never) as Transaction);
+}
+
+/**
+ * Send it: the wallet signs (and sends, if it only signs and sends), Gloam's
+ * proxy sends what it signed, and the page waits on Solana. A send Solana
+ * dropped (its blockhash expired, never seen) is built again and the wallet
+ * asked once more: it could never land, so nothing goes twice. A send that
+ * came back refused, or with no answer, is looked for on Solana until its
+ * blockhash expires before the page says it didn't go.
+ */
+export async function sendFromWallet(
+  main: { wallet: SolanaWallet; account: SolanaAccount },
+  q: PublicSendQuote,
+  network: RingsNetwork = SOLANA_RINGS_NETWORK,
+  opts: StepOptions = {}
+): Promise<string> {
+  let signature = "";
+  const r = await landWithOneResend<Uint8Array>({
+    build: async () => {
+      const lt = await proxyRpc<{ value?: { blockhash?: string; lastValidBlockHeight?: number } }>("getLatestBlockhash", [{ commitment: "confirmed" }]);
+      const v = lt.value;
+      if (!v?.blockhash || typeof v.lastValidBlockHeight !== "number") throw new Error("Solana is slow to answer. Try again.");
+      return buildPublicSend(q, { blockhash: v.blockhash, lastValidBlockHeight: BigInt(v.lastValidBlockHeight) });
+    },
+    sendAndWait: async (wire) => {
+      const out = await signOrSendSolana(main.wallet, main.account, wire, walletChain(network));
+      let deps: LandingDeps;
+      if ("sent" in out) {
+        signature = getBase58Decoder().decode(out.sent);
+        deps = { ...landingDeps(signature, blockhashOfWire(wire), null), graceMs: WALLET_SENT_GRACE_MS };
+      } else {
+        signature = signatureOfWire(out.signed) ?? "";
+        if (!signature) throw new Error(`${main.wallet.name} didn't sign it.`);
+        const signed = b64(out.signed);
+        tell(opts, "sending");
+        const refused = await sendSigned(signed, network).then(
+          () => null,
+          (e: unknown) => (e instanceof Error ? e : new Error(SEND_FAILED))
+        );
+        deps = landingDeps(signature, blockhashOfWire(out.signed), signed);
+        if (refused) {
+          // Not a no: a send whose answer was lost may be on its way, and the second try then reads as
+          // refused. Only the chain can say it never went, so nobody is told to try again before that.
+          const r = await awaitLanding(deps);
+          if (r.state === "dropped") throw refused;
+          return r;
+        }
+      }
+      tell(opts, "waiting");
+      return awaitLanding(deps);
+    },
+    onResend: () => tell(opts, "confirm_again", main.wallet.name),
+  });
+  if (r.state === "landed") return signature;
+  if (r.state === "failed") throw new Error(SEND_FAILED);
+  if (r.state === "unknown") throw new Error(SEND_NOT_CONFIRMED);
+  throw new Error(SEND_DIDNT_LAND);
+}
+
+/**
+ * Send what the wallet signed through Gloam's proxy. A wallet that added its
+ * own instruction makes a transaction the proxy won't forward; on mainnet it
+ * then goes the way a bridge payment does (/api/bridge/solana-send), which
+ * says plainly when Solana refuses it.
+ */
+async function sendSigned(signed: string, network: RingsNetwork): Promise<void> {
+  try {
+    await proxyRpc<string>("sendTransaction", [signed, { encoding: "base64" }]);
+    return;
+  } catch (e) {
+    if (network !== "mainnet") throw e;
+  }
+  const res = await fetch("/api/bridge/solana-send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tx: signed }) });
+  const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
+  if (!json?.ok) throw new Error(json?.error?.message ?? "Couldn't send it to Solana. Try again.");
 }
 
 // ------------------------------------------------------------------ claim links (lib/solanaRings/claim, claimLink)

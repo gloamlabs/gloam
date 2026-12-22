@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**`gloam_move_exit`: a way out for a move that can't land.** Only on a network with a move router with an exit (GloamVaultMigrate2, the SDK's `router2`), which none has yet; until then nothing changes.
+
+- New moves go through that router with a one-time exit key made from the new note's secret, kept on the note (`movedFrom.router`, `movedFrom.exitKey`, and the block the move was built at).
+- `gloam_move_to_new_vault` reports a move whose money waits at its escrow but can't land (the new vault won't take it, or the old vault's fee rose) as `stuck`, and sends no finish that can only revert.
+- `gloam_move_exit` sends that money to one 0x address, through the relay or the agent's wallet. It is public. It counts against the spending limits in full, with the address as the recipient, under the `move` tool. Without `to` it says what waits and sends nothing.
+
 ## 0.18.0 (21 December 2026)
 
 **New MCP Registry name: `trade.gloam/gloam`.** It is proven by gloam.trade, so it no longer depends on a GitHub account. The listing under `io.github.cryptoduke01/gloam` stays for older versions and points here.

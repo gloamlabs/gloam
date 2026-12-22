@@ -458,6 +458,8 @@ function networkView(key: NetworkKey, origin: string) {
       ? {
           oldVault: { pool: n.legacyVault.pool, deployBlock: n.legacyVault.deployBlock.toString(), proofSystem: n.legacyVault.proofSystem },
           moveRouter: n.moveRouter,
+          // the move router with an exit (GloamVaultMigrate2); null until it is deployed
+          moveRouter2: n.moveRouter2,
         }
       : {}),
     paymentMessageBoard: n.payMemo?.address ?? null,

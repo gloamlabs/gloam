@@ -1282,7 +1282,14 @@ export function cashOutTargetProblem(to: string, net: CashOutTargetNetwork): str
   // The post-quantum swap routers too, whether or not swaps run through them yet: each is at its
   // pinned address on that chain either way (GodwinXbt, 17 December 2026: Base's and Ethereum's passed).
   const pqSwap = VAULT_SWAP_PQ_ADDRESS[net.chainId];
-  const routers = [...(VAULT_SWAP_ROUTERS[net.chainId] ?? []), ...(pq?.router ? [pq.router] : []), ...(pqSwap ? [pqSwap] : []), ...(net.routers ?? [])];
+  // both move routers: the first, and the one with an exit once it is filled in (PQ_VAULTS router2)
+  const routers = [
+    ...(VAULT_SWAP_ROUTERS[net.chainId] ?? []),
+    ...(pq?.router ? [pq.router] : []),
+    ...(pq?.router2 ? [pq.router2] : []),
+    ...(pqSwap ? [pqSwap] : []),
+    ...(net.routers ?? []),
+  ];
   if (routers.some(isTarget)) return CASH_OUT_TO_ROUTER_MESSAGE;
   const tokens = [...(known?.assets ?? []).map((a) => a.address), ...(UNLISTED_TOKENS[net.chainId] ?? []), ...(net.tokens ?? [])];
   return tokens.some(isTarget) ? CASH_OUT_TO_TOKEN_MESSAGE : null;

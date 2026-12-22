@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**A way out for a move that can't land (the move router with an exit, GloamVaultMigrate2).** Not deployed yet: `PQ_VAULTS` has a `router2` slot next to each network's `router`, null everywhere, and with it null nothing changes (moves go through the first router, as before).
+
+- `buildVaultMove({ withExit: true })` names the move's exit key (`moveExitAccount(newNoteSecret)`: keccak256 of `"gloam.vault-migrate.exit-key.v1"` and the new note's secret), so the exit key comes back from the note alone. `moveRouterFor(chainId)` picks the router (with an exit when `router2` is set). `buildVaultMoveFinish` takes the move's `exitKey`.
+- `readMoveEscrow` says whether a move's money waits (exitable) and whether it can still land (finishable). `findMoveUnshieldTx` finds the unshield that paid the escrow.
+- `buildVaultMoveExit` signs `moveExitDigest(chainId, router, escrow, recipient)` with the exit key and builds the router's `exit` call; `relayVaultMoveExit` sends it through the relay. It refuses, before signing, every address the router refuses (`moveExitRecipientProblem`: the escrow, the router, either vault, the asset, GloamProofStage) and any a cash out would lose. The money arrives at the address in the clear.
+- `VAULT_MOVE_ROUTER2_ABI`; `relayVaultMove` names the router and exit key for a move through the new router.
+
 ## 0.17.0 (21 December 2026)
 
 **Never approve `GloamProofStage` or send it funds.** Its `forward()` makes any call for anyone, so whatever it holds or may pull is anyone's. Every builder now refuses `PROOF_STAGE_ADDRESS` as `poolAddress` before it proves (`PROOF_STAGE_NOT_A_VAULT_MESSAGE`), `isProofStage(address)` is exported, and a new self-test checks that no SDK flow sends tokens to the stage or approves it. The README says so where the stage is described.

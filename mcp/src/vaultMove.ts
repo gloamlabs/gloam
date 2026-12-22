@@ -27,24 +27,40 @@
  *
  * It goes through the relay when one is set (GLOAM_USE_RELAY=1 or
  * GLOAM_RELAY_URL), else from the agent's wallet.
+ *
+ * Once a network has a move router with an exit (moveRouter2, GloamVaultMigrate2;
+ * null everywhere until it is deployed), new moves go through it with a one-time
+ * exit key made from the fresh note's secret, kept on the note (movedFrom). A move
+ * of it whose money waits at its escrow but can't land in the new vault (the vault
+ * no longer takes it, or the old vault's fee rose past what the new note expects)
+ * is "stuck", and gloam_move_exit sends that money to one address, in the clear.
+ * An exit counts against the spending limits in full, with its address as the
+ * recipient: the money leaves this server's notes.
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { erc20Abi, formatUnits, type Address, type Hex, type PublicClient } from "viem";
+import { erc20Abi, formatUnits, getAddress, isAddress, type Address, type Hex, type PublicClient } from "viem";
 import {
   NATIVE_ASSET,
   GloamRelayError,
   RELAY_MAYBE_SENT,
   VAULT_MOVE_ROUTER_ABI,
+  VAULT_MOVE_ROUTER2_ABI,
   assertDepositAllowed,
   assertDepositWithinLiveLimit,
   buildVaultMove,
+  buildVaultMoveExit,
   buildVaultMoveFinish,
+  findMoveUnshieldTx,
+  isMoveWithExit,
   moveAmount,
   readCashOutFeeBps,
+  readMoveEscrow,
+  type MoveEscrowKey,
   type Prover,
   type RelayOptions,
   type VaultMove,
+  type VaultMoveExit,
 } from "@gloamtrade/sdk";
 import { isHeld, noteView, type NoteStore, type StoredNote } from "./noteStore.js";
 import type { Spend } from "./policy.js";
@@ -74,6 +90,7 @@ export interface MoveToolContext {
   syncTree: PoolTree;
   relayUrl: () => string;
   relayMove: (chainId: number, call: VaultMove["call"], opts: RelayOptions) => Promise<Hex>;
+  relayMoveExit: (exit: VaultMoveExit["relay"], opts: RelayOptions) => Promise<Hex>;
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -87,7 +104,7 @@ export type MoveOutcome = {
   note: string;
   symbol: string;
   amount: string;
-  status: "moved" | "finished" | "sent" | "retired" | "held" | "refused" | "failed";
+  status: "moved" | "finished" | "sent" | "retired" | "held" | "refused" | "failed" | "stuck";
   /** What lands in the new vault (after the old vault's fee). */
   arrives?: string;
   /** What the old vault keeps: the part that counts against the spending limits. */
@@ -122,9 +139,8 @@ function movesInFlight(store: NoteStore, net: McpNetwork): StoredNote[] {
     );
 }
 
-/** The fee the old vault keeps from `amount` right now, matched to what the router says arrives. */
-async function moveFee(client: ChainClient, net: McpNetwork, old: McpNetwork, amount: bigint): Promise<{ feeBps: number; out: bigint }> {
-  const router = net.moveRouter!;
+/** The fee the old vault keeps from `amount` right now, matched to what `router` says arrives (both routers answer arrivalFor alike). */
+async function moveFee(client: ChainClient, router: Address, old: McpNetwork, amount: bigint): Promise<{ feeBps: number; out: bigint }> {
   const out = await client.readContract({ address: router, abi: VAULT_MOVE_ROUTER_ABI, functionName: "arrivalFor", args: [amount] });
   if (out === amount) return { feeBps: 0, out };
   const feeBps = await readCashOutFeeBps(client as Parameters<typeof readCashOutFeeBps>[0], old.pool);
@@ -132,24 +148,45 @@ async function moveFee(client: ChainClient, net: McpNetwork, old: McpNetwork, am
   return { feeBps, out };
 }
 
+/** router.escrowFor: the first router's from five fields, the router with an exit's with the move's exit key too. */
 function escrowReader(client: ChainClient, router: Address) {
-  return (key: { nullifier: Hex; asset: Address; amountIn: bigint; commitment: Hex; amountOut: bigint }) =>
-    client.readContract({
-      address: router,
-      abi: VAULT_MOVE_ROUTER_ABI,
-      functionName: "escrowFor",
-      args: [key.nullifier, key.asset, key.amountIn, key.commitment, key.amountOut],
-    }) as Promise<Address>;
+  return (key: MoveEscrowKey) =>
+    (key.exitKey
+      ? client.readContract({
+          address: router,
+          abi: VAULT_MOVE_ROUTER2_ABI,
+          functionName: "escrowFor",
+          args: [key.nullifier, key.asset, key.amountIn, key.commitment, key.amountOut, key.exitKey],
+        })
+      : client.readContract({
+          address: router,
+          abi: VAULT_MOVE_ROUTER_ABI,
+          functionName: "escrowFor",
+          args: [key.nullifier, key.asset, key.amountIn, key.commitment, key.amountOut],
+        })) as Promise<Address>;
+}
+
+/** A move made through the router with an exit: its router and exit key, from the note (null for a move through the first router). */
+export function moveExitOf(n: StoredNote, net: McpNetwork): { router: Address; exitKey: Address } | null {
+  const m = n.movedFrom;
+  if (!m?.exitKey || !m.router || !net.moveRouter2 || !same(m.router, net.moveRouter2)) return null;
+  return { router: net.moveRouter2, exitKey: m.exitKey };
+}
+
+const STUCK_MESSAGE = "Its money waits at the move's escrow and can't land in the new vault. Take it out to an address with gloam_move_exit (public).";
+
+/** What a move's escrow holds of `asset`. */
+function escrowHolds(client: ChainClient, escrow: Address, asset: Address): Promise<bigint> {
+  return same(asset, NATIVE_ASSET)
+    ? client.getBalance({ address: escrow })
+    : client.readContract({ address: asset, abi: erc20Abi, functionName: "balanceOf", args: [escrow] });
 }
 
 /** Whether the move's escrow still waits with at least `amount`: not opened yet (no code) and funded. */
 async function escrowWaits(client: ChainClient, escrow: Address, asset: Address, amount: bigint): Promise<"waits" | "opened" | "empty"> {
   const code = await client.getCode({ address: escrow });
   if (code && code !== "0x") return "opened";
-  const held = same(asset, NATIVE_ASSET)
-    ? await client.getBalance({ address: escrow })
-    : await client.readContract({ address: asset, abi: erc20Abi, functionName: "balanceOf", args: [escrow] });
-  return held >= amount ? "waits" : "empty";
+  return (await escrowHolds(client, escrow, asset)) >= amount ? "waits" : "empty";
 }
 
 export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void {
@@ -160,7 +197,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
     {
       title: "Move to the new vault",
       description:
-        "Move this server's notes from a network's old vault to its new vault, which checks post-quantum proofs. Name one note, or pass all: true to move every note in the old vault on the network; with neither, nothing moves and the answer lists the notes. Each note moves whole in one transaction to a fresh note with a new secret (kept here before anything is sent); the old vault keeps its cash-out fee on the way out. Goes through the spending limits: refused while limits are unset, invalid or expired, or when the owner lists tools without \"move\"; the fee counts against the asset's caps and the rest stays this server's. Every move is in the spending log. Returns each note's outcome: moved, held (the new vault does not take it now), refused (the limits), retired (empty or already spent) or failed (nothing moved, try again). Goes through the Gloam relay when GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL is set, else from the agent's wallet. Also finishes a move whose old note was spent without its deposit.",
+        "Move this server's notes from a network's old vault to its new vault, which checks post-quantum proofs. Name one note, or pass all: true to move every note in the old vault on the network; with neither, nothing moves and the answer lists the notes. Each note moves whole in one transaction to a fresh note with a new secret (kept here before anything is sent); the old vault keeps its cash-out fee on the way out. Goes through the spending limits: refused while limits are unset, invalid or expired, or when the owner lists tools without \"move\"; the fee counts against the asset's caps and the rest stays this server's. Every move is in the spending log. Returns each note's outcome: moved, held (the new vault does not take it now), refused (the limits), retired (empty or already spent), failed (nothing moved, try again) or stuck (a move whose money waits at its escrow and can't land: gloam_move_exit takes it out). Goes through the Gloam relay when GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL is set, else from the agent's wallet. Also finishes a move whose old note was spent without its deposit.",
       inputSchema: {
         network: ctx.networkArg("Which network to move on:"),
         note: z.string().optional().describe("One note's handle. Give this or all: true."),
@@ -177,7 +214,9 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
       if (!net.moveRouter) {
         return text({ status: "not_open", network: net.key, message: `Moving is not open on ${describeNetwork(net)} yet.` });
       }
-      const router = net.moveRouter;
+      // new moves go through the router with an exit once the network has one, else through the first router as before
+      const router = net.moveRouter2 ?? net.moveRouter;
+      const withExit = net.moveRouter2 !== null;
       const opened = ctx.openStore();
       if (!opened.ok) return text({ status: "error", error: opened.error });
       const store = opened.store;
@@ -238,7 +277,11 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           hash = relay
             ? await ctx.relayMove(net.chainId, call, { url: relay })
             : await walletSend(signer!, (wallet) =>
-                wallet.writeContract({ address: router, abi: VAULT_MOVE_ROUTER_ABI, functionName: "migrate", args: call.args } as Parameters<typeof wallet.writeContract>[0])
+                wallet.writeContract(
+                  (isMoveWithExit(call.args)
+                    ? { address: call.to, abi: VAULT_MOVE_ROUTER2_ABI, functionName: "migrate", args: call.args }
+                    : { address: call.to, abi: VAULT_MOVE_ROUTER_ABI, functionName: "migrate", args: call.args }) as Parameters<typeof wallet.writeContract>[0]
+                )
               );
         } catch (e) {
           const maybe = relay ? !(e instanceof GloamRelayError) || RELAY_MAYBE_SENT.has(e.code) : e instanceof WalletSendUnclear;
@@ -272,12 +315,35 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           if (!(await reads.spent(f.movedFrom!.nullifier))) continue; // its old note is still there: moved below, or by a refresh
           const amountIn = BigInt(f.movedFrom!.amountIn);
           const out = BigInt(f.amountWei);
-          const escrow = await escrowReader(client, router)({ nullifier: f.movedFrom!.nullifier, asset: f.asset, amountIn, commitment: f.commitment, amountOut: out });
+          // the move's own router: the one with an exit for a move made through it, else the first
+          const exit = moveExitOf(f, net);
+          if (f.movedFrom!.exitKey && !exit) {
+            outcomes.push({ ...base, status: "failed", reason: "This move went through a move router this version does not know. Update the Gloam MCP and try again." });
+            continue;
+          }
+          const fRouter = exit?.router ?? net.moveRouter;
+          const key: MoveEscrowKey = { nullifier: f.movedFrom!.nullifier, asset: f.asset, amountIn, commitment: f.commitment, amountOut: out, ...(exit ? { exitKey: exit.exitKey } : {}) };
+          const escrow = await escrowReader(client, fRouter)(key);
           const state = await escrowWaits(client, escrow, f.asset, out);
+          if (exit && state === "empty" && (await escrowHolds(client, escrow, f.asset)) > 0n) {
+            // some of it waits, less than the new note: the old vault's fee rose after the move was made
+            outcomes.push({ ...base, status: "stuck", reason: STUCK_MESSAGE });
+            continue;
+          }
           if (state !== "waits") {
-            // Spent by another move of the same note (or opened already): this one can never land.
+            // Spent by another move of the same note (or opened already: landed, or taken out): this one can never land.
             if (f.status !== "dead") tryStore(() => void store.markDead(f.handle));
             continue;
+          }
+          if (exit) {
+            // the new vault must still take it, or the finish can only revert: then the exit is the way out
+            try {
+              assertDepositAllowed(net.chainId, f.asset, out);
+              await assertDepositWithinLiveLimit(client as Parameters<typeof assertDepositWithinLiveLimit>[0], net.chainId, f.asset, out, net.pool);
+            } catch (e) {
+              outcomes.push({ ...base, status: "stuck", reason: `The new vault does not take it now (${errMsg(e)}). ${STUCK_MESSAGE}` });
+              continue;
+            }
           }
           // Checked and logged, not counted: the fee was counted when the old note was spent.
           const gate = authorizeSpend(spendOf(f, out), ctx.env, Date.now(), { counts: false, relay: Boolean(relay), detail: `finishing the move of ${f.handle} to the new vault` });
@@ -287,12 +353,13 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           }
           finishGate = gate;
           const fin = await buildVaultMoveFinish({
-            router,
+            router: fRouter,
             nullifier: f.movedFrom!.nullifier,
             asset: f.asset,
             amountIn,
             fresh: { secretHex: f.secret, amount: out },
             proveShield: await ctx.shieldProver(net),
+            ...(exit ? { exitKey: exit.exitKey } : {}),
           });
           const sent = await send(fin.call, gate);
           settleSpend(gate, sent.ok ? "sent" : "reverted", { hash: sent.hash });
@@ -301,7 +368,14 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           outcomes.push(
             sent.ok
               ? { ...base, status: "finished", hash: sent.hash, newNote: noteView(store.get(f.handle) ?? f) }
-              : { ...base, status: "failed", hash: sent.hash, reason: "The finish reverted. The money still waits for this note; try again." }
+              : {
+                  ...base,
+                  status: "failed",
+                  hash: sent.hash,
+                  reason: exit
+                    ? "The finish reverted. The money still waits for this note; try again, or take it out to an address with gloam_move_exit (public)."
+                    : "The finish reverted. The money still waits for this note; try again.",
+                }
           );
         } catch (e) {
           const maybe = e instanceof MoveSendError && e.maybeSent;
@@ -334,7 +408,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             outcomes.push({ ...base, status: "retired", reason: "Already moved or spent." });
             continue;
           }
-          const { feeBps, out } = await moveFee(client, net, old, amount);
+          const { feeBps, out } = await moveFee(client, router, old, amount);
           feeShown = feeBps;
           if (out <= 0n) {
             outcomes.push({ ...base, status: "retired", reason: "Holds less than the old vault's fee, so nothing would arrive." });
@@ -362,6 +436,8 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
           reserved = true;
           const path = await (await ctx.syncTree(client, poolTreeParams(old))).pathForCommitment(n.commitment);
           if (!path) throw new Error("Not in the vault yet. Wait for it to confirm, then try again.");
+          // where an exit would look for this move's unshield: it can't land before the proof is made
+          const fromBlock = withExit ? await client.getBlockNumber().catch(() => null) : null;
           const mv = await buildVaultMove({
             router,
             secretHex: n.secret,
@@ -372,6 +448,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             escrowFor: escrowReader(client, router),
             proveUnshield: await ctx.unshieldProver(old),
             proveShield: await ctx.shieldProver(net),
+            withExit,
           });
           // The fresh note before anything is sent: once the old note's proof is out, only it can take the money.
           fresh = store.add({
@@ -389,7 +466,12 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
             pending: "create",
             origin: "move",
             createdTx: null,
-            movedFrom: { nullifier: mv.nullifier, amountIn: amount.toString() },
+            movedFrom: {
+              nullifier: mv.nullifier,
+              amountIn: amount.toString(),
+              // a move through the router with an exit: its router and exit key, so a stuck one can be taken out
+              ...(mv.exitKey ? { router, exitKey: mv.exitKey, ...(fromBlock !== null ? { fromBlock: fromBlock.toString() } : {}) } : {}),
+            },
             label: `moved from ${n.handle}`,
           });
           sending = true;
@@ -435,7 +517,7 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
       }
 
       const moved = outcomes.filter((o) => o.status === "moved" || o.status === "finished").length;
-      const left = outcomes.filter((o) => o.status === "failed" || o.status === "sent" || o.status === "held" || o.status === "refused").length;
+      const left = outcomes.filter((o) => o.status === "failed" || o.status === "sent" || o.status === "held" || o.status === "refused" || o.status === "stuck").length;
       return text({
         status: left ? (moved ? "partly_moved" : "not_moved") : "moved",
         network: net.key,
@@ -445,6 +527,164 @@ export function registerMoveTool(server: McpServer, ctx: MoveToolContext): void 
         limits: "Each move's fee counts against this agent's spending limits for the asset; the rest stays this server's. Every move is in the spending log (gloam_get_spending_report).",
         privacy:
           "A move is public in its amount: the old vault shows that much leaving and the new vault a deposit of what arrived, in one transaction. The new note has a fresh secret, so its later spends do not link back to the move.",
+      });
+    }
+  );
+  server.registerTool(
+    "gloam_move_exit",
+    {
+      title: "Take out a stuck move",
+      description:
+        "Take out the money of a move to the new vault that can't land: its old note is spent and its money waits at the move's escrow, but the new vault won't take it (gloam_move_to_new_vault reports it as stuck). Sends everything the escrow holds to one 0x address you give, signed with the move's own exit key. Only for moves made through a move router with an exit. Public: the address and the amount show on chain next to the move, for good. Goes through the spending limits like a payment: the whole amount counts against the asset's caps and the address is checked as a recipient; \"move\" must be among the owner's tools. Without `to`, nothing is sent and the answer says what waits. Through the Gloam relay when GLOAM_USE_RELAY=1 or GLOAM_RELAY_URL is set, else from the agent's wallet.",
+      inputSchema: {
+        network: ctx.networkArg("Which network the move is on:"),
+        note: z.string().describe("The move's new note handle (gloam_list_notes shows it), or the old note's it moved."),
+        to: z.string().optional().describe("The 0x address the waiting money goes to. Public. Leave out to see what waits first."),
+      },
+    },
+    async ({ network, note, to }) => {
+      const net = networkByKey(network);
+      const old = oldVaultNetwork(net);
+      if (!old || !net.moveRouter2) {
+        return text({ status: "not_open", network: net.key, message: `${describeNetwork(net)} has no move router with an exit in this version, so there is nothing to take out.` });
+      }
+      const opened = ctx.openStore();
+      if (!opened.ok) return text({ status: "error", error: opened.error });
+      const store = opened.store;
+      const named = store.get(note);
+      if (!named) return text({ status: "error", error: `There is no note "${note}". Call gloam_list_notes.` });
+      // the move's new note: the one named, or the latest move made of the old note named
+      const fresh =
+        named.origin === "move" && named.movedFrom
+          ? named
+          : store
+              .list()
+              .filter((n) => n.origin === "move" && n.movedFrom && n.chainId === net.chainId && same(n.movedFrom.nullifier, named.nullifier))
+              .at(-1);
+      if (!fresh?.movedFrom || fresh.chainId !== net.chainId) return text({ status: "error", error: `Note ${note} is not part of a move on ${describeNetwork(net)}.` });
+      const exit = moveExitOf(fresh, net);
+      if (!exit) {
+        return text({
+          status: "no_exit",
+          note: fresh.handle,
+          message: "This move went through a move router with no exit. Its money lands with gloam_move_to_new_vault.",
+        });
+      }
+      if (fresh.status === "unspent" || (fresh.status === "pending" && fresh.pending !== "create") || fresh.status === "spent") {
+        return text({ status: "not_stuck", note: fresh.handle, message: "This move landed: its note is in the new vault." });
+      }
+      const client = ctx.client(net);
+      const moved = fresh.movedFrom;
+      const amountIn = BigInt(moved.amountIn);
+      const key: MoveEscrowKey = { nullifier: moved.nullifier, asset: fresh.asset, amountIn, commitment: fresh.commitment, amountOut: BigInt(fresh.amountWei), exitKey: exit.exitKey };
+      let state: Awaited<ReturnType<typeof readMoveEscrow>>;
+      try {
+        state = await readMoveEscrow(client as Parameters<typeof readMoveEscrow>[0], { router: exit.router, oldVault: old.pool, key });
+      } catch (e) {
+        return text({ status: "error", error: `Could not read this move's escrow: ${errMsg(e)}` });
+      }
+      const units = (wei: bigint) => `${formatUnits(wei, fresh.decimals)} ${fresh.symbol}`;
+      if (!state.spent) {
+        return text({ status: "not_stuck", note: fresh.handle, message: "Its old note is not spent, so nothing waits at the escrow. Move it with gloam_move_to_new_vault." });
+      }
+      if (state.opened || state.held === 0n) {
+        if (state.opened && fresh.status !== "dead") tryStore(() => void store.markDead(fresh.handle));
+        return text({ status: "nothing_waiting", note: fresh.handle, message: state.opened ? "This move is over: it landed, or its money was taken out." : "Nothing waits at this move's escrow." });
+      }
+      if (!to) {
+        return text({
+          status: "needs_to",
+          note: fresh.handle,
+          waiting: units(state.held),
+          ...(state.finishable ? { mayStillLand: "The escrow holds the whole note, so gloam_move_to_new_vault may still land it privately. Try that first." } : {}),
+          message: "Nothing sent. Name a 0x address (to) for the waiting money. It is public, next to this move, and goes through the owner's limits.",
+        });
+      }
+      if (!isAddress(to, { strict: false })) return text({ status: "error", error: "to must be a 0x address." });
+      const recipient = getAddress(to);
+      const relay = ctx.relayUrl();
+      const signer = ctx.signer(net);
+      if (!relay && !signer) {
+        return text({ status: "no_signer", note: fresh.handle, message: "Set GLOAM_USE_RELAY=1 to send through the Gloam relay, or GLOAM_AGENT_PRIVATE_KEY to send from the agent's wallet." });
+      }
+
+      // the router's own refusals and a cash out's, before the limits are asked: nothing is signed for an address that would lose it
+      let built: VaultMoveExit;
+      try {
+        built = await buildVaultMoveExit({
+          chainId: net.chainId,
+          router: exit.router,
+          vaults: { from: old.pool, to: net.pool },
+          key,
+          secretHex: fresh.secret,
+          recipient,
+          escrowFor: escrowReader(client, exit.router),
+        });
+      } catch (e) {
+        return text({ status: "refused", note: fresh.handle, error: errMsg(e) });
+      }
+
+      // the whole amount leaves this server's notes for a public address: it counts, and the address is a recipient
+      const gate = authorizeSpend(
+        { tool: "move", network: net.key, chainId: net.chainId, asset: fresh.asset, amountWei: state.held, recipient },
+        ctx.env,
+        Date.now(),
+        { relay: Boolean(relay), detail: `taking ${units(state.held)} out of the move of ${fresh.handle} to ${recipient}` }
+      );
+      if (!gate.ok) return text({ ...gate.refusal, note: fresh.handle });
+
+      let hash: Hex | undefined;
+      try {
+        if (relay) {
+          // the relay asks for the transaction that paid the escrow before it sends anything
+          const fromBlock = moved.fromBlock ? BigInt(moved.fromBlock) : old.deployBlock;
+          const unshieldTx = await findMoveUnshieldTx(client as Parameters<typeof findMoveUnshieldTx>[0], {
+            oldVault: old.pool,
+            nullifier: moved.nullifier,
+            asset: fresh.asset,
+            escrow: built.escrow,
+            fromBlock,
+          });
+          if (!unshieldTx) throw new MoveSendError("The vault's payment to this move's escrow does not show yet. Try again in a minute.", false);
+          hash = await ctx.relayMoveExit({ ...built.relay, unshieldTx }, { url: relay });
+        } else {
+          hash = await walletSend(signer!, (wallet) =>
+            wallet.writeContract({ address: exit.router, abi: VAULT_MOVE_ROUTER2_ABI, functionName: "exit", args: built.call.args } as Parameters<typeof wallet.writeContract>[0])
+          );
+        }
+      } catch (e) {
+        const maybe = e instanceof MoveSendError ? e.maybeSent : relay ? !(e instanceof GloamRelayError) || RELAY_MAYBE_SENT.has(e.code) : e instanceof WalletSendUnclear;
+        const sentHash = e instanceof WalletSendUnclear ? e.hash : undefined;
+        const logWarning = settleSpend(gate, maybe ? "unconfirmed" : "failed", { ...(sentHash ? { hash: sentHash } : {}), reason: errMsg(e) });
+        return text({
+          status: maybe ? "sent" : "failed",
+          note: fresh.handle,
+          ...(sentHash ? { hash: sentHash } : {}),
+          ...(logWarning ? { logWarning } : {}),
+          error: errMsg(e),
+          check: maybe ? "It may have gone out. Call this again in a minute: a finished exit reads as nothing waiting." : "Nothing went out. The money still waits at the move's escrow.",
+        });
+      }
+      const receipt = await client.waitForTransactionReceipt({ hash }).catch(() => null);
+      if (receipt && !relay) gate.gas.add(receipt, signer!.account.address);
+      const ok = receipt?.status === "success";
+      if (ok) {
+        tryStore(() => void store.update(fresh.handle, { status: "spent", spentTx: hash, recheck: false }));
+        const oldNote = store.list().find((n) => n.chainId === net.chainId && same(n.pool, old.pool) && same(n.nullifier, moved.nullifier));
+        if (oldNote && oldNote.status !== "spent") tryStore(() => void store.update(oldNote.handle, { status: "spent", recheck: false }));
+      }
+      const logWarning = settleSpend(gate, ok ? "sent" : receipt?.status === "reverted" ? "reverted" : "unconfirmed", { hash });
+      return text({
+        status: ok ? "exited" : receipt?.status === "reverted" ? "reverted" : "sent",
+        note: fresh.handle,
+        ...(logWarning ? { logWarning } : {}),
+        hash,
+        explorer: `${net.explorer}/tx/${hash}`,
+        via: relay ? "relay" : "wallet",
+        paid: { amount: units(state.held), to: recipient },
+        ...(receipt?.status === "reverted" ? { check: "The exit reverted. The money still waits at the move's escrow; try again." } : {}),
+        ...(!receipt ? { check: "Sent, still landing. Call this again in a minute: a finished exit reads as nothing waiting." } : {}),
+        privacy: "An exit is public: the address and the amount show on chain, next to this move.",
       });
     }
   );

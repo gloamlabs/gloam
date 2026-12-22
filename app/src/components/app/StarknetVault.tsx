@@ -4,13 +4,15 @@
  * The Vault on Starknet: the same overview, action row and forms as on the
  * other networks (VaultHome, VaultHub's row, the big amount card), over the
  * Starknet account (StarknetAccount). Starknet has Add privately, Pay
- * privately, Receive and Cash out; Swap, Agent top-ups and Public send are not
- * on Starknet yet, so they are not listed.
+ * privately, Receive and Cash out (to any address, a connected Starknet
+ * wallet a tap away); Swap, Agent top-ups and Public send are not on Starknet
+ * yet, so they are not listed. Money on the Starknet account that isn't
+ * private yet leaves by Add privately, then Cash out.
  *
  * What each screen says follows lib/starknetPrivacy/config, once and plainly:
  * a payment over an open channel hides who paid, who was paid and how much;
  * the first payment to someone shows their private account; adding shows the
- * account and the amount; a cash out shows where it went and how much. A
+ * account and the amount; a cash out is public at the address it reaches. A
  * payment request (components/app/StarknetRequests) fills in Pay and never
  * touches the chain.
  */
@@ -24,7 +26,7 @@ import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vault
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
 import { SuccessModal } from "./SuccessModal";
 import { TokenLogo } from "./TokenLogo";
-import { parseStarkAmount, useStarknet } from "./StarknetAccount";
+import { parseStarkAmount, shortStark, useStarknet } from "./StarknetAccount";
 import { StarknetClaimCard, StarknetClaimLead, StarknetClaimWaiting, StarknetPayOrLink, useStarknetClaimInTab, useStarknetClaimWaiting } from "./StarknetLinks";
 import { StarknetRequestBanner, StarknetRequestCard, StarknetRequestLead, useStarknetRequestInHash } from "./StarknetRequests";
 import { requestAmountText, type StarknetRequest, type StarknetRequestOnPay } from "@/lib/starknetPrivacy/requestLink";
@@ -32,6 +34,7 @@ import { StarknetCashOutNetPicker, StarknetCashOutTo, cashOutDestinations, type 
 import { StarknetBringInSolana } from "./StarknetBringInSolana";
 import { STARKNET_QUEST_ON, StarknetQuestCard } from "./StarknetQuest";
 import { StarknetAddFromPicker, StarknetBringIn, StarknetBringInPending, StarknetBringInRelay, bringInRelaySources, bringInSources, type StarknetAddFrom } from "./StarknetBringIn";
+import { FadingHint } from "./SolanaParts";
 import {
   STARKNET_NAME,
   StarknetActionButton,
@@ -83,7 +86,7 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
       }
     : walletRows[0]
       ? {
-          text: `${walletRows[0].text} ${symbol} is on your Starknet account. Add it privately.`,
+          text: `${walletRows[0].text} ${symbol} is on your Starknet account. Add it privately, then pay or cash out to any address.`,
           action: (
             <Link href="/app/vault?tab=shield" className="btn btn-ink">
               Add privately
@@ -343,7 +346,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
                 });
               }}
             />
-            <StarknetSteps task={working ? sn.task : null} className="mt-4" />
+            <StarknetSteps task={working ? sn.task : null} amount={value ? `${starkAmount(value, token)} ${token.symbol}` : undefined} className="mt-4" />
             <StarknetError kind="add" className="mt-4" />
           </>
         )}
@@ -408,6 +411,9 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
   const value = parseStarkAmount(amount, token.decimals);
   const working = sn.task?.kind === kind;
   const self = sn.address && to && isStarkAddress(to) && BigInt(to) === BigInt(sn.address);
+  // A Starknet wallet in this browser (Argent, Braavos): one tap to cash out to it.
+  const mine = !pay && sn.native ? sn.native.address : null;
+  const toMine = Boolean(mine && isStarkAddress(to) && BigInt(to) === BigInt(mine));
   // the pool or a token contract is no one's account: a cash out there could never be moved again (the relay refuses it too)
   const cfg = starknetConfig();
   const contract = isStarkAddress(to) && ((cfg.pool !== null && sameStarknetAddress(cfg.pool, to)) || listedToken(cfg, to) !== null);
@@ -447,7 +453,7 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
           ? "Pay another private account on Starknet. The first payment to someone shows their private account; after that, nothing about a payment shows."
           : dest
             ? `Send from your private balance to any address on ${dest.name}. Nothing is needed on ${dest.name}.`
-            : `Send from your private balance to any ${STARKNET_NAME} address. A cash out shows where it went and how much, never which account it came from.`}
+            : `Send from your private balance to any ${STARKNET_NAME} address. Public at that address: it shows where it went and how much.`}
       </p>
       {asked}
       {destinations.length > 0 && (
@@ -474,7 +480,13 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
       ) : (
         <>
           <div className={destinations.length > 0 ? "mt-3 space-y-3" : "mt-5 space-y-3"}>
-            <StarknetAddressField label={pay ? "To (their private account)" : "To (any Starknet address)"} value={to} onChange={setTo} placeholder="0x..." disabled={working} />
+            <StarknetAddressField label={pay ? "To (their private account)" : "To any Starknet address"} value={to} onChange={setTo} placeholder={pay ? "Their private account, 0x..." : "Paste any Starknet address, 0x..."} disabled={working} />
+            {mine && !toMine && (
+              <button type="button" onClick={() => setTo(mine)} disabled={working} className="gl-chip">
+                My Starknet wallet
+              </button>
+            )}
+            {toMine && <FadingHint key={to} className="-mt-1">This is your Starknet wallet. To pay someone else, paste their address.</FadingHint>}
             {!pay && activity && sn.address && (
               <CashOutAddresses key={sn.address + sn.network} family="starknet" own={sn.address}
                 load={loadRecipients} disabled={working} onSelect={setTo} />
@@ -496,7 +508,7 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
           {!sn.relay?.funded && <RelayPaused />}
           <StarknetActionButton
             kind={kind}
-            label={pay ? "Pay privately" : "Cash out"}
+            label={pay ? "Pay privately" : toMine ? "Cash out to your Starknet wallet" : isStarkAddress(to) ? `Cash out to ${shortStark(to)}` : "Cash out"}
             stop={stop}
             className="mt-5"
             onClick={() =>
@@ -510,14 +522,14 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
                 }
                 show({
                   title: pay ? "Paid privately" : "Cashed out",
-                  body: pay ? "They'll see it in their private balance." : "It's on its way to that address.",
+                  body: pay ? "They'll see it in their private balance." : `It went to ${toMine ? "your Starknet wallet" : shortStark(to)}, public there like any transfer.`,
                   amount: value!,
                   hash,
                 });
               })
             }
           />
-          <StarknetSteps task={working ? sn.task : null} className="mt-4" />
+          <StarknetSteps task={working ? sn.task : null} amount={value ? `${starkAmount(value, token)} ${token.symbol}` : undefined} className="mt-4" />
           <StarknetError kind={kind} className="mt-4" />
         </>
       )}

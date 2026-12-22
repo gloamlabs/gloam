@@ -70,12 +70,12 @@ for (const [chainId, pool, deployBlock, router] of [
   [4217, "0x9d32c9412d7766d303f33f8188b786d0ab2d1a09", 52937341n, "0xf74f82aaabef64bef8b528eeaff32d88195c76a1"],
   [99901, "0x10c4b04c78c9d4713877f36f0ded13ac61f487e1", 20559329n, "0xf693e718f0a5608b435a1de9f9935b728cdf7611"],
 ]) {
-  eq(pqVaultFor(chainId), { pool, deployBlock, router }, `chain ${chainId}'s new vault`);
+  eq(pqVaultFor(chainId), { pool, deployBlock, router, router2: null }, `chain ${chainId}'s new vault (no router with an exit yet)`);
   eq(proofSystemOf(chainId, pool), "pq", `chain ${chainId}'s new vault proves post-quantum`);
 }
 eq(proofSystemOf(8453, OLD), "groth16", "the old vault proves with Groth16");
 const table = { 8453: { pool: NEW, deployBlock: 123, router: ROUTER } };
-eq(pqVaultFor(8453, table), { pool: NEW, deployBlock: 123n, router: ROUTER }, "a filled-in vault reads back");
+eq(pqVaultFor(8453, table), { pool: NEW, deployBlock: 123n, router: ROUTER, router2: null }, "a filled-in vault reads back");
 eq(proofSystemOf(8453, NEW.toUpperCase().replace("0X", "0x"), table), "pq", "the new vault proves post-quantum (any case)");
 eq(proofSystemOf(8453, OLD, table), "groth16", "the old vault stays Groth16 next to it");
 eq(proofSystemOf(1, NEW, table), "groth16", "the same address on another chain is not that vault");

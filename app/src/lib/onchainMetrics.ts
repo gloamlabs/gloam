@@ -1394,7 +1394,7 @@ const legKey = (e: ChainEvent) => `${e.tx}:${e.b}:${e.i}`;
  *
  * A move is the router's one transaction: the old vault's Unshielded pays the
  * whole note to a one-time escrow, and the new vault's Shielded names the
- * router (`router`, the network's moveRouter) as `from`. Neither is money in or
+ * router (`router`, the network's moveRouter, or its moveRouter2) as `from`. Neither is money in or
  * out, so both legs leave every count, volume, wallet and day:
  *  - a leg in: a deposit into the new vault whose depositor is the router;
  *  - a leg out: a cash-out from the old vault in a leg in's transaction. If
@@ -1412,13 +1412,14 @@ export function mergedView(
   n: Pick<GloamNetwork, "testnet">,
   cur: ScanState,
   old: ScanState,
-  router: string | null
+  router: string | readonly (string | null | undefined)[] | null
 ): { view: ScanState; moves: number } {
-  const r = router?.toLowerCase() ?? null;
+  // either move router (the first, and the one with an exit once it is filled in)
+  const routers = new Set((typeof router === "string" || router === null ? [router] : router).filter((a): a is string => !!a).map((a) => a.toLowerCase()));
   const legIn = new Set<string>();
   const inTx = new Set<string>();
   for (const e of cur.events) {
-    if (r && e.k === "deposit" && !e.r && e.w === r) {
+    if (e.k === "deposit" && !e.r && e.w && routers.has(e.w)) {
       legIn.add(legKey(e));
       inTx.add(e.tx);
     }
@@ -1549,7 +1550,7 @@ export async function readNetwork(n: GloamNetwork, days: string[], revenueDays: 
     const vaults: VaultWallets[] = [{ pool: n.pool ?? "", events: view.events }];
     return { state: view, vaults, metrics: (p: Prices) => figures(n, view, cur.holdings, p, days, extra, money) };
   }
-  const { view, moves } = mergedView(n, cur.state, old.state, n.moveRouter);
+  const { view, moves } = mergedView(n, cur.state, old.state, [n.moveRouter, n.moveRouter2]);
   const holdings = sumHoldings(cur.holdings, old.holdings);
   const settings = mergeFeeSettings(cur.settings, old.settings);
   const latest = cur.latest != null && old.latest != null ? (cur.latest > old.latest ? cur.latest : old.latest) : null;
