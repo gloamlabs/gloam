@@ -47,7 +47,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -129,6 +129,20 @@ function fakeChainsEngine() {
       case 'starknet.delivery':
         looks += 1;
         return { state: looks < 3 ? 'waiting' : 'arrived' };
+      // Claim links with a made-up account behind them: 12.5 USDC waits in each.
+      case 'solana.readLink':
+        return wait(1400).then(() => ({ locked: false, asset: 'usdc', amount: '12500000', unspent: { usdc: '12500000' }, notes: 1 }));
+      case 'starknet.readLink':
+        return wait(1400).then(() => (req.link === LOCKED_LINK ? { locked: true, asset: 'usdc', amount: '12500000' } : { locked: false, asset: 'usdc', amount: '12500000', balance: '12750000', open: true, address: '0x1' }));
+      case 'starknet.unlockLink':
+        return wait(2500).then(() => {
+          if (req.phrase.trim().toLowerCase() !== 'blue harbor') throw new Error('Wrong phrase. Check it with the person who sent the link.');
+          return { link: STARK_LINK };
+        });
+      case 'solana.claimLink':
+        return wait(2500).then(() => ({ state: 'claimed', from: 'x', moved: [{ signature: '5x', asset: 'usdc', amount: '12500000', explorer: 'https://solscan.io/' }] }));
+      case 'starknet.claimLink':
+        return wait(2500).then(() => ({ state: 'claimed', txHash: '0xabc', amount: '12500000', fee: '250000', explorer: 'https://voyager.online/' }));
       case 'starknet.pay':
       case 'starknet.cashOut':
         return move({ txHash: '0xabc', explorer: 'https://voyager.online/', fee: '250000' });
@@ -145,6 +159,11 @@ function fakeChainsEngine() {
 }
 
 const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout'];
+// The links scripts/selftest-claim-links reads: made from a fixed secret, never paid.
+const SOL_LINK = 'https://www.gloam.trade/c#sol=tJC1g98ZH95SsJymHt7MgjDEKd4p6e1WYxLCnca9J';
+const STARK_LINK = 'https://www.gloam.trade/c#sn=3etRTpXAiosDYhqyj15NMscVvExd2Z9MhknTY6ogxq';
+const LOCKED_LINK = 'https://www.gloam.trade/c#sn=AKFVf3yc5iK56ZeAmxujkFnG6LVqGaCFj4BjZNTtaLgyEgNia2D1TN2qeN28jozwKkupKAdt4uvpT6Cn';
+const CHAIN_CLAIMS: Partial<Record<NonNullable<Open>, string>> = { 'sol-claim': SOL_LINK, 'stark-claim': STARK_LINK, 'stark-locked': LOCKED_LINK };
 
 /** A real-shaped Gloam address for a key nobody holds: the flows accept it, and nothing sent to it could ever be received. */
 const PREVIEW_PAYEE = 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVK8X_q8gUeHruq-BssKWsonXc47smgbnZKsTlx2xhcCxuUooUwd4hsGoGdgRG04r257IBKToZNKS-AGJIYZuhg';
@@ -260,12 +279,16 @@ function fakeMoney(gloamUnits: string) {
       if (!text.includes('/r#')) throw new Error('Preview: try gloam.trade/r#preview8Kd93LmQ2x.');
       return { to: PREVIEW_PAYEE, net: rh, token: usdg, amountWei: text.endsWith('open') ? null : parseUnits('25', 6), note: 'Dinner on Friday' };
     },
-    // Any gloam.trade/c# link reads as a 25 USDG claim; ending it in "claimed" or "pending" shows those states.
-    readClaim: async (text: string) => {
-      await wait(800);
-      if (!text.includes('/c#')) throw new Error('Preview: try gloam.trade/c#abc, or end it in claimed or pending.');
-      const state = text.endsWith('claimed') ? 'claimed' : text.endsWith('pending') ? 'pending' : 'ready';
-      return { net: rh, token: usdg, amountWei: parseUnits('25', 6), note: 'Lunch on me', received: {}, state, onPhone: true };
+    // Any gloam.trade/c# link reads as a 25 USDG claim; ending it in "claimed", "empty" or "unread" shows those states.
+    openClaim: async (text: string) => {
+      await wait(500);
+      if (!text.includes('/c#')) throw new Error('Preview: try gloam.trade/c#abc, or end it in claimed, empty or unread.');
+      return { net: rh, token: usdg, amountWei: parseUnits('25', 6), note: 'Lunch on me', received: { id: text.trim() }, onPhone: true };
+    },
+    claimState: async (link: { received: { id: string } }) => {
+      await wait(1400);
+      const end = link.received.id;
+      return end.endsWith('claimed') ? 'claimed' : end.endsWith('empty') ? 'empty' : end.endsWith('unread') ? 'unknown' : 'ready';
     },
     planClaim: async () => {
       await wait(3500);
@@ -288,6 +311,7 @@ export default function DevFlows() {
   const short = open === 'name-short' || open === 'swap-short';
   // One stand-in per case: the flows' effects key on these functions.
   const money = useMemo(() => fakeMoney(short ? '2' : '1200'), [short]);
+  const claimLink = open ? CHAIN_CLAIMS[open] : undefined;
   const chainFlow = open && CHAIN_FLOWS.includes(open) ? open : null;
   useEffect(() => () => previewEngine(null), []);
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
@@ -306,6 +330,8 @@ export default function DevFlows() {
     { key: 'link-request', label: 'Opened from a request link' },
     { key: 'link-open', label: 'Request link, no amount' },
     { key: 'link-claim', label: 'Opened from a claim link' },
+    { key: 'link-claimed', label: 'Claim link, already claimed' },
+    { key: 'link-empty', label: 'Claim link, nothing in it' },
     { key: 'takeback', label: 'Take back a link' },
     { key: 'backup', label: 'Back up, with a passkey' },
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
@@ -320,6 +346,9 @@ export default function DevFlows() {
           { key: 'stark-send', label: 'Send on Starknet' },
           { key: 'sol-cashout', label: 'Cash out from Solana' },
           { key: 'sol-send', label: 'Send on Solana' },
+          { key: 'sol-claim', label: 'Solana claim link' },
+          { key: 'stark-claim', label: 'Starknet claim link' },
+          { key: 'stark-locked', label: 'Starknet claim link, locked' },
         ] as { key: Open; label: string }[])
       : []),
   ];
@@ -342,7 +371,7 @@ export default function DevFlows() {
               kind="secondary"
               onPress={() => {
                 // Set before the sheet mounts: it asks for prices at once.
-                previewEngine(CHAIN_FLOWS.includes(r.key) ? fakeChainsEngine() : null);
+                previewEngine(CHAIN_FLOWS.includes(r.key) || (r.key && CHAIN_CLAIMS[r.key]) ? fakeChainsEngine() : null);
                 setOpen(r.key);
               }}
             />
@@ -358,7 +387,12 @@ export default function DevFlows() {
       {open === 'link-request' || open === 'link-open' ? (
         <LiveSendFlow key={open} mode="send" start={`https://www.gloam.trade/r#preview8Kd93LmQ2x${open === 'link-open' ? 'open' : ''}`} onClose={close} />
       ) : null}
-      {open === 'link-claim' ? <ClaimFlow start="https://www.gloam.trade/c#previewLunch4Q" onClose={close} /> : null}
+      {open === 'link-claim' || open === 'link-claimed' || open === 'link-empty' ? <ClaimFlow key={open} start={`https://www.gloam.trade/c#previewLunch4Q${open.slice('link-'.length)}`} onClose={close} /> : null}
+      {claimLink ? (
+        <ChainsPreview value={{ accounts: [HELD_SOL, HELD_STARK], act: (_id, run) => run(), remember: async () => {}, edit: async () => {} }}>
+          <ClaimFlow key={open} start={claimLink} onClose={close} />
+        </ChainsPreview>
+      ) : null}
       {open === 'backup' || open === 'backup-nopk' ? (
         <MoneyPreview
           key={open}

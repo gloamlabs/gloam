@@ -252,3 +252,26 @@ export function claimLinkIn(text: string): { chain: 'solana' | 'starknet'; body:
   const sol = solanaLinkBody(text);
   return sol ? { chain: 'solana', body: sol } : null;
 }
+
+/** Starknet tokens as a link numbers them. */
+const STARKNET_TOKENS = ['usdc'] as const;
+
+/**
+ * What a Solana or Starknet link says on its face, read here at once: its token
+ * and what it was made for, before its account is looked at. Null for anything
+ * cut, changed, newer, or not on mainnet; reading the link says why.
+ */
+export function claimLinkHead(text: string): { asset: string; amount: bigint; locked: boolean } | null {
+  const found = claimLinkIn(text);
+  if (!found) return null;
+  if (found.chain === 'solana') {
+    const r = readSolanaBody(found.body);
+    return (r.kind === 'open' || r.kind === 'locked') && r.network === 'mainnet' ? { asset: r.asset, amount: r.amount, locked: r.kind === 'locked' } : null;
+  }
+  const b = base58Bytes(found.body);
+  if (!b || !whole(b) || STARKNET_NETWORKS[b[1]!] !== 'mainnet') return null;
+  const locked = b.length === LOCKED_BYTES && (b[0] === 2 || b[0] === 4);
+  const open = b.length === UNLOCKED_BYTES && (b[0] === 1 || b[0] === 3);
+  const asset = STARKNET_TOKENS[b[2]!];
+  return (locked || open) && asset ? { asset, amount: u64(b, 3), locked } : null;
+}

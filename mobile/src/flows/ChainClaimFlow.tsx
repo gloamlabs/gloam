@@ -1,7 +1,8 @@
 /**
  * Claiming a Solana or Starknet claim link (gloam.trade/c#sol=... or
- * c#sn=...) into that network's private account on this phone. The chains
- * engine reads the link's one-time account (what it holds, whether it was
+ * c#sn=...) into that network's private account on this phone. What it was made
+ * for is written in the link, so that shows at once, with the same status line
+ * as every other claim link (components/ClaimHead). The chains engine reads the link's one-time account (what it holds, whether it was
  * paid), opens a link locked with a phrase (the phrase is used in the engine
  * only and never kept), and claims it: the link's account pays what it holds
  * into this account, through Gloam's relay. Free on Solana; on Starknet less
@@ -9,33 +10,33 @@
  * only with MONEY_SEND_LIVE on.
  */
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Linking, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { ClaimHead } from '@/components/ClaimHead';
 import { FreeInput } from '@/components/FreeInput';
-import { Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import type { ClaimShown } from '@/data/claimCopy';
 import { MONEY_SEND_LIVE } from '@/data/flags';
-import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
 import { chains as engine } from '@/money/chains';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
+import { claimLinkHead } from '@/money/chains/claimLinks';
 import type { ChainMoveRecord } from '@/money/chains/moves';
 import { useChains } from '@/money/chains/ChainsProvider';
 import type { ChainKey } from '@/money/chains/keys';
 import { unitsText } from '@/money/chains/rules';
-import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
 type Step = 'reading' | 'phrase' | 'opening' | 'show' | 'claiming' | 'checked' | 'done';
+// reading, show and claiming are one screen: only its status line and its button change.
 
 /** A link as the screen needs it, whichever network: locked, or what its one-time account holds now. */
 type LinkInfo = {
@@ -45,16 +46,14 @@ type LinkInfo = {
   locked: boolean;
   /** What it holds now of its token (null while locked). */
   holds: bigint | null;
-  /** ready: money waits in it. unpaid: nothing has arrived. used: it held money and holds none now. */
-  state: 'ready' | 'unpaid' | 'used' | null;
+  /** ready: money waits in it. empty: nothing has arrived. claimed: it held money and holds none now. */
+  state: 'ready' | 'empty' | 'claimed' | null;
   /** Starknet: the link's one-time account (null while locked, and on Solana, where the claim says it). */
   from: string | null;
 };
 type Claimed = { amount: bigint; explorer: string | null };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const NOT_PAID = "Nothing has arrived in this link yet. If it was just sent, check again in a minute.";
-const USED = 'This link was already claimed or taken back, so there is nothing left in it.';
 
 function assetFor(chain: ChainKey, id: string | null): ChainAsset {
   return CHAIN_ASSETS[chain].find((a) => a.id === id) ?? CHAIN_ASSETS[chain][0]!;
@@ -66,13 +65,13 @@ async function readLink(chain: ChainKey, link: string): Promise<LinkInfo> {
     const asset = assetFor('solana', r.asset);
     if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null, from: null };
     const any = Object.values(r.unspent).some((v) => BigInt(v) > 0n);
-    return { asset, amount: BigInt(r.amount), locked: false, holds: BigInt(r.unspent[asset.id] ?? '0'), state: any ? 'ready' : r.notes > 0 ? 'used' : 'unpaid', from: null };
+    return { asset, amount: BigInt(r.amount), locked: false, holds: BigInt(r.unspent[asset.id] ?? '0'), state: any ? 'ready' : r.notes > 0 ? 'claimed' : 'empty', from: null };
   }
   const r = await engine.starknet.readLink(link);
   const asset = assetFor('starknet', r.asset);
   if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null, from: null };
   const holds = BigInt(r.balance);
-  return { asset, amount: BigInt(r.amount), locked: false, holds, state: holds > 0n ? 'ready' : r.open ? 'used' : 'unpaid', from: r.address };
+  return { asset, amount: BigInt(r.amount), locked: false, holds, state: holds > 0n ? 'ready' : r.open ? 'claimed' : 'empty', from: r.address };
 }
 
 export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain: ChainKey; link: string; onClose: () => void; onBack?: () => void }) {
@@ -85,7 +84,9 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   const waitingForAccount = !account && chains.known > 0 && (chains.status === 'idle' || chains.status === 'reading');
 
   const [link, setLink] = useState(start);
-  const [step, setStep] = useState<Step>('reading');
+  // What the link says it was made for, there before its account is read. A locked one asks for its phrase first.
+  const head = useMemo(() => claimLinkHead(link), [link]);
+  const [step, setStep] = useState<Step>(head?.locked ? 'phrase' : 'reading');
   const [info, setInfo] = useState<LinkInfo | null>(null);
   const [phrase, setPhrase] = useState('');
   // Gloam's fee for the move: none on Solana; on Starknet the relay's (null while it reads, or when it is paused).
@@ -95,7 +96,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   const [fails, setFails] = useState(0);
   const [claimed, setClaimed] = useState<Claimed | null>(null);
 
-  const asset = info?.asset ?? CHAIN_ASSETS[chain][0]!;
+  const asset = info?.asset ?? assetFor(chain, head?.asset ?? null);
+  const made = info?.amount ?? head?.amount ?? null;
   const tokens = (u: bigint) => `${unitsText(u, asset.decimals, asset.stable)} ${asset.symbol}`;
 
   // Read the link (again after it is opened with its phrase, or on Check again).
@@ -182,6 +184,12 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
       setFails((n) => n + 1);
       setStep('show');
     };
+    // The link's account turned out to hold nothing: the status line says which way.
+    const nothing = (state: 'empty' | 'claimed') => {
+      setInfo((i) => (i ? { ...i, state } : i));
+      setFails((n) => n + 1);
+      setStep('show');
+    };
     const run = async () => {
       if (chain === 'solana') {
         const r = await chains.act(account.id, () => engine.solana.claimLink(account.id, link));
@@ -191,9 +199,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
           const mine = r.moved.find((m) => m.asset === asset.id) ?? r.moved[0]!;
           return done({ amount: BigInt(mine.amount), explorer: mine.explorer ?? null });
         }
-        return refused(
-          r.state === 'empty' ? NOT_PAID : r.state === 'gone' ? 'The money has left this link. If this claim sent it, it shows in your balance in a moment.' : USED,
-        );
+        if (r.state === 'gone') return refused('The money has left this link. If this claim sent it, it shows in your balance in a moment.');
+        return nothing(r.state === 'empty' ? 'empty' : 'claimed');
       }
       const r = await chains.act(account.id, () => engine.starknet.claimLink(account.id, link));
       if (!live) return;
@@ -201,7 +208,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
         await keep([{ tx: r.txHash, asset: asset.id, got: BigInt(r.amount), fee: BigInt(r.fee), explorer: r.explorer }], info?.from ?? 'link');
         return done({ amount: BigInt(r.amount), explorer: r.explorer });
       }
-      refused(r.state === 'too_small' ? `There is less in this link than Gloam’s fee to move it (${tokens(BigInt(r.fee))}).` : r.open ? USED : NOT_PAID);
+      if (r.state === 'too_small') return refused(`There is less in this link than Gloam’s fee to move it (${tokens(BigInt(r.fee))}).`);
+      nothing(r.open ? 'claimed' : 'empty');
     };
     run().catch((e) => live && refused(message(e)));
     return () => {
@@ -210,49 +218,32 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
-  const logo = tokenLogo(asset.symbol);
-  const header = info ? (
-    <View style={{ alignItems: 'center', paddingTop: 18, gap: 8 }}>
-      <T size={40} weight="light">
-        {tokens(info.amount)}
-      </T>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {logo ? <Image source={logo} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
-        <Image source={networkNamed(net).logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
-        <T size={14} tone="soft">
-          {`On ${net}`}
-        </T>
-      </View>
-    </View>
-  ) : null;
+  const shown: ClaimShown = step === 'reading' ? 'checking' : step === 'phrase' || step === 'opening' ? 'locked' : (info?.state ?? 'unknown');
+  const holds = info?.holds ?? 0n;
+  const tooSmall = info?.state === 'ready' && fee !== null && fee > 0n && holds <= fee;
+  const gets = info?.state === 'ready' && fee !== null && !tooSmall ? holds - fee : null;
+  // The amount in a link is only what its maker wrote. Once its account is read, what really comes out of it.
+  const comes = gets !== null && gets > 0n ? gets : made;
+  const header = <ClaimHead state={shown} payment={comes === null ? null : { amount: tokens(comes), symbol: asset.symbol, network: net }} />;
 
-  if (step === 'reading' || step === 'opening') {
-    return (
-      <Tray title="Claim a link" stepKey="reading" onClose={onClose} onBack={onBack} locked={step === 'opening'}>
-        {header}
-        <View style={{ paddingTop: 18 }}>
-          <Waiting inline label={step === 'opening' ? 'Opening the link' : 'Checking the link'} />
-        </View>
-      </Tray>
-    );
-  }
-
-  if (step === 'phrase') {
+  if (step === 'phrase' || step === 'opening') {
+    const opening = step === 'opening';
     const open = () => {
-      if (!phrase.trim()) return;
+      if (!phrase.trim() || opening) return;
       setProblem(null);
       setStep('opening');
     };
     return (
-      <Tray title="Claim a link" stepKey="phrase" onClose={onClose} onBack={onBack}>
+      <Tray title="Claim a link" stepKey="phrase" onClose={onClose} onBack={opening ? undefined : onBack} locked={opening}>
         {header}
         <View style={{ paddingTop: 18, gap: 14 }}>
           <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            This link is locked with a phrase. Ask the person who sent it.
+            Ask the person who sent it for the phrase.
           </T>
           <View style={{ minHeight: 52, borderRadius: 16, backgroundColor: p.surface, paddingHorizontal: 16, justifyContent: 'center' }}>
             <FreeInput
               text={phrase}
+              editable={!opening}
               onChangeText={(v) => {
                 setPhrase(v);
                 setProblem(null);
@@ -274,7 +265,7 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
               {problem}
             </T>
           ) : null}
-          <Button label="Open the link" kind={phrase.trim() ? 'primary' : 'secondary'} onPress={open} />
+          <Button label={opening ? 'Opening' : 'Open the link'} busy={opening} kind={phrase.trim() ? 'primary' : 'secondary'} onPress={open} />
         </View>
       </Tray>
     );
@@ -325,31 +316,33 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
     );
   }
 
-  // 'show' and 'claiming'
+  // 'reading', 'show' and 'claiming'
   const claiming = step === 'claiming';
-  const holds = info?.holds ?? 0n;
+  const reading = step === 'reading';
+  const nothing = !reading && (info?.state === 'claimed' || info?.state === 'empty');
   const noAccount = !account && !waitingForAccount;
-  const tooSmall = info?.state === 'ready' && fee !== null && fee > 0n && holds <= fee;
-  const gets = info?.state === 'ready' && fee !== null && !tooSmall ? holds - fee : null;
-  const ready = gets !== null && account !== null;
+  const ready = !reading && gets !== null && account !== null;
 
-  const line: { text: string; tone: 'soft' | 'danger' } | null = problem
-    ? { text: problem, tone: 'danger' }
-    : !info
-      ? null
-      : info.state === 'unpaid'
-        ? { text: NOT_PAID, tone: 'soft' }
-        : info.state === 'used'
-          ? { text: USED, tone: 'danger' }
-          : noAccount
-            ? { text: `Add your ${net} account to this phone to claim it here, or open the link on gloam.trade.`, tone: 'soft' }
-            : tooSmall && fee !== null
-              ? { text: `There is less in this link than Gloam’s fee to move it (${tokens(fee)}).`, tone: 'danger' }
-              : denied > 0
-                ? { text: `Not confirmed with ${BIO_NAME}. Slide again to try.`, tone: 'danger' }
-                : gets !== null
-                  ? { text: fee ? `You get ${tokens(gets)}. Gloam’s fee is ${tokens(fee)}.` : `Free. ${tokens(gets)} moves into your private balance.`, tone: 'soft' }
-                  : null;
+  // Under a link with nothing in it the status line already says why.
+  const line: { text: string; tone: 'soft' | 'danger' } | null = nothing
+    ? null
+    : problem
+      ? { text: problem, tone: 'danger' }
+      : noAccount
+        ? { text: `Add your ${net} account to this phone to claim it here, or open the link on gloam.trade.`, tone: 'soft' }
+        : reading || !info
+          ? null
+          : tooSmall && fee !== null
+            ? { text: `There is less in this link than Gloam’s fee to move it (${tokens(fee)}).`, tone: 'danger' }
+            : denied > 0
+              ? { text: `Not confirmed with ${BIO_NAME}. Slide again to try.`, tone: 'danger' }
+              : gets !== null
+                ? { text: fee ? `After Gloam’s fee of ${tokens(fee)}.` : 'Free. It moves into your private balance.', tone: 'soft' }
+                : null;
+  const again = () => {
+    setProblem(null);
+    setStep('reading');
+  };
 
   return (
     <Tray title="Claim a link" stepKey="show" onClose={onClose} onBack={claiming ? undefined : onBack} locked={claiming}>
@@ -360,16 +353,9 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
         </T>
       ) : null}
       <View style={{ marginTop: 20 }}>
-        {!info || info.state === 'unpaid' ? (
-          <Button
-            label={info ? 'Check again' : 'Try again'}
-            kind="secondary"
-            onPress={() => {
-              setProblem(null);
-              setStep('reading');
-            }}
-          />
-        ) : info.state === 'used' || noAccount || tooSmall ? (
+        {!reading && (!info || info.state === 'empty') ? (
+          <Button label={info ? 'Check again' : 'Try again'} kind="secondary" onPress={again} />
+        ) : nothing || noAccount || tooSmall ? (
           <Button label="Done" kind="secondary" onPress={onClose} />
         ) : (
           <SlideToConfirm

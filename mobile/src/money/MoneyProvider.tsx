@@ -64,7 +64,8 @@ import {
   planTakeBack,
   planSend,
   potsOf,
-  readClaimLink,
+  claimStateOf,
+  openClaimLink,
   linkNoteFromCode,
   makeRequestLink,
   readRequestLink,
@@ -72,6 +73,8 @@ import {
   sentLinkState,
   type CashOutPlan,
   type ClaimInfo,
+  type ClaimState,
+  type OpenedLink,
   type Pot,
   type SecurePlan,
   type SendPlan,
@@ -166,8 +169,10 @@ export type Money = {
    * reporting each as it goes. Refuses while MONEY_SEND_LIVE is off.
    */
   moveToNew: ((groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => Promise<MoveItem[]>) | null;
-  /** Reads a pasted claim link and checks it with the vault, read only. */
-  readClaim: ((text: string) => Promise<ClaimInfo>) | null;
+  /** What a claim link says by itself, read on the phone: its payment, network and note. Works before the balance opens. */
+  openClaim: ((text: string) => Promise<OpenedLink>) | null;
+  /** Where an opened link stands in its vault, read only. Works before the balance opens. */
+  claimState: ((link: OpenedLink) => Promise<ClaimState>) | null;
   /** Proves claiming a link into this account, and dry-runs it, read only. */
   planClaim: ((info: ClaimInfo) => Promise<SecurePlan>) | null;
   /** Claims a planned link, or takes back a sent one. Refuses while MONEY_SEND_LIVE is off. */
@@ -248,7 +253,8 @@ const OFF: Money = {
   cashOut: null,
   movable: null,
   moveToNew: null,
-  readClaim: null,
+  openClaim: null,
+  claimState: null,
   planClaim: null,
   claim: null,
   sentLink: null,
@@ -301,10 +307,14 @@ const WAITING_SHOWN_MS = 24 * 60 * 60_000;
 
 const Ctx = createContext<Money>(OFF);
 
+// The same functions for the app's whole run: reading a link needs no account, so it doesn't wait for the balance.
+const openClaim = (text: string) => openClaimLink(text, engine);
+const claimState = (link: OpenedLink) => claimStateOf(link);
+
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -766,7 +776,6 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     const cashOut = ready ? (plan: CashOutPlan) => transact(() => executeCashOut(plan, address, deps())) : null;
     const movable = ready ? async () => movableGroups(await usableNotes(), MONEY_NETWORKS) : null;
     const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => transact(() => moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
-    const readClaim = ready ? (text: string) => readClaimLink(text, address, engine) : null;
     const planClaimFn = ready ? (info: ClaimInfo) => planClaim(info, address, engine) : null;
     // The received payment is kept first, so history shows it and an interrupted claim is finished by the next pass.
     const claim = ready
@@ -1002,7 +1011,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       cashOut,
       movable,
       moveToNew,
-      readClaim,
+      openClaim,
+      claimState,
       planClaim: planClaimFn,
       claim,
       sentLink,

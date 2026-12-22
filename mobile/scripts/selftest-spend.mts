@@ -84,7 +84,8 @@ import {
   planLink,
   linkRecord,
   claimUrl,
-  readClaimLink,
+  claimStateOf,
+  openClaimLink,
   planClaim,
   sentLinkState,
   planTakeBack,
@@ -429,10 +430,23 @@ await throwsWith(() => executeSend(linkPlan, { store: null as never, keys: null 
 
 // ---------------------------------------------------------------- 10. claiming a link someone sent
 const linkUrl = claimUrl(linkPay.claimBody!);
-const info = await readClaimLink(`Here you go: ${linkUrl} enjoy`, owner, testEngine, client, 21);
+const opened = await openClaimLink(`Here you go: ${linkUrl} enjoy`, testEngine, 21);
+const info = { ...opened, state: await claimStateOf(opened, client) };
 ok(info.net.chainId === 8453 && info.token?.symbol === 'USDC' && info.amountWei === 1_500_000n && info.note === 'Lunch', 'a pasted link reads back: Base, USDC, 1.5, its note');
 ok(info.received.secret.toLowerCase() === linkPay.payment.secret.toLowerCase() && info.received.id.startsWith('imp-lnk-'), 'the payment as a note to secure');
-ok(info.state === 'pending', `checked on the live Base vault: this test payment never landed (${info.state})`);
+ok(info.state === 'empty', `checked on the live Base vault: this test payment never landed (${info.state})`);
+const vaultSays = (spent: boolean | Error, seen: boolean | Error) =>
+  ({
+    readContract: async ({ functionName }: { functionName: string }) => {
+      const a = functionName === 'isSpent' ? spent : seen;
+      if (a instanceof Error) throw a;
+      return a;
+    },
+  }) as unknown as typeof client;
+const down = new Error('rate limited');
+ok((await claimStateOf(opened, vaultSays(false, true))) === 'ready', 'landed and unclaimed: ready');
+ok((await claimStateOf(opened, vaultSays(true, true))) === 'claimed', 'spent: claimed');
+ok((await claimStateOf(opened, vaultSays(false, down))) === 'unknown' && (await claimStateOf(opened, vaultSays(down, true))) === 'unknown', 'a read that fails says neither ready nor dead');
 await throwsWith(() => planClaim(info, owner, testEngine, client), /hasn't landed/, 'claiming before it lands says so');
 const landed = { ...info, state: 'ready' as const };
 // The link's payment as a leaf of this test's own tree, so the claim proves over its path.
@@ -444,21 +458,22 @@ const claimEngine: SpendEngine = {
   proveSend: (pr, kind: SendKind, n) => ask({ op: 'proveSend', ...pr, kind, note: n, path: linkPath, files: CIRCUITS.transfer }),
 };
 const claimPlan = await planClaim(landed, owner, claimEngine, client, 22);
+ok(claimPlan.received.from === owner, 'the claimed payment is kept as this account\'s');
 ok(claimPlan.fresh.id === 'swp-22' && claimPlan.fresh.amountWei === '1500000' && claimPlan.fresh.secret !== info.received.secret, 'claiming moves all of it to a fresh note only this account knows');
 await throwsWith(() => planClaim({ ...info, state: 'claimed' }, owner, testEngine, client), /already claimed/, 'a claimed link says so');
 // Older long links (#claim=gloam1=..., escapes =1 =2 =3), the oldest dash form, and a code pasted on its own.
 const oldCode = encodeNotePackage({ pool: net.pool, asset: usdc.address, amountWei: '1500000', secret: linkPay.payment.secret, commitment: linkPay.payment.commitment, chainId: 8453, note: 'Lunch' });
 const escaped = 'gloam1=' + oldCode.slice('gloam1.'.length).replace(/[-_.]/g, (c) => ({ '-': '=1', _: '=2', '.': '=3' })[c]!);
-const longInfo = await readClaimLink(`https://www.gloam.trade/claim?net=base#claim=${escaped}`, owner, testEngine, client);
+const longInfo = await openClaimLink(`https://www.gloam.trade/claim?net=base#claim=${escaped}`, testEngine);
 ok(longInfo.amountWei === 1_500_000n && longInfo.received.secret.toLowerCase() === linkPay.payment.secret.toLowerCase() && longInfo.note === 'Lunch', 'an older long link reads back the same payment');
-ok((await readClaimLink(oldCode, owner, testEngine, client)).received.commitment.toLowerCase() === linkPay.payment.commitment.toLowerCase(), 'a code pasted on its own reads too');
-ok((await readClaimLink('https://www.gloam.trade/app/vault#claim=' + oldCode.replace('gloam1.', 'gloam1-'), owner, testEngine, client)).amountWei === 1_500_000n, 'the oldest dash form reads too');
+ok((await openClaimLink(oldCode, testEngine)).received.commitment.toLowerCase() === linkPay.payment.commitment.toLowerCase(), 'a code pasted on its own reads too');
+ok((await openClaimLink('https://www.gloam.trade/app/vault#claim=' + oldCode.replace('gloam1.', 'gloam1-'), testEngine)).amountWei === 1_500_000n, 'the oldest dash form reads too');
 const noChain = encodeNotePackage({ pool: net.pool, asset: usdc.address, amountWei: '1500000', secret: linkPay.payment.secret, commitment: linkPay.payment.commitment });
-await throwsWith(() => readClaimLink(noChain, owner, testEngine, client), /doesn't say its network/, 'a code that names no chain goes to gloam.trade');
-await throwsWith(() => readClaimLink('https://www.gloam.trade/claim#claim=gloam1=abc', owner, testEngine, client), /cut off or damaged/, 'a damaged long link says so');
-await throwsWith(() => readClaimLink('https://www.gloam.trade/claim#claim=gloam1e=abc', owner, testEngine, client), /locked or sealed/, 'a locked or sealed link goes to gloam.trade');
-await throwsWith(() => readClaimLink('hello', owner, testEngine, client), /isn't a Gloam claim link/, 'not a link');
-await throwsWith(() => readClaimLink(`${linkUrl.slice(0, -4)}`, owner, testEngine, client), /cut off or damaged/, 'a cut link says so');
+await throwsWith(() => openClaimLink(noChain, testEngine), /doesn't say its network/, 'a code that names no chain goes to gloam.trade');
+await throwsWith(() => openClaimLink('https://www.gloam.trade/claim#claim=gloam1=abc', testEngine), /cut off or damaged/, 'a damaged long link says so');
+await throwsWith(() => openClaimLink('https://www.gloam.trade/claim#claim=gloam1e=abc', testEngine), /locked or sealed/, 'a locked or sealed link goes to gloam.trade');
+await throwsWith(() => openClaimLink('hello', testEngine), /isn't a Gloam claim link/, 'not a link');
+await throwsWith(() => openClaimLink(`${linkUrl.slice(0, -4)}`, testEngine), /cut off or damaged/, 'a cut link says so');
 
 // ---------------------------------------------------------------- 11. a link this phone sent: its state, and taking it back
 const sentState = await sentLinkState(rec2, client);

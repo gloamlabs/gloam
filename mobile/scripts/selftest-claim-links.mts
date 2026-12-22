@@ -12,6 +12,8 @@
  *  - the opened claim makes exactly the unlocked link gloam.trade would
  *  - a link is found in any text that holds one, with its network; anything
  *    else is not one
+ *  - what a link says on its face (token, amount, whether it is locked) reads at
+ *    once on both networks, and nothing does for one that is cut or changed
  *  - Solana: an unlocked link reads back its token, amount and secret, and
  *    gives the same one-time account seed gloam.trade derives; a locked one
  *    opens with its phrase to the very link gloam.trade would make; a cut,
@@ -26,6 +28,7 @@ import { starknetClaimBody } from '@gloamtrade/sdk/starknet';
 import {
   base58Bytes,
   base58Text,
+  claimLinkHead,
   claimLinkIn,
   lockPhrase,
   openLockedSolanaLink,
@@ -155,6 +158,20 @@ await ok('Solana: a cut, changed or newer link is refused', () => {
   for (const x of b.subarray(0, 27)) h = Math.imul(h ^ x, 0x01000193) >>> 0;
   b.set([h & 255, (h >>> 8) & 255, (h >>> 16) & 255, h >>> 24], 27);
   assert.equal(readSolanaBody(base58Text(b)).kind, 'newer');
+});
+
+await ok('what a link was made for reads from the link alone, on both networks', () => {
+  const face = (body: string, chain: 'sn' | 'sol') => claimLinkHead(`https://www.gloam.trade/c#${chain}=${body}`);
+  assert.deepEqual(face(UNLOCKED, 'sn'), { asset: 'usdc', amount: 12_500_000n, locked: false });
+  assert.deepEqual(face(UNLOCKED_V3, 'sn'), { asset: 'usdc', amount: 12_500_000n, locked: false });
+  assert.deepEqual(face(LOCKED, 'sn'), { asset: 'usdc', amount: 12_500_000n, locked: true });
+  assert.deepEqual(face(LOCKED_V4, 'sn'), { asset: 'usdc', amount: 12_500_000n, locked: true });
+  assert.deepEqual(face(SOL_UNLOCKED, 'sol'), { asset: 'usdc', amount: 12_500_000n, locked: false });
+  assert.deepEqual(face(SOL_LOCKED, 'sol'), { asset: 'usdc', amount: 12_500_000n, locked: true });
+  assert.deepEqual(face(SOL_SOL, 'sol'), { asset: 'sol', amount: 250_000_000n, locked: false });
+  assert.equal(face(SOL_UNLOCKED.slice(0, -1), 'sol'), null);
+  assert.equal(face(UNLOCKED.slice(0, -1), 'sn'), null);
+  assert.equal(claimLinkHead('https://www.gloam.trade/c#abcdefghijklmnopqrstuvwxyz1234'), null);
 });
 
 console.log(`selftest-claim-links: ${n} checks passed`);

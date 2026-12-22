@@ -60,7 +60,7 @@ import {
   planTakeBack,
   poolOf,
   potsOf,
-  readClaimLink,
+  openClaimLink,
   readFeeBps,
   retireNote,
   type ClaimInfo,
@@ -288,9 +288,8 @@ const linkEngine = (pool: string): SpendEngine =>
   ({
     readClaim: async () => ({ chainId: 8453, pool, asset: usdc.address, amountWei: '1000000', secret: `0x${'11'.repeat(32)}`, commitment: `0x${'22'.repeat(32)}`, nullifier: `0x${'33'.repeat(32)}` }),
   }) as unknown as SpendEngine;
-const seenFalse = { readContract: async () => false } as unknown as PublicClient;
-const linkNew = await readClaimLink('x', owner, linkEngine(base.pool), seenFalse);
-const linkOld = await readClaimLink('x', owner, linkEngine(baseOld.pool), seenFalse);
+const linkNew = await openClaimLink('x', linkEngine(base.pool));
+const linkOld = await openClaimLink('x', linkEngine(baseOld.pool));
 ok(linkNew.net.vault === 'new' && linkNew.onPhone === true && linkNew.received.pool === base.pool, 'a link into the new vault: claimed here, in the new vault');
 ok(linkOld.net.vault === 'old' && linkOld.onPhone === true && linkOld.received.pool === baseOld.pool, 'a link made in the old vault: claimed here, into the old vault');
 

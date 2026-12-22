@@ -49,7 +49,7 @@ import {
 } from './crossChain';
 import { GLOAM_ORIGIN, MONEY_NETWORKS, allVaults, gloamContractsOn, moneyNetwork, networkOfNote, provesOnPhone, type MoneyNetwork, type MoneyToken } from './config';
 import { checkUsage, type Usage } from './linkUsage';
-import { clientFor, vaultAbi } from './deposit';
+import { clientFor } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
 import { isPqTag, lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
 import { OnTheWeb, PQ_COPY, SpendRefused } from './pq';
@@ -868,9 +868,11 @@ export async function retireNote(note: PhoneNote, net: MoneyNetwork, owner: Addr
 
 // ---------------------------------------------------------------- claiming a link someone sent
 
-export type ClaimState = 'ready' | 'claimed' | 'pending';
+/** ready: landed and unclaimed. claimed: someone (maybe the sender) already moved it. empty: not in the vault yet. unknown: the vault couldn't be read. */
+export type ClaimState = 'ready' | 'claimed' | 'empty' | 'unknown';
 
-export type ClaimInfo = {
+/** What a claim link says by itself, before the vault is asked about it. */
+export type OpenedLink = {
   net: MoneyNetwork;
   /** The coin, when the app lists it on that network. */
   token: MoneyToken | null;
@@ -878,17 +880,14 @@ export type ClaimInfo = {
   note?: string;
   /** The link's payment as a note this phone could secure. */
   received: PhoneNote;
-  /** ready: landed and unclaimed. claimed: someone (maybe the sender) already moved it. pending: not in the vault yet. */
-  state: ClaimState;
   /** False when the phone can't make the claim's proof (no vault today): it is claimed on gloam.trade. */
   onPhone: boolean;
 };
 
-/**
- * Reads a pasted claim link and checks it against the vault: which network and
- * coin, how much, and whether it can still be claimed. Read only.
- */
-export async function readClaimLink(text: string, owner: Address, engine: SpendEngine, client?: PublicClient, now = Date.now()): Promise<ClaimInfo> {
+export type ClaimInfo = OpenedLink & { state: ClaimState };
+
+/** Reads a claim link on the phone alone: which network and coin, how much, and its note. Asks no network anything. */
+export async function openClaimLink(text: string, engine: Pick<SpendEngine, 'readClaim'>, now = Date.now()): Promise<OpenedLink> {
   if (!engine.readClaim) throw new SpendRefused('Claiming links is not available in this build.');
   let f: EngineAnswer['readClaim'];
   try {
@@ -911,27 +910,27 @@ export async function readClaimLink(text: string, owner: Address, engine: SpendE
     nullifier: f.nullifier,
     bound: true,
     scheme: 'poseidon',
-    from: owner,
     createdAt: now,
     status: 'open',
     source: 'local',
     ...(f.note ? { note: f.note } : {}),
   };
-  const c = client ?? clientFor(net);
-  const [spent, seen] = await Promise.all([
-    spentOnChain(net, [received]),
-    c.readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [f.commitment] }).catch(() => null),
-  ]);
-  const state: ClaimState = spent.has(received.id) ? 'claimed' : seen === false ? 'pending' : 'ready';
-  return { net, token, amountWei: BigInt(f.amountWei), ...(f.note ? { note: f.note } : {}), received, state, onPhone: provesOnPhone(net) };
+  return { net, token, amountWei: BigInt(f.amountWei), ...(f.note ? { note: f.note } : {}), received, onPhone: provesOnPhone(net) };
+}
+
+/** Where an opened link stands in its vault. A read that fails says unknown, never that a link is good or dead. */
+export async function claimStateOf(link: OpenedLink, client?: PublicClient): Promise<ClaimState> {
+  const c = client ?? clientFor(link.net);
+  const usage = await checkUsage(link.received, link.net.pool, c);
+  return usage === 'claimed' ? 'claimed' : usage === 'open' ? 'ready' : usage === 'pending' ? 'empty' : 'unknown';
 }
 
 /** Claims a link: all of it to a fresh note only this account knows (the same move as securing a received payment). */
 export async function planClaim(info: ClaimInfo, owner: Address, engine: SpendEngine, client?: PublicClient, now?: number): Promise<SecurePlan> {
   if (info.state === 'claimed') throw new SpendRefused('This link was already claimed.');
-  if (info.state === 'pending') throw new SpendRefused("This payment hasn't landed yet. Try again in a minute.");
+  if (info.state === 'empty') throw new SpendRefused("This payment hasn't landed yet. Try again in a minute.");
   mustProveOnPhone(info.net);
-  return planSecure({ received: info.received, net: info.net, owner, engine, client, now });
+  return planSecure({ received: { ...info.received, from: owner }, net: info.net, owner, engine, client, now });
 }
 
 // ---------------------------------------------------------------- a link this phone sent: claimed yet, and taking it back
