@@ -473,7 +473,12 @@ export const relayServer: RelayServer = {
     if (!MONEY_SEND_LIVE) throw new RelayError('Sending is switched off in this build', 'off');
     let res: Response;
     try {
-      res = await fetch(`${GLOAM_ORIGIN}/api/relay`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      res = await fetch(`${GLOAM_ORIGIN}/api/relay`, {
+        method: 'POST',
+        // says it is the phone app, so the relay's monthly totals count it with people, not agents
+        headers: { 'Content-Type': 'application/json', 'x-gloam-client': 'phone' },
+        body: JSON.stringify(body),
+      });
     } catch {
       throw new RelayError('Could not reach the relay. Check your connection.', 'network');
     }

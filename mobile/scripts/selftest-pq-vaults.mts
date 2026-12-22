@@ -108,7 +108,7 @@ try {
 }
 if (mainSrc) {
   for (const [id, v] of Object.entries(PQ)) {
-    const row = mainSrc.match(new RegExp(`\\n\\s*${id}: \\{ pool: "(0x[0-9a-fA-F]{40})", deployBlock: (\\d+), router: "(0x[0-9a-fA-F]{40})" \\}`));
+    const row = mainSrc.match(new RegExp(`\\n\\s*${id}: \\{ pool: "(0x[0-9a-fA-F]{40})", deployBlock: (\\d+), router: "(0x[0-9a-fA-F]{40})"(?:, router2: (?:null|"0x[0-9a-fA-F]{40}"))? \\}`));
     ok(row && lower(row[1]) === v.pool && BigInt(row[2]) === v.deployBlock && lower(row[3]) === v.router, `PQ_VAULTS[${id}] on main is the table here`);
   }
 }
