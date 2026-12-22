@@ -255,6 +255,7 @@ await ok('an answer lost after the send is never sent again, and says it may sti
     ['an answer that is not one', () => json({ ok: true })],
     ['sent already', () => refusal(409, 'already_sent')],
     ['the node failed as it was handed over', () => refusal(502, 'send_failed')],
+    ['the node never answered the relay', () => refusal(502, 'relay_failed')],
   ];
   for (const [name, reply] of lost) {
     const { deps, seen } = world({ burn: [reply] });

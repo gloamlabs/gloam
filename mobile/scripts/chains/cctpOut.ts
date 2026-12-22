@@ -115,8 +115,8 @@ function mayBeSent(message: string): Error {
 
 /** Relay answers that sent nothing and may pass in a moment: the same body goes again. */
 const AGAIN = new Set(['relay_busy', 'upstream_unavailable']);
-/** Relay answers after which a copy may be out: sent already, or Starknet's node failed while it was being handed over. */
-const UNSURE = new Set(['already_sent', 'send_failed']);
+/** Relay answers after which a copy may be out: sent already, or Starknet's node failed or never answered while it was being handed over. */
+const UNSURE = new Set(['already_sent', 'send_failed', 'relay_failed']);
 
 /** Hand `body` to the relay: the transaction's hash. An answer that isn't the relay's own word that nothing went out is unsure. */
 export async function postBurn(fetcher: typeof fetch, origin: string, body: string, pauseMs = 1_000): Promise<string> {
