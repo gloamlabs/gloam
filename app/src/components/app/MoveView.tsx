@@ -108,6 +108,7 @@ import {
 import { PAYMENT_NOTE_MAX, cleanPaymentNote } from "@/lib/paymentNote";
 import { NoteGlyph, PaymentNoteLine } from "./PaymentNote";
 import { SuccessModal } from "./SuccessModal";
+import { PayReasonAsk } from "./PayReasonAsk";
 import { Select } from "@/components/ui/Select";
 import {
   markPrivatePaid,
@@ -4950,6 +4951,8 @@ export function MoveView() {
             <AddTokenToWallet chainId={network.chainId} asset={cashedOut.asset} to={cashedOut.to} />
           ) : undefined
         }
+        // a payment, not a cash out; a claim link is saved first
+        after={successTitle === "Paid privately" && !(mustSaveCode && savedCode !== shareBlob) ? <PayReasonAsk testnet={network.testnet} /> : undefined}
         onClose={() => {
           setShowSuccess(false);
           setStatus(null);

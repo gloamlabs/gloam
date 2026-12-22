@@ -4,6 +4,7 @@ import { clientIp } from "@/lib/mcpRemote/rateLimit";
 import { after } from "next/server";
 import { relayForPartner } from "@/lib/partnerRelay";
 import { settleFeeAfterSend } from "@/lib/partnerFees";
+import { countSentMove } from "@/lib/relayClients";
 import { checkChainRateLimit, checkRateLimit, networkForChain, relayStatus } from "@/lib/relay/server";
 
 export const runtime = "nodejs";
@@ -49,6 +50,8 @@ export async function POST(req: Request) {
     const { hash, action, attribution, partnerFee } = await relayForPartner({ net, body, partner, keyId: key.id, sender });
     // your interface fee: counted as charged once it lands, with the amount sent here (reported)
     if (partnerFee) after(() => settleFeeAfterSend({ partner, net, hash, fee: partnerFee, source: "api" }).then(() => undefined));
+    const move = action === "unshield" ? "cashout" : action === "swap" ? "swap" : action === "transfer" && !partnerFee ? "pay" : null;
+    if (move) countSentMove("partner", move, net.testnet);
     return {
       data: {
         hash,

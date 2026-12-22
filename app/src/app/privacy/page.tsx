@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 10, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 22, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -135,6 +135,23 @@ export default function PrivacyPage() {
         the cookie banner. Your browser remembers what it already sent today.
         We keep the daily counters for 35 days and the others while the
         Services run.
+      </p>
+      <p>
+        <strong>What a payment was for (optional).</strong>{" "}After some
+        private payments the app asks what it was for. If you pick an answer,
+        it is sent a few minutes later and adds 1 to that answer&apos;s running
+        total, on mainnet or a testnet. The request carries only the answer and
+        which of the two it was: no wallet, amount, recipient or transaction. We keep no date, IP
+        address or browser details with it. Closing the question sends nothing.
+        Your browser remembers when it last asked.
+      </p>
+      <p>
+        <strong>App and agent counts.</strong>{" "}When a private payment, cash
+        out or swap goes out through a Gloam relay, our server adds 1 to a
+        monthly total for where it came from: the Gloam app, a partner&apos;s
+        app, or an agent or script. Only the kind of move is
+        kept with it: no wallet, amount, transaction or day.
+        We keep the monthly totals for about 25 months.
       </p>
       <p>
         <strong>Vercel Web Analytics.</strong>{" "}Our hosting provider, Vercel,

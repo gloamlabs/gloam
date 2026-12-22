@@ -607,6 +607,8 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-ethereum-sepolia.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-fresh-wallet.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-funnel.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pay-reason.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-clients.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gas-ceiling.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gas-station.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gloam-names.mts

@@ -23,6 +23,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { SOLANA_CASH_OUT_FEE_BPS, cashOutSplit } from "@/lib/solanaRings/cashOutFee";
 import { bpsPercent } from "@/lib/cashOutFee";
 import {
+  SOLANA_RINGS_NETWORK,
   RINGS_PRIVACY_NOTE,
   SOLANA_CLAIM_LINKS_ENABLED,
   SOLANA_NOT_A_WALLET_MESSAGE,
@@ -51,6 +52,7 @@ import { ADD_FIRST, addAssetHref, type VaultActionId, type VaultActionInfo } fro
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
 import { SuccessModal } from "./SuccessModal";
+import { PayReasonAsk } from "./PayReasonAsk";
 import { TokenLogo } from "./TokenLogo";
 import {
   FadingHint,
@@ -261,7 +263,7 @@ function ClaimWaiting({ body }: { body: string }) {
 }
 
 function useSuccess() {
-  const [shown, setShown] = useState<{ title: string; body: ReactNode; asset: RingsAsset; amount: bigint; sig: string } | null>(null);
+  const [shown, setShown] = useState<{ title: string; body: ReactNode; asset: RingsAsset; amount: bigint; sig: string; paid?: boolean } | null>(null);
   const modal = (
     <SuccessModal
       open={Boolean(shown)}
@@ -272,6 +274,7 @@ function useSuccess() {
       primaryHref={shown ? ringsExplorerTx(shown.sig) : undefined}
       primaryLabel="View on explorer"
       secondaryLabel="Done"
+      after={shown?.paid ? <PayReasonAsk testnet={SOLANA_RINGS_NETWORK !== "mainnet"} /> : undefined}
       onClose={() => setShown(null)}
     />
   );
@@ -740,6 +743,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                     asset,
                     amount: kind === "cashout" ? value - fee : value,
                     sig,
+                    paid: kind === "pay",
                   });
                   setAmount("");
                 });

@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * Wallets, top to bottom: four figures, people by day, what they did and the
- * depositors read from the chain. People are counted one way
+ * Wallets, top to bottom: four figures, people by day, what they did, what they
+ * said it was for, people next to agents, and the depositors read from the chain. People are counted one way
  * (lib/peopleStore): no address is kept, so there is nothing to list, only how
  * many.
  */
 import { getNetwork } from "@/lib/networks";
+import { PAY_REASONS } from "@/lib/payReason";
 import type { PeopleSide } from "@/lib/peopleStore";
+import type { RelayMove } from "@/lib/relayClients";
 import { MAINNET_DAY } from "../data";
 import { DayChart } from "../dayChart";
 import { fmtDay, fmtWhen, n } from "../format";
@@ -23,6 +25,14 @@ const PEOPLE_ROWS: [keyof PeopleSide["byAction"], string][] = [
   ["cashout", "Cashed out"],
   ["payroll", "Ran payroll"],
   ["request", "Paid a request"],
+];
+
+const MOVE_ROWS: [RelayMove, string][] = [
+  ["pay", "Private transfers"],
+  ["cashout", "Cash outs"],
+  ["swap", "Private swaps"],
+  ["solana", "Solana, payments and cash outs"],
+  ["starknet", "Starknet, payments and cash outs"],
 ];
 
 /** The setup line when people aren't being counted yet. */
@@ -49,6 +59,9 @@ export function WalletsTab({ side }: { side: Side }) {
   const depositors = nets
     .flatMap((m) => m.topDepositors.map((u) => ({ ...u, key: m.key, label: nameOf(m) })))
     .sort((a, b) => b.deposits - a.deposits || b.lastTs - a.lastTs);
+  const reasons = side.data?.payReasons?.[side.env];
+  const answers = reasons ? Object.values(reasons).reduce((a, b) => a + b, 0) : 0;
+  const movers = side.data?.relayClients?.[side.env];
   // before the first read every figure waits; once read, a side with no counting says so
   const fig = (v: number | undefined) => (!side.data ? null : s ? n(v) : "Not counted");
 
@@ -99,6 +112,41 @@ export function WalletsTab({ side }: { side: Side }) {
             one person can cash out to several addresses; with them, people would be <span className="tnum text-soft">{n(s.allWithCashoutTo)}</span>.
           </Note>
         )}
+      </Panel>
+
+      <Panel title="What it was for" sub="Answers to the optional question after a payment, all time">
+        <DataTable
+          headers={["Answer", "Times", "Share"]}
+          rows={
+            reasons && answers > 0
+              ? PAY_REASONS.map(([id, label]) => [label, n(reasons[id]), `${Math.round((reasons[id] / answers) * 100)}%`])
+              : []
+          }
+          empty={!side.data ? "Reading" : reasons ? "No answers yet" : "Couldn't read the answers"}
+          minWidth={360}
+        />
+        <Note>Only people who chose to answer, so it leans toward them. Each answer adds 1 to a total: no wallet, amount or date is kept.</Note>
+      </Panel>
+
+      <Panel title="People and agents" sub="Private moves sent through Gloam's relays, last 12 months. This month in brackets.">
+        <DataTable
+          headers={["Move", "Gloam app", "Partner apps", "Agents and scripts"]}
+          rows={
+            movers
+              ? MOVE_ROWS.map(([m, label]) => [
+                  label,
+                  ...(["app", "partner", "agent"] as const).map((c) => `${n(movers.year[c][m])} (${n(movers.month[c][m])})`),
+                ])
+              : []
+          }
+          empty={side.data ? "Couldn't read the counts" : "Reading"}
+          minWidth={620}
+        />
+        <Note>
+          Counted from the day this shipped, not backdated. Agents and scripts are sends with no web page behind them, like the MCP server or the SDK. An agent
+          that pays from its own wallet skips the relay and isn&apos;t here. One payment can take several transfers, and each app says what it is, so read
+          these as a guide.
+        </Note>
       </Panel>
 
       <Panel title="Depositors" sub="Wallets that deposited into a current vault, most deposits first. A wallet used on two networks shows twice.">

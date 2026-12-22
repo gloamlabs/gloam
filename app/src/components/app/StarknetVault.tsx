@@ -25,6 +25,7 @@ import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
 import { SuccessModal } from "./SuccessModal";
+import { PayReasonAsk } from "./PayReasonAsk";
 import { TokenLogo } from "./TokenLogo";
 import { parseStarkAmount, shortStark, useStarknet } from "./StarknetAccount";
 import { StarknetClaimCard, StarknetClaimLead, StarknetClaimWaiting, StarknetPayOrLink, useStarknetClaimInTab, useStarknetClaimWaiting } from "./StarknetLinks";
@@ -192,7 +193,7 @@ export function StarknetVaultPanel({ id, onReceive }: { id: VaultActionId; onRec
   return null;
 }
 
-type Shown = { title: string; body: string; amount: bigint; hash: string };
+type Shown = { title: string; body: string; amount: bigint; hash: string; paid?: boolean };
 
 function useSuccess(token: StarknetToken) {
   const [shown, setShown] = useState<Shown | null>(null);
@@ -207,6 +208,7 @@ function useSuccess(token: StarknetToken) {
       primaryHref={href ?? undefined}
       primaryLabel={href ? "View on explorer" : undefined}
       secondaryLabel="Done"
+      after={shown?.paid ? <PayReasonAsk testnet={STARKNET_NETWORK !== "mainnet"} /> : undefined}
       onClose={() => setShown(null)}
     />
   );
@@ -525,6 +527,7 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
                   body: pay ? "They'll see it in their private balance." : `It went to ${toMine ? "your Starknet wallet" : shortStark(to)}, public there like any transfer.`,
                   amount: value!,
                   hash,
+                  paid: pay,
                 });
               })
             }
