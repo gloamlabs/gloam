@@ -323,7 +323,7 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) 
         </View>
         <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
           {mode === 'cashout'
-            ? 'The amount and address are public. That it came from you is not.'
+            ? 'The amount and address are public. Which deposit it came from is not.'
             : asLink
               ? 'Only you and whoever opens the link can see it'
               : `Only you and ${who} can see this payment`}

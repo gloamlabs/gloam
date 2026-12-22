@@ -787,6 +787,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     const cash = view && 'fee' in view ? view : null;
     const linkNow = view ? 'link' in view && !!view.link : asLink;
     const parts = view && 'runId' in view ? view : null;
+    // What this cash out gives away, if anything: said in the line that otherwise says what stays hidden.
+    const tied = cashing ? (money.cashOutLink?.({ chainId: pot.net.chainId, symbol: sym, vault: pot.net.vault, amountWei: amount, to: raw }) ?? null) : null;
+    const instead = tied?.insteadWei ?? null;
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'sending' ? undefined : () => setStep('to')} locked={step === 'sending'}>
         <View style={{ paddingTop: 22, alignItems: 'center' }}>
@@ -860,13 +863,31 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
         ) : null}
         <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
           {cash || (!view && cashing)
-            ? 'The amount and address are public. That it came from you is not.'
+            ? (tied?.text ?? 'The amount and address are public. Which deposit it came from is not.')
             : linkNow
               ? 'Only you and whoever opens the link can see it'
               : parts
                 ? `Only you and ${who} can see this payment. Its parts, sent close together, may be linked on chain.`
                 : `Only you and ${who} can see this payment`}
         </T>
+        {instead !== null && step !== 'sending' ? (
+          <Press
+            haptic="select"
+            hitSlop={6}
+            // Only once this amount's proof is back: a new amount starts its own.
+            disabled={step !== 'review'}
+            accessibilityLabel={`Cash out ${two(instead, pot.token.decimals)} ${sym} instead`}
+            onPress={() => {
+              setProblem(null);
+              setTyped(formatUnits(instead, pot.token.decimals));
+              setStep('checking');
+            }}
+            style={{ alignSelf: 'center', height: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center', backgroundColor: p.surface, marginTop: -4, marginBottom: 16, opacity: step === 'review' ? 1 : 0.5 }}>
+            <T size={14} weight="medium">
+              {`Use ${pot.stable ? '$' : ''}${two(instead, pot.token.decimals)} instead`}
+            </T>
+          </Press>
+        ) : null}
         {problem ? (
           <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
             {problem}

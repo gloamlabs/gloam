@@ -36,6 +36,7 @@ import { absorbOlderBackup } from './absorbBackup';
 import { addLinksToBackup, addNotesToBackup, isMoved, markBackupNotes, MovedBackupError, type BackupMark } from './backupWrite';
 import { LINK_MOVE, linkFromNote, linkMoves, parseLinks, type SentLinkRecord } from './sentLinks';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
+import { cashOutLink, type CashOutLink } from './cashOutLink';
 import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
 import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
@@ -148,6 +149,8 @@ export type Money = {
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
   /** `vault`: 'old' for money left in the vault the network moved from (the only cash out the phone can prove now). */
   planCashOut: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => Promise<CashOutPlan>) | null;
+  /** Whether a cash out could be tied back to the person, from the notes on this phone (./cashOutLink). Null when nothing lines up. */
+  cashOutLink: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; vault?: 'new' | 'old' }) => CashOutLink | null) | null;
   /** Sends a planned cash out. Refuses while MONEY_SEND_LIVE is off. */
   cashOut: ((plan: CashOutPlan) => Promise<{ hash: Hex }>) | null;
   /** What this phone can move out of each network's old vault, with the old vault's fee read live, read only. */
@@ -234,6 +237,7 @@ const OFF: Money = {
   resumePayment: null,
   cancelPayment: null,
   planCashOut: null,
+  cashOutLink: null,
   cashOut: null,
   movable: null,
   moveToNew: null,
@@ -293,7 +297,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -747,6 +751,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return planCashOut({ notes: await usableNotes(), net, token, amountWei: q.amountWei, to: q.to, owner: address, engine });
         }
       : null;
+    const cashOutLinkFn = ready
+      ? (q: { chainId: number; symbol: string; amountWei: bigint; to: string; vault?: 'new' | 'old' }) => {
+          const { net, token } = tokenOn(q.chainId, q.symbol, q.vault);
+          return cashOutLink({ notes: allNotes.current, chainId: net.chainId, asset: token.address, decimals: token.decimals, stable: net.stables.includes(token), amountWei: q.amountWei, to: q.to, owner: address });
+        }
+      : null;
     const cashOut = ready ? (plan: CashOutPlan) => transact(() => executeCashOut(plan, address, deps())) : null;
     const movable = ready ? async () => movableGroups(await usableNotes(), MONEY_NETWORKS) : null;
     const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => transact(() => moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
@@ -981,6 +991,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       resumePayment,
       cancelPayment,
       planCashOut: planCashOutFn,
+      cashOutLink: cashOutLinkFn,
       cashOut,
       movable,
       moveToNew,

@@ -26,7 +26,8 @@ const SEES = {
   in: 'Both private accounts show on chain. The amount and the token do not.',
   out: 'Both private accounts show on chain. The amount and the token do not.',
   add: 'The deposit is public: the wallet it came from and the amount. Where it goes after is not.',
-  cashout: 'The amount and the address are public. That it came from you is not.',
+  // Solana shows the private account a cash out leaves (SDK solanaInfo, what shows on chain).
+  cashout: 'Your private account, the address and the amount are public.',
 } as const;
 
 type Shown = keyof typeof SEES;
@@ -107,7 +108,7 @@ const STARKNET_SEES = {
   in: 'The amount does not show on chain. A first payment to someone shows their private account.',
   out: 'The amount does not show on chain. A first payment to someone shows their private account.',
   add: 'Adding money shows the account and the amount. Where it goes after does not.',
-  cashout: 'The amount and the address are public. That it came from you is not.',
+  cashout: 'The amount and the address are public. Which private account it came from is not.',
 } as const;
 
 const TX_HEX = /^0x[0-9a-fA-F]{1,64}$/;

@@ -22,6 +22,7 @@ import { LiveSendFlow } from '@/flows/LiveSendFlow';
 import { NameFlow } from '@/flows/NameFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { SwapFlow } from '@/flows/SwapFlow';
+import { cashOutLink } from '@/money/cashOutLink';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
@@ -91,11 +92,14 @@ function fakeBridge(): BridgeApi {
 /** A real-shaped Gloam address for a key nobody holds: the flows accept it, and nothing sent to it could ever be received. */
 const PREVIEW_PAYEE = 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVK8X_q8gUeHruq-BssKWsonXc47smgbnZKsTlx2xhcCxuUooUwd4hsGoGdgRG04r257IBKToZNKS-AGJIYZuhg';
 
+/** The stand-in account's own wallet: no key behind it. */
+const STAND_IN = '0x4c1D000000000000000000000000000000007e1a';
+
 /** The stand-in: sample pots, a quote that follows the amount, a plan that checks out. */
 function fakeMoney(gloamUnits: string) {
   const pots = [pot(rh, usdg, '250', '180'), pot(rh, gloam, gloamUnits), pot(tempo, usdce, '40')];
   return {
-    depositAddress: '0x4c1D000000000000000000000000000000007e1a',
+    depositAddress: STAND_IN,
     receiveTag: 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpreview7x5Ag',
     makeRequest: async () => (await wait(900), 'https://www.gloam.trade/r#preview8Kd93LmQ2x'),
     pots: async () => (await wait(400), pots),
@@ -167,6 +171,14 @@ function fakeMoney(gloamUnits: string) {
         feeUsd: 0.04,
       };
       return { ...plan, to: crossChain.depositAddress, crossChain };
+    },
+    // As if 100 USDG was added two days ago and 40 USDC.e twenty minutes ago, both from this stand-in wallet.
+    cashOutLink: (q: { chainId: number; symbol: string; amountWei: bigint; to: string }) => {
+      const now = Date.now();
+      const note = (net: typeof rh, token: typeof usdg, units: string, at: number) => ({ id: `${at}-0xabcdef12`, chainId: net.chainId, asset: token.address, amountWei: parseUnits(units, token.decimals).toString(), createdAt: at, from: STAND_IN, source: 'local' as const });
+      const net = q.chainId === tempo.chainId ? tempo : rh;
+      const token = [...net.stables, ...net.priced].find((t) => t.symbol === q.symbol)!;
+      return cashOutLink({ notes: [note(rh, usdg, '100', now - 2 * 86_400_000), note(tempo, usdce, '40', now - 20 * 60_000)], chainId: net.chainId, asset: token.address, decimals: token.decimals, stable: net.stables.includes(token), amountWei: q.amountWei, to: q.to, owner: STAND_IN });
     },
     // A result like the real ones: no saved payment waiting on its memos.
     send: async () => {

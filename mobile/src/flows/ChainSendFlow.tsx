@@ -434,7 +434,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             : link
             ? 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
             : mode === 'cashout'
-            ? 'The amount and address are public. That it came from you is not.'
+            ? solana
+              ? 'Your private account, the address and the amount are public.'
+              : 'The amount and address are public. Which private account it came from is not.'
             : solana
               ? 'Both private accounts show on chain. The amount and token do not.'
               : firstPayment

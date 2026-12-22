@@ -123,7 +123,7 @@ assert.equal(r1.account?.fee, '0.0025 SOL (0.5%)');
 assert.equal(r1.account?.got, '0.4975 SOL');
 assert.ok(r1.id.startsWith('acct-solana-'));
 assert.equal(r1.state, undefined);
-assert.match(r1.account!.sees, /address are public/);
+assert.match(r1.account!.sees, /^Your private account, the address and the amount are public\.$/);
 
 const r2 = recordMove(snPay);
 assert.equal(r2.kind, 'out');

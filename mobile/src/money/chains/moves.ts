@@ -198,7 +198,10 @@ const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back'>): string {
-  if (r.kind === 'cashout') return 'The amount and the address are public. That it came from you is not.';
+  if (r.kind === 'cashout')
+    return r.chain === 'solana'
+      ? 'Your private account, the address and the amount are public.'
+      : 'The amount and the address are public. Which private account it came from is not.';
   if (r.kind === 'link')
     return r.chain === 'solana'
       ? "Your private account and the link's one-time account show on chain. The amount and the token do not."

@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict';
 
 import { FROM_A_WALLET, PRIVATE_PAYMENT, TO_A_WALLET, historyMoves } from '../src/money/chains/history.ts';
+import { seenBy } from '../src/money/chains/moves.ts';
 import type { SolanaHistoryRow } from '../src/money/chains/types.ts';
 
 let n = 0;
@@ -103,7 +104,7 @@ ok('rows say only what the history knows', () => {
   assert.equal(outRow!.account?.fee, null);
   assert.equal(cash!.account?.fee, null);
   for (const x of [inRow!, outRow!, cash!]) assert.equal(x.account?.got, null);
-  assert.match(cash!.account!.sees, /address are public/);
+  assert.match(cash!.account!.sees, /^Your private account, the address and the amount are public\.$/);
   assert.equal(inRow!.to, undefined);
 });
 
@@ -121,6 +122,14 @@ ok('the same transaction in two accounts makes two rows', () => {
   const a = historyMoves('solana:one', [row({ direction: 'outbound' })], none, when, {});
   const b = historyMoves('solana:two', [row({ direction: 'inbound' })], none, when, {});
   assert.notEqual(a[0]!.id, b[0]!.id);
+});
+
+// Solana shows the private account a cash out leaves (SDK solanaInfo); Starknet does not.
+ok('a Solana cash out never says the account is hidden', () => {
+  const [m] = historyMoves('solana:abc', [row({ kind: 'publicWithdrawal', direction: 'outbound' })], none, when, {});
+  assert.equal(m!.kind, 'cashout');
+  assert.equal(seenBy({ chain: 'solana', kind: 'cashout' }), m!.account!.sees);
+  assert.match(seenBy({ chain: 'starknet', kind: 'cashout' }), /Which private account it came from is not\.$/);
 });
 
 ok('malformed entries are skipped', () => {

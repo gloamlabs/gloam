@@ -71,7 +71,7 @@ function whoSees(m: Move) {
   if (m.kind === 'add') return 'The deposit into Gloam is public. Where it went after is not.';
   // SDK SWAP_PUBLIC
   if (m.kind === 'swap') return 'Nobody can see it was you. The coins and amounts are public, like any trade on the exchange it goes through.';
-  return 'The amount and the address are public. That it came from you is not.';
+  return 'The amount and the address are public. Which deposit it came from is not.';
 }
 
 /**
