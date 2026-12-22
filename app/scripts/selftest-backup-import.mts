@@ -261,6 +261,43 @@ await test("a restore drops each note's leaf index, and the sync finds it in the
   assert.equal(balance() >= inFile.reduce((s, x) => s + BigInt(x.amountWei), 0n), true, "and every one still counts");
 });
 
+await test("a pending swap's refund comes back whole: its escrow key and its way out are the ones it was made with", async () => {
+  // The exit key and deadline are part of the escrow's key (router v3). Left out, a restored wallet looked for
+  // the money at another escrow, so it could neither finish the refund nor take it out.
+  const { canExitVaultSwap, refundEscrowKey } = await import("../src/lib/vaultSwap");
+  const from = { id: "spent-elsewhere", nullifier: `0x${"7".repeat(63)}1` as Hex };
+  const info = {
+    router: "0x00000000000000000000000000000000000beef1" as Address,
+    assetIn: ASSET,
+    amountIn: "20000000",
+    out: { commitment: `0x${"1".repeat(64)}` as Hex, asset: ASSET, amount: "7000000" },
+    route: [],
+  };
+  const v3 = { ...info, exitKey: "0x00000000000000000000000000000000000c0de1" as Address, deadline: "1796900000", unshieldTx: `0x${"a".repeat(64)}` as Hex };
+  const pending = { sweptFrom: from, sweepPending: true } as const;
+  const keyOf = (i: NonNullable<LocalNote["vaultSwap"]>, x: LocalNote) => refundEscrowKey(i, from.nullifier, x.commitment, BigInt(x.amountWei));
+
+  const swap = await realNote(19_800_000n, { ...pending, vaultSwap: v3 });
+  const old = await realNote(19_700_000n, { ...pending, vaultSwap: info });
+  const noTx = await realNote(19_600_000n, { ...pending, vaultSwap: { ...v3, unshieldTx: "0xnot" as Hex } });
+  // half a v3 key, or a broken one, would name an escrow that never held the money
+  const broken = await Promise.all(
+    [{ exitKey: "0x12" }, { deadline: "soon" }, { deadline: undefined }, { exitKey: undefined }].map((x, i) =>
+      realNote(BigInt(19_500_000 - i), { ...pending, vaultSwap: { ...v3, ...x } as LocalNote["vaultSwap"] })
+    )
+  );
+  const res = await shield.importNotesBackup(backupOf([swap, old, noTx, ...broken]), ME, notSpent, async () => false);
+  assert.ok(res.ok, JSON.stringify(res));
+
+  const back = restored(swap)!;
+  assert.deepEqual(back.vaultSwap, v3, "every part of the swap is kept");
+  assert.deepEqual(keyOf(back.vaultSwap!, back), keyOf(v3, swap), "so it names the same escrow");
+  assert.equal(canExitVaultSwap({ ...back, refundHeld: "blocked" }), true, "and money the vault won't take can still leave");
+  assert.deepEqual(restored(old)?.vaultSwap, info, "a swap from before the exit is as it was");
+  assert.deepEqual(restored(noTx)?.vaultSwap, { ...info, exitKey: v3.exitKey, deadline: v3.deadline }, "a transaction that isn't one is dropped alone: it is found again");
+  for (const x of broken) assert.equal(restored(x)?.vaultSwap, undefined, "half a key is not kept as a whole one");
+});
+
 // ---------------------------------------------------------------- locked backups
 
 function openAt(sealed: string, passphrase: string, rounds: number): string {
