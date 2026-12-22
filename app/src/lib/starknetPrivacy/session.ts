@@ -78,6 +78,32 @@ export class StarknetRelayError extends Error {
   }
 }
 
+/** How every error ends after which the payment may be out: a second try would be a second payment. */
+export const MAY_GO_THROUGH = "It may still go through, so check your balance before you try again.";
+
+/**
+ * Hand `body` to one of Gloam's relay routes: the transaction's hash. A relay
+ * that says why it sent nothing is believed. No answer, or one this page can't
+ * read (a gateway timeout can follow a send), is not: the payment may be out,
+ * and trying again makes a new proof the relay can't tell is the same payment,
+ * so the error says to check the balance first.
+ */
+export async function postToRelay(url: string, body: string): Promise<string> {
+  let res: Response | null = null;
+  let out: { ok?: boolean; txHash?: string; error?: { code?: string; message?: string } } | null = null;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+    out = await res.json();
+  } catch {
+    /* no answer, or not the relay's: below */
+  }
+  if (res?.ok && out?.ok && out.txHash) return out.txHash;
+  const code = out?.error?.code;
+  if (!code) throw new StarknetRelayError("relay_failed", `Gloam's Starknet relay didn't answer. ${MAY_GO_THROUGH}`);
+  if (code === "already_sent") throw new StarknetRelayError(code, `That was already sent. ${MAY_GO_THROUGH}`);
+  throw new StarknetRelayError(code, out?.error?.message ?? "Gloam's Starknet relay couldn't send it. Try again.");
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -270,24 +296,13 @@ export class StarknetSession {
 
   /** Send one call through Gloam's relay; the transaction hash. */
   async relay(calls: Call[], proof?: { proofFacts: readonly string[]; data: string }): Promise<string> {
-    const res = await fetch(`${this.origin}${STARKNET_PROXY_PATHS.relay}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
+    return postToRelay(
+      `${this.origin}${STARKNET_PROXY_PATHS.relay}`,
+      JSON.stringify({
         calls: calls.map((c) => ({ contractAddress: c.contractAddress, entrypoint: c.entrypoint, calldata: ((c.calldata ?? []) as (string | number | bigint)[]).map((x) => num.toHex(x)) })),
         ...(proof ? { proof: { proofFacts: proof.proofFacts.map((f) => num.toHex(f)), proof: proof.data } } : {}),
-      }),
-    });
-    let body: { ok?: boolean; txHash?: string; error?: { code?: string; message?: string } } = {};
-    try {
-      body = await res.json();
-    } catch {
-      /* fall through */
-    }
-    if (!res.ok || !body.ok || !body.txHash) {
-      throw new StarknetRelayError(body.error?.code ?? "relay_failed", body.error?.message ?? "Gloam's Starknet relay couldn't send it. Try again.");
-    }
-    return body.txHash;
+      })
+    );
   }
 
   /**
@@ -313,7 +328,7 @@ export class StarknetSession {
         return block;
       }
       if (Date.now() - started > CONFIRM_MS) {
-        throw new StarknetRelayError("unconfirmed", "Starknet hasn't confirmed it yet. It may still go through, so check your balance before you try again.");
+        throw new StarknetRelayError("unconfirmed", `Starknet hasn't confirmed it yet. ${MAY_GO_THROUGH}`);
       }
     }
   }

@@ -106,6 +106,8 @@ const ok = (c: unknown, msg: string) => {
   assert.ok(c, msg);
   pass++;
 };
+/** The node's own refusal, as starknet.js throws it: with its number. */
+const nodeNo = () => Object.assign(new Error("boom"), { baseError: { code: 52, message: "boom" } });
 const eq = <T,>(a: T, b: T, msg: string) => {
   assert.deepEqual(a, b, msg);
   pass++;
@@ -395,8 +397,8 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   eq(await code(fakeChain(), { apply: applyOf([used(), to(ot0.address, AMOUNT + FEE)]) }), "not_relayable", "the pool's rule: no relay fee in the proof");
   eq(await code(fakeChain(), { apply: applyOf([write(), write()]) }), "not_relayable", "an open is not a cash out");
   eq(await code(fakeChain(), { proof: { proofFacts: ["0x1"], proof: "" } }), "not_relayable", "no proof on mainnet");
-  eq(await code(fakeChain({ send: async () => Promise.reject(new Error("boom")) })), "send_failed", "a failed send says so");
-  eq(await code(fakeChain()), "sent", "and the same one can go again after a failed send");
+  eq(await code(fakeChain({ send: async () => Promise.reject(nodeNo()) })), "send_failed", "a send the node refused says so");
+  eq(await code(fakeChain()), "sent", "and the same one can go again after it");
 }
 
 /* ------------------------------------------------------------------ counted once, under the lock */
@@ -433,8 +435,16 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   zero();
   x = await send(chain, { ...apply(1n), ...counting });
   eq([x.ok ? "sent" : x.code, tally.rate, tally.out], ["already_sent", 0, 0], "sent already: refused, counts nothing");
-  x = await send(fakeChain({ send: async () => Promise.reject(new Error("boom")) }), { ...apply(2n), ...counting });
+  x = await send(fakeChain({ send: async () => Promise.reject(nodeNo()) }), { ...apply(2n), ...counting });
   eq([x.ok ? "sent" : x.code, tally.rate, tally.out, tally.unrate, tally.outUnrate], ["send_failed", 1, 1, 1, 1], "a failed send gives both counts back");
+  zero();
+  // The node was handed it and never said: it may be out. The counts stay, and the same cash out isn't sent twice.
+  x = await send(fakeChain({ send: async () => Promise.reject(new TypeError("fetch failed")) }), { ...apply(9n), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.unrate, tally.outUnrate], ["relay_failed", 0, 0], "a send the node never answered keeps its counts");
+  ok(!x.ok && /may still go through/.test(x.message), "and says it may still go through");
+  const twice = fakeChain();
+  x = await send(twice, { ...apply(9n), ...counting });
+  eq([x.ok ? "sent" : x.code, twice.sent.length], ["already_sent", 0], "and is not sent a second time");
   zero();
   x = await send(fakeChain(), { ...apply(3n), ...counting, rate: async () => (tally.rate++, "day_used" as const) });
   eq([x.ok ? "sent" : x.code, tally.out, tally.outUnrate, tally.unrate], ["relay_day_used", 1, 1, 0], "the day's moves used: this IP's cash out is given back");
@@ -771,6 +781,8 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
   const screened: unknown[] = [];
   let screenAllows = true;
   const realFetch = globalThis.fetch;
+  let burns = 0;
+  let burnLost = false;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     if (u === "https://gloam.test/api/starknet/cctp/solana-recipient") {
@@ -782,6 +794,8 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
     }
     if (u === "https://gloam.test/api/starknet/cctp/burn") {
       burn = JSON.parse(String(init?.body));
+      burns++;
+      if (burnLost) return new Response("<html>", { status: 504 });
       return Response.json({ ok: true, txHash: "0xabc" });
     }
     if (u.startsWith("https://gloam.test/api/starknet/cctp/message?domain=25&tx=0xabc")) {
@@ -811,6 +825,28 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
     eq([r.txHash, r.delivered, looks], ["0xabc", true, 3], "Circle's answer is followed until it delivers");
     eq(steps, [0, 1, 2, 3], "every step, in order");
     eq(screened, [{ addresses: ["0x" + "ab".repeat(20)] }], "the recipient was screened at /api/screen first");
+
+    // The relay's answer to the burn is lost: posted once, and the page says it may still go through, never "try again" alone.
+    burnLost = true;
+    burns = 0;
+    await assert.rejects(
+      outClient.cashOutToChain({
+        session: session as never,
+        token: cfg.tokens[0]!,
+        info: info as never,
+        dest: out.cctpDestinationByChain(8453)!,
+        recipient: "0x" + "ab".repeat(20),
+        amount: 5_000_000n,
+        step: () => {},
+        origin: "https://gloam.test",
+        pollMs: 1,
+      }),
+      (e: Error & { code?: string }) => e.code === "relay_failed" && /It may still go through, so check your balance before you try again\.$/.test(e.message)
+    );
+    pass++;
+    eq(burns, 1, "a burn whose answer is lost is not sent again");
+    burnLost = false;
+    screened.length = 1;
 
     // A recipient /api/screen refuses: stopped before anything is proved, signed or sent.
     screenAllows = false;

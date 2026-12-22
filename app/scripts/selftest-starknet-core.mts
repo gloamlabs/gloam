@@ -384,6 +384,32 @@ const ctxBase = {
   let relayAnswer: unknown = info("10000");
   const asked: string[] = [];
   const realFetch = globalThis.fetch;
+  {
+    // What the page says when the relay's answer is lost: a second try would be a second payment, so never "couldn't send it".
+    const post = async (answer: () => Promise<Response>) => {
+      globalThis.fetch = (async () => answer()) as typeof fetch;
+      try {
+        return await session.postToRelay("/api/starknet/relay", "{}").then(
+          (h) => h,
+          (e: { code: string; message: string }) => `${e.code}: ${e.message}`
+        );
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    };
+    const answer = (status: number, body: unknown) => async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+    eq(await post(answer(200, { ok: true, txHash: "0x1" })), "0x1", "a send the relay took: its hash");
+    for (const [name, a] of [
+      ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+      ["a gateway timeout", answer(504, "<html>")],
+      ["an answer without a hash", answer(200, { ok: true })],
+      ["already sent", answer(409, { ok: false, error: { code: "already_sent", message: "That was already sent." } })],
+    ] as [string, () => Promise<Response>][]) {
+      const said = await post(a);
+      ok(/^(relay_failed|already_sent): /.test(said) && said.endsWith(session.MAY_GO_THROUGH) && !/couldn't send/.test(said), `${name}: it may still go through, check the balance first`);
+    }
+    eq(await post(answer(422, { ok: false, error: { code: "would_fail", message: "Starknet wouldn't run it: x" } })), "would_fail: Starknet wouldn't run it: x", "a refusal keeps the relay's own words");
+  }
   let query = "";
   let accountHeader: string | null = null;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {

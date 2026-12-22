@@ -32,7 +32,7 @@ import { checkSolanaBurn, type SolanaBurnCheck } from "./cctpOutSolanaServer";
 import { cctpSettings, irisGet, type CctpChain, type CctpRate } from "./cctpServer";
 import { sameStarknetAddress, starknetCashOutSolana, type StarknetNetwork, type StarknetNetworkConfig } from "./config";
 import { checkRelayCall, type RelayProof } from "./relayPolicy";
-import { maxPoolFee, relayContext, relayMoves, relayRateRefusal, withPoolFee, withRelayLock, type StarknetRate } from "./server";
+import { SEND_UNKNOWN, maxPoolFee, nodeRefused, relayContext, relayMoves, relayRateRefusal, withPoolFee, withRelayLock, type StarknetRate } from "./server";
 
 type Env = Record<string, string | undefined>;
 
@@ -210,6 +210,8 @@ export async function cctpBurnSend(input: {
         const txHash = await chain.send(calls, input.proof);
         return { ok: true, txHash: num.toHex(BigInt(txHash)), decision: burn };
       } catch (e) {
+        // It may be out: the mark stays, so the same cash out isn't sent twice, and so do the counts.
+        if (!nodeRefused(e)) return SEND_UNKNOWN;
         await Promise.all([forget(), input.outUnrate?.(), input.unrate?.()]);
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${short(e)}` };
       }

@@ -195,7 +195,7 @@ const cfg = config.starknetConfig("mainnet", env);
 
 /* ------------------------------------------------------------------ relaySend against a fake chain */
 type Sent = { calls: Call[]; proof?: unknown };
-function fakeChain(o: { deployed?: Set<string>; classes?: Record<string, string>; poolFee?: bigint; sendThrows?: string; estimateThrows?: string } = {}) {
+function fakeChain(o: { deployed?: Set<string>; classes?: Record<string, string>; poolFee?: bigint; sendThrows?: string; sendLost?: boolean; estimateThrows?: string } = {}) {
   const sent: Sent[] = [];
   const chain = {
     async classHashAt(a: string) {
@@ -207,7 +207,9 @@ function fakeChain(o: { deployed?: Set<string>; classes?: Record<string, string>
       return o.poolFee ?? 0n;
     },
     async send(calls: Call[], proof?: unknown) {
-      if (o.sendThrows) throw new Error(o.sendThrows);
+      // as starknet.js throws the node's own refusal, with its number, and as fetch throws a dropped connection
+      if (o.sendThrows) throw Object.assign(new Error(o.sendThrows), { baseError: { code: 52, message: o.sendThrows } });
+      if (o.sendLost) throw new TypeError("fetch failed");
       sent.push({ calls, proof });
       return "0xabc";
     },
@@ -443,6 +445,14 @@ const PROOF = { proofFacts: ["0x1", "0x2"], proof: "QUJD" };
   const g = fakeChain();
   const r2 = await server.relaySend({ calls: [again], proof: PROOF, cfg, relay: RELAY, chain: g.chain, env, now: NOW, rate: okRate });
   ok(!r.ok && r.code === "send_failed" && r2.ok && g.sent.length === 1, "a send the node refused can be sent again");
+  // The node was handed the send and never said: it may be out, so nothing says it was refused, and the same call isn't sent twice.
+  f = fakeChain({ sendLost: true });
+  const lost = applyCall([to("0x01250000000000000000000000000000000000000000000000000000000000ab", 250_000), to(RELAY, 10_000)]);
+  r = await server.relaySend({ calls: [lost], proof: PROOF, cfg, relay: RELAY, chain: f.chain, env, now: NOW, rate: okRate });
+  ok(!r.ok && r.code === "relay_failed" && /may still go through/.test(r.message), "a send the node never answered may be out, and says so");
+  const h = fakeChain();
+  const r3 = await server.relaySend({ calls: [lost], proof: PROOF, cfg, relay: RELAY, chain: h.chain, env, now: NOW, rate: okRate });
+  ok(!r3.ok && r3.code === "already_sent" && h.sent.length === 0, "and the same call is not sent a second time");
   resetMemoryKv();
 }
 
