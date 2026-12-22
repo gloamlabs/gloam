@@ -157,6 +157,7 @@ export function SuccessModal({
   onPrimary,
   secondaryLabel = "Done",
   footer,
+  after,
   detail,
   hold,
   logo,
@@ -178,6 +179,8 @@ export function SuccessModal({
   secondaryLabel?: string;
   /** Optional extra step under the actions (e.g. sharing a private payment). */
   footer?: React.ReactNode;
+  /** Last of all, with no space or rule of its own: for something that may render nothing (PayReasonAsk). */
+  after?: React.ReactNode;
   /** Full-width content between the message and the buttons (e.g. a claim code to save). */
   detail?: React.ReactNode;
   /** While set, the dialog cannot be closed and the close button shows this instead. */
@@ -291,6 +294,7 @@ export function SuccessModal({
             </div>
           )}
           {footer && <div className="mt-6 border-t border-line pt-5">{footer}</div>}
+          {after}
         </div>
       </motion.div>
     </div>,

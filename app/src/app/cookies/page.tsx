@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Cookie Policy" };
 
 export default function CookiesPage() {
   return (
-    <LegalLayout title="Cookie Policy" updated="October 23, 2026">
+    <LegalLayout title="Cookie Policy" updated="December 22, 2026">
       <p>
         This Cookie Policy explains what Gloam keeps on your device and which
         usage counts it collects on gloam.trade. Gloam runs on mainnet
@@ -16,9 +16,10 @@ export default function CookiesPage() {
         The short version: we set no advertising or tracking cookies. The only
         cookies we set are sign-in cookies, and only when you sign in. Usage
         counts are anonymous, use no cookies, and run only if you choose
-        &ldquo;Accept all&rdquo;, except four claim-link totals and a one-way
-        count of how many different wallets use Gloam, neither of which keeps
-        anything about who you are (described below).
+        &ldquo;Accept all&rdquo;, except four claim-link totals, a one-way
+        count of how many different wallets use Gloam, and your answer if you
+        choose to tell us what a payment was for. None of them keeps anything
+        about who you are (described below).
       </p>
       <h2>Your preferences</h2>
       <CookiePreferences />
@@ -69,6 +70,13 @@ export default function CookiesPage() {
         the counters cannot list anyone. Your browser keeps a short local note
         of what it already sent today (in local storage), so each counts once
         a day. Details are in the Privacy Policy.
+      </p>
+      <p>
+        <strong>What a payment was for.</strong>{" "}After some private payments
+        the app asks what it was for. It is optional. If you pick an answer, the
+        app sends just that answer a few minutes later, and our server adds 1 to
+        its total. Your browser keeps a short local note of when it last asked,
+        and the answer until it is sent (in local storage).
       </p>
       <p>
         Nothing else is counted with &ldquo;Essential only&rdquo;, or before you

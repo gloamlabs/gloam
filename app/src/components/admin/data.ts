@@ -14,7 +14,9 @@ import { STARKNET_ADMIN_NAME, STARKNET_ADMIN_ON } from "@/lib/starknetPrivacy/me
 import type { CombinedRevenue, NetworkMetrics, OnchainMetrics, Windowed } from "@/lib/onchainMetrics";
 import type { DailyCounters, StoredEvent } from "@/lib/tractionStore";
 import type { FunnelDay } from "@/lib/funnelStore";
+import type { PayReasonSummary } from "@/lib/payReasonStore";
 import type { PeopleSummary } from "@/lib/peopleStore";
+import type { RelayClientSummary } from "@/lib/relayClients";
 import type { RelayVolume } from "@/lib/relayVolume";
 import { fmtUsd } from "./format";
 
@@ -40,6 +42,10 @@ export type MetricsPayload = {
   relay?: RelayVolume | { error: string };
   /** Different wallets using Gloam, counted one way (lib/peopleStore). */
   people?: PeopleSummary;
+  /** Answers to "What was this for?" (lib/payReason); null when they couldn't be read. */
+  payReasons?: PayReasonSummary | null;
+  /** Private moves through Gloam's relays by who sent them (lib/relayClients); null when they couldn't be read. */
+  relayClients?: RelayClientSummary | null;
   /** Revenue switches read from env (bridge app fee). */
   revenueConfig?: { bridgeFeeBps: number | null };
   error?: string;
