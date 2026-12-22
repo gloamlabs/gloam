@@ -9,7 +9,7 @@
  *  - a wallet's history read never names the wallet to anyone, and lists only
  *    that wallet's rows
  *  - a public RPC that refuses a recent range is passed over for the proxy
- *  - the other networks read every log from their own RPC, as before
+ *  - the other networks read every log from their own RPCs, never the proxy
  *
  * Run: npx tsx scripts/selftest-bnb-logs.mts
  */
@@ -100,7 +100,9 @@ for (const refuses of [false, true]) {
 const own = {} as PublicClient;
 for (const net of MONEY_NETWORKS.filter((n) => n.chainId !== 56)) {
   assert.equal(net.oldLogs, undefined, net.name);
-  assert.equal(logClient(net, own, 0n, HEAD), own, `${net.name} reads from its own RPC`);
+  // Ethereum asks its own public RPCs too, in another order (selftest-slow-network checks which is asked).
+  if (net.logRpc) assert.deepEqual([...net.logRpc].sort(), [...net.rpc].sort(), `${net.name}'s log RPCs are its own`);
+  else assert.equal(logClient(net, own, 0n, HEAD), own, `${net.name} reads from its own RPC`);
   assert.equal(logParallel(net, 4), 4);
 }
 console.log('selftest-bnb-logs: ok');

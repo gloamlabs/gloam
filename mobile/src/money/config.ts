@@ -79,6 +79,8 @@ export type MoneyNetwork = {
   lookbackSec: number;
   /** Where the public RPCs drop old logs: ranges starting more than `recent` blocks back are read through gloam.trade's proxy (./logReads). */
   oldLogs?: { recent: bigint };
+  /** The public RPCs in the order log reads try them, where `rpc`'s own order starts with one that drops old logs. */
+  logRpc?: string[];
 };
 
 const WEEK = 7 * 24 * 3600;
@@ -186,7 +188,9 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
     ],
     priced: [ETH, { symbol: 'EURC', address: '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c', decimals: 6, coingecko: 'euro-coin' }],
     memo: { address: '0x8699D015087dE6D25d55d5ceB63b34b9d773f135', deployBlock: 26_276_234n },
-    logSpan: 50_000n,
+    // mevblocker answers 10,000 blocks of logs a query, however old; publicnode keeps about that many and refuses the rest.
+    logSpan: 10_000n,
+    logRpc: ['https://rpc.mevblocker.io', 'https://ethereum-rpc.publicnode.com'],
     lookbackSec: WEEK,
   },
   {

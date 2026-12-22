@@ -100,7 +100,7 @@ const found = await scanIncoming([fresh], new Set(), undefined, (net, blocks, er
   if (err) console.error(`  ${net}: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`);
   else reads.push(`${net} ${blocks} blocks`);
   ok(!err, `${net}'s board answers`);
-});
+}, 120_000);
 ok(reads.length === MONEY_NETWORKS.filter((n) => n.memo).length, 'every board was read');
 ok(found.length === 0, `a key nobody paid has nothing on its way (got ${found.length})`);
 console.log(`  ${reads.join(', ')}`);

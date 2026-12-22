@@ -6,7 +6,8 @@
  * proxy, as the web app reads them (web lib/readTransport, lib/rpcProxyServer):
  * it takes only Gloam's vaults, the memo board and listed tokens, at most 5,000
  * blocks a query, and never a send. Recent ranges stay on the public RPC, with
- * the proxy after it.
+ * the proxy after it. On Ethereum one public RPC keeps old logs and the other
+ * drops them, so logs ask the first of those first (`logRpc`).
  */
 import { createPublicClient, fallback, http, type PublicClient } from 'viem';
 
@@ -18,6 +19,7 @@ const BATCH = 20;
 const BATCHED = 3 * BATCH;
 
 const readers = new Map<number, { old: PublicClient; recent: PublicClient }>();
+const ordered = new Map<number, PublicClient>();
 
 function readersOf(net: MoneyNetwork) {
   let r = readers.get(net.chainId);
@@ -34,6 +36,14 @@ function readersOf(net: MoneyNetwork) {
 
 /** The client for the logs of a range starting at `from`, with the chain at `head`; `c` where one node keeps them all. */
 export function logClient(net: MoneyNetwork, c: PublicClient, from: bigint, head: bigint): PublicClient {
+  if (net.logRpc) {
+    let own = ordered.get(net.chainId);
+    if (!own) {
+      own = createPublicClient({ transport: fallback(net.logRpc.map((u) => http(u, { timeout: 12_000, retryCount: 1 }))) }) as PublicClient;
+      ordered.set(net.chainId, own);
+    }
+    return own;
+  }
   if (!net.oldLogs) return c;
   const r = readersOf(net);
   return from + net.oldLogs.recent < head ? r.old : r.recent;

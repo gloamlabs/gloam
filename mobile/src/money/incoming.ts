@@ -278,6 +278,9 @@ const PARALLEL = 4;
 /** Where each network's read stopped, so the next read is only the new blocks. In memory, per receive key set. */
 const cursors = new Map<string, bigint>();
 const found = new Map<string, Incoming[]>();
+/** The reads under way, per slot, and a count that moves on at sign out so a late one keeps nothing. */
+const reading = new Map<string, Promise<void>>();
+let epoch = 0;
 
 /**
  * Payments sealed to these receive keys, in the vault, and not in the backup
@@ -289,71 +292,88 @@ export async function scanIncoming(
   nets: MoneyNetwork[] = MONEY_NETWORKS,
   /** Called once per network with how many blocks were read, or the error (for the selftest). */
   report?: (network: string, blocks: bigint, error: unknown) => void,
+  /** How long to wait for a slow network before answering with the others; its read goes on, and the next scan has what it found. */
+  waitMs = 20_000,
 ): Promise<Incoming[]> {
   const usable = keys.filter((k) => scalarOf(k.privateJwk));
   if (!usable.length) return [];
   const scope = keys.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
   const out: Incoming[] = [];
+  const read = async (net: MoneyNetwork, slot: string) => {
+    const run = epoch;
+    try {
+      const c = clientFor(net);
+      const head = await c.getBlockNumber();
+      const last = cursors.get(slot);
+      // A few blocks again each time, in case the last ones were reorganised away.
+      const from = last !== undefined ? (last > 64n ? last - 64n : 0n) : await startBlock(c, net, head);
+      const mine = [...(found.get(slot) ?? [])];
+      const ranges: [bigint, bigint][] = [];
+      for (let start = from; start <= head; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > head ? head : start + net.logSpan - 1n]);
+      // A few ranges at a time: quicker than one by one, gentler on public RPCs than all at once.
+      const logs: MemoLog[] = [];
+      const many = logParallel(net, PARALLEL);
+      for (let i = 0; i < ranges.length; i += many) {
+        const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
+        logs.push(...part.flat());
+      }
+      for (const log of logs) {
+        const commitment = log.args.paymentCommitment;
+        if (!commitment || !log.args.memo || mine.some((m) => sameWord(m.commitment, commitment))) continue;
+        let text: string;
+        try {
+          text = utf8(hexBytes(log.args.memo)).trim();
+        } catch {
+          continue;
+        }
+        const opened = openWithKeys(text, usable);
+        const pack = opened ? readPackage(opened) : null;
+        if (!pack) continue;
+        if (pack.chainId !== undefined && pack.chainId !== net.chainId) continue;
+        // The vault the payment names: this network's new one or its old one, nothing else.
+        const vault = networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets);
+        if (!vault) continue;
+        if (!sameWord(pack.commitment, commitment)) continue;
+        const seen = await c.readContract({ address: vault.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment] });
+        if (!seen) continue;
+        const block = log.blockNumber !== null ? await c.getBlock({ blockNumber: log.blockNumber }) : null;
+        mine.push({
+          commitment,
+          network: net.name,
+          chainId: net.chainId,
+          pool: vault.pool,
+          asset: pack.asset,
+          amountWei: pack.amountWei,
+          at: block ? Number(block.timestamp) * 1000 : Date.now(),
+          ...(pack.part ? { part: pack.part } : {}),
+          ...(pack.note ? { note: pack.note } : {}),
+          ...(pack.secret ? { secret: pack.secret } : {}),
+        });
+      }
+      // Signed out while this was read: it belongs to no one now.
+      if (run !== epoch) return;
+      cursors.set(slot, head);
+      found.set(slot, mine);
+      report?.(net.name, head - from + 1n, null);
+    } catch (e) {
+      // A network that can't be read this time keeps what it showed before.
+      report?.(net.name, 0n, e);
+    }
+  };
   await Promise.all(
     nets.map(async (net) => {
       if (!net.memo) return;
       const slot = `${scope}:${net.chainId}`;
-      try {
-        const c = clientFor(net);
-        const head = await c.getBlockNumber();
-        const last = cursors.get(slot);
-        // A few blocks again each time, in case the last ones were reorganised away.
-        const from = last !== undefined ? (last > 64n ? last - 64n : 0n) : await startBlock(c, net, head);
-        const mine = [...(found.get(slot) ?? [])];
-        const ranges: [bigint, bigint][] = [];
-        for (let start = from; start <= head; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > head ? head : start + net.logSpan - 1n]);
-        // A few ranges at a time: quicker than one by one, gentler on public RPCs than all at once.
-        const logs: MemoLog[] = [];
-        const many = logParallel(net, PARALLEL);
-        for (let i = 0; i < ranges.length; i += many) {
-          const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
-          logs.push(...part.flat());
-        }
-        for (const log of logs) {
-          const commitment = log.args.paymentCommitment;
-          if (!commitment || !log.args.memo || mine.some((m) => sameWord(m.commitment, commitment))) continue;
-          let text: string;
-          try {
-            text = utf8(hexBytes(log.args.memo)).trim();
-          } catch {
-            continue;
-          }
-          const opened = openWithKeys(text, usable);
-          const pack = opened ? readPackage(opened) : null;
-          if (!pack) continue;
-          if (pack.chainId !== undefined && pack.chainId !== net.chainId) continue;
-          // The vault the payment names: this network's new one or its old one, nothing else.
-          const vault = networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets);
-          if (!vault) continue;
-          if (!sameWord(pack.commitment, commitment)) continue;
-          const seen = await c.readContract({ address: vault.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment] });
-          if (!seen) continue;
-          const block = log.blockNumber !== null ? await c.getBlock({ blockNumber: log.blockNumber }) : null;
-          mine.push({
-            commitment,
-            network: net.name,
-            chainId: net.chainId,
-            pool: vault.pool,
-            asset: pack.asset,
-            amountWei: pack.amountWei,
-            at: block ? Number(block.timestamp) * 1000 : Date.now(),
-            ...(pack.part ? { part: pack.part } : {}),
-            ...(pack.note ? { note: pack.note } : {}),
-            ...(pack.secret ? { secret: pack.secret } : {}),
-          });
-        }
-        cursors.set(slot, head);
-        found.set(slot, mine);
-        report?.(net.name, head - from + 1n, null);
-      } catch (e) {
-        // A network that can't be read this time keeps what it showed before.
-        report?.(net.name, 0n, e);
+      // One read per network at a time: a slow one still going is waited on again, not started twice.
+      let going = reading.get(slot);
+      if (!going) {
+        going = read(net, slot).finally(() => {
+          if (reading.get(slot) === going) reading.delete(slot);
+        });
+        reading.set(slot, going);
       }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([going, new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]).finally(() => clearTimeout(timer));
       for (const m of found.get(slot) ?? []) if (![...known].some((k) => sameWord(k, m.commitment))) out.push(m);
     }),
   );
@@ -369,6 +389,8 @@ function hexBytes(h: Hex): Uint8Array {
 
 /** Forget every cursor and finding (sign out). */
 export function resetIncoming() {
+  epoch++;
+  reading.clear();
   cursors.clear();
   found.clear();
 }
