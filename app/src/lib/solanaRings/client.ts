@@ -1067,7 +1067,9 @@ export async function buildPublicSend(q: PublicSendQuote, lifetime: { blockhash:
  * Send it: the wallet signs (and sends, if it only signs and sends), Gloam's
  * proxy sends what it signed, and the page waits on Solana. A send Solana
  * dropped (its blockhash expired, never seen) is built again and the wallet
- * asked once more: it could never land, so nothing goes twice.
+ * asked once more: it could never land, so nothing goes twice. A send that
+ * came back refused, or with no answer, is looked for on Solana until its
+ * blockhash expires before the page says it didn't go.
  */
 export async function sendFromWallet(
   main: { wallet: SolanaWallet; account: SolanaAccount },
@@ -1094,8 +1096,18 @@ export async function sendFromWallet(
         if (!signature) throw new Error(`${main.wallet.name} didn't sign it.`);
         const signed = b64(out.signed);
         tell(opts, "sending");
-        await sendSigned(signed, network);
+        const refused = await sendSigned(signed, network).then(
+          () => null,
+          (e: unknown) => (e instanceof Error ? e : new Error(SEND_FAILED))
+        );
         deps = landingDeps(signature, blockhashOfWire(out.signed), signed);
+        if (refused) {
+          // Not a no: a send whose answer was lost may be on its way, and the second try then reads as
+          // refused. Only the chain can say it never went, so nobody is told to try again before that.
+          const r = await awaitLanding(deps);
+          if (r.state === "dropped") throw refused;
+          return r;
+        }
       }
       tell(opts, "waiting");
       return awaitLanding(deps);

@@ -7,6 +7,7 @@
  * Server only (it pulls in @solana/web3.js). SOLANA_RPC_URL picks the RPC;
  * otherwise the public endpoints below are tried in turn.
  */
+import { getBase58Decoder } from "@solana/kit";
 import {
   AddressLookupTableAccount,
   ComputeBudgetProgram,
@@ -122,9 +123,10 @@ export async function buildSolanaTx(
  */
 export async function sendSolanaTxChecked(signedBase64: string): Promise<{ ok: true; signature: string } | { ok: false; reason: "invalid" | "expired" | "refused" | "rpc"; detail?: string }> {
   let raw: Buffer;
+  let own: Uint8Array | undefined;
   try {
     raw = Buffer.from(signedBase64, "base64");
-    VersionedTransaction.deserialize(raw);
+    own = VersionedTransaction.deserialize(raw).signatures[0];
   } catch {
     return { ok: false, reason: "invalid" };
   }
@@ -134,6 +136,8 @@ export async function sendSolanaTxChecked(signedBase64: string): Promise<{ ok: t
       return { ok: true, signature };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // Sent before (by the page, or to an RPC whose answer was lost): it went, whatever the simulation says.
+      if (own && /already been processed|AlreadyProcessed/i.test(msg)) return { ok: true, signature: getBase58Decoder().decode(own) };
       if (/blockhash not found|block height exceeded|BlockhashNotFound/i.test(msg)) return { ok: false, reason: "expired" };
       if (/simulation failed|insufficient|custom program error|InstructionError/i.test(msg)) return { ok: false, reason: "refused", detail: msg.split("\n")[0]!.slice(0, 160) };
       /* a node that didn't answer: the next RPC */

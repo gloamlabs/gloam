@@ -285,6 +285,11 @@ type Acct = { owner: string; executable?: boolean; lamports: number } | null;
 const chain = new Map<string, Acct>();
 let sent: string[] = [];
 let rpcDown = false;
+/** How a send goes wrong: its answer lost after Solana took it, or refused for good. */
+let sendAnswer: "ok" | "lost" | "refused" = "ok";
+let blockhashGood = true;
+let bridgeTries = 0;
+const REFUSED = "Solana refused it, so nothing left your wallet. Check you hold enough, then try again.";
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
   const u = String(url);
@@ -301,15 +306,24 @@ globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
         return reply({ value: { blockhash: lifetime.blockhash, lastValidBlockHeight: 1_000 } });
       case "sendTransaction": {
         if (!proxy.ringsTxAllowed(call.params)) return json({ jsonrpc: "2.0", id: call.id, error: { code: -32602, message: "not Gloam's" } });
+        if (sendAnswer === "refused") {
+          blockhashGood = false;
+          return json({ jsonrpc: "2.0", id: call.id, error: { code: -32002, message: "Transaction simulation failed" } });
+        }
         sent.push(call.params[0] as string);
+        if (sendAnswer === "lost") throw new Error("The operation timed out");
         return reply("sig");
       }
       case "getSignatureStatuses":
-        return reply({ value: [{ slot: 9, confirmations: 1, err: null, confirmationStatus: "confirmed" }] });
+        return reply({ value: [sendAnswer === "refused" ? null : { slot: 9, confirmations: 1, err: null, confirmationStatus: "confirmed" }] });
       case "isBlockhashValid":
-        return reply({ value: true });
+        return reply({ value: blockhashGood });
     }
     return json({ jsonrpc: "2.0", id: call.id, error: { code: -32601, message: call.method } });
+  }
+  if (u.endsWith("/api/bridge/solana-send")) {
+    bridgeTries++;
+    return json({ ok: false, error: { message: REFUSED } });
   }
   throw new Error(`unexpected fetch ${u}`);
 }) as typeof fetch;
@@ -380,6 +394,28 @@ function fakeWallet(mode: "sign" | "send") {
   const q = await client.quotePublicSend(sender.address, SOL, friend.address, 1_000_000n);
   const sig = await client.sendFromWallet(w.main, q, "mainnet");
   ok(w.asked() === 1 && sent.length === 0 && sig === getBase58Decoder().decode(new Uint8Array(64).fill(9)), "a wallet that sends itself: waited on, never sent again by the page");
+}
+{
+  // Solana took it and the answer was lost; the second way then says refused. It landed, so the page says so.
+  sent = [];
+  sendAnswer = "lost";
+  const w = fakeWallet("sign");
+  const steps: string[] = [];
+  const q = await client.quotePublicSend(sender.address, USDC, friend.address, 25_000_000n);
+  const sig = await client.sendFromWallet(w.main, q, "mainnet", { onStep: (s) => steps.push(s) });
+  ok(sig.length > 60 && w.asked() === 1 && bridgeTries === 1, "a send whose answer was lost is found on Solana, never reported as refused");
+  ok(!steps.includes("waiting"), "and the page never said Sent before Solana did");
+}
+{
+  // Refused for good: the refusal is said only once its blockhash is gone, and the wallet isn't asked again.
+  sent = [];
+  sendAnswer = "refused";
+  const w = fakeWallet("sign");
+  const q = await client.quotePublicSend(sender.address, USDC, friend.address, 25_000_000n);
+  await assert.rejects(client.sendFromWallet(w.main, q, "mainnet"), (e: Error) => e.message === REFUSED);
+  ok(w.asked() === 1 && sent.length === 0, "a real refusal says why, once it can no longer land");
+  sendAnswer = "ok";
+  blockhashGood = true;
 }
 globalThis.fetch = realFetch;
 for (const text of [client.SEND_FAILED, client.SEND_NOT_CONFIRMED, client.SEND_DIDNT_LAND, msg]) {
