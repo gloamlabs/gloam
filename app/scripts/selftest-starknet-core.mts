@@ -674,6 +674,29 @@ const ctxBase = {
       posts.length = 0;
       await rejects(send(proven), "a refusal is not sent again");
       eq(posts.length, 1, "it is sent once");
+      // Sent (the page's word once the relay took it) is told after the relay answers with a hash
+      // and before Starknet confirms it; never on a refusal; a page handler that throws stops nothing.
+      const order: string[] = [];
+      const receipt = node.getTransactionReceipt as () => Promise<unknown>;
+      node.getTransactionReceipt = async () => {
+        order.push("confirm");
+        return receipt();
+      };
+      s.onSent = () => void order.push("sent");
+      answers.push({ status: 200, body: { ok: true, txHash: "0xbeef" } });
+      eq(await send(proven), "0xbeef", "a move the relay takes goes through as before");
+      eq(order.slice(0, 2), ["sent", "confirm"], "Sent is told once the relay took it, before Starknet confirms");
+      order.length = 0;
+      answers.push({ status: 422, body: { ok: false, error: { code: "not_relayable", message: "Gloam's relay doesn't send this: fee_missing." } } });
+      await rejects(send(proven), "a refusal still fails");
+      eq(order.includes("sent"), false, "a refusal is never told as Sent");
+      s.onSent = () => {
+        throw new Error("a page bug");
+      };
+      answers.push({ status: 200, body: { ok: true, txHash: "0xcafe" } });
+      eq(await send(proven), "0xcafe", "a page handler that throws never stops the move");
+      s.onSent = null;
+      node.getTransactionReceipt = receipt;
       globalThis.fetch = before;
     }
   } finally {

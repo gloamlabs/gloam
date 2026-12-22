@@ -15,7 +15,8 @@ import { displayAmount } from "@/lib/amountShort";
 import { STARKNET_NETWORK, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_PRIVACY_NOTE } from "@/lib/starknetPrivacy/vaultActions";
 import { CashOutPercentChips } from "./CashOutPrivacy";
-import { SolanaSteps } from "./SolanaParts";
+import { BIG_AMOUNT_INPUT, SolanaSteps, focusAmountFrom } from "./SolanaParts";
+import { shortStep } from "@/lib/waitProgress";
 import { RouteStream } from "./RouteStream";
 import { TokenLogo } from "./TokenLogo";
 import { StarknetExtensions } from "./StarknetExtensions";
@@ -33,18 +34,26 @@ export function starkAmount(v: bigint, token: Pick<StarknetToken, "decimals">): 
 }
 
 /** The wait: a move between networks as its route (RouteStream), anything else step by step. */
-export function StarknetSteps({ task, className = "" }: { task: StarknetTask | null; className?: string }) {
+export function StarknetSteps({ task, amount, className = "" }: { task: StarknetTask | null; amount?: string; className?: string }) {
   if (task?.route) {
     const { stops, where } = task.route;
     return <RouteStream key={task.kind} stops={stops} where={where[task.at] ?? 0} step={task.steps[task.at] ?? ""} detail={task.detail} className={className} />;
   }
   // SolanaSteps draws only the steps; Starknet's own kinds (restore) don't matter to it.
-  return <SolanaSteps task={task ? { ...task, kind: "setup" } : null} className={className} />;
+  return <SolanaSteps task={task ? { ...task, kind: "setup" } : null} amount={amount} className={className} />;
+}
+
+function SentGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path d="m5.5 12.5 4 4 9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
 }
 
 /**
- * The one action's button. While its wait runs it keeps its colour and shows
- * the step it is on, and ignores more taps.
+ * The one action's button. While its wait runs it keeps its colour, says
+ * where it is in a word or two (lib/waitProgress shortStep), and ignores more taps.
  */
 export function StarknetActionButton({
   kind,
@@ -75,8 +84,8 @@ export function StarknetActionButton({
     >
       {mine ? (
         <>
-          <Spinner />
-          <span className="truncate">{task!.steps[task!.at]}</span>
+          {task!.sent ? <SentGlyph /> : <Spinner />}
+          <span className="truncate">{shortStep(task!)}</span>
         </>
       ) : (
         (stop ?? label)
@@ -128,6 +137,8 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
   if (!sn) return null;
   const { relay, wallet } = sn;
   const paused = relay && !relay.funded;
+  // The card draws its real layout at once; until the relay is read its button waits a moment.
+  const relayStop = !relay ? "One moment" : paused ? "Paused for a moment" : null;
   const pausedNote = paused ? (
     <p className="mt-4 rounded-[16px] bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
       Private payments on {STARKNET_NAME} are paused for a moment. Try again later.
@@ -135,15 +146,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
   ) : null;
 
   let body: ReactNode;
-  if (!relay) {
-    body = (
-      <div aria-busy="true" aria-label="Loading" className="space-y-4">
-        <span className="gl-skeleton block h-6 w-56" />
-        <span className="gl-skeleton block h-4 w-80 max-w-full" />
-        <span className="gl-skeleton block h-[52px]" />
-      </div>
-    );
-  } else if (!relay.on) {
+  if (relay && !relay.on) {
     body = (
       <>
         <h2 className="t-title text-foreground">Not open yet</h2>
@@ -186,7 +189,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
           action={(label, onClick, stop) => (
             <>
               {pausedNote}
-              <StarknetActionButton kind="setup" label={label} stop={paused ? "Paused for a moment" : (stop ?? null)} onClick={onClick} className="mt-5" />
+              <StarknetActionButton kind="setup" label={label} stop={relayStop ?? stop ?? null} onClick={onClick} className="mt-5" />
             </>
           )}
         />
@@ -209,7 +212,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
           </span>
         </div>
         {pausedNote}
-        <StarknetActionButton kind="setup" label="Sign to open" stop={paused ? "Paused for a moment" : null} onClick={() => void sn.setUp()} className="mt-5" />
+        <StarknetActionButton kind="setup" label="Sign to open" stop={relayStop} onClick={() => void sn.setUp()} className="mt-5" />
         <StarknetSteps task={sn.task?.kind === "setup" ? sn.task : null} className="mt-4" />
         <StarknetError kind={["setup", "restore"]} className="mt-4" />
       </>
@@ -265,7 +268,7 @@ export function StarknetAmountCard({
   // What can go out once the fee is kept back (Max typed the whole balance before, and the fee made it too much).
   const spendable = balance === null ? null : balance > fee ? balance - fee : 0n;
   return (
-    <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
+    <div className="gl-inputcard cursor-text p-5 sm:p-6" data-invalid={Boolean(problem) || undefined} onClick={(e) => focusAmountFrom(e, id)}>
       <div className="flex items-center justify-between gap-3 text-[13px]">
         <label htmlFor={id} className="text-mute">
           {label}
@@ -277,11 +280,11 @@ export function StarknetAmountCard({
           id={id}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="0"
+          placeholder="0.00"
           value={amount}
           disabled={disabled}
           onChange={(e) => onAmount(amountChars(e.target.value))}
-          className="tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
+          className={BIG_AMOUNT_INPUT}
         />
         <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-surface pl-1.5 pr-4 text-[15px] text-foreground">
           <TokenLogo id="usdc" symbol={token.symbol} size={30} />

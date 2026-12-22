@@ -7,7 +7,8 @@
  * the big amount field, and the plain note for a section Solana doesn't have.
  */
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { blocksLeft, shortStep, waitProgress } from "@/lib/waitProgress";
 import { RINGS_PRIVACY_NOTE, SOLANA_RINGS_NETWORK, ringsAssets, ringsUsd, shownAssets, type RingsAsset } from "@/lib/solanaRings/config";
 import { useEthPrice } from "@/hooks/useLiveMarkets";
 import { Select } from "@/components/ui/Select";
@@ -70,53 +71,47 @@ export function LockGlyph({ className = "" }: { className?: string }) {
 }
 
 /**
- * A wait, step by step: the steps done get a check, the one under way a
- * spinner, the ones to come a quiet dot. One step shows as one line.
+ * A wait, short: where it is in a word or two ("Preparing", "Confirm in
+ * Phantom", "Sent"), the amount once it is sent, and a thin bar that fills as
+ * the steps and blocks really go by. Never an endless loader.
  */
-export function SolanaSteps({ task, className = "" }: { task: SolanaTask | null; className?: string }) {
+export function SolanaSteps({ task, amount, className = "" }: { task: SolanaTask | null; amount?: string; className?: string }) {
+  // the most blocks this step counted down from, so the bar fills as they go
+  const [most, setMost] = useState<{ key: string; n: number } | null>(null);
+  const left = blocksLeft(task?.detail);
+  const key = task ? `${task.kind}:${task.at}` : "";
+  if (left !== null && (most?.key !== key || left > most.n)) setMost({ key, n: left });
   if (!task) return null;
-  const many = task.steps.length > 1;
+  const blocks = left !== null && most?.key === key ? { left, first: most.n } : null;
+  const p = waitProgress(task, blocks);
+  const word = shortStep(task);
+  const side = left !== null ? task.detail : "Keep this tab open";
   return (
-    <div role="status" aria-live="polite" className={`rounded-[16px] bg-surface px-4 py-3.5 ${className}`}>
-      {many ? (
-        <ol className="space-y-2.5">
-          {task.steps.map((s, i) => (
-            <li
-              key={i}
-              aria-current={i === task.at ? "step" : undefined}
-              className={`flex items-start gap-2.5 text-[13.5px] leading-snug ${
-                i < task.at ? "text-mute" : i === task.at ? "text-foreground" : "text-faint"
-              }`}
-            >
-              <span className="grid h-[18px] w-4 shrink-0 place-items-center">
-                {i < task.at ? <CheckGlyph /> : i === task.at ? <Spinner /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
-              </span>
-              <span className="min-w-0">
-                {s}
-                {i === task.at && task.detail && <span className="mt-0.5 block text-[12.5px] text-mute">{task.detail}</span>}
-              </span>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="flex items-start gap-2.5 text-[13.5px] leading-snug text-foreground">
-          <span className="grid h-[18px] w-4 shrink-0 place-items-center">
-            <Spinner />
-          </span>
-          <span className="min-w-0">
-            {task.steps[0]}
-            {task.detail && <span className="mt-0.5 block text-[12.5px] text-mute">{task.detail}</span>}
-          </span>
-        </p>
-      )}
-      <p className="mt-2.5 pl-[26px] text-[12px] text-mute">Keep this tab open.</p>
+    <div role="status" aria-live="polite" className={`px-1 ${className}`}>
+      <div className="flex items-baseline justify-between gap-3 text-[13px]">
+        <span className={`min-w-0 truncate ${task.sent ? "text-foreground" : "text-soft"}`}>
+          {word}
+          {task.sent && amount ? <span className="tnum text-mute"> · {amount}</span> : null}
+        </span>
+        <span className="shrink-0 text-[12px] text-mute">{side}</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={word}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(p * 100)}
+        className="mt-2 h-[3px] overflow-hidden rounded-full bg-surface-2"
+      >
+        <div className="h-full rounded-full bg-foreground transition-[width] duration-500 ease-out" style={{ width: `${(p * 100).toFixed(1)}%` }} />
+      </div>
     </div>
   );
 }
 
 /**
- * The one action's button. While its wait runs it keeps its colour and shows
- * the step it is on with a spinner, and ignores more taps.
+ * The one action's button. While its wait runs it keeps its colour, says
+ * where it is in a word or two (lib/waitProgress shortStep), and ignores more taps.
  */
 export function SolanaActionButton({
   kind,
@@ -148,13 +143,30 @@ export function SolanaActionButton({
     >
       {mine ? (
         <>
-          <Spinner />
-          <span className="truncate">{task!.steps[task!.at]}</span>
+          {task!.sent ? <CheckGlyph /> : <Spinner />}
+          <span className="truncate">{shortStep(task!)}</span>
         </>
       ) : (
         (stop ?? label)
       )}
     </button>
+  );
+}
+
+/**
+ * A light hint beside a field that fades after about four seconds: it tells,
+ * it never alarms, and it keeps its space so nothing jumps.
+ */
+export function FadingHint({ children, className = "mt-1.5" }: { children: ReactNode; className?: string }) {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(false), 4000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <p aria-live="polite" className={`${className} text-[13px] text-mute transition-opacity duration-700 ${shown ? "opacity-100" : "opacity-0"}`}>
+      {children}
+    </p>
   );
 }
 
@@ -205,6 +217,22 @@ export function SolanaAssetSelect({
 }
 
 /**
+ * The big amount input's look, shared by Solana and Starknet: it reads as a
+ * field (a muted 0.00 when empty, a caret, an underline that firms on hover
+ * and focus) in the large light number style.
+ */
+export const BIG_AMOUNT_INPUT =
+  "tnum min-w-0 flex-1 border-b border-line bg-transparent pb-1 text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground caret-foreground outline-none! transition-colors placeholder:text-faint hover:border-line-strong focus:border-foreground disabled:opacity-60 sm:text-[46px]";
+
+/** A tap anywhere on an amount card focuses its input, unless it was on a control of its own. */
+export function focusAmountFrom(e: { target: EventTarget | null; currentTarget: HTMLElement }, inputId: string): void {
+  const t = e.target as HTMLElement | null;
+  if (t?.closest("button, a, input, select, textarea, [role='listbox'], [role='option'], [role='menu']")) return;
+  const input = e.currentTarget.querySelector<HTMLInputElement>(`#${CSS.escape(inputId)}`);
+  if (input && !input.disabled) input.focus();
+}
+
+/**
  * The big amount field, as Add privately draws it on EVM: what it is, the
  * balance it spends from on the right, the amount, the asset, its dollar
  * value, and quick shares of the balance.
@@ -244,7 +272,7 @@ export function SolanaAmountCard({
   const value = typed !== null && typed > 0n ? toUsd(asset.id, typed) : null;
   const spend = spendable === undefined ? balance : spendable;
   return (
-    <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
+    <div className="gl-inputcard cursor-text p-5 sm:p-6" data-invalid={Boolean(problem) || undefined} onClick={(e) => focusAmountFrom(e, id)}>
       <div className="flex items-center justify-between gap-3 text-[13px]">
         <label htmlFor={id} className="text-mute">
           {label}
@@ -258,11 +286,11 @@ export function SolanaAmountCard({
           id={id}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="0"
+          placeholder="0.00"
           value={amount}
           disabled={disabled}
           onChange={(e) => onAmount(amountChars(e.target.value))}
-          className="tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
+          className={BIG_AMOUNT_INPUT}
         />
         <SolanaAssetSelect value={asset.id} onChange={onAsset} label={`Asset, ${label.toLowerCase()}`} disabled={disabled} assets={assets} />
       </div>
@@ -399,19 +427,10 @@ export function SolanaGate({ lead }: { lead?: ReactNode }) {
   if (!sol) return null;
   const { relay, main, returning, restoring } = sol;
 
+  // The card draws its real layout at once; until the relay is read its button waits a moment.
+  const relayStop = !relay ? "One moment" : relay.funded ? null : "Paused for a moment";
   let body: ReactNode;
-  if (!relay) {
-    body = (
-      <div aria-busy="true" aria-label="Loading" className="space-y-4">
-        <span className="gl-skeleton block h-6 w-56" />
-        <span className="gl-skeleton block h-4 w-80 max-w-full" />
-        <div className="grid gap-2 sm:grid-cols-2">
-          <span className="gl-skeleton block h-[56px]" />
-          <span className="gl-skeleton block h-[56px]" />
-        </div>
-      </div>
-    );
-  } else if (!relay.on) {
+  if (relay && !relay.on) {
     body = (
       <>
         <h2 className="t-title text-foreground">Not open yet</h2>
@@ -472,7 +491,7 @@ export function SolanaGate({ lead }: { lead?: ReactNode }) {
             Disconnect
           </button>
         </div>
-        {!relay.funded && (
+        {relay && !relay.funded && (
           <p className="mt-4 rounded-[16px] bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
             Private payments on Solana are paused for a moment. Try again later.
           </p>
@@ -481,14 +500,14 @@ export function SolanaGate({ lead }: { lead?: ReactNode }) {
           <GloamAccountOpen
             returning={returning}
             action={(label, onClick, stop) => (
-              <SolanaActionButton kind="setup" label={label} stop={relay.funded ? (stop ?? null) : "Paused for a moment"} onClick={onClick} className="mt-5" />
+              <SolanaActionButton kind="setup" label={label} stop={relayStop ?? stop ?? null} onClick={onClick} className="mt-5" />
             )}
           />
         ) : (
           <SolanaActionButton
             kind="setup"
             label={returning ? "Sign to open" : "Sign and set up"}
-            stop={relay.funded ? null : "Paused for a moment"}
+            stop={relayStop}
             onClick={() => void sol.setUp()}
             className="mt-5"
           />

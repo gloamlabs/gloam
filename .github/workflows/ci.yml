@@ -422,6 +422,10 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-partner-attribution.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-rebroadcast.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-proxy-send.mts
+          # Send from your wallet: where it may go, the fee and the SOL to add, the proxy's one
+          # public-send shape and every way it is refused, the client against a fake chain, and
+          # a cash out that starts empty with the person's own wallet a tap away
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-public-send.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-prove-solana.mts
