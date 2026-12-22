@@ -97,8 +97,8 @@ export function maxSolSend(lamports: bigint, network: bigint): bigint {
   return lamports > network ? lamports - network : 0n;
 }
 
-/** "0.0009": lamports as SOL, trailing zeros dropped. */
-function sol(lamports: bigint): string {
+/** "0.0009": lamports as SOL in full, trailing zeros dropped (a fee is never shown as "less than"). */
+export function solExact(lamports: bigint): string {
   const whole = lamports / 1_000_000_000n;
   const frac = (lamports % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : `${whole}`;
@@ -106,11 +106,11 @@ function sol(lamports: bigint): string {
 
 /** Said when a wallet has too little SOL for a send's fee: exactly what to add, and where. */
 export function addSolMessage(add: bigint, walletName: string): string {
-  return `Add at least ${sol(add)} SOL to ${walletName} for the network fee, then try again.`;
+  return `Add at least ${solExact(add)} SOL to ${walletName} for the network fee, then try again.`;
 }
 
 /** The rent-exempt minimum, as the page says it. */
-export const NEW_ADDRESS_MIN_SOL = sol(RENT_EXEMPT_WALLET_LAMPORTS);
+export const NEW_ADDRESS_MIN_SOL = solExact(RENT_EXEMPT_WALLET_LAMPORTS);
 
 /**
  * What stops a SOL send of `amount` (lamports) from a wallet holding `lamports`,
@@ -120,7 +120,7 @@ export const NEW_ADDRESS_MIN_SOL = sol(RENT_EXEMPT_WALLET_LAMPORTS);
 export function solSendProblem(input: { lamports: bigint; amount: bigint; network: bigint; recipientExists: boolean }): string | null {
   const { lamports, amount, network } = input;
   if (amount <= 0n) return null;
-  if (amount + network > lamports) return `At most ${sol(maxSolSend(lamports, network))} SOL with the network fee`;
+  if (amount + network > lamports) return `At most ${solExact(maxSolSend(lamports, network))} SOL with the network fee`;
   const left = lamports - amount - network;
   if (left > 0n && left < RENT_EXEMPT_WALLET_LAMPORTS) return `That leaves too little for Solana to keep. Send all of it, or leave at least ${NEW_ADDRESS_MIN_SOL} SOL.`;
   if (!input.recipientExists && amount < RENT_EXEMPT_WALLET_LAMPORTS) return `A new address needs at least ${NEW_ADDRESS_MIN_SOL} SOL`;

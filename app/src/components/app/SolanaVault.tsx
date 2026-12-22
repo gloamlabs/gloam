@@ -42,6 +42,7 @@ import {
   publicSendCost,
   sendPriorityFee,
   sendUnits,
+  solExact,
   solSendProblem,
   solToAdd,
   solanaSendTargetProblem,
@@ -921,13 +922,13 @@ function SolanaSendView() {
           <dt className="text-mute">Network fee</dt>
           <dd className="tnum text-foreground">
             {q ? "" : "About "}
-            {formatSolAmount(cost.network, 9)} SOL, from {walletName}
+            {solExact(cost.network)} SOL, from {walletName}
           </dd>
         </div>
         {q?.opensAccount && (
           <div className="flex justify-between gap-3">
             <dt className="text-mute">Opens their {asset.symbol} account</dt>
-            <dd className="tnum text-foreground">{formatSolAmount(cost.rent, 9)} SOL, once</dd>
+            <dd className="tnum text-foreground">{solExact(cost.rent)} SOL, once</dd>
           </div>
         )}
       </dl>
