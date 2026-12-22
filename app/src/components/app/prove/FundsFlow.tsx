@@ -46,7 +46,8 @@ import {
   type FriendlyError,
 } from "./proofUtils";
 
-const raspelEnabled = process.env.NEXT_PUBLIC_RASPEL_FUNDS === "1";
+const witnessed = process.env.NEXT_PUBLIC_RASPEL_FUNDS === "witnessed";
+const raspelEnabled = witnessed || process.env.NEXT_PUBLIC_RASPEL_FUNDS === "1";
 
 type Done = { token: string; threshold: bigint; asset: string; verifier: string; expiresAt: number; chainId: number };
 
@@ -186,7 +187,9 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
             return;
           }
         } catch {
-          setErr({ tone: "danger", text: "Raspel could not check and save your proof history in this browser. The proof is unavailable to share." });
+          setErr({ tone: "danger", text: witnessed
+            ? "Raspel could not confirm your proof history. Check your desktop companion and connection. The proof is unavailable to share."
+            : "Raspel could not check and save your proof history in this browser. The proof is unavailable to share." });
           return;
         }
       }
@@ -428,7 +431,9 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
             <p className="text-[13px] leading-relaxed text-mute">
               Raspel remembers each proof you create in this browser, even if you never share it.
               To reuse a balance, keep the same minimum and the same set of balances, even for a different reader.
-              Clearing site data erases this history.
+              {witnessed
+                ? " Your desktop companion also saves an encrypted record with independent witnesses. Clearing this browser won’t erase that record."
+                : " Clearing site data erases this history."}
             </p>
           )}
           {err && <Notice tone={err.tone}>{err.text}</Notice>}

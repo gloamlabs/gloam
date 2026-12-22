@@ -30,3 +30,11 @@ From `app/`, run the local proof check and the separate demo UI test. The first 
 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-raspel-funds.mts
 NEXT_PUBLIC_RASPEL_FUNDS=1 NEXT_PUBLIC_SHOW_TESTNETS=1 pnpm exec playwright test e2e/raspel.spec.ts --workers=1
 ```
+
+## Optional witnessed history
+
+Build with `NEXT_PUBLIC_RASPEL_FUNDS=witnessed` and set `NEXT_PUBLIC_RASPEL_EXTENSION_ID` to the trusted Chrome extension ID at build time. This mode requires the [desktop companion](../../../../raspel-extension/README.md). The existing value `1` keeps local-only behavior. The default stays off. Never change mode to work around a denial. A build without the witnessed mode can bypass it, so this is an application policy for controlled clients.
+
+The bridge file `witness.ts` is copied from [Raspel b2b49f8](https://github.com/gloamlabs/raspel/blob/b2b49f82230e6d93592818ab2a2f5b31a37823c2/sdk/src/witness.ts). The existing worker, Wasm and IndexedDB format are unchanged. Only three fields of user-specific data cross the browser boundary, the question digest, subject digests and a fresh request nonce. The extension passes them to a trusted native client. The client maintains one encrypted table with a fixed group of witnesses. Only after that table commits does the browser make its local admission. A proof is available to share only after both approvals. A local failure may leave an unused charge with the witnesses. Missing companions, stale replies, missing history, network failures and insufficient votes block sharing.
+
+Use a fresh set of synthetic notes for evaluation. The witness table cannot reconstruct past local disclosures. All authorized devices must use the same roster and credentials. Clearing one browser cannot roll back an existing quorum record. No claim applies to unrelated apps, other proof types, wallets bypassing this flow, or devices with different credentials.

@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { LOADED, startDemo } from "./helpers";
 
-test.skip(process.env.NEXT_PUBLIC_RASPEL_FUNDS !== "1", "requires the Raspel build flag");
+const mode = process.env.NEXT_PUBLIC_RASPEL_FUNDS;
 
 test("proof of funds keeps the same minimum across reloads and readers", async ({ page }) => {
+  test.skip(mode !== "1", "requires local history");
   await startDemo(page);
   await page.goto("/app/disclose?mode=funds", LOADED);
   const amount = page.getByRole("textbox", { name: "At least", exact: true });
@@ -29,4 +30,16 @@ test("proof of funds keeps the same minimum across reloads and readers", async (
   await create.click();
   await expect(page.getByText(/could not check and save/)).toBeVisible();
   await expect(copy).toHaveCount(0);
+});
+
+test("witnessed funds cannot be copied when the companion is absent", async ({ page }) => {
+  test.skip(mode !== "witnessed", "requires witnessed history");
+  await startDemo(page);
+  await page.goto("/app/disclose?mode=funds", LOADED);
+  await expect(page.getByText(/desktop companion also saves/)).toBeVisible();
+  await page.getByRole("textbox", { name: "At least", exact: true }).fill("1");
+  await page.getByLabel("Who is this for?").fill("First reader");
+  await page.getByRole("button", { name: "Create proof" }).click();
+  await expect(page.getByText(/could not confirm your proof history/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy proof" })).toHaveCount(0);
 });

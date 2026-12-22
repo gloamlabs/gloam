@@ -42,7 +42,8 @@ async function build(threshold: bigint, verifier: string): Promise<FundsProof> {
 
 const p = await build(first, "First reader");
 const statement = await fundsPredicate(p);
-assert.deepEqual(await fundsPredicate(await build(first, "Next reader")), statement);
+const repeat = await fundsPredicate(await build(first, "Next reader"));
+assert.deepEqual(repeat, statement);
 const next = await fundsPredicate(await build(first + 1n, "Next reader"));
 assert.deepEqual(next.subjects, statement.subjects);
 assert.notEqual(next.predicate, statement.predicate);
@@ -53,6 +54,11 @@ await assert.rejects(fundsPredicate({ ...p, threshold: "1" }));
 await assert.rejects(fundsPredicate({ ...p, verifier: "Changed" }));
 await assert.rejects(fundsPredicate({ ...p, nullifiers: [] }));
 await assert.rejects(fundsPredicate({ ...p, chainId: 1 }));
-console.log("Three local proofs verified. Same minimum bound across readers, one-unit change distinguished above U64.");
+if (process.argv.includes("--emit-fixture")) {
+  // Only the digests derived from this synthetic tree leave this test.
+  console.log(JSON.stringify({ statement, repeat, next }));
+} else {
+  console.log("Three local proofs verified. Same minimum bound across readers, one-unit change distinguished above U64.");
+}
 // snarkjs keeps its worker pool alive after verification.
 process.exit(0);

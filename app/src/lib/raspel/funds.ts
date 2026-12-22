@@ -2,6 +2,7 @@ import { FIELD_PRIME, proofContext, readFundsSignals } from "@gloamtrade/sdk";
 import { isDemoProof } from "../demo/proof";
 import type { FundsProof } from "../proofs/types";
 import { Raspel, type Predicate } from "./browser";
+import { admitWitnessedPredicate } from "./witness";
 
 async function digest(parts: (string | number)[]): Promise<string> {
   const bytes = new TextEncoder().encode(JSON.stringify(parts));
@@ -40,5 +41,9 @@ export async function fundsPredicate(p: FundsProof): Promise<Predicate> {
 
 export async function admitFunds(p: FundsProof): Promise<boolean> {
   const request = await fundsPredicate(p);
-  return new Raspel("/raspel/v1/worker.js").admitPredicate(request);
+  const local = new Raspel("/raspel/v1/worker.js");
+  if (process.env.NEXT_PUBLIC_RASPEL_FUNDS === "witnessed") {
+    return admitWitnessedPredicate(local, request, process.env.NEXT_PUBLIC_RASPEL_EXTENSION_ID ?? "");
+  }
+  return local.admitPredicate(request);
 }
