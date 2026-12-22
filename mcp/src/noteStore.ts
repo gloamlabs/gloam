@@ -137,8 +137,11 @@ export type StoredNote = {
    * A note made by moving one from a network's old vault to its new vault (gloam_move_to_new_vault):
    * the old note's nullifier and amount. If the old note's spend lands without the deposit, the
    * money waits at the move's escrow and only this same note can take it, so these finish it.
+   * A move through the router with an exit (GloamVaultMigrate2) also keeps that router and the
+   * move's exit key (an address: its private key comes from this note's secret, so a restored
+   * store can sign again), and the block the move was built at (where to look for its unshield).
    */
-  movedFrom?: { nullifier: Hex; amountIn: string };
+  movedFrom?: { nullifier: Hex; amountIn: string; router?: Address; exitKey?: Address; fromBlock?: string };
   createdAt: string;
   updatedAt: string;
 };

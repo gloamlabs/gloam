@@ -113,7 +113,7 @@ const TOOL_WORDS: Record<SpendTool, string> = {
   send: "send publicly (gloam_execute_transfer)",
   shield: "shield into a private balance (gloam_execute_shield, on Solana gloam_solana_add, on Starknet gloam_starknet_add)",
   swap: 'swap privately (gloam_execute_private_swap; the owner lists "swap" in tools to allow it)',
-  move: 'move notes to a network\'s new vault (gloam_move_to_new_vault; the owner lists "move" in tools to allow it)',
+  move: 'move notes to a network\'s new vault (gloam_move_to_new_vault, and gloam_move_exit for a move that can\'t land; the owner lists "move" in tools to allow it)',
 };
 
 /** One money-moving action an agent asked for, before it is signed. */

@@ -419,7 +419,7 @@ async function readLedger(key: NetworkKey, progress: Progress): Promise<Ledger> 
     return part;
   }
   // The new vault first (days of blocks), then the old one up to the same block.
-  const cur = await readPart(n, { pool: n.pool, fromBlock: n.deployBlock, memo: false, moveRouter: n.moveRouter }, (f) => progress(f * 0.1));
+  const cur = await readPart(n, { pool: n.pool, fromBlock: n.deployBlock, memo: false, moveRouter: n.moveRouter, moveRouter2: n.moveRouter2 }, (f) => progress(f * 0.1));
   const prior = await readPart(
     n,
     {
@@ -443,6 +443,8 @@ type PartSpec = {
   memo: boolean;
   /** The new vault: deposits from this router are moves, not counted. */
   moveRouter?: Address | null;
+  /** The new vault: the same for the move router with an exit, once it is filled in. */
+  moveRouter2?: Address | null;
   /** The old vault: read no further than this block (where the new vault's read is). */
   capTo?: bigint;
   /** The old vault: unshields in these transactions are moves, not counted. */
@@ -548,7 +550,8 @@ async function readPart(n: GloamNetwork, spec: PartSpec, progress: Progress): Pr
   counts.memos += upTo(memoParts).filter((l) => l.topics[0] && MEMO_TOPICS.has(l.topics[0])).length;
   const holdings = freshHoldings ?? prev?.holdings ?? [];
   const logsFrom = scannedTo < latest ? String(scannedTo + 1n) : null;
-  const router = spec.moveRouter?.toLowerCase() ?? null;
+  const moveRouters = new Set([spec.moveRouter, spec.moveRouter2].filter((a): a is Address => !!a).map((a) => a.toLowerCase()));
+  const router = moveRouters.size > 0;
   const moveIns = [...(prev?.moveIns ?? [])];
   const moveOuts = [...(prev?.moveOuts ?? [])];
 
@@ -562,7 +565,7 @@ async function readPart(n: GloamNetwork, spec: PartSpec, progress: Progress): Pr
     };
     switch (log.eventName) {
       case "Shielded":
-        if (router && String(log.args.from).toLowerCase() === router) {
+        if (router && moveRouters.has(String(log.args.from).toLowerCase())) {
           moveIns.push({ tx: base.tx, block: base.block });
           break;
         }

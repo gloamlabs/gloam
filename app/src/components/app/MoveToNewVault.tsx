@@ -4,7 +4,9 @@
  * Move to the new vault: shown on a network that moved to its post-quantum
  * vault (lib/pqVaults) while this account still holds notes in the old one.
  * One action moves them all, one note per transaction (lib/vaultMove), with
- * each note's progress, and a retry for any that did not go.
+ * each note's progress, and a retry for any that did not go. A move through the
+ * router with an exit whose money is stuck at its escrow offers its way out
+ * (MoveExit).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
@@ -12,7 +14,7 @@ import { useConfig } from "wagmi";
 import { Mark } from "@/components/Logo";
 import { Spinner } from "@/components/ui/Spinner";
 import { writeContract as writeContractNow } from "wagmi/actions";
-import { VAULT_MOVE_ROUTER_ABI } from "@gloamtrade/sdk";
+import { isMoveWithExit, VAULT_MOVE_ROUTER_ABI, VAULT_MOVE_ROUTER2_ABI } from "@gloamtrade/sdk";
 import { DEMO_ADDRESS, useDemoLive } from "@/lib/demo";
 import type { GloamNetwork } from "@/lib/networks";
 import { onNotesSaved, unlockNoteVault } from "@/lib/noteVault";
@@ -21,6 +23,7 @@ import { publicClientFor } from "@/lib/rhClient";
 import { assetLabel, formatAssetAmount, formatFeePercent, loadWalletNotes, type LocalNote } from "@/lib/shield";
 import { moveAll, moveTotals, oldVaultBusy, oldVaultNotes, type MoveItem, type MoveStatus } from "@/lib/vaultMove";
 import { appMoveEnv, readOldVaultFeeBps } from "@/lib/vaultMoveApp";
+import { MoveExit, useStuckMoves } from "./MoveExit";
 
 /** This account's notes in `network`'s old vault: the ones that can move now, and the ones waiting on something. */
 export function useOldVaultNotes(address: string | null | undefined, network: GloamNetwork) {
@@ -148,7 +151,13 @@ function MoveLine({ items, running }: { items: MoveItem[]; running: boolean }) {
 
 export function MoveToNewVault({ network, address }: { network: GloamNetwork; address: Address }) {
   const wagmiConfig = useConfig();
-  const { movable, busy, refresh } = useOldVaultNotes(address, network);
+  const { movable: oldNotes, busy, refresh } = useOldVaultNotes(address, network);
+  const { stuck, refresh: refreshStuck } = useStuckMoves(address, network);
+  // a note whose move is stuck for good has left the old vault: its money is at the escrow, and leaves by the exit
+  const movable = useMemo(() => {
+    const gone = new Set(stuck.filter((m) => !m.state.finishable).map((m) => m.fresh.sweptFrom?.id));
+    return gone.size ? oldNotes.filter((n) => !gone.has(n.id)) : oldNotes;
+  }, [oldNotes, stuck]);
   const [items, setItems] = useState<MoveItem[] | null>(null);
   const [running, setRunning] = useState(false);
   const [feeBps, setFeeBps] = useState<number | null>(null);
@@ -188,14 +197,23 @@ export function MoveToNewVault({ network, address }: { network: GloamNetwork; ad
     setItems(todo.map((n) => ({ id: n.id, asset: n.asset, amountWei: n.amountWei, movesWei: n.amountWei, status: "waiting" })));
     try {
       const env = appMoveEnv(network, address, ({ to, args, gas }) =>
-        writeContractNow(wagmiConfig, {
-          address: to,
-          abi: VAULT_MOVE_ROUTER_ABI,
-          functionName: "migrate",
-          args,
-          ...(gas ? { gas } : {}),
-          chainId: network.chainId as never,
-        }) as Promise<Hex>
+        (isMoveWithExit(args)
+          ? writeContractNow(wagmiConfig, {
+              address: to,
+              abi: VAULT_MOVE_ROUTER2_ABI,
+              functionName: "migrate",
+              args,
+              ...(gas ? { gas } : {}),
+              chainId: network.chainId as never,
+            })
+          : writeContractNow(wagmiConfig, {
+              address: to,
+              abi: VAULT_MOVE_ROUTER_ABI,
+              functionName: "migrate",
+              args,
+              ...(gas ? { gas } : {}),
+              chainId: network.chainId as never,
+            })) as Promise<Hex>
       );
       await moveAll(env, todo, (item, i) =>
         setItems((prev) => (prev ? prev.map((x, j) => (j === i ? item : x)) : prev))
@@ -206,12 +224,13 @@ export function MoveToNewVault({ network, address }: { network: GloamNetwork; ad
       runRef.current = false;
       setRunning(false);
       refresh();
+      refreshStuck();
     }
-  }, [movable, network, address, wagmiConfig, refresh]);
+  }, [movable, network, address, wagmiConfig, refresh, refreshStuck]);
 
   // nothing in the old vault, and no run to report on
   if (!network.legacyVault || !network.moveRouter) return null;
-  if (movable.length === 0 && busy.length === 0 && items === null) return null;
+  if (movable.length === 0 && busy.length === 0 && items === null && stuck.length === 0) return null;
 
   const doneCount = items?.filter((i) => settled(i.status)).length ?? 0;
   const total = items?.length ?? 0;
@@ -226,7 +245,9 @@ export function MoveToNewVault({ network, address }: { network: GloamNetwork; ad
       ? "Keep this tab open. Each one takes a few seconds to prove."
       : finished && left.length > 0
         ? `${doneCount} of ${total} moved. The rest are below.`
-        : `Your ${network.label} balance is in the old vault. Move it once to keep using it. The new vault checks post-quantum proofs.`;
+        : movable.length === 0 && busy.length === 0
+          ? "A move did not land in the new vault."
+          : `Your ${network.label} balance is in the old vault. Move it once to keep using it. The new vault checks post-quantum proofs.`;
 
   return (
     <section aria-labelledby="vault-move-title" className="gl-card overflow-hidden">
@@ -274,6 +295,19 @@ export function MoveToNewVault({ network, address }: { network: GloamNetwork; ad
           {items !== null && <MoveLine items={items} running={running} />}
 
           {problem && <p className="mt-2 text-[13px] text-danger">{problem}</p>}
+
+          {!running &&
+            stuck.map((m) => (
+              <MoveExit
+                key={m.fresh.id}
+                move={m}
+                network={network}
+                onDone={() => {
+                  refresh();
+                  refreshStuck();
+                }}
+              />
+            ))}
 
           {!running && !allMoved && movable.length > 0 && (
             <button type="button" onClick={() => void start()} className="btn btn-ink btn-sm mt-4">

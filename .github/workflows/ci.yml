@@ -162,11 +162,14 @@ jobs:
       # as confirming for good), and the same for any note counted without its place (a
       # restored payment, change, claimed link or swap output, in the new vault or the old
       # one), each from its own vault's tree. A note left in the old vault (a swap's refund
-      # from before the move) is read on that vault, and the sync settles it there. No network.
+      # from before the move) is read on that vault, and the sync settles it there. A move
+      # through the router with an exit (once one is set) that can't land: found, and taken out
+      # to an address the router and the cash-out checks allow. No network.
       - name: App vault move self-tests
         working-directory: app
         run: |
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-move.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-move-exit.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-old-vault-notes.mts
 
       # Home's private balance across networks (lib/unifiedBalance): the shown mainnets only (no
@@ -646,6 +649,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-recovery-v2.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-move.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-move-exit.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-volume.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-request-network.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-restore-message.mts
