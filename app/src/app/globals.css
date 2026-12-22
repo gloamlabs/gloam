@@ -710,19 +710,23 @@ html.gl-lite .gl-field.gl-drift {
   outline: none;
 }
 
-/* The big amount cards (Add, Pay, Swap, Prove): a soft surface that rises to
-   the panel colour with a gentle edge while you type in it. */
+/* The big amount cards (Add, Pay, Swap, Prove): a soft surface with a fine
+   edge, so it reads as a field before anyone touches it, that rises to the
+   panel colour while you type in it. A click anywhere on it that lands on no
+   control of its own goes to its field (AmountCardFocus), so the whole card
+   says "type here". */
 .gl-inputcard {
   border-radius: 20px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   background: var(--surface);
+  cursor: text;
   transition:
     background-color 0.22s var(--ease-out),
     border-color 0.22s var(--ease-out),
     box-shadow 0.28s var(--ease-out);
 }
 .gl-inputcard:hover:not(:focus-within) {
-  border-color: var(--line);
+  border-color: var(--line-strong);
 }
 .gl-inputcard:focus-within {
   background: var(--panel);
@@ -741,6 +745,39 @@ html.gl-lite .gl-field.gl-drift {
 /* Big amounts step their size down as digits grow, smoothly. */
 .gl-amount {
   transition: font-size 0.2s var(--ease-out);
+}
+
+/* The big amount itself (Add, Pay, Cash out, Swap, Top-ups): light and large,
+   on a fine underline that darkens on hover and lights up while you type, with
+   the caret in the foreground colour and a muted 0.00 while it is empty. It
+   must never read as a figure printed on the page (founder review, 22 Dec 2026). */
+.gl-amount-input {
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-strong);
+  caret-color: var(--foreground);
+  cursor: text;
+  transition:
+    border-color 0.2s var(--ease-out),
+    font-size 0.2s var(--ease-out);
+}
+.gl-amount-input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+.gl-inputcard:hover .gl-amount-input:not(:focus):not(:disabled),
+.gl-amount-input:hover:not(:focus):not(:disabled) {
+  border-bottom-color: color-mix(in srgb, var(--line-strong) 45%, var(--foreground));
+}
+.gl-amount-input:focus {
+  outline: none;
+  border-bottom-color: var(--foreground);
+}
+.gl-amount-input:focus::placeholder {
+  color: color-mix(in srgb, var(--faint) 60%, transparent);
+}
+.gl-amount-input:disabled {
+  border-bottom-style: dashed;
+  cursor: default;
 }
 
 /* Small pill choices: 25%, 50%, Max, a contact, a day of the month, a filter.

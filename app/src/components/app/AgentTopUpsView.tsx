@@ -527,11 +527,11 @@ export function AgentTopUpsView() {
                 id="topup-amount"
                 inputMode="decimal"
                 autoComplete="off"
-                placeholder="0"
+                placeholder="0.00"
                 disabled={busy}
                 value={amountInput}
                 onChange={(e) => setAmountInput(amountChars(e.target.value))}
-                className="tnum min-w-0 flex-1 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+                className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
               />
               {token && (
                 <Select

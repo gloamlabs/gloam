@@ -292,13 +292,13 @@ export function SendView() {
                 id="send-amount"
                 inputMode="decimal"
                 autoComplete="off"
-                placeholder="0"
+                placeholder="0.00"
                 value={amount}
                 onChange={(e) => {
                   maxRun.current++;
                   setAmount(amountChars(e.target.value));
                 }}
-                className="tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
+                className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
                 aria-label="Amount to send"
               />
               <Select
