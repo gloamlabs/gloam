@@ -86,8 +86,12 @@ test("coverageLine: says what the total leaves out, never claims it is complete 
     coverageLine(coverageOf([row("c", "unavailable", null), row("d", "unchecked", null)]), []),
     "Partial: 1 network unavailable, 1 not checked"
   );
-  assert.equal(coverageLine(coverageOf([...all, row("c", "stale", null)]), []), "Updating 1 network");
-  assert.equal(coverageLine(coverageOf([...all, row("c", null, null)]), []), "Reading your networks", "unknown: nothing said");
+  // being read or refreshed is not news: the figure updates in place, the breakdown names the row
+  assert.equal(coverageLine(coverageOf([...all, row("c", "stale", null)]), []), "");
+  assert.equal(coverageLine(coverageOf([...all, row("c", "syncing", null), row("d", "checking", null)]), []), "");
+  assert.equal(coverageLine(coverageOf([...all, row("c", null, null)]), []), "", "unknown: nothing said");
+  assert.ok(!complete(coverageOf([...all, row("c", "stale", null)]), []), "quiet is not complete");
+  assert.equal(coverageLine(coverageOf([...all, row("c", "stale", null)]), ["500.00 EURC"]), "Leaves out 500.00 EURC, no dollar price");
   assert.equal(coverageLine(coverageOf(all), ["500.00 EURC"]), "Leaves out 500.00 EURC, no dollar price");
   assert.equal(coverageLine(coverageOf(all), ["500.00 EURC", "1.00 X"]), "Leaves out 2 assets with no dollar price");
   assert.ok(!complete(coverageOf([...all, row("c", "unavailable", null)]), []));
