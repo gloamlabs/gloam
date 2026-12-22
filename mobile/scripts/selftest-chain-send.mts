@@ -7,6 +7,8 @@
  *  - the treasury and the Starknet pool and token are the SDK's and gloam.trade's
  *  - an EVM address is refused on both chains, before anything is proven
  *  - amounts parse exactly, refuse too many places, and Max writes back in full
+ *  - the send sheet (src/money/chains/sendForm.ts) slides only with an amount, someone
+ *    to pay and every check answered, and says what is wrong as soon as it is
  *
  * Run: npx tsx scripts/selftest-chain-send.mts
  */
@@ -25,6 +27,8 @@ import {
   unitsInput,
   unitsText,
 } from '../src/money/chains/rules';
+import { CHAIN_ASSETS } from '../src/money/chains/assets';
+import { heldFirst, sendGate, type SendForm } from '../src/money/chains/sendForm';
 
 // gloam.trade, app/src/lib/solanaRings/cashOutFee.ts and lib/cashOutFee.ts (main, 20 Dec 2026)
 assert.equal(SOLANA_TREASURY, 'HzBmGsdh5WkKDg2ZAgn6yW9pyXR3qbUHNLL2Jb1F1gA8');
@@ -99,5 +103,49 @@ for (const [u, d] of [
 assert.equal(unitsText(12_500_000n, 6, true), '12.50');
 assert.equal(unitsText(1_234_567_890n, 9, false), '1.234567');
 assert.equal(unitsText(500_000_000n, 9, false), '0.50');
+
+// the sheet: 100 USDC held on Starknet, a 0.25 fee, 10 to an account that can be paid
+const usdc = CHAIN_ASSETS.starknet[0]!;
+const form = (over: Partial<SendForm> & { typed?: string }): SendForm => {
+  const { typed, ...rest } = over;
+  const amount = typed ?? '10';
+  return { asset: usdc, amount, value: parseUnits(amount, 6), balance: 100_000_000n, fees: 250_000n, manyFees: false, relay: 'on', link: false, to: '0x1', toProblem: null, payee: 'ok', out: null, ...rest };
+};
+const gate = (over: Partial<SendForm> & { typed?: string }) => sendGate(form(over));
+const clear = { amount: null, to: null, stuck: null, missing: null };
+assert.deepEqual(gate({}), { ...clear, complete: true, ready: true });
+// nothing typed is missing, never wrong; the amount comes first, then who
+for (const typed of ['', ' ', '.', '0', '0.', '0.00']) assert.deepEqual(gate({ typed }), { ...clear, missing: 'amount', complete: false, ready: false }, `"${typed}"`);
+assert.deepEqual(gate({ to: '', payee: null }), { ...clear, missing: 'to', complete: false, ready: false });
+assert.deepEqual(gate({ typed: '', to: '', payee: null }).missing, 'amount');
+assert.deepEqual(gate({ to: '', payee: null, link: true, manyFees: true, fees: 750_000n }), { ...clear, complete: true, ready: true }, 'a link needs no one');
+// too much: the fee counts, and is named once it is known
+assert.equal(gate({ typed: '99.75' }).ready, true);
+assert.equal(gate({ typed: '99.76' }).amount, 'More than you hold, with Gloam’s fee of 0.25 USDC');
+assert.equal(gate({ typed: '99.76', manyFees: true, fees: 750_000n }).amount, 'More than you hold, with Gloam’s fees of 0.75 USDC');
+assert.equal(gate({ typed: '100.01' }).amount, 'More than you hold');
+assert.equal(gate({ typed: '1.0000001' }).amount, 'USDC goes to 6 decimal places');
+assert.equal(gate({ typed: '1.2.3' }).amount, 'Not an amount');
+assert.equal(gate({ typed: '100.01' }).complete, false);
+// a wrong address, or one that can't be paid privately
+assert.equal(gate({ toProblem: 'Not a Starknet address', payee: null }).to, 'Not a Starknet address');
+assert.match(gate({ payee: 'closed' }).to ?? '', /no private account/);
+assert.equal(gate({ payee: 'closed' }).complete, false);
+// checks still out: everything shows, nothing slides
+for (const over of [{ relay: 'reading' }, { payee: 'reading' }, { payee: 'failed' }, { out: { name: 'Base', price: 'reading' } }] as Partial<SendForm>[]) {
+  assert.deepEqual(gate(over), { ...clear, complete: true, ready: false }, JSON.stringify(over));
+}
+assert.equal(gate({ relay: 'reading', fees: 0n, typed: '99.9' }).amount, null, 'no fee is guessed before the relay said it');
+// off: said plainly, and never slides
+assert.match(gate({ relay: 'off' }).stuck ?? '', /Paused/);
+assert.equal(gate({ relay: 'off' }).ready, false);
+assert.match(gate({ out: { name: 'Base', price: 'off' } }).stuck ?? '', /Base is paused/);
+assert.equal(gate({ out: { name: 'Base', price: 'off' } }).ready, false);
+assert.equal(gate({ typed: '0.05', out: { name: 'Base', price: 'short' } }).amount, 'That is less than the transfer fee');
+// Solana has no relay to wait for
+assert.equal(gate({ relay: null, payee: null, fees: 0n }).ready, true);
+// dollars first, the largest one on top, and nothing that isn't held
+assert.deepEqual(heldFirst(CHAIN_ASSETS.solana, { sol: 5n, usdc: 1n, usdt: 9n, zec: 0n }).map((x) => x.id), ['usdt', 'usdc', 'sol']);
+assert.deepEqual(heldFirst(CHAIN_ASSETS.solana, { sol: 5n }).map((x) => x.id), ['sol']);
 
 console.log('selftest-chain-send: ok');

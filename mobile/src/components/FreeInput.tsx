@@ -6,10 +6,10 @@
  * mounts. To put text in from code (paste, a pick), change its `key` too so it
  * mounts again holding that text.
  */
-import { useState } from 'react';
-import { TextInput, type TextInputProps } from 'react-native';
+import { useState, type Ref } from 'react';
+import { TextInput, type TextInputInstance, type TextInputProps } from 'react-native';
 
-type Props = Omit<TextInputProps, 'value' | 'defaultValue'> & { text: string };
+type Props = Omit<TextInputProps, 'value' | 'defaultValue'> & { text: string; ref?: Ref<TextInputInstance> };
 
 export function FreeInput({ text, ...rest }: Props) {
   const [start] = useState(text);

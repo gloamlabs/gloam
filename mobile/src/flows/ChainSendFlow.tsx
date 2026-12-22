@@ -1,14 +1,17 @@
 /**
  * Send or cash out from a Solana or Starknet private account on this phone.
  *
- * Amount and address, a review of exactly what goes where and what Gloam takes,
- * a slide to confirm, then the real result with its explorer link. Nothing here
- * says a payment went out until the network has it: a failure stays on the
- * review with its reason, and an answer lost after sending says to check the
- * balance before trying again, with no way to slide twice.
+ * One sheet: the amount, who gets it, then what it costs and a slide to confirm
+ * right under them, with the whole address in sight. There is no Review to tap
+ * and wait for: whether they can be paid, and today's price, are asked as soon
+ * as the address is in, and the slide stays locked until they answer
+ * (src/money/chains/sendForm.ts). Then the real result with its explorer link.
+ * Nothing here says a payment went out until the network has it: a failure
+ * stays on the sheet with its reason, and an answer lost after sending says to
+ * check the balance before trying again, with no way to slide twice.
  *
  * What is sent comes from the chains engine (scripts/chains/entry.mjs), with
- * the same rules the review shows (src/money/chains/rules.ts): Solana's cash-out
+ * the same rules the sheet shows (src/money/chains/rules.ts): Solana's cash-out
  * fee as gloam.trade takes it, Starknet's relay fee from the relay itself.
  *
  * A Starknet cash out can land on another network too (Base, Ethereum and more,
@@ -23,15 +26,15 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useEffect, useMemo, useState } from 'react';
-import { Linking, ScrollView, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Keyboard, Linking, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { BIO_NAME } from '@/data/platform';
 import { Button } from '@/components/Button';
+import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
 import { LinkCopyShare } from '@/components/LinkCopyShare';
-import { Skeleton } from '@/components/Loaders';
 import { PasteButton } from '@/components/PasteButton';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
@@ -39,6 +42,7 @@ import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { useKeyboardHeight } from '@/components/useKeyboardLift';
 import { networkNamed } from '@/data/networks';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
 import { OUT_CHAINS, looksEvm, outAddressProblem, outChain, outCosts, shownFees, type OutInfo } from '@/money/chains/cashOutTo';
@@ -46,6 +50,7 @@ import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
 import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
+import { heldFirst, sendGate } from '@/money/chains/sendForm';
 import { moneyNetwork } from '@/money/config';
 import { gloamContractProblem } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -54,7 +59,8 @@ import { font, usePalette } from '@/theme';
 
 export type ChainSendMode = 'send' | 'cashout';
 
-type Step = 'form' | 'lands' | 'review' | 'sending' | 'done' | 'unsure';
+// form and sending are the same sheet: only its slider and what can be tapped change.
+type Step = 'form' | 'lands' | 'sending' | 'done' | 'unsure';
 type Relay = { on: boolean; funded: boolean; fee: bigint | null };
 type Result = {
   explorer: string | null;
@@ -66,6 +72,8 @@ type Result = {
   out?: { chain: string; arrives: bigint; tx: string };
 };
 type Out = Pick<OutInfo, 'on' | 'burnFee' | 'prices'>;
+/** What the pool said about an address to pay on Starknet, and which address that was. */
+type Payee = { to: string; state: 'closed' | 'first' | 'ready' | 'failed'; why?: string };
 
 const OUT_LOGO: Record<number, number> = {
   8453: require('../../assets/chains/base.png'),
@@ -84,6 +92,11 @@ const OUT_LOGO: Record<number, number> = {
 /** How long an open sheet keeps looking for an arrival, and how often. */
 const LOOK_FOR_MS = 10 * 60_000;
 const LOOK_EVERY_MS = 3_000;
+/** How often the price to another network is read again while it shows, and how soon after a read that failed. */
+const PRICE_EVERY_MS = 20_000;
+const PRICE_AGAIN_MS = 3_000;
+/** An address typed by hand is asked about once the typing stops. */
+const TYPED_MS = 350;
 
 /** Whether a cash out to another network has arrived, looked at while the sheet that asks is open. */
 function useArrived(tx: string | undefined): boolean {
@@ -122,17 +135,22 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const { prefs, hidden } = useSession();
   const net = CHAIN_NETWORK[account.chain];
   const solana = account.chain === 'solana';
-  const held = useMemo(() => CHAIN_ASSETS[account.chain].filter((x) => (account.balances[x.id] ?? 0n) > 0n), [account]);
+  const held = useMemo(() => heldFirst(CHAIN_ASSETS[account.chain], account.balances), [account]);
   const [assetId, setAssetId] = useState(held[0]?.id ?? CHAIN_ASSETS[account.chain][0].id);
   const asset: ChainAsset = CHAIN_ASSETS[account.chain].find((x) => x.id === assetId) ?? CHAIN_ASSETS[account.chain][0];
   const balance = account.balances[asset.id] ?? 0n;
   const [amount, setAmount] = useState('');
   const [to, setTo] = useState('');
+  // Bumped when the address is set from code (Paste, clearing it), so the field mounts again holding it.
+  const [toKey, setToKey] = useState(0);
+  const [typingTo, setTypingTo] = useState(false);
+  const amountField = useRef<TextInputInstance>(null);
+  const toField = useRef<TextInputInstance>(null);
+  const keyboardUp = useKeyboardHeight() > 0;
   const [step, setStep] = useState<Step>('form');
   const [problem, setProblem] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [firstPayment, setFirstPayment] = useState(false);
-  const [denied, setDenied] = useState(0);
+  // Bumped when a slide didn't go through, so the slider comes back to the start.
+  const [round, setRound] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
   // Send as a claim link instead of to an account.
   const [asLink, setAsLink] = useState(false);
@@ -141,6 +159,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
 
   // Starknet: Gloam's relay sends every move and takes its fee from the private balance.
   const [relay, setRelay] = useState<Relay | null>(null);
+  const [relayTry, setRelayTry] = useState(0);
   useEffect(() => {
     if (solana) return;
     let live = true;
@@ -159,9 +178,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     return () => {
       live = false;
     };
-    // the relay is read once per sheet; the asset list on Starknet is USDC only
+    // the relay is read once per sheet, and on Try again; the asset list on Starknet is USDC only
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account.id, solana]);
+  }, [account.id, solana, relayTry]);
 
   // Starknet cash out only: the network it lands on (null: Starknet), and what the others cost now.
   const elsewhere = !solana && mode === 'cashout';
@@ -187,6 +206,31 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const dests = elsewhere && out?.on ? OUT_CHAINS.filter((c) => out.prices[c.chainId]) : [];
   const dest = elsewhere ? outChain(land) : null;
   const arrived = useArrived(result?.out?.tx);
+  // The price moves, so once a network is picked it is read again, and then every so often while it shows.
+  const [priced, setPriced] = useState<number | null>(null);
+  const pricing = dest && step === 'form' ? dest.chainId : null;
+  useEffect(() => {
+    if (pricing === null) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = () =>
+      engine.starknet.outFees().then(
+        (o) => {
+          if (!live) return;
+          setOut(o);
+          setPriced(pricing);
+          timer = setTimeout(read, PRICE_EVERY_MS);
+        },
+        () => {
+          if (live) timer = setTimeout(read, PRICE_AGAIN_MS);
+        },
+      );
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [pricing, relayTry]);
 
   const fee = solana ? 0n : (relay?.fee ?? 0n);
   // A Starknet link pays three of Gloam's fees: its open, the payment into it, and the claimer's move. Solana's are free.
@@ -209,79 +253,53 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const costs = dest && value && price && out ? outCosts(value, price, fee, out.burnFee) : null;
   const split = solana && mode === 'cashout' && value ? solanaCashOutSplit(value, toText) : null;
 
-  const stop: string | null =
-    !solana && !relay
-      ? 'Checking Gloam’s relay'
-      : !solana && (!relay?.on || !relay.funded || relay.fee === null)
-        ? 'Paused for a moment. Try again shortly.'
-        : !amount.trim()
-          ? 'Enter an amount'
-          : value === null || value === 0n
-            ? 'Enter an amount'
-            : value > spendable
-              ? fees > 0n
-                ? `More than you hold, with Gloam’s ${link || dest ? 'fees' : 'fee'} of ${unitsText(fees, asset.decimals, asset.stable)} ${asset.symbol}`
-                : 'More than you hold'
-              : link
-                ? null
-                : !toText
-                ? mode === 'send'
-                  ? 'Enter a private account'
-                  : 'Enter an address'
-                : (addressProblem ?? (dest && !price ? `Cashing out to ${dest.name} is paused for a moment` : dest && !costs ? 'That is less than the transfer fee' : null));
+  // Starknet: whether they can be paid privately yet, asked as soon as the address is in.
+  const asked = !solana && mode === 'send' && !link && toText && !addressProblem ? toText : null;
+  const [payee, setPayee] = useState<Payee | null>(null);
+  const [payeeTry, setPayeeTry] = useState(0);
+  useEffect(() => {
+    if (!asked) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      chains
+        .act(account.id, () => engine.starknet.payee(account.id, asked, asset.id), false)
+        .then(
+          (got) => live && setPayee({ to: asked, state: got.state }),
+          (e) => live && setPayee({ to: asked, state: 'failed', why: e instanceof Error ? e.message : String(e) }),
+        );
+    }, TYPED_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, payeeTry]);
+  const them = asked && payee?.to === asked ? payee : null;
 
-  const toReview = async () => {
-    if (stop || checking) {
-      if (stop) setProblem(stop);
-      return;
-    }
-    setProblem(null);
-    if (dest) {
-      // The price moves: the review shows the one read now.
-      setChecking(true);
-      try {
-        const now = await engine.starknet.outFees();
-        setOut(now);
-        if (!now.prices[dest.chainId]) {
-          setProblem(`Cashing out to ${dest.name} is paused for a moment. Try again shortly.`);
-          return;
-        }
-      } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
-        return;
-      } finally {
-        setChecking(false);
-      }
-    }
-    if (!solana && mode === 'send' && !link) {
-      // Whether they can be paid privately yet, before anything is proven.
-      setChecking(true);
-      try {
-        const got = await chains.act(account.id, () => engine.starknet.payee(account.id, toText, asset.id), false);
-        if (got.state === 'closed') {
-          setProblem('That address has no private account on Starknet yet, so it can’t be paid privately.');
-          return;
-        }
-        setFirstPayment(got.state === 'first');
-      } catch (e) {
-        setProblem(e instanceof Error ? e.message : String(e));
-        return;
-      } finally {
-        setChecking(false);
-      }
-    }
-    setStep('review');
-  };
+  const gate = sendGate({
+    asset,
+    amount,
+    value,
+    balance,
+    fees,
+    manyFees: link || dest !== null,
+    relay: solana ? null : !relay ? 'reading' : relay.on && relay.funded && relay.fee !== null ? 'on' : 'off',
+    link,
+    to: toText,
+    toProblem: addressProblem,
+    payee: !asked ? null : !them ? 'reading' : them.state === 'closed' ? 'closed' : them.state === 'failed' ? 'failed' : 'ok',
+    out: dest ? { name: dest.name, price: priced !== dest.chainId ? 'reading' : !price ? 'off' : value && !costs ? 'short' : 'ok' } : null,
+  });
 
   const send = async () => {
-    if (!value || stop) {
-      // Something moved under the review (a price, the balance): say what, and let the slide go back.
-      if (stop) setProblem(stop);
-      setDenied((d) => d + 1);
+    if (!value || !gate.ready) {
+      // Something moved under the slide (a price, the balance): the sheet says what, and the slide goes back.
+      setRound((n) => n + 1);
       return;
     }
     if (prefs.faceId && !(await confirmWithBiometrics(link ? 'Confirm the link' : mode === 'send' ? 'Confirm the payment' : 'Confirm the cash out'))) {
-      setDenied((d) => d + 1);
+      setProblem(`Not confirmed with ${BIO_NAME}. Slide again to try.`);
+      setRound((n) => n + 1);
       return;
     }
     setProblem(null);
@@ -332,11 +350,19 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       const message = e instanceof Error ? e.message : String(e);
       setProblem(message);
-      // The price may be what stopped it: the review shows the one that holds now.
-      if (dest) engine.starknet.outFees().then(setOut, () => {});
+      // The price may be what stopped it: the slide waits for the one that holds now.
+      setPriced(null);
+      setRound((n) => n + 1);
       // An answer lost after the send: it may still land, so no second slide.
-      setStep(/may still go through/i.test(message) ? 'unsure' : 'review');
+      setStep(/may still go through/i.test(message) ? 'unsure' : 'form');
     }
+  };
+
+  /** Puts an address in from code: the field isn't controlled, so it mounts again holding it. */
+  const putTo = (text: string) => {
+    setTo(text);
+    setToKey((n) => n + 1);
+    setProblem(null);
   };
 
   /**
@@ -378,7 +404,8 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       const message = e instanceof Error ? e.message : String(e);
       setProblem(message);
-      setStep(/may still go through/i.test(message) ? 'unsure' : 'review');
+      setRound((n) => n + 1);
+      setStep(/may still go through/i.test(message) ? 'unsure' : 'form');
     }
   };
 
@@ -421,13 +448,14 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       const message = e instanceof Error ? e.message : String(e);
       setProblem(message);
-      setStep(/may still go through/i.test(message) ? 'unsure' : 'review');
+      setRound((n) => n + 1);
+      setStep(/may still go through/i.test(message) ? 'unsure' : 'form');
     }
   };
 
   const logo = networkNamed(net).logo;
   const shown = value ? `${unitsText(value, asset.decimals, asset.stable)} ${asset.symbol}` : `0 ${asset.symbol}`;
-  const title = mode === 'send' ? 'Send' : 'Cash out';
+  const title = mode === 'send' ? `Send on ${net}` : `Cash out from ${net}`;
 
   if (step === 'done' && result) {
     return (
@@ -502,7 +530,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               accessibilityState={{ selected: o.id === (dest?.chainId ?? null) }}
               onPress={() => {
                 // An address for the other kind of network can't stay.
-                if (toText && looksEvm(toText) !== (o.id !== null)) setTo('');
+                if (toText && looksEvm(toText) !== (o.id !== null)) putTo('');
                 setLand(o.id);
                 setProblem(null);
                 setStep('form');
@@ -520,124 +548,75 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     );
   }
 
-  if (step === 'review' || step === 'sending') {
-    const rows: [string, string][] = [dest ? ['Lands on', dest.name] : ['Network', net]];
-    if (link && solana) {
-      rows.push(['They get', shown]);
-      rows.push(['Fee', 'Free']);
-    } else if (link) {
-      rows.push(['They get', shown]);
-      rows.push(['Fees', `${unitsText(fees, asset.decimals, asset.stable)} ${asset.symbol}`]);
-      rows.push(['You pay', `${unitsText((value ?? 0n) + fees, asset.decimals, asset.stable)} ${asset.symbol}`]);
-    } else if (mode === 'send') {
-      rows.push(['Fee', fee > 0n ? `${unitsText(fee, asset.decimals, asset.stable)} ${asset.symbol}` : 'Free']);
-    } else if (dest) {
-      if (costs) {
-        rows.push(['Fees', `${unitsText(shownFees(costs, asset.decimals), asset.decimals, asset.stable)} ${asset.symbol}`]);
-        rows.push(['They get', `About ${unitsText(costs.arrives, asset.decimals, asset.stable)} ${asset.symbol}`]);
-        rows.push(['Leaves your balance', `${unitsText(costs.spent, asset.decimals, asset.stable)} ${asset.symbol}`]);
-      }
-    } else if (split) {
-      rows.push(['Fee', split.fee > 0n ? `${unitsText(split.fee, asset.decimals, asset.stable)} ${asset.symbol} (${percent(CASH_OUT_FEE_BPS)})` : 'No fee']);
-      rows.push(['They get', `${unitsText(split.out, asset.decimals, asset.stable)} ${asset.symbol}`]);
-    } else {
-      rows.push(['Fee', fee > 0n ? `${unitsText(fee, asset.decimals, asset.stable)} ${asset.symbol}` : 'No fee']);
-      rows.push(['They get', shown]);
+  const sending = step === 'sending';
+  const money = (units: bigint) => `${unitsText(units, asset.decimals, asset.stable)} ${asset.symbol}`;
+  const rows: [string, string][] = [];
+  if (link) {
+    rows.push(fees > 0n ? ['Fees', money(fees)] : ['Fee', 'Free']);
+    if (fees > 0n) rows.push(['Leaves your balance', money((value ?? 0n) + fees)]);
+  } else if (mode === 'send') {
+    rows.push(['Fee', fee > 0n ? money(fee) : 'Free']);
+  } else if (dest) {
+    if (costs) {
+      rows.push(['Fees', money(shownFees(costs, asset.decimals))]);
+      rows.push(['They get', `About ${money(costs.arrives)}`]);
+      rows.push(['Leaves your balance', money(costs.spent)]);
     }
-    return (
-      <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'sending' ? undefined : () => setStep('form')} locked={step === 'sending'}>
-        <View style={{ paddingTop: 22, alignItems: 'center' }}>
-          <T size={44} weight="light">
-            {shown}
-          </T>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              marginTop: 8,
-            }}>
-            <Image source={dest ? OUT_LOGO[dest.chainId] : logo} style={{ width: 20, height: 20, borderRadius: 10 }} />
-            <T size={16} tone="soft">
-              {link ? 'as a claim link' : `to ${short(toText)}`}
-            </T>
-          </View>
-        </View>
-        <View
-          style={{
-            marginTop: 22,
-            borderRadius: 20,
-            backgroundColor: p.surface,
-            paddingHorizontal: 16,
-          }}>
-          {mode === 'cashout' ? (
-            <View
-              style={{
-                paddingVertical: 12,
-                gap: 5,
-                borderBottomWidth: 1,
-                borderBottomColor: p.line,
-              }}>
-              <T size={13} tone="soft">
-                Destination address
-              </T>
-              <T size={14}>{toText}</T>
-            </View>
-          ) : null}
-          {rows.map(([label, v], i) => (
-            <Line key={label} label={label} value={v} last={i === rows.length - 1} />
-          ))}
-        </View>
-        <T
-          size={13}
-          tone="soft"
-          style={{
-            textAlign: 'center',
-            marginVertical: 16,
-            paddingHorizontal: 12,
-          }}>
-          {link && solana
-            ? 'Anyone with the link can claim it. Your private account and the link’s one-time account show on chain. The amount and token do not.'
-            : link
-            ? 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
-            : mode === 'cashout'
-            ? solana
-              ? 'Your private account, the address and the amount are public.'
-              : 'The amount and address are public. Which private account it came from is not.'
-            : solana
-              ? 'Both private accounts show on chain. The amount and token do not.'
-              : firstPayment
-                ? 'A first payment to them shows their private account on chain. The amount does not.'
-                : 'Only you and they can see this payment.'}
-        </T>
-        {problem ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
-            {problem}
-          </T>
-        ) : denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        <SlideToConfirm
-          key={`${denied}-${problem ?? ''}`}
-          label={link ? 'Slide to make the link' : mode === 'send' ? 'Slide to send' : 'Slide to cash out'}
-          working={step === 'sending' ? (link ? 'Making the link' : mode === 'send' ? 'Sending privately' : 'Cashing out') : undefined}
-          onDone={() => void send()}
-        />
-      </Tray>
-    );
+  } else if (split) {
+    rows.push(['Fee', split.fee > 0n ? `${money(split.fee)} (${percent(CASH_OUT_FEE_BPS)})` : 'No fee']);
+    rows.push(['They get', money(split.out)]);
+  } else {
+    rows.push(['Fee', fee > 0n ? money(fee) : 'No fee']);
+    rows.push(['They get', shown]);
   }
+  const privacy = link
+    ? solana
+      ? 'Anyone with the link can claim it. Your private account and the link’s one-time account show on chain. The amount and token do not.'
+      : 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
+    : mode === 'cashout'
+      ? solana
+        ? 'Your private account, the address and the amount are public.'
+        : 'The amount and address are public. Which private account it came from is not.'
+      : solana
+        ? 'Both private accounts show on chain. The amount and token do not.'
+        : them?.state === 'first'
+          ? 'A first payment to them shows their private account on chain. The amount does not.'
+          : 'Only you and they can see this payment.';
+
+  // Half an address typed by hand isn't wrong yet.
+  const toWrong = typingTo && toText.length < 30 ? null : gate.to;
+  const toHint = toText
+    ? dest && wallet && toText.toLowerCase() === wallet.toLowerCase()
+      ? 'Your own wallet. A fresh address is more private.'
+      : null
+    : mode === 'send'
+      ? `Another Gloam private account on ${net}.`
+      : solana
+        ? 'Any Solana wallet address.'
+        : dest
+          ? `Any address on ${dest.name}.`
+          : dests.length
+            ? 'Any Starknet address. For another network, change Lands on.'
+            : 'Any Starknet address, not an Ethereum or Base one.';
+  // With the keyboard up there is no room for the costs and the slide: Next puts it away, or goes to what is missing.
+  const sliding = sending || (gate.complete && !keyboardUp);
+  const failed = them?.state === 'failed';
+  const wrong = problem ?? gate.stuck ?? (sliding && failed ? (them.why ?? null) : null);
+  const next = () => {
+    if (gate.missing === 'amount' || gate.amount) return amountField.current?.focus();
+    if (gate.missing === 'to' || gate.to) return toField.current?.focus();
+    Keyboard.dismiss();
+  };
+  const several = chains.accounts.filter((a) => a.chain === account.chain).length > 1;
 
   return (
-    <Tray title={title} stepKey="form" onClose={onClose} locked={checking}>
-      <View style={{ paddingTop: 6, gap: 16 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Image source={logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
-          <T size={14} tone="soft">
-            From {net} · {short(account.address)}
+    <Tray title={title} stepKey="form" onClose={onClose} locked={sending}>
+      <View style={{ paddingTop: 10, gap: 14 }}>
+        {several ? (
+          <T size={13} tone="soft">
+            From {short(account.address)}
           </T>
-        </View>
+        ) : null}
 
         {held.length > 1 ? (
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -645,6 +624,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               <Press
                 key={x.id}
                 haptic="select"
+                disabled={sending}
                 onPress={() => {
                   setAssetId(x.id);
                   setAmount('');
@@ -669,11 +649,13 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           </View>
         ) : null}
 
-        <View style={{ alignItems: 'center', paddingVertical: 6 }}>
+        <View style={{ alignItems: 'center' }}>
           <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
             <TextInput
+              ref={amountField}
               maxFontSizeMultiplier={1.2}
               value={amount}
+              editable={!sending}
               onChangeText={(v) => {
                 setAmount(v.replace(',', '.'));
                 setProblem(null);
@@ -681,7 +663,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               placeholder="0"
               placeholderTextColor={p.textFaint}
               keyboardType="decimal-pad"
-              autoFocus
+              autoFocus={!amount}
               accessibilityLabel={`Amount in ${asset.symbol}`}
               style={{
                 fontFamily: font.light,
@@ -695,154 +677,202 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               {asset.symbol}
             </T>
           </View>
-          <Press
-            haptic="select"
-            onPress={() => {
-              setAmount(unitsInput(spendable, asset.decimals));
-              setProblem(null);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={`Use the most you can ${mode === 'send' ? 'send' : 'cash out'}`}
-            style={{ marginTop: 6, paddingHorizontal: 12, paddingVertical: 6 }}>
-            <T size={13} tone="soft">
-              {hidden ? '•••• ' : `${unitsText(balance, asset.decimals, asset.stable)} ${asset.symbol} private · `}
-              <T size={13} weight="medium">
-                Max
-              </T>
+          {gate.amount ? (
+            <T size={13} tone="danger" announce style={{ marginTop: 6, paddingVertical: 6, textAlign: 'center' }}>
+              {gate.amount}
             </T>
-          </Press>
-        </View>
-
-        {link ? null : (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            minHeight: 56,
-            borderRadius: 16,
-            backgroundColor: p.surface,
-            paddingLeft: 16,
-            paddingRight: 8,
-            paddingVertical: 8,
-          }}>
-          <TextInput
-            maxFontSizeMultiplier={1.4}
-            value={to}
-            onChangeText={(v) => {
-              setTo(v);
-              setProblem(null);
-            }}
-            placeholder={mode === 'send' ? `${net} private account` : `${dest?.name ?? net} address`}
-            placeholderTextColor={p.textFaint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="off"
-            importantForAutofill="no"
-            spellCheck={false}
-            accessibilityLabel={mode === 'send' ? `${net} private account to pay` : `${dest?.name ?? net} address to cash out to`}
-            style={{
-              flex: 1,
-              fontFamily: font.regular,
-              fontSize: 15,
-              color: p.text,
-            }}
-          />
-          {!to ? (
-            <PasteButton
-              onText={(t) => {
-                setTo(t);
+          ) : (
+            <Press
+              haptic="select"
+              disabled={sending}
+              onPress={() => {
+                setAmount(unitsInput(spendable, asset.decimals));
                 setProblem(null);
               }}
-            />
-          ) : null}
+              accessibilityRole="button"
+              accessibilityLabel={`Use the most you can ${mode === 'send' ? 'send' : 'cash out'}`}
+              style={{ marginTop: 6, paddingHorizontal: 12, paddingVertical: 6 }}>
+              <T size={13} tone="soft">
+                {hidden ? '•••• ' : `${money(balance)} private · `}
+                <T size={13} weight="medium">
+                  Max
+                </T>
+              </T>
+            </Press>
+          )}
         </View>
-        )}
-        {link ? null : toText && addressProblem ? (
-          <T size={13} tone="danger" style={{ marginTop: -8, paddingHorizontal: 4 }}>
-            {addressProblem}
-          </T>
-        ) : (
-          <T size={13} tone="faint" style={{ marginTop: -8, paddingHorizontal: 4 }}>
-            {mode === 'send'
-              ? solana
-                ? 'Another Gloam private account on Solana.'
-                : 'Another Gloam private account on Starknet.'
-              : solana
-                ? 'Any Solana wallet address.'
-                : dest
-                  ? wallet && toText.toLowerCase() === wallet.toLowerCase()
-                    ? 'Your own wallet. A fresh address is more private.'
-                    : `Any address on ${dest.name}.`
-                  : dests.length
-                    ? 'Any Starknet address. For another network, change Lands on.'
-                    : 'Any Starknet address, not an Ethereum or Base one.'}
-          </T>
-        )}
 
         {elsewhere ? (
           <Press
             haptic="select"
-            disabled={dests.length === 0}
+            disabled={dests.length === 0 || sending}
             onPress={() => setStep('lands')}
             accessibilityRole="button"
             accessibilityLabel={`Lands on ${dest?.name ?? net}${dests.length ? '. Change where it lands' : ''}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: p.surface }}>
-            <Image source={dest ? OUT_LOGO[dest.chainId] : logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
-            <View style={{ flex: 1 }}>
-              <T size={12} tone="faint">
-                Lands on
-              </T>
-              <T size={16} weight="medium" numberOfLines={1}>
-                {dest?.name ?? net}
-              </T>
-            </View>
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: 16, paddingHorizontal: 16, backgroundColor: p.surface }}>
+            <T size={15} tone="soft" style={{ flex: 1 }}>
+              Lands on
+            </T>
+            <Image source={dest ? OUT_LOGO[dest.chainId] : logo} style={{ width: 22, height: 22, borderRadius: 7 }} />
+            <T size={15} weight="medium" numberOfLines={1}>
+              {dest?.name ?? net}
+            </T>
             {dests.length ? <Icon name="chevron" size={14} color={p.textFaint} /> : null}
           </Press>
         ) : null}
 
-        {linkable ? (
+        {link ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 16, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
+            <Icon name="link" size={18} color={p.text} />
+            <T size={15} style={{ flex: 1 }}>
+              As a claim link
+            </T>
+            <Clear label="Send to an account instead" disabled={sending} onPress={() => setAsLink(false)} />
+          </View>
+        ) : (
+          <View style={{ gap: 6 }}>
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                minHeight: 56,
+                borderRadius: 16,
+                backgroundColor: p.surface,
+                paddingLeft: 16,
+                paddingRight: 8,
+                paddingVertical: 8,
+              }}>
+              <FreeInput
+                key={toKey}
+                ref={toField}
+                text={to}
+                editable={!sending}
+                // The whole address stays in sight: it is what the slide confirms.
+                multiline
+                submitBehavior="blurAndSubmit"
+                returnKeyType="done"
+                onFocus={() => setTypingTo(true)}
+                onBlur={() => setTypingTo(false)}
+                onChangeText={(v) => {
+                  setTo(v);
+                  setProblem(null);
+                }}
+                placeholder={mode === 'send' ? `${net} private account` : `${dest?.name ?? net} address`}
+                placeholderTextColor={p.textFaint}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                importantForAutofill="no"
+                spellCheck={false}
+                accessibilityLabel={mode === 'send' ? `${net} private account to pay` : `${dest?.name ?? net} address to cash out to`}
+                style={{
+                  flex: 1,
+                  fontFamily: font.regular,
+                  fontSize: 15,
+                  color: p.text,
+                  paddingTop: 0,
+                  paddingBottom: 0,
+                }}
+              />
+              {to ? (
+                <Clear label="Clear the address" disabled={sending} onPress={() => putTo('')} />
+              ) : (
+                <PasteButton
+                  onText={(t) => {
+                    putTo(t);
+                    // Next is the amount, or the slide.
+                    if (value) Keyboard.dismiss();
+                    else amountField.current?.focus();
+                  }}
+                />
+              )}
+            </View>
+            {toWrong || toHint ? (
+              <T size={13} tone={toWrong ? 'danger' : 'faint'} announce={Boolean(toWrong)} style={{ paddingHorizontal: 4 }}>
+                {toWrong ?? toHint}
+              </T>
+            ) : null}
+          </View>
+        )}
+
+        {linkable && !link && !toText ? (
           <Press
             haptic="select"
             onPress={() => {
-              setAsLink((x) => !x);
+              setAsLink(true);
               setProblem(null);
+              if (value) Keyboard.dismiss();
             }}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: asLink }}
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 14,
-              padding: 16,
-              borderRadius: 20,
-              backgroundColor: p.surface,
-              borderWidth: 1.5,
-              borderColor: asLink ? p.ink : 'transparent',
-            }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="link" size={20} color={p.text} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium">
-                Send as a link
-              </T>
-              <T size={14} tone="soft">
-                Anyone can claim it, no app needed
-              </T>
-            </View>
+            accessibilityRole="button"
+            accessibilityLabel="Send as a link instead. Anyone can claim it, no app needed"
+            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40 }}>
+            <Icon name="link" size={16} color={p.text} />
+            <T size={14} weight="medium">
+              Send as a link instead
+            </T>
           </Press>
         ) : null}
 
-        {!solana && !relay ? <Skeleton width="58%" height={13} radius={6} /> : null}
-        {problem ? (
-          <T size={14} tone="danger" announce>
-            {problem}
+        {sliding ? (
+          <View style={{ borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
+            {rows.map(([label, v], i) => (
+              <Line key={label} label={label} value={v} last={i === rows.length - 1} />
+            ))}
+          </View>
+        ) : null}
+        {sliding ? (
+          <T size={13} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
+            {privacy}
           </T>
         ) : null}
-        <Button label={checking ? 'Checking' : 'Review'} busy={checking} onPress={() => void toReview()} />
+        {wrong ? (
+          <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+            {wrong}
+          </T>
+        ) : null}
+
+        {!sliding ? (
+          <Button label="Next" kind={gate.complete ? 'primary' : 'secondary'} onPress={next} />
+        ) : gate.stuck || failed ? (
+          <Button
+            label="Try again"
+            kind="secondary"
+            onPress={() => {
+              setProblem(null);
+              if (failed) {
+                setPayee(null);
+                setPayeeTry((n) => n + 1);
+              }
+              if (gate.stuck) {
+                // Whichever of the two said no is asked again; the slide waits for both.
+                setRelay(null);
+                setPriced(null);
+                setRelayTry((n) => n + 1);
+              }
+            }}
+          />
+        ) : (
+          <SlideToConfirm
+            key={round}
+            label={link ? 'Slide to make the link' : mode === 'send' ? 'Slide to send' : 'Slide to cash out'}
+            sealing={gate.ready || sending ? false : 'Checking'}
+            working={sending ? (link ? 'Making the link' : mode === 'send' ? 'Sending privately' : 'Cashing out') : undefined}
+            onDone={() => void send()}
+          />
+        )}
       </View>
     </Tray>
+  );
+}
+
+/** Empties a field, where its Paste button was. */
+function Clear({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) {
+  const p = usePalette();
+  return (
+    <Press haptic="select" hitSlop={8} disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name="close" size={14} color={p.textSoft} />
+    </Press>
   );
 }
 

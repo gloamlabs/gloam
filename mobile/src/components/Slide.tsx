@@ -42,13 +42,19 @@ function spoken(label: string) {
  * `sealing`: the payment's proof is still being made on the phone. The slider
  * is already there but locked: a seal turns in the knob and a soft light
  * sweeps the track. When the proof is ready the knob fills, the arrow springs
- * in with a light tap, and it slides.
+ * in with a light tap, and it slides. Given words instead of true ("Checking"),
+ * it says those: what it waits for isn't always a proof.
  *
  * `working`: what is happening after the slide ("Sending privately"). The knob
  * stays at the end with the seal turning in it, the words in the filled track,
  * instead of a separate loader taking the slider's place.
  */
-export function SlideToConfirm({ label, onDone, sealing = false, working }: { label: string; onDone: () => void; sealing?: boolean; working?: string }) {
+export function SlideToConfirm({ label, onDone, sealing: waits = false, working }: { label: string; onDone: () => void; sealing?: boolean | string; working?: string }) {
+  const sealing = Boolean(waits);
+  // Kept once it can slide: the words fade out as what they were, not as something else.
+  const words = waits === true ? SEALING : waits || null;
+  const [waiting, setWaiting] = useState(words ?? SEALING);
+  if (words && words !== waiting) setWaiting(words);
   const p = usePalette();
   const still = useReducedMotion();
   const x = useSharedValue(0);
@@ -134,7 +140,7 @@ export function SlideToConfirm({ label, onDone, sealing = false, working }: { la
       // and the double-tap is the deliberate second step the slide gives everyone else.
       accessible
       accessibilityRole="button"
-      accessibilityLabel={working ?? (sealing ? SEALING : spoken(label))}
+      accessibilityLabel={working ?? (sealing ? waiting : spoken(label))}
       accessibilityHint={sealing || working ? undefined : 'Double-tap to confirm'}
       accessibilityState={{ busy: sealing || !!working, disabled: sealing || !!working }}
       accessibilityActions={[{ name: 'activate' }]}
@@ -150,7 +156,7 @@ export function SlideToConfirm({ label, onDone, sealing = false, working }: { la
       <Animated.View style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: H / 2, backgroundColor: p.sealSoft }, fill]} />
       <Animated.View style={[{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }, waitText]} pointerEvents="none">
         <T size={16} weight="medium" tone="faint">
-          {SEALING}
+          {waiting}
         </T>
       </Animated.View>
       <Animated.View style={[{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }, text]} pointerEvents="none">
