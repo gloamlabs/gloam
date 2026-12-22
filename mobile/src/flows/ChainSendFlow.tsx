@@ -28,6 +28,7 @@ import { Icon } from '@/components/Icon';
 import { LinkCopyShare } from '@/components/LinkCopyShare';
 import { Skeleton } from '@/components/Loaders';
 import { PasteButton } from '@/components/PasteButton';
+import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
@@ -332,6 +333,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             </T>
           ) : null}
         </View>
+        {mode === 'send' && !result.link && !result.pending ? <PayReasonAsk /> : null}
         <View style={{ marginTop: 20, gap: 10 }}>
           {result.link ? <LinkCopyShare link={result.link} /> : null}
           {result.explorer && !result.link ? <Button label="View on the explorer" kind="secondary" icon="external" onPress={() => void Linking.openURL(result.explorer!)} /> : null}

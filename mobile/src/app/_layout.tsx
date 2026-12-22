@@ -9,6 +9,7 @@ import { ActivityProvider } from '@/activity';
 import { AuthProvider } from '@/auth/Auth';
 import { AuthSync } from '@/auth/AuthSync';
 import { TabBar } from '@/components/TabBar';
+import { payReason } from '@/lib/payReason';
 import { MoneyProvider } from '@/money/MoneyProvider';
 import { ChainsHost } from '@/money/chains/ChainsHost';
 import { ChainsProvider } from '@/money/chains/ChainsProvider';
@@ -26,6 +27,7 @@ function Shell() {
   // Shown only once fonts, theme and the saved session are all back: then the splash can go.
   useEffect(() => {
     SplashScreen.hideAsync();
+    void payReason.start();
   }, []);
   return (
     <>

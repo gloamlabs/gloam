@@ -149,6 +149,8 @@ export type Money = {
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
   /** `vault`: 'old' for money left in the vault the network moved from (the only cash out the phone can prove now). */
   planCashOut: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => Promise<CashOutPlan>) | null;
+  /** A stand-in for checking how the flows look (MoneyPreview): nothing in it is real, so nothing about it is counted. */
+  preview?: boolean;
   /** Whether a cash out could be tied back to the person, from the notes on this phone (./cashOutLink). Null when nothing lines up. */
   cashOutLink: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; vault?: 'new' | 'old' }) => CashOutLink | null) | null;
   /** Sends a planned cash out. Refuses while MONEY_SEND_LIVE is off. */
@@ -1025,7 +1027,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
  * (src/app/dev-flows), for checking how they look. Nothing in it reaches a chain.
  */
 export function MoneyPreview({ value, children }: { value: Partial<Money>; children: ReactNode }) {
-  return <Ctx.Provider value={{ ...OFF, status: 'ready', ...value }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ ...OFF, status: 'ready', preview: true, ...value }}>{children}</Ctx.Provider>;
 }
 
 export function useMoney() {

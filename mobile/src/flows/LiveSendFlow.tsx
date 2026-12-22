@@ -34,6 +34,7 @@ import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/components/Keypad';
 import { FreeInput } from '@/components/FreeInput';
 import { PasteButton } from '@/components/PasteButton';
+import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { Orbit, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
@@ -1003,6 +1004,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           </T>
         </Press>
       ) : null}
+      {/* Not under a link: sharing it comes next. */}
+      {mode === 'send' && !('link' in plan && plan.link) ? <PayReasonAsk /> : null}
       <View style={{ marginTop: canSave ? 8 : 22 }}>
         <Button label="Done" onPress={onClose} />
       </View>
