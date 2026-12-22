@@ -1,11 +1,23 @@
 import { Platform } from 'react-native';
 
+import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+
+let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
+/**
+ * Development only (app/dev-flows): answer requests from a stand-in, so the
+ * sheets can be looked at without an account. Does nothing in any other build:
+ * there every answer is the engine's own.
+ */
+export function previewEngine(answer: ((req: ChainsRequest) => Promise<unknown>) | null) {
+  if (__DEV__) standIn = answer;
+}
 
 function ask<T>(req: ChainsRequest): Promise<T> {
+  if (__DEV__ && standIn) return standIn(req) as Promise<T>;
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
   return request<T>(req);
 }
@@ -67,6 +79,27 @@ export const chains = {
       ask<StarknetSent>({ op: 'starknet.pay', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
     cashOut: (id: string, to: string, asset: string, amount: bigint, maxFee?: bigint) =>
       ask<StarknetSent>({ op: 'starknet.cashOut', id, to, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
+    /** The other networks a cash out can go to now, with what each costs. */
+    outFees: () =>
+      ask<StarknetOutFees>({ op: 'starknet.outFees' }).then((r) => ({
+        on: r.on,
+        burnFee: BigInt(r.burnFee),
+        prices: Object.fromEntries(Object.entries(r.prices).map(([k, v]) => [Number(k), { fastBps: v.fastBps, deliver: BigInt(v.deliver) }])) as Record<number, OutPrice>,
+      })),
+    /** Cash out to an address on another network. `maxSpent` and `arrives` are what the review said: past them nothing is sent. */
+    cashOutTo: (id: string, p: { chainId: number; to: string; amount: bigint; maxFee?: bigint; maxSpent: bigint; arrives: bigint }) =>
+      ask<StarknetOutSent>({
+        op: 'starknet.cashOutTo',
+        id,
+        chainId: p.chainId,
+        to: p.to,
+        amount: p.amount.toString(),
+        maxSpent: p.maxSpent.toString(),
+        arrives: p.arrives.toString(),
+        ...(p.maxFee !== undefined ? { maxFee: p.maxFee.toString() } : {}),
+      }),
+    /** One look at whether it arrived there (only while its sheet is open). */
+    delivery: (tx: string) => ask<OutDelivery>({ op: 'starknet.delivery', tx }),
     close: (id: string) => ask<{ closed: true }>({ op: 'starknet.close', id }),
   },
 };

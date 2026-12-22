@@ -32,11 +32,11 @@ export function ChainsHost() {
           if (answer(e.nativeEvent.data) === 'ready') attach((js) => ref.current?.injectJavaScript(js));
         }}
         onContentProcessDidTerminate={() => {
-          detach('Solana and Starknet stopped. Try again.');
+          detach('Solana and Starknet stopped.');
           ref.current?.reload();
         }}
         onRenderProcessGone={() => {
-          detach('Solana and Starknet stopped. Try again.');
+          detach('Solana and Starknet stopped.');
           setLife((n) => n + 1);
         }}
         onShouldStartLoadWithRequest={(r) => r.url === 'about:blank' || r.url.startsWith(GLOAM_ORIGIN)}

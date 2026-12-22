@@ -58,6 +58,27 @@ const relayedSend = {
   },
 };
 
+/**
+ * The SDK's own steps of a Starknet cash out (its relay check, notes, proof and
+ * wait), exported for the page. The SDK sends a proven cash out to the plain
+ * relay; one to another network goes to the relay with the burn that follows it
+ * (scripts/chains/cctpOut.ts). Nothing in the SDK changes but the export.
+ */
+const STARKNET_STEPS = ['wired', 'live', 'checkRelay', 'needOpen', 'needPrivate', 'settleSpend', 'execOpts', 'confirm'];
+let starknetExported = false;
+const starknetSteps = {
+  name: 'sdk-starknet-steps',
+  setup(b) {
+    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]starknet\.js$/ }, (args) => {
+      const src = readFileSync(args.path, 'utf8');
+      const gone = STARKNET_STEPS.filter((f) => !new RegExp(`^(async )?function ${f}\\(`, 'm').test(src));
+      if (gone.length) throw new Error(`vendor-chains: @gloamtrade/sdk changed its Starknet steps (${gone.join(', ')}); check the cash out to other networks`);
+      starknetExported = true;
+      return { contents: `${src}\nexport const starknetSteps = { ${STARKNET_STEPS.join(', ')} };\n`, loader: 'js' };
+    });
+  },
+};
+
 const out = await build({
   entryPoints: [join(here, 'chains', 'entry.mjs')],
   bundle: true,
@@ -70,13 +91,14 @@ const out = await build({
   conditions: ['browser', 'import'],
   // import.meta.url only names the hasher's WebAssembly file, which comes inlined instead.
   define: { 'process.env.NODE_ENV': '"production"', global: 'globalThis', 'import.meta.url': '"https://www.gloam.trade/"' },
-  plugins: [pureX25519, relayedSend],
+  plugins: [pureX25519, relayedSend, starknetSteps],
   alias: { '@lightprotocol/hasher.rs': join(here, 'chains', 'hasher.mjs') },
   loader: { '.wasm': 'binary' },
   logLevel: 'warning',
 });
 if (!patched) throw new Error('vendor-chains: the X25519 patch found nothing to change in @heliuslabs/spr');
 if (!relayedExported) throw new Error('vendor-chains: @gloamtrade/sdk/solana was not found where its relayed send is exported');
+if (!starknetExported) throw new Error('vendor-chains: @gloamtrade/sdk/starknet was not found where its Starknet steps are exported');
 const code = out.outputFiles[0].text;
 const sha = createHash('sha256').update(code).digest('hex');
 const sdk = version('@gloamtrade/sdk');

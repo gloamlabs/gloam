@@ -52,6 +52,8 @@ import {
   starknetPayeeState,
   starknetRelayFee,
   starknetRelayStatus,
+  // exported by scripts/vendor-chains.mjs
+  starknetSteps,
 } from '@gloamtrade/sdk/starknet';
 import { IndexerDiscoveryProvider, classifyTransaction } from '@starkware-libs/starknet-privacy-sdk';
 import { scryptAsync } from '@noble/hashes/scrypt';
@@ -68,11 +70,15 @@ import {
   solanaLinkBody,
   starknetLinkBody as linkBodyOf,
 } from '../../src/money/chains/claimLinks.ts';
+import { outDeliveryFrom } from '../../src/money/chains/cashOutTo.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { buildTransferTransaction } from '@heliuslabs/spr/wallet';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
+
+import { cashOutTo, readOutInfo } from './cctpOut.ts';
+import { sureOrNot } from './unsure.ts';
 
 const HEX = /^[0-9a-f]{64}$/;
 
@@ -635,6 +641,59 @@ async function starknetCashOut(req) {
   return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
 }
 
+const fetcher = (...a) => fetch(...a);
+
+/** Which other networks a Starknet cash out can go to now, and what each costs (off when it can't be read). */
+async function starknetOutFees() {
+  const i = await readOutInfo(fetcher, location.origin);
+  const prices = {};
+  for (const [chainId, p] of Object.entries(i.prices)) prices[chainId] = { fastBps: p.fastBps, deliver: big(p.deliver) };
+  return { on: i.on, burnFee: big(i.burnFee), prices };
+}
+
+/**
+ * Cash out to an address on another network (./cctpOut.ts): the SDK's own
+ * steps for the private account, with the proven call handed to the relay
+ * together with the one-time account's burn. The proof is the SDK's cash out
+ * (cashOutStarknet), paid to the one-time account.
+ */
+async function starknetCashOutTo(req) {
+  const account = starknetOf(req.id);
+  const token = starknetAssetOf(account, 'usdc');
+  const { wired, live, checkRelay, needOpen, needPrivate, settleSpend, execOpts, confirm } = starknetSteps;
+  const w = await wired(account);
+  const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
+  const r = await cashOutTo(
+    {
+      fetcher,
+      origin: location.origin,
+      accountKey: live(account).keys.accountKey,
+      provider: w.provider,
+      relay: async () => ({ fee: await checkRelay(account, token, maxFee), relayer: live(account).relay.relayer }),
+      holds: async (need) => {
+        await needOpen(account, token);
+        await needPrivate(account, token, need);
+      },
+      settle: () => settleSpend(account, token),
+      prove: async ({ at, to, amount, relayer, fee }) => {
+        const tb = w.transfers.build(execOpts(at, { autoSelectNotes: 'naive' })).with(token.address).withdraw({ recipient: to, amount });
+        if (fee > 0n) tb.withdraw({ recipient: relayer, amount: fee });
+        return (await tb.surplusTo(account.address).execute()).callAndProof;
+      },
+      confirm: (tx) => confirm(account, tx),
+    },
+    { chainId: Number(req.chainId), to: String(req.to ?? ''), amount: amountOf(req.amount), maxSpent: amountOf(req.maxSpent), arrives: amountOf(req.arrives) },
+  );
+  return { txHash: r.txHash, explorer: starknetExplorerTx(r.txHash, account.network), fee: big(r.fee), arrives: big(r.arrives) };
+}
+
+/** Whether a cash out to another network has arrived there. One look, while its sheet is open. */
+async function starknetDelivery(req) {
+  if (typeof req.tx !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(req.tx)) throw new Error('Not a Starknet transaction.');
+  const res = await fetch(`${location.origin}/api/starknet/cctp/message?domain=25&tx=${encodeURIComponent(req.tx)}`, { cache: 'no-store', signal: AbortSignal.timeout(12_000) }).catch(() => null);
+  return outDeliveryFrom(res && res.ok ? await res.json().catch(() => null) : null);
+}
+
 /**
  * Making a Starknet claim link, in two steps so the phone has the link written
  * down before any money moves for it (the SDK's makeStarknetClaimLink keeps it
@@ -877,6 +936,9 @@ const ops = {
   'starknet.linkGo': starknetLinkGo,
   'starknet.linkStop': starknetLinkStop,
   'starknet.cashOut': starknetCashOut,
+  'starknet.outFees': starknetOutFees,
+  'starknet.cashOutTo': starknetCashOutTo,
+  'starknet.delivery': starknetDelivery,
   'starknet.close': closeStarknet,
 };
 
@@ -903,8 +965,8 @@ window.gloamChains = {
     if (!op) return Promise.reject(new Error(`Unknown chains request: ${req?.op}`));
     const chain = String(req.op).split('.')[0];
     return inLane(req.id, () => op(req)).catch((e) => {
-      // a lost answer after a send keeps its own words: check before sending again
-      if (e?.maybeSent) throw e;
+      // a lost answer after a send always says it may still go through: the app offers no second slide on it
+      if (e?.maybeSent) throw sureOrNot(e);
       throw new Error(chain === 'solana' ? solanaErrorMessage(e) : chain === 'starknet' ? starknetErrorMessage(e) : String(e?.message ?? e));
     });
   },

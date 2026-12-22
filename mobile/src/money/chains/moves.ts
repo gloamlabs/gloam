@@ -27,6 +27,7 @@ import { Buffer } from 'buffer';
 import type { Coin, Move } from '../../data/mock';
 import { randomBytes } from '../vault/random';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
+import { outChain } from './cashOutTo';
 import type { ChainKey } from './keys';
 import { unitsText } from './rules';
 
@@ -81,6 +82,12 @@ export type ChainMoveRecord = {
   usd: number | null;
   /** Solana: sent, not confirmed yet. Its blockhash, so where it stands can be read again. */
   pending?: { blockhash: string };
+  /**
+   * A Starknet cash out that landed on another network: its chain id
+   * (./cashOutTo). `amount` is then what was cashed out, `got` what arrives
+   * there, and `fee` every fee, Circle's with Gloam's.
+   */
+  net?: number;
   /** Starknet: a first payment to them, which showed their private account. */
   first?: boolean;
   /** A link: the link itself (https://www.gloam.trade/c#sn=... or #sol=...). Whoever holds it can claim the money. */
@@ -111,6 +118,7 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
+  if (r.net !== undefined && (r.chain !== 'starknet' || r.kind !== 'cashout' || !outChain(r.net))) return false;
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
   if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
@@ -197,7 +205,9 @@ export function settled(list: readonly ChainMoveRecord[], tx: string, state: 'la
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
-export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back'>): string {
+export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net'>): string {
+  const there = outChain(r.net);
+  if (there) return `The amount and the address on ${there.name} are public. Which private account it came from is not.`;
   if (r.kind === 'cashout')
     return r.chain === 'solana'
       ? 'Your private account, the address and the amount are public.'
@@ -229,11 +239,12 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
   const whole = Number(BigInt(r.amount)) / 10 ** asset.decimals;
   const usd = asset.stable ? whole : r.usd ?? (price !== undefined ? whole * price : null);
   const fee = BigInt(r.fee);
+  const there = outChain(r.net);
   const coin: Coin = asset.symbol === 'USDT' ? 'USDT' : 'USDC';
   return {
     id: `acct-${r.chain}-${r.tx}`,
     kind: r.kind === 'claim' ? 'in' : r.kind === 'link' ? 'out' : r.kind,
-    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.kind === 'cashout' ? `To ${short(r.to)}` : short(r.to),
+    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.kind === 'cashout' ? `To ${short(r.to)}${there ? ` on ${there.name}` : ''}` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),
@@ -243,7 +254,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
       fee: fee === 0n ? 'Free' : r.chain === 'solana' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
-      got: tokens(r.got),
+      got: `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
       explorer: r.explorer,
       sees: seenBy(r),
       ...(r.kind === 'link' && r.link && id ? { link: { url: r.link, account: id, paid: r.tx !== r.to, ...(r.used ? { used: r.used } : {}) } } : {}),

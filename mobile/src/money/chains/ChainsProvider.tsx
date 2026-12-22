@@ -503,6 +503,11 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
+/** The chains layer handed a stand-in (app/dev-flows). No account, no key, nothing read. */
+export function ChainsPreview({ value, children }: { value: Partial<Chains>; children: ReactNode }) {
+  return <Ctx.Provider value={{ ...OFF, status: 'ready', ...value }}>{children}</Ctx.Provider>;
+}
+
 export function useChains() {
   return useContext(Ctx);
 }

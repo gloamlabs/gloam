@@ -5,7 +5,7 @@ import type { ChainsRequest } from './types';
  * time anything is asked for, and every request waits until its page is ready.
  * Same shape as the prover's (money/prover/host.ts), its own page and queue.
  */
-type Waiting = { resolve: (o: unknown) => void; reject: (e: Error) => void };
+type Waiting = { op: ChainsRequest['op']; resolve: (o: unknown) => void; reject: (e: Error) => void };
 
 let nextId = 1;
 const waiting = new Map<number, Waiting>();
@@ -21,7 +21,7 @@ function send(id: number, req: ChainsRequest) {
 export function request<T>(req: ChainsRequest): Promise<T> {
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
-    waiting.set(id, { resolve: resolve as (o: unknown) => void, reject });
+    waiting.set(id, { op: req.op, resolve: resolve as (o: unknown) => void, reject });
     if (inject) send(id, req);
     else queue.push({ id, req });
     if (!wanted) {
@@ -36,11 +36,31 @@ export function attach(fn: (js: string) => void) {
   for (const q of queue.splice(0)) send(q.id, q.req);
 }
 
-/** The page went away (reload or crash): its requests fail and its open accounts are gone. */
+/** What moves money when it runs. Claiming a link isn't here: a second claim of the same link pays nothing twice. */
+const MOVES_MONEY: ReadonlySet<ChainsRequest['op']> = new Set<ChainsRequest['op']>([
+  'solana.pay',
+  'solana.cashOut',
+  'solana.linkGo',
+  'starknet.add',
+  'starknet.pay',
+  'starknet.cashOut',
+  'starknet.cashOutTo',
+  'starknet.linkGo',
+]);
+
+/**
+ * The page went away (reload or crash): its requests fail and its open accounts
+ * are gone. A payment the page had already been handed may be out, so it fails
+ * with the words the sheets offer no second slide on ("may still go through").
+ * One still waiting for the page never started: it is dropped with its failure,
+ * so it can't run behind the back of someone who has been told to try again.
+ */
 export function detach(reason: string) {
   inject = null;
+  const unsent = new Set(queue.splice(0).map((q) => q.id));
   for (const [id, w] of waiting) {
-    w.reject(new Error(reason));
+    const maybeSent = MOVES_MONEY.has(w.op) && !unsent.has(id);
+    w.reject(new Error(maybeSent ? `${reason} It may still go through, so check the balance before sending again.` : `${reason} Try again.`));
     waiting.delete(id);
   }
   lost.forEach((l) => l());

@@ -5,7 +5,7 @@
  * account. Nothing here reaches a chain or the relay.
  */
 import { Redirect, Stack } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { parseUnits } from 'viem';
@@ -15,6 +15,7 @@ import { Waiting } from '@/components/Loaders';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
+import { ChainSendFlow } from '@/flows/ChainSendFlow';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
@@ -23,6 +24,10 @@ import { NameFlow } from '@/flows/NameFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { cashOutLink } from '@/money/cashOutLink';
+import { previewEngine } from '@/money/chains';
+import { ChainsPreview } from '@/money/chains/ChainsProvider';
+import { outCosts } from '@/money/chains/cashOutTo';
+import type { ChainsRequest } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
@@ -42,7 +47,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark';
+type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -88,6 +93,58 @@ function fakeBridge(): BridgeApi {
     },
   };
 }
+
+const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
+const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
+const PRICES = { 8453: { fastBps: 12, deliver: '55121' }, 1: { fastBps: 12, deliver: '868036' }, 42161: { fastBps: 12, deliver: '66846' }, 10: { fastBps: 12, deliver: '50588' }, 137: { fastBps: 12, deliver: '56746' } };
+
+/**
+ * A stand-in for the chains engine: made-up fees and answers in the engine's
+ * shapes. A cash out to an address ending in f00d loses its answer after the
+ * send; one ending in dead is refused. Arrivals show on the third look.
+ */
+function fakeChainsEngine() {
+  let looks = 0;
+  const lost = "Gloam's relay didn't answer. It may still go through, so check the balance before sending again.";
+  return async (req: ChainsRequest): Promise<unknown> => {
+    const end = 'to' in req ? req.to.toLowerCase() : '';
+    const move = async (r: unknown) => {
+      await wait(2500);
+      if (end.endsWith('f00d')) throw new Error(lost);
+      if (end.endsWith('dead')) throw new Error('The transfer fee just went up. Nothing was sent. Check the new amounts and slide again.');
+      return r;
+    };
+    switch (req.op) {
+      case 'starknet.relay':
+        return wait(500).then(() => ({ on: true, funded: true, fees: { usdc: '250000' } }));
+      case 'starknet.outFees':
+        return wait(400).then(() => ({ on: true, burnFee: '250000', prices: PRICES }));
+      case 'starknet.payee':
+        return wait(600).then(() => ({ state: 'ready' }));
+      case 'starknet.cashOutTo': {
+        const c = outCosts(BigInt(req.amount), { fastBps: 12, deliver: BigInt(PRICES[req.chainId as 1].deliver) }, 250_000n, 250_000n)!;
+        looks = 0;
+        return move({ txHash: '0xabc', explorer: 'https://voyager.online/', fee: (c.circle + c.gloam).toString(), arrives: c.arrives.toString() });
+      }
+      case 'starknet.delivery':
+        looks += 1;
+        return { state: looks < 3 ? 'waiting' : 'arrived' };
+      case 'starknet.pay':
+      case 'starknet.cashOut':
+        return move({ txHash: '0xabc', explorer: 'https://voyager.online/', fee: '250000' });
+      case 'solana.pay':
+        return move({ signature: '5x', blockhash: 'b', state: 'landed', explorer: 'https://solscan.io/', snapshot: null });
+      case 'solana.cashOut': {
+        const fee = (BigInt(req.amount) * 50n) / 10_000n;
+        return move({ signature: '5x', blockhash: 'b', state: 'landed', explorer: 'https://solscan.io/', snapshot: null, out: (BigInt(req.amount) - fee).toString(), fee: fee.toString() });
+      }
+      default:
+        throw new Error(`The preview has no answer for ${req.op}.`);
+    }
+  };
+}
+
+const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout'];
 
 /** A real-shaped Gloam address for a key nobody holds: the flows accept it, and nothing sent to it could ever be received. */
 const PREVIEW_PAYEE = 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVK8X_q8gUeHruq-BssKWsonXc47smgbnZKsTlx2xhcCxuUooUwd4hsGoGdgRG04r257IBKToZNKS-AGJIYZuhg';
@@ -223,6 +280,8 @@ export default function DevFlows() {
   const short = open === 'name-short' || open === 'swap-short';
   // One stand-in per case: the flows' effects key on these functions.
   const money = useMemo(() => fakeMoney(short ? '2' : '1200'), [short]);
+  const chainFlow = open && CHAIN_FLOWS.includes(open) ? open : null;
+  useEffect(() => () => previewEngine(null), []);
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const close = () => setOpen(null);
   const rows: { key: Open; label: string }[] = [
@@ -246,6 +305,15 @@ export default function DevFlows() {
     { key: 'wait', label: 'A long wait' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
     { key: 'receive-stark', label: 'Receive on Starknet' },
+    // Only a development build takes the stand-in engine (money/chains previewEngine).
+    ...(__DEV__
+      ? ([
+          { key: 'stark-cashout', label: 'Cash out from Starknet' },
+          { key: 'stark-send', label: 'Send on Starknet' },
+          { key: 'sol-cashout', label: 'Cash out from Solana' },
+          { key: 'sol-send', label: 'Send on Solana' },
+        ] as { key: Open; label: string }[])
+      : []),
   ];
   return (
     <MoneyPreview value={money as never}>
@@ -260,7 +328,16 @@ export default function DevFlows() {
         </T>
         <View style={{ gap: 10, marginTop: 6 }}>
           {rows.map((r) => (
-            <Button key={r.key} label={r.label} kind="secondary" onPress={() => setOpen(r.key)} />
+            <Button
+              key={r.key}
+              label={r.label}
+              kind="secondary"
+              onPress={() => {
+                // Set before the sheet mounts: it asks for prices at once.
+                previewEngine(CHAIN_FLOWS.includes(r.key) ? fakeChainsEngine() : null);
+                setOpen(r.key);
+              }}
+            />
           ))}
         </View>
       </ScrollView>
@@ -288,6 +365,11 @@ export default function DevFlows() {
         </AuthPreview>
       ) : null}
       {open === 'receive-sol' || open === 'receive-stark' ? <ChainReceiveFlow key={open} accounts={open === 'receive-sol' ? SAMPLE_SOL : SAMPLE_STARK} onClose={close} /> : null}
+      {chainFlow ? (
+        <ChainsPreview value={{ act: (_id, run) => run(), remember: async () => {}, edit: async () => {} }}>
+          <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
+        </ChainsPreview>
+      ) : null}
       {open === 'takeback' ? (
         <Tray title="Receipt" stepKey="takeback" onClose={close}>
           <SentLinkPanel moveId="pay-preview" />

@@ -32,6 +32,9 @@ export type ChainsRequest =
   | { op: 'starknet.claimLink'; id: string; link: string }
   | { op: 'starknet.pay'; id: string; to: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.cashOut'; id: string; to: string; asset: string; amount: string; maxFee?: string }
+  | { op: 'starknet.outFees' }
+  | { op: 'starknet.cashOutTo'; id: string; chainId: number; to: string; amount: string; maxFee?: string; maxSpent: string; arrives: string }
+  | { op: 'starknet.delivery'; tx: string }
   | { op: 'starknet.close'; id: string };
 
 export type ChainsPing = { ok: true; wasm: boolean; subtle: boolean };
@@ -105,6 +108,10 @@ export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending'
 export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
 /** Gloam's relay on Starknet: whether it sends moves now, and its fee per move per listed token (null when unpriced). */
 export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null>; maxAdd?: Record<string, string | null> };
+/** Other networks a Starknet cash out can go to now (./cashOutTo OutInfo), base units as text. */
+export type StarknetOutFees = { on: boolean; burnFee: string; prices: Record<string, { fastBps: number; deliver: string }> };
+/** A cash out to another network, landed on Starknet: what arrives there and every fee together. */
+export type StarknetOutSent = { txHash: string; explorer: string | null; fee: string; arrives: string };
 export type StarknetPayee = { state: 'closed' | 'first' | 'ready' };
 export type StarknetSent = { txHash: string; explorer: string | null; fee: string; firstPayment?: boolean };
 
