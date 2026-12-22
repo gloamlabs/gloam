@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ComponentProps } from "react";
 import { softVaultGo, softVaultTarget } from "@/lib/vaultSoftNav";
+import { prefetchVaultLink } from "@/components/app/vaultTabChunks";
 
 type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string };
 
@@ -12,11 +13,16 @@ type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: st
  * not as soon as the link scrolls into view. A plain Link prefetches every
  * page it can see the moment the page has loaded: on a phone that is a dozen
  * pages and their scripts, downloaded while the page itself is still starting.
- * The click itself works exactly like a Link.
+ * A link to one of the Vault's tabs also fetches that tab's own code
+ * (components/app/vaultTabChunks), which the page alone never brought, so the
+ * form is there when the tap lands. The click itself works exactly like a Link.
  */
 export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, onClick, ...rest }: Props) {
   const router = useRouter();
-  const warm = () => router.prefetch(href);
+  const warm = () => {
+    router.prefetch(href);
+    prefetchVaultLink(href);
+  };
   return (
     <Link
       {...rest}

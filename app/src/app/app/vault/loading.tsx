@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { AppShell } from "@/components/app/AppShell";
+import { VaultTabSkeleton, vaultTabShape } from "@/components/app/VaultSkeletons";
 import { VAULT_OVERVIEW_LINE, vaultActionFromParams, vaultPageTitle } from "@/lib/vaultNav";
 
 /**
@@ -28,10 +29,15 @@ function VaultFrame() {
   const mode = sp.get("mode");
   return (
     <AppShell placeholder title={vaultPageTitle(tab, mode)} subtitle={vaultActionFromParams(tab, mode) === null ? VAULT_OVERVIEW_LINE : undefined}>
-      <div className="space-y-6" aria-busy="true" aria-label="Loading the vault">
-        <div className="gl-card h-[260px] motion-safe:animate-pulse" />
-        <div className="gl-card h-[380px] motion-safe:animate-pulse xl:h-[190px]" />
-      </div>
+      {vaultTabShape(tab, mode) === "home" ? (
+        <VaultTabSkeleton shape="home" />
+      ) : (
+        <div className="space-y-6">
+          <div id="vault-panel" className="min-w-0">
+            <VaultTabSkeleton shape={vaultTabShape(tab, mode)} />
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

@@ -310,6 +310,8 @@ export function useLocalShieldNotes(address?: string | null) {
     byAsset,
     shieldedWei,
     ready,
+    /** This browser's note store is open: `local` is every note held here, so an empty list means none. */
+    unlocked,
     syncing,
     /** Syncing, and the sync can still change the private balance. */
     balanceSyncing,
