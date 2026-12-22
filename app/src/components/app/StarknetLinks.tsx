@@ -41,6 +41,7 @@ import { SolanaSteps } from "./SolanaParts";
 import { parseStarkAmount, useStarknet, type StarknetLinksEngine, type StarknetPayrollEngine } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetAmountCard, starkAmount, starkAmountProblem } from "./StarknetParts";
 import { LOCKED_LINE, LOCKED_SHARE_LINE, LockPhraseField, PHRASE_AGAIN, UnlockPhraseField } from "./ClaimPhrase";
+import { ClaimStateLine } from "./ClaimStateLine";
 
 /** What a link costs and shows, said where links are made. */
 export const LINK_PRIVACY_NOTE =
@@ -648,7 +649,8 @@ function OpenClaimCard({ claim }: { claim: StarknetClaim }) {
 
   return (
     <section className="gl-card max-w-[720px] p-5 sm:p-7" aria-live="polite">
-      <p className="t-eyebrow">A claim link</p>
+      {/* whether it can be claimed, said first; the lines below say why when it can't */}
+      {canClaim ? <ClaimStateLine state="ready" /> : holding === null && !readError && !done && !wrongNetwork ? <ClaimStateLine state="checking" /> : <p className="t-eyebrow">A claim link</p>}
       <p className="tnum mt-2 text-[34px] font-light leading-none tracking-[-0.02em] text-foreground">
         {starkAmount(done ? result.amount : claim.amount, token)} {token.symbol}
       </p>
@@ -659,13 +661,13 @@ function OpenClaimCard({ claim }: { claim: StarknetClaim }) {
             ? "This link is for another Starknet network than this app."
             : `Claiming moves it into your private account on ${STARKNET_NAME}. The claim shows your private account, never this link or the amount.`}
       </p>
-      {!done && !wrongNetwork && holding === null && !readError && (
-        <p className="mt-4 flex items-center gap-2 text-[13.5px] text-mute">
-          <Spinner /> Checking the link
-        </p>
-      )}
       {readError && <p className="mt-4 text-[13.5px] text-warn">Couldn&apos;t read the link on {STARKNET_NAME}. Try again in a moment.</p>}
       {said && !done && <p className="mt-4 rounded-[16px] bg-surface px-4 py-3 text-[13.5px] leading-relaxed text-soft">{said}</p>}
+      {done && (
+        <Link href="/app" className="btn btn-ink btn-lg btn-block mt-5">
+          See your balance
+        </Link>
+      )}
       {canClaim && (
         <button
           type="button"
@@ -694,7 +696,7 @@ function OpenClaimCard({ claim }: { claim: StarknetClaim }) {
               {["Waiting for Starknet", "Claiming privately"][step]}
             </>
           ) : (
-            "Claim to my private account"
+            `Claim ${starkAmount(holding!.balance, token)} ${token.symbol}`
           )}
         </button>
       )}

@@ -180,6 +180,11 @@ import { AccountPrompt } from "./AccountPrompt";
 import { WalletMenu } from "./WalletMenu";
 import { AfterClaimNext } from "./AfterClaimNext";
 import { ClaimSafetyLine } from "./ClaimSafetyLine";
+import { ClaimHead } from "./ClaimHead";
+import { chainLogoSrc } from "@/lib/chainLogo";
+import { useClaimStatus } from "@/hooks/useClaimStatus";
+import type { ClaimFields, ClaimState } from "@/lib/claimStatus";
+import { claimable } from "@/lib/claimStatusCopy";
 import { canSwapAfterClaim, takeFirstClaim } from "@/lib/afterClaim";
 import { TokenLogo } from "./TokenLogo";
 import { AddTokenToWallet } from "./AddTokenToWallet";
@@ -467,6 +472,13 @@ export function MoveView() {
   const scanRun = useRef(0);
   const [scanning, setScanning] = useState(false);
   const [claimPreview, setClaimPreview] = useState<{ text: string; note?: string } | null>(null);
+  /**
+   * A claim link opened this page: Receive is only that payment, its amount and one
+   * button, until it is claimed or the person asks for the rest. `linkPack` is what
+   * the link holds once read, kept through the claim, which empties the box first.
+   */
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkPack, setLinkPack] = useState<(ClaimFields & { note?: string }) | null>(null);
   const [payStyle, setPayStyle] = useState<PayStyle>("direct");
   const [recipientTag, setRecipientTag] = useState(() => request?.to ?? "");
   // ENS normalization loads on the first text shaped like a name (lib/ensNormalize): the To
@@ -611,7 +623,11 @@ export function MoveView() {
     if (!claimScroll) return;
     const t = window.setTimeout(() => {
       const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      document.getElementById("claim-payment")?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
+      const el = document.getElementById("claim-payment");
+      // on its own at the top of the page (linkOpen) it is already in view: nothing jumps
+      const top = el?.getBoundingClientRect().top ?? -1;
+      if (top >= 0 && top < window.innerHeight / 3) return;
+      el?.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
     }, 400);
     return () => window.clearTimeout(t);
   }, [claimScroll]);
@@ -629,6 +645,8 @@ export function MoveView() {
         countLinkOpened(code, net);
         keepClaimLink(code, isNetworkKey(net) ? net : null);
         setMode("receive");
+        setLinkPack(null);
+        setLinkOpen(true);
         setImportText(code);
         setClaimScroll((n) => n + 1);
       }, 0);
@@ -663,6 +681,7 @@ export function MoveView() {
       if (!kept) return;
       // it fills the box: only now move to its network
       if (kept.on && kept.on !== networkKey) setNetworkKey(kept.on);
+      setLinkOpen(true);
       setImportText(kept.code);
       setClaimScroll((n) => n + 1);
     }, 0);
@@ -678,6 +697,8 @@ export function MoveView() {
         setImportPassphrase("");
         setClaimPreview(null);
         setImportOk(null);
+        setLinkOpen(false);
+        setLinkPack(null);
       }),
     [setImportOk]
   );
@@ -2995,6 +3016,7 @@ export function MoveView() {
               tryTagDecrypt: true,
             });
             if (!cancelled) {
+              setLinkPack(pack);
               setClaimPreview({
                 text: `A payment of ${formatAssetLabel(pack.amountWei, pack.asset)} for you, ready to claim.`,
                 note: pack.note,
@@ -3013,18 +3035,23 @@ export function MoveView() {
             importPassphrase || undefined
           );
           if (cancelled) return;
+          setLinkPack(pack);
           setClaimPreview({
             text: `Looks like a payment of ${formatAssetLabel(pack.amountWei, pack.asset)}.`,
             note: pack.note,
           });
         } catch (e) {
-          if (!cancelled) {
-            setClaimPreview(
-              e instanceof Error && e.message.includes("someone else")
-                ? { text: e.message }
+          if (cancelled) return;
+          // A wrong phrase keeps the claim screen up, to try again. Anything else has no
+          // payment to show there: the whole of Receive comes back, with what is wrong.
+          if (!isEncryptedPackage(t) || isPayToTagSealed(t)) setLinkOpen(false);
+          setClaimPreview(
+            e instanceof Error && e.message.includes("someone else")
+              ? { text: e.message }
+              : !isEncryptedPackage(t) && /^gloam\d?[a-z]?[.=]/.test(paymentCodeIn(t))
+                ? { text: "This link is cut off or damaged. Paste the whole message it came in, or ask the sender to send it again." }
                 : null
-            );
-          }
+          );
         }
       })();
     }, 400);
@@ -3033,6 +3060,13 @@ export function MoveView() {
       window.clearTimeout(handle);
     };
   }, [importText, importPassphrase, mode]);
+
+  // Receive with a claim link: only that payment, through its claim (the box empties as it starts).
+  const claimAlone = mode === "receive" && linkOpen && (importText.trim() !== "" || claimOpening);
+  const linkCheck = useClaimStatus(claimAlone ? linkPack : null, network);
+  const linkLocked = !linkPack && isEncryptedPackage(importText) && !isPayToTagSealed(importText);
+  // once the claim has begun, the vault shows it spent by this very claim: never "Already claimed" over it
+  const linkState: ClaimState = linkLocked ? "locked" : claimOpening ? "ready" : linkCheck.status;
 
   const working = busy || isPending || confirming;
   // The relay or the network has the last transaction: say Sent, with what it moves, while it confirms.
@@ -3315,7 +3349,7 @@ export function MoveView() {
             </p>
           )}
 
-          {unsecured.length > 0 && poseidonMode && (
+          {unsecured.length > 0 && poseidonMode && !(claimAlone && claimOpening) && (
             <div className="mt-5 rounded-[18px] border border-line bg-surface px-5 py-4 text-[13.5px] leading-relaxed">
               <p className="flex items-center gap-2 font-medium text-foreground">
                 {relayOn && <Spinner />}
@@ -3986,7 +4020,7 @@ export function MoveView() {
                           onChange={(e) => setCashOutInput(amountChars(e.target.value))}
                           placeholder="0.00"
                           aria-describedby={cashOutRead.empty || cashOutRead.invalid ? "cashout-amt-help" : undefined}
-                          className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+                          className="gl-amount-input gl-amount-plain tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
                         />
                         <span className="shrink-0 text-[15px] text-mute">{assetLabel(selected.asset)}</span>
                       </div>
@@ -4522,8 +4556,8 @@ export function MoveView() {
           {mode === "send" && shieldLive && isConnected && <SentLinks onTakeBack={takeBackLink} />}
 
           {mode === "receive" && (
-            <div className="mt-6 grid gap-x-10 gap-y-7 lg:grid-cols-2 [&>*]:min-w-0">
-              <section id="gloam-address" tabIndex={-1} aria-labelledby="gloam-address-title" className="scroll-mt-24 outline-none">
+            <div className={claimAlone ? "mx-auto mt-2 w-full max-w-[520px]" : "mt-6 grid gap-x-10 gap-y-7 lg:grid-cols-2 [&>*]:min-w-0"}>
+              {!claimAlone && <section id="gloam-address" tabIndex={-1} aria-labelledby="gloam-address-title" className="scroll-mt-24 outline-none">
                 <h3 id="gloam-address-title" className="text-[15px] font-medium text-foreground">
                   Your Gloam address
                 </h3>
@@ -4620,9 +4654,19 @@ export function MoveView() {
                     Making your address… This needs a secure browser connection.
                   </p>
                 )}
-              </section>
+              </section>}
 
-              <section id="claim-payment" className="scroll-mt-24 max-lg:border-t max-lg:border-line max-lg:pt-6">
+              <section id="claim-payment" className={claimAlone ? "scroll-mt-24" : "scroll-mt-24 max-lg:border-t max-lg:border-line max-lg:pt-6"}>
+                {claimAlone ? (
+                  <ClaimHead
+                    state={linkState}
+                    logo={linkPack ? <AssetMark id={logoIdFor(linkPack.asset)} symbol={assetLabel(linkPack.asset)} size={44} /> : undefined}
+                    amount={linkPack ? formatAssetLabel(linkPack.amountWei, linkPack.asset) : null}
+                    network={{ label: network.label, logo: chainLogoSrc(network.chainId) }}
+                    note={linkPack?.note}
+                  />
+                ) : (
+                <>
                 <h3 className="text-[15px] font-medium text-foreground">
                   Claim a payment
                 </h3>
@@ -4638,6 +4682,8 @@ export function MoveView() {
                   onChange={(e) => {
                     setImportText(e.target.value);
                     dropClaimLink();
+                    setLinkOpen(false);
+                    setLinkPack(null);
                   }}
                   rows={4}
                   spellCheck={false}
@@ -4655,6 +4701,8 @@ export function MoveView() {
                       />
                     )}
                   </div>
+                )}
+                </>
                 )}
                 {(paymentCodeIn(importText).startsWith("gloam1e.") ||
                   (isEncryptedPackage(importText) &&
@@ -4679,6 +4727,7 @@ export function MoveView() {
                 )}
                 <div className="mt-4 space-y-4">
                   {gasHigh && <RelayGasNotice status={relayStatus} label={network.label} />}
+                  {!claimAlone && (
                   <PrivacyCard
                     title="Hide my wallet"
                     line={relayOn ? "Gloam claims it for you, so your wallet never shows up next to it." : "Your wallet shows on the explorer when you claim."}
@@ -4691,7 +4740,18 @@ export function MoveView() {
                     }}
                     disabled={working}
                   />
-                  {!isConnected ? (
+                  )}
+                  {claimAlone && !claimable(linkState) ? (
+                    linkState === "empty" ? (
+                      <button type="button" onClick={linkCheck.again} className="btn btn-ink btn-lg btn-block">
+                        Check again
+                      </button>
+                    ) : (
+                      <Link href="/app" className="btn btn-ink btn-lg btn-block">
+                        See your balance
+                      </Link>
+                    )
+                  ) : !isConnected ? (
                     connectPrompt("claim it")
                   ) : claimBackupAsk && backupGate.route ? (
                     <BackupStep
@@ -4726,16 +4786,26 @@ export function MoveView() {
                         </>
                       ) : !importText.trim() ? (
                         "Paste a link or code to claim"
+                      ) : claimAlone ? (
+                        linkPack ? `Claim ${formatAssetLabel(linkPack.amountWei, linkPack.asset)}` : "Claim it"
                       ) : (
                         "Claim and secure"
                       )}
                     </button>
                   )}
-                  {relayChecked && <ClaimSafetyLine free={relayAvailable && relayOn} />}
+                  {claimAlone && claimOpening && <FlowProgress active share={flowShare({ status })} label="Claiming" />}
+                  {relayChecked && !(claimAlone && !claimable(linkState)) && <ClaimSafetyLine free={relayAvailable && relayOn} centered={claimAlone} />}
+                  {claimAlone && !claimOpening && (
+                    <div className="text-center">
+                      <button type="button" onClick={() => setLinkOpen(false)} className="btn btn-quiet btn-sm text-mute">
+                        More options
+                      </button>
+                    </div>
+                  )}
                 </div>
               </section>
 
-              {myIdentity && (
+              {myIdentity && !claimAlone && (
                 <section className="border-t border-line pt-6 lg:col-span-2">
                   <h3 className="text-[15px] font-medium text-foreground">
                     Request a payment
@@ -4747,7 +4817,7 @@ export function MoveView() {
                 </section>
               )}
 
-              <section className="border-t border-line pt-6 lg:col-span-2">
+              {!claimAlone && <section className="border-t border-line pt-6 lg:col-span-2">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="text-[15px] font-medium text-foreground">
                     Payments to you
@@ -4815,6 +4885,7 @@ export function MoveView() {
                           onClick={() => {
                             setImportText(row.ticket);
                             dropClaimLink();
+                            setLinkOpen(false);
                             setClaimPreview({
                               text: `Selected ${row.label} from your payments.`,
                               note: row.note,
@@ -4827,7 +4898,7 @@ export function MoveView() {
                     ))}
                   </ul>
                 )}
-              </section>
+              </section>}
 
             </div>
           )}

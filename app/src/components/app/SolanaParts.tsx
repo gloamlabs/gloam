@@ -219,10 +219,11 @@ export function SolanaAssetSelect({
 /**
  * The big amount input's look, shared by Solana and Starknet: it reads as a
  * field (a muted 0.00 when empty, a caret, an underline that firms on hover
- * and focus) in the large light number style.
+ * and focus) in the large light number style. `data-plain` (Cash out) drops the
+ * underline: the card around it is the box you type in.
  */
 export const BIG_AMOUNT_INPUT =
-  "tnum min-w-0 flex-1 border-b border-line bg-transparent pb-1 text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground caret-foreground outline-none! transition-colors placeholder:text-faint hover:border-line-strong focus:border-foreground disabled:opacity-60 sm:text-[46px]";
+  "tnum min-w-0 flex-1 border-b border-line bg-transparent pb-1 text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground caret-foreground outline-none! transition-colors placeholder:text-faint hover:border-line-strong focus:border-foreground disabled:opacity-60 data-plain:border-b-0 sm:text-[46px]";
 
 /** A tap anywhere on an amount card focuses its input, unless it was on a control of its own. */
 export function focusAmountFrom(e: { target: EventTarget | null; currentTarget: HTMLElement }, inputId: string): void {
@@ -250,6 +251,7 @@ export function SolanaAmountCard({
   onAmount,
   problem,
   disabled,
+  plain,
 }: {
   id: string;
   label: string;
@@ -266,6 +268,8 @@ export function SolanaAmountCard({
   onAmount: (v: string) => void;
   problem: string | null;
   disabled?: boolean;
+  /** Cash out: no line under the amount. */
+  plain?: boolean;
 }) {
   const toUsd = useSolanaUsd();
   const typed = parseLoose(amount, asset.decimals);
@@ -290,6 +294,7 @@ export function SolanaAmountCard({
           value={amount}
           disabled={disabled}
           onChange={(e) => onAmount(amountChars(e.target.value))}
+          data-plain={plain || undefined}
           className={BIG_AMOUNT_INPUT}
         />
         <SolanaAssetSelect value={asset.id} onChange={onAsset} label={`Asset, ${label.toLowerCase()}`} disabled={disabled} assets={assets} />
