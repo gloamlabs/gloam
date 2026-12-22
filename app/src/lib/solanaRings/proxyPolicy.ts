@@ -11,8 +11,10 @@
  *
  * sendTransaction and simulateTransaction pass only for a Gloam transaction:
  * base64, and calling the Rings pool or the user registry at its top level
- * (ringsTxAllowed). Without that the proxy would send anyone's transaction on
- * Gloam's Helius key, whose send allowance is small (17 December sweep).
+ * (ringsTxAllowed), or a public send from a wallet in its one strict shape
+ * (publicSend isPublicSendWire: one signer, one transfer of SOL or a listed
+ * token, nothing else). Without that the proxy would send anyone's transaction
+ * on Gloam's Helius key, whose send allowance is small (17 December sweep).
  *
  * /api/solana/spr/<path>: Helius's /v1/spr namespace, which serves the Rings
  * indexer (POST /<method>) and the prover (/prove/<key>, its /status and
@@ -22,6 +24,7 @@
  */
 import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import type { RingsNetwork } from "./config";
+import { isPublicSendBase64 } from "./publicSend";
 
 /** Solana RPC methods the proxy forwards. */
 const RPC_METHODS: ReadonlySet<string> = new Set([
@@ -118,14 +121,16 @@ export function topLevelPrograms(base64: string): string[] | null {
 /**
  * Whether a sendTransaction or simulateTransaction call carries a Gloam
  * transaction: base64, as the app and the SDK send one, and calling a program
- * in RINGS_TX_PROGRAMS.
+ * in RINGS_TX_PROGRAMS, or a public send from a wallet in its one shape
+ * (Send from your wallet: publicSend isPublicSendWire).
  */
 export function ringsTxAllowed(params: unknown): boolean {
   if (!Array.isArray(params) || typeof params[0] !== "string") return false;
   const opts = params[1] as { encoding?: unknown } | undefined;
   if (!opts || typeof opts !== "object" || opts.encoding !== "base64") return false;
   const programs = topLevelPrograms(params[0]);
-  return programs !== null && programs.some((p) => RINGS_TX_PROGRAMS.has(p));
+  if (programs === null) return false;
+  return programs.some((p) => RINGS_TX_PROGRAMS.has(p)) || isPublicSendBase64(params[0]);
 }
 
 /** Whether one JSON-RPC call may go to Helius (or, for a repeat send, to the public RPC). */
