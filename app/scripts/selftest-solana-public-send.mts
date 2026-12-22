@@ -465,6 +465,34 @@ ok(/<FadingHint key=\{target\}>/.test(spend) && !/bg-warn-soft[^"]*"[^>]*>\s*Thi
 ok(/kind="send"/.test(send) && send.includes("solanaSendTargetProblem(target, from, sol.address)") && send.includes("addSolMessage(add, walletName)"), "Send from your wallet checks the address and says what SOL to add");
 ok(/fresh\?\.error[\s\S]{0,80}"Check the address"[\s\S]{0,80}!q[\s\S]{0,40}"Checking the address"[\s\S]{0,80}add > 0n[\s\S]{0,40}"Add SOL for the network fee"/.test(send), "its button waits on the read, and never goes with too little SOL");
 ok(/if \(id === "send"\) return sol\.main \? <SolanaSendView \/> : <SolanaGate \/>;/.test(vault), "a public send needs only the wallet, not the private account");
+// Money in the public wallet and none private: said on Home, and on Pay and Cash out with both ways it moves.
+{
+  const { createElement: h } = await import("react");
+  const { renderToString } = await import("react-dom/server");
+  const { EmptyBalanceCard, publicMoneyLine } = await import("../src/components/app/SolanaParts");
+  const { ringsAssets } = await import("../src/lib/solanaRings/config");
+  const said = (main: string, rest: string | null, hidden = false) => publicMoneyLine({ main, rest }, hidden);
+  ok(said("$50.75", null) === "Your $50.75 is in your public wallet below. Add it to make it private.", "Home says where the money is");
+  ok(said("$50.74", "+ 0.02 SOL") === "Your $50.74 + 0.02 SOL is in your public wallet below. Add it to make it private.", "with what has no price yet");
+  ok(said("$50.75", null, true) === "Your money is in your public wallet below. Add it to make it private.", "and no figure while amounts are hidden");
+  ok(said("$0.00", null) === null && said("$0.00", null, true) === null, "nothing said of an empty wallet");
+  const held = { asset: ringsAssets("mainnet").find((a) => a.id === "usdc")!, raw: 50_740_000n };
+  const empty = (p: Partial<Parameters<typeof EmptyBalanceCard>[0]>) => renderToString(h(EmptyBalanceCard, { kind: "cashout", held, hidden: false, onReceive: () => {}, ...p }));
+  const words = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, "|");
+  const links = (html: string) => [...html.matchAll(/<a[^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => `${m[2]} ${m[1]!.replace(/&amp;/g, "&")}`).join(", ");
+  const out = empty({});
+  ok(words(out).includes("You have 50.74 USDC in your public wallet."), "an empty Cash out says what the wallet holds");
+  ok(links(out) === "Send publicly /app/vault?tab=send&asset=usdc, Add privately /app/vault?tab=shield&asset=usdc", "with Send publicly, then Add privately, for that asset");
+  ok(links(empty({ kind: "pay" })) === "Add privately /app/vault?tab=shield&asset=usdc, Send publicly /app/vault?tab=send&asset=usdc", "Pay leads with adding it");
+  const sealed = words(empty({ hidden: true }));
+  ok(!sealed.includes("50.74") && sealed.includes("USDC in your public wallet."), "hidden amounts stay hidden");
+  const bare = empty({ held: null });
+  ok(words(bare).includes("Add money first, or share your private address to get paid.") && />Receive<\/button>/.test(bare) && links(bare) === "Add money /app/vault?tab=shield", "with an empty wallet too, the screen it was");
+  const home = src("components/app/SolanaPortfolioView.tsx");
+  ok(home.includes("publicMoneyLine(walletParts, hidden) ??"), "Home shows that line while the private balance is empty");
+  ok(/r\.raw > 0n && \(\s*<IntentLink href=\{sendAssetHref\(r\.id\)\}[^>]*>\s*Send publicly/.test(home), "a wallet row with money in it can be sent publicly from Home");
+  ok(/get\("asset"\);[\s\S]{0,160}ringsAssets\(\)\.find\(\(a\) => a\.id === want\)/.test(send), "and the send opens on that asset");
+}
 const { SOLANA_VAULT_ACTIONS, missingOnSolana } = await import("../src/lib/solanaRings/vaultActions");
 ok(SOLANA_VAULT_ACTIONS.some((a) => a.id === "send") && missingOnSolana("send") === null, "Public send is on Solana's action list");
 const HIDES_WHO = /\b(hide|hides|hidden|private|anonymous|untraceable)\b[^.]*\b(sender|recipient|who paid|whom)\b/i;

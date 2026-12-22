@@ -12,7 +12,10 @@ import { blocksLeft, shortStep, waitProgress } from "@/lib/waitProgress";
 import { RINGS_PRIVACY_NOTE, SOLANA_RINGS_NETWORK, ringsAssets, ringsUsd, shownAssets, type RingsAsset } from "@/lib/solanaRings/config";
 import { useEthPrice } from "@/hooks/useLiveMarkets";
 import { Select } from "@/components/ui/Select";
+import { SealDots } from "@/components/ui/SealDots";
 import { Spinner } from "@/components/ui/Spinner";
+import { useHideAmounts } from "@/lib/hideAmounts";
+import { addAssetHref, sendAssetHref } from "@/lib/vaultHub";
 import { CashOutPercentChips } from "./CashOutPrivacy";
 import { TokenLogo } from "./TokenLogo";
 import { shortSol, formatSolAmount, plainSolAmount, useSolana, type SolanaTask, type SolanaTaskKind } from "./SolanaAccount";
@@ -554,29 +557,69 @@ export function SolanaNotHere({ what, back = { href: "/app/vault", label: "Open 
   );
 }
 
-/** The empty private balance, as Pay and Cash out say it on EVM. */
-export function SolanaEmptyBalance({ onReceive }: { onReceive?: () => void }) {
+/**
+ * Under a private balance of $0.00: where the money is, when the public wallet
+ * holds some (`main` and `rest` as the wallet's total reads). Null when there is
+ * nothing there worth a cent.
+ */
+export function publicMoneyLine({ main, rest }: { main: string; rest: string | null }, hidden: boolean): string | null {
+  if (main === usd(0) && !rest) return null;
+  return `Your ${hidden ? "money" : [main, rest].filter(Boolean).join(" ")} is in your public wallet below. Add it to make it private.`;
+}
+
+/**
+ * The empty private balance on Pay and Cash out. With a listed asset in the
+ * public wallet it says so and how that money moves: sent publicly, or added
+ * privately (the likelier one leads). Else as EVM says it.
+ */
+export function SolanaEmptyBalance({ kind, onReceive }: { kind: "pay" | "cashout"; onReceive: () => void }) {
+  const sol = useSolana();
+  const assets = useShownAssets();
+  const [hidden] = useHideAmounts();
+  const asset = preferredAsset(sol?.walletBalances ?? null, assets);
+  const raw = sol?.walletBalances?.[asset.id] ?? 0n;
+  return <EmptyBalanceCard kind={kind} held={raw > 0n ? { asset, raw } : null} hidden={hidden} onReceive={onReceive} />;
+}
+
+/** The card itself. Exported for the self-test's render check. */
+export function EmptyBalanceCard({ kind, held, hidden, onReceive }: { kind: "pay" | "cashout"; held: { asset: RingsAsset; raw: bigint } | null; hidden: boolean; onReceive: () => void }) {
+  const send = held && { href: sendAssetHref(held.asset.id), label: "Send publicly" };
+  const add = held && { href: addAssetHref(held.asset.id), label: "Add privately" };
+  const [lead, other] = kind === "cashout" ? [send, add] : [add, send];
   return (
     <div className="mt-6 rounded-[16px] bg-surface px-5 py-9 text-center">
       <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-panel text-mute shadow-card">
         <LockGlyph />
       </span>
       <p className="mt-4 text-[15px] text-foreground">Nothing in your private balance yet</p>
-      <p className="mx-auto mt-1.5 max-w-[40ch] text-[13.5px] leading-relaxed text-mute">
-        Add money first, or share your private address to get paid.
+      <p className="tnum mx-auto mt-1.5 max-w-[40ch] text-[13.5px] leading-relaxed text-mute">
+        {held ? (
+          <>
+            You have {hidden ? <SealDots n={4} className="text-foreground/60" /> : formatSolAmount(held.raw, held.asset.decimals)} {held.asset.symbol} in your public wallet.
+          </>
+        ) : (
+          "Add money first, or share your private address to get paid."
+        )}
       </p>
       <div className="mt-5 flex flex-wrap justify-center gap-2">
-        <Link href="/app/vault?tab=shield" className="btn btn-ink">
-          Add money
-        </Link>
-        {onReceive ? (
-          <button type="button" onClick={onReceive} className="btn btn-ghost">
-            Receive
-          </button>
+        {lead && other ? (
+          <>
+            <Link href={lead.href} className="btn btn-ink">
+              {lead.label}
+            </Link>
+            <Link href={other.href} className="btn btn-ghost">
+              {other.label}
+            </Link>
+          </>
         ) : (
-          <Link href="/app/vault?tab=move&mode=receive" className="btn btn-ghost">
-            Receive
-          </Link>
+          <>
+            <Link href="/app/vault?tab=shield" className="btn btn-ink">
+              Add money
+            </Link>
+            <button type="button" onClick={onReceive} className="btn btn-ghost">
+              Receive
+            </button>
+          </>
         )}
       </div>
     </div>

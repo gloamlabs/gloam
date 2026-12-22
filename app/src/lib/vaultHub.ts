@@ -158,6 +158,11 @@ export function addAssetHref(assetId: string): string {
   return `/app/vault?tab=shield&asset=${encodeURIComponent(assetId)}`;
 }
 
+/** The link to a public send from the wallet with one asset picked (Solana reads it; the other networks open the send as it is). */
+export function sendAssetHref(assetId: string): string {
+  return `/app/vault?tab=send&asset=${encodeURIComponent(assetId)}`;
+}
+
 /**
  * Why an action can't be used yet, or null. Only once the private balance is
  * known to be empty: while it loads, or with no wallet, every action opens and

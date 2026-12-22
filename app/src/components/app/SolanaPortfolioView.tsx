@@ -2,14 +2,15 @@
 
 /**
  * Portfolio on Solana, drawn as the EVM Portfolio is: the private balance as
- * the hero with its four moves, then the private balance by token and what
- * the Solana wallet holds in public, each with its mark and dollar value, and
- * the private account's address beside them. Before the private account is
- * open, the connect and set-up card (SolanaGate).
+ * the hero with its four moves (and where the money is, when it is all still
+ * public), then the private balance by token, what the Solana wallet holds in
+ * public, each with its mark and dollar value, and the private account's
+ * address beside them. Before the private account
+ * is open, the connect and set-up card (SolanaGate).
  */
 import { IntentLink } from "@/components/IntentLink";
 import { RINGS_PRIVACY_NOTE, type RingsAsset } from "@/lib/solanaRings/config";
-import { addAssetHref } from "@/lib/vaultHub";
+import { addAssetHref, sendAssetHref } from "@/lib/vaultHub";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
@@ -19,7 +20,7 @@ import { AddressChip } from "./AddressChip";
 import { TokenLogo } from "./TokenLogo";
 import { BalanceActions, HeroFigure, LockIcon, VaultChips } from "./PortfolioView";
 import { formatSolAmount, useSolana } from "./SolanaAccount";
-import { SolanaError, SolanaGate, useShownAssets, useSolanaUsd, usd } from "./SolanaParts";
+import { SolanaError, SolanaGate, publicMoneyLine, useShownAssets, useSolanaUsd, usd } from "./SolanaParts";
 import { SolanaNotPrivateYet } from "./SolanaVault";
 import { FitText } from "@/components/ui/FitText";
 
@@ -139,7 +140,7 @@ export function SolanaPortfolioView() {
                 ? "Reading your private balance on Solana..."
                 : hasPrivate
                   ? "Read and decrypted on this device. On Solana the token and the amount stay hidden."
-                  : "Nothing here yet. Add money privately and only you will see this number."}
+                  : (publicMoneyLine(walletParts, hidden) ?? "Nothing here yet. Add money privately and only you will see this number.")}
           </p>
           <SolanaError kind="refresh" className="mt-4" />
 
@@ -245,7 +246,7 @@ export function SolanaPortfolioView() {
             <div className="flex items-center gap-x-3 border-t border-line py-2.5 max-sm:px-5 sm:px-6">
               <span className="t-label flex-1">Asset</span>
               <span className="t-label w-28 text-right">Balance</span>
-              <span className="hidden w-[200px] @xl:block" aria-hidden />
+              <span className="hidden w-[250px] @xl:block" aria-hidden />
             </div>
             <ul className="divide-y divide-line border-t border-line">
               {walletRows.map((r) => (
@@ -263,12 +264,18 @@ export function SolanaPortfolioView() {
                     </p>
                     {r.value != null && sol.walletBalances && !hidden && <p className="tnum text-[12.5px] text-mute">{usd(r.value)}</p>}
                   </div>
-                  <div className="flex gap-1 @max-xl:w-full @max-xl:justify-start @max-xl:pl-[46px] @xl:w-[200px] @xl:justify-end">
+                  {/* wide: Add privately keeps the right edge on every row, Send publicly before it */}
+                  <div className="flex gap-1 @max-xl:w-full @max-xl:pl-[46px] @xl:w-[250px] @xl:flex-row-reverse">
                     {sol.ready[r.id] === false ? (
                       <span className="inline-flex h-10 items-center text-[12.5px] text-mute">Not set up yet</span>
                     ) : (
                       <IntentLink href={addAssetHref(r.id)} className="btn btn-ghost btn-sm h-10">
                         Add privately
+                      </IntentLink>
+                    )}
+                    {r.raw > 0n && (
+                      <IntentLink href={sendAssetHref(r.id)} className="btn btn-quiet btn-sm h-10">
+                        Send publicly
                       </IntentLink>
                     )}
                   </div>

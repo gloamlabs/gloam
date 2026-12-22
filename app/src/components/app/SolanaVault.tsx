@@ -577,7 +577,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
       )}
 
       {empty ? (
-        <SolanaEmptyBalance onReceive={onReceive} />
+        <SolanaEmptyBalance kind={kind} onReceive={onReceive} />
       ) : (
         <>
           {kind === "pay" && SOLANA_CLAIM_LINKS_ENABLED && (
@@ -790,7 +790,9 @@ function SolanaSendView() {
   const walletName = isGloamAccount(main.wallet) ? "your Gloam account" : main.wallet.name;
   const assets = useShownAssets(sol.walletBalances);
   const firstHeld = sol.walletBalances ? preferredAsset(sol.walletBalances, assets) : null;
-  const [assetId, setAssetId] = useState(() => preferredAsset(sol.walletBalances, assets).id);
+  // The asset a link names (sendAssetHref), else one the wallet holds.
+  const want = useSearchParams().get("asset");
+  const [assetId, setAssetId] = useState(() => ringsAssets().find((a) => a.id === want)?.id ?? preferredAsset(sol.walletBalances, assets).id);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const { show, modal } = useSuccess();
