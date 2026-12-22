@@ -249,6 +249,7 @@ export function StarknetAmountCard({
   disabled,
   balanceText,
   fee = 0n,
+  plain,
 }: {
   id: string;
   label: string;
@@ -263,6 +264,8 @@ export function StarknetAmountCard({
   onAmount: (v: string) => void;
   problem: string | null;
   disabled?: boolean;
+  /** Cash out: no line under the amount. */
+  plain?: boolean;
 }) {
   const typed = parseStarkAmount(amount, token.decimals);
   // What can go out once the fee is kept back (Max typed the whole balance before, and the fee made it too much).
@@ -284,6 +287,7 @@ export function StarknetAmountCard({
           value={amount}
           disabled={disabled}
           onChange={(e) => onAmount(amountChars(e.target.value))}
+          data-plain={plain || undefined}
           className={BIG_AMOUNT_INPUT}
         />
         <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-surface pl-1.5 pr-4 text-[15px] text-foreground">

@@ -171,6 +171,8 @@ export function StarknetVaultPanel({ id, onReceive }: { id: VaultActionId; onRec
   const link = useStarknetClaimInTab();
   // A request link (#snreq=...): Pay pays the first listed token, so a request names that one.
   const request = useStarknetRequestInHash(STARKNET_NETWORK, 1);
+  // A claim link opened Receive: only that payment, until the rest is asked for.
+  const [rest, setRest] = useState(false);
   // A new wallet's sheet sends its maker back here, to the claim, while Gloam's relay can send it.
   useStarknetClaimWaiting(id === "receive" && Boolean(link) && Boolean(sn?.relay?.on && sn.relay.funded));
   if (!sn) return null;
@@ -186,8 +188,18 @@ export function StarknetVaultPanel({ id, onReceive }: { id: VaultActionId; onRec
     return (
       <div className="space-y-6">
         {link && <StarknetClaimCard link={link} />}
-        <StarknetReceiveView token={sn.token} />
-        {STARKNET_QUEST_ON && <StarknetQuestCard />}
+        {link && !rest ? (
+          <div className="max-w-[720px] text-center">
+            <button type="button" onClick={() => setRest(true)} className="btn btn-quiet btn-sm text-mute">
+              More options
+            </button>
+          </div>
+        ) : (
+          <>
+            <StarknetReceiveView token={sn.token} />
+            {STARKNET_QUEST_ON && <StarknetQuestCard />}
+          </>
+        )}
       </div>
     );
   return null;
@@ -495,6 +507,7 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
             )}
             <StarknetAmountCard
               id={`sn-${kind}-amount`}
+              plain={!pay}
               label={pay ? "Pay" : "Cash out"}
               balanceLabel="Private balance"
               balance={balance}

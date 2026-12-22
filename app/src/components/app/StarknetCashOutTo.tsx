@@ -183,6 +183,7 @@ export function StarknetCashOutTo({
       <div className="mt-3">
         <StarknetAmountCard
           id={`sn-cashout-${dest.chainId}`}
+          plain
           label="Cash out"
           balanceLabel="Private balance"
           balance={sn.privateBalance}

@@ -200,7 +200,7 @@ export function PayFieldsSkeleton({ cashout, className = "" }: { cashout: boolea
             <div className="gl-inputcard p-[16px] sm:p-5">
               <p className="text-[13px] text-mute">Amount</p>
               <div className="mt-2 flex items-center gap-3">
-                <span className="gl-amount-input tnum min-w-0 flex-1 text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-faint">
+                <span className="gl-amount-input gl-amount-plain tnum min-w-0 flex-1 text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-faint">
                   0.00
                 </span>
                 <Sheen className="h-4 w-12" />

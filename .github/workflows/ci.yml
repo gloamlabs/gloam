@@ -280,6 +280,10 @@ jobs:
           # the app ask nothing it wouldn't ask anyway, and a read naming a note that went around
           # the read client is refused before it is sent. A stand-in chain. No network.
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-state.mts
+          # a claim link says whether it can be claimed before anyone taps (lib/claimStatus): ready,
+          # claimed and empty from the vault's own history, "unknown" for anything that can't be
+          # told, and one screen with one button in the app. A stand-in vault. No network.
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-claim-status.mts
 
       # Paying from more than one balance (lib/multiNotePay): the fewest notes, largest
       # first, the change on the last; other assets, networks and busy balances never used;

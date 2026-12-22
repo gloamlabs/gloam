@@ -674,6 +674,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
             <SolanaAmountCard
               id={`sol-${kind}-amount`}
               label={kind === "pay" ? "You pay" : "You cash out"}
+              plain={kind === "cashout"}
               balanceLabel="Private balance"
               balance={have}
               asset={asset}
@@ -996,11 +997,16 @@ function SolanaReceiveView({ claim }: { claim: string | null }) {
     };
   }, [address]);
   const refreshing = sol.task?.kind === "refresh";
+  // A claim link opened this page: Receive is only that payment until it is claimed or the rest
+  // is asked for. A damaged link has nothing to show there, so it stays in the box, which says so.
+  const [left, setLeft] = useState<string | null>(null);
+  const read = claim ? decodeClaim(claim) : null;
+  const alone = Boolean(read && (read.ok || read.why === "locked")) && left !== claim;
 
   return (
     <section className="gl-card min-w-0 p-5 sm:p-7">
-      <div className="grid gap-x-10 gap-y-7 lg:grid-cols-2 [&>*]:min-w-0">
-        <div>
+      <div className={alone ? "mx-auto w-full max-w-[520px]" : "grid gap-x-10 gap-y-7 lg:grid-cols-2 [&>*]:min-w-0"}>
+        {!alone && <div>
           <h3 className="text-[15px] font-medium text-foreground">Your private address</h3>
           <p className="mt-1 text-[13px] leading-relaxed text-mute">
             People on Gloam pay you privately at this address. The token and the amount stay hidden; the address shows on Solana.
@@ -1040,18 +1046,19 @@ function SolanaReceiveView({ claim }: { claim: string | null }) {
               </div>
             </div>
           </div>
-        </div>
+        </div>}
 
-        {/* stacked on a phone: a hairline above, as EVM's Receive sets off its second part */}
-        <SolanaClaimCard initial={claim} />
+        {/* stacked on a phone: a hairline above, as EVM's Receive sets off its second part. The same
+            spot whether it is alone or not, so its success dialog outlives the claim screen. */}
+        <SolanaClaimCard initial={claim} alone={alone} onMore={() => setLeft(claim)} />
 
-        <section className="border-t border-line pt-6 lg:col-span-2">
+        {!alone && <section className="border-t border-line pt-6 lg:col-span-2">
           <h3 className="text-[15px] font-medium text-foreground">Request a payment</h3>
           <p className="mt-1 text-[13px] leading-relaxed text-mute">A link with the amount and a note, like an invoice.</p>
           <SolanaRequestCard />
-        </section>
+        </section>}
 
-        <div className="border-t border-line pt-6 lg:col-span-2">
+        {!alone && <div className="border-t border-line pt-6 lg:col-span-2">
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-[15px] font-medium text-foreground">Payments to you</h3>
             {/* -my-2: the button doesn't push this title below the one beside it */}
@@ -1075,7 +1082,7 @@ function SolanaReceiveView({ claim }: { claim: string | null }) {
           </ul>
           <SolanaSteps task={refreshing ? sol.task : null} className="mt-4" />
           <SolanaError kind="refresh" className="mt-4" />
-        </div>
+        </div>}
       </div>
     </section>
   );
