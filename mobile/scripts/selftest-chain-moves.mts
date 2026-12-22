@@ -19,6 +19,7 @@ import {
   isMoveRecord,
   isOwnersMovesKey,
   linkPaid,
+  linkUnsent,
   linkUsed,
   movesKey,
   movesStorageKey,
@@ -161,7 +162,7 @@ assert.ok(isMoveRecord(snLink));
 assert.ok(!isMoveRecord({ ...snLink, link: 'https://evil.example/c#claim=x' }), 'only a Starknet claim link');
 assert.ok(!isMoveRecord({ ...snLink, link: undefined }), 'a link record holds its link');
 assert.ok(!isMoveRecord({ ...snPay, link: URL }), 'only a link record holds one');
-assert.ok(!isMoveRecord({ ...snLink, chain: 'solana' }));
+assert.ok(!isMoveRecord({ ...snLink, chain: 'solana' }), 'a Starknet link is not a Solana record');
 assert.ok(!isMoveRecord({ ...snPay, used: 'claimed' }));
 const rl = recordMove(snLink, undefined, idB);
 assert.equal(rl.kind, 'out');
@@ -173,6 +174,27 @@ assert.equal(ll.length, 1);
 assert.equal(ll[0].tx, '0x99');
 assert.equal(recordMove(ll[0], undefined, idB).account?.link?.paid, true);
 assert.deepEqual(linkPaid(ll, '0xnone', { tx: '0x1', fee: '0', explorer: null, at: 1 }), ll);
+// Solana's: its own link, free, sealed the same way; a payment still confirming carries its mark, and one that never went out leaves.
+const someHash = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+const SOL_URL = 'https://www.gloam.trade/c#sol=tJC1g98ZH95SsJymHt7MgjDEKd4p6e1WYxLCnca9J';
+const solAddr = '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin';
+const solLink: ChainMoveRecord = { v: 1, chain: 'solana', tx: solAddr, to: solAddr, kind: 'link', asset: 'usdc', amount: '5000000', got: '5000000', fee: '0', at: snLink.at, explorer: null, usd: null, link: SOL_URL };
+assert.ok(isMoveRecord(solLink));
+assert.ok(!isMoveRecord({ ...solLink, link: URL }), 'a Solana record holds a Solana link');
+assert.ok(!isMoveRecord({ ...snLink, link: SOL_URL }), 'a Starknet record holds a Starknet link');
+assert.equal(recordMove(solLink, undefined, idB).account?.fee, 'Free');
+assert.match(recordMove(solLink, undefined, idB).account?.sees ?? '', /Your private account and the link's one-time account show on chain/);
+assert.equal(recordMove(solLink, undefined, idB).account?.link?.paid, false);
+const sig = '7'.repeat(88);
+let sl = linkPaid(withMove([], solLink), solAddr, { tx: sig, fee: '0', explorer: 'https://solscan.io/tx/x', at: snLink.at + 5, pending: { blockhash: someHash } });
+assert.equal(sl[0].tx, sig);
+assert.equal(recordMove(sl[0], undefined, idB).state, 'arriving');
+assert.deepEqual(linkUnsent(sl, solAddr), sl, 'one under its payment stays');
+assert.equal(settled(sl, sig, 'dropped').length, 0, 'one that can never land leaves');
+sl = settled(sl, sig, 'landed');
+assert.equal(sl[0].pending, undefined);
+assert.equal(sl[0].link, SOL_URL);
+assert.equal(linkUnsent(withMove([snPay], solLink), solAddr).length, 1, 'only that link leaves');
 // a full list never drops an unused link, and drops it once used
 let full = ll;
 for (let i = 0; i < KEEP_MOVES + 5; i++) full = withMove(full, { ...snPay, tx: `0x${(1000 + i).toString(16)}`, at: snLink.at + 100 + i, first: undefined });

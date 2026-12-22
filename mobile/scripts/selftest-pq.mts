@@ -25,6 +25,7 @@
  * (on a slow connection: GLOAM_CIRCUITS_DIR=<a checkout>/app/public/circuits npx tsx scripts/selftest-pq.mts)
  */
 import './stub-images.mts';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import {
   CIRCUIT_SHA256,
@@ -55,6 +56,9 @@ import type { EngineAnswer, PoolRef, SpendNote } from '../src/money/prover/types
 import { openWithKeys } from '../src/money/incoming';
 import { isPqTag } from '../src/money/names';
 import { classifyRecipient, poolOf } from '../src/money/spend';
+
+/** The installed SDK's version: the bundled engine must be built from it. */
+const SDK_VERSION = (JSON.parse(readFileSync(new URL('../node_modules/@gloamtrade/sdk/package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 let checks = 0;
 const ok = (c: unknown, m: string) => {
@@ -104,7 +108,7 @@ for (const src of [SNARKJS_SOURCE, RUNNER, ENGINE_SOURCE, BRIDGE]) vm.runInThisC
 const ask = <K extends keyof EngineAnswer>(req: { op: K } & Record<string, unknown>) => request<EngineAnswer[K]>(req as never);
 
 const pong = await ask({ op: 'ping' });
-ok(pong.sdk === '0.16.0', `the engine carries SDK 0.16.0 (got ${pong.sdk})`);
+ok(pong.sdk === SDK_VERSION, `the engine carries SDK ${SDK_VERSION} (got ${pong.sdk})`);
 
 // Base as the phone lists it: its new vault (post-quantum) and the old one it moved from.
 const net = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;

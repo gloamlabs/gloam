@@ -21,6 +21,8 @@ export type ChainsRequest =
   | { op: 'solana.readLink'; link: string }
   | { op: 'solana.unlockLink'; link: string; phrase: string }
   | { op: 'solana.claimLink'; id: string; link: string }
+  | { op: 'solana.linkStart'; id: string; asset: string; amount: string }
+  | { op: 'solana.linkGo'; id: string; link: string }
   | { op: 'starknet.add'; id: string; asset: string; amount: string; maxFee?: string }
   | { op: 'starknet.linkStart'; id: string; amount: string; maxFee?: string }
   | { op: 'starknet.linkGo'; id: string; pending: string }
@@ -93,6 +95,10 @@ export type StarknetBalances = { balances: Record<string, { private: string; pub
 
 /** A Solana send: its signature, whether it landed yet, and the sealed snapshot if it changed. */
 export type SolanaSent = { signature: string; blockhash: string; state: 'landed' | 'pending'; explorer: string; snapshot: string | null };
+/** A Solana claim link made, with nothing sent for it yet: keep it, then pay it. */
+export type SolanaLinkStarted = { url: string; address: string; amount: string };
+/** A Solana claim link's payment: sent, or (`not_sent`) surely gone nowhere, and why. */
+export type SolanaLinkPaid = SolanaSent | { state: 'not_sent'; message: string; snapshot: string | null };
 /** Where a sent Solana transaction stands: failed and dropped moved nothing, and a dropped one never can. */
 export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending' };
 /** A Solana cash out: what went to the address and Gloam's fee (0 when none went out). */

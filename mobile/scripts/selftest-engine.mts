@@ -20,6 +20,7 @@
  */
 import './stub-images.mts';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { openNotePoseidon } from '@gloamtrade/sdk';
 import * as snarkjs from 'snarkjs';
@@ -34,6 +35,9 @@ import { answer, attach, request } from '../src/money/prover/host';
 import { BRIDGE, RUNNER } from '../src/money/prover/page';
 import { SNARKJS_SOURCE } from '../src/money/prover/snarkjs.generated';
 import type { EngineAnswer } from '../src/money/prover/types';
+
+/** The installed SDK's version: the bundled engine must be built from it. */
+const SDK_VERSION = (JSON.parse(readFileSync(new URL('../node_modules/@gloamtrade/sdk/package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 let checks = 0;
 const ok = (c: unknown, m: string) => {
@@ -65,7 +69,7 @@ const ask = <K extends keyof EngineAnswer>(req: { op: K } & Record<string, unkno
 
 // 1. Round trip.
 const pong = await ask({ op: 'ping' });
-ok(pong.pong === true && pong.sdk === '0.16.0', `ping: ${JSON.stringify(pong)}`);
+ok(pong.pong === true && pong.sdk === SDK_VERSION, `ping: ${JSON.stringify(pong)}`);
 const refused = await ask({ op: 'nope' as 'ping' }).then(
   () => null,
   (e: Error) => e.message,

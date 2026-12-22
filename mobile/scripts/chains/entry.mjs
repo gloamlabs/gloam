@@ -17,6 +17,7 @@ import {
   SOLANA_ASSETS,
   SOLANA_RINGS_SOL_MINT,
   SolanaRelayError,
+  SolanaTxError,
   cashOutSolana,
   closeSolanaAccount,
   isSolanaAddress,
@@ -24,6 +25,8 @@ import {
   registerSolanaAccount,
   solanaEndpoints,
   solanaErrorMessage,
+  // exported by scripts/vendor-chains.mjs
+  solanaRelayedSend,
   solanaRingsClient,
   solanaTxStatus,
   syncSolanaAccount,
@@ -60,12 +63,14 @@ import {
   openLockedStarknetLink,
   readLockedStarknetBody,
   readSolanaBody,
+  solanaBody,
   solanaClaimSeed,
   solanaLinkBody,
   starknetLinkBody as linkBodyOf,
 } from '../../src/money/chains/claimLinks.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
+import { buildTransferTransaction } from '@heliuslabs/spr/wallet';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 
@@ -322,18 +327,22 @@ function solanaLinkOf(link) {
   return { body, r };
 }
 
+/** The keys of a link's one-time account, from the secret the link carries. */
+async function solanaLinkKeypair(secret, network) {
+  const seed = await solanaClaimSeed(secret, network, crypto.subtle);
+  try {
+    return ShieldedKeypair.fromKeypair(SigningKey.fromEd25519Bytes(seed));
+  } finally {
+    seed.fill(0);
+  }
+}
+
 /** The link's one-time account, opened as gloam.trade opens it (lib/solanaRings/client openClaimAccount). */
 async function solanaLinkAccount(body, r) {
   const kept = solanaLinks.get(body);
   if (kept) return kept;
   await initializePoseidon();
-  const seed = await solanaClaimSeed(r.secret, r.network, crypto.subtle);
-  let keypair;
-  try {
-    keypair = ShieldedKeypair.fromKeypair(SigningKey.fromEd25519Bytes(seed));
-  } finally {
-    seed.fill(0);
-  }
+  const keypair = await solanaLinkKeypair(r.secret, r.network);
   const opts = { network: r.network, baseUrl: location.origin };
   const client = await solanaRingsClient(opts);
   const keys = LocalKeys.fromKeypair(keypair, client.proofService);
@@ -422,6 +431,88 @@ async function solanaClaimLinkOp(req) {
   solanaLinks.delete(body);
   closeSolanaAccount(link);
   return moved.length ? { state: 'claimed', from: link.address, moved } : { state: 'gone' };
+}
+
+/**
+ * Making a Solana claim link, in two steps so the phone has the link written
+ * down before any money moves for it (it is the only copy of the one-time
+ * account's key). solana.linkStart makes the link and sends nothing;
+ * solana.linkGo, once the phone has sealed it away, pays it.
+ */
+async function solanaLinkStart(req) {
+  const e = solanaOf(req.id);
+  const asset = solanaAssetOf(e.account, req.asset);
+  const amount = amountOf(req.amount);
+  if (amount >= 1n << 64n) throw new Error('That is more than a link can hold.');
+  await initializePoseidon();
+  const network = e.account.network;
+  const secret = crypto.getRandomValues(new Uint8Array(16));
+  let keypair;
+  try {
+    keypair = await solanaLinkKeypair(secret, network);
+    return {
+      url: `${location.origin}/c#sol=${solanaBody({ network, asset: asset.id, amount, secret })}`,
+      address: keypair.toSolanaSigner().address,
+      amount: big(amount),
+    };
+  } finally {
+    secret.fill(0);
+    keypair?.destroy();
+  }
+}
+
+/** Links this page has paid, or may have: one is never paid twice. */
+const solanaPaidLinks = new Set();
+
+/**
+ * Pay a link made here: what it says it holds, from account `id` to the link's
+ * one-time account by its shielded address, as gloam.trade does
+ * (lib/solanaRings/client fundClaim). Gloam's relay pays the network fee.
+ * `not_sent` only when it surely went nowhere: it was never built, the relay
+ * refused it before sending, or Solana failed or dropped it. Anything else
+ * says it may still go through.
+ */
+async function solanaLinkGo(req) {
+  const e = solanaOf(req.id);
+  const { body, r } = solanaLinkOf(req.link);
+  if (r.kind !== 'open') throw new Error('A locked link is not paid here.');
+  if (r.network !== e.account.network) throw new Error('This link is for another Solana network.');
+  if (solanaPaidLinks.has(body)) throw new Error('This link was paid already. Nothing more was sent.');
+  solanaPaidLinks.add(body);
+  let keypair;
+  let built = false;
+  e.changed = false;
+  try {
+    const asset = solanaAssetOf(e.account, r.asset);
+    keypair = await solanaLinkKeypair(r.secret, r.network);
+    const recipient = keypair.shieldedAddress();
+    const got = await solanaRelayedSend(e.account, {}, 'payment', async (feePayer) => {
+      built = false;
+      const tx = await buildTransferTransaction({
+        client: e.account._.client,
+        wallet: e.account._.rings,
+        keys: e.account._.keys,
+        feePayer,
+        recipient,
+        amount: r.amount,
+        ...(asset.mint ? { asset: asset.mint } : {}),
+      });
+      built = true;
+      return tx;
+    });
+    return sent(e, got);
+  } catch (err) {
+    const nowhere = !built || (err instanceof SolanaRelayError && !err.maybeSent) || (err instanceof SolanaTxError && (err.state === 'failed' || err.state === 'dropped'));
+    if (nowhere) {
+      solanaPaidLinks.delete(body);
+      return { state: 'not_sent', message: solanaErrorMessage(err), snapshot: e.changed ? e.snapshot : null };
+    }
+    const lost = new Error(`${solanaErrorMessage(err)} It may still go through: check the link in Activity before sending again.`);
+    lost.maybeSent = true;
+    throw lost;
+  } finally {
+    keypair?.destroy();
+  }
 }
 
 function closeSolana(req) {
@@ -776,6 +867,8 @@ const ops = {
   'solana.readLink': solanaReadLink,
   'solana.unlockLink': solanaUnlockLink,
   'solana.claimLink': solanaClaimLinkOp,
+  'solana.linkStart': solanaLinkStart,
+  'solana.linkGo': solanaLinkGo,
   'starknet.unlockLink': starknetUnlockLink,
   'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,

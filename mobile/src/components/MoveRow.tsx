@@ -73,19 +73,23 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   const { sentLink, depositAddress } = useMoney();
   const [checked, setChecked] = useState<{ owner: string; id: string; state: Usage }>();
   const outgoing = link && move.kind === 'out';
+  // A Solana or Starknet link keeps what this phone saw of it; the vaults' links are looked up.
+  const own = outgoing ? move.account?.link : undefined;
   useEffect(() => {
-    if (!outgoing || !sentLink || !depositAddress) return;
+    if (!outgoing || own || !sentLink || !depositAddress) return;
     let active = true;
     const set = (state: Usage) => {
       if (active) setChecked({ owner: depositAddress, id: move.id, state });
     };
     void sentLink(move.id).then(result => set(result?.state ?? 'unknown'), () => set('unknown'));
     return () => { active = false; };
-  }, [move.id, outgoing, sentLink, depositAddress]);
-  const usage = outgoing && sentLink && checked?.id === move.id && checked.owner === depositAddress ? usageLabel[checked.state] : '';
-  // A link taken back left and came back: no minus, the amount crossed out.
-  const back = usage !== '' && checked?.state === 'taken';
-  const sign = back ? undefined : k.sign;
+  }, [move.id, outgoing, own, sentLink, depositAddress]);
+  const state: Usage | undefined = own ? own.used : outgoing && sentLink && checked?.id === move.id && checked.owner === depositAddress ? checked.state : undefined;
+  const unpaid = Boolean(own && !own.paid && !own.used);
+  const usage = unpaid ? 'Not confirmed' : state ? usageLabel[state] : '';
+  // A link taken back left and came back: no minus, the amount crossed out. One not seen paid has no minus either.
+  const back = state === 'taken';
+  const sign = back || unpaid ? undefined : k.sign;
   const when = move.state === 'arriving' ? 'Arriving' : clock ? time(move.at) : whenLabel(move.at);
   const sub = usage ? usage + ' · ' + when :
     move.kind === 'cashout'

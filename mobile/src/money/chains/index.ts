@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkRead, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetPayee, StarknetRelay, StarknetSent } from './types';
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
@@ -31,6 +31,10 @@ export const chains = {
     unlockLink: (link: string, phrase: string) => ask<{ link: string }>({ op: 'solana.unlockLink', link, phrase }).then((r) => r.link),
     /** Claim an unlocked link into account `id`. */
     claimLink: (id: string, link: string) => ask<SolanaClaimed>({ op: 'solana.claimLink', id, link }),
+    /** Make a claim link of `amount`. Nothing is sent: keep it first, then linkGo. */
+    linkStart: (id: string, asset: string, amount: bigint) => ask<SolanaLinkStarted>({ op: 'solana.linkStart', id, asset, amount: amount.toString() }),
+    /** Pay a link made here (only once the link is kept). */
+    linkGo: (id: string, link: string) => ask<SolanaLinkPaid>({ op: 'solana.linkGo', id, link }),
     pay: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaSent>({ op: 'solana.pay', id, to, asset, amount: amount.toString() }),
     cashOut: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaCashedOut>({ op: 'solana.cashOut', id, to, asset, amount: amount.toString() }),
     status: (signature: string, blockhash: string) => ask<SolanaTxState>({ op: 'solana.status', signature, blockhash }),

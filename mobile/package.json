@@ -57,7 +57,7 @@
     "viem": "^2.57.10"
   },
   "devDependencies": {
-    "@gloamtrade/sdk": "0.16.0",
+    "@gloamtrade/sdk": "0.17.0",
     "@heliuslabs/spr": "0.9.0-alpha",
     "@hpke/dhkem-x25519": "1.8.0",
     "@solana/kit": "8.6.0",

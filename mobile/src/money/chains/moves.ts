@@ -11,7 +11,7 @@
  *
  * A link this phone made is written down before any money moves for it (the
  * record holds the link, the only copy of its key, as gloam.trade keeps the
- * Starknet links it sends sealed in the browser), and it is never dropped
+ * links it sends sealed in the browser), and it is never dropped
  * while nobody has used it.
  *
  * Kept on this phone only, never in a backup: sealed with AES-256-GCM under a
@@ -83,7 +83,7 @@ export type ChainMoveRecord = {
   pending?: { blockhash: string };
   /** Starknet: a first payment to them, which showed their private account. */
   first?: boolean;
-  /** A link: the link itself (https://www.gloam.trade/c#sn=...). Whoever holds it can claim the money. */
+  /** A link: the link itself (https://www.gloam.trade/c#sn=... or #sol=...). Whoever holds it can claim the money. */
   link?: string;
   /** A link: claimed, or taken back. Until then it is never dropped. */
   used?: 'claimed' | 'taken';
@@ -93,7 +93,10 @@ export type ChainMoveRecord = {
 
 const DIGITS = /^\d+$/;
 const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link']);
-const LINK = /^https:\/\/[^\s#]+\/c#sn=[1-9A-HJ-NP-Za-km-z]{20,90}$/;
+const LINK: Record<ChainKey, RegExp> = {
+  solana: /^https:\/\/[^\s#]+\/c#sol=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
+  starknet: /^https:\/\/[^\s#]+\/c#sn=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
+};
 
 export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   const r = v as Partial<ChainMoveRecord> | null;
@@ -108,7 +111,7 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
-  if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK.test(r.link) || r.chain !== 'starknet' : r.link !== undefined) return false;
+  if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
   if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
   return true;
@@ -159,13 +162,21 @@ export function withMove(list: readonly ChainMoveRecord[], r: ChainMoveRecord): 
  * kept under that payment from then on (so it stands in for the history's row
  * of it), with what the payment cost. A list without that link is unchanged.
  */
-export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid: { tx: string; fee: string; explorer: string | null; at: number }): ChainMoveRecord[] {
+export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid: { tx: string; fee: string; explorer: string | null; at: number; pending?: { blockhash: string } }): ChainMoveRecord[] {
   const r = list.find((x) => x.kind === 'link' && x.to === address);
   if (!r) return [...list];
   return withMove(
     list.filter((x) => x !== r),
-    { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at },
+    { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at, ...(paid.pending ? { pending: paid.pending } : {}) },
   );
+}
+
+/**
+ * A link whose payment surely went nowhere: it holds nothing and never will,
+ * so it leaves the list. One already under its payment stays.
+ */
+export function linkUnsent(list: readonly ChainMoveRecord[], address: string): ChainMoveRecord[] {
+  return list.filter((x) => !(x.kind === 'link' && x.to === address && x.tx === address));
 }
 
 /** A link marked claimed or taken back (it may be dropped from then on, like any move). */
@@ -188,7 +199,10 @@ const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back'>): string {
   if (r.kind === 'cashout') return 'The amount and the address are public. That it came from you is not.';
-  if (r.kind === 'link') return "Paying the link showed the link's one-time account on chain, never yours.";
+  if (r.kind === 'link')
+    return r.chain === 'solana'
+      ? "Your private account and the link's one-time account show on chain. The amount and the token do not."
+      : "Paying the link showed the link's one-time account on chain, never yours.";
   if (r.kind === 'claim') {
     if (r.back) return 'Taking it back moved it into your private account. The link is empty now.';
     return r.chain === 'solana'

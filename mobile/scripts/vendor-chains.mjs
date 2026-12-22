@@ -38,6 +38,26 @@ const pureX25519 = {
   },
 };
 
+/**
+ * The SDK's guarded relayed send (build, sign, hand to Gloam's relay, wait,
+ * resend one that dropped), exported for the page. The SDK only pays addresses
+ * in the registry with it; a claim link's one-time account has no record there
+ * and is paid by its shielded address, as gloam.trade pays one. Nothing in the
+ * SDK changes but the export.
+ */
+let relayedExported = false;
+const relayedSend = {
+  name: 'sdk-relayed-send',
+  setup(b) {
+    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]solana\.js$/ }, (args) => {
+      const src = readFileSync(args.path, 'utf8');
+      if (!src.includes('async function relayed(account, input, what, build)')) throw new Error('vendor-chains: @gloamtrade/sdk changed its relayed send; check the Solana claim links');
+      relayedExported = true;
+      return { contents: `${src}\nexport { relayed as solanaRelayedSend };\n`, loader: 'js' };
+    });
+  },
+};
+
 const out = await build({
   entryPoints: [join(here, 'chains', 'entry.mjs')],
   bundle: true,
@@ -50,12 +70,13 @@ const out = await build({
   conditions: ['browser', 'import'],
   // import.meta.url only names the hasher's WebAssembly file, which comes inlined instead.
   define: { 'process.env.NODE_ENV': '"production"', global: 'globalThis', 'import.meta.url': '"https://www.gloam.trade/"' },
-  plugins: [pureX25519],
+  plugins: [pureX25519, relayedSend],
   alias: { '@lightprotocol/hasher.rs': join(here, 'chains', 'hasher.mjs') },
   loader: { '.wasm': 'binary' },
   logLevel: 'warning',
 });
 if (!patched) throw new Error('vendor-chains: the X25519 patch found nothing to change in @heliuslabs/spr');
+if (!relayedExported) throw new Error('vendor-chains: @gloamtrade/sdk/solana was not found where its relayed send is exported');
 const code = out.outputFiles[0].text;
 const sha = createHash('sha256').update(code).digest('hex');
 const sdk = version('@gloamtrade/sdk');

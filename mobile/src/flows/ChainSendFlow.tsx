@@ -37,7 +37,7 @@ import { networkNamed } from '@/data/networks';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
-import { linkPaid, type ChainMoveRecord } from '@/money/chains/moves';
+import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -78,9 +78,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const [firstPayment, setFirstPayment] = useState(false);
   const [denied, setDenied] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
-  // Starknet only: send as a claim link instead of to an account.
+  // Send as a claim link instead of to an account.
   const [asLink, setAsLink] = useState(false);
-  const linkable = !solana && mode === 'send';
+  const linkable = mode === 'send';
   const link = linkable && asLink;
 
   // Starknet: Gloam's relay sends every move and takes its fee from the private balance.
@@ -108,7 +108,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   }, [account.id, solana]);
 
   const fee = solana ? 0n : (relay?.fee ?? 0n);
-  // A link pays three of Gloam's fees: its open, the payment into it, and the claimer's move.
+  // A Starknet link pays three of Gloam's fees: its open, the payment into it, and the claimer's move. Solana's are free.
   const fees = link ? 3n * fee : fee;
   const spendable = balance > fees ? balance - fees : 0n;
   const value = parseUnits(amount, asset.decimals);
@@ -171,7 +171,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     }
     setProblem(null);
     setStep('sending');
-    if (link) return void sendLink(value);
+    if (link) return void (solana ? sendSolanaLink(value) : sendLink(value));
     try {
       let r: Result;
       let kept: ChainMoveRecord;
@@ -259,6 +259,49 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     }
   };
 
+  /** The same on Solana: made, sealed away here, then paid. One that surely never went out leaves the list again. */
+  const sendSolanaLink = async (v: bigint) => {
+    try {
+      const made = await chains.act(account.id, () => engine.solana.linkStart(account.id, asset.id, v), false);
+      const kept: ChainMoveRecord = {
+        v: 1,
+        chain: 'solana',
+        tx: made.address,
+        kind: 'link',
+        asset: asset.id,
+        amount: v.toString(),
+        got: v.toString(),
+        fee: '0',
+        to: made.address,
+        at: landedAt(),
+        explorer: null,
+        usd: null,
+        link: made.url,
+      };
+      try {
+        await chains.remember(account.id, kept);
+      } catch {
+        throw new Error('This phone couldn’t keep the link, so nothing was sent.');
+      }
+      const got = await chains.act(account.id, () => engine.solana.linkGo(account.id, made.url));
+      if (got.state === 'not_sent') {
+        await chains.edit(account.id, (l) => linkUnsent(l, made.address)).catch(() => {});
+        throw new Error(got.message);
+      }
+      const pending = got.state !== 'landed';
+      const paid = { tx: got.signature, fee: '0', explorer: got.explorer, at: landedAt(), ...(pending ? { pending: { blockhash: got.blockhash } } : {}) };
+      await chains.edit(account.id, (l) => linkPaid(l, made.address, paid)).catch(() => {});
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setResult({ explorer: got.explorer, pending, link: made.url });
+      setStep('done');
+    } catch (e) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      const message = e instanceof Error ? e.message : String(e);
+      setProblem(message);
+      setStep(/may still go through/i.test(message) ? 'unsure' : 'review');
+    }
+  };
+
   const logo = networkNamed(net).logo;
   const shown = value ? `${unitsText(value, asset.decimals, asset.stable)} ${asset.symbol}` : `0 ${asset.symbol}`;
   const title = mode === 'send' ? 'Send' : 'Cash out';
@@ -269,7 +312,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
           <Seal done size={76} />
           <T size={14} tone="soft">
-            {result.link ? 'Link ready' : result.pending ? 'Sent, confirming' : 'Sent'}
+            {result.link && !result.pending ? 'Link ready' : result.pending ? 'Sent, confirming' : 'Sent'}
           </T>
           <T size={44} weight="light">
             {hidden ? '••••' : shown}
@@ -318,7 +361,10 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
 
   if (step === 'review' || step === 'sending') {
     const rows: [string, string][] = [['Network', net]];
-    if (link) {
+    if (link && solana) {
+      rows.push(['They get', shown]);
+      rows.push(['Fee', 'Free']);
+    } else if (link) {
       rows.push(['They get', shown]);
       rows.push(['Fees', `${unitsText(fees, asset.decimals, asset.stable)} ${asset.symbol}`]);
       rows.push(['You pay', `${unitsText((value ?? 0n) + fees, asset.decimals, asset.stable)} ${asset.symbol}`]);
@@ -383,7 +429,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             marginVertical: 16,
             paddingHorizontal: 12,
           }}>
-          {link
+          {link && solana
+            ? 'Anyone with the link can claim it. Your private account and the link’s one-time account show on chain. The amount and token do not.'
+            : link
             ? 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
             : mode === 'cashout'
             ? 'The amount and address are public. That it came from you is not.'
