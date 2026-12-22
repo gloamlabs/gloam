@@ -21,8 +21,9 @@
  * Read only: eth_getLogs with the wallet as an indexed topic, receipts, two
  * vault reads and a block's time. Both of a network's vaults are read (the new
  * one and the one it moved from). Without the copy the chain read goes as far
- * back as the memo board's (a week, three days on Base, a day on BNB Chain).
- * The wallet goes nowhere but the network's own RPC.
+ * back as the memo board's (a week, three days on Base and BNB Chain).
+ * The wallet goes nowhere but the network's own RPC; on BNB Chain, where old
+ * logs come through gloam.trade's proxy, a read names only the vault.
  */
 import { createPublicClient, fallback, getAddress, http, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
 
@@ -30,6 +31,7 @@ import type { Coin, Move } from '@/data/mock';
 
 import { usdOf } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork } from './config';
+import { logClient, logParallel } from './logReads';
 
 const SHIELDED = parseAbiItem('event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)');
 const UNSHIELDED = parseAbiItem('event Unshielded(bytes32 indexed nullifier, address indexed asset, address indexed to, uint256 amount)');
@@ -263,16 +265,20 @@ async function readVault(c: PublicClient, net: MoneyNetwork, pool: Address, depl
   for (let start = from; start <= head; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > head ? head : start + net.logSpan - 1n]);
   const ins: Log[] = [];
   const outs: Log[] = [];
-  for (let i = 0; i < ranges.length; i += PARALLEL) {
+  const many = logParallel(net, PARALLEL);
+  // Where Gloam's proxy may answer, the read names only the vault and the wallet's rows are picked here.
+  const named = !net.oldLogs;
+  const isMe = (v: unknown) => typeof v === 'string' && v.toLowerCase() === wallet.toLowerCase();
+  for (let i = 0; i < ranges.length; i += many) {
     const part = await Promise.all(
-      ranges.slice(i, i + PARALLEL).map(async ([a, b]) => [
-        await logsIn(c, (x, y) => c.getLogs({ address: pool, event: SHIELDED, args: { from: wallet }, fromBlock: x, toBlock: y }) as unknown as Promise<Log[]>, a, b),
-        await logsIn(c, (x, y) => c.getLogs({ address: pool, event: UNSHIELDED, args: { to: wallet }, fromBlock: x, toBlock: y }) as unknown as Promise<Log[]>, a, b),
+      ranges.slice(i, i + many).map(async ([a, b]) => [
+        await logsIn(c, (x, y) => logClient(net, c, a, head).getLogs({ address: pool, event: SHIELDED, ...(named ? { args: { from: wallet } } : {}), fromBlock: x, toBlock: y }) as unknown as Promise<Log[]>, a, b),
+        await logsIn(c, (x, y) => logClient(net, c, a, head).getLogs({ address: pool, event: UNSHIELDED, ...(named ? { args: { to: wallet } } : {}), fromBlock: x, toBlock: y }) as unknown as Promise<Log[]>, a, b),
       ]),
     );
     for (const [i2, o2] of part) {
-      ins.push(...i2!);
-      outs.push(...o2!);
+      ins.push(...i2!.filter((l) => named || isMe(l.args.from)));
+      outs.push(...o2!.filter((l) => named || isMe(l.args.to)));
     }
   }
   const kept = [...(found.get(slot) ?? [])];

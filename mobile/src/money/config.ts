@@ -75,8 +75,10 @@ export type MoneyNetwork = {
   memo: MemoBoard | null;
   /** Blocks per log query on the memo board (a range the node refuses is split). */
   logSpan: bigint;
-  /** How far back the first memo-board read goes, in seconds (BNB Chain's public RPCs keep about a day of logs). */
+  /** How far back the first memo-board read goes, in seconds. */
   lookbackSec: number;
+  /** Where the public RPCs drop old logs: ranges starting more than `recent` blocks back are read through gloam.trade's proxy (./logReads). */
+  oldLogs?: { recent: bigint };
 };
 
 const WEEK = 7 * 24 * 3600;
@@ -229,9 +231,10 @@ export const MONEY_NETWORKS: MoneyNetwork[] = [
     ],
     priced: [nativeOf('BNB', 'binancecoin')],
     memo: { address: '0xb692c86B13f65a123f45cF9A21580b2dDC7B8a79', deployBlock: 134_431_743n },
-    // publicnode answers 10,000 blocks of logs a query on BNB Chain.
-    logSpan: 10_000n,
-    lookbackSec: 24 * 3600,
+    // gloam.trade's proxy answers 5,000 blocks of logs a query; publicnode keeps about 9,000 blocks of them.
+    logSpan: 5_000n,
+    lookbackSec: 3 * 24 * 3600,
+    oldLogs: { recent: 8_000n },
   },
 ];
 

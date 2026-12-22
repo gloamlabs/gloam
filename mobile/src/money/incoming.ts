@@ -21,7 +21,8 @@
  * names.
  *
  * Read only: eth_getLogs and eth_call. Each network is read from where the
- * last read stopped, the first read a week back (a day on BNB Chain).
+ * last read stopped, the first read a week back (three days on Base and BNB
+ * Chain, whose older logs come through gloam.trade's proxy: ./logReads).
  */
 import { readPaymentPart, type PaymentPart } from './prover/multiNote.generated';
 
@@ -33,6 +34,7 @@ import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { createPublicClient, fallback, http, type Hex, type PublicClient } from 'viem';
 
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
+import { logClient, logParallel } from './logReads';
 import { b64urlDecode } from './names';
 import type { BackupIdentity } from './recovery';
 
@@ -259,7 +261,7 @@ function clientFor(net: MoneyNetwork): PublicClient {
   return createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 15_000, retryCount: 1 }))) }) as PublicClient;
 }
 
-/** The first block to read: a week back (a day on BNB Chain) from the head, never before the board existed. */
+/** The first block to read: the network's lookback from the head, never before the board existed. */
 async function startBlock(c: PublicClient, net: MoneyNetwork, head: bigint): Promise<bigint> {
   const board = net.memo!.deployBlock;
   const probe = head > 10_000n ? head - 10_000n : 0n;
@@ -307,8 +309,9 @@ export async function scanIncoming(
         for (let start = from; start <= head; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > head ? head : start + net.logSpan - 1n]);
         // A few ranges at a time: quicker than one by one, gentler on public RPCs than all at once.
         const logs: MemoLog[] = [];
-        for (let i = 0; i < ranges.length; i += PARALLEL) {
-          const part = await Promise.all(ranges.slice(i, i + PARALLEL).map(([a, b]) => memoLogs(c, net.memo!.address, a, b)));
+        const many = logParallel(net, PARALLEL);
+        for (let i = 0; i < ranges.length; i += many) {
+          const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
           logs.push(...part.flat());
         }
         for (const log of logs) {
