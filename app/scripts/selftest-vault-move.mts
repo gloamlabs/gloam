@@ -14,14 +14,18 @@
  *    a received payment, change, a claimed link, a swap output, in the new vault or the old one,
  *    each from its own vault's tree, each tree read once, nothing read when no note needs it,
  *    nothing written but the leaf index, and a note not in its tree yet left waiting
+ *  - the router with an exit (moveRouter2): off while it is null (no exit key anywhere, the first
+ *    router's call); once set, a move names the fresh note's exit key and keeps it on the note; a move
+ *    whose money waits at its escrow is finished when the new vault takes it, and otherwise held for
+ *    its exit, never retired
  * Run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-vault-move.mts
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { IncrementalMerkleTreePoseidon, makeBoundNotePoseidon, moveAmount } from "@gloamtrade/sdk";
+import { IncrementalMerkleTreePoseidon, makeBoundNotePoseidon, moveAmount, moveExitAccount } from "@gloamtrade/sdk";
 import type { Address, Hex } from "viem";
 import type { LocalNote } from "../src/lib/shield";
-import type { MoveEscrowKey, VaultMove } from "@gloamtrade/sdk";
+import type { MoveEscrowKey, MoveEscrowState, VaultMove } from "@gloamtrade/sdk";
 import type { NotePatch, MoveEnv, MoveItem, MoveStatus } from "../src/lib/vaultMove";
 
 const { moveOne, moveAll, oldVaultNotes, oldVaultBusy, moveTotals, confirmNoteLeaves, MoveSendError } = await import("../src/lib/vaultMove");
@@ -46,6 +50,8 @@ const net = {
   pool: NEW,
   legacyVault: { pool: OLD, deployBlock: 1n, proofSystem: "groth16" as const },
   moveRouter: ROUTER,
+  // the router with an exit is not deployed: every move here goes through ROUTER, as before
+  moveRouter2: null as Address | null,
   proofSystem: "pq" as const,
 };
 
@@ -81,6 +87,8 @@ function world(notes: LocalNote[], opts: Partial<{
   send: (log: string[]) => Promise<Hex>;
   wait: "success" | "reverted" | Error;
   escrowHolds: boolean | null;
+  /** The router with an exit: what readMoveEscrow says (null: unread). */
+  state: Pick<MoveEscrowState, "exitable" | "finishable"> | null;
 }> = {}) {
   const store = new Map(notes.map((x) => [x.id, { ...x }]));
   const spent = opts.spent ?? new Set<string>();
@@ -116,6 +124,14 @@ function world(notes: LocalNote[], opts: Partial<{
       return `0x${k.commitment.slice(-40)}` as Address;
     },
     escrowHolds: async () => opts.escrowHolds ?? false,
+    ...(opts.state !== undefined
+      ? {
+          escrowState: async (k: MoveEscrowKey): Promise<MoveEscrowState | null> =>
+            opts.state
+              ? { ...opts.state, escrow: `0x${k.commitment.slice(-40)}` as Address, spent: true, opened: false, held: opts.state.exitable ? k.amountOut : 0n }
+              : null,
+        }
+      : {}),
     proveUnshield: async () => {
       proofs++;
       log.push("prove-unshield");
@@ -557,8 +573,81 @@ const fresh = (w: { store: Map<string, LocalNote> }) => [...w.store.values()].fi
   eq([await confirmNoteLeaves(stray.env), stray.reads.new, stray.reads.old], [false, 0, 0], "a note in a vault this network doesn't use is left alone");
 }
 
+// ------------------------------------------------------------------ the router with an exit
+const ROUTER2: Address = "0x6666666666666666666666666666666666666666";
+const net2 = { ...net, moveRouter2: ROUTER2 };
+{
+  // off: no router2, so no exit key anywhere and the first router's call, byte for byte
+  const a = await oldNote("v1", 1_000_000n);
+  const w = world([a]);
+  await moveOne(w.env, a, 50);
+  eq([w.calls[0]!.to, w.calls[0]!.args.length], [ROUTER, 2], "with no router2 the move is the first router's (spend, deposit)");
+  eq("exitKey" in w.escrows[0]!, false, "its escrow is asked with no exit key");
+  eq(fresh(w)[0]!.vaultMove, undefined, "and its fresh note keeps no exit details");
+}
+{
+  // on: a move names the fresh note's exit key, and keeps it on the note
+  const a = await oldNote("v2", 1_000_000n);
+  const w = world([a]);
+  const r = await moveOne({ ...w.env, net: net2 }, a, 50);
+  eq(r.status, "done", "a move through router2 lands");
+  const f = fresh(w)[0]!;
+  const key = moveExitAccount(f.secret).address;
+  eq([w.calls[0]!.to, w.calls[0]!.args.length, w.calls[0]!.args[2]], [ROUTER2, 3, key], "router2's migrate(spend, deposit, exitKey), the key from the fresh note's secret");
+  eq(w.escrows[0]!.exitKey, key, "its escrow is asked with that key");
+  eq(f.vaultMove, { router: ROUTER2, amountIn: "1000000", exitKey: key }, "the fresh note keeps the router, the amount in and the exit key");
+}
+{
+  // a v2 move whose unshield landed alone
+  const a = await oldNote("v2-alone", 1_000_000n);
+  const w = world([a], { send: async () => { throw new MoveSendError("Could not reach the relay.", true); } });
+  await moveOne({ ...w.env, net: net2 }, a, 50);
+  const pending = fresh(w)[0]!;
+  ok(pending.sweepPending && pending.vaultMove?.exitKey, "a lost v2 send leaves its fresh note waiting, with its exit key");
+  const spentNow = () => new Set([a.nullifier!.toLowerCase()]);
+
+  // the new vault takes it: finished into the same note through router2, naming the same key
+  const w2 = world([...w.store.values()], { spent: spentNow(), state: { exitable: true, finishable: true } });
+  const r2 = await moveOne({ ...w2.env, net: net2 }, w2.store.get("v2-alone")!, 50);
+  eq(r2.status, "done", "finished when the new vault takes it");
+  eq([w2.calls[0]!.to, w2.calls[0]!.args[0].proof, w2.calls[0]!.args[2]], [ROUTER2, "0x", pending.vaultMove!.exitKey], "through router2, no old-note proof, the same exit key");
+
+  // the new vault refuses it now: held for the exit, never retired, nothing sent
+  const w3 = world([...w.store.values()], { spent: spentNow(), state: { exitable: true, finishable: true }, limit: "The new vault is full for USDG." });
+  const r3 = await moveOne({ ...w3.env, net: net2 }, w3.store.get("v2-alone")!, 50);
+  eq([r3.status, r3.exitable, w3.sends], ["held", pending.id, 0], "the new vault refuses it: held, with its exit, nothing sent");
+  ok(r3.reason?.includes("full") && r3.reason.includes("take it out"), "the reason says why and that it can be taken out");
+  eq([w3.store.get("v2-alone")!.status, w3.store.get(pending.id)!.sweepPending], ["open", true], "the old note is not retired and the fresh note keeps waiting");
+
+  // the escrow holds less than the note: only the exit can take it
+  const w4 = world([...w.store.values()], { spent: spentNow(), state: { exitable: true, finishable: false } });
+  const r4 = await moveOne({ ...w4.env, net: net2 }, w4.store.get("v2-alone")!, 50);
+  eq([r4.status, r4.exitable, w4.sends, w4.proofs], ["held", pending.id, 0, 0], "short of the note: held for the exit, nothing proved or sent");
+
+  // finishing reverts (someone took the commitment): held for the exit
+  const w5 = world([...w.store.values()], { spent: spentNow(), state: { exitable: true, finishable: true }, wait: "reverted" });
+  const r5 = await moveOne({ ...w5.env, net: net2 }, w5.store.get("v2-alone")!, 50);
+  eq([r5.status, r5.exitable], ["held", pending.id], "a finish that reverts is held for the exit");
+  eq(w5.store.get("v2-alone")!.status, "open", "and the old note stays");
+
+  // the escrow can't be read: held, nothing retired
+  const w6 = world([...w.store.values()], { spent: spentNow(), state: null });
+  const r6 = await moveOne({ ...w6.env, net: net2 }, w6.store.get("v2-alone")!, 50);
+  eq([r6.status, w6.store.get("v2-alone")!.status], ["held", "open"], "an escrow that can't be read holds the move, nothing retired");
+
+  // nothing waits (opened by the move or an exit): retired as before
+  const w7 = world([...w.store.values()], { spent: spentNow(), state: { exitable: false, finishable: false } });
+  const r7 = await moveOne({ ...w7.env, net: net2 }, w7.store.get("v2-alone")!, 50);
+  eq([r7.status, w7.sends], ["retired", 0], "nothing waiting at the escrow: retired, nothing sent");
+
+  // without escrowState, escrowHolds stands in
+  const w8 = world([...w.store.values()], { spent: spentNow(), escrowHolds: true, limit: "The new vault is full for USDG." });
+  const r8 = await moveOne({ ...w8.env, net: net2 }, w8.store.get("v2-alone")!, 50);
+  eq([r8.status, r8.exitable], ["held", pending.id], "escrowHolds stands in for escrowState");
+}
+
 // ------------------------------------------------------------------ copy
-const lib = readFileSync(new URL("../src/lib/vaultMove.ts", import.meta.url), "utf8") + readFileSync(new URL("../src/lib/vaultMoveApp.ts", import.meta.url), "utf8");
+const lib = ["vaultMove.ts", "vaultMoveApp.ts", "vaultMoveExit.ts"].map((f) => readFileSync(new URL(`../src/lib/${f}`, import.meta.url), "utf8")).join("\n");
 const strings = [...lib.matchAll(/"([^"\n]{12,})"/g)].map((m) => m[1]!).filter((s) => /\s/.test(s));
 ok(strings.length > 5, "the copy is read");
 ok(strings.every((s) => !s.includes("—")), "no em dash in the copy");

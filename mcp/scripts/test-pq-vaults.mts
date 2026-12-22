@@ -273,6 +273,7 @@ test("the switch: a network with a new vault uses it, keeps the old one, and GLO
   assert.equal(rh.proofSystem, "pq");
   assert.deepEqual(rh.legacyVault, { pool: OLD, deployBlock: RH.deployBlock });
   assert.equal(rh.moveRouter, ROUTER);
+  assert.equal(rh.moveRouter2, null, "no move router with an exit: moves go through the first router, as before");
 
   const old = networks.oldVaultNetwork(rh)!;
   assert.equal(old.pool, OLD);
@@ -401,6 +402,7 @@ test("gloam_info names each network's proofs and, on a moved one, its old vault 
   assert.equal(rh.proofs, "post-quantum (hash-based)");
   assert.equal(rh.oldVault, OLD);
   assert.equal(rh.moveRouter, ROUTER);
+  assert.equal(rh.moveRouterWithExit, undefined, "no move router with an exit named while there is none");
   assert.ok(info.tools.some((t: string) => t.startsWith("gloam_move_to_new_vault")));
   const plain = info.networks.find((n: { key: string; oldVault?: string }) => n.key === "ethereum"); // Ethereum Sepolia: not moved
   assert.equal(plain.proofs, "Groth16");
@@ -444,8 +446,11 @@ test("move: every old-vault note moves whole to a fresh note in the new vault, t
   assert.equal(fresh.movedFrom!.nullifier, a.nullifier);
   assert.ok(chain.newSeen.has(lc(fresh.commitment)));
 
-  // two moves, each through the router with both proofs
+  // two moves, each through the first router with both proofs, and no exit key (it has no exit)
   assert.equal(chain.sent.length, 2);
+  for (const s of chain.sent) assert.equal(s.call.args.length, 2);
+  assert.equal(fresh.movedFrom!.exitKey, undefined);
+  assert.equal(fresh.movedFrom!.router, undefined);
   for (const s of chain.sent) assert.equal(s.chainId, RH.chainId);
   assert.ok(used.some((u) => u.circuit === "unshield" && u.system === "groth16" && lc(u.pool) === lc(OLD)), "the old note's unshield is Groth16, for the old vault");
   assert.ok(used.some((u) => u.circuit === "shield" && u.system === "pq" && lc(u.pool) === lc(NEW)), "the new note's shield is post-quantum, for the new vault");
@@ -560,6 +565,9 @@ test("move: the wallet when no relay is set, nothing without either, and plain a
 
   const tempo = await bare("gloam_move_to_new_vault", { network: "tempo" });
   assert.equal(tempo.status, "not_open");
+  // no move router with an exit anywhere in this table: nothing to take out, nothing read
+  const exit = await bare("gloam_move_exit", { network: "robinhood", note: "n-nope" });
+  assert.equal(exit.status, "not_open");
   assert.match(tempo.message, /Moving is not open on Tempo testnet yet/);
   const other = networks.NETWORK_KEYS.find((k) => !["robinhood", "tempo", "robinhood-mainnet"].includes(k))!;
   assert.equal((await bare("gloam_move_to_new_vault", { network: other })).status, "nothing_to_move");

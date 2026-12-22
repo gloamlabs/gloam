@@ -81,6 +81,7 @@ import {
   createWalletClient,
   encodeFunctionData,
   keccak256,
+  recoverAddress,
   type Address,
   type Hex,
   type PublicClient,
@@ -152,7 +153,7 @@ import {
   senderSharePct,
 } from "@/lib/relay/spendCap";
 import { GAS_STATION_CHAIN_ID, GAS_STATION_FACTORY, gasStationAbi, gasStationFactoryAbi, readStationState } from "@/lib/gasStation";
-import { PQ_PROOF_MAX_BYTES, PROOF_STAGE_ABI, PROOF_STAGE_NOT_READY_MESSAGE, SHORT_ADDRESS_STORES, SHORT_ADDRESS_STORE, VAULT_MOVE_ROUTER_ABI, isPostQuantumReceiveTag, proofPartAddress, proofStageReady, remainingWrites, shortAddressKeyBytes, shortReceiveTag, stagePlan, swapStagePlan, writtenParts, type MoveDeposit, type MoveSpend, type ProofSystem, type StagePlan } from "@gloamtrade/sdk";
+import { PQ_PROOF_MAX_BYTES, PROOF_STAGE_ABI, PROOF_STAGE_NOT_READY_MESSAGE, SHORT_ADDRESS_STORES, SHORT_ADDRESS_STORE, VAULT_MOVE_ROUTER_ABI, VAULT_MOVE_ROUTER2_ABI, moveExitDigest, moveExitRecipientProblem, isPostQuantumReceiveTag, proofPartAddress, proofStageReady, remainingWrites, shortAddressKeyBytes, shortReceiveTag, stagePlan, swapStagePlan, writtenParts, type MoveDeposit, type MoveExitKey, type MoveSpend, type ProofSystem, type StagePlan } from "@gloamtrade/sdk";
 import { PQ_VERIFY_GAS, movedToPq, oldVaultNetwork } from "@/lib/pqVaults";
 import { GAS_OVER_CAP_MESSAGE, fitsTxGasCap, padGasFor } from "@/lib/relay/txGasCap";
 import {
@@ -329,6 +330,14 @@ const swapV3CallAbi = [
 /** The move router's call (GloamVaultMigrate), with the errors both vaults can bubble up through it. */
 const moveCallAbi = [
   ...VAULT_MOVE_ROUTER_ABI,
+  ...POOL_ERRORS,
+  { type: "error" as const, name: "OverDepositLimit", inputs: [] },
+  { type: "error" as const, name: "FeeOnTransferNotSupported", inputs: [] },
+] as const;
+
+/** The move router with an exit (GloamVaultMigrate2): migrate with the move's exit key, and exit. */
+const move2CallAbi = [
+  ...VAULT_MOVE_ROUTER2_ABI,
   ...POOL_ERRORS,
   { type: "error" as const, name: "OverDepositLimit", inputs: [] },
   { type: "error" as const, name: "FeeOnTransferNotSupported", inputs: [] },
@@ -827,6 +836,8 @@ const SEND_GAS_MOST: Partial<Record<Call["kind"], bigint>> = {
   swap: 2_600_000n,
   swapV3: 2_600_000n,
   swapExit: 400_000n,
+  // a move's exit: the escrow's CREATE2 deploy and one token transfer, as a swap's exit
+  moveExit: 400_000n,
   // a cash out, a registry write and a token pull: about 450k
   nameClaim: 1_200_000n,
   // a cash out, a token, its pool and seed, and the first buy: 1.0 to 1.2M on a fork
@@ -837,6 +848,7 @@ const SEND_GAS_MOST: Partial<Record<Call["kind"], bigint>> = {
   // a move to the post-quantum vault: an old-vault cash out (Groth16, ~0.4M with the
   // tree) and a new-vault deposit whose proof check is hash-based (a few million gas)
   move: 12_000_000n,
+  move2: 12_000_000n,
   // a short address's keys written: 1,249 bytes of code, about 335k on a fork of Base
   address: 600_000n,
 };
@@ -902,6 +914,8 @@ export type Call =
   | { kind: "montraBuy"; launcher: Address; args: readonly [MontraSpend, MontraBuy, MontraRefund, Address, bigint] }
   | { kind: "montraExit"; launcher: Address; args: readonly [Address, MontraEscrowKey, Address, Hex] }
   | { kind: "move"; router: Address; args: MoveArgs }
+  | { kind: "move2"; router: Address; args: readonly [MoveSpend, MoveDeposit, Address] }
+  | { kind: "moveExit"; router: Address; escrow: Address; args: readonly [MoveExitKey, Address, Hex] }
   | { kind: "address"; stage: Address; args: readonly [Hex] };
 
 /** router.migrate(unshieldProof, root, nullifier, asset, amount, newCommitment, newAmount, shieldProof) */
@@ -910,6 +924,7 @@ type MoveArgs = readonly [MoveSpend, MoveDeposit];
 /** Public addresses a call pays out to: a cash out's and a swap exit's. */
 function publicRecipients(call: Call): Address[] {
   if (call.kind === "swapExit" || call.kind === "montraExit") return [call.args[2]];
+  if (call.kind === "moveExit") return [call.args[1]];
   // a private launch or buy pays its fresh address (the tokens, and the rest of the note)
   if (call.kind === "montraLaunch") return [call.args[2]];
   if (call.kind === "montraBuy") return [call.args[1].to];
@@ -921,6 +936,7 @@ function payoutAsset(call: Call): Address | null {
   if (call.kind === "unshield") return call.args[3];
   if (call.kind === "montraLaunch" || call.kind === "montraBuy") return call.args[0].asset;
   if (call.kind === "montraExit") return call.args[0];
+  if (call.kind === "moveExit") return call.args[0].asset;
   return call.kind === "swapExit" ? call.args[0] : null;
 }
 
@@ -940,6 +956,8 @@ export async function screenCall(call: Call, net?: GloamNetwork): Promise<void> 
   const sender =
     call.kind === "swapExit"
       ? escrowAddress(call.router, call.args[0], call.args[1])
+      : call.kind === "moveExit"
+        ? call.escrow
       : call.kind === "montraExit"
         ? montraEscrowAddress(call.launcher, call.args[0], call.args[1])
         : call.kind === "montraLaunch" || call.kind === "montraBuy"
@@ -1075,6 +1093,10 @@ function callTx(net: GloamNetwork, call: Call): { to: Address; data: Hex } | nul
       return { to: call.launcher, data: encodeFunctionData({ abi: montraCallAbi, functionName: "buy", args: call.args }) };
     case "move":
       return { to: call.router, data: encodeFunctionData({ abi: moveCallAbi, functionName: "migrate", args: call.args }) };
+    case "move2":
+      return { to: call.router, data: encodeFunctionData({ abi: move2CallAbi, functionName: "migrate", args: call.args }) };
+    case "moveExit":
+      return { to: call.router, data: encodeFunctionData({ abi: move2CallAbi, functionName: "exit", args: call.args }) };
     default:
       return null;
   }
@@ -1326,6 +1348,10 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         return pub.estimateContractGas({ address: call.launcher, abi: montraCallAbi, functionName: "exit", args: call.args, account });
       case "move":
         return pub.estimateContractGas({ address: call.router, abi: moveCallAbi, functionName: "migrate", args: call.args, account });
+      case "move2":
+        return pub.estimateContractGas({ address: call.router, abi: move2CallAbi, functionName: "migrate", args: call.args, account });
+      case "moveExit":
+        return pub.estimateContractGas({ address: call.router, abi: move2CallAbi, functionName: "exit", args: call.args, account });
       case "address":
         return pub.estimateContractGas({ address: call.stage, abi: PROOF_STAGE_ABI, functionName: "stage", args: call.args, account });
     }
@@ -1366,6 +1392,10 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         return wallet.writeContract({ address: call.launcher, abi: montraCallAbi, functionName: "exit", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
       case "move":
         return wallet.writeContract({ address: call.router, abi: moveCallAbi, functionName: "migrate", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
+      case "move2":
+        return wallet.writeContract({ address: call.router, abi: move2CallAbi, functionName: "migrate", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
+      case "moveExit":
+        return wallet.writeContract({ address: call.router, abi: move2CallAbi, functionName: "exit", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
       case "address":
         return wallet.writeContract({ address: call.stage, abi: PROOF_STAGE_ABI, functionName: "stage", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
     }
@@ -1651,7 +1681,7 @@ function afterReply(task: () => Promise<void>): void {
  */
 async function submitSpend(
   net: GloamNetwork,
-  call: Extract<Call, { kind: "transfer" | "unshield" | "swap" | "swapV3" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit" | "move" }>,
+  call: Extract<Call, { kind: "transfer" | "unshield" | "swap" | "swapV3" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit" | "move" | "move2" | "moveExit" }>,
   opts: Pick<SubmitOpts, "afterDryRun" | "returning" | "onEnd" | "sender" | "screened" | "watchUntil" | "beforeBroadcast" | "landBy"> & {
     precheck?: () => Promise<void>;
     /** What the lock is on, the nullifier unless said. */
@@ -1666,7 +1696,13 @@ async function submitSpend(
   const nullifier =
     call.kind === "swapExit" || call.kind === "montraExit"
       ? call.args[1].nullifier
-      : isSwap || call.kind === "nameClaim" || call.kind === "montraLaunch" || call.kind === "montraBuy" || call.kind === "move"
+      : isSwap ||
+          call.kind === "nameClaim" ||
+          call.kind === "montraLaunch" ||
+          call.kind === "montraBuy" ||
+          call.kind === "move" ||
+          call.kind === "move2" ||
+          call.kind === "moveExit"
         ? call.args[0].nullifier
         : call.args[2];
   const key = inflightKey(net.chainId, lockOn ?? nullifier);
@@ -1796,7 +1832,7 @@ export async function relayTransfer(net: GloamNetwork, body: Record<string, unkn
 export function legacyNetwork(net: GloamNetwork): GloamNetwork {
   const old = net.legacyVault;
   if (!old) throw new RelayError("This network has no older vault.", 400, "network");
-  return { ...net, pool: old.pool, deployBlock: old.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null };
+  return { ...net, pool: old.pool, deployBlock: old.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
 }
 
 /**
@@ -1821,8 +1857,11 @@ export function jobNetwork(net: GloamNetwork, job: { pool?: string | null }): Gl
 }
 
 export const MOVE_OFF_MESSAGE = "Moving to the new vault is not open on this network yet.";
+export const MOVE_EXIT_OFF_MESSAGE = "A move with an exit is not open on this network yet.";
+export const MOVE_ROUTER_MESSAGE = "That is not this network's move router.";
 
 const MOVE_LANDED_MESSAGE = "This balance is already in the new vault.";
+const MOVE_ENDED_MESSAGE = "This move is over: it landed in the new vault, or its money was taken out.";
 
 /**
  * Moves one note from a network's old vault into its new one, in one router call
@@ -1837,10 +1876,22 @@ const MOVE_LANDED_MESSAGE = "This balance is already in the new vault.";
  * either the old note unspent at a root the old vault knows, or (a move whose
  * unshield landed alone, sent again with no old-note proof) the money waiting
  * at this move's escrow, unopened.
+ *
+ * A move that names an `exitKey` goes through the router with an exit (the
+ * network's moveRouter2, GloamVaultMigrate2), which takes the key as part of the
+ * escrow; refused while the network has none, or when it names another router.
+ * A move without one goes through moveRouter, as before.
  */
 export async function relayMove(net: GloamNetwork, body: Record<string, unknown>, sender?: Sender): Promise<Hex> {
-  const router = net.moveRouter;
-  if (!net.legacyVault || !router || !net.pool) throw new RelayError(MOVE_OFF_MESSAGE, 400, "move_off");
+  const withExit = body.exitKey !== undefined && body.exitKey !== null;
+  if (withExit && !net.moveRouter2) throw new RelayError(MOVE_EXIT_OFF_MESSAGE, 400, "move_off");
+  const router = withExit ? net.moveRouter2 : net.moveRouter;
+  if (!net.legacyVault || !router || !net.moveRouter || !net.pool) throw new RelayError(MOVE_OFF_MESSAGE, 400, "move_off");
+  if (withExit && body.router !== undefined && asAddress(body.router, "router").toLowerCase() !== router.toLowerCase()) {
+    throw new RelayError(MOVE_ROUTER_MESSAGE, 400, "move_router");
+  }
+  const exitKey = withExit ? asAddress(body.exitKey, "exit key") : null;
+  if (exitKey !== null && BigInt(exitKey) === 0n) throw new RelayError("Invalid exit key.");
   // "0x": finishing a move whose unshield already landed (the router skips a spent note's unshield)
   const finishing = body.unshieldProof === "0x";
   const unshieldProof = finishing ? ("0x" as Hex) : asProof(body.unshieldProof, "groth16");
@@ -1858,7 +1909,7 @@ export async function relayMove(net: GloamNetwork, body: Record<string, unknown>
   const deposit: MoveDeposit = { proof: shieldProof, commitment: newCommitment, amount: newAmount };
   return submitSpend(
     old,
-    { kind: "move", router, args: [spend, deposit] },
+    exitKey ? { kind: "move2", router, args: [spend, deposit, exitKey] } : { kind: "move", router, args: [spend, deposit] },
     {
       sender: () => sender,
       precheck: async () => {
@@ -1870,19 +1921,22 @@ export async function relayMove(net: GloamNetwork, body: Record<string, unknown>
         if (!spent) {
           if (finishing) throw new RelayError("Invalid proof.");
           await precheckSpend(old, root, nullifier);
-          const arrival = (await pub.readContract({ address: router, abi: VAULT_MOVE_ROUTER_ABI, functionName: "arrivalFor", args: [amount] })) as bigint;
+          const arrival = (await pub.readContract({ address: router, abi: exitKey ? VAULT_MOVE_ROUTER2_ABI : VAULT_MOVE_ROUTER_ABI, functionName: "arrivalFor", args: [amount] })) as bigint;
           if (arrival !== newAmount) throw new RelayError("The old vault's fee changed. Refresh and try again.", 409, "fee_changed");
           return;
         }
         // spent: only this move's own unshield, sent alone, leaves its money at the escrow
-        if (!(await escrowWaits(pub, router, spend, deposit))) {
+        if (!(await escrowWaits(pub, router, spend, deposit, exitKey))) {
           throw new RelayError(REVERT_MESSAGES.AlreadySpent, 409, "AlreadySpent");
         }
       },
     }
   ).catch((e: unknown) => {
-    // The router opens an escrow only in the move that makes its new note, so an opened one means this move landed.
-    if (e instanceof RelayError && e.code === "EscrowUsed") throw new RelayError(MOVE_LANDED_MESSAGE, 409, "DuplicateCommitment");
+    // The first router opens an escrow only in the move that makes its new note, so an opened one means this
+    // move landed. The router with an exit also opens it for an exit: the move is over either way.
+    if (e instanceof RelayError && e.code === "EscrowUsed") {
+      throw exitKey ? new RelayError(MOVE_ENDED_MESSAGE, 409, "EscrowUsed") : new RelayError(MOVE_LANDED_MESSAGE, 409, "DuplicateCommitment");
+    }
     throw e;
   });
 }
@@ -1891,14 +1945,30 @@ const moveBalanceAbi = [
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] },
 ] as const;
 
-/** Whether a move's escrow holds at least the new note's amount and has not been opened (an opened escrow has code). */
-async function escrowWaits(pub: ReturnType<typeof relayPublicClient>, router: Address, s: MoveSpend, d: MoveDeposit): Promise<boolean> {
-  const escrow = (await pub.readContract({
+/**
+ * A move's escrow (router.escrowFor): the first router's from the five fields, the
+ * router with an exit's with the move's exit key too.
+ */
+async function moveEscrowOf(pub: ReturnType<typeof relayPublicClient>, router: Address, s: Pick<MoveSpend, "nullifier" | "asset" | "amount">, d: Pick<MoveDeposit, "commitment" | "amount">, exitKey: Address | null): Promise<Address> {
+  if (exitKey) {
+    return (await pub.readContract({
+      address: router,
+      abi: VAULT_MOVE_ROUTER2_ABI,
+      functionName: "escrowFor",
+      args: [s.nullifier, s.asset, s.amount, d.commitment, d.amount, exitKey],
+    })) as Address;
+  }
+  return (await pub.readContract({
     address: router,
     abi: VAULT_MOVE_ROUTER_ABI,
     functionName: "escrowFor",
     args: [s.nullifier, s.asset, s.amount, d.commitment, d.amount],
   })) as Address;
+}
+
+/** Whether a move's escrow holds at least the new note's amount and has not been opened (an opened escrow has code). */
+async function escrowWaits(pub: ReturnType<typeof relayPublicClient>, router: Address, s: MoveSpend, d: MoveDeposit, exitKey: Address | null = null): Promise<boolean> {
+  const escrow = await moveEscrowOf(pub, router, s, d, exitKey);
   const code = await pub.getCode({ address: escrow });
   if (code && code !== "0x") return false;
   const held = /^0x0{40}$/i.test(s.asset)
@@ -2547,11 +2617,16 @@ function noteUsd(chainId: number, asset: Address, amount: bigint, ethUsd: number
  * transaction by its nullifier (lib/vaultSwapRun). A tab from before this asks with none:
  * it is refused, nothing moves, and its next load finishes the job.
  */
-async function assertEscrowPaid(net: GloamNetwork, unshieldTx: Hex | null, paid: { nullifier: Hex; asset: Address; escrow: Address; amount: bigint }): Promise<void> {
+async function assertEscrowPaid(
+  net: GloamNetwork,
+  unshieldTx: Hex | null,
+  paid: { nullifier: Hex; asset: Address; escrow: Address; amount: bigint },
+  what: "swap" | "move" = "swap"
+): Promise<void> {
   if (!unshieldTx) throw new RelayError("Refresh Gloam to finish this. Your money is safe.", 409, "unshield_tx");
   const receipt = await relayPublicClient(net).getTransactionReceipt({ hash: unshieldTx }).catch(() => null);
   if (!receipt || receipt.status !== "success" || !receiptPaysEscrow(receipt.logs, net.pool!, paid)) {
-    throw new RelayError("The vault's payment to this swap's escrow could not be found. Try again shortly.", 409, "unshield_tx");
+    throw new RelayError(`The vault's payment to this ${what}'s escrow could not be found. Try again shortly.`, 409, "unshield_tx");
   }
 }
 
@@ -2722,6 +2797,84 @@ export async function relayVaultSwapExit(moved: GloamNetwork, body: Record<strin
     onEnd: (status) => noteEnded(net, `exit|${escrow}`, status),
   });
 }
+
+/**
+ * Sends a move's waiting money to the address its exit key signed for, when the move
+ * can't land (GloamVaultMigrate2.exit): a move through the router with an exit whose
+ * old note's unshield landed alone. It pays a public address, so it takes the checks
+ * and screening of any cash out, and the router's own refusals (the escrow, either
+ * router, either vault, the asset, GloamProofStage) for the address and, on Tempo,
+ * the wallet it forwards to. The relay can't change the address: the signature names
+ * it, and the escrow key fixes the exit key. Refused unless the old note is spent,
+ * the escrow unopened and holding something, and its money came from this note's own
+ * unshield (`unshieldTx`), so a call that can only fail costs no gas.
+ */
+export async function relayMoveExit(net: GloamNetwork, body: Record<string, unknown>, sender?: Sender): Promise<Hex> {
+  const router = net.moveRouter2;
+  if (!net.legacyVault || !net.pool || !net.moveRouter || !router) throw new RelayError(MOVE_EXIT_OFF_MESSAGE, 400, "no_exit");
+  if (asAddress(body.router, "router").toLowerCase() !== router.toLowerCase()) throw new RelayError(MOVE_ROUTER_MESSAGE, 400, "move_router");
+  const k = (body.key ?? {}) as Record<string, unknown>;
+  const key: MoveExitKey = {
+    nullifier: asBytes32(k.nullifier, "nullifier"),
+    asset: asAddress(k.asset, "asset"),
+    amountIn: asAmount(k.amountIn),
+    commitment: asBytes32(k.commitment, "commitment"),
+    amountOut: asAmount(k.amountOut),
+    exitKey: asAddress(k.exitKey, "exit key"),
+  };
+  if (key.amountOut > key.amountIn) throw new RelayError("Invalid amount.");
+  const to = asAddress(body.to, "recipient");
+  if (typeof body.signature !== "string" || !/^0x[0-9a-fA-F]{130}$/.test(body.signature)) throw new RelayError("Invalid exit signature.");
+  const signature = body.signature as Hex;
+  const old = legacyNetwork(net);
+  const pub = relayPublicClient(net);
+  const escrow = await moveEscrowOf(pub, router, { nullifier: key.nullifier, asset: key.asset, amount: key.amountIn }, { commitment: key.commitment, amount: key.amountOut }, key.exitKey).catch(() => {
+    throw new RelayError("Could not read this move's escrow. Try again shortly.", 503, "check_failed");
+  });
+  // the router's own refusals, for the address and for the wallet a Tempo address forwards to
+  const stops = { escrow, router, from: old.pool!, to: net.pool, asset: key.asset };
+  const stopped = (a: Address) => moveExitRecipientProblem(a, stops) ?? (a.toLowerCase() === net.moveRouter!.toLowerCase() ? "That address is one of Gloam's contracts, not a wallet." : null);
+  const own = stopped(to);
+  if (own) throw new RelayError(own, 400, "vault_recipient");
+  await assertCashOutTargetResolved(net, to);
+  await assertNotSwapEscrow(net, to);
+  const receiver = await tempoPayoutReceiver(net, to).catch(() => {
+    throw new RelayError(TIP1022_UNRESOLVED_MESSAGE, 503, "check_failed");
+  });
+  const forwarded = receiver.toLowerCase() === to.toLowerCase() ? null : stopped(receiver);
+  if (forwarded) throw new RelayError(`That Tempo address forwards everything to ${receiver}. ${forwarded}`, 400, "vault_recipient");
+  // signed by this move's exit key, for this escrow and this address: anything else the router refuses (BadExit)
+  const signer = await recoverAddress({ hash: moveExitDigest(net.chainId, router, escrow, to), signature }).catch(() => null);
+  if (!signer || signer.toLowerCase() !== key.exitKey.toLowerCase()) throw new RelayError("Invalid exit signature.");
+  const unshieldTx = body.unshieldTx == null ? null : asBytes32(body.unshieldTx, "unshield transaction");
+  let waiting = 0n;
+  const precheck = async () => {
+    const [spent, code] = await Promise.all([
+      pub.readContract({ address: old.pool!, abi: relayPoolAbi, functionName: "spent", args: [key.nullifier] }),
+      pub.getCode({ address: escrow }),
+    ]);
+    // opened: the move landed or an exit already paid it
+    waiting = spent && !(code && code !== "0x") ? await heldAt(pub, key.asset, escrow) : 0n;
+    if (waiting === 0n) throw new RelayError("Nothing is waiting at this move's escrow.", 409, "nothing_waiting");
+    await assertEscrowPaid(old, unshieldTx, { nullifier: key.nullifier, asset: key.asset, escrow, amount: key.amountIn }, "move");
+    await assertNoteMayRetry(old, `exit|${escrow}`);
+  };
+  return submitSpend(old, { kind: "moveExit", router, escrow, args: [key, to, signature] }, {
+    precheck,
+    lockOn: escrow,
+    returning: () => true,
+    sender: () => sender,
+    afterDryRun: (gasLimit) => holdWaiting(old, key.asset, waiting, gasLimit),
+    onEnd: (status) => noteEnded(old, `exit|${escrow}`, status),
+  }).catch((e: unknown) => {
+    // the router's errors as a move's (REVERT_MESSAGES words them for a swap's exit)
+    if (e instanceof RelayError && e.code === "BadExit") throw new RelayError(MOVE_BAD_EXIT_MESSAGE, e.status, "BadExit");
+    if (e instanceof RelayError && e.code === "EscrowUsed") throw new RelayError(MOVE_ENDED_MESSAGE, 409, "EscrowUsed");
+    throw e;
+  });
+}
+
+const MOVE_BAD_EXIT_MESSAGE = "This exit can't go to that address, its signature doesn't match the move, or its money has already left.";
 
 /** The partner account behind a payment message sent with a key, and whether a Gloam admin approved it. */
 export type MemoPartner = { partner: string; approved: boolean };

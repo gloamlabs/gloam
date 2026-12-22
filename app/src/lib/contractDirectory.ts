@@ -296,6 +296,17 @@ function appRows(n: GloamNetwork): DirectoryRow[] {
         source: "app",
       });
     }
+    if (n.moveRouter2) {
+      rows.push({
+        role: "move_router",
+        name: "Move router with an exit",
+        contract: "GloamVaultMigrate2",
+        what: "The same move, and a way out: if a move's money waits at its escrow and can't land here, the key made for that move can send it to one address. No owner, no admin, no upgrade.",
+        address: getAddress(n.moveRouter2),
+        deployBlock: null,
+        source: "app",
+      });
+    }
   }
   // GloamProofStage serves every post-quantum vault: one that moved, or Arc, born post-quantum.
   if (n.proofSystem === "pq") {

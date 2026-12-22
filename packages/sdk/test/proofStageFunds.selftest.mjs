@@ -77,7 +77,19 @@ ok(!isProofStage(PQ_VAULTS[RH_MAINNET_CHAIN_ID].pool) && !isProofStage(null), "a
 
 const src = new URL("../src/", import.meta.url);
 const files = readdirSync(src).filter((f) => f.endsWith(".ts"));
-const ENCODERS = new Set(["PROOF_STAGE_ABI.stage", "PROOF_STAGE_ABI.stageMany", "PROOF_STAGE_ABI.forward", "vaultSwapV3Abi.swap", "vaultSwapV3Abi.exit", "vaultSwapAbi.swap", "VAULT_MOVE_ROUTER_ABI.migrate"]);
+// VAULT_MOVE_ROUTER2_ABI (the move router with an exit): migrate pays the new vault; exit pays the address the exit
+// key signed for, which buildVaultMoveExit and the router both refuse when it is the stage (test/vaultMove.selftest.mjs)
+const ENCODERS = new Set([
+  "PROOF_STAGE_ABI.stage",
+  "PROOF_STAGE_ABI.stageMany",
+  "PROOF_STAGE_ABI.forward",
+  "vaultSwapV3Abi.swap",
+  "vaultSwapV3Abi.exit",
+  "vaultSwapAbi.swap",
+  "VAULT_MOVE_ROUTER_ABI.migrate",
+  "VAULT_MOVE_ROUTER2_ABI.migrate",
+  "VAULT_MOVE_ROUTER2_ABI.exit",
+]);
 const seen = new Set();
 for (const f of files) {
   const text = readFileSync(new URL(f, src), "utf8");

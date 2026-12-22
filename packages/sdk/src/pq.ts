@@ -36,11 +36,19 @@ export type ProofSystem = "groth16" | "pq";
 /** The circuits the vaults check on chain; the same three on the new vaults. */
 export type PqCircuit = PoolCircuit;
 
-/** A row of PQ_VAULTS as written: empty (null) until that vault is deployed. */
-export type PqVaultInput = { pool: string | null; deployBlock: number | bigint | null; router: string | null };
+/**
+ * A row of PQ_VAULTS as written: empty (null) until that vault is deployed.
+ * `router2` is the next move router (GloamVaultMigrate2, with an exit for money
+ * waiting at a move's escrow), null until it is deployed; left out reads as null.
+ */
+export type PqVaultInput = { pool: string | null; deployBlock: number | bigint | null; router: string | null; router2?: string | null };
 
-/** A chain's new vault, with its deploy block and the router that moves notes into it from the old vault. */
-export type PqVault = { pool: Address; deployBlock: bigint; router: Address | null };
+/**
+ * A chain's new vault, with its deploy block and the router that moves notes into it from the old vault.
+ * `router2` is the move router with an exit (GloamVaultMigrate2), null until it is deployed: once it is,
+ * new moves go through it, and `router` only finishes the moves made through it.
+ */
+export type PqVault = { pool: Address; deployBlock: bigint; router: Address | null; router2: Address | null };
 
 /**
  * Chains whose only Gloam vault is a post-quantum one (born post-quantum: no old
@@ -59,43 +67,54 @@ export function isPqOnlyChain(chainId: number): boolean {
  * The new (post-quantum) vault per chain id. Empty until each one is deployed
  * (contracts/script/DeployPQVault.s.sol, settings in contracts/deployments/pq-plan.json:
  * each deploy prints the vault, its first block and the move router).
+ *
+ * `router2`: the move router with an exit (GloamVaultMigrate2, DEPLOY-PQ.md "The next
+ * router", contracts/script/DeployVaultMigrate2.s.sol). NOT DEPLOYED: null on every chain.
+ * While it is null every move goes through `router` exactly as before. Fill in a chain's
+ * address once its router2 is deployed between the same two vaults, and nothing else:
+ * new moves on that chain then name a one-time exit key and go through it (SDK, app,
+ * relay, MCP), `router` keeps finishing the moves made through it, and a move's money
+ * stuck at its escrow can leave by its exit.
  */
 export const PQ_VAULTS: Record<number, PqVaultInput> = {
   // Robinhood Chain mainnet
-  4663: { pool: "0xc62c2485f9cd4485f506be5f8a897645e7cf387e", deployBlock: 133321069, router: "0xd484ecdc10d972684cdace683f5312daebaa7b8d" },
+  4663: { pool: "0xc62c2485f9cd4485f506be5f8a897645e7cf387e", deployBlock: 133321069, router: "0xd484ecdc10d972684cdace683f5312daebaa7b8d", router2: null },
   // Tempo mainnet
-  4217: { pool: "0x9d32c9412d7766d303f33f8188b786d0ab2d1a09", deployBlock: 52937341, router: "0xf74f82aaabef64bef8b528eeaff32d88195c76a1" },
+  4217: { pool: "0x9d32c9412d7766d303f33f8188b786d0ab2d1a09", deployBlock: 52937341, router: "0xf74f82aaabef64bef8b528eeaff32d88195c76a1", router2: null },
   // Base mainnet
-  8453: { pool: "0xecba273cbece6b3b26d8f5c95c52a9685fab45c6", deployBlock: 67978015, router: "0x1600413156a35989233cdfd22a5cf31444f3ad46" },
+  8453: { pool: "0xecba273cbece6b3b26d8f5c95c52a9685fab45c6", deployBlock: 67978015, router: "0x1600413156a35989233cdfd22a5cf31444f3ad46", router2: null },
   // Ethereum mainnet
-  1: { pool: "0x0754b84232f18f6718cf4b7fc6463863a7dae51d", deployBlock: 26589843, router: "0xbb7ff785e5250b8df98d26ec6d6de687eb8bc2e3" },
+  1: { pool: "0x0754b84232f18f6718cf4b7fc6463863a7dae51d", deployBlock: 26589843, router: "0xbb7ff785e5250b8df98d26ec6d6de687eb8bc2e3", router2: null },
   // Elysium mainnet
-  99901: { pool: "0x10c4b04c78c9d4713877f36f0ded13ac61f487e1", deployBlock: 20559329, router: "0xf693e718f0a5608b435a1de9f9935b728cdf7611" },
+  99901: { pool: "0x10c4b04c78c9d4713877f36f0ded13ac61f487e1", deployBlock: 20559329, router: "0xf693e718f0a5608b435a1de9f9935b728cdf7611", router2: null },
   // BNB Chain mainnet
-  56: { pool: "0x0fc0f7748907300c7f518ae6d5da4d501b5888a2", deployBlock: 138264905, router: "0xd1ac09f16c4a09c6048f4d9cee1322880a868507" },
+  56: { pool: "0x0fc0f7748907300c7f518ae6d5da4d501b5888a2", deployBlock: 138264905, router: "0xd1ac09f16c4a09c6048f4d9cee1322880a868507", router2: null },
   // Arc mainnet, born post-quantum: its one vault, from ARC_MAINNET (src/arc.ts, written by
   // contracts/arc-mainnet-after-deploy.sh), with no move router since there is no old vault.
-  [ARC_MAINNET_CHAIN_ID]: { pool: ARC_MAINNET.pool, deployBlock: ARC_MAINNET.deployBlock, router: null },
+  [ARC_MAINNET_CHAIN_ID]: { pool: ARC_MAINNET.pool, deployBlock: ARC_MAINNET.deployBlock, router: null, router2: null },
   // Arbitrum One, born post-quantum: its one vault, from ARBITRUM_MAINNET (src/arbitrum.ts, written
   // by contracts/arbitrum-mainnet-after-deploy.sh), with no move router.
-  [ARBITRUM_MAINNET_CHAIN_ID]: { pool: ARBITRUM_MAINNET.pool, deployBlock: ARBITRUM_MAINNET.deployBlock, router: null },
+  [ARBITRUM_MAINNET_CHAIN_ID]: { pool: ARBITRUM_MAINNET.pool, deployBlock: ARBITRUM_MAINNET.deployBlock, router: null, router2: null },
   // Base Sepolia (testnet)
-  84532: { pool: "0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c", deployBlock: 69176321, router: "0x0d717ffed340fec88c3db612c49c830ae9c974ab" },
+  84532: { pool: "0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c", deployBlock: 69176321, router: "0x0d717ffed340fec88c3db612c49c830ae9c974ab", router2: null },
   // Ethereum Sepolia (testnet)
-  11155111: { pool: null, deployBlock: null, router: null },
+  11155111: { pool: null, deployBlock: null, router: null, router2: null },
   // Robinhood Chain testnet
-  46630: { pool: null, deployBlock: null, router: null },
+  46630: { pool: null, deployBlock: null, router: null, router2: null },
   // Tempo Moderato (testnet)
-  42431: { pool: null, deployBlock: null, router: null },
+  42431: { pool: null, deployBlock: null, router: null, router2: null },
 };
 
 function checkedVault(input: PqVaultInput | undefined, where: string): PqVault | null {
   if (!input || !input.pool || input.deployBlock === null || input.deployBlock === undefined) return null;
   if (!isAddress(input.pool, { strict: false })) throw new Error(`${where}: pool ${input.pool} is not an address.`);
   if (input.router && !isAddress(input.router, { strict: false })) throw new Error(`${where}: router ${input.router} is not an address.`);
+  if (input.router2 && !isAddress(input.router2, { strict: false })) throw new Error(`${where}: router2 ${input.router2} is not an address.`);
+  // the router with an exit moves between the same two vaults, next to the first router
+  if (input.router2 && !input.router) throw new Error(`${where}: router2 needs the first router next to it.`);
   const deployBlock = BigInt(input.deployBlock);
   if (deployBlock <= 0n) throw new Error(`${where}: deploy block must be above 0.`);
-  return { pool: input.pool as Address, deployBlock, router: (input.router as Address | null) ?? null };
+  return { pool: input.pool as Address, deployBlock, router: (input.router as Address | null) ?? null, router2: (input.router2 as Address | null | undefined) ?? null };
 }
 
 /** The new vault on `chainId`, or null while it is not filled in. */
@@ -292,31 +311,41 @@ export type VaultView = { pool: Address; deployBlock: bigint; proofSystem: Proof
  * A network's vaults: `current` is where deposits and new notes go (the new
  * vault once it is filled in, else the old one), `legacy` the old vault while
  * notes may still sit there (null before the new vault exists), and the router
- * that moves notes across.
+ * that moves notes across, with the one that has an exit (`router2`, null until
+ * it is deployed).
  */
 export function networkVaults(
   net: { chainId: number; pool: Address; deployBlock: bigint },
   table: Record<number, PqVaultInput> = PQ_VAULTS
-): { current: VaultView; legacy: VaultView | null; router: Address | null } {
+): { current: VaultView; legacy: VaultView | null; router: Address | null; router2: Address | null } {
   // Born post-quantum (Arc, Arbitrum One): the network's own vault is the post-quantum one, with nothing older.
   if (isPqOnlyChain(net.chainId)) {
-    return { current: { pool: net.pool, deployBlock: net.deployBlock, proofSystem: "pq" }, legacy: null, router: null };
+    return { current: { pool: net.pool, deployBlock: net.deployBlock, proofSystem: "pq" }, legacy: null, router: null, router2: null };
   }
   const old: VaultView = { pool: net.pool, deployBlock: net.deployBlock, proofSystem: "groth16" };
   const pq = pqVaultFor(net.chainId, table);
-  if (!pq || pq.pool.toLowerCase() === net.pool.toLowerCase()) return { current: old, legacy: null, router: null };
-  return { current: { pool: pq.pool, deployBlock: pq.deployBlock, proofSystem: "pq" }, legacy: old, router: pq.router };
+  if (!pq || pq.pool.toLowerCase() === net.pool.toLowerCase()) return { current: old, legacy: null, router: null, router2: null };
+  return { current: { pool: pq.pool, deployBlock: pq.deployBlock, proofSystem: "pq" }, legacy: old, router: pq.router, router2: pq.router2 };
 }
 
 /**
  * The same network pointed at its new vault: `pool` and `deployBlock` are the
  * new vault's, with `proofSystem`, the old vault (`legacyPool`) and the move
- * router alongside. A network with no new vault comes back as it is, on Groth16.
+ * routers alongside (`moveRouter2`, the one with an exit, null until it is
+ * deployed). A network with no new vault comes back as it is, on Groth16.
  */
 export function pqNetwork<N extends { chainId: number; pool: Address; deployBlock: bigint }>(
   net: N,
   table: Record<number, PqVaultInput> = PQ_VAULTS
-): N & { proofSystem: ProofSystem; legacyPool: VaultView | null; moveRouter: Address | null } {
+): N & { proofSystem: ProofSystem; legacyPool: VaultView | null; moveRouter: Address | null; moveRouter2: Address | null } {
   const v = networkVaults(net, table);
-  return { ...net, pool: v.current.pool, deployBlock: v.current.deployBlock, proofSystem: v.current.proofSystem, legacyPool: v.legacy, moveRouter: v.router };
+  return {
+    ...net,
+    pool: v.current.pool,
+    deployBlock: v.current.deployBlock,
+    proofSystem: v.current.proofSystem,
+    legacyPool: v.legacy,
+    moveRouter: v.router,
+    moveRouter2: v.router2,
+  };
 }

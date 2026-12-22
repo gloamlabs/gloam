@@ -34,7 +34,7 @@ export function pqVaultsOn(): boolean {
 
 /**
  * Development only: NEXT_PUBLIC_PQ_VAULTS_DEV, a JSON table shaped like the
- * SDK's PQ_VAULTS ({"46630": {"pool": "0x...", "deployBlock": 1, "router": "0x..."}}),
+ * SDK's PQ_VAULTS ({"46630": {"pool": "0x...", "deployBlock": 1, "router": "0x...", "router2": "0x..."}}),
  * for a local check of the move before anything is deployed (the recording
  * demo). A production build never reads it.
  */
@@ -48,7 +48,7 @@ function devTable(): Record<number, PqVaultInput> | null {
     const out: Record<number, PqVaultInput> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (!/^[0-9]+$/.test(k) || !v || typeof v !== "object") continue;
-      out[Number(k)] = { pool: v.pool ?? null, deployBlock: v.deployBlock ?? null, router: v.router ?? null };
+      out[Number(k)] = { pool: v.pool ?? null, deployBlock: v.deployBlock ?? null, router: v.router ?? null, router2: v.router2 ?? null };
     }
     return out;
   } catch {
@@ -73,6 +73,14 @@ export type PqFields = {
   legacyVault: LegacyVault | null;
   /** The router that moves a note from `legacyVault` into `pool` in one transaction; null when it has not moved. */
   moveRouter: Address | null;
+  /**
+   * The move router with an exit (GloamVaultMigrate2, the SDK's PQ_VAULTS `router2`),
+   * between the same two vaults. Null until it is deployed: then every move goes
+   * through `moveRouter` exactly as before. Once set, new moves go through it and
+   * name a one-time exit key, `moveRouter` only finishes the moves made through it,
+   * and a move's money stuck at its escrow can leave by its exit (lib/vaultMoveExit).
+   */
+  moveRouter2: Address | null;
 };
 
 /**
@@ -84,10 +92,10 @@ export function withPqVault<N extends { chainId: number; pool: Address | null; d
   on: boolean = pqVaultsOn()
 ): N & PqFields {
   // Born post-quantum (Arc): its one vault proves post-quantum, with nothing older to move from.
-  if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null };
+  if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null, moveRouter2: null };
   const pq = on && net.pool && net.deployBlock !== null ? pqVaultFor(net.chainId, pqTable()) : null;
   if (!pq || !net.pool || net.deployBlock === null || pq.pool.toLowerCase() === net.pool.toLowerCase()) {
-    return { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null };
+    return { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
   }
   return {
     ...net,
@@ -96,6 +104,7 @@ export function withPqVault<N extends { chainId: number; pool: Address | null; d
     proofSystem: "pq",
     legacyVault: { pool: net.pool, deployBlock: net.deployBlock, proofSystem: "groth16" },
     moveRouter: pq.router,
+    moveRouter2: pq.router2,
   };
 }
 
@@ -118,7 +127,7 @@ export function movedToPq(chainId: number, on: boolean = pqVaultsOn()): boolean 
 export function oldVaultNetwork<N extends { pool: Address | null; deployBlock: bigint | null } & PqFields>(net: N): N | null {
   const old = net.legacyVault;
   if (!old) return null;
-  return { ...net, pool: old.pool, deployBlock: old.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null };
+  return { ...net, pool: old.pool, deployBlock: old.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
 }
 
 /** One vault a network serves: its address, the block it was deployed at, and whether it is the old one a move left behind. */
@@ -138,12 +147,13 @@ export function vaultsOf(net: { pool: Address | null; deployBlock: bigint | null
 }
 
 /**
- * Every move router this build knows (the SDK's PQ_VAULTS): a note one of them
- * puts into a new vault is a moved note, never anyone's deposit.
+ * Every move router this build knows (the SDK's PQ_VAULTS, both routers once the
+ * one with an exit is filled in): a note one of them puts into a new vault is a
+ * moved note, never anyone's deposit.
  */
 export function everyMoveRouter(): Address[] {
   return Object.values(pqTable())
-    .map((v) => v?.router)
+    .flatMap((v) => [v?.router, v?.router2])
     .filter((r): r is string => typeof r === "string" && /^0x[0-9a-fA-F]{40}$/.test(r)) as Address[];
 }
 

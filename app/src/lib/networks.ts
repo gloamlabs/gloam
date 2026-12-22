@@ -196,6 +196,7 @@ export interface GloamNetwork {
   proofSystem: PqFields["proofSystem"];
   legacyVault: PqFields["legacyVault"];
   moveRouter: PqFields["moveRouter"];
+  moveRouter2: PqFields["moveRouter2"];
 }
 
 /** A network as written below, before its new vault (if any) is applied. */

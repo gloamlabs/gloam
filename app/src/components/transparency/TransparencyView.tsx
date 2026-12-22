@@ -558,6 +558,7 @@ function ContractsCard({ ledger }: { ledger: Ledger }) {
   const n = getNetwork(ledger.network);
   const router = vaultSwapRouter(n.chainId);
   const moved = ledger.legacyPool ? n.moveRouter : null;
+  const movedWithExit = ledger.legacyPool ? n.moveRouter2 : null;
   const rows = [
     { name: "Vault", what: "Holds every private balance", address: ledger.pool },
     ...(ledger.legacyPool
@@ -565,6 +566,9 @@ function ContractsCard({ ledger }: { ledger: Ledger }) {
       : []),
     ...(moved
       ? [{ name: "Move router", what: "Moves a balance from the old vault to the new one. A move is not counted as a deposit or a cash-out", address: moved }]
+      : []),
+    ...(movedWithExit
+      ? [{ name: "Move router with an exit", what: "The same move, with a way out for a move that can't land. Not counted either", address: movedWithExit }]
       : []),
     ...(ledger.memo ? [{ name: "Payment messages", what: "Encrypted heads-ups for recipients", address: ledger.memo }] : []),
     ...(router

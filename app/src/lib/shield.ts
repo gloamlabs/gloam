@@ -13,6 +13,7 @@ import { dataKeyLocked, getAllNotes, noteOwnerProblem, setAllNotes, syncFromDisk
 import { accountScopeOn, boundAccount, SIGNED_OUT_MESSAGE } from "./accountSlot";
 import { readDemo } from "./demoFlag";
 import type { VaultSwapRefundInfo } from "./vaultSwap";
+import type { VaultMoveInfo } from "./vaultMove";
 import type { NameClaimRefundInfo } from "./nameClaim";
 import { montraInfoOf, type MontraRefundInfo } from "./montra";
 import type { DelayWindow } from "./relay/scheduled";
@@ -806,6 +807,14 @@ export type LocalNote = {
    */
   vaultSwap?: VaultSwapRefundInfo;
   /**
+   * On the fresh note of a move through the router with an exit (lib/vaultMove, the
+   * network's moveRouter2): that router, the old note's amount and the move's exit key
+   * (made from this note's secret), so the move can be finished, or its money taken
+   * out of its escrow, after a reload or a restore from a backup. Never on a move
+   * through the first router.
+   */
+  vaultMove?: VaultMoveInfo;
+  /**
    * On a private name claim's refund note (lib/nameClaimRun): the claim it was made
    * for, the same way: while the money waits at the claim's escrow the note stays
    * pending, and a sync sends the claim again to put it back.
@@ -1134,6 +1143,16 @@ function swapInfoOf(v: unknown): VaultSwapRefundInfo | undefined {
   };
 }
 
+/** A move's exit details as a backup holds them (router, amount in, exit key), checked field by field, or undefined. */
+function moveInfoOf(v: unknown): VaultMoveInfo | undefined {
+  const o = v as Partial<VaultMoveInfo> | null;
+  if (!o || typeof o !== "object") return undefined;
+  const addr = (a: unknown): a is Address => typeof a === "string" && HEX_ADDRESS.test(a);
+  if (!addr(o.router) || !addr(o.exitKey) || typeof o.amountIn !== "string" || !DIGITS.test(o.amountIn)) return undefined;
+  const unshieldTx = typeof o.unshieldTx === "string" && HEX_32.test(o.unshieldTx) ? o.unshieldTx : undefined;
+  return { router: o.router, amountIn: o.amountIn, exitKey: o.exitKey, ...(unshieldTx ? { unshieldTx } : {}) };
+}
+
 function nameClaimInfoOf(v: unknown): NameClaimRefundInfo | undefined {
   const o = v as Partial<NameClaimRefundInfo> | null;
   if (!o || typeof o !== "object") return undefined;
@@ -1189,6 +1208,9 @@ async function restoredNote(
     else if (!state.taken.has(from.id)) linked = { id: restoredId(from.id, state.taken), nullifier: from.nullifier };
   }
   const swap = linked ? swapInfoOf(n.vaultSwap) : undefined;
+  // a move through the router with an exit: the exit key is checked against this note's own secret
+  const moved = linked ? moveInfoOf(n.vaultMove) : undefined;
+  const move = moved && (await moveKeyHeld(n.secret, moved.exitKey)) ? moved : undefined;
   const nameClaim = linked ? nameClaimInfoOf(n.nameClaim) : undefined;
   const montra = linked ? montraInfoOf(n.montra) : undefined;
   const memo = typeof n.note === "string" && n.note.trim() ? n.note.slice(0, 500) : undefined;
@@ -1217,8 +1239,18 @@ async function restoredNote(
     ...(state.waiting ? { unfunded: true } : {}),
     ...(memo ? { note: memo } : {}),
     ...marks,
-    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(nameClaim ? { nameClaim } : {}), ...(montra ? { montra } : {}) } : {}),
+    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(move ? { vaultMove: move } : {}), ...(nameClaim ? { nameClaim } : {}), ...(montra ? { montra } : {}) } : {}),
   };
+}
+
+/** True when `secret` (a note's) makes `exitKey`, a move's exit key (SDK moveExitAccount). */
+async function moveKeyHeld(secret: string, exitKey: Address): Promise<boolean> {
+  try {
+    const { moveExitAccount } = await import("@gloamtrade/sdk");
+    return moveExitAccount(secret as Hex).address.toLowerCase() === exitKey.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 export type BackupImport =
@@ -1473,6 +1505,7 @@ export function updateLocalNote(
       | "proofOutAt"
       | "handoverUntil"
       | "vaultSwap"
+      | "vaultMove"
       | "nameClaim"
       | "montra"
       | "refundHeld"

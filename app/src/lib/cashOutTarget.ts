@@ -79,7 +79,7 @@ export function cashOutTargetProblemOn(chainId: number, to: string, chain: strin
   const net = NETWORK_KEYS.map(getNetwork).find((n) => n.chainId === chainId) ?? null;
   const problem = cashOutTargetProblem(to, { chainId, pool: net?.pool ?? null, payMemo: net?.payMemo ?? null });
   const target = to.trim().toLowerCase();
-  const old = [net?.legacyVault?.pool, net?.moveRouter].some((a) => a?.toLowerCase() === target);
+  const old = [net?.legacyVault?.pool, net?.moveRouter, net?.moveRouter2].some((a) => a?.toLowerCase() === target);
   // "The vault itself" reads as the one the money leaves; on another chain, say which.
   if (problem === CASH_OUT_TO_VAULT_MESSAGE) return `That address is Gloam's vault on ${chain}, not a wallet. Cash out to a wallet you control.`;
   if (!problem && old) return `That address is one of Gloam's contracts on ${chain}, not a wallet. Cash out to a wallet you control.`;
