@@ -21,7 +21,7 @@ import "./browser-shim.mts";
 
 const { FAST_RECEIPT_CHAINS, receiptPollMs } = await import("../src/lib/receiptPoll");
 const { BLOCK_POLL_MS } = await import("../src/lib/readTransport");
-const { provingLine, stepStatus, withStep } = await import("../src/lib/progressCopy");
+const { flowShare, phaseOf, provingLine, sentLine, shortStatus, stepOf, stepStatus, withStep } = await import("../src/lib/progressCopy");
 const { NETWORK_KEYS, getNetwork } = await import("../src/lib/networks");
 
 let passed = 0;
@@ -99,6 +99,46 @@ test("step counts and honest proof times", () => {
   for (const line of [withStep("Confirm the move in your wallet…", 1, 2), provingLine("x", "pq"), provingLine("x", "groth16")]) {
     assert.doesNotMatch(line, /—|happy to/, "no em dash, no stock phrases");
   }
+});
+
+test("the button says a short word, and Sent only once the last step is with the network", () => {
+  assert.deepEqual(stepOf("Step 2 of 3: proving privately…"), { at: 2, of: 3 });
+  assert.deepEqual(stepOf("Proving privately…"), { at: 1, of: 1 });
+  assert.equal(shortStatus(provingLine("Proving privately", "groth16")), "Preparing");
+  assert.equal(shortStatus("Getting a fresh price…"), "Preparing");
+  assert.equal(shortStatus(withStep("Setting the amount aside privately…", 1, 2)), "Preparing");
+  assert.equal(shortStatus(withStep("Confirm setting the amount aside in your wallet…", 1, 2)), "Confirm in your wallet");
+  assert.equal(shortStatus("Confirm step 1 of 2 in your wallet…"), "Confirm in your wallet");
+  assert.equal(shortStatus("Sending through the Gloam relay…"), "Sending");
+  assert.equal(shortStatus(withStep("Swapping through the Gloam relay…", 2, 2)), "Sending");
+  assert.equal(shortStatus("Scheduling with the Gloam relay…"), "Scheduling");
+  assert.equal(shortStatus(null), "Working");
+  // Sent: the last step waiting to land, never a first step landing, a staged part or a proof
+  assert.equal(sentLine(withStep("Waiting for the swap to land…", 2, 2)), true);
+  assert.equal(sentLine("Waiting for the swap to land…"), true);
+  assert.equal(sentLine(withStep("Waiting for the amount to be set aside…", 1, 2)), false);
+  assert.equal(sentLine("Step 1 of 2 is landing…"), false);
+  assert.equal(sentLine(withStep("Swapping through the Gloam relay…", 2, 2)), false);
+  assert.equal(sentLine(provingLine("Proving privately", "pq")), false);
+  assert.equal(phaseOf("Confirm the payment in your wallet…"), "wallet");
+});
+
+test("the progress bar only moves forward with the steps, and is full only when done", () => {
+  const run = [
+    withStep("Setting the amount aside privately…", 1, 2),
+    withStep("Setting the amount aside through the Gloam relay…", 1, 2),
+    withStep("Waiting for the amount to be set aside…", 1, 2),
+    withStep("Proving privately…", 2, 2),
+    withStep("Sending through the Gloam relay…", 2, 2),
+  ];
+  const shares = [...run.map((status) => flowShare({ status })), flowShare({ status: run.at(-1), sent: true }), flowShare({ done: true })];
+  for (let i = 1; i < shares.length; i++) assert.ok(shares[i]! > shares[i - 1]!, `step ${i} moves it on: ${shares.join(", ")}`);
+  assert.ok(shares.slice(0, -1).every((x) => x > 0 && x < 1), "never full before done");
+  assert.equal(shares.at(-1), 1);
+  assert.ok(flowShare({ status: withStep("Waiting for the swap to land…", 2, 2) }) > flowShare({ status: withStep("Swapping through the Gloam relay…", 2, 2) }));
+  // a partner's fee, paid first, never takes the bar near the end
+  assert.ok(flowShare({ status: "Waiting for the partner fee to land…" }) < flowShare({ status: withStep("Setting the amount aside privately…", 1, 2) }) + 0.2);
+  assert.ok(flowShare({ status: "Waiting for the partner fee to land…" }) <= 0.2);
 });
 
 test("no flow promises 10 to 30 seconds for a post-quantum proof", () => {

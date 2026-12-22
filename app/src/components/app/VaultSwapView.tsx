@@ -93,6 +93,8 @@ import { swapLinkFromHash, swapLinkParams, swapLinkStep, type SwapLink } from "@
 import { dropSwapLink, keepSwapLink, keptSwapLink } from "@/lib/swapLinkStore";
 import { SwapLinkBanner } from "./SwapLinkBanner";
 import { settlePartnerTx, usePartnerName } from "@/lib/partnerLinkClient";
+import { flowShare, sentLine, shortStatus } from "@/lib/progressCopy";
+import { FlowProgress, SentCheck } from "./FlowProgress";
 
 /**
  * The swap link this tab opens with (lib/swapLink): the one in the address bar,
@@ -742,17 +744,30 @@ export function VaultSwapView() {
   const farFromMarket = swapChecked(network.chainId) && valueGap != null && valueGap >= VALUE_STOP_BPS;
 
   // One label for the main button, the first thing that stops the swap.
+  // While it runs: a short word (founder review, 22 Dec 2026), and "Swap sent" once the relay has it.
+  const swapSent = busy && sentLine(status);
   const button: { key: string; label: ReactNode; ready: boolean } = busy
-    ? {
-        key: `busy-${status ?? ""}`,
-        label: (
-          <>
-            <Spinner />
-            <span className="truncate">{status ?? "Swapping…"}</span>
-          </>
-        ),
-        ready: false,
-      }
+    ? swapSent
+      ? {
+          key: "sent",
+          label: (
+            <>
+              <SentCheck />
+              <span className="truncate">Swap sent</span>
+            </>
+          ),
+          ready: false,
+        }
+      : {
+          key: `busy-${shortStatus(status)}`,
+          label: (
+            <>
+              <Spinner />
+              <span className="truncate">{status ? shortStatus(status) : "Preparing"}</span>
+            </>
+          ),
+          ready: false,
+        }
     : !notes.length
       ? { key: "addfirst", label: ADD_FIRST, ready: false }
       : !amountInput.trim()
@@ -836,7 +851,7 @@ export function VaultSwapView() {
                   id="swap-amount"
                   inputMode="decimal"
                   autoComplete="off"
-                  placeholder="0"
+                  placeholder="0.00"
                   value={amountInput}
                   disabled={busy}
                   onChange={(e) => {
@@ -845,7 +860,7 @@ export function VaultSwapView() {
                     setReceipt(null);
                   }}
                   size={1}
-                  className={`gl-amount tnum w-0 min-w-0 flex-1 bg-transparent font-light leading-tight tracking-[-0.02em] text-foreground outline-none placeholder:text-faint disabled:opacity-60 ${amountSize(
+                  className={`gl-amount-input gl-amount tnum w-0 min-w-0 flex-1 bg-transparent font-light leading-tight tracking-[-0.02em] text-foreground outline-none placeholder:text-faint disabled:opacity-60 ${amountSize(
                     amountInput || "0"
                   )}`}
                 />
@@ -1078,16 +1093,24 @@ export function VaultSwapView() {
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={!button.ready || busy}
-              onClick={() => void onSwap()}
-              className="btn btn-ink btn-lg btn-block mt-5 h-[52px]"
-            >
-              <span key={button.key} className="gl-settle-fast inline-flex min-w-0 items-center gap-2">
-                {button.label}
-              </span>
-            </button>
+            <div className="relative mt-5">
+              <button
+                type="button"
+                disabled={!button.ready || busy}
+                onClick={() => void onSwap()}
+                className="btn btn-ink btn-lg btn-block h-[52px]"
+              >
+                <span key={button.key} className="gl-settle-fast inline-flex min-w-0 items-center gap-2">
+                  {button.label}
+                </span>
+              </button>
+              <FlowProgress
+                className="pointer-events-none absolute inset-x-6 -bottom-[9px]"
+                active={busy || Boolean(done && !error)}
+                share={done && !busy ? 1 : flowShare({ status, sent: swapSent })}
+                label="Swap progress"
+              />
+            </div>
 
             {error && (
               <p role="alert" className="gl-settle mt-4 break-words rounded-[14px] bg-danger-soft px-4 py-3.5 text-[13.5px] leading-relaxed text-danger">
