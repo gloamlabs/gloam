@@ -4,18 +4,31 @@
  * the new one, the relay (or the wallet) to send, and this browser's note store.
  * The recording demo answers from its pretend chain (lib/demo).
  */
-import { depositLimitProblem, readDepositLimit, VAULT_MOVE_ROUTER_ABI, type MoveEscrowKey, type VaultMove } from "@gloamtrade/sdk";
+import {
+  depositLimitProblem,
+  readDepositLimit,
+  readMoveEscrow,
+  UNSHIELDED_EVENT,
+  VAULT_MOVE_ROUTER_ABI,
+  VAULT_MOVE_ROUTER2_ABI,
+  type MoveEscrowKey,
+  type VaultMove,
+  type VaultMoveExit,
+} from "@gloamtrade/sdk";
 import { encodeAbiParameters, keccak256, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { readDemo } from "./demoFlag";
 import { demoLeafIndex } from "./demo/store";
 import type { GloamNetwork } from "./networks";
 import { oldVaultNetwork } from "./pqVaults";
 import { proveShieldInBrowser, proveUnshieldInBrowser } from "./proveClient";
-import { RelaySubmitError, relayFor, relayMove, relayPreferred, waitForTx } from "./relay/client";
+import { walkLogs, walkTuning } from "./leafIndex";
+import { RelaySubmitError, relayFor, relayMove, relayMoveExit, relayPreferred, waitForTx } from "./relay/client";
 import { publicClientFor } from "./rhClient";
 import { assetDecimals, assetLabel, dropUnsentNote, gasFor, loadLocalNotes, saveLocalNote, shieldPoolAbi, updateLocalNote } from "./shield";
 import { syncShieldTree } from "./treeSync";
+import { isTip403Chain, isVirtualAddress, resolveVirtualRecipient } from "./tip403";
 import { confirmNoteLeaves, MoveSendError, type MoveEnv } from "./vaultMove";
+import type { MoveExitEnv } from "./vaultMoveExit";
 import { surelyNotSent } from "./walletErrors";
 
 /** The router call's own work (the old vault's unshield, the new vault's insert); gasFor adds the post-quantum check. */
@@ -32,6 +45,28 @@ const FEE_ABI = [
 const BALANCE_ABI = [
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] },
 ] as const;
+
+/**
+ * router.escrowFor, read from the chain: a key with an exit key asks the router with an
+ * exit (`router2`, the network's moveRouter2), any other key the first router, as before.
+ */
+export async function readMoveEscrowFor(client: PublicClient, routers: { router: Address; router2: Address | null }, k: MoveEscrowKey): Promise<Address> {
+  if (k.exitKey) {
+    if (!routers.router2) throw new Error("This move went through a router this build doesn't know.");
+    return (await client.readContract({
+      address: routers.router2,
+      abi: VAULT_MOVE_ROUTER2_ABI,
+      functionName: "escrowFor",
+      args: [k.nullifier, k.asset, k.amountIn, k.commitment, k.amountOut, k.exitKey],
+    })) as Address;
+  }
+  return (await client.readContract({
+    address: routers.router,
+    abi: VAULT_MOVE_ROUTER_ABI,
+    functionName: "escrowFor",
+    args: [k.nullifier, k.asset, k.amountIn, k.commitment, k.amountOut],
+  })) as Address;
+}
 
 /** The recording demo's stand-in for router.escrowFor: one address per move. */
 function demoEscrow(k: MoveEscrowKey): Address {
@@ -104,17 +139,9 @@ export function appMoveEnv(net: GloamNetwork, owner: Address, walletSend?: Walle
   if (!old || !net.pool || !net.moveRouter) throw new Error("Moving is not open on this network yet.");
   const client = publicClientFor(net);
   const pool = net.pool;
-  const router = net.moveRouter;
+  const routers = { router: net.moveRouter, router2: net.moveRouter2 };
   const demo = readDemo();
-  const escrowFor = async (k: MoveEscrowKey): Promise<Address> =>
-    demo
-      ? demoEscrow(k)
-      : ((await client.readContract({
-          address: router,
-          abi: VAULT_MOVE_ROUTER_ABI,
-          functionName: "escrowFor",
-          args: [k.nullifier, k.asset, k.amountIn, k.commitment, k.amountOut],
-        })) as Address);
+  const escrowFor = async (k: MoveEscrowKey): Promise<Address> => (demo ? demoEscrow(k) : readMoveEscrowFor(client, routers, k));
   return {
     net,
     owner,
@@ -147,10 +174,21 @@ export function appMoveEnv(net: GloamNetwork, owner: Address, walletSend?: Walle
         return null;
       }
     },
+    escrowState: async (k, moveRouter) => {
+      if (demo) return null;
+      // the move's own router: a key it made has its escrow there
+      const reads = { router: net.moveRouter!, router2: moveRouter };
+      return readMoveEscrow(client as unknown as Parameters<typeof readMoveEscrow>[0], {
+        router: moveRouter,
+        oldVault: old.pool!,
+        key: k,
+        escrowFor: (key) => readMoveEscrowFor(client, reads, key),
+      }).catch(() => null);
+    },
     proveUnshield: (input) => proveUnshieldInBrowser(input, { system: "groth16" }),
     proveShield: (input) => proveShieldInBrowser(input, { system: "pq" }),
     send: async (call) => {
-      const [spend, deposit] = call.args;
+      const [spend, deposit, exitKey] = call.args;
       const relay = demo || (relayPreferred() && Boolean((await relayFor(net.chainId).catch(() => null))?.enabled));
       if (relay || !walletSend) {
         try {
@@ -164,6 +202,8 @@ export function appMoveEnv(net: GloamNetwork, owner: Address, walletSend?: Walle
             newCommitment: deposit.commitment,
             newAmount: deposit.amount,
             shieldProof: deposit.proof,
+            // the router with an exit: the relay checks it is this network's and names the key
+            ...(exitKey ? { router: call.to, exitKey } : {}),
           });
         } catch (e) {
           const maybe = e instanceof RelaySubmitError ? RELAY_MAYBE_SENT.has(e.code) : true;
@@ -188,4 +228,76 @@ export function appMoveEnv(net: GloamNetwork, owner: Address, walletSend?: Walle
   };
 }
 
-export { VAULT_MOVE_ROUTER_ABI };
+/** A wallet send of a move's exit (wagmi in the view); the relay is used when it is on. */
+export type WalletExitSend = (call: { to: Address; args: VaultMoveExit["call"]["args"] }) => Promise<Hex>;
+
+/**
+ * The browser's MoveExitEnv (lib/vaultMoveExit): the network's RPC for the escrow and
+ * the old vault's logs, Tempo's address registry for a virtual address, the relay (or
+ * the wallet) to send, and this browser's note store. Null where no move has an exit
+ * (no moveRouter2 on this network yet) and in the recording demo.
+ */
+export function appMoveExitEnv(net: GloamNetwork, walletSend?: WalletExitSend): MoveExitEnv | null {
+  const old = oldVaultNetwork(net);
+  if (readDemo() || !old?.pool || old.deployBlock === null || !net.pool || !net.moveRouter || !net.moveRouter2) return null;
+  const client = publicClientFor(net);
+  const firstRouter = net.moveRouter;
+  const oldPool = old.pool;
+  const oldBlock = old.deployBlock;
+  const reads = (router2: Address) => ({ router: firstRouter, router2 });
+  return {
+    net,
+    escrowFor: (k) => readMoveEscrowFor(client, reads(net.moveRouter2!), k),
+    escrowState: (key, router) =>
+      readMoveEscrow(client as unknown as Parameters<typeof readMoveEscrow>[0], {
+        router,
+        oldVault: oldPool,
+        key,
+        escrowFor: (k) => readMoveEscrowFor(client, reads(router), k),
+      }),
+    // The old vault's Unshielded of this note to this escrow: from where the chain stood when
+    // the move was saved (at up to 12 blocks a second), then from the old vault's first block.
+    unshieldTx: async (fresh, key, escrow) => {
+      const head = await client.getBlockNumber();
+      const age = Number.isFinite(fresh.createdAt) ? Math.ceil((Date.now() - fresh.createdAt) / 1000) + 3600 : null;
+      const back = age === null ? null : head - BigInt(age) * 12n;
+      const from = back !== null && back > oldBlock ? back : oldBlock;
+      const search = (start: bigint, end: bigint) =>
+        walkLogs(client, oldPool, start, end, { ...walkTuning(net.chainId, old.logRange), span: old.logRange }, {
+          event: UNSHIELDED_EVENT,
+          args: { nullifier: key.nullifier, asset: key.asset, to: escrow },
+        });
+      let logs = await search(from, head);
+      if (!logs.length && from > oldBlock) logs = await search(oldBlock, from - 1n);
+      return logs[0]?.transactionHash ?? null;
+    },
+    receiver: async (to) =>
+      isTip403Chain(net.chainId) && isVirtualAddress(to)
+        ? resolveVirtualRecipient({ readContract: (call) => client.readContract(call as Parameters<typeof client.readContract>[0]) }, to)
+        : to,
+    send: async (exit) => {
+      const relay = relayPreferred() && Boolean((await relayFor(net.chainId).catch(() => null))?.enabled);
+      // the relay checks the escrow was paid by this note's own unshield, so it needs that transaction
+      if ((relay || !walletSend) && exit.relay.unshieldTx) {
+        return relayMoveExit({
+          chainId: exit.relay.chainId,
+          router: exit.relay.router,
+          key: exit.relay.key,
+          to: exit.relay.to,
+          signature: exit.relay.signature,
+          unshieldTx: exit.relay.unshieldTx,
+        });
+      }
+      if (!walletSend) throw new Error("The old vault's payment to this move can't be read yet. Try again in a minute.");
+      try {
+        return await walletSend({ to: exit.call.to, args: exit.call.args });
+      } catch (e) {
+        throw new Error(surelyNotSent(e) ? "Not sent. The money is still waiting. Try again." : "It may have been sent. Check again in a minute.");
+      }
+    },
+    wait: (hash) => waitForTx(hash, 180_000, client),
+    update: updateLocalNote,
+  };
+}
+
+export { VAULT_MOVE_ROUTER_ABI, VAULT_MOVE_ROUTER2_ABI };

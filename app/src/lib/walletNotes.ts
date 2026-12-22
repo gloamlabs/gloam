@@ -468,7 +468,7 @@ export function rebuildProgressText(p: ScanProgress): string {
  */
 export async function rebuildFromChain(
   client: PublicClient,
-  net: ScanNet & { moveRouter?: Address | null },
+  net: ScanNet & { moveRouter?: Address | null; moveRouter2?: Address | null },
   opts: { deep?: boolean; onProgress?: (p: ScanProgress) => void } = {},
 ): Promise<RebuildResult> {
   const keys = await walletNoteKeysNow();
@@ -483,7 +483,7 @@ export async function rebuildFromChain(
     .filter((n) => n.secret && n.secret !== "0x" && n.scheme !== "keccak")
     .map((n) => ({ secret: n.secret, amount: BigInt(n.amountWei), asset: n.asset }));
   // Deposits come from the wallet, and from the routers that deposit for it: a vault
-  // move's new note, and a private swap's refund and output notes (lib/vaultSwapRun).
+  // move's new note (either move router), and a private swap's refund and output notes (lib/vaultSwapRun).
   const { swapRoutersOn } = await import("./vaultSwap");
   const routers = swapRoutersOn(net.chainId).map((r) => r.address);
   const { result: scan } = await scanVaultHistory(
@@ -495,7 +495,9 @@ export async function rebuildFromChain(
         chainId: net.chainId,
         pool,
         events,
-        depositors: opts.deep ? "any" : [keys.account, ...(net.moveRouter ? [net.moveRouter] : []), ...routers],
+        depositors: opts.deep
+          ? "any"
+          : [keys.account, ...(net.moveRouter ? [net.moveRouter] : []), ...(net.moveRouter2 ? [net.moveRouter2] : []), ...routers],
         routers,
         known,
         orphans: true,

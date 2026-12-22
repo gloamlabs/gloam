@@ -29,8 +29,25 @@
  * find it. Notes moved before this was recorded (8-9 Dec 2026), or whose tree read
  * failed as they landed, find it on the app's next sync (confirmNoteLeaves), as
  * does any other note counted without it, in either vault.
+ *
+ * The move router with an exit (the network's moveRouter2, GloamVaultMigrate2) is
+ * off until it is deployed and filled in: every move then goes through moveRouter
+ * exactly as before. Once it is set, new moves go through it and name a one-time
+ * exit key made from the fresh note's secret, kept on the fresh note (`vaultMove`).
+ * If the old note is spent and its money waits at the escrow but can't land, the
+ * move is held, never retired, and its money can be taken out to an address
+ * (lib/vaultMoveExit).
  */
-import { buildVaultMove, buildVaultMoveFinish, moveAmount, type MoveEscrowKey, type MoveEscrowReader, type Prover, type VaultMove } from "@gloamtrade/sdk";
+import {
+  buildVaultMove,
+  buildVaultMoveFinish,
+  moveAmount,
+  type MoveEscrowKey,
+  type MoveEscrowReader,
+  type MoveEscrowState,
+  type Prover,
+  type VaultMove,
+} from "@gloamtrade/sdk";
 import type { Address, Hex } from "viem";
 import type { GloamNetwork } from "./networks";
 import { walletDepositSecret } from "./walletNotes";
@@ -39,6 +56,14 @@ import type { PoseidonMerklePath } from "./merklePoseidon";
 
 /** What a move changes on a saved note. */
 export type NotePatch = Partial<Pick<LocalNote, "status" | "sweepPending" | "txHash" | "leafIndex">>;
+
+/**
+ * On the fresh note of a move through the router with an exit: that router, the old
+ * note's amount (base units, decimal) and the move's exit key (the public half; the
+ * fresh note's secret makes the key, SDK moveExitAccount). `unshieldTx` is the
+ * transaction that paid the move's escrow, once found.
+ */
+export type VaultMoveInfo = { router: Address; amountIn: string; exitKey: Address; unshieldTx?: Hex };
 
 /** The id of a fresh note a move saves in the new vault starts with this. */
 export const MOVED_NOTE_PREFIX = "pqm-";
@@ -57,11 +82,13 @@ export type MoveItem = {
   /** Why it is held or failed, in plain words. */
   reason?: string;
   hash?: Hex;
+  /** Held with its money at the move's escrow, which can be taken out (lib/vaultMoveExit): the fresh note's id. */
+  exitable?: string;
 };
 
 /** What a move needs from the chain, the provers, the store and the sender. Injected so tests run without a browser. */
 export interface MoveEnv {
-  net: Pick<GloamNetwork, "chainId" | "pool" | "legacyVault" | "moveRouter" | "proofSystem">;
+  net: Pick<GloamNetwork, "chainId" | "pool" | "legacyVault" | "moveRouter" | "moveRouter2" | "proofSystem">;
   /** The account the new notes belong to (`from`). */
   owner: Address;
   /** The old vault's cash-out fee right now, in basis points. */
@@ -74,10 +101,15 @@ export interface MoveEnv {
   newSeen(commitment: Hex): Promise<boolean>;
   /** The new vault's tree, for where a fresh note landed. */
   newTree(): Promise<{ indexByCommitment: Map<string, number> }>;
-  /** router.escrowFor: where a move's unshield pays. */
+  /** router.escrowFor: where a move's unshield pays (a key with `exitKey` asks the router with an exit). */
   escrowFor: MoveEscrowReader;
   /** Whether a move's escrow holds its money unopened (its unshield landed alone); null when unread. */
   escrowHolds(key: MoveEscrowKey): Promise<boolean | null>;
+  /**
+   * A move through the router with an exit: where its money stands at the escrow
+   * (SDK readMoveEscrow); null when unread. Without it, escrowHolds is read instead.
+   */
+  escrowState?(key: MoveEscrowKey, router: Address): Promise<MoveEscrowState | null>;
   /** Groth16, for the old vault. */
   proveUnshield: Prover;
   /** Post-quantum, for the new vault. */
@@ -145,6 +177,20 @@ function pendingFreshFor(env: MoveEnv, note: LocalNote): LocalNote[] {
 
 const RETIRED_EMPTY = "Holds nothing, so there is nothing to move.";
 const RETIRED_SPENT = "Already moved or spent.";
+/** A move through the router with an exit whose money waits at its escrow and can't land now. */
+export const MOVE_WAITS_EXIT = "Its money waits at the move's escrow. You can take it out to an address.";
+
+/** A move's escrow key, from its fresh note: with the exit key for a move through the router with an exit. */
+export function moveKeyOf(fresh: LocalNote, oldNullifier: Hex, amountIn: bigint, asset: Address): MoveEscrowKey {
+  return {
+    nullifier: oldNullifier,
+    asset,
+    amountIn,
+    commitment: fresh.commitment,
+    amountOut: BigInt(fresh.amountWei),
+    ...(fresh.vaultMove ? { exitKey: fresh.vaultMove.exitKey } : {}),
+  };
+}
 
 /** Where `commitment` sits in the new vault's tree, or undefined when it is not there or the tree can't be read. */
 async function newLeafIndex(env: Pick<MoveEnv, "newTree">, commitment: Hex): Promise<number | undefined> {
@@ -181,13 +227,15 @@ async function finishWaiting(
   onStatus: (s: MoveStatus) => void
 ): Promise<MoveItem> {
   onStatus("proving");
+  // the move's own router: the one with an exit for a move made through it
   const fin = await buildVaultMoveFinish({
-    router: env.net.moveRouter!,
+    router: fresh.vaultMove?.router ?? env.net.moveRouter!,
     nullifier: key.nullifier,
     asset: key.asset,
     amountIn: key.amountIn,
     fresh: { secretHex: fresh.secret, amount: key.amountOut },
     proveShield: env.proveShield,
+    ...(fresh.vaultMove ? { exitKey: fresh.vaultMove.exitKey } : {}),
   });
   if (fin.commitment.toLowerCase() !== fresh.commitment.toLowerCase()) return end("failed", { reason: "This move's new balance does not open. Try again." });
   onStatus("sending");
@@ -220,9 +268,11 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
     onStatus(status);
     return item;
   };
-  const router = env.net.moveRouter;
+  // new moves go through the router with an exit once it is filled in, the first router until then
+  const withExit = Boolean(env.net.moveRouter2);
+  const router = env.net.moveRouter2 ?? env.net.moveRouter;
   const old = env.net.legacyVault;
-  if (!router || !old || !env.net.pool || env.net.proofSystem !== "pq") return end("failed", { reason: "Moving is not open on this network yet." });
+  if (!router || !env.net.moveRouter || !old || !env.net.pool || env.net.proofSystem !== "pq") return end("failed", { reason: "Moving is not open on this network yet." });
 
   try {
     // Dust: a note of 0 (a send's empty change) holds nothing.
@@ -255,7 +305,22 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
       // Spent by this move's own unshield, sent alone: the money waits at that move's
       // escrow, and only the same new note can take it.
       for (const fresh of pendingFreshFor(env, note).filter((f) => f.status !== "recovered")) {
-        const key: MoveEscrowKey = { nullifier, asset: note.asset, amountIn: amount, commitment: fresh.commitment, amountOut: BigInt(fresh.amountWei) };
+        const key = moveKeyOf(fresh, nullifier, amount, note.asset);
+        if (fresh.vaultMove) {
+          // through the router with an exit: finish it when the new vault takes it, else hold it for the exit
+          const state = env.escrowState
+            ? await env.escrowState(key, fresh.vaultMove.router).catch(() => null)
+            : await env.escrowHolds(key).then((h) => (h === null ? null : { exitable: h, finishable: h }));
+          if (state === null) return end("held", { reason: "Could not read this move's escrow. Try again in a minute." });
+          if (!state.exitable) continue;
+          const refused = state.finishable ? await env.depositProblem(note.asset, key.amountOut) : null;
+          if (state.finishable && !refused) {
+            const done = await finishWaiting(env, note, fresh, key, end, onStatus);
+            if (done.status === "done") return done;
+            return end("held", { reason: `${done.reason ?? "The move did not go through."} ${MOVE_WAITS_EXIT}`, exitable: fresh.id });
+          }
+          return end("held", { reason: refused ? `${refused} ${MOVE_WAITS_EXIT}` : MOVE_WAITS_EXIT, exitable: fresh.id });
+        }
         if ((await env.escrowHolds(key)) !== true) continue;
         return await finishWaiting(env, note, fresh, key, end, onStatus);
       }
@@ -285,6 +350,7 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
       proveShield: env.proveShield,
       // wallet notes: the new note is a deposit into the new vault, made from the wallet (random otherwise)
       newSecret: await walletDepositSecret(env.net),
+      ...(withExit ? { withExit: true } : {}),
     });
     if (nullifier === null && (await env.oldSpent(move.nullifier))) {
       await env.update(note.id, { status: "recovered" });
@@ -310,6 +376,8 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
       sweptFrom: { id: note.id, nullifier: move.nullifier },
       sweepPending: true,
       ...(note.note ? { note: note.note } : {}),
+      // the router with an exit: what finishing the move, or taking its money out, needs after a reload
+      ...(withExit && move.exitKey ? { vaultMove: { router, amountIn: amount.toString(), exitKey: move.exitKey } } : {}),
     };
     await env.save(fresh);
 

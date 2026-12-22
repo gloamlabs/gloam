@@ -3,7 +3,7 @@
  * and will not do. Everything here degrades to "send from your wallet".
  */
 import type { Address, Hex, Log, PublicClient } from "viem";
-import { PQ_PROOF_MAX_BYTES, postRelayBody } from "@gloamtrade/sdk";
+import { PQ_PROOF_MAX_BYTES, postRelayBody, type MoveExitKey } from "@gloamtrade/sdk";
 import { getRhPublicClient } from "@/lib/rhClient";
 import { receiptPollMs } from "@/lib/receiptPoll";
 import { readDemo } from "@/lib/demoFlag";
@@ -184,6 +184,9 @@ export async function relayMove(p: {
   newCommitment: Hex;
   newAmount: bigint;
   shieldProof: Hex;
+  /** Only for a move through the router with an exit (the network's moveRouter2): that router and the move's exit key. */
+  router?: Address;
+  exitKey?: Address;
 }): Promise<Hex> {
   assertProofSize(p.unshieldProof);
   assertProofSize(p.shieldProof);
@@ -261,6 +264,21 @@ export async function relayMontraExit(p: {
   signature: Hex;
 }): Promise<Hex> {
   return (await post({ action: "montraExit", ...p })).hash;
+}
+
+/**
+ * Sends a move's waiting money to the address its exit key signed for (lib/vaultMoveExit):
+ * the move router with an exit only. `unshieldTx` is what paid the escrow.
+ */
+export async function relayMoveExit(p: {
+  chainId: number;
+  router: Address;
+  key: MoveExitKey;
+  to: Address;
+  signature: Hex;
+  unshieldTx: Hex;
+}): Promise<Hex> {
+  return (await post({ action: "moveExit", ...p })).hash;
 }
 
 /** Sends a swap's waiting money to the address its exit key signed for (lib/vaultSwapRun exitVaultSwap). */
