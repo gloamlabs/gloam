@@ -433,6 +433,9 @@ jobs:
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-claim-links.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-prove-solana.mts
+          # Solana Home's activity list: its rows and labels, the slot clock (getSlot at most), each
+          # state drawn; and money left in the public wallet, said where the private balance is empty
+          ../mcp/node_modules/.bin/tsx scripts/selftest-solana-activity.mts
 
       # A Gloam wallet's Solana account (lib/turnkeySolana): made in the same Turnkey
       # wallet at Turnkey's first Solana path, transactions signed in their own slot,

@@ -17,6 +17,7 @@ import type { PayrollRun } from "@/lib/starknetPrivacy/payroll";
 import type { StarknetSentLink } from "@/lib/starknetPrivacy/sentLinks";
 import { starknetExplorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { SealDots } from "@/components/ui/SealDots";
+import { ActivityIcon } from "./ActivityIcon";
 import { shortStark, useStarknet, type StarknetActivityEngine } from "./StarknetAccount";
 import { STARKNET_NAME, starkAmount } from "./StarknetParts";
 
@@ -328,7 +329,7 @@ function ActivityRow({ item, token, hidden, standing }: { item: ActivityItem; to
   const chip = linkChip(item, standing);
   const body = (
     <>
-      <RowIcon kind={icon} />
+      <ActivityIcon kind={icon} />
       <div className="min-w-0 flex-1">
         <p className="tnum break-words text-[14px] text-foreground">
           {verb}
@@ -356,24 +357,5 @@ function ActivityRow({ item, token, hidden, standing }: { item: ActivityItem; to
     </a>
   ) : (
     <div className={row}>{body}</div>
-  );
-}
-
-function RowIcon({ kind }: { kind: "out" | "in" | "vault" }) {
-  return (
-    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface text-foreground">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
-        {kind === "vault" ? (
-          <>
-            <rect x="4.5" y="6" width="15" height="12.5" rx="2.75" stroke="currentColor" strokeWidth="1.6" />
-            <circle cx="12" cy="12.25" r="2.4" stroke="currentColor" strokeWidth="1.6" />
-          </>
-        ) : kind === "out" ? (
-          <path d="M7 17L17 7M9 7h8v8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        ) : (
-          <path d="M17 7L7 17M15 17H7V9" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        )}
-      </svg>
-    </span>
   );
 }

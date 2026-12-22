@@ -4,8 +4,8 @@
  * Portfolio on Solana, drawn as the EVM Portfolio is: the private balance as
  * the hero with its four moves (and where the money is, when it is all still
  * public), then the private balance by token, what the Solana wallet holds in
- * public, each with its mark and dollar value, and the private account's
- * address beside them. Before the private account
+ * public, each with its mark and dollar value, and the account's activity,
+ * with the private account's address beside them. Before the private account
  * is open, the connect and set-up card (SolanaGate).
  */
 import { IntentLink } from "@/components/IntentLink";
@@ -22,6 +22,7 @@ import { BalanceActions, HeroFigure, LockIcon, VaultChips } from "./PortfolioVie
 import { formatSolAmount, useSolana } from "./SolanaAccount";
 import { SolanaError, SolanaGate, publicMoneyLine, useShownAssets, useSolanaUsd, usd } from "./SolanaParts";
 import { SolanaNotPrivateYet } from "./SolanaVault";
+import { SolanaActivity } from "./SolanaActivity";
 import { FitText } from "@/components/ui/FitText";
 
 type Row = { id: string; symbol: string; name: string; raw: bigint; decimals: number; text: string; value: number | null };
@@ -283,6 +284,8 @@ export function SolanaPortfolioView() {
               ))}
             </ul>
           </section>
+
+          <SolanaActivity />
         </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-4">

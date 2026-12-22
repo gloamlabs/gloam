@@ -358,15 +358,4 @@ export function orderActivity(items: readonly ActivityItem[]): ActivityItem[] {
   return ranked.map((r) => r.i);
 }
 
-/** When, as a row says it: "Today, 2:04 PM", "Yesterday, 9:30 AM", "Dec 3, 2:04 PM", or "Dec 3, 2025" in another year. */
-export function activityTime(at: number, now = Date.now()): string {
-  const d = new Date(at);
-  const n = new Date(now);
-  const time = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const days = Math.round((day(n) - day(d)) / 86_400_000);
-  if (days === 0) return `Today, ${time}`;
-  if (days === 1) return `Yesterday, ${time}`;
-  if (d.getFullYear() !== n.getFullYear()) return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
-}
+export { activityTime } from "@/lib/activityTime";

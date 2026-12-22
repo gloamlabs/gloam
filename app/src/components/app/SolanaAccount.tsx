@@ -49,6 +49,7 @@ import {
 import { isGloamAccount } from "@/lib/turnkeySolana";
 import type { ClaimResult, LinkState } from "@/lib/solanaRings/claim";
 import type { SolanaSentLinksStore } from "@/lib/solanaRings/sentLinks";
+import type { DemoMove } from "@/lib/solanaRings/activityDemo";
 
 const lib = () => import("@/lib/solanaRings/client");
 
@@ -156,6 +157,8 @@ type SolanaCtx = {
   sentLinks: (() => Promise<SolanaSentLinksStore>) | null;
   /** Goes up whenever a sent link is added or changes, so the list reads again. */
   linksTick: number;
+  /** The demo's own moves, for its activity list (SolanaActivity); empty outside the demo. */
+  demoMoves: readonly DemoMove[];
   clearError(): void;
   setBalances(b: Record<string, bigint>): void;
   payroll: SolanaPayrollEngine | null;
@@ -360,6 +363,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
   const [demoBal] = useState(() => demoStore(demoBalances(network)));
   // The demo's sent links (in memory, sealed with nothing) and the links it claimed.
   const [demoLinks] = useState(() => demoLinkStore(network));
+  const [demoMoves] = useState<DemoMove[]>(() => []);
 
   // The visit's account follows every change, so the next mount starts where this one is.
   useEffect(() => {
@@ -751,7 +755,9 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           demoBal.set({ ...demoBal.get(), [asset.id]: (demoBal.get()[asset.id] ?? 0n) + amount });
           setBalancesState({ ...demoBal.get() });
           setWalletBalances((w) => (w ? { ...w, [asset.id]: (w[asset.id] ?? 0n) > amount ? (w[asset.id] ?? 0n) - amount : 0n } : w));
-          return demoSig();
+          const signature = demoSig();
+          demoMoves.push({ kind: "add", asset, amount, signature, at: Date.now() });
+          return signature;
         }
         const s = sessionRef.current;
         if (!s) throw new Error("Open your private account first.");
@@ -774,7 +780,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         return sig;
       });
     },
-    [main, run, demo, readPublic, demoBal]
+    [main, run, demo, readPublic, demoBal, demoMoves]
   );
 
   const spend = useCallback(
@@ -791,7 +797,9 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           if (kind === "cashout" && to === DEMO_WALLET_ADDRESS) {
             setWalletBalances((w) => (w ? { ...w, [asset.id]: (w[asset.id] ?? 0n) + amount } : w));
           }
-          return demoSig();
+          const signature = demoSig();
+          demoMoves.push({ kind, asset, amount, signature, at: Date.now(), ...(kind === "cashout" && to !== DEMO_WALLET_ADDRESS ? { to } : {}) });
+          return signature;
         }
         const s = sessionRef.current;
         if (!s) throw new Error("Open your private account first.");
@@ -820,7 +828,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         return sig;
       });
     },
-    [run, demo, readPublic, demoBal]
+    [run, demo, readPublic, demoBal, demoMoves]
   );
 
   const quoteSend = useCallback(
@@ -905,8 +913,10 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           step(2);
           demoBal.set({ ...demoBal.get(), [asset.id]: (demoBal.get()[asset.id] ?? 0n) - amount });
           setBalancesState({ ...demoBal.get() });
+          const signature = demoSig();
+          demoMoves.push({ kind: "link", asset, amount, signature, at: Date.now(), linkId: rec.id });
           bumpLinks();
-          return { body, shared, signature: demoSig() };
+          return { body, shared, signature };
         }
         const s = sessionRef.current;
         if (!s) throw new Error("Open your private account first.");
@@ -931,7 +941,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           bumpLinks();
         }
       }),
-    [run, demo, network, demoBal, demoLinks, bumpLinks]
+    [run, demo, network, demoBal, demoLinks, demoMoves, bumpLinks]
   );
 
   const readLink = useCallback(
@@ -984,7 +994,9 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           else {
             demoLinks.claimed.add(body);
             demoBal.set({ ...demoBal.get(), [read.claim.asset.id]: (demoBal.get()[read.claim.asset.id] ?? 0n) + read.claim.amount });
-            result = { state: "claimed", moved: [{ assetId: read.claim.asset.id, amount: read.claim.amount, signature: demoSig() }] };
+            const signature = demoSig();
+            demoMoves.push({ kind: "claim", asset: read.claim.asset, amount: read.claim.amount, signature, at: Date.now() });
+            result = { state: "claimed", moved: [{ assetId: read.claim.asset.id, amount: read.claim.amount, signature }] };
           }
           step(2);
           setBalancesState({ ...demoBal.get() });
@@ -1004,13 +1016,13 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         }
         if (takeBack && sentLinks) {
           const store = await sentLinks();
-          if (result.state === "claimed") await store.markTakenBack(takeBack).catch(() => undefined);
+          if (result.state === "claimed") await store.markTakenBack(takeBack, Date.now(), result.moved.map((m) => m.signature)).catch(() => undefined);
           else if (result.state === "used") await store.markUsed([takeBack]).catch(() => undefined);
           bumpLinks();
         }
         return result;
       }),
-    [run, demo, network, demoLinks, demoBal, sentLinks, bumpLinks]
+    [run, demo, network, demoLinks, demoBal, demoMoves, sentLinks, bumpLinks]
   );
 
   const setBalances = useCallback(
@@ -1061,11 +1073,12 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       claimLink,
       sentLinks,
       linksTick,
+      demoMoves,
       clearError: () => setError(null),
       setBalances,
       payroll,
     }),
-    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, add, pay, cashOut, quoteSend, sendPublic, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, setBalances, payroll]
+    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, add, pay, cashOut, quoteSend, sendPublic, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, demoMoves, setBalances, payroll]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -1090,7 +1103,7 @@ function demoLinkStore(network: RingsNetwork): { store: SolanaSentLinksStore; cl
       add: async (r) => (await lazy()).add(r),
       remove: async (id) => (await lazy()).remove(id),
       markUsed: async (ids, now) => (await lazy()).markUsed(ids, now),
-      markTakenBack: async (id, now) => (await lazy()).markTakenBack(id, now),
+      markTakenBack: async (id, now, tx) => (await lazy()).markTakenBack(id, now, tx),
     },
     claimed: new Set<string>(),
   };

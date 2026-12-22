@@ -43,6 +43,8 @@ export type SolanaSentLink = {
   createdAt: number;
   /** The sender claimed it back into their own balance. */
   takenBackAt?: number;
+  /** The transactions that took it back, so the activity list can say so. */
+  takenBackTx?: string[];
   /** Seen claimed on Solana. A claimed link stays claimed. */
   usedAt?: number;
 };
@@ -106,6 +108,7 @@ export function parseSolanaSentLinks(value: unknown): SolanaSentLink[] {
     if (!read.ok || !createdAt) continue;
     const takenBackAt = num(r.takenBackAt);
     const usedAt = num(r.usedAt);
+    const takenBackTx = takenBackAt && Array.isArray(r.takenBackTx) ? r.takenBackTx.filter((t): t is string => typeof t === "string" && t !== "") : [];
     const locked = lockedFor(r.locked, read.claim);
     out.push({
       id: r.id,
@@ -116,6 +119,7 @@ export function parseSolanaSentLinks(value: unknown): SolanaSentLink[] {
       amount: read.claim.amount.toString(),
       createdAt,
       ...(takenBackAt ? { takenBackAt } : {}),
+      ...(takenBackTx.length ? { takenBackTx } : {}),
       ...(usedAt ? { usedAt } : {}),
     });
   }
@@ -225,7 +229,8 @@ export function solanaSentLinksStore(opts: { key: string; cipher: RunCipher; sto
     add: (rec: SolanaSentLink) => write((all) => [rec, ...all.filter((r) => r.id !== rec.id && r.body !== rec.body)]),
     remove: (id: string) => write((all) => all.filter((r) => r.id !== id)),
     markUsed: (ids: readonly string[], now = Date.now()) => (ids.length ? patch(ids, { usedAt: now }) : Promise.resolve()),
-    markTakenBack: (id: string, now = Date.now()) => patch([id], { takenBackAt: now }),
+    /** `tx`: the transactions that took it back. */
+    markTakenBack: (id: string, now = Date.now(), tx: readonly string[] = []) => patch([id], { takenBackAt: now, ...(tx.length ? { takenBackTx: [...tx] } : {}) }),
   };
 }
 
