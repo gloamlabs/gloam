@@ -11,7 +11,7 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-/** Opening this screen never dispatches a payment. Each resume requires confirmation. */
+/** Opening this screen never dispatches a payment. Finishing one requires the slide, each time. */
 export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }: {
   runs: PaymentRunView[]; initialProblem?: string | null; reload: () => Promise<void>; onClose: () => void; onNew: () => void;
 }) {
@@ -24,45 +24,62 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
   const [problem, setProblem] = useState<string | null>(initialProblem ?? null);
   const [message, setMessage] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const act = async (r: PaymentRunView, cancel = false) => {
+  const [landed, setLanded] = useState(0);
+  const act = async (r: PaymentRunView, what: 'finish' | 'cancel' | 'stop') => {
     if (inFlight.current) return;
-    inFlight.current = true; setBusy(true); setProblem(null); setMessage(null);
+    inFlight.current = true; setBusy(true); setProblem(null); setMessage(null); setLanded(r.landed);
     try {
-      if (!cancel && prefs.faceId && !(await confirmWithBiometrics('Resume this saved payment'))) return;
-      if (cancel) {
-        if (!money.cancelPayment) throw new Error('Open your private balance first.');
-        await money.cancelPayment(r.id);
-        setMessage('Unsent payment cancelled.');
+      if (what === 'finish') {
+        if (prefs.faceId && !(await confirmWithBiometrics('Finish this payment'))) return;
+        if (!money.resumePayment) throw new Error('Your balance is still opening. Try again in a moment.');
+        const done = await money.resumePayment(r.id, setLanded);
+        setMessage(done.memosPending ? 'The money is sent. Letting them know is still pending.' : done.stopped ? 'Done.' : 'Sent. The whole payment went through.');
       } else {
-        if (!money.resumePayment) throw new Error('Open your private balance first.');
-        const done = await money.resumePayment(r.id);
-        setMessage(done.memosPending ? 'Payment confirmed. Delivery of the private message is still pending.' : 'Payment and private messages confirmed.');
+        const end = what === 'stop' ? money.stopPayment : money.cancelPayment;
+        if (!end) throw new Error('Your balance is still opening. Try again in a moment.');
+        await end(r.id);
+        setMessage(what === 'stop' ? 'Stopped. The rest is back in your balance.' : 'Cancelled. Nothing was sent.');
       }
       setSelected(null);
     } catch (e) { setProblem(e instanceof Error ? e.message : String(e)); }
     finally {
-      await reload().catch(() => setProblem('Could not reload recovery. Reopen Send before continuing.'));
+      await reload().catch(() => setProblem('Could not read your payments. Reopen Send before sending again.'));
       inFlight.current = false; setBusy(false); setAttempt(n => n + 1);
     }
   };
-  return <Tray title="Saved payments" stepKey="payment-recovery" onClose={onClose} locked={busy}>
+  return <Tray title={runs.length > 1 ? 'Unfinished payments' : 'Unfinished payment'} stepKey="payment-recovery" onClose={onClose} locked={busy}>
     <ScrollView contentContainerStyle={{ paddingVertical: 16, gap: 16 }}>
-      <T size={14} tone="soft">A payment sent in parts stopped partway. Resume picks up where it left off.</T>
       {message ? <T size={14} announce>{message}</T> : null}
       {problem ? <T size={14} tone="danger" announce>{problem}</T> : null}
-      {runs.map(r => <View key={r.id} style={{ backgroundColor: p.surface, borderRadius: 20, padding: 16, gap: 10 }}>
-        <T size={16} weight="medium">{r.recipient}</T>
-        <T size={14}>{formatUnits(BigInt(r.paidWei), r.decimals)} of {formatUnits(BigInt(r.totalWei), r.decimals)} {r.symbol} confirmed</T>
-        <T size={13} tone="soft">{r.landed} of {r.count} parts · {r.network}</T>
-        {r.memosPending > 0 ? <T size={13} tone="soft">{`${r.memosPending} ${r.memosPending === 1 ? 'part still needs its' : 'parts still need their'} private note sent`}</T> : null}
-        {r.uncertain ? <T size={13} tone="soft">One part is still confirming. Resume checks it before sending the rest.</T> : null}
-        {r.conflict ? <T size={13} tone="danger">Money for one part was spent elsewhere. Don’t pay the full amount again.</T> : null}
-        {selected === r.id ? <>
-          <T size={13}>{`Up to ${formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals)} ${r.symbol} of ${formatUnits(BigInt(r.totalWei), r.decimals)} is left to send, exactly as first planned.`}</T>
-          {busy ? <Button label="Checking payment" busy onPress={() => {}} /> : <SlideToConfirm key={attempt} label="Slide to resume" onDone={() => { void act(r); }} />}
-        </> : <Button label="Review and resume" kind="secondary" busy={busy} onPress={() => setSelected(r.id)} />}
-        {r.cancellable ? <Button label="Cancel unsent payment" kind="quiet" busy={busy} onPress={() => { void act(r, true); }} /> : null}
-      </View>)}
+      {runs.map(r => {
+        const total = formatUnits(BigInt(r.totalWei), r.decimals);
+        const paid = formatUnits(BigInt(r.paidWei), r.decimals);
+        const left = formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals);
+        const onlyNotes = r.landed === r.count || r.stopped;
+        const line = r.conflict
+          ? 'Part of this money was spent somewhere else, so the rest can’t go as planned.'
+          : r.uncertain
+            ? 'One part may still be landing. Finish checks it first, and never pays it twice.'
+            : onlyNotes
+              ? 'The money is sent. They still need to be told about it.'
+              : r.landed > 0
+                ? 'It stopped partway.'
+                : 'Nothing has been sent yet.';
+        return <View key={r.id} style={{ backgroundColor: p.surface, borderRadius: 20, padding: 16, gap: 10 }}>
+          <View style={{ gap: 2 }}>
+            <T size={20} weight="medium">{r.landed > 0 ? `${paid} of ${total} ${r.symbol} sent` : `${total} ${r.symbol}`}</T>
+            <T size={14} tone="soft">{`To ${r.recipient} on ${r.network}`}</T>
+          </View>
+          <T size={14} tone="soft">{line}</T>
+          {r.conflict && !r.stopped ? null : selected === r.id || (busy && runs.length === 1)
+            ? <SlideToConfirm key={attempt} label={onlyNotes ? 'Slide to finish' : `Slide to send ${left}`}
+                working={busy ? (onlyNotes ? 'Letting them know' : `Sending ${Math.min(landed + 1, r.count)} of ${r.count}`) : undefined}
+                onDone={() => { void act(r, 'finish'); }} />
+            : <Button label="Finish" busy={busy} onPress={() => setSelected(r.id)} />}
+          {r.cancellable ? <Button label="Cancel payment" kind="quiet" busy={busy} onPress={() => { void act(r, 'cancel'); }} />
+            : r.stoppable ? <Button label={r.landed > 0 ? 'Stop here, keep the rest' : 'Cancel payment'} kind="quiet" busy={busy} onPress={() => { void act(r, 'stop'); }} /> : null}
+        </View>;
+      })}
       <Button label={runs.length ? 'Make a different payment' : 'Back to Send'} kind="secondary" busy={busy} onPress={onNew} />
     </ScrollView>
   </Tray>;

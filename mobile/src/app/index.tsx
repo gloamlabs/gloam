@@ -29,6 +29,7 @@ import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { useMoney } from '@/money/MoneyProvider';
+import type { PaymentRunView } from '@/money/multiSend';
 import { Image } from 'expo-image';
 
 import { COIN_NETWORK, NETWORKS } from '@/data/networks';
@@ -99,6 +100,23 @@ export default function Home() {
   // The sheet keeps the account as it read when it opened: the add empties what it shows.
   const [adding, setAdding] = useState<ChainAccount | null>(null);
   const waitingAsset = waitingOn ? CHAIN_ASSETS.starknet.find((x) => (waitingOn.waiting?.[x.id] ?? 0n) > 0n) : undefined;
+
+  // A payment from several balances that stopped partway: Home says so, whatever network it shows.
+  const { listPayments, readAt } = money;
+  const [unsent, setUnsent] = useState<PaymentRunView[]>([]);
+  const canList = Boolean(listPayments);
+  const settledSheets = open === null;
+  useEffect(() => {
+    if (!settledSheets) return;
+    if (!listPayments) return;
+    let live = true;
+    // Send reads the same list and says so when it can't be opened; here it is only a reminder.
+    listPayments().then((list) => live && setUnsent(list), () => {});
+    return () => {
+      live = false;
+    };
+  }, [canList, readAt, settledSheets]); // eslint-disable-line react-hooks/exhaustive-deps
+  const partway = canList ? unsent[0] : undefined;
 
   const onNet = (m: Move) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net;
   // Payments still on their way (an add being made private, a payment waiting to be secured, a refund): one small pill.
@@ -252,6 +270,25 @@ export default function Home() {
               </T>
               <T size={14} tone="soft" numberOfLines={1} style={{ flexShrink: 1 }}>
                 not private yet · Add
+              </T>
+            </Press>
+          </Animated.View>
+        ) : null}
+        {partway ? (
+          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: inflight.length || waitingOn ? 8 : 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
+            <Press
+              haptic="select"
+              scaleTo={0.97}
+              onPress={() => setOpen('send')}
+              accessibilityRole="button"
+              accessibilityLabel={`Payment to ${partway.recipient} not finished, ${partway.landed} of ${partway.count} parts sent`}
+              accessibilityHint="Opens it to finish"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: p.surface }}>
+              <T size={14} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {unsent.length > 1 ? `${unsent.length} payments` : `Payment to ${partway.recipient}`}
+              </T>
+              <T size={14} tone="soft" numberOfLines={1}>
+                not finished · Finish
               </T>
             </Press>
           </Animated.View>

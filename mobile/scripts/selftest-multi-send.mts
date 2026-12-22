@@ -19,7 +19,8 @@ import type { PhoneNote } from '../src/money/vault/seal';
 import type { SpendEngine, SpendDeps } from '../src/money/spend';
 
 (Module as unknown as { _extensions: Record<string, (m: { exports: unknown }) => void> })._extensions['.png'] = m => { m.exports = 1; };
-const { planPrivateSend, isMultiSend, savePayment, resumeSavedPayment, observePayment } = await import('../src/money/multiSend');
+const { planPrivateSend, isMultiSend, savePayment, resumeSavedPayment, observePayment, openPayments, endSavedPayment } = await import('../src/money/multiSend');
+const { RelayError } = await import('../src/money/spend');
 assert.equal(process.env.EXPO_PUBLIC_MONEY_SEND_LIVE, '1', 'Run with the synthetic-test send flags');
 globalThis.fetch = async () => { throw new Error('A selftest tried to use the network'); };
 const w = (n: number) => `0x${n.toString(16).padStart(64, '0')}` as Hex;
@@ -89,6 +90,7 @@ function world() {
     } else throw Error('unexpected relay action');
     return { hash, memoTicket: 'fixture' };
   } } };
+  deps.sleep = async () => {};
   return { data, blobs, keys, store, notes, deps, seen, spent, posted, receipts, client, logs,
     current: () => current, switch: () => { current = null; }, lose: () => { lost = true; }, failMemo: (v: boolean) => { failMemo = v; } };
 }
@@ -133,7 +135,7 @@ await test('coherent observation requires both outputs, including zero change, a
   x.seen.add(p.change.commitment); assert.equal(await observePayment(x.client, run, p), 'landed');
   x.seen.clear(); assert.equal(await observePayment(x.client, run, p), 'conflict');
   x.spent.clear(); p.hash = w(600);
-  assert.equal(await observePayment(x.client, run, p), 'pending');
+  assert.equal(await observePayment(x.client, run, p), 'missing');
   x.receipts.set(p.hash, { blockNumber: 101n, status: 'reverted' }); assert.equal(await observePayment(x.client, run, p), 'pending');
   x.receipts.set(p.hash, { blockNumber: 100n, status: 'reverted' }); assert.equal(await observePayment(x.client, run, p), 'reverted');
   await assert.rejects(observePayment({ ...x.client, readContract: async () => { throw Error('RPC failed'); } } as unknown as PublicClient, run, p), /RPC failed/);
@@ -249,5 +251,66 @@ await test('long history shares a bounded budget across parts and resumes its en
     assert.equal(scanned[0].from, 100n);
     for (let i = 1; i < scanned.length; i++) assert.ok(scanned[i].from === scanned[i - 1].to || scanned[i].from === scanned[i - 1].to + 1n);
   }
+});
+await test('a balance already spent elsewhere is never picked, for one part or several', async () => {
+  const base = { net, token, to: recipient.tag, owner: owner as `0x${string}`, engine: fakeEngine, client: fakeClient };
+  const spent = async () => new Set(['input-9']); const stale = { ...input(9, 50) };
+  const one = await planPrivateSend({ ...base, notes: [stale, input(1)], amountWei: 3n, spent }); assert.ok(!isMultiSend(one)); assert.equal(one.spends.id, 'input-1');
+  const two = await planPrivateSend({ ...base, notes: [stale, input(1), input(2, 3)], amountWei: 6n, spent }); assert.ok(isMultiSend(two));
+  assert.deepEqual(two.parts.map(p => p.spends.id), ['input-1', 'input-2']);
+  await assert.rejects(planPrivateSend({ ...base, notes: [stale, input(1)], amountWei: 6n, spent }), /Not enough private USDC on Base/);
+  await assert.rejects(planPrivateSend({ ...base, notes: [1, 2, 3, 4, 5, 6].map(i => ({ ...input(i, 1_000_000), id: `s-${i}` })), amountWei: 6_000_000n, spent }), /up to 5 USDC/);
+  await assert.rejects(planPrivateSend({ ...base, notes: [input(1)], amountWei: 0n, spent }), /above zero/);
+});
+await test('a balance paid out whole saves no empty change', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  const change = (await x.notes.list()).filter(n => n.id.startsWith('chg-'));
+  assert.deepEqual(change.map(n => [n.amountWei, n.sweepPending]), [['1', false]]);
+});
+await test('a node behind the receipt is asked again, not taken as an unsettled part', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); let behind = 0, slept = 0;
+  const read = x.client.readContract as unknown as (q: { functionName: string; args: Hex[]; blockNumber: bigint }) => Promise<boolean>;
+  // Each part's first two looks after its receipt come from a node that hasn't seen it.
+  const looks = new Map<string, number>();
+  x.deps.client = { ...x.client, readContract: async (q: { functionName: string; args: Hex[]; blockNumber: bigint }) => {
+    const seen = await read(q); if (!seen) return false;
+    const k = q.args[0], n = looks.get(k) ?? 0; looks.set(k, n + 1); if (n < 2) { behind++; return false; } return true;
+  } } as unknown as PublicClient;
+  x.deps.sleep = async () => { slept++; };
+  const view = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(view.landed, 2); assert.ok(behind > 0 && slept >= 2); assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
+});
+await test('a relay refusal leaves the payment ready to finish or cancel; the whole proof is what gets posted', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); const post = x.deps.relay!.post;
+  x.deps.relay = { post: async () => { throw new RelayError('Too many requests from this device. Wait a few minutes.', 'rate_limit'); } };
+  await assert.rejects(resumeSavedPayment(x.store, plan.runId, x.deps, x.current), /Too many requests/);
+  let [view] = openPayments(await x.store.list()); assert.ok(view.cancellable && !view.uncertain && !view.stoppable);
+  assert.equal((await availableNotes(x.store, [input(1), input(2, 3)])).length, 0, 'still held while the payment is open');
+  let n = 0; const seen: string[] = [];
+  x.deps.relay = { post: async body => { if (body.action === 'transfer') { seen.push(String(body.proof)); if (++n === 2) throw new RelayError('Gas is high right now.', 'gas_high'); } return post(body); } };
+  await assert.rejects(resumeSavedPayment(x.store, plan.runId, x.deps, x.current), /Gas is high/);
+  assert.deepEqual(seen, ['0xaabb', '0xaabb']);
+  [view] = openPayments(await x.store.list()); assert.ok(view.stoppable && !view.cancellable); assert.equal(view.landed, 1); assert.equal(view.paidWei, '4');
+  assert.equal((await x.notes.list()).filter(n => n.id.startsWith('chg-') && n.sweepPending).length, 1);
+  await endSavedPayment(x.store, plan.runId, 'stop', x.notes);
+  // The change of the part that never went is gone; what the phone holds from the part that landed stays.
+  assert.ok(!(await x.notes.list()).some(n => n.id.startsWith('chg-') && n.sweepPending));
+  assert.equal((await x.notes.list()).filter(n => n.id.startsWith('pay-')).length, 1);
+  assert.deepEqual(openPayments(await x.store.list()), []);
+  assert.deepEqual((await availableNotes(x.store, [input(1), input(2, 3)])).map(n => n.id), ['input-2'], 'only the balance that never went is free');
+  const relay = reservedRelay(x.store, { post: async () => ({ hash: w(900) }) }, x.current);
+  await assert.rejects(relay.post({ action: 'transfer', chainId: net.chainId, nullifier: input(1).nullifier }), /reserved/);
+  await relay.post({ action: 'transfer', chainId: net.chainId, nullifier: input(2).nullifier });
+});
+await test('a relay that may have sent it keeps the balance held, and resuming posts the same proof', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps); const post = x.deps.relay!.post; const bodies: string[] = [];
+  for (const code of ['maybe_sent', 'in_flight', 'network']) {
+    x.deps.relay = { post: async body => { bodies.push(JSON.stringify(body)); throw new RelayError('It may still go through.', code); } };
+    await assert.rejects(resumeSavedPayment(x.store, plan.runId, x.deps, x.current), /may still go/);
+    const [view] = openPayments(await x.store.list()); assert.ok(view.uncertain && !view.cancellable && !view.stoppable, code);
+  }
+  x.deps.relay = { post: async body => { if (body.action === 'transfer') bodies.push(JSON.stringify(body)); return post(body); } };
+  await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(new Set(bodies.slice(0, 4)).size, 1); assert.equal(bodies.length, 5);
 });
 console.log(`multi-send: ${tests} integration scenarios passed; no network calls or transactions`);

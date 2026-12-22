@@ -59,7 +59,7 @@ const usdce = tempo.stables[0];
 
 function pot(net: typeof rh, token: typeof usdg, units: string, largest?: string): Pot {
   const total = parseUnits(units, token.decimals);
-  return { net, token, stable: net.stables.includes(token), totalWei: total, largestWei: largest ? parseUnits(largest, token.decimals) : total, waitingWei: 0n };
+  return { net, token, stable: net.stables.includes(token), totalWei: total, largestWei: largest ? parseUnits(largest, token.decimals) : total, multiWei: total, waitingWei: 0n };
 }
 
 /**
@@ -201,9 +201,13 @@ function fakeMoney(gloamUnits: string) {
       return { text: 'gloamfunds1:preview', url: 'https://www.gloam.trade/verify#proof=gloamfunds1:preview', verifier: q.verifier.trim(), notes: 2 };
     },
     // About as long as a real post-quantum proof, so the early seal and the locked slider show.
-    planSend: async (q: { to: string }) => {
+    planSend: async (q: { to: string; amountWei: bigint; chainId: number }) => {
       await wait(3500);
       const to = q.to.trim();
+      // More than the largest USDG balance (180): it goes in three parts, as the real plan would.
+      if (q.chainId === rh.chainId && q.amountWei > parseUnits('180', 6)) {
+        return { net: rh, token: usdg, amountWei: q.amountWei, runId: 'a'.repeat(32), parts: [1, 2, 3], payee: { label: to.startsWith('@') ? to : `${to.slice(0, 10)}…${to.slice(-4)}` }, dryRun: { ok: true, detail: null } };
+      }
       return { payee: { label: to.startsWith('@') ? to : `${to.slice(0, 10)}…${to.slice(-4)}` }, dryRun: { ok: true, detail: null } };
     },
     planLink: async () => {
@@ -238,8 +242,12 @@ function fakeMoney(gloamUnits: string) {
       return cashOutLink({ notes: [note(rh, usdg, '100', now - 2 * 86_400_000), note(tempo, usdce, '40', now - 20 * 60_000)], chainId: net.chainId, asset: token.address, decimals: token.decimals, stable: net.stables.includes(token), amountWei: q.amountWei, to: q.to, owner: STAND_IN });
     },
     // A result like the real ones: no saved payment waiting on its memos.
-    send: async () => {
-      await wait(1500);
+    send: async (plan: { parts?: number[] }, progress?: (landed: number, count: number) => void) => {
+      for (const n of plan.parts ?? []) {
+        await wait(2500);
+        progress?.(n, 3);
+      }
+      await wait(plan.parts ? 300 : 1500);
       return {};
     },
     cashOut: async () => {

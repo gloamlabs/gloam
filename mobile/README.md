@@ -52,10 +52,11 @@ this continuation, and no user funds were moved.
   a move flow, and old claim links and cash outs retain their original vault.
   Long payment requests now preserve post-quantum recipient keys.
 - Multi-part Send is connected to the SDK planner, encrypted recovery journal,
-  reservation checks, resume UI and grouped recipient history. It is opt-in for
-  test builds with `EXPO_PUBLIC_MULTI_SEND=1`; no release profile enables it yet.
+  reservation checks, resume UI and grouped recipient history. It is on by
+  default; `EXPO_PUBLIC_MULTI_SEND=0` turns it off for a build.
   Existing vaults execute separate private transfers, not an atomic note merge.
-  Pending outcomes never trigger a fresh replacement payment.
+  An interrupted part is only ever retried with its own saved proof, which the
+  vault accepts once. Home shows a payment that stopped partway.
 - The development proof screen now requests a post-quantum deposit proof and
   reports its timing, proof size and WASM allocation. Allocation is not total
   process peak memory, and the screen's binding check is not a verifier call.

@@ -45,5 +45,10 @@ export const STABLES_ONLY = process.env.EXPO_PUBLIC_ANY_COIN_IN !== '1';
  */
 export const PQ_SWAPS = ['1', 'true', 'on', 'yes'].includes((process.env.EXPO_PUBLIC_PQ_SWAPS ?? '').trim().toLowerCase());
 
-/** Multi-part Send integration: opt-in for test builds until device recovery checks pass. */
-export const MULTI_SEND = process.env.EXPO_PUBLIC_MULTI_SEND === '1';
+/**
+ * A private send can draw on several balances of the same coin (up to five),
+ * as on the web: 10 + 10 + 10 pays 25. Each part is its own private payment,
+ * kept in a journal on the phone so an interrupted one can be finished
+ * (money/paymentRuns). EXPO_PUBLIC_MULTI_SEND=0 turns it off for a build.
+ */
+export const MULTI_SEND = process.env.EXPO_PUBLIC_MULTI_SEND !== '0';

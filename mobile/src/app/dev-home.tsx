@@ -1,7 +1,8 @@
 /**
  * Home, History or Settings on sample money, for looking at them in a debug
  * build: the real screen, with a stand-in session, sign-in and balance
- * (gloam://dev-home, ?screen=history or ?screen=settings). Nothing here reaches a chain
+ * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
+ * that stopped partway). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
@@ -14,6 +15,7 @@ import Settings from '@/app/settings';
 import { AuthPreview } from '@/auth/Auth';
 import { activity } from '@/data/mock';
 import { MoneyPreview } from '@/money/MoneyProvider';
+import type { PaymentRunView } from '@/money/multiSend';
 import type { SentLink } from '@/money/spend';
 import { SessionPreview } from '@/session';
 
@@ -29,15 +31,18 @@ const holdings = [
 const sentLink = async (moveId: string) =>
   ({ note: {}, net: { name: 'BNB Chain' }, url: 'https://www.gloam.trade/c#preview', state: moveId === 'lnk-6' ? 'taken' : 'open' }) as unknown as SentLink;
 
+const partwayRun: PaymentRunView = { id: 'e'.repeat(32), recipient: '@yomi', symbol: 'USDC', decimals: 6, network: 'Base', totalWei: '25000000', paidWei: '10000000', count: 3, landed: 1, memosPending: 0, uncertain: false, conflict: false, cancellable: false, stoppable: true, stopped: false };
+const listPartway = async () => [partwayRun];
+
 export default function DevHome() {
-  const { screen } = useLocalSearchParams<{ screen?: string }>();
+  const { screen, partway } = useLocalSearchParams<{ screen?: string; partway?: string }>();
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
   const moves = activity.map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: m.network ?? NET[m.coin] }));
   return (
     <SessionPreview value={{ onboarded: true, fresh: false }}>
       <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef' }}>
-        <MoneyPreview value={{ status: 'ready', holdings, moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink }}>
+        <MoneyPreview value={{ status: 'ready', holdings, moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
             <Screen />

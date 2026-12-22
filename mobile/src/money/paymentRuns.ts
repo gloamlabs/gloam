@@ -1,7 +1,14 @@
 /** Durable execution core for multi-part payments. Used by Send and account recovery.
  * Every part carries its original input and prepared outputs. A missing reply
- * never licenses another payment. All adapters must be account-scoped, and the
- * observation adapter must read both commitments and the nullifier at one block.
+ * never licenses another payment: the only thing ever posted for a part is its
+ * own saved proof. Posting that again is safe. The vault takes a balance once,
+ * so the same proof lands once at most, and it never expires. All adapters must
+ * be account-scoped, and the observation adapter must read both commitments and
+ * the nullifier at one block.
+ *
+ * A post-quantum proof is about 150 KB. Each is written once, on its own, and
+ * read back only to be posted, so the journal itself stays small: it is rewritten
+ * at every step, and with proofs inside each step froze the phone for a moment.
  */
 import { gcm } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
@@ -29,25 +36,40 @@ export type PaymentPartState = PreparedPaymentPart & {
   memoScan?: { block: string; hash: Hex };
   finalized: boolean;
   memoPending: boolean;
+  /** The proof is kept apart, in this many pages, and `relay.proof` is empty here (proofOf reads it back). */
+  proofPages?: number;
 };
 export type PaymentRun = {
   v: 1; id: string; account: string; chainId: number; pool: Hex; asset: Hex;
   recipient: string; recipientTag?: string; totalWei: string; createdAt: number; revision: number;
   cancelled: boolean; parts: PaymentPartState[];
+  /** Ended partway by the person: what landed stays sent, the balances of the other parts are free again. */
+  stopped?: boolean;
 };
-export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'parts'> & { parts: PreparedPaymentPart[] };
+export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'stopped' | 'parts'> & { parts: PreparedPaymentPart[] };
 export type MemoChange = { kind: 'memo-start'; block: string } | { kind: 'memo-hash'; hash: Hex } | { kind: 'memo-reverted' }
   | { kind: 'memo-scan'; block: string; hash: Hex } | { kind: 'memo-scan-reset' };
 type Change = (MemoChange & { part: number })
-  | { kind: 'submit' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
+  | { kind: 'submit' | 'refused' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
   | { kind: 'hash'; part: number; hash: Hex; memoTicket?: string }
-  | { kind: 'cancel' };
+  | { kind: 'cancel' } | { kind: 'stop' };
 export type PaymentRunStore = {
   account: string;
   list(): Promise<PaymentRun[]>;
   create(run: NewPaymentRun): Promise<PaymentRun>;
   change(id: string, revision: number, event: Change): Promise<PaymentRun>;
+  /** The saved proof of one part, to post it. Throws when it isn't on this phone. */
+  proofOf(run: PaymentRun, part: number): Promise<Hex>;
 };
+
+/** The part's balance is spoken for: no other payment may use it. */
+export const holdsInput = (r: PaymentRun, p: PaymentPartState): boolean =>
+  !r.cancelled && !(r.stopped && (p.state === 'ready' || p.state === 'conflict'));
+/** There is still something to do for this payment: a part to send, or a landed part to save or announce. */
+export const unfinished = (r: PaymentRun): boolean =>
+  !r.cancelled && r.parts.some(p => p.state === 'landed' ? !p.finalized || p.memoPending : !r.stopped);
+/** How long a finished payment stays in the journal (a plan still open on screen can't be saved a second time). */
+const KEEP_FINISHED_MS = 60 * 60_000;
 const word = /^0x[0-9a-fA-F]{64}$/;
 const address = /^0x[0-9a-fA-F]{40}$/;
 const hexBytes = /^0x(?:[0-9a-fA-F]{2})+$/;
@@ -57,7 +79,7 @@ function positive(s: string): bigint {
   requireThat(/^[1-9][0-9]*$/.test(s), 'Invalid payment amount');
   return BigInt(s);
 }
-function validate(r: NewPaymentRun, single: boolean) {
+function validate(r: NewPaymentRun, single: boolean, saved = false) {
   requireThat(/^[0-9a-f]{32}$/.test(r.id) && address.test(r.account), 'Invalid payment identity');
   requireThat(Number.isSafeInteger(r.chainId) && r.chainId > 0 && address.test(r.pool) && address.test(r.asset), 'Invalid payment network');
   requireThat(r.recipient.length > 0 && Number.isSafeInteger(r.createdAt) && r.createdAt > 0, 'Invalid recipient or creation time');
@@ -75,7 +97,9 @@ function validate(r: NewPaymentRun, single: boolean) {
     const key = p.input.nullifier.toLowerCase();
     requireThat(!seen.has(key), 'Duplicate payment input'); seen.add(key);
     requireThat(p.relay.action === 'transfer' && p.relay.chainId === r.chainId && same(p.relay.pool ?? '', r.pool), 'Wrong payment vault');
-    requireThat(same(p.relay.nullifier, p.input.nullifier) && word.test(p.relay.root) && hexBytes.test(p.relay.proof), 'Wrong payment proof');
+    const pages = saved ? (p as PaymentPartState).proofPages : undefined;
+    const proofOk = pages === undefined ? hexBytes.test(p.relay.proof) : p.relay.proof === '0x' && Number.isSafeInteger(pages) && pages > 0 && pages <= 100;
+    requireThat(same(p.relay.nullifier, p.input.nullifier) && word.test(p.relay.root) && proofOk, 'Wrong payment proof');
     requireThat(hexBytes.test(p.memo), 'A private payment needs an encrypted memo');
     const amount = positive(p.amountWei); sum += amount;
     requireThat(amount === positive(p.payment.amountWei), 'Wrong payment amount');
@@ -147,7 +171,7 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     const data = JSON.parse(text) as { v: number; runs: PaymentRun[] };
     requireThat(data.v === 1 && Array.isArray(data.runs), 'Invalid payment recovery format');
     for (const r of data.runs) {
-      validate(r, single); requireThat(r.v === 1 && r.account === account, 'Wrong payment account');
+      validate(r, single, true); requireThat(r.v === 1 && r.account === account, 'Wrong payment account');
       for (const p of r.parts) if (p.memoScan !== undefined) {
         requireThat(p.state === 'landed' && /^(0|[1-9][0-9]*)$/.test(p.memoFromBlock ?? '')
           && /^(0|[1-9][0-9]*)$/.test(p.memoScan.block) && word.test(p.memoScan.hash)
@@ -184,9 +208,41 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
     // Cleanup is optional: the committed manifest already points at the new pages.
     if (previous) for (let i = 0; i < previous.count; i++) await blobs.remove(pageKey(previous, i)).catch(() => undefined);
   }
+  // Each proof has its own pages, sealed for exactly this account, payment and part.
+  const proofKey = (id: string, part: number, page: number) => `${slot}:proof:${id}:${part}:${page}`;
+  const proofAad = (id: string, part: number) => new TextEncoder().encode(`${slot}:proof:${id}:${part}`);
+  async function saveProof(id: string, part: number, proof: Hex, wrote: string[]): Promise<number> {
+    const iv = randomBytes(12);
+    const ct = gcm(await key(), iv, proofAad(id, part)).encrypt(Uint8Array.from(Buffer.from(proof.slice(2), 'hex')));
+    const bytes = new Uint8Array(iv.length + ct.length); bytes.set(iv); bytes.set(ct, iv.length);
+    const encoded = toB64(bytes);
+    const count = Math.ceil(encoded.length / PAGE);
+    for (let i = 0; i < count; i++) {
+      const k = proofKey(id, part, i);
+      wrote.push(k); await blobs.set(k, encoded.slice(i * PAGE, (i + 1) * PAGE));
+    }
+    return count;
+  }
+  /** Only once the journal no longer needs them. A page left behind is unreadable without the key, and harmless. */
+  async function dropProof(id: string, part: number, pages: number | undefined) {
+    for (let i = 0; i < (pages ?? 0); i++) await blobs.remove(proofKey(id, part, i)).catch(() => undefined);
+  }
   return {
     account,
     list: () => serial(slot, read),
+    proofOf: (run, part) => serial(slot, async () => {
+      const p = run.parts[part]; requireThat(p, 'Unknown payment part');
+      if (p.proofPages === undefined) return p.relay.proof;
+      const pages: string[] = [];
+      for (let i = 0; i < p.proofPages; i++) {
+        const page = await blobs.get(proofKey(run.id, part, i));
+        requireThat(page, 'This part’s saved proof is missing from this phone');
+        pages.push(page!);
+      }
+      const raw = fromB64(pages.join(''));
+      const plain = gcm(await key(), raw.slice(0, 12), proofAad(run.id, part)).decrypt(raw.slice(12));
+      return `0x${Buffer.from(plain).toString('hex')}` as Hex;
+    }),
     create: input => {
       // Snapshot before queueing, so the caller cannot alter a pending save.
       const r = JSON.parse(JSON.stringify(input)) as NewPaymentRun;
@@ -194,11 +250,29 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
       validate(r, single); requireThat(same(r.account, account), 'Wrong payment account');
       const held = await read();
       requireThat(!held.some(x => x.id === r.id), 'Payment already exists; resume its saved run');
-      const reserved = new Set(held.filter(x => !x.cancelled).flatMap(x => x.parts.map(p => reservation(x, p))));
+      const reserved = new Set(held.flatMap(x => x.parts.filter(p => holdsInput(x, p)).map(p => reservation(x, p))));
       requireThat(r.parts.every(p => !reserved.has(reservation(r, p))), 'An input is already reserved by another payment');
-      const run: PaymentRun = { ...r, account, v: 1, revision: 0, cancelled: false,
-        parts: r.parts.map(p => ({ ...p, state: 'ready', attempted: false, finalized: false, memoPending: true })) };
-      await write([...held, run]); return run;
+      // The proofs first, then the journal that points at them. No journal entry, no payment.
+      const wrote: string[] = [];
+      const undo = async () => { for (const k of wrote) await blobs.remove(k).catch(() => undefined); };
+      const before = await blobs.get(slot);
+      const run: PaymentRun = { ...r, account, v: 1, revision: 0, cancelled: false, parts: [] };
+      try {
+        for (const [i, p] of r.parts.entries()) {
+          const proofPages = await saveProof(r.id, i, p.relay.proof, wrote);
+          run.parts.push({ ...p, relay: { ...p.relay, proof: '0x' }, proofPages, state: 'ready', attempted: false, finalized: false, memoPending: true });
+        }
+      } catch (e) { await undo(); throw e; }
+      // Finished payments leave the journal once no open screen can still hold their plan. The lab's journal is its outbox: kept whole.
+      const old = single ? [] : held.filter(x => !unfinished(x) && Date.now() - x.createdAt > KEEP_FINISHED_MS);
+      try { await write([...held.filter(x => !old.includes(x)), run]); }
+      catch (e) {
+        // A failed write can still have persisted: the proofs go only when the journal surely stayed as it was.
+        if ((await blobs.get(slot).catch(() => undefined)) === before) await undo();
+        throw e;
+      }
+      for (const x of old) for (const [i, p] of x.parts.entries()) await dropProof(x.id, i, p.proofPages);
+      return run;
       });
     },
     change: (id, revision, event) => serial(slot, async () => {
@@ -208,10 +282,18 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
       if (event.kind === 'cancel') {
         requireThat(run.parts.every(p => !p.attempted && p.state === 'ready'), 'A submitted payment must be reconciled, not cancelled');
         run.cancelled = true;
+      } else if (event.kind === 'stop') {
+        // While a part may still land, its balance stays held: resuming settles it first.
+        requireThat(run.parts.every(p => p.state !== 'uncertain'), 'A part is still being checked. Resume it first');
+        requireThat(run.parts.some(p => p.state !== 'landed'), 'Every part already went through');
+        run.stopped = true;
       } else {
         const p = run.parts[event.part]; requireThat(p, 'Unknown payment part');
+        requireThat(!run.stopped || p.state === 'landed', 'Payment was stopped');
         switch (event.kind) {
           case 'submit': requireThat(p.state === 'ready', 'Part is not ready'); p.state = 'uncertain'; p.attempted = true; break;
+          // The relay said no to this part's one and only post: nothing went out.
+          case 'refused': requireThat(p.state === 'uncertain' && !p.hash, 'Only an unsent part can be refused'); p.state = 'ready'; p.attempted = false; break;
           case 'hash': requireThat(p.state === 'uncertain' && word.test(event.hash), 'Unexpected transaction hash'); p.hash = event.hash; p.memoTicket = event.memoTicket; break;
           case 'landed': requireThat(p.state === 'ready' || p.state === 'uncertain', 'Part cannot be confirmed'); p.state = 'landed'; break;
           case 'conflict': requireThat(p.state === 'ready' || p.state === 'uncertain', 'Part cannot conflict'); p.state = 'conflict'; break;
@@ -229,20 +311,32 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
           case 'memo': requireThat(p.state === 'landed' && p.finalized, 'Part has not been saved'); p.memoPending = false; break;
         }
       }
-      run.revision++; await write(held); return run;
+      run.revision++; await write(held);
+      // The journal is saved: proofs nothing will post again can go.
+      for (const [i, p] of run.parts.entries()) {
+        const landedNow = event.kind === 'landed' && 'part' in event && event.part === i;
+        if (landedNow || (p.state !== 'landed' && !holdsInput(run, p))) await dropProof(run.id, i, p.proofPages);
+      }
+      return run;
     }),
   };
 }
-export type PaymentObservation = 'landed' | 'unspent' | 'conflict' | 'reverted' | 'pending';
+export type PaymentObservation = 'landed' | 'unspent' | 'conflict' | 'reverted' | 'pending' | 'missing';
 export type PaymentRunDeps = {
   currentAccount(): string | null;
   /** All reads at one block; landed means both exact outputs exist and the input is spent.
    * reverted requires this saved hash's confirmed failed receipt and no output.
+   * missing: nothing spent, no output, and the network doesn't know the saved hash.
    */
   observe(run: PaymentRun, part: PaymentPartState): Promise<PaymentObservation>;
   /** Idempotently save change and payment recovery material before any submission. */
   backUp(run: PaymentRun, part: PaymentPartState): Promise<void>;
+  /** Posts the part's saved proof (`part.relay` whole). */
   submit(run: PaymentRun, part: PaymentPartState): Promise<{ hash: Hex; memoTicket?: string }>;
+  /** True only when this failure of submit proves nothing went out. */
+  refused?(error: unknown): boolean;
+  /** After each part lands, and once at the start: how many have. */
+  progress?(landed: number, count: number): void;
   /** Idempotently mark the original input spent, save change and sent history. */
   finalize(run: PaymentRun, part: PaymentPartState): Promise<void>;
   /** Resolves after the memo was delivered; a failure remains durable retry work. */
@@ -258,9 +352,12 @@ export async function resumePaymentRun(store: PaymentRunStore, id: string, deps:
     let run = (await store.list()).find(r => r.id === id);
     if (!run || run.cancelled) throw new Error('Payment is unavailable');
     const change = (revision: number, event: Change) => { accountCheck(); return store.change(id, revision, event); };
+    const tell = () => { try { deps.progress?.(run!.parts.filter(p => p.state === 'landed').length, run!.parts.length); } catch { /* only words on a screen */ } };
+    tell();
     for (let i = 0; i < run.parts.length; i++) {
       accountCheck();
       let part = run.parts[i];
+      if (run.stopped && part.state !== 'landed') continue; // Its balance was let go; never send it.
       if (part.state === 'conflict') throw new Error('This input was spent elsewhere; review the partial payment');
       if (part.state !== 'landed') {
         const observed = await deps.observe(run, part); accountCheck();
@@ -271,20 +368,31 @@ export async function resumePaymentRun(store: PaymentRunStore, id: string, deps:
         } else if (observed === 'reverted') {
           await change(run.revision, { kind: 'reverted', part: i });
           throw new Error('This part reverted. Its original input remains reserved for retry');
-        } else if (part.state === 'uncertain' || observed === 'pending') {
+        } else if (observed === 'pending' || (observed === 'missing' && part.state !== 'uncertain')) {
           throw new Error('This part is awaiting confirmation. No replacement payment was sent');
         } else {
-          await deps.backUp(run, part); accountCheck();
-          run = await change(run.revision, { kind: 'submit', part: i });
+          // A part never sent, or one whose outcome was lost and that surely hasn't landed. Either way only its
+          // own saved proof goes: if the first copy is still on its way the relay holds this one, and the vault takes one.
+          const first = part.state === 'ready';
+          if (first) { await deps.backUp(run, part); accountCheck(); }
+          const proof = await store.proofOf(run, i); accountCheck();
+          if (first) run = await change(run.revision, { kind: 'submit', part: i });
           // A crash or lost response from this point leaves durable uncertainty.
           accountCheck();
-          const reply = await deps.submit(run, run.parts[i]);
+          let reply: { hash: Hex; memoTicket?: string };
+          try { reply = await deps.submit(run, { ...run.parts[i], relay: { ...run.parts[i].relay, proof } }); }
+          catch (e) {
+            // A refusal frees the part only when this was its one post ever. After a lost reply the first copy may still land.
+            if (first && deps.refused?.(e)) run = await change(run.revision, { kind: 'refused', part: i });
+            throw e;
+          }
           run = await change(run.revision, { kind: 'hash', part: i, ...reply });
           accountCheck();
           const after = await deps.observe(run, run.parts[i]);
           if (after !== 'landed') throw new Error('This part is awaiting confirmation. Resume to check it');
           run = await change(run.revision, { kind: 'landed', part: i });
         }
+        tell();
       }
       part = run.parts[i]; accountCheck();
       if (!part.finalized) {

@@ -1,13 +1,13 @@
 /** Several fixed single-input payments. Existing vault contracts are unchanged. */
 import type { Address, Hex, PublicClient } from 'viem';
-import { spendable } from './balance';
+import { spendable, spentOnChain } from './balance';
 import { clientFor } from './deposit';
 import { planMultiNotePayment } from './prover/multiNote.generated';
-import { createPaymentRunStore, resumePaymentRun, type PaymentRun, type PaymentRunStore, type PaymentPartState, type PaymentObservation } from './paymentRuns';
+import { createPaymentRunStore, resumePaymentRun, unfinished, type PaymentRun, type PaymentRunStore, type PaymentPartState, type PaymentObservation } from './paymentRuns';
 import { asyncStorage, markNote } from './vault/notes';
 import { keyStore } from './vault/keyStore';
 import { randomBytes, type PhoneNote } from './vault/seal';
-import { classifyRecipient, resolvePayee, needsSecuring, planSend, keepNote, postMemo, mustSend, relayServer, saveFirst, waitLanded, type SendPlan, type SpendDeps } from './spend';
+import { classifyRecipient, resolvePayee, needsSecuring, planSend, keepNote, maybeSent, postMemo, mustSend, relayServer, saveFirst, show, waitLanded, type SendPlan, type SpendDeps } from './spend';
 import { MONEY_NETWORKS } from './config';
 import { MEMO_HISTORY_RANGES, scanMemoHistory } from './memoHistory';
 
@@ -17,17 +17,21 @@ export type PrivateSendPlan = SendPlan | MultiSendPlan;
 export const isMultiSend = (plan: PrivateSendPlan): plan is MultiSendPlan => 'runId' in plan;
 
 export async function planPrivateSend(p: Parameters<typeof planSend>[0]): Promise<PrivateSendPlan> {
-  const candidates = p.notes.filter(n => n.chainId === p.net.chainId && n.pool.toLowerCase() === p.net.pool.toLowerCase() && spendable(n) && !n.sweepPending && !needsSecuring(n));
-  // The planner checks assets; each chosen note is checked again by planSend.
-  const chosen = planMultiNotePayment(candidates, { asset: p.token.address, amount: p.amountWei });
-  if (chosen.kind === 'single') return planSend({ ...p, notes: [chosen.parts[0].note] });
+  if (p.amountWei <= 0n) throw new Error('Enter an amount above zero.');
+  const candidates = p.notes.filter(n => n.chainId === p.net.chainId && n.pool.toLowerCase() === p.net.pool.toLowerCase()
+    && n.asset.toLowerCase() === p.token.address.toLowerCase() && spendable(n) && !n.sweepPending && !needsSecuring(n));
+  // Money spent on another device can still be listed here: the vault says which, before any is picked.
+  const gone = await (p.spent ?? spentOnChain)(p.net, candidates);
+  const spent = async (_net: unknown, notes: PhoneNote[]) => new Set(notes.filter(n => gone.has(n.id)).map(n => n.id));
+  const chosen = planMultiNotePayment(candidates.filter(n => !gone.has(n.id)), { asset: p.token.address, amount: p.amountWei });
+  if (chosen.kind === 'single') return planSend({ ...p, notes: [chosen.parts[0].note], spent });
   if (chosen.kind === 'short') throw new Error(`Not enough private ${p.token.symbol} on ${p.net.name}.`);
-  if (chosen.kind === 'too_many') throw new Error('This payment needs more than five balances. Choose a smaller amount.');
+  if (chosen.kind === 'too_many') throw new Error(`One send can take up to ${show(chosen.most, p.token)} ${p.token.symbol} from this balance. Send the rest after.`);
   const payee = await resolvePayee(classifyRecipient(p.to), p.read);
   const runId = Array.from(randomBytes(16), b => b.toString(16).padStart(2, '0')).join('');
   const parts: SendPlan[] = [];
   for (const [index, part] of chosen.parts.entries()) {
-    parts.push(await planSend({ ...p, notes: [part.note], to: payee.tag, amountWei: part.amount,
+    parts.push(await planSend({ ...p, notes: [part.note], spent, to: payee.tag, amountWei: part.amount,
       part: { id: runId.slice(0, 8), index: index + 1, count: chosen.parts.length } }));
   }
   return { net: p.net, token: p.token, amountWei: p.amountWei, payee, owner: p.owner, link: null, runId, parts,
@@ -54,6 +58,7 @@ export async function observePayment(client: PublicClient, run: PaymentRun, part
       if (receipt.blockNumber <= blockNumber && receipt.status === 'reverted') return 'reverted';
     } catch (e) {
       if (!(e instanceof Error) || e.name !== 'TransactionReceiptNotFoundError') throw e;
+      return 'missing';
     }
     return 'pending';
   }
@@ -64,6 +69,9 @@ export type PaymentRunView = {
   id: string; recipient: string; symbol: string; decimals: number; network: string;
   totalWei: string; paidWei: string; count: number; landed: number; memosPending: number;
   uncertain: boolean; conflict: boolean; cancellable: boolean;
+  /** Some of it went out, nothing is in doubt, and the rest can be let go. */
+  stoppable: boolean;
+  stopped: boolean;
 };
 export function paymentView(run: PaymentRun): PaymentRunView {
   const net = MONEY_NETWORKS.find(n => n.chainId === run.chainId && n.pool.toLowerCase() === run.pool.toLowerCase());
@@ -74,8 +82,12 @@ export function paymentView(run: PaymentRun): PaymentRunView {
     totalWei: run.totalWei, paidWei: landed.reduce((s, p) => s + BigInt(p.amountWei), 0n).toString(), count: run.parts.length,
     landed: landed.length, memosPending: landed.filter(p => p.memoPending).length,
     uncertain: run.parts.some(p => p.state === 'uncertain'), conflict: run.parts.some(p => p.state === 'conflict'),
-    cancellable: run.parts.every(p => !p.attempted && p.state === 'ready') };
+    cancellable: run.parts.every(p => !p.attempted && p.state === 'ready'),
+    stoppable: !run.stopped && run.parts.every(p => p.state !== 'uncertain') && run.parts.some(p => p.state !== 'landed') && run.parts.some(p => p.attempted || p.state !== 'ready'),
+    stopped: Boolean(run.stopped) };
 }
+/** Payments with something left to do, newest first. */
+export const openPayments = (runs: PaymentRun[]): PaymentRunView[] => runs.filter(unfinished).sort((a, b) => b.createdAt - a.createdAt).map(paymentView);
 export async function savePayment(plan: MultiSendPlan, store: PaymentRunStore, deps: SpendDeps): Promise<string> {
   mustSend();
   if (plan.owner.toLowerCase() !== store.account || !plan.dryRun.ok) throw new Error('Reopen and check this payment before sending.');
@@ -93,8 +105,27 @@ export async function savePayment(plan: MultiSendPlan, store: PaymentRunStore, d
   return plan.runId;
 }
 
-export async function resumeSavedPayment(store: PaymentRunStore, id: string, deps: SpendDeps, currentAccount: () => string | null): Promise<PaymentRunView> {
+const changeId = (r: PaymentRun, p: PaymentPartState) => `chg-${r.id}-${p.input.nullifier}`;
+
+/**
+ * Cancels a payment nothing of which was sent, or stops one partway. The change
+ * saved ahead for a part that never went leaves the phone again, as after a
+ * refused single send. The journal refuses both while a part may still land.
+ */
+export async function endSavedPayment(store: PaymentRunStore, id: string, kind: 'cancel' | 'stop', notes: SpendDeps['store']): Promise<void> {
+  const run = (await store.list()).find(r => r.id === id);
+  if (!run) throw new Error('Saved payment not found.');
+  const ended = await store.change(id, run.revision, { kind });
+  for (const p of ended.parts) if (p.state !== 'landed') await notes.remove(changeId(ended, p)).catch(() => undefined);
+}
+
+/** A node can be a block or two behind the one that had the receipt: how often to look again, and how long between. */
+const SETTLE_TRIES = 8;
+const SETTLE_WAIT_MS = 1_500;
+
+export async function resumeSavedPayment(store: PaymentRunStore, id: string, deps: SpendDeps, currentAccount: () => string | null, progress?: (landed: number, count: number) => void): Promise<PaymentRunView> {
   mustSend();
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   const netFor = (r: PaymentRun) => {
     const n = MONEY_NETWORKS.find(n => n.chainId === r.chainId && n.pool.toLowerCase() === r.pool.toLowerCase());
     if (!n) throw new Error('The saved vault is unavailable.');
@@ -103,28 +134,37 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
   const client = (r: PaymentRun) => deps.client ?? clientFor(netFor(r));
   const relay = deps.relay ?? relayServer;
   const assertAccount = () => { if (currentAccount()?.toLowerCase() !== store.account) throw new Error('The active account changed.'); };
-  const changeNote = (r: PaymentRun, p: PaymentPartState) => keepNote(p.change, netFor(r), `chg-${r.id}-${p.input.nullifier}`, r.account as Address, r.createdAt, { sweepPending: true });
+  const changeNote = (r: PaymentRun, p: PaymentPartState) => keepNote(p.change, netFor(r), changeId(r, p), r.account as Address, r.createdAt, { sweepPending: true });
   const memoBudget = { remaining: MEMO_HISTORY_RANGES }; // Shared across all parts in this explicit resume.
   const run = await resumePaymentRun(store, id, {
     currentAccount,
     observe: async (r, p) => {
-      if (p.hash && p.state === 'uncertain') await client(r).waitForTransactionReceipt({ hash: p.hash, timeout: 60_000 }).catch(() => undefined);
-      return observePayment(client(r), r, p);
+      if (!p.hash || p.state !== 'uncertain') return observePayment(client(r), r, p);
+      const receipt = await client(r).waitForTransactionReceipt({ hash: p.hash, timeout: 60_000 }).catch(() => null);
+      for (let tries = 1; ; tries++) {
+        const seen = await observePayment(client(r), r, p);
+        // Confirmed, but this read came from a node that hasn't caught up: look again before calling it unsettled.
+        if (!receipt || (seen !== 'pending' && seen !== 'missing') || tries >= SETTLE_TRIES) return seen;
+        await sleep(SETTLE_WAIT_MS); assertAccount();
+      }
     },
-    backUp: async (r, p) => { assertAccount(); await saveFirst(deps, [changeNote(r, p)]); },
+    // A balance paid out whole leaves no change to keep.
+    backUp: async (r, p) => { assertAccount(); if (BigInt(p.change.amountWei) > 0n) await saveFirst(deps, [changeNote(r, p)]); },
     submit: async (r, p) => {
       assertAccount();
       const result = await relay.post(p.relay);
       // Save the hash in the journal before waiting; observe does the waiting below.
       return { hash: result.hash, ...(result.memoTicket ? { memoTicket: result.memoTicket } : {}) };
     },
+    refused: e => !maybeSent(e),
+    progress,
     finalize: async (r, p) => {
       assertAccount();
       const notes = await deps.store.list();
       const input = notes.find(n => n.chainId === r.chainId && n.commitment.toLowerCase() === p.input.commitment.toLowerCase());
       if (!input) throw new Error('The payment input is missing from this phone.');
       await markNote(deps.store, input, { status: 'recovered' }); assertAccount();
-      await markNote(deps.store, changeNote(r, p), { sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }); assertAccount();
+      if (BigInt(p.change.amountWei) > 0n) { await markNote(deps.store, changeNote(r, p), { sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }); assertAccount(); }
       const index = r.parts.findIndex(x => x.input.nullifier === p.input.nullifier);
       const sent: PhoneNote = keepNote(p.payment, netFor(r), `pay-${r.id}-${index}`, r.account as Address, r.createdAt,
         { status: 'recovered', sent: { kind: 'out', to: r.recipient.startsWith('@') ? r.recipient : (r.recipientTag ?? r.recipient) }, ...(p.hash ? { txHash: p.hash } : {}),

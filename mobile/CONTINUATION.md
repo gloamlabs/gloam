@@ -35,9 +35,9 @@ Read ../../AGENT-HANDOFF.md in the parent gloam-night workspace before editing.
 
 ## Multi-part Send integration, 16 December follow-up
 
-Implemented on this branch, behind **EXPO_PUBLIC_MULTI_SEND=1**. The switch is
-not set in a release profile. Default Send retains the single-note limit; links
-and cash outs always retain it. No deployment, signing or user funds were used.
+Implemented on this branch. On by default since 22 December (see README);
+**EXPO_PUBLIC_MULTI_SEND=0** turns it off for a build. Links and cash outs always
+use one note. No deployment, signing or user funds were used.
 
 - The phone vendors the installed SDK's pure multiNote planner/wire-format
   module during postinstall. Up to five same-chain, same-vault, same-asset notes

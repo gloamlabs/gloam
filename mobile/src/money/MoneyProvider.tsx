@@ -13,7 +13,8 @@
  * No backup is not an error: a person who never turned backup on (or only
  * used a passkey backup) simply has nothing here yet.
  */
-import { paymentStore, planPrivateSend, savePayment, resumeSavedPayment, paymentView, isMultiSend, type PrivateSendPlan, type PaymentRunView } from './multiSend';
+import { paymentStore, planPrivateSend, savePayment, resumeSavedPayment, endSavedPayment, openPayments, isMultiSend, type PrivateSendPlan, type PaymentRunView } from './multiSend';
+import { unfinished } from './paymentRuns';
 import { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } from './spendReservations';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -141,9 +142,12 @@ export type Money = {
   /** A payment as a claim link anyone can open, proved and dry-run, read only. Sent with `send`. */
   planLink: ((p: { chainId: number; symbol: string; amountWei: bigint; payNote?: string }) => Promise<SendPlan>) | null;
   /** Sends a planned payment or link. Refuses while MONEY_SEND_LIVE is off. */
-  send: ((plan: PrivateSendPlan) => Promise<{ hash?: Hex; payment?: PaymentRunView }>) | null;
+  /** `progress`: how many parts of a payment from several balances have landed. */
+  send: ((plan: PrivateSendPlan, progress?: (landed: number, count: number) => void) => Promise<{ hash?: Hex; payment?: PaymentRunView }>) | null;
   listPayments: (() => Promise<PaymentRunView[]>) | null;
-  resumePayment: ((id: string) => Promise<PaymentRunView>) | null;
+  resumePayment: ((id: string, progress?: (landed: number, count: number) => void) => Promise<PaymentRunView>) | null;
+  /** Lets the rest of a payment sent partway go: what landed stays sent, the other balances are free again. */
+  stopPayment: ((id: string) => Promise<void>) | null;
   cancelPayment: ((id: string) => Promise<void>) | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
@@ -237,6 +241,7 @@ const OFF: Money = {
   send: null,
   listPayments: null,
   resumePayment: null,
+  stopPayment: null,
   cancelPayment: null,
   planCashOut: null,
   cashOutLink: null,
@@ -299,7 +304,7 @@ const Ctx = createContext<Money>(OFF);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'readClaim' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -730,20 +735,19 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return planLink({ notes: await usableNotes(), net, token, amountWei: q.amountWei, payNote: q.payNote, owner: address, engine });
         }
       : null;
-    const resume = (id: string) => resumeSavedPayment(runs, id, deps(id), () => activeAccount.current);
-    const send = ready ? (plan: PrivateSendPlan) => transact(async () => {
+    const resume = (id: string, progress?: (landed: number, count: number) => void) => resumeSavedPayment(runs, id, deps(id), () => activeAccount.current, progress);
+    const send = ready ? (plan: PrivateSendPlan, progress?: (landed: number, count: number) => void) => transact(async () => {
       if (!isMultiSend(plan)) return executeSend(plan, deps());
       const id = await savePayment(plan, runs, deps());
-      return { payment: await resume(id) };
+      return { payment: await resume(id, progress) };
     }) : null;
-    const listPayments = ready ? async () => (await runs.list()).filter(r => !r.cancelled && r.parts.some(p => p.state !== 'landed' || !p.finalized || p.memoPending)).map(paymentView) : null;
-    const resumePayment = ready ? (id: string) => transact(() => resume(id)) : null;
-    const cancelPayment = ready ? (id: string) => transact(async () => {
-      deps();
-      const run = (await runs.list()).find(r => r.id === id);
-      if (!run) throw new Error('Saved payment not found.');
-      await runs.change(id, run.revision, { kind: 'cancel' });
-    }) : null;
+    const listPayments = ready ? async () => openPayments(await runs.list()) : null;
+    const resumePayment = ready ? (id: string, progress?: (landed: number, count: number) => void) => transact(() => resume(id, progress)) : null;
+    const endPayment = (kind: 'cancel' | 'stop') => (id: string) => transact(async () => {
+      await endSavedPayment(runs, id, kind, deps().store);
+    });
+    const cancelPayment = ready ? endPayment('cancel') : null;
+    const stopPayment = ready ? endPayment('stop') : null;
     const planCashOutFn = ready
       ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol, q.vault);
@@ -923,7 +927,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             epoch = ++generation.current;
             if (receiveOwner.current || securing.current) throw new Error('A payment is being secured. Try again in a minute.');
             const payments = await paymentStore(address).list();
-            if (payments.length) throw new Error('Finish or cancel the payment in progress first.');
+            if (payments.some(unfinished)) throw new Error('Finish or cancel the payment in progress first. Open Send to see it.');
             // The older backup this phone opened with the wallet's signature: its notes and receive keys
             // go into the joined wallet, so payments to that address still open here, then it is marked moved.
             const older = keys.current?.address === address && keys.current.source === 'signature' && !keys.current.joined ? keys.current.keys : null;
@@ -991,6 +995,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       send,
       listPayments,
       resumePayment,
+      stopPayment,
       cancelPayment,
       planCashOut: planCashOutFn,
       cashOutLink: cashOutLinkFn,

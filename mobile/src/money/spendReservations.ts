@@ -1,6 +1,6 @@
 /** All phone spend entry points share this account lock and durable reservations. */
 import type { PhoneNote } from './vault/seal';
-import type { PaymentRunStore } from './paymentRuns';
+import { holdsInput, type PaymentRunStore } from './paymentRuns';
 import type { RelayServer } from './spend';
 
 const active = new Set<string>();
@@ -11,9 +11,9 @@ export async function withSpendLock<T>(account: string, job: () => Promise<T>): 
   try { return await job(); } finally { active.delete(key); }
 }
 export async function availableNotes(store: PaymentRunStore, notes: PhoneNote[]): Promise<PhoneNote[]> {
-  const runs = (await store.list()).filter(r => !r.cancelled);
-  const held = new Set(runs.flatMap(r => r.parts.map(p => `${r.chainId}:${r.pool.toLowerCase()}:${p.input.nullifier.toLowerCase()}`)));
-  const commitments = new Set(runs.flatMap(r => r.parts.map(p => `${r.chainId}:${r.pool.toLowerCase()}:${p.input.commitment.toLowerCase()}`)));
+  const runs = await store.list();
+  const held = new Set(runs.flatMap(r => r.parts.filter(p => holdsInput(r, p)).map(p => `${r.chainId}:${r.pool.toLowerCase()}:${p.input.nullifier.toLowerCase()}`)));
+  const commitments = new Set(runs.flatMap(r => r.parts.filter(p => holdsInput(r, p)).map(p => `${r.chainId}:${r.pool.toLowerCase()}:${p.input.commitment.toLowerCase()}`)));
   return notes.filter(n => !commitments.has(`${n.chainId}:${n.pool.toLowerCase()}:${n.commitment.toLowerCase()}`)
     && (!n.nullifier || !held.has(`${n.chainId}:${n.pool.toLowerCase()}:${n.nullifier.toLowerCase()}`)));
 }
@@ -32,8 +32,8 @@ export function reservedRelay(store: PaymentRunStore, relay: RelayServer, curren
     };
     collect(body);
     for (const r of await store.list()) {
-      if (r.cancelled || r.id === ownRun || r.chainId !== body.chainId) continue;
-      if (r.parts.some(p => nullifiers.has(p.input.nullifier.toLowerCase()))) throw new Error('This balance is reserved for a saved payment. Open Send to resume it.');
+      if (r.id === ownRun || r.chainId !== body.chainId) continue;
+      if (r.parts.some(p => holdsInput(r, p) && nullifiers.has(p.input.nullifier.toLowerCase()))) throw new Error('This balance is reserved for a saved payment. Open Send to resume it.');
     }
     check();
     return relay.post(body);
@@ -47,5 +47,6 @@ export function scopedPaymentStore(store: PaymentRunStore, current: () => string
     list: async () => { check(); const rows = await store.list(); check(); return rows; },
     create: async run => { check(); return store.create(run); },
     change: async (id, revision, event) => { check(); return store.change(id, revision, event); },
+    proofOf: async (run, part) => { check(); return store.proofOf(run, part); },
   };
 }

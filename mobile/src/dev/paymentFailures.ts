@@ -49,14 +49,14 @@ export async function checkPaymentFailures(storage: BlobStore): Promise<string[]
       };
       const store = createPaymentRunStore(account, publicKey, blobs);
       const fixture = paymentFixture();
-      if (scenario === 'pages') fixture.parts.forEach(p => { p.relay.proof = `0x${'ab'.repeat(180_000)}`; });
+      if (scenario === 'pages') fixture.parts.forEach(p => { p.memo = `0x${'ab'.repeat(180_000)}`; });
       const run = await store.create(fixture);
       const reopened = () => createPaymentRunStore(account, publicKey, blobs);
       const sent: string[] = [], landed = new Set<string>();
       let current = account;
       const deps: PaymentRunDeps = {
         currentAccount: () => current,
-        observe: async (_r, p) => landed.has(p.input.id) ? 'landed' : 'unspent',
+        observe: async (_r, p) => landed.has(p.input.id) ? 'landed' : sent.includes(p.input.id) ? 'pending' : 'unspent',
         backUp: async () => {},
         submit: async (_r, p) => {
           requireThat(!sent.includes(p.input.id), 'Duplicate simulated transfer');

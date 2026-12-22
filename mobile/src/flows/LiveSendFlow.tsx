@@ -186,6 +186,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   const [denied, setDenied] = useState(0);
   // Bumped when a send fails, so the slider comes back to the start for another try.
   const [sendFails, setSendFails] = useState(0);
+  // A payment from several balances: how many of its parts have landed so far.
+  const [partsLanded, setPartsLanded] = useState(0);
   const [savedNow, setSavedNow] = useState(false);
   const [asLink, setAsLink] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -320,7 +322,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   useEffect(() => {
     if (step !== 'sending' || !plan) return;
     let live = true;
-    const going = mode === 'send' ? send?.(plan as PrivateSendPlan) : cashOut?.(plan as CashOutPlan);
+    const going = mode === 'send' ? send?.(plan as PrivateSendPlan, (landed) => live && setPartsLanded(landed)) : cashOut?.(plan as CashOutPlan);
     if (!going) return;
     going.then(
       (out) => {
@@ -429,7 +431,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   const logo = tokenLogo(sym);
 
   if (step === 'amount') {
-    const limit = mode === 'send' && MULTI_SEND && !asLink ? (pot.multiWei ?? pot.largestWei) : pot.largestWei;
+    const limit = mode === 'send' && MULTI_SEND ? (pot.multiWei ?? pot.largestWei) : pot.largestWei;
     const over = amount > limit;
     const places = placesFor(pot.token.decimals, pot.stable);
     const most = typedOf(limit, pot.token.decimals, places);
@@ -499,6 +501,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                   return;
                 }
                 setProblem(null);
+                // Raised past what one link can carry: the next screen says so, and starts with no one chosen.
+                if (amount > pot.largestWei) setAsLink(false);
                 setStep('to');
               }}
             />
@@ -510,6 +514,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
 
   const shown = `${pot.stable ? '$' : ''}${two(amount, pot.token.decimals)}${pot.stable ? '' : ` ${sym}`}`;
   const raw = to.trim();
+  // A link is one private balance, so it can carry less than a send that draws on several.
+  const linkOver = mode === 'send' && amount > pot.largestWei;
 
   if (step === 'lands') {
     // This chain first, then every chain Relay can take it to.
@@ -720,6 +726,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
               <People title="Recent" list={recent} chosen={raw} onPick={(r) => { setAsLink(false); putTo(r); }} />
               <Press
                 haptic="select"
+                disabled={linkOver}
+                accessibilityState={{ disabled: linkOver, selected: asLink }}
                 onPress={() => {
                   putTo('');
                   setProblem(null);
@@ -730,11 +738,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                   <Icon name="link" size={20} color={p.text} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <T size={16} weight="medium">
+                  <T size={16} weight="medium" tone={linkOver ? 'faint' : undefined}>
                     Send as a link
                   </T>
                   <T size={14} tone="soft">
-                    Anyone can claim it, no app needed
+                    {linkOver ? `One link can carry up to ${pot.stable ? '$' : ''}${two(pot.largestWei, pot.token.decimals)}${pot.stable ? '' : ` ${sym}`}` : 'Anyone can claim it, no app needed'}
                   </T>
                 </View>
               </Press>
@@ -847,9 +855,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
                 {parts && details ? (
                   <View style={{ borderTopWidth: 1, borderTopColor: p.line }}>
                     <Line label="Exact amount" value={`${formatUnits(parts.amountWei, parts.token.decimals)} ${sym}`} />
-                    <Line label="Payment parts" value={`${parts.parts.length} separate transfers`} last />
+                    <Line label="Sent in" value={`${parts.parts.length} parts`} last />
                     <T size={13} tone="soft" style={{ paddingBottom: 14 }}>
-                      Parts can arrive separately. If interrupted, resume this saved payment from Send.
+                      It comes from more than one balance, so it goes in parts. If it stops partway, you can finish it from Home.
                     </T>
                   </View>
                 ) : null}
@@ -903,7 +911,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             key={`${denied}-${sendFails}`}
             label={c.slide}
             sealing={!view}
-            working={step === 'sending' ? c.sending : undefined}
+            working={step === 'sending' ? (parts ? `Sending ${Math.min(partsLanded + 1, parts.parts.length)} of ${parts.parts.length}` : c.sending) : undefined}
             onDone={async () => {
               if (!plan) return;
               if (prefs.faceId && !(await confirmWithBiometrics(c.confirm))) {
