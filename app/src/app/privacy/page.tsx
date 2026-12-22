@@ -143,7 +143,7 @@ export default function PrivacyPage() {
         total, on mainnet or a testnet. The request carries only the answer and
         which of the two it was: no wallet, amount, recipient or transaction. We keep no date, IP
         address or browser details with it. Closing the question sends nothing.
-        Your browser remembers when it last asked.
+        Your browser or phone remembers when it last asked.
       </p>
       <p>
         <strong>App and agent counts.</strong>{" "}When a private payment, cash

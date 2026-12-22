@@ -19,7 +19,7 @@ import type { CctpInfo } from "./cctpClient";
 import { cashOutToChainCosts, forwardHook, oneTimeCalls, oneTimeKeys, type ForwardFee, type OneTimeKeys } from "./cctpOut";
 import type { SolanaRecipientState } from "./cctpOutSolana";
 import type { StarknetToken } from "./config";
-import { StarknetRelayError, readAgainOnStall, type StarknetSession, type StepReporter } from "./session";
+import { StarknetRelayError, postToRelay, readAgainOnStall, type StarknetSession, type StepReporter } from "./session";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -181,15 +181,12 @@ export async function cashOutToChain(input: {
       outside: { contractAddress: outside!.contractAddress, entrypoint: outside!.entrypoint, calldata: (outside!.calldata as (string | number | bigint)[]).map((x) => num.toHex(x)) },
     });
     for (let tries = 0; ; tries++) {
-      const res = await fetch(`${origin}/api/starknet/cctp/burn`, { method: "POST", headers: { "content-type": "application/json" }, body });
-      const out = (await res.json().catch(() => ({}))) as { ok?: boolean; txHash?: string; error?: { code?: string; message?: string } };
-      if (res.ok && out.ok && out.txHash) return out.txHash;
-      const code = out.error?.code ?? "relay_failed";
-      if (tries < 3 && AGAIN.has(code)) {
+      try {
+        return await postToRelay(`${origin}/api/starknet/cctp/burn`, body);
+      } catch (e) {
+        if (tries >= 3 || !(e instanceof StarknetRelayError) || !AGAIN.has(e.code)) throw e;
         await sleep((input.pollMs ?? 1_000) * 2 ** (tries + 1));
-        continue;
       }
-      throw new StarknetRelayError(code, out.error?.message ?? "Gloam's Starknet relay couldn't send it. Try again.");
     }
   };
   const to = found.then((k) => (oneTime = k).address);

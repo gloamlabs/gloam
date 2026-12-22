@@ -552,6 +552,28 @@ export function sendFailure(e: unknown): string {
   return why.replace(/\s+/g, " ").slice(0, 240);
 }
 
+/**
+ * Whether Starknet's node itself turned a send down (its error carries a
+ * number): nothing went out. Anything else, a timeout or a dropped connection,
+ * can follow a send the node took.
+ */
+export function nodeRefused(e: unknown): boolean {
+  const x = e as { code?: unknown; baseError?: { code?: unknown } } | null;
+  return typeof x?.baseError?.code === "number" || typeof x?.code === "number";
+}
+
+/**
+ * The answer when the node was handed a send and didn't say. "relay_failed" is
+ * the code the site, payroll and the SDK already read as "it may have gone
+ * out", so none of them makes the payment again on its own.
+ */
+export const SEND_UNKNOWN = {
+  ok: false as const,
+  status: 502,
+  code: "relay_failed",
+  message: "Starknet didn't answer Gloam's relay. It may still go through, so check your balance before you try again.",
+};
+
 // ------------------------------------------------------------------ one send at a time
 
 /** How long a send may hold the relay's lock before it lapses on its own, and how long the next one waits for it. */
@@ -829,6 +851,8 @@ export async function relaySend(input: {
         if (free) await store.landed(free.account, txHash).catch(() => {});
         return { ok: true, txHash, decision };
       } catch (e) {
+        // It may be out: the mark stays, so the same call isn't sent twice, and so do the counts.
+        if (!nodeRefused(e)) return SEND_UNKNOWN;
         await Promise.all([
           unmarkSent(digest),
           unrate(),

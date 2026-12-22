@@ -122,7 +122,8 @@ function fakeChain(o: { sendThrows?: string } = {}) {
       return 0n;
     },
     async send(calls: Call[]) {
-      if (o.sendThrows) throw new Error(o.sendThrows);
+      // as starknet.js throws the node's own refusal: with its number
+      if (o.sendThrows) throw Object.assign(new Error(o.sendThrows), { baseError: { code: 52, message: o.sendThrows } });
       sent.push(calls);
       return "0xabc";
     },
