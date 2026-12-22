@@ -10,7 +10,7 @@
  */
 import type { Address, Hex } from "viem";
 import type { GloamIntent } from "./intents.js";
-import type { VaultMove } from "./vaultMove.js";
+import type { VaultMove, VaultMoveExit } from "./vaultMove.js";
 import { assertSwapSendable, type SwapRelayCall } from "./swapIntent.js";
 
 export const GLOAM_RELAY_URL = "https://www.gloam.trade/api/relay";
@@ -187,10 +187,12 @@ export async function relayIntent(intent: GloamIntent, opts: RelayOptions = {}):
  * Send one note's move from a chain's old vault into its new, post-quantum one
  * (buildVaultMove's or buildVaultMoveFinish's `call`) through the relay, which
  * pays the gas: no wallet is on the transaction. Keep the new note's secret
- * before calling this. Returns the transaction hash.
+ * before calling this. Returns the transaction hash. A move through the router
+ * with an exit also names its router and exit key; any other move posts exactly
+ * what it always did.
  */
 export async function relayVaultMove(chainId: number, call: VaultMove["call"], opts: RelayOptions = {}): Promise<Hex> {
-  const [s, d] = call.args;
+  const [s, d, exitKey] = call.args;
   return post(
     {
       action: "move",
@@ -203,9 +205,22 @@ export async function relayVaultMove(chainId: number, call: VaultMove["call"], o
       newCommitment: d.commitment,
       newAmount: d.amount,
       shieldProof: d.proof,
+      ...(exitKey ? { router: call.to, exitKey } : {}),
     },
     opts
   );
+}
+
+/**
+ * Send a move's exit (buildVaultMoveExit's `relay`) through the relay: the money
+ * waiting at the move's escrow goes to the address the exit key signed for, in
+ * the clear. The relay pays the gas and can't change the address. Give
+ * `unshieldTx` (findMoveUnshieldTx): the relay checks the escrow was paid by this
+ * note's own unshield before it sends anything.
+ */
+export async function relayVaultMoveExit(exit: VaultMoveExit["relay"], opts: RelayOptions = {}): Promise<Hex> {
+  if (!exit.unshieldTx) throw new GloamRelayError("Name the transaction that paid this move's escrow (findMoveUnshieldTx).", "bad_request");
+  return post({ action: "moveExit", ...exit }, opts);
 }
 
 /**
