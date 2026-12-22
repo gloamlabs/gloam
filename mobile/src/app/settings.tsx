@@ -40,11 +40,12 @@ import { useMoney } from '@/money/MoneyProvider';
 import { NameFlow } from '@/flows/NameFlow';
 import { NAME_CLAIMS_OPEN } from '@/money/nameClaim';
 import { SwapFlow } from '@/flows/SwapFlow';
+import { WhatShowsTray } from '@/flows/WhatShowsTray';
 import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { ease, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'look' | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'look' | 'shows' | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
 const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
   { value: 'now', label: 'At once', short: 'At once' },
@@ -228,7 +229,7 @@ export default function Settings() {
 
         <Section title="About">
           <Row icon="help" title="Help" onPress={() => Linking.openURL('https://gloam.trade/docs')} />
-          <Row icon="eye" title="How privacy works" onPress={() => Linking.openURL('https://gloam.trade/security')} />
+          <Row icon="eye" title="How privacy works" onPress={() => setOpen('shows')} />
           <Row icon="doc" title="Terms" onPress={() => Linking.openURL('https://gloam.trade/terms')} />
           <Row icon="doc" title="Privacy" onPress={() => Linking.openURL('https://gloam.trade/privacy')} last />
         </Section>
@@ -271,6 +272,7 @@ export default function Settings() {
         />
       ) : null}
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'shows' ? <WhatShowsTray start={s.view === 'Solana' ? 'solana' : s.view === 'Starknet' ? 'starknet' : 'vaults'} onClose={() => setOpen(null)} /> : null}
       {open === 'look' ? (
         <Tray title="Appearance" stepKey="look" onClose={() => setOpen(null)}>
           <Choices
