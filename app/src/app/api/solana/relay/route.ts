@@ -8,6 +8,7 @@ import { screenOtherChainAddresses } from "@/lib/screeningServer";
 import { SOLANA_WALLET_CHECK_MESSAGE, solanaNotAWallet, type SolanaAccountSeen } from "@/lib/solanaRecipient";
 import { ApiError, authApiKey, requireKeyEnv } from "@/lib/partnersApi";
 import type { Partner } from "@/lib/partners";
+import { countSentMove, relayClientOf } from "@/lib/relayClients";
 import { attributeRelayedSolana, solanaKeyEnv, solanaRpc } from "@/lib/solanaRings/partnerAttribution";
 
 export const runtime = "nodejs";
@@ -252,6 +253,8 @@ export async function POST(req: Request) {
     now: () => Date.now(),
   });
   if (!out.accepted) return refuse(502, "send_failed", "Solana didn't take it. Try again.");
+  // a payment or a cash out, not an account opening or an add (lib/relayClients)
+  if (verdict.kind === "transact") countSentMove(relayClientOf(req, partner !== null), "solana", SOLANA_RINGS_NETWORK !== "mainnet");
   if (partner) {
     const counted = { ...partner, signature: sig, signedTx: signedBase64, relay: signer.address };
     // after the answer: wait for it to land, then count what the chain shows

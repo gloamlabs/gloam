@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { countSentMove, relayClientOf } from "@/lib/relayClients";
 import { num, type Call } from "starknet";
 import { readCappedBody } from "@/lib/cspReport";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
@@ -144,5 +145,7 @@ export async function POST(req: Request) {
     unrate: (kind) => starknetRelayUnrate(req, kind, countedAt),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
+  // a payment or a cash out, not an account opening or an add (lib/relayClients)
+  if (out.decision.kind === "apply" && out.decision.deposits === 0) countSentMove(relayClientOf(req), "starknet", cfg.network !== "mainnet");
   return NextResponse.json({ ok: true, txHash: out.txHash, kind: out.decision.kind }, { headers: NO_STORE });
 }

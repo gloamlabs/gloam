@@ -5,6 +5,7 @@ import { clientIp } from "@/lib/mcpRemote/rateLimit";
 import { afterRelaySend, bindRelaySpend, relayFlowOf, unbindRelaySpend, type BoundSpend } from "@/lib/partnerAttribution";
 import { FeeReportError, feeProblem, readPartnerFee, settleFeeAfterSend } from "@/lib/partnerFees";
 import { resolveLinkCode } from "@/lib/partnerLinks";
+import { countSentMove, relayClientOf, type RelayMove } from "@/lib/relayClients";
 import {
   RelayError,
   checkChainRateLimit,
@@ -82,6 +83,8 @@ export async function POST(req: Request) {
     const takenAt = Date.now();
     const partnerCode = body.partnerCode;
     const net = networkForChain(body.chainId);
+    // app, partner or agent: added to a monthly total once it is sent, after the answer (lib/relayClients)
+    const countMove = (move: RelayMove) => countSentMove(relayClientOf(req, partnerCode !== undefined), move, net.testnet);
     const requester = clientIp(req);
     await checkRateLimit(requester);
     // a partner's fee: checked before anything is sent, counted once it lands
@@ -133,6 +136,8 @@ export async function POST(req: Request) {
           const sent = hash;
           after(() => afterRelaySend({ net, hash: sent, code: partnerCode, flow: relayFlowOf(body), at: takenAt, bound }));
         }
+        // a partner's fee is part of the payment beside it
+        if (!partnerFee) countMove("pay");
         // relayTransfer checked commitments[0] is a bytes32
         const payment = (body.commitments as string[])[0]!;
         return NextResponse.json({ ok: true, hash, memoTicket: memoTicket(net.chainId, payment) });
@@ -182,6 +187,8 @@ export async function POST(req: Request) {
       const sent = hash;
       after(() => afterRelaySend({ net, hash: sent, code: partnerCode, flow: relayFlowOf(body), at: takenAt, bound }));
     }
+    if (body.action === "unshield") countMove("cashout");
+    if (body.action === "swap") countMove("swap");
     return NextResponse.json({ ok: true, hash });
   } catch (e) {
     if (e instanceof RelayError) {
