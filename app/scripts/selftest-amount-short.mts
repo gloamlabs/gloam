@@ -201,10 +201,11 @@ test("a typed amount: partial, the whole balance, too much or not a number", () 
   }
 });
 
-test("MoveView: the field shows real text, its placeholder is a muted 0, and empty never cashes out the whole balance", () => {
+test("MoveView: the field shows real text, its placeholder is a muted 0.00, and empty never cashes out the whole balance", () => {
   const input = move.slice(move.indexOf('id="cashout-amt"'), move.indexOf("/>", move.indexOf('id="cashout-amt"')));
   assert.match(input, /value=\{cashOutText\}/);
-  assert.match(input, /placeholder="0"/);
+  assert.match(input, /placeholder="0\.00"/);
+  assert.match(input, /gl-amount-input/, "it reads as a field: underline, caret, card focus");
   assert.match(input, /placeholder:text-faint/);
   assert.ok(!/placeholder:text-foreground/.test(input));
   assert.ok(!/placeholder=\{maxEth\}/.test(move));

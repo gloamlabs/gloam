@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { preconnect } from "react-dom";
 import { Web3Provider } from "@/components/app/Web3Provider";
 import { AppThemeScope } from "@/components/app/AppThemeScope";
+import { AmountCardFocus } from "@/components/app/AmountCardFocus";
 import { StrictPolicyEntry } from "@/components/StrictPolicyEntry";
 import { liveMainnetNames } from "@/lib/mainnet";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
@@ -31,6 +32,7 @@ export default function ProductLayout({
     <>
       <StrictPolicyEntry />
       <AppThemeScope />
+      <AmountCardFocus />
       <Web3Provider>{children}</Web3Provider>
     </>
   );

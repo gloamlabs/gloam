@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { VaultHome } from "./VaultHome";
-import { useNetwork } from "./NetworkProvider";
+import { readDestination, useNetwork } from "./NetworkProvider";
 import { swapOpenTo, vaultSwapRouter } from "@/lib/vaultSwap";
 import { swapLinkMove, swapLinkNetwork, swapsElsewhereNote } from "@/lib/swapLink";
 import { SwapsElsewhere } from "./SwapLinkBanner";
@@ -23,6 +23,16 @@ import { STARKNET_VAULT_ACTIONS, missingOnStarknet } from "@/lib/starknetPrivacy
 import { starknetLinkKind } from "@/lib/starknetPrivacy/requestLink";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { VAULT_PATH, softVaultGo } from "@/lib/vaultSoftNav";
+import { prefetchVaultTab, vaultTabOf } from "./vaultTabChunks";
+import { VaultTabSkeleton, vaultTabShape } from "./VaultSkeletons";
+
+// Read as this module runs, before the page hydrates: the tab in the address bar
+// starts downloading beside the page's own scripts instead of after hydration
+// (vaultTabChunks). Solana's and Starknet's tabs load through their own views.
+if (typeof window !== "undefined" && !readDestination()) {
+  const first = vaultTabOf(window.location.search);
+  if (first) void prefetchVaultTab(first);
+}
 
 /**
  * The Vault: every private money move, each a page of its own. With no action
@@ -38,21 +48,17 @@ import { VAULT_PATH, softVaultGo } from "@/lib/vaultSoftNav";
 const noopSubscribe = () => () => {};
 
 function PanelSkeleton() {
-  return (
-    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]" aria-busy="true">
-      <div className="gl-card h-[420px] motion-safe:animate-pulse" />
-      <div className="gl-card h-[220px] motion-safe:animate-pulse" />
-    </div>
-  );
+  return <VaultTabSkeleton shape="other" />;
 }
 
 function HomeSkeleton() {
-  return (
-    <div className="space-y-6" aria-busy="true" aria-label="Loading the vault">
-      <div className="gl-card h-[260px] motion-safe:animate-pulse" />
-      <div className="gl-card h-[380px] motion-safe:animate-pulse xl:h-[190px]" />
-    </div>
-  );
+  return <VaultTabSkeleton shape="home" />;
+}
+
+/** While Pay's code loads: Pay's, Receive's or Cash out's shape, from the address bar. */
+function MoveSkeleton() {
+  const sp = useSearchParams();
+  return <VaultTabSkeleton shape={vaultTabShape("move", sp.get("mode"))} />;
 }
 
 // Each action is its own chunk, fetched when its tab opens. The views only
@@ -60,11 +66,11 @@ function HomeSkeleton() {
 // server, and opening the vault no longer downloads every action's code.
 const ShieldView = dynamic(() => import("./ShieldView").then((m) => m.ShieldView), {
   ssr: false,
-  loading: PanelSkeleton,
+  loading: () => <VaultTabSkeleton shape="shield" />,
 });
 const MoveView = dynamic(() => import("./MoveView").then((m) => m.MoveView), {
   ssr: false,
-  loading: PanelSkeleton,
+  loading: MoveSkeleton,
 });
 const TradeView = dynamic(() => import("./TradeView").then((m) => m.TradeView), {
   ssr: false,
@@ -72,7 +78,7 @@ const TradeView = dynamic(() => import("./TradeView").then((m) => m.TradeView), 
 });
 const VaultSwapView = dynamic(() => import("./VaultSwapView").then((m) => m.VaultSwapView), {
   ssr: false,
-  loading: PanelSkeleton,
+  loading: () => <VaultTabSkeleton shape="swap" />,
 });
 const SendView = dynamic(() => import("./SendView").then((m) => m.SendView), {
   ssr: false,
@@ -203,13 +209,12 @@ export function VaultHub() {
   // The network and wallet only exist in the browser; until they are read (or
   // while a Solana or Starknet link moves the app there), a calm placeholder the shape of what comes.
   if (!hydrated || !settled || toSolana || toStarknet) {
-    return tab ? (
+    return (
       <div className="space-y-6">
-        <div className="h-[68px] w-full rounded-[20px] bg-surface-2 motion-safe:animate-pulse sm:h-12 sm:max-w-[560px] sm:rounded-full" />
-        <PanelSkeleton />
+        <div id="vault-panel" className="min-w-0">
+          <VaultTabSkeleton shape={toSolana || toStarknet ? (tab ? "other" : "home") : vaultTabShape(tab, mode)} />
+        </div>
       </div>
-    ) : (
-      <HomeSkeleton />
     );
   }
 
@@ -257,7 +262,7 @@ export function VaultHub() {
   return (
     <div className="space-y-6">
       <div id="vault-panel" className="min-w-0">
-        <Suspense fallback={<PanelSkeleton />}>
+        <Suspense fallback={<VaultTabSkeleton shape={vaultTabShape(tab, mode)} />}>
           {current.id === "shield" && <ShieldView />}
           {current.id === "trade" && <TradeView />}
           {current.id === "swap" && <VaultSwapView />}

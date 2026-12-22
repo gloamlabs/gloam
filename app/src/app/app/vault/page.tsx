@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { VaultHub } from "@/components/app/VaultHub";
 import { VaultShell } from "@/components/app/VaultShell";
+import { VaultTabSkeleton, vaultTabShape } from "@/components/app/VaultSkeletons";
 import { VAULT_OVERVIEW_LINE, vaultActionFromParams, vaultPageTitle } from "@/lib/vaultNav";
 
 /**
@@ -66,12 +67,15 @@ export async function generateMetadata({
   };
 }
 
-/** The overview's shape: the balances card, then the actions. */
-function VaultSkeleton() {
+/** The tab's own form, its fields where they will be, while the page loads (components/app/VaultSkeletons). */
+function VaultSkeleton({ tab, mode }: { tab: string | null; mode: string | null }) {
+  const shape = vaultTabShape(tab, mode);
+  if (shape === "home") return <VaultTabSkeleton shape="home" />;
   return (
-    <div className="space-y-6" aria-busy="true" aria-label="Loading the vault">
-      <div className="gl-card h-[260px] motion-safe:animate-pulse" />
-      <div className="gl-card h-[380px] motion-safe:animate-pulse xl:h-[190px]" />
+    <div className="space-y-6">
+      <div id="vault-panel" className="min-w-0">
+        <VaultTabSkeleton shape={shape} />
+      </div>
     </div>
   );
 }
@@ -89,12 +93,12 @@ export default async function VaultPage({
     <Suspense
       fallback={
         <AppShell title={vaultPageTitle(t, m)} subtitle={vaultActionFromParams(t, m) === null ? VAULT_OVERVIEW_LINE : undefined}>
-          <VaultSkeleton />
+          <VaultSkeleton tab={t} mode={m} />
         </AppShell>
       }
     >
       <VaultShell>
-        <Suspense fallback={<VaultSkeleton />}>
+        <Suspense fallback={<VaultSkeleton tab={t} mode={m} />}>
           <VaultHub />
         </Suspense>
       </VaultShell>

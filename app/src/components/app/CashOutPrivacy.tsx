@@ -8,7 +8,7 @@
  * private, above the button that sends it. The caller owns the state; these
  * only draw it. Nothing here blocks a cash out.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PRIVATE_LINE, publicLine, type CashOutSender, type CashOutWarning, type PresetAmount } from "@/lib/cashOutPrivacy";
 
 /** Round amounts and Max as small chips. */
@@ -135,11 +135,24 @@ function trimZeros(s: string): string {
   return s.includes(".") ? s.replace(/\.?0+$/, "") : s;
 }
 
+/** How long a hint stays before it fades by itself, ms (founder review, 22 Dec 2026: the banner read as an alarm). */
+export const HINT_SHOW_MS = 4_000;
+/** The fade itself, ms. */
+const HINT_FADE_MS = 400;
+/** After the pointer or focus leaves a hint it stays this much longer, ms. */
+const HINT_AFTER_MS = 1_500;
+/** The bottom of the screen a hint must clear to count as read: the phone nav bar and a little more, px. */
+const HINT_CLEAR_BOTTOM_PX = 96;
+
 /**
- * Quiet warnings, one line each, each dismissible for this cash out
- * (`scope`, e.g. the balance it spends: a new cash out shows them again). The
- * region is always there, so a screen reader hears a warning when it appears
- * and nothing more.
+ * Quiet hints, one muted line each, under the field they are about: an address
+ * or amount that ties this cash out back to you. Each fades out by itself a few
+ * seconds after it comes into view (HINT_SHOW_MS), folds away without moving
+ * the form in a jump, and stays gone for this cash out (`scope`, e.g. the
+ * balance it spends: a new address or amount shows its own). While the pointer
+ * or focus is on one it stays, so "Cash out somewhere else" can always be
+ * reached. The region is always there, so a screen reader hears a hint when it
+ * appears and nothing more. Nothing here blocks a cash out.
  */
 export function CashOutWarnings({
   warnings,
@@ -147,7 +160,7 @@ export function CashOutWarnings({
   onElsewhere,
   amountAction,
   disabled,
-  className = "mt-3",
+  className = "",
 }: {
   warnings: CashOutWarning[];
   scope: string;
@@ -159,45 +172,95 @@ export function CashOutWarnings({
   disabled?: boolean;
   className?: string;
 }) {
-  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
-  const region = useRef<HTMLDivElement>(null);
-  const shown = warnings.filter((w) => !dismissed.has(`${scope}|${w.key}`));
+  const [gone, setGone] = useState<Set<string>>(() => new Set());
+  const shown = warnings.filter((w) => !gone.has(`${scope}|${w.key}`));
   return (
-    <div ref={region} role="status" tabIndex={-1} className={shown.length ? `${className} space-y-2 outline-none` : "sr-only"}>
+    <div role="status" className={shown.length ? className : "sr-only"}>
       {shown.map((w) => (
-        <div
-          key={w.key}
-          className="flex items-start gap-1 rounded-[12px] bg-warn-soft py-1 pl-3.5 pr-1 text-[12.5px] leading-relaxed text-foreground"
-        >
-          <WarnGlyph />
-          <div className="min-w-0 flex-1 py-[7px] pl-1.5">
-            <p>{w.text}</p>
-            {w.aboutAddress && onElsewhere && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={onElsewhere}
-                className="-my-1.5 inline-flex min-h-10 items-center font-medium underline underline-offset-4 disabled:opacity-50"
-              >
-                Cash out somewhere else
-              </button>
-            )}
-            {!w.aboutAddress && amountAction}
-          </div>
-          <button
-            type="button"
-            aria-label="Dismiss this note"
-            disabled={disabled}
-            onClick={() => {
-              setDismissed((s) => new Set(s).add(`${scope}|${w.key}`));
-              region.current?.focus({ preventScroll: true });
-            }}
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-mute transition-colors hover:text-foreground disabled:opacity-50"
-          >
-            <CloseGlyph />
-          </button>
-        </div>
+        <FadingHint key={`${scope}|${w.key}`} onGone={() => setGone((s) => new Set(s).add(`${scope}|${w.key}`))}>
+          {w.text}{" "}
+          {w.aboutAddress && onElsewhere && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onElsewhere}
+              className="-my-2 inline-flex min-h-10 cursor-pointer items-center font-medium text-foreground underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-foreground disabled:opacity-50"
+            >
+              Cash out somewhere else
+            </button>
+          )}
+          {!w.aboutAddress && amountAction}
+        </FadingHint>
       ))}
+    </div>
+  );
+}
+
+/**
+ * One hint: shown, then faded and folded away and handed back (onGone). Its
+ * clock starts once it is on screen, and it is held while hovered or focused.
+ */
+function FadingHint({ onGone, children }: { onGone: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [fading, setFading] = useState(false);
+  const [waited, setWaited] = useState(false);
+  const goneRef = useRef(onGone);
+  useEffect(() => {
+    goneRef.current = onGone;
+  }, [onGone]);
+  // a hint below the fold, or under the phone's bottom bar, has not been read yet: its seconds start when it shows
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen) return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), {
+      threshold: 1,
+      rootMargin: `0px 0px -${HINT_CLEAR_BOTTOM_PX}px 0px`,
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  useEffect(() => {
+    if (held || !seen) return;
+    const t = window.setTimeout(() => {
+      setWaited(true);
+      setFading(true);
+    }, waited ? HINT_AFTER_MS : HINT_SHOW_MS);
+    return () => window.clearTimeout(t);
+  }, [held, waited, seen]);
+  useEffect(() => {
+    if (!fading || held) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t = window.setTimeout(() => goneRef.current(), still ? 0 : HINT_FADE_MS + 50);
+    return () => window.clearTimeout(t);
+  }, [fading, held]);
+  const hold = () => {
+    setHeld(true);
+    setFading(false);
+  };
+  const out = fading && !held;
+  return (
+    // the row's height folds to nothing as it fades, so what is under it slides up instead of jumping
+    <div
+      ref={ref}
+      onPointerEnter={hold}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={hold}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHeld(false);
+      }}
+      style={{ transitionDuration: `${HINT_FADE_MS}ms` }}
+      className={`grid transition-[grid-template-rows,opacity] ease-out motion-reduce:transition-none ${
+        out ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100"
+      }`}
+    >
+      <div className={`min-h-0 ${out ? "overflow-hidden" : ""}`}>
+        <p className="flex items-start gap-2 pt-2 text-[12.5px] leading-relaxed text-mute">
+          <InfoGlyph />
+          <span className="min-w-0">{children}</span>
+        </p>
+      </div>
     </div>
   );
 }
@@ -220,20 +283,12 @@ export function CashOutPrivacyLine({ sender, pieces = false }: { sender: CashOut
   );
 }
 
-function WarnGlyph() {
+function InfoGlyph() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden className="mt-[10px] shrink-0 text-warn">
-      <path d="M12 8.5v4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="12" cy="16.25" r="1.05" fill="currentColor" />
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden className="mt-[3px] shrink-0 text-faint">
+      <path d="M12 11v5.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <circle cx="12" cy="7.75" r="1.05" fill="currentColor" />
       <circle cx="12" cy="12" r="8.75" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
-function CloseGlyph() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }

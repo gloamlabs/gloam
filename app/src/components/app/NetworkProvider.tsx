@@ -94,7 +94,7 @@ function readStored(): NetworkKey {
   return shownKeyOrDefault(v);
 }
 
-type Destination = "solana" | "starknet" | null;
+export type Destination = "solana" | "starknet" | null;
 
 function destinationFrom(v: string | null): Destination {
   if (v === "solana" && SOLANA_RINGS_ENABLED) return "solana";
@@ -103,7 +103,7 @@ function destinationFrom(v: string | null): Destination {
 }
 
 /** Which of Solana or Starknet this browser picked last (and that one is on here), or neither. */
-function readDestination(): Destination {
+export function readDestination(): Destination {
   if (typeof window === "undefined") return null;
   try {
     return destinationFrom(window.localStorage.getItem(DESTINATION_KEY));

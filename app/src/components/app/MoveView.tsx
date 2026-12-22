@@ -136,7 +136,7 @@ import {
 } from "@/lib/cashOutLater";
 import { freshPath, networkOfNote, spendPlanFor, spendWaitMessage, splitNote } from "@/lib/cashOutSplit";
 import { useProverWarm } from "@/hooks/useProverWarm";
-import { provingLine, stepStatus } from "@/lib/progressCopy";
+import { flowShare, provingLine, shortStatus, stepStatus } from "@/lib/progressCopy";
 import { CASH_OUT_EMPTY_HELP, readCashOutAmount } from "@/lib/cashOutAmount";
 import {
   findCashOutLink,
@@ -167,6 +167,8 @@ import {
 } from "./PrivateCashOut";
 import { CASH_OUT_LINE, PAY_PRIVATE_LINE, cashOutPrivacyWarnings, depositWallets } from "@/lib/cashOutPrivacy";
 import { CashOutPercentChips, CashOutWarnings } from "./CashOutPrivacy";
+import { PayFieldsSkeleton } from "./VaultSkeletons";
+import { FlowProgress, SentCheck } from "./FlowProgress";
 import { BalancePicker } from "./BalancePicker";
 import { heldBalance, payCardShows, withHeld } from "@/lib/heldBalance";
 import { PrivacyCard } from "./PrivacyCard";
@@ -240,6 +242,24 @@ type ShareAmount = { shown: string; exact: string };
  */
 /** The older testnet pools carry no cash-out fee; every other network (Base Sepolia too) must report its fee first. */
 const TESTNET_CHAIN_IDS = new Set<number>([46630, 42431]);
+/** A cash out's price for another chain, asked for as it starts, still counts as fresh for this long, ms. */
+const XQUOTE_EARLY_MS = 20_000;
+/**
+ * A cash out's price for another chain, asked for as the cash out starts (startCashOut). It
+ * stands in for the fresh one asked for before the proof only for that same amount and asset,
+ * and while young; its failure is handled there, by asking again.
+ */
+function earlyQuote(gross: bigint, asset: string, ask: () => Promise<CrossChainQuote>) {
+  const at = Date.now();
+  const quote = ask();
+  quote.catch(() => undefined);
+  return {
+    quote,
+    fits: (g: bigint, a: string) => g === gross && a.toLowerCase() === asset.toLowerCase() && Date.now() - at < XQUOTE_EARLY_MS,
+  };
+}
+/** The longest Pay and Cash out show their shape while this device's note store opens, ms. */
+const NOTES_WAIT_MS = 2_000;
 
 /** Relay failures after which the payment may still have gone out (a timeout, a lost reply). */
 const RELAY_MAYBE_SENT = new Set(["maybe_sent", "rpc", "network", "error", "internal", "in_flight"]);
@@ -299,7 +319,15 @@ export function MoveView() {
     );
   const { network } = useNetwork();
   const onProduct = chainId === network.chainId;
-  const { open, local: allLocal, refresh: refreshNotes } = useLocalShieldNotes(address);
+  const { open, local: allLocal, unlocked: notesUnlocked, refresh: refreshNotes } = useLocalShieldNotes(address);
+  // The note store opens a moment after the page does: until then (at most NOTES_WAIT_MS, as a
+  // passkey can hold it), the form's shape shows, not "Nothing in your private balance yet".
+  const [notesWaitOver, setNotesWaitOver] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setNotesWaitOver(true), NOTES_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+  const notesKnown = notesUnlocked || notesWaitOver;
   const wagmiConfig = useConfig();
   const {
     loading: treeLoading,
@@ -526,6 +554,11 @@ export function MoveView() {
   const [relayStatus, setRelayStatus] = useState<RelayNetworkStatus | null>(null);
   const gasHigh = Boolean(relayStatus?.gasHigh);
   const [relayHash, setRelayHash] = useState<Hex | undefined>(undefined);
+  /**
+   * What the payment or cash out in flight moves ("25.00 USDC"), for the button's "Sent" once the
+   * relay or the network has its transaction (txHash below). Never shown before that.
+   */
+  const [sentLabel, setSentLabel] = useState<string | null>(null);
   /**
    * A payment from more than one balance (lib/multiNotePay): its parts and how each went. It
    * stands in for Pay's review and button until it is closed, so a second tap can't send it again.
@@ -1080,14 +1113,30 @@ export function MoveView() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the receipt wait gave up on a busy network: stop the spinner and say the payment may still land
     setBusy(false);
     setStatus(null);
-    setError(
+    setSentLabel(null);
+    const slow =
       action === "cashout"
         ? "Your cash out was sent, but the network is slow to confirm it. Your balance updates once it lands. Check it with the link below."
-        : "Your payment was sent, but the network is slow to confirm it. Your change and the payment's code are saved in this browser and show up once it lands."
-    );
+        : "Your payment was sent, but the network is slow to confirm it. Your change and the payment's code are saved in this browser and show up once it lands.";
+    setError(slow);
+    // The wait also gives up when the transaction reverted (wagmi throws on a reverted
+    // receipt): read it once more and then say plainly that nothing moved (as ShieldView does).
+    void publicClientFor(network)
+      .getTransactionReceipt({ hash: txHash })
+      .then(
+        (r) => {
+          if (r.status !== "reverted") return;
+          const failed =
+            action === "cashout"
+              ? "The cash out didn't go through on chain, so nothing left your private balance. Try again."
+              : "The payment didn't go through on chain, so nothing left your private balance. Try again.";
+          setError((cur) => (cur === slow ? failed : cur));
+        },
+        () => undefined
+      );
     const t = window.setTimeout(() => refreshNotes(), 15_000);
     return () => window.clearTimeout(t);
-  }, [receiptLost, txHash, busy, refreshNotes]);
+  }, [receiptLost, txHash, busy, refreshNotes, network]);
 
   // Resolve leafIndex from tree when import left it missing
   const notes = useMemo(() => {
@@ -1548,9 +1597,26 @@ export function MoveView() {
     pendingChange.current = null;
     setCashedOut(null);
     setXSent(null);
+    setSentLabel(null);
 
     let splitDone = false;
     let feePaid = false;
+    // To another chain: the fresh price is asked for now, while the steps before the proof run
+    // (the partner's fee, a split, the path), instead of after them. Used below only for that
+    // same amount and while it is young; otherwise asked for again there.
+    const xEarly =
+      xDest && xShown && address
+        ? earlyQuote(amount, selected.asset, () =>
+            requestCrossChainQuote({
+              network: network.key,
+              asset: selected.asset,
+              amount: cashOutNet(amount, cashOutFeeBps),
+              destination: xDest.id,
+              recipient: xShown.recipient,
+              refundTo: address,
+            })
+          )
+        : null;
     try {
       // The partner's fee first, as its own private payment: the rest comes back as a fresh note.
       let base: LocalNote = selected;
@@ -1627,14 +1693,18 @@ export function MoveView() {
       if (xDest && xShown && address) {
         setStatus("Getting a fresh price…");
         const gross = BigInt(target.amountWei);
-        const fresh = await requestCrossChainQuote({
-          network: network.key,
-          asset: target.asset,
-          amount: cashOutNet(gross, cashOutFeeBps),
-          destination: xDest.id,
-          recipient: xShown.recipient,
-          refundTo: address,
-        });
+        const askAgain = () =>
+          requestCrossChainQuote({
+            network: network.key,
+            asset: target.asset,
+            amount: cashOutNet(gross, cashOutFeeBps),
+            destination: xDest.id,
+            recipient: xShown.recipient,
+            refundTo: address,
+          });
+        const fresh =
+          xEarly && xEarly.fits(gross, target.asset) ? await xEarly.quote.catch(askAgain)
+            : await askAgain();
         if (!requoteStillFine(xShown, fresh)) {
           setXQuote(fresh);
           throw new Error("The price moved. Check the new amount, then cash out again.");
@@ -1694,6 +1764,7 @@ export function MoveView() {
         ? { owner: address, chainId: call.chainId, pool: target.pool, to: call.to, nullifier: call.nullifier }
         : null;
       partnerSend.current = fromLink ? { chainId: network.chainId } : null;
+      setSentLabel(formatAssetLabel(call.amount - withdrawFeeOf(call.amount, cashOutFeeBps), target.asset));
       if (relayOn) {
         cashOutStep("Sending through the Gloam relay…");
         // the relay registers it under the code as it sends it
@@ -2283,6 +2354,7 @@ export function MoveView() {
         keptBeforeSend.current.linkId = pendingLink.current.id;
       }
 
+      setSentLabel(formatAssetLabel(pack.amountWei, pack.asset));
       if (relayOn) {
         setStatus("Sending through the Gloam relay…");
         const h = await relayTransfer({
@@ -2963,9 +3035,15 @@ export function MoveView() {
   }, [importText, importPassphrase, mode]);
 
   const working = busy || isPending || confirming;
+  // The relay or the network has the last transaction: say Sent, with what it moves, while it confirms.
+  const sentNow = Boolean(working && txHash && confirming && sentLabel);
   // What the spinner and the success note are about, read once per render.
   // eslint-disable-next-line react-hooks/refs -- each handler sets it together with busy, so the render that shows the spinner reads it current
   const busyAction = pendingAction.current;
+  // The bar under Pay's and Cash out's buttons: from the tap to the transaction confirmed, full while the result shows.
+  const payProgressOn =
+    mode === "send" && !multiRun && ((working && (busyAction === "send" || busyAction === "memo")) || (showSuccess && Boolean(txHash)));
+  const cashOutProgressOn = mode === "cashout" && ((working && busyAction === "cashout") || (showSuccess && Boolean(txHash)));
   const connectedOk = isConnected && onProduct;
   // Email sign-in (Gloam wallets) is what the wallet menu offers first, while the kit can run here.
   const embeddedState = useSyncExternalStore(onEmbeddedAvailability, embeddedAvailability, () => "starting" as const);
@@ -3262,7 +3340,7 @@ export function MoveView() {
                   {securingId ? (
                     <>
                       <Spinner />
-                      <span className="truncate">{status || "Securing…"}</span>
+                      <span className="truncate">{status ? shortStatus(status) : "Securing…"}</span>
                     </>
                   ) : unsecured.length === 1 ? (
                     "Finish now"
@@ -3628,8 +3706,8 @@ export function MoveView() {
                         autoComplete="off"
                         value={sendAmount}
                         onChange={(e) => setSendAmount(amountChars(e.target.value))}
-                        placeholder="0"
-                        className="tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+                        placeholder="0.00"
+                        className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
                       />
                       {selected && (
                         <span className="shrink-0 text-[15px] text-mute">
@@ -3745,6 +3823,7 @@ export function MoveView() {
                   {!connectedOk ? (
                     connectPrompt("pay privately")
                   ) : multiRun && !multiRunning ? null : (
+                    <div className="relative">
                     <button
                       type="button"
                       disabled={
@@ -3782,10 +3861,17 @@ export function MoveView() {
                       (busyAction === "send" ||
                         busyAction === "memo" ||
                         multiRunning) ? (
-                        <>
-                          <Spinner />
-                          <span className="truncate">{status || "Working…"}</span>
-                        </>
+                        sentNow && !multiRunning && busyAction === "send" ? (
+                          <>
+                            <SentCheck />
+                            <span className="truncate">Sent {sentLabel}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Spinner />
+                            <span className="truncate">{shortStatus(status)}</span>
+                          </>
+                        )
                       ) : treeLoading ? (
                         "Syncing your balance…"
                       ) : payStyle === "bearer" ? (
@@ -3799,6 +3885,12 @@ export function MoveView() {
                         "Send privately"
                       )}
                     </button>
+                      <FlowProgress
+                        className="pointer-events-none absolute inset-x-6 -bottom-[9px]"
+                        active={payProgressOn}
+                        share={flowShare({ status, sent: sentNow, done: showSuccess && Boolean(txHash) })}
+                      />
+                    </div>
                   )}
                   {/* Before the tap: what stays hidden and who makes the proof, in one quiet line (what shows of the wallet is the Hide my wallet card's line) */}
                   {connectedOk && !payToWallet && !(multiRun && !multiRunning) && (
@@ -3878,7 +3970,7 @@ export function MoveView() {
                   ))}
 
                   {selected && (
-                    <div className="rounded-[16px] bg-surface p-[16px] sm:p-5">
+                    <div className="gl-inputcard p-[16px] sm:p-5">
                       <label htmlFor="cashout-amt" className="text-[13px] text-mute">
                         Amount
                       </label>
@@ -3889,12 +3981,12 @@ export function MoveView() {
                           autoComplete="off"
                           ref={cashOutInputRef}
                           // The whole balance is real text here until something else is typed. Cleared,
-                          // the field is empty and cashes out nothing: a muted 0, never a value.
+                          // the field is empty and cashes out nothing: a muted 0.00, never a value.
                           value={cashOutText}
                           onChange={(e) => setCashOutInput(amountChars(e.target.value))}
-                          placeholder="0"
+                          placeholder="0.00"
                           aria-describedby={cashOutRead.empty || cashOutRead.invalid ? "cashout-amt-help" : undefined}
-                          className="tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+                          className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
                         />
                         <span className="shrink-0 text-[15px] text-mute">{assetLabel(selected.asset)}</span>
                       </div>
@@ -4256,6 +4348,7 @@ export function MoveView() {
                   {!connectedOk ? (
                     connectPrompt("cash out")
                   ) : (
+                    <div className="relative">
                     <button
                       type="button"
                       disabled={
@@ -4279,10 +4372,17 @@ export function MoveView() {
                       className="btn btn-ink btn-lg btn-block"
                     >
                       {working && busyAction === "cashout" ? (
-                        <>
-                          <Spinner />
-                          <span className="truncate">{status || "Working…"}</span>
-                        </>
+                        sentNow ? (
+                          <>
+                            <SentCheck />
+                            <span className="truncate">Sent {sentLabel}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Spinner />
+                            <span className="truncate">{shortStatus(status)}</span>
+                          </>
+                        )
                       ) : cashOutChecking ? (
                         <>
                           <Spinner />
@@ -4306,6 +4406,12 @@ export function MoveView() {
                         "Cash out to my wallet"
                       )}
                     </button>
+                      <FlowProgress
+                        className="pointer-events-none absolute inset-x-6 -bottom-[9px]"
+                        active={cashOutProgressOn}
+                        share={flowShare({ status, sent: sentNow, done: showSuccess && Boolean(txHash) })}
+                      />
+                    </div>
                   )}
                   {connectedOk && !privateOn && (
                     <p className="-mt-1 text-center text-[12.5px] text-mute">{CASH_OUT_LINE}</p>
@@ -4371,7 +4477,9 @@ export function MoveView() {
                 />
               </div>
             )}
-            {!isConnected ? (
+            {isConnected && !notesKnown ? (
+              <PayFieldsSkeleton cashout={mode === "cashout"} className="mt-6" />
+            ) : !isConnected ? (
               <AccountPrompt description={mode === "cashout"
                 ? "Cash out from your private balance. The destination, token and amount are public."
                 : "Pay from your private balance without showing the amount or recipient on the public ledger."} />
@@ -4609,7 +4717,7 @@ export function MoveView() {
                       {securingId ? (
                         <>
                           <Spinner />
-                          <span className="truncate">{status || "Securing…"}</span>
+                          <span className="truncate">{status ? shortStatus(status) : "Securing…"}</span>
                         </>
                       ) : claimOpening ? (
                         <>

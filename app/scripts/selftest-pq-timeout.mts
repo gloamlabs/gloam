@@ -144,9 +144,11 @@ await test("the form says nothing moved, and Add again skips a done approval", (
 
 await test("the deposit button says it is preparing until the deposit itself is sent", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../src/components/app/ShieldView.tsx", import.meta.url), "utf8");
-  assert.match(src, /: proving\s*\?\s*"Preparing your private deposit…"\s*: isPending && pendingKind === "shield"/);
-  assert.equal((src.match(/\?\s*"Adding privately…"/g) ?? []).length, 1, '"Adding privately…" only while the deposit confirms');
-  assert.match(src, /confirming && pendingKind === "shield"\s*\?\s*"Adding privately…"/);
+  assert.match(src, /: proving\s*\?\s*"Preparing"\s*: isPending && pendingKind === "shield"/);
+  // "Sent" only once the deposit's own transaction is with the network (a hash, confirming), never for an approval
+  assert.match(src, /const shieldSent = confirming && pendingKind === "shield" && Boolean\(hash\);/);
+  assert.equal((src.match(/\?\s*`Sent \$\{sentLabel\}`/g) ?? []).length, 1, '"Sent" only while the deposit confirms');
+  assert.match(src, /: shieldSent\s*\?\s*`Sent \$\{sentLabel\}`/);
 });
 
 console.log(`\nselftest-pq-timeout: ${passed} passed`);

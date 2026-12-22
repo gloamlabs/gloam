@@ -102,14 +102,16 @@ const nets = (n: number) => `${n} ${n === 1 ? "network" : "networks"}`;
 
 /**
  * The short line under the hero's number, before "View breakdown". Says when
- * the total leaves something out and why. Stay quiet once it is complete.
+ * the total leaves something out and why. Stay quiet once it is complete, and
+ * while networks are only being read or refreshed: the figure updates in place
+ * and the breakdown says which row is syncing (founder review, 22 Dec 2026:
+ * "Updating 3 networks" read as the app being slow).
  */
 export function coverageLine(c: Coverage, unpriced: readonly string[]): string {
-  if (c.unknown) return "Reading your networks";
+  if (c.unknown) return "";
   const parts: string[] = [];
   if (c.unavailable) parts.push(`${nets(c.unavailable)} unavailable`);
   if (c.unchecked) parts.push(c.unavailable ? `${c.unchecked} not checked` : `${nets(c.unchecked)} not checked yet`);
-  if (c.updating && !parts.length) parts.push(`Updating ${nets(c.updating)}`);
   if (parts.length > 1) return `Partial: ${parts.join(", ")}`;
   if (parts.length === 1) return parts[0]!;
   if (unpriced.length === 1) return `Leaves out ${unpriced[0]}, no dollar price`;

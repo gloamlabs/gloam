@@ -74,6 +74,7 @@ import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
 import { DEPOSITS_PAUSED_MESSAGE, DEPOSITS_PAUSED_TITLE, depositsPaused } from "@/lib/depositsPause";
 import { FitText } from "@/components/ui/FitText";
+import { FlowProgress, SentCheck } from "./FlowProgress";
 
 type TxKind = "shield" | "approve" | "pull" | null;
 type AssetChoice = "eth" | string; // eth | token id
@@ -367,6 +368,8 @@ export function ShieldView() {
   const [pendingNote, setPendingNote] = useState<LocalNote | null>(null);
   const [pendingKind, setPendingKind] = useState<TxKind>(null);
   const [sentLabel, setSentLabel] = useState("");
+  /** This deposit's transactions: an approval first (2) or the deposit alone (1), for the progress bar. */
+  const [runSteps, setRunSteps] = useState(1);
   /** The asset of the deposit under way, for its mark on the receipt. */
   const [sentMark, setSentMark] = useState<{ id: string | null; symbol: string } | null>(null);
   /** The receipt's big line and mark: a finished deposit only. */
@@ -846,6 +849,7 @@ export function ShieldView() {
     txLog.clear();
     // the success dialog's amount: two places, never rounded up
     setSentLabel(`${displayAmount(value, decimals)} ${symbol}`);
+    setRunSteps(selectedToken && steps.length ? 2 : 1);
     setSentMark(selectedToken ? { id: selectedToken.id, symbol: selectedToken.symbol } : { id: nativeToken.id, symbol: nativeToken.symbol });
     pendingShieldArgs.current = { value, commitment, note };
     // Proved while any approval is mined, so the deposit goes out as soon as it lands.
@@ -1135,7 +1139,7 @@ export function ShieldView() {
   const busy = isPending || confirming;
   // The browser is building the proof that binds the deposit (hardened pools)
   // or saving its note, before the wallet prompt opens: nothing is on chain yet,
-  // approved or not ("Adding privately…" is only the deposit's own transaction).
+  // approved or not ("Sent" is only the deposit's own transaction).
   const proving =
     pendingKind === "shield" && !isPending && !confirming && !formError;
 
@@ -1175,28 +1179,48 @@ export function ShieldView() {
       ? `${tokens[0]?.symbol}, ${tokens[1]?.symbol} or another asset the vault takes`
       : tokens.map((t) => t.symbol).join(" or ");
 
+  // Short words on the button while it works (founder review, 22 Dec 2026: the sentences read as
+  // slow); "Sent" only once the network has the deposit, with a bar under it until it lands.
+  const shieldSent = confirming && pendingKind === "shield" && Boolean(hash);
   const ctaLabel = checking
-    ? "Checking…"
+    ? "Checking"
     : isPending && pendingKind === "approve"
       ? clearingAllowance
-        ? "Clear the old approval in your wallet…"
-        : "Approve in your wallet…"
+        ? "Clear the old approval in your wallet"
+        : "Approve in your wallet"
       : confirming && pendingKind === "approve"
         ? clearingAllowance
-          ? "Clearing the old approval…"
-          : "Approving…"
+          ? "Clearing the old approval"
+          : "Approving"
         : proving
-          ? "Preparing your private deposit…"
+          ? "Preparing"
           : isPending && pendingKind === "shield"
-            ? "Confirm in your wallet…"
-            : confirming && pendingKind === "shield"
-              ? "Adding privately…"
-              : selectedToken &&
-                  allowance !== undefined &&
-                  parseAmount() !== null &&
-                  (allowance as bigint) < (parseAmount() as bigint)
-                ? `Approve and add ${symbol}`
-                : `Add ${symbol} privately`;
+            ? "Confirm in your wallet"
+            : shieldSent
+              ? `Sent ${sentLabel}`
+              : confirming && pendingKind === "shield"
+                ? "Sending"
+                : selectedToken &&
+                    allowance !== undefined &&
+                    parseAmount() !== null &&
+                    (allowance as bigint) < (parseAmount() as bigint)
+                  ? `Approve and add ${symbol}`
+                  : `Add ${symbol} privately`;
+  // How far this deposit is: each transaction asked for, then mined; the deposit's own landing is the end.
+  const shieldShare = (() => {
+    const at = pendingKind === "approve" || runSteps === 1 ? 0 : 1;
+    const within = checking
+      ? 0.05
+      : isPending
+        ? 0.3
+        : confirming && pendingKind === "approve"
+          ? 0.7
+          : shieldSent
+            ? 0.85
+            : 0.15;
+    return (at + within) / runSteps;
+  })();
+  const shieldProgressOn = working || (showSuccess && Boolean(hash));
 
   if (!isConnected || !address) {
     return (
@@ -1254,10 +1278,10 @@ export function ShieldView() {
                   id="shield-amount"
                   inputMode="decimal"
                   autoComplete="off"
-                  placeholder="0"
+                  placeholder="0.00"
                   value={amount}
                   onChange={(e) => setAmount(amountChars(e.target.value))}
-                  className="tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
+                  className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
                   aria-label="Amount to add"
                 />
                 <Select
@@ -1365,14 +1389,21 @@ export function ShieldView() {
                 }}
               />
             ) : (
-              <button
-                type="submit"
-                disabled={working || ctaStop !== null}
-                className="btn btn-ink btn-lg btn-block"
-              >
-                {working && <Spinner />}
-                {ctaStop ?? ctaLabel}
-              </button>
+              <div className="relative">
+                <button
+                  type="submit"
+                  disabled={working || ctaStop !== null}
+                  className="btn btn-ink btn-lg btn-block"
+                >
+                  {shieldSent ? <SentCheck /> : working && <Spinner />}
+                  {ctaStop ?? ctaLabel}
+                </button>
+                <FlowProgress
+                  className="pointer-events-none absolute inset-x-6 -bottom-[9px]"
+                  active={shieldProgressOn}
+                  share={showSuccess && Boolean(hash) ? 1 : shieldShare}
+                />
+              </div>
             )}
             {/* Nothing the vault takes is in this wallet: say where it comes from. */}
             {connectedOk && !screenBlocked && walletEmpty && !working && (

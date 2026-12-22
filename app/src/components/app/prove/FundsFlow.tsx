@@ -297,9 +297,9 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
                 setAmountText(amountChars(e.target.value));
                 setManual(null);
               }}
-              placeholder="0"
+              placeholder="0.00"
               aria-describedby={`${ids}-amt-hint`}
-              className="tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+              className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
             />
             <span className="shrink-0 text-[15px] text-mute">{sym}</span>
             <button

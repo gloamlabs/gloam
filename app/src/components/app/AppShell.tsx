@@ -17,6 +17,7 @@ import { TestFundsNotice } from "./TestFundsNotice";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { VaultTopLink, VaultTopLinkStatic, navActiveFill, type VaultTopId } from "./VaultNavGroup";
 import { FRESH_WALLET_PATH } from "@/lib/gasStation";
+import { LIKELY_TABS, prefetchVaultTab } from "./vaultTabChunks";
 import { SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 
@@ -42,10 +43,13 @@ type NavSection = "home" | "money" | "work" | "tools";
  * Where people go next from any app page: Home, and Pay (the Vault, which Pay,
  * Receive and Cash out all open). The nav fetches a page on touch or hover
  * (IntentLink); these two are fetched once the page is loaded and idle as well,
- * so the first tap on them is instant. Skipped when the browser asks to save data
- * or the connection is 2G.
+ * with the code of the Vault's main tabs (vaultTabChunks), so the first tap on
+ * them is instant. Skipped when the browser asks to save data or the connection
+ * is 2G.
  */
 const LIKELY_NEXT = ["/app", "/app/vault?tab=move"];
+/** How long after the page settles the Vault tabs' code is fetched, ms: after its own first paint. */
+const TAB_PREFETCH_AFTER_MS = 1_500;
 
 function whenIdle(fn: () => void): () => void {
   const w = window as Window & {
@@ -465,6 +469,22 @@ export function AppShell({
       for (const href of LIKELY_NEXT) if (href.split("?")[0] !== pathname) router.prefetch(href);
     });
   }, [pathname, placeholder, router]);
+  // And the code of the Vault's main tabs (Add funds, Pay, Swap), which no route prefetch
+  // brings: without it each tab opened on blank cards while its code came. Later than the
+  // routes, so it never slows the page being opened. Solana and Starknet have their own.
+  useEffect(() => {
+    if (placeholder || savingData() || !networkSettled || offEvm) return;
+    let stop = () => {};
+    const t = window.setTimeout(() => {
+      stop = whenIdle(() => {
+        for (const tab of LIKELY_TABS) void prefetchVaultTab(tab);
+      });
+    }, TAB_PREFETCH_AFTER_MS);
+    return () => {
+      window.clearTimeout(t);
+      stop();
+    };
+  }, [placeholder, networkSettled, offEvm]);
 
   useEffect(() => {
     if (!open) return;

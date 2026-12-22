@@ -323,11 +323,11 @@ function AmountField({
           id={id}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="0"
+          placeholder="0.00"
           disabled={busy}
           value={value}
           onChange={(e) => onChange(amountChars(e.target.value))}
-          className="tnum w-full min-w-0 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+          className="gl-amount-input tnum w-full min-w-0 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
         />
         <span className="shrink-0 text-[15px] text-mute">{assetLabel(asset)}</span>
       </div>
