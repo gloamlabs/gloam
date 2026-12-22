@@ -122,7 +122,8 @@ await test("shared counts: neither the IP nor the scope is in a key in the clear
   assert.equal(new Set(keys).size, 3, "one key per IP group and code");
   for (const key of keys) {
     assert.ok(key.startsWith("gloam:mcp:rl:partner-reg-code:"), key);
-    assert.ok(!/2001|db8|203\.0\.113|zz-code-zz/.test(key), key);
+    // whole pieces of the address: "db8" or "2001" alone turn up in a random hex name by chance
+    assert.ok(!/2001:0?db8|20010db8|db8:7|203\.0\.113|cb0071|zz-code-zz/.test(key), key);
   }
   delete env.UPSTASH_REDIS_REST_URL;
   delete env.UPSTASH_REDIS_REST_TOKEN;
