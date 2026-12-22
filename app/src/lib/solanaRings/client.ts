@@ -52,7 +52,7 @@ import type { SprClient } from "@heliuslabs/spr/client";
 import { accountFromSeed, accountMessage, deriveAccount, isPlainSignature } from "./account";
 import { SNAPSHOT_PREFIX } from "./opened";
 import { noteWalletAdd } from "./addReport";
-import { addFeePayer, ringsAssets, ringsBalancesFrom, ringsUrls, SOLANA_RINGS_NETWORK, walletChain, type RingsAsset, type RingsNetwork } from "./config";
+import { addFeePayer, ringsAssets, ringsBalancesFrom, ringsUrls, SOLANA_RINGS_NETWORK, walletChain, type RingsAsset, type RingsNetwork, SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE } from "./config";
 import {
   awaitLanding,
   blockhashOfMessage,
@@ -1525,7 +1525,7 @@ export function ringsErrorMessage(e: unknown): string {
   const codes = ringsErrorCodes(e);
   const has = (c: string) => codes.has(c) || text.includes(c);
   if (has("WALLET_INSUFFICIENT_BALANCE")) return "Your private balance is too low for that.";
-  if (has("WALLET_RECIPIENT_NOT_REGISTERED")) return "That address has no Gloam private account yet.";
+  if (has("WALLET_RECIPIENT_NOT_REGISTERED")) return SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE;
   if (has("WALLET_TOO_MANY_INPUTS")) return "That needs too many small amounts at once. Try a smaller amount.";
   if (has("WALLET_NOTE_RESERVED")) return "A payment is still settling. Try again in a minute.";
   if (has("WALLET_MISSING_SPL_TOKEN_ACCOUNT")) return "Your wallet doesn't hold that token yet.";

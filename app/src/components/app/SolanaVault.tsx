@@ -27,6 +27,7 @@ import {
   RINGS_PRIVACY_NOTE,
   SOLANA_CLAIM_LINKS_ENABLED,
   SOLANA_NOT_A_WALLET_MESSAGE,
+  SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE,
   addFeePayer,
   isSolanaProgramOrMint,
   ringsAssets,
@@ -475,16 +476,57 @@ function useSolanaRequestFromUrl(network: string): { request: SolanaRequest | nu
   return found;
 }
 
+const CASH_OUT_HREF = "/app/vault?tab=move&mode=cashout";
+/** From Pay to Cash out: the wallet Pay found has no private account, and the asset. In memory for that one step, never in the address bar. */
+let carried: { to: string; assetId: string } | null = null;
+
+/** Pay's way to a wallet outside Gloam, under its two private choices: Cash out. */
+export function AnyAddressChoice() {
+  return (
+    <Link
+      href={CASH_OUT_HREF}
+      className="mt-2 flex min-h-[60px] min-w-0 items-center justify-between gap-3 rounded-[14px] border border-line px-3.5 py-3 text-left transition-colors hover:border-line-strong hover:bg-surface"
+    >
+      <span className="min-w-0">
+        <span className="block text-[14.5px] leading-snug text-foreground">Any Solana address</span>
+        <span className="mt-0.5 block text-[12px] leading-snug text-mute">It arrives as public money</span>
+      </span>
+      <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" className="shrink-0 text-mute">
+        <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </Link>
+  );
+}
+
+/** Under "no private account": Cash out to that same wallet, filled in. */
+export function CashOutInstead({ to, onOpen }: { to: string; onOpen: () => void }) {
+  return (
+    <div className="mt-3 rounded-[16px] bg-surface px-4 py-3.5">
+      <p className="text-[13.5px] leading-relaxed text-soft">Cash out reaches any Solana address. It arrives as public money.</p>
+      <Link href={CASH_OUT_HREF} onClick={onOpen} className="btn btn-ghost btn-sm mt-3">
+        Cash out to {shortSol(to)}
+      </Link>
+    </div>
+  );
+}
+
 function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onReceive: () => void }) {
   const sol = useSolana()!;
   const toUsd = useSolanaUsd();
   const assets = useShownAssets(sol.balances);
   const own = sol.main?.account.address ?? "";
   const firstHeld = sol.balances ? preferredAsset(sol.balances, assets) : null;
-  const [assetId, setAssetId] = useState(preferredAsset(sol.balances, assets).id);
+  const from = kind === "cashout" ? carried : null;
+  const [assetId, setAssetId] = useState(from?.assetId ?? preferredAsset(sol.balances, assets).id);
   const [amount, setAmount] = useState("");
   // Cash out starts empty: any wallet, with the person's own a tap away (it used to start on it, and money kept landing back there).
-  const [to, setTo] = useState("");
+  // Only a wallet Pay couldn't reach comes along (CashOutInstead).
+  const [to, setTo] = useState(from?.to ?? "");
+  useEffect(() => {
+    carried = null;
+  }, []);
+  // The address the last payment was for, so its answer is never read as another's.
+  const [tried, setTried] = useState("");
   // Pay to a private address, or make a claim link anyone can claim (as on the other chains).
   const [style, setStyle] = useState<"direct" | "link">("direct");
   const [made, setMade] = useState<{ url: string; label: string; asset: RingsAsset; amount: bigint; locked: boolean } | null>(null);
@@ -621,6 +663,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                   );
                 })}
               </div>
+              <AnyAddressChoice />
               {byLink && (
                 <>
                   <p className="mt-3 text-[12.5px] leading-relaxed text-mute">
@@ -667,6 +710,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
             ) : toMine ? (
               <FadingHint key={target}>This is {walletName}. To pay someone else, paste their address.</FadingHint>
             ) : null}
+            {kind === "pay" && !SOLANA_CLAIM_LINKS_ENABLED && <AnyAddressChoice />}
           </div>
           )}
 
@@ -722,6 +766,7 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
                   });
                   return;
                 }
+                setTried(target);
                 const run = kind === "pay" ? sol.pay(target, asset, value) : sol.cashOut(target, asset, value);
                 void run.then((sig) => {
                   if (!sig) return;
@@ -753,6 +798,9 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
           </div>
           <SolanaSteps task={working ? sol.task : null} amount={value !== null ? `${formatSolAmount(value, asset.decimals)} ${asset.symbol}` : undefined} className="mt-4" />
           <SolanaError kind={byLink ? "link" : kind} className="mt-4" />
+          {kind === "pay" && !byLink && target && target === tried && sol.error?.kind === "pay" && sol.error.message === SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE && (
+            <CashOutInstead to={target} onOpen={() => (carried = { to: target, assetId: asset.id })} />
+          )}
         </>
       )}
       {kind === "pay" && <SolanaSentLinks />}

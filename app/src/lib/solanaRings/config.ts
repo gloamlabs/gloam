@@ -234,6 +234,9 @@ const NOT_A_WALLET = [
   "So11111111111111111111111111111111111111112", // wrapped SOL's mint
 ];
 
+/** Said when a private payment names a wallet with no private account: nothing was sent, and a cash out can reach it. */
+export const SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE = "That address has no Gloam private account yet.";
+
 /** Said when a cash out names a token or a program instead of a wallet. */
 export const SOLANA_NOT_A_WALLET_MESSAGE = "That's a token or a program, not a wallet. Enter the wallet's own address.";
 

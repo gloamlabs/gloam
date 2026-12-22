@@ -455,7 +455,10 @@ const src = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url),
 const vault = src("components/app/SolanaVault.tsx");
 const spend = vault.slice(vault.indexOf("function SolanaSpendView"), vault.indexOf("// ---------------------------------------------------------------- Send from your wallet"));
 const send = vault.slice(vault.indexOf("function SolanaSendView"), vault.indexOf("// ---------------------------------------------------------------- Receive"));
-ok(/const \[to, setTo\] = useState\(""\);/.test(spend) && !/useState\(kind === "cashout" \? own/.test(spend), "Cash out starts empty, never on the wallet it came from");
+ok(/const \[to, setTo\] = useState\(from\?\.to \?\? ""\);/.test(spend) && /const from = kind === "cashout" \? carried : null;/.test(spend) && !/useState\(kind === "cashout" \? own/.test(spend), "Cash out starts empty, never on the wallet it came from");
+ok((vault.match(/carried = \{/g) ?? []).length === 1 && /sol\.error\.message === SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE && \(\s*<CashOutInstead to=\{target\} onOpen=\{\(\) => \(carried = \{ to: target, assetId: asset\.id \}\)\}/.test(spend), "an address comes along from Pay only once it is known to have no private account");
+ok(/target === tried && sol\.error\?\.kind === "pay"/.test(spend), "and only the address that answer was about");
+ok(/carried = null;\s*\}, \[\]\);/.test(spend), "for that one step");
 ok(/onClick=\{\(\) => setTo\(own\)\}[\s\S]{0,120}My wallet/.test(spend), "\"My wallet\" is one tap away");
 ok(spend.includes('"Paste any Solana address"') && spend.includes('"To any Solana wallet"'), "the To field invites any address");
 ok(spend.includes("`Cash out to ${walletName}`") && spend.includes("`Cash out to ${shortSol(target)}`"), "the button names where it goes");
@@ -488,6 +491,16 @@ ok(/if \(id === "send"\) return sol\.main \? <SolanaSendView \/> : <SolanaGate \
   ok(!sealed.includes("50.74") && sealed.includes("USDC in your public wallet."), "hidden amounts stay hidden");
   const bare = empty({ held: null });
   ok(words(bare).includes("Add money first, or share your private address to get paid.") && />Receive<\/button>/.test(bare) && links(bare) === "Add money /app/vault?tab=shield", "with an empty wallet too, the screen it was");
+  // Pay's way to a wallet outside Gloam: Cash out.
+  const { AnyAddressChoice, CashOutInstead } = await import("../src/components/app/SolanaVault");
+  const any = renderToString(h(AnyAddressChoice));
+  ok(/^<a[^>]*href="\/app\/vault\?tab=move&amp;mode=cashout"/.test(any) && words(any).includes("Any Solana address") && words(any).includes("It arrives as public money"), "Pay offers any Solana address, said to arrive as public money, through Cash out");
+  ok(/<\/div>\s*<AnyAddressChoice \/>\s*\{byLink && \(/.test(spend) && /kind === "pay" && !SOLANA_CLAIM_LINKS_ENABLED && <AnyAddressChoice \/>/.test(spend), "under its two private choices, or under the address while claim links are off");
+  const instead = renderToString(h(CashOutInstead, { to: "7Gh4nW2pKqYd5cRtLm9sVbXeJ8uFzA3iToPqN6kDx9Qa", onOpen: () => {} }));
+  ok(links(instead.replace(/<!-- -->/g, "")) === "Cash out to 7Gh4...x9Qa /app/vault?tab=move&mode=cashout", "a wallet with no private account gets Cash out to it, and its address stays out of the address bar");
+  const { ringsErrorMessage } = await import("../src/lib/solanaRings/client");
+  const { SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE } = await import("../src/lib/solanaRings/config");
+  ok(ringsErrorMessage({ code: "WALLET_BUILD_TRANSFER", causeCode: "WALLET_RECIPIENT_NOT_REGISTERED" }) === SOLANA_NO_PRIVATE_ACCOUNT_MESSAGE, "the same words Pay looks for");
   const home = src("components/app/SolanaPortfolioView.tsx");
   ok(home.includes("publicMoneyLine(walletParts, hidden) ??"), "Home shows that line while the private balance is empty");
   ok(/r\.raw > 0n && \(\s*<IntentLink href=\{sendAssetHref\(r\.id\)\}[^>]*>\s*Send publicly/.test(home), "a wallet row with money in it can be sent publicly from Home");
