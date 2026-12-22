@@ -1,17 +1,20 @@
 import { ENGINE_SOURCE } from './engine.generated';
 import { RUNNER } from './page';
 import { SNARKJS_SOURCE } from './snarkjs.generated';
+import { askVault, type VaultQuestion } from './vaultAsk';
 import type { EngineAnswer, EngineRequest, ProveFile, ProveOutput, ProveRequest } from './types';
 
 type PageWindow = Window & {
   gloamProve?: (req: ProveRequest) => Promise<ProveOutput>;
   gloamWarm?: (files: ProveFile[]) => Promise<{ loaded: number }>;
   gloamEngine?: { handle: (req: EngineRequest) => Promise<unknown> };
+  gloamVault?: (q: VaultQuestion) => Promise<boolean>;
 };
 
 /** The web preview runs the proving page in the page itself: snarkjs, the runner and the engine go in once. */
 function load(): PageWindow {
   const w = window as PageWindow;
+  w.gloamVault = askVault;
   if (!w.gloamProve || !w.gloamEngine) {
     const el = document.createElement('script');
     el.textContent = `${SNARKJS_SOURCE}\n${RUNNER}\n${ENGINE_SOURCE}`;

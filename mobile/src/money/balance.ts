@@ -11,11 +11,12 @@
  *
  * Read only: nothing here signs or sends.
  */
-import { createPublicClient, fallback, formatUnits, http, type Hex } from 'viem';
+import { formatUnits, type Hex } from 'viem';
 
 import { MONEY_NETWORKS, allVaults, type MoneyNetwork, type MoneyToken } from './config';
 import { usdPrices } from './prices';
 import type { BackupNote } from './recovery';
+import { vaultClient } from './vaultState';
 
 /** One coin on one network's vault. `vault` is 'old' for money left in the vault the network moved from. */
 export type LiveHolding = { symbol: string; network: string; chainId: number; vault: 'new' | 'old'; usd: number; notes: number };
@@ -32,17 +33,17 @@ export function spendable(n: BackupNote): boolean {
   return true;
 }
 
-function client(net: MoneyNetwork) {
-  return createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 12_000, retryCount: 1 }))) });
-}
-
-/** Which of these notes the vault shows spent. Do not present an unchecked note as available. */
+/**
+ * Which of these notes the vault has spent, from the vault's own events kept on
+ * the phone (./vaultState): no node is asked about a note. Do not present an
+ * unchecked note as available.
+ */
 export async function spentOnChain(net: MoneyNetwork, notes: BackupNote[]): Promise<Set<string>> {
   const asked = notes.filter((n) => n.nullifier && n.nullifier !== '0x');
   if (asked.length !== notes.length) throw new Error('Missing spend check');
   const out = new Set<string>();
   if (!asked.length) return out;
-  const c = client(net);
+  const c = vaultClient(net, { timeout: 12_000 });
   const answers = await Promise.allSettled(
     asked.map((n) => c.readContract({ address: net.pool, abi: isSpentAbi, functionName: 'isSpent', args: [n.nullifier as Hex] })),
   );

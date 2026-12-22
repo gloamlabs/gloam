@@ -67,6 +67,25 @@ export const RUNNER = `
  * (scripts/engine/entry.mjs), anything else is a raw proof for the runner.
  */
 export const BRIDGE = `
+// The engine's questions about one note of a vault go to the app (./vaultAsk), which keeps the vault's own sets.
+(function () {
+  var asked = new Map();
+  var last = 0;
+  window.gloamVault = function (q) {
+    return new Promise(function (resolve, reject) {
+      var n = ++last;
+      asked.set(n, [resolve, reject]);
+      window.ReactNativeWebView.postMessage(JSON.stringify({ vault: n, q: q }));
+    });
+  };
+  window.gloamVaultAnswer = function (n, ok, value) {
+    var w = asked.get(n);
+    if (!w) return;
+    asked.delete(n);
+    if (ok) w[0](value);
+    else w[1](new Error(value));
+  };
+})();
 window.gloamRun = function (id, req) {
   var p;
   try {

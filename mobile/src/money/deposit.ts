@@ -23,13 +23,10 @@
  * deposited into an old vault (gloam.trade closed those to new money at the move).
  */
 import {
-  createPublicClient,
   defineChain,
   encodeFunctionData,
   erc20Abi,
-  fallback,
   formatUnits,
-  http,
   serializeTransaction,
   type Address,
   type Hex,
@@ -44,6 +41,7 @@ import { GasNotSent, sponsorableCall } from './gasStation';
 import { FEE_MANAGER, planFeeToken, setFeeTokenData } from './tempoFee';
 import type { RecoveryKeys } from './recovery';
 import type { NoteStore } from './vault/notes';
+import { vaultClient } from './vaultState';
 import type { PhoneNote } from './vault/seal';
 
 const NATIVE: Address = '0x0000000000000000000000000000000000000000';
@@ -194,8 +192,9 @@ export function chainOf(net: MoneyNetwork) {
   return defineChain({ id: net.chainId, name: net.name, nativeCurrency: { name: coin, symbol: coin, decimals: 18 }, rpcUrls: { default: { http: net.rpc } } });
 }
 
+/** The client the app reads a network with: whether a note is spent or in the vault is answered on the phone (./vaultState). */
 export function clientFor(net: MoneyNetwork): PublicClient {
-  return createPublicClient({ chain: chainOf(net), transport: fallback(net.rpc.map((u) => http(u, { timeout: 15_000, retryCount: 1 }))) }) as PublicClient;
+  return vaultClient(net, { chain: chainOf(net) });
 }
 
 export type PlannedCall = { kind: 'approve' | 'deposit'; to: Address; data: Hex; value: bigint; gas: bigint | null };

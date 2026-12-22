@@ -20,7 +20,9 @@
  * yet) names the old one. Either is taken, and checked against the vault it
  * names.
  *
- * Read only: eth_getLogs and eth_call. Each network is read from where the
+ * Read only. No node is asked about a payment's note or its block: the vault's own
+ * history answers (./vaultState), and the date comes from a grid of blocks that is
+ * the same for everyone (./blockClock). Each network is read from where the
  * last read stopped, the first read a week back (three days on Base and BNB
  * Chain, whose older logs come through gloam.trade's proxy: ./logReads).
  */
@@ -33,10 +35,12 @@ import { sha256 } from '@noble/hashes/sha2';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { createPublicClient, fallback, http, type Hex, type PublicClient } from 'viem';
 
-import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
-import { logClient, logParallel } from './logReads';
+import { blockClock } from './blockClock';
+import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } from './config';
+import { logClient, logParallel, RANGE_ERROR } from './logReads';
 import { b64urlDecode } from './names';
 import type { BackupIdentity } from './recovery';
+import { readVault, vaultHolds } from './vaultState';
 
 const SEALED_PREFIX = 'gloam2t.';
 const PACKAGE_PREFIX = 'gloam1.';
@@ -54,14 +58,6 @@ const memoEvent = {
     { name: 'memo', type: 'bytes', indexed: false },
   ],
 } as const;
-
-const seenAbi = [
-  { type: 'function', name: 'commitmentSeen', stateMutability: 'view', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
-] as const;
-
-/** The node refusing a span as too wide or too big (the SDK's list, plus BNB Chain public nodes' "invalid parameters"). */
-const RANGE_ERROR =
-  /invalid parameters|block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|limit exceeded|exceeds limit of \d+|logs matched by query/i;
 
 function utf8(bytes: Uint8Array): string {
   if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
@@ -317,6 +313,18 @@ export async function scanIncoming(
         const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
         logs.push(...part.flat());
       }
+      // Anyone can post a message to an address, and whoever runs the node can watch what a phone asks next.
+      // So both vaults and the times are read whenever the board holds a message at all, before any is
+      // opened: one that turns out to be ours is then checked and dated here, and asks nothing more.
+      const read = new Set<string>();
+      let when: (block: bigint) => number | null = () => null;
+      if (logs.length) {
+        const old = oldVaultNetwork(net);
+        [when] = await Promise.all([
+          blockClock(net, head).catch(() => when),
+          ...[net, ...(old ? [old] : [])].map((v) => readVault(c, v, head).then(() => read.add(v.pool.toLowerCase()), () => undefined)),
+        ]);
+      }
       for (const log of logs) {
         const commitment = log.args.paymentCommitment;
         if (!commitment || !log.args.memo || mine.some((m) => sameWord(m.commitment, commitment))) continue;
@@ -334,9 +342,9 @@ export async function scanIncoming(
         const vault = networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets);
         if (!vault) continue;
         if (!sameWord(pack.commitment, commitment)) continue;
-        const seen = await c.readContract({ address: vault.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment] });
-        if (!seen) continue;
-        const block = log.blockNumber !== null ? await c.getBlock({ blockNumber: log.blockNumber }) : null;
+        // Not read this time: this pass ends here and the next one starts over, rather than ask about this note alone.
+        if (!read.has(vault.pool.toLowerCase())) throw new Error('Could not read the vault');
+        if (!(await vaultHolds(c, vault, commitment, head))) continue;
         mine.push({
           commitment,
           network: net.name,
@@ -344,7 +352,7 @@ export async function scanIncoming(
           pool: vault.pool,
           asset: pack.asset,
           amountWei: pack.amountWei,
-          at: block ? Number(block.timestamp) * 1000 : Date.now(),
+          at: (log.blockNumber !== null ? when(log.blockNumber) : null) ?? Date.now(),
           ...(pack.part ? { part: pack.part } : {}),
           ...(pack.note ? { note: pack.note } : {}),
           ...(pack.secret ? { secret: pack.secret } : {}),

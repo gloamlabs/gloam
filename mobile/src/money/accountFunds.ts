@@ -19,7 +19,7 @@
  * Read only, apart from `forgetAccount`, which runs after Turnkey has deleted
  * the account. Nothing here signs a transaction or sends.
  */
-import { createPublicClient, erc20Abi, fallback, formatUnits, http, type Hex } from 'viem';
+import { erc20Abi, formatUnits, type Hex } from 'viem';
 
 import { spendable, tokenOf, usdOf, pricesFor } from './balance';
 import { MONEY_NETWORKS, GLOAM_ORIGIN, type MoneyNetwork, type MoneyToken } from './config';
@@ -28,6 +28,7 @@ import { passkeyKeys } from './passkey';
 import { fetchBackup, keysFromSecret, openBackup, recoveryMessageV2, secretFromSignature, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, type BlobStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
+import { vaultClient } from './vaultState';
 
 /** One thing still in the account, as Settings lists it. */
 export type Left = {
@@ -143,7 +144,7 @@ export async function fundsLeft(reads: FundsReads): Promise<{ kind: 'empty' } | 
 }
 
 function client(net: MoneyNetwork) {
-  return createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 12_000, retryCount: 2 }))) });
+  return vaultClient(net, { timeout: 12_000, retryCount: 2 });
 }
 
 const isSpentAbi = [

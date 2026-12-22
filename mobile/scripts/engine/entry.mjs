@@ -17,6 +17,7 @@
  * stay Groth16 (snarkjs, the runner).
  */
 import {
+  MERKLE_DEPTH,
   SDK_VERSION,
   buildPrivateSendIntent,
   buildUnshieldIntent,
@@ -43,6 +44,7 @@ import {
   noteCommitmentPoseidon,
   noteNullifierPoseidon,
   packGroth16Proof,
+  poseidon2,
   randomNoteSeed,
   relayBodyFor,
   sealToReceiveTag,
@@ -229,7 +231,41 @@ function clientOf(chainId, rpc) {
   // https only; a local fork (127.0.0.1) for the fork tests. The app's own networks are all https.
   need(Array.isArray(rpc) && rpc.length > 0 && rpc.every((u) => typeof u === 'string' && /^(https:\/\/|http:\/\/127\.0\.0\.1:\d+$)/.test(u)), 'RPC');
   const chain = defineChain({ id: chainId, name: String(chainId), nativeCurrency: { name: 'gas', symbol: 'gas', decimals: 18 }, rpcUrls: { default: { http: rpc } } });
-  return createPublicClient({ chain, transport: fallback(rpc.map((u) => http(u, { timeout: 20_000, retryCount: 1 }))) });
+  return localNoteReads(createPublicClient({ chain, transport: fallback(rpc.map((u) => http(u, { timeout: 20_000, retryCount: 1 }))) }), chainId, rpc);
+}
+
+/** The vault views that name one note. */
+const NOTE_VIEWS = new Set(['isSpent', 'spent', 'commitmentSeen']);
+
+/**
+ * `client`, with those views answered by the app from its own copy of the vault
+ * (window.gloamVault: src/money/vaultState), so no node learns which notes this
+ * phone holds. The SDK's own reads (a swap's outcome, a move's finish) go the same
+ * way. With no answer the read fails; it never goes to a node instead.
+ */
+function localNoteReads(client, chainId, rpc) {
+  return client.extend((base) => ({
+    readContract: async (p) => {
+      if (!NOTE_VIEWS.has(p.functionName) || !p.args || p.args.length !== 1) return base.readContract(p);
+      const yes = await window.gloamVault({ chainId, pool: p.address, view: p.functionName, word: p.args[0], rpc, ...(p.blockNumber !== undefined ? { at: String(p.blockNumber) } : {}) });
+      if (typeof yes !== 'boolean') throw new Error('Could not read the vault. Try again.');
+      return yes;
+    },
+  }));
+}
+
+/** The root of the tree these notes make, in order: each level hashed in pairs, an empty side being that level's zero (SDK IncrementalMerkleTreePoseidon). */
+async function rootOf(req) {
+  need(Array.isArray(req.commitments) && req.commitments.length <= 2 ** MERKLE_DEPTH && req.commitments.every((c) => HEX32.test(c)), 'notes');
+  let level = req.commitments.map((c) => toField(hexToField(c)));
+  let zero = 0n;
+  for (let d = 0; d < MERKLE_DEPTH; d++) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) next.push(await poseidon2(level[i], level[i + 1] ?? zero));
+    level = next;
+    zero = await poseidon2(zero, zero);
+  }
+  return { root: fieldToHex(level[0] ?? zero) };
 }
 
 /**
@@ -1152,6 +1188,7 @@ const OPS = {
     const path = await treeOf(req).pathForCommitment(req.commitment);
     return { found: Boolean(path) };
   },
+  rootOf,
 };
 
 window.gloamEngine = {

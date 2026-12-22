@@ -31,7 +31,8 @@ import type { Coin, Move } from '@/data/mock';
 
 import { usdOf } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork } from './config';
-import { logClient, logParallel } from './logReads';
+import { logClient, logParallel, RANGE_ERROR } from './logReads';
+import { addr, digits, vaultCopy, word, type VaultCopy } from './vaultCopy';
 
 const SHIELDED = parseAbiItem('event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)');
 const UNSHIELDED = parseAbiItem('event Unshielded(bytes32 indexed nullifier, address indexed asset, address indexed to, uint256 amount)');
@@ -39,14 +40,6 @@ const vaultState = [
   { type: 'function', name: 'commitmentSeen', stateMutability: 'view', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
   { type: 'function', name: 'isSpent', stateMutability: 'view', inputs: [{ name: 'nullifier', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
 ] as const;
-
-const API = 'https://www.gloam.trade';
-/** How long a copy of a vault's history is used before it is asked for again (the server refreshes it after each request). */
-const COPY_TTL_MS = 5 * 60_000;
-
-/** The node refusing a span as too wide or too big (as in ./incoming). */
-const RANGE_ERROR =
-  /invalid parameters|block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|limit exceeded|exceeds limit of \d+|logs matched by query/i;
 
 export type WalletEntry = {
   kind: 'deposit' | 'cashout';
@@ -74,44 +67,13 @@ export type BoardMessage = { chainId: number; network: string; commitment: Hex; 
 /** What a scan found: the wallets' rows, and the payment-board messages for ./receivedHistory. */
 export type WalletScan = { entries: WalletEntry[]; messages: BoardMessage[] };
 
-/** One event in gloam.trade's copy (web lib/vaultHistory HistoryEvent): s deposit, t private send, w sealed swap, u cash out. */
-type CopyEvent = { k?: string; c?: unknown; n?: unknown; a?: unknown; v?: unknown; f?: unknown; r?: unknown; tx?: unknown; bn?: unknown };
-type CopyMemo = { c?: unknown; m?: unknown; tx?: unknown; bn?: unknown };
-type VaultCopy = { toBlock: bigint; events: CopyEvent[]; memos: CopyMemo[]; read: number };
-
-const word = (v: unknown): v is Hex => typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v);
-const addr = (v: unknown): v is Address => typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v);
-const digits = (v: unknown): v is string => typeof v === 'string' && /^\d{1,40}$/.test(v);
-
-const copies = new Map<string, VaultCopy>();
-
-/** gloam.trade's copy of one vault's public history, or null (then the chain is read as before). */
-async function vaultCopy(net: MoneyNetwork, pool: Address, old: boolean, fetcher: typeof fetch): Promise<VaultCopy | null> {
-  const key = `${net.chainId}:${pool.toLowerCase()}`;
-  const kept = copies.get(key);
-  if (kept && Date.now() - kept.read < COPY_TTL_MS) return kept;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 20_000);
-  try {
-    const res = await fetcher(`${API}/api/vault-history?network=${encodeURIComponent(net.key)}${old ? '&vault=old' : ''}`, { signal: ctl.signal });
-    if (!res.ok) return kept ?? null;
-    const d = (await res.json()) as { v?: unknown; chainId?: unknown; pool?: unknown; toBlock?: unknown; events?: unknown; memos?: unknown };
-    if (d?.v !== 1 || d.chainId !== net.chainId || !addr(d.pool) || d.pool.toLowerCase() !== pool.toLowerCase() || !digits(d.toBlock) || !Array.isArray(d.events)) return kept ?? null;
-    const copy: VaultCopy = { toBlock: BigInt(d.toBlock), events: d.events as CopyEvent[], memos: Array.isArray(d.memos) ? (d.memos as CopyMemo[]) : [], read: Date.now() };
-    copies.set(key, copy);
-    return copy;
-  } catch {
-    return kept ?? null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Whether the chain shows a row the copy named: the transaction's receipt carries the
  * same event from this vault; with no receipt to read, the vault holds the deposit's
  * note or has spent the cash out's.
  */
+// Asks the node, and may: these are this wallet's own public deposits and cash outs, whose transaction it was
+// just asked for. Answering from the copy these rows came from would only check the copy against itself.
 async function onChain(c: PublicClient, pool: Address, e: WalletEntry, wallet: Address): Promise<boolean> {
   const same = (a: unknown, b: string | undefined) => typeof a === 'string' && !!b && a.toLowerCase() === b.toLowerCase();
   if (e.tx) {
@@ -203,20 +165,6 @@ function clock(c: PublicClient, head: bigint) {
     times.set(n, at);
     return at;
   };
-}
-
-const clocks = new Map<number, Promise<(n: bigint) => Promise<number>>>();
-
-/** A block's time on a network (ms), estimated from the chain's pace where the node won't give that block. */
-export async function blockTime(net: MoneyNetwork, n: bigint): Promise<number> {
-  let tick = clocks.get(net.chainId);
-  if (!tick) {
-    const c = clientFor(net);
-    tick = c.getBlockNumber().then((head) => clock(c, head));
-    tick.catch(() => clocks.delete(net.chainId));
-    clocks.set(net.chainId, tick);
-  }
-  return (await tick)(n);
 }
 
 /** The copy's rows for this wallet that the phone hasn't kept yet, each checked on the chain. */

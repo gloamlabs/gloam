@@ -1,4 +1,5 @@
 import type { PageRequest } from './types';
+import { askVault, type VaultQuestion } from './vaultAsk';
 
 /**
  * The queue between the app and the hidden WebView (proofs and money-engine
@@ -47,13 +48,22 @@ export function detach(reason: string) {
 }
 
 export function answer(raw: string): 'ready' | void {
-  let msg: { ready?: boolean; id?: number; ok?: boolean; result?: unknown; error?: string };
+  let msg: { ready?: boolean; id?: number; ok?: boolean; result?: unknown; error?: string; vault?: number; q?: VaultQuestion };
   try {
     msg = JSON.parse(raw);
   } catch {
     return;
   }
   if (msg.ready) return 'ready';
+  if (msg.vault && msg.q) {
+    // The engine asks about one note: answered from the phone's own copy of the vault, never by the page itself.
+    const n = Number(msg.vault);
+    askVault(msg.q).then(
+      (yes) => inject?.(`window.gloamVaultAnswer(${n}, true, ${yes === true}); true;`),
+      (e: unknown) => inject?.(`window.gloamVaultAnswer(${n}, false, ${JSON.stringify(e instanceof Error ? e.message : String(e))}); true;`),
+    );
+    return;
+  }
   const w = msg.id ? waiting.get(msg.id) : undefined;
   if (!w || !msg.id) return;
   waiting.delete(msg.id);

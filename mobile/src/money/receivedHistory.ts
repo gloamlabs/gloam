@@ -14,20 +14,60 @@
 import type { Coin, Move } from '@/data/mock';
 
 import { usdOf } from './balance';
-import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork } from './config';
+import { blockClock } from './blockClock';
+import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } from './config';
 import { openWithKeys, readPackage, type OpenedPackage } from './incoming';
 import { groupPaymentMoves } from './paymentHistory';
 import type { BackupIdentity, BackupNote } from './recovery';
+import { readVault, vaultClient, vaultHolds } from './vaultState';
 import type { BoardMessage } from './walletActivity';
 
 export type ReceivedChecks = {
   /** The money engine: the note a secret, amount and token make. */
   open: (secret: string, amountWei: bigint, asset: string) => Promise<{ commitment: string }>;
-  /** Whether a vault holds a note. */
-  seen: (net: MoneyNetwork, commitment: string) => Promise<boolean>;
+  /** Whether a vault held a note by the block its message landed in. */
+  seen: (net: MoneyNetwork, commitment: string, block: bigint) => Promise<boolean>;
   /** A block's time (ms) on a network. */
   time: (chainId: number, block: bigint) => Promise<number>;
 };
+
+/**
+ * The vaults and block times these messages will be checked against, read for
+ * every network on the board before any message is opened: whoever runs a node
+ * sees the same reads whether or not a message is for this account. Nothing is
+ * asked about a message afterwards; what couldn't be read waits for the next scan.
+ */
+export async function boardChecks(messages: BoardMessage[], nets: MoneyNetwork[] = MONEY_NETWORKS): Promise<Pick<ReceivedChecks, 'seen' | 'time'>> {
+  const read = new Set<string>();
+  const clocks = new Map<number, (block: bigint) => number | null>();
+  const keyOf = (v: MoneyNetwork) => `${v.chainId}:${v.pool.toLowerCase()}`;
+  await Promise.all(
+    nets.map(async (net) => {
+      const last = messages.reduce((m, x) => (x.chainId === net.chainId && x.block > m ? x.block : m), 0n);
+      if (last === 0n) return;
+      const c = vaultClient(net);
+      const old = oldVaultNetwork(net);
+      await Promise.all([
+        c
+          .getBlockNumber()
+          .then((head) => blockClock(net, head > last ? head : last))
+          .then((at) => clocks.set(net.chainId, at), () => undefined),
+        ...[net, ...(old ? [old] : [])].map((v) => readVault(c, v, last).then(() => read.add(keyOf(v)), () => undefined)),
+      ]);
+    }),
+  );
+  return {
+    seen: async (net, commitment, block) => {
+      if (!read.has(keyOf(net))) throw new Error('Could not read the vault');
+      return vaultHolds(vaultClient(net), net, commitment, block);
+    },
+    time: async (chainId, block) => {
+      const at = clocks.get(chainId)?.(block);
+      if (at == null) throw new Error('No time for this block yet');
+      return at;
+    },
+  };
+}
 
 const sameWord = (a: string, b: string) => {
   try {
@@ -124,7 +164,7 @@ async function finish(
   checks: ReceivedChecks,
 ): Promise<Found> {
   // Ours, but not shown by the vault yet (a lagging node) or not priced yet: asked again next time, never kept as "not ours".
-  if (!(await checks.seen(net, msg.commitment))) throw new Error('The vault does not show this payment yet');
+  if (!(await checks.seen(net, msg.commitment, msg.block))) throw new Error('The vault does not show this payment yet');
   const value = usdOf(net, pack.asset, amount, prices);
   if (!value) throw new Error('No price for this payment yet');
   const commitment = msg.commitment.toLowerCase();

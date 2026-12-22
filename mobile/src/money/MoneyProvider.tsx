@@ -38,14 +38,14 @@ import { addLinksToBackup, addNotesToBackup, isMoved, markBackupNotes, MovedBack
 import { LINK_MOVE, linkFromNote, linkMoves, parseLinks, type SentLinkRecord } from './sentLinks';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
 import { cashOutLink, type CashOutLink } from './cashOutLink';
-import { MONEY_NETWORKS, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
+import { MONEY_NETWORKS, allVaults, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
 import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
 import { engine } from './engine';
 import { coinFamily, heldRefundMoves, movesFromNotes, nameMoves, sentMoves, swapMoves } from './history';
-import { receivedMoves } from './receivedHistory';
-import { blockTime, scanWalletActivity, walletMoves, type WalletEntry } from './walletActivity';
+import { boardChecks, receivedMoves } from './receivedHistory';
+import { scanWalletActivity, walletMoves, type WalletEntry } from './walletActivity';
 import { resetIncoming, scanIncoming, type Incoming } from './incoming';
 import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
@@ -97,12 +97,9 @@ import { solanaCodesIn } from './chains/keys';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
+import { warmVaults } from './vaultState';
 
 /** Whether a vault holds a note (for payments found on the payment boards). */
-const seenAbi = [
-  { type: 'function', name: 'commitmentSeen', stateMutability: 'view', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
-] as const;
-
 export type MoneyStatus = 'off' | 'opening' | 'ready' | 'nobackup' | 'error';
 
 export type Money = {
@@ -387,6 +384,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
+  // What every vault has spent and holds is read as the app opens, the same vaults for everyone, so the
+  // balance waits for its last blocks only (./vaultState).
+  useEffect(() => {
+    if (on && auth.address) void warmVaults(allVaults());
+  }, [on, auth.address]);
+
   useEffect(() => {
     if (!on || !auth.address || !auth.signMessage) return;
     let mounted = true;
@@ -574,8 +577,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               const seenOnBoard = new Set<string>();
               const received = await receivedMoves(messages, ids, seenOnChain.commitments, prices, coinFamily, {
                 open: (secret, amountWei, asset) => engine.openNote(secret, amountWei, asset),
-                seen: (net, commitment) => clientFor(net).readContract({ address: net.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [commitment as `0x${string}`] }),
-                time: (chainId, block) => blockTime(moneyNetwork(chainId)!, block),
+                ...(await boardChecks(messages)),
               }, undefined, seenOnBoard).catch(() => null);
               if (!live()) return;
               if (received) {

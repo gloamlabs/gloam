@@ -35,6 +35,8 @@ export type EngineRequest =
   | { op: 'proveMoveFinish'; chainId: number; router: string; nullifier: string; asset: string; amountIn: string; fresh: { secret: string; commitment: string; amountWei: string }; pq: PqFileSet }
   | ({ op: 'cashOutCheck'; to: string; tokens?: string[]; payMemo?: string | null } & PoolRef)
   | ({ op: 'leafOf'; commitment: string } & PoolRef)
+  /** The root of the tree these notes make, in order (./vaultState holds it against the vault's own). */
+  | { op: 'rootOf'; commitments: string[] }
   /** A pasted claim link, read back: the payment it holds, with its commitment and nullifier. */
   | { op: 'readClaim'; text: string }
   /** A proof of funds (gloamfunds1:): at least `thresholdWei` of one asset, from 1 to 4 unspent notes. */
@@ -143,6 +145,7 @@ export type SwapStop = { code: string; message: string; maxIn?: string; fitsIn?:
 export type SwapOutcomeState = 'swapped' | 'refunded' | 'refund_ready' | 'exit_ready' | 'pending' | 'reverted' | 'expired' | 'closed';
 
 export type EngineAnswer = {
+  rootOf: { root: Hex };
   ping: { pong: true; sdk: string };
   makeNote: { secret: Hex; commitment: Hex; nullifier: Hex };
   openNote: { commitment: Hex; nullifier: Hex };
