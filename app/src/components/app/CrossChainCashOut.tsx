@@ -2,9 +2,11 @@
 
 /**
  * Pay > Cash out, "Lands on" (lib/cashOutCrossChain): the same token on this
- * chain (the default, today's cash out) or a stablecoin on another chain
- * through Relay. This draws the picker, the Solana address field, the price,
- * and where an order stands after it is sent. MoveView owns the cash out.
+ * chain (the default, today's cash out), a stablecoin on another chain through
+ * Relay, or a coin such as ZEC or BTC through NEAR Intents while that is on
+ * (lib/nearIntents). This draws the picker, the address field for a chain
+ * without 0x addresses, the price, and where an order stands after it is sent.
+ * MoveView owns the cash out.
  */
 import { useEffect, useRef, useState } from "react";
 import type { Address } from "viem";
@@ -24,10 +26,19 @@ import {
   type CrossChainQuote,
 } from "@/lib/cashOutCrossChain";
 import { signInTo } from "@/lib/embeddedWallet";
+import { NEAR_ADDRESS_HINT, NEAR_CASH_OUT_PUBLIC_NOTE, nearAddressProblem, nearAmount, nearArrives, nearExchangeNote, nearOrderUrl } from "@/lib/nearIntents";
 import { FitText } from "@/components/ui/FitText";
 import { logoImg } from "@/lib/logoImage";
+import { ByNearIntents, useNearStatus } from "./NearRoute";
 
-function ChainLogo({ id, size = 18 }: { id: number; size?: number }) {
+/** `src` is the mark of a chain Relay has no id for (a NEAR Intents destination). */
+function ChainLogo({ id, src, size = 18 }: { id: number; src?: string; size?: number }) {
+  if (src) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- small local logos
+      <img {...logoImg(src, size)} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
+    );
+  }
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
@@ -40,6 +51,13 @@ function ChainLogo({ id, size = 18 }: { id: number; size?: number }) {
 
 /** An amount from Relay, two places and cut down: "At least" never reads more than the order's minimum. */
 const money = (v: string) => displayAmountText(v);
+
+/** What a quote pays, its amount or its minimum: a coin such as BTC keeps six places. */
+function landing(q: CrossChainQuote, which: "amount" | "minimum"): string {
+  if (q.via !== "near") return money(q.receive[which]);
+  const raw = which === "amount" ? q.receive.amountRaw : q.receive.minimumRaw;
+  return nearAmount(raw, { decimals: q.destination.decimals, stable: q.destination.symbol.startsWith("USD") });
+}
 
 /** "Lands on": this chain as today, or another chain, in one dropdown. */
 export function CrossChainPicker({
@@ -59,9 +77,9 @@ export function CrossChainPicker({
   onChange: (id: string | null) => void;
   disabled?: boolean;
 }) {
-  const options: { id: string | null; chainId: number; label: string; hint: string }[] = [
+  const options: { id: string | null; chainId: number; logo?: string; label: string; hint: string }[] = [
     { id: null, chainId, label: chainLabel, hint: symbol },
-    ...destinations.map((d) => ({ id: d.id, chainId: d.chainId, label: d.chain, hint: d.token.symbol })),
+    ...destinations.map((d) => ({ id: d.id, chainId: d.chainId, logo: d.chainLogo, label: d.chain, hint: d.token.symbol })),
   ];
   const current = options.find((o) => o.id === value) ?? options[0];
   const [open, setOpen] = useState(false);
@@ -113,7 +131,7 @@ export function CrossChainPicker({
         }}
         className="mt-2 flex min-h-[52px] w-full items-center gap-3 rounded-[14px] border border-line bg-panel px-3.5 py-2.5 text-left transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 disabled:opacity-50"
       >
-        <ChainLogo id={current.chainId} size={22} />
+        <ChainLogo id={current.chainId} src={current.logo} size={22} />
         <span id="cashout-lands-value" className="min-w-0 flex-1">
           <span className="block truncate text-[14.5px] leading-snug text-foreground">{current.label}</span>
           <span className="block text-[12px] leading-snug text-mute">{current.hint}</span>
@@ -161,7 +179,7 @@ export function CrossChainPicker({
                 onClick={() => pick(i)}
                 className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-[12px] px-2.5 py-2 ${focus === i ? "bg-surface" : ""}`}
               >
-                <ChainLogo id={o.chainId} size={22} />
+                <ChainLogo id={o.chainId} src={o.logo} size={22} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] leading-snug text-foreground">{o.label}</span>
                   <span className="block text-[12px] leading-snug text-mute">{o.hint}</span>
@@ -186,9 +204,10 @@ export function CrossChainPicker({
 }
 
 /**
- * The address on the other chain and the live price. A Solana address is typed
- * here; an EVM one comes from MoveView's To. The price is asked for again as
- * the amount, the address or the fee changes.
+ * The address on the other chain and the live price. A Solana, Zcash or other
+ * non-EVM address is typed here; an EVM one comes from MoveView's To. The price
+ * is asked for again as the amount, the address or the fee changes. MoveView
+ * keys this by destination, so a typed address never carries to another chain.
  */
 export function CrossChainQuoteCard({
   networkKey,
@@ -218,11 +237,13 @@ export function CrossChainQuoteCard({
   onQuote: (q: CrossChainQuote | null) => void;
   disabled?: boolean;
 }) {
-  const [solanaTo, setSolanaTo] = useState("");
+  const [typedTo, setTypedTo] = useState("");
   /** The last answer, for the inputs it was asked with. */
   const [result, setResult] = useState<{ key: string; error?: string } | null>(null);
   const source = crossChainSource(chainId, asset);
-  const recipient = destination.kind === "svm" ? solanaTo.trim() : (evmRecipient ?? "");
+  const typed = destination.kind === "evm" ? null : NEAR_ADDRESS_HINT[destination.kind];
+  const near = destination.via === "near";
+  const recipient = typed ? typedTo : (evmRecipient ?? "");
   const recipientOk = recipient !== "" && validCrossChainRecipient(destination, recipient);
   /** One of Gloam's own contracts there (or a token it lists): the money could never come back. */
   const contractProblem = recipient !== "" ? crossChainContractProblem(destination, recipient) : null;
@@ -256,30 +277,36 @@ export function CrossChainQuoteCard({
 
   return (
     <div className="space-y-3">
-      {destination.kind === "svm" && (
+      {typed && destination.kind !== "evm" && (
         <div>
-          <label htmlFor="cashout-solana" className="text-[13px] text-mute">
-            Solana address
+          <label htmlFor="cashout-far" className="text-[13px] text-mute">
+            {typed.name}
           </label>
           <input
-            id="cashout-solana"
-            value={solanaTo}
+            id="cashout-far"
+            value={typedTo}
             autoComplete="off"
+            autoCapitalize="none"
             spellCheck={false}
             disabled={disabled}
             onChange={(e) => {
-              setSolanaTo(e.target.value.trim());
+              setTypedTo(e.target.value.trim());
               onQuote(null);
             }}
-            placeholder="The Solana wallet that gets the USDC"
+            placeholder={near ? typed.example : "The Solana wallet that gets the USDC"}
             className="gl-input tnum mt-2"
           />
-          {solanaTo && !recipientOk && (
+          {typedTo && !recipientOk && (
             <p className="mt-2 text-[12.5px] text-warn">
-              {/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solanaTo.trim())
-                ? "That's a token or a program, not a wallet. Enter the wallet's own address."
-                : "That isn't a Solana address. Check it and paste it again."}
+              {near
+                ? nearAddressProblem(destination.kind, typedTo)
+                : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(typedTo)
+                  ? "That's a token or a program, not a wallet. Enter the wallet's own address."
+                  : "That isn't a Solana address. Check it and paste it again."}
             </p>
+          )}
+          {near && nearExchangeNote(destination.kind) && (!typedTo || recipientOk) && (
+            <p className="mt-2 text-[12.5px] leading-relaxed text-mute">{nearExchangeNote(destination.kind)}</p>
           )}
         </div>
       )}
@@ -289,11 +316,11 @@ export function CrossChainQuoteCard({
         {quote ? (
           <>
             <FitText min={16} className="tnum mt-1.5 flex items-center gap-2 text-[22px] font-light leading-tight text-foreground">
-              <ChainLogo id={destination.chainId} size={20} />
-              {money(quote.receive.amount)} <span className="text-[14px] text-mute">{quote.destination.symbol}</span>
+              <ChainLogo id={destination.chainId} src={destination.chainLogo} size={20} />
+              {landing(quote, "amount")} <span className="text-[14px] text-mute">{quote.destination.symbol}</span>
             </FitText>
             <p className="tnum mt-1 text-[12.5px] leading-relaxed text-mute">
-              {`At least ${money(quote.receive.minimum)} ${quote.destination.symbol}. Bridge fee about $${quote.feeUsd.toFixed(2)}. ${quote.timeSec > 0 && quote.timeSec < 120 ? "Usually under a minute." : "Usually a few minutes."}`}
+              {`At least ${landing(quote, "minimum")} ${quote.destination.symbol}. Bridge fee about $${quote.feeUsd.toFixed(2)}. ${near ? `${nearArrives(quote.timeSec, quote.sourceChain)}.` : quote.timeSec > 0 && quote.timeSec < 120 ? "Usually under a minute." : "Usually a few minutes."}`}
             </p>
           </>
         ) : (
@@ -307,8 +334,8 @@ export function CrossChainQuoteCard({
                   : amountProblem && ready
                     ? amountProblem
                     : !recipientOk
-                      ? destination.kind === "svm"
-                        ? "Paste the Solana address to see the price."
+                      ? typed
+                        ? `Paste the ${typed.name} to see the price.`
                         : `Pick the address on ${destination.chain} to see the price.`
                       : !refundTo
                         ? signInTo("see the price")
@@ -319,15 +346,32 @@ export function CrossChainQuoteCard({
 
       {refundTo && source && (
         <p className="text-[12.5px] leading-relaxed text-mute">
-          {`If it can't land, the ${source.symbol} comes back to your wallet ${shortAddress(refundTo, 4)} on this chain. That refund would be public.`}
+          {`If it can't land, the ${source.symbol} comes back to your wallet ${shortAddress(refundTo, 4)} on this chain${near ? ", less the network fee" : ""}. That refund would be public.`}
+        </p>
+      )}
+      {near && (
+        <p className="text-[12.5px] leading-relaxed text-mute">
+          {NEAR_CASH_OUT_PUBLIC_NOTE} <ByNearIntents />
         </p>
       )}
     </div>
   );
 }
 
-/** Where a cash out to another chain stands, read from Relay every few seconds until it ends. */
-export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quote: CrossChainQuote; fromChain: string; fromChainId: number }) {
+type StatusProps = { quote: CrossChainQuote; fromChain: string; fromChainId: number };
+
+/** Where a cash out to another chain stands, read from the route that carries it until it ends. */
+export function CrossChainCashOutStatus(props: StatusProps) {
+  return props.quote.via === "near" ? <NearCashOutStatus {...props} /> : <RelayCashOutStatus {...props} />;
+}
+
+function NearCashOutStatus(props: StatusProps) {
+  const status = useNearStatus(props.quote.depositAddress);
+  return <CashOutRoute {...props} stage={status?.stage ?? "waiting"} followHref={nearOrderUrl(props.quote.depositAddress)} />;
+}
+
+function RelayCashOutStatus(props: StatusProps) {
+  const { quote } = props;
   const [stage, setStage] = useState<BridgeStage>("waiting");
 
   useEffect(() => {
@@ -358,6 +402,11 @@ export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quo
     };
   }, [quote.requestId, quote.depositAddress]);
 
+  return <CashOutRoute {...props} stage={stage} followHref={relayOrderUrl(quote.requestId)} />;
+}
+
+function CashOutRoute({ quote, fromChain, fromChainId, stage, followHref }: StatusProps & { stage: BridgeStage; followHref: string }) {
+  const near = quote.via === "near";
   const d = quote.destination;
   const trouble = stage === "refunded" || stage === "failed";
   const state = stage === "done" ? "Arrived" : trouble ? (stage === "refunded" ? "Refunded" : "Not delivered") : "On its way";
@@ -369,7 +418,7 @@ export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quo
         <div className="flex items-center gap-3">
           <TokenLogo id={d.symbol.toLowerCase()} symbol={d.symbol} size={36} />
           <FitText min={16} className="tnum min-w-0 flex-1 text-[22px] font-light leading-none tracking-[-0.02em] text-foreground">
-            {money(quote.receive.amount)} <span className="text-[14px] tracking-normal text-mute">{d.symbol}</span>
+            {landing(quote, "amount")} <span className="text-[14px] tracking-normal text-mute">{d.symbol}</span>
           </FitText>
           <span
             className={`inline-flex shrink-0 items-center gap-1.5 text-[12.5px] ${
@@ -399,7 +448,7 @@ export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quo
             )}
           </span>
           <span className="inline-flex min-w-0 items-center gap-2">
-            <ChainLogo id={d.chainId} size={20} />
+            <ChainLogo id={d.chainId} src={d.chainLogo} size={20} />
             <span className="truncate text-[13px] text-soft">{d.chain}</span>
           </span>
         </div>
@@ -407,11 +456,17 @@ export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quo
       {trouble && (
         <p className="text-[12.5px] leading-relaxed text-warn">
           {`It couldn't land, so the ${quote.sourceSymbol} goes back to your wallet ${shortAddress(quote.refundTo, 4)}. `}
-          <a href={relayOrderUrl(quote.requestId)} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
+          <a href={followHref} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
             Follow it
           </a>
         </p>
       )}
+      {near && !trouble && (
+        <a href={followHref} target="_blank" rel="noopener noreferrer" className="text-[12.5px] text-mute underline underline-offset-4 hover:text-foreground">
+          Follow it on NEAR Intents
+        </a>
+      )}
+      {!near && (
       <a
         href="https://relay.link"
         target="_blank"
@@ -424,6 +479,7 @@ export function CrossChainCashOutStatus({ quote, fromChain, fromChainId }: { quo
         {/* eslint-disable-next-line @next/next/no-img-element -- small local logo */}
         <img src="/brand/partners/relay-white.svg" alt="Relay" width={62} height={14} className="hidden h-[14px] w-auto dark:inline-block" />
       </a>
+      )}
     </div>
   );
 }

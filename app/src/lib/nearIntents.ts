@@ -43,6 +43,7 @@ import { base58, bech32, bech32m } from "@scure/base";
 import { formatUnits, isAddress, parseUnits, sha256, zeroAddress } from "viem";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, type BridgeAppFee, type BridgeChainKind, type BridgeStage } from "./bridge";
 import { amountDown, displayAmount, displayAmountNumber } from "./amountShort";
+import { BNB } from "./bnb";
 import { cashOutTargetProblemOn } from "./cashOutTarget";
 import { validZcashTransparent, zcashRefundProblem } from "./zcashAddress";
 
@@ -130,8 +131,12 @@ export const NEAR_VAULT_ASSETS: readonly NearVaultAsset[] = [
   vault(1, "Ethereum", "USDC", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", 6, "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near"),
   vault(1, "Ethereum", "USDT", "0xdac17f958d2ee523a2206206994597c13d831ec7", 6, "nep141:eth-0xdac17f958d2ee523a2206206994597c13d831ec7.omft.near"),
   // 18 decimals on BNB Chain, for both.
-  vault(56, "BNB Chain", "USDT", "0x55d398326f99059ff775485246999027b3197955", 18, "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near"),
-  vault(56, "BNB Chain", "USDC", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", 18, "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near"),
+  ...(BNB
+    ? [
+        vault(56, "BNB Chain", "USDT", "0x55d398326f99059ff775485246999027b3197955", 18, "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near"),
+        vault(56, "BNB Chain", "USDC", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", 18, "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near"),
+      ]
+    : []),
 ];
 
 export function nearVaultAsset(chainId: number, address: string): NearVaultAsset | null {
@@ -582,6 +587,15 @@ export const NEAR_PUBLIC_NOTE =
 /** On a cash out through this route, before it is sent. */
 export const NEAR_CASH_OUT_PUBLIC_NOTE =
   "This route is public. The vault's payment shows a one-time address, and anyone can look up where it went and your refund wallet from it.";
+
+/**
+ * A caution for a payout on Bitcoin or Zcash, else null. NEAR Intents pays
+ * those out of many people's deposits at once, and its own docs say an
+ * exchange may hold such a deposit for review.
+ */
+export function nearExchangeNote(kind: NearKind): string | null {
+  return kind === "bvm" || kind === "zec" ? "Use your own wallet. An exchange may hold a payment that arrives this way." : null;
+}
 
 /** An amount on this route: a stablecoin to two places, a coin to six, always cut down. */
 export function nearAmount(raw: bigint | string, side: Pick<NearSide, "decimals" | "stable">): string {

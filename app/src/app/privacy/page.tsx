@@ -5,6 +5,7 @@ import { LegalLayout } from "@/components/LegalLayout";
 import { EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { NEAR_IN_ENABLED, NEAR_OUT_ENABLED } from "@/lib/nearIntents";
 import { rpcProxyNetworkNames } from "@/lib/rpcProxy";
 
 export const metadata: Metadata = { title: "Privacy Policy" };
@@ -585,6 +586,16 @@ export default function PrivacyPage() {
           that Relay makes for you. We then ask Relay how the order is going.
           Relay fills the order under its own terms.
         </li>
+        {NEAR_IN_ENABLED && (
+          <li>
+            NEAR Intents (near-intents.org): when you pick its route to bring
+            money over{NEAR_OUT_ENABLED ? " or to cash out to another chain" : ""}, our server sends its
+            1Click service the assets, the amount, the address the money lands
+            at and a refund address, then asks how the transfer is going.
+            Anyone who has the one-time deposit address can read those details
+            from 1Click. It fills the order under its own terms.
+          </li>
+        )}
         {EMBEDDED_WALLETS && (
           <li>
             Turnkey, only when you sign in with your email or a passkey to use

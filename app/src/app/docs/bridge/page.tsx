@@ -8,6 +8,7 @@ import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, ETHEREUM_PRIVATE_MIN_USD, EXPENSIVE_ROUTE_MIN_USD, EXPENSIVE_ROUTE_SHARE } from "@/lib/bridge";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { NEAR_IN_ENABLED, NEAR_OUT_ENABLED } from "@/lib/nearIntents";
 
 export const metadata: Metadata = {
   title: "Deposit from another chain",
@@ -21,6 +22,9 @@ const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 /** "a, b or c" */
 const listedOr = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`);
+
+/** The chains NEAR Intents reaches a vault on (lib/nearIntents NEAR_VAULT_ASSETS). */
+const NEAR_ON = listed(["Robinhood Chain", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : [])]);
 
 /** What the bridge lands as on each chain that has one. */
 const LANDS = listed([
@@ -75,6 +79,30 @@ export default function DocsBridgePage() {
         there.
       </p>
 
+      {NEAR_IN_ENABLED && (
+        <>
+          <h2 id="near-intents">ZEC, NEAR and other coins</h2>
+          <p>
+            On {NEAR_ON} there is a second route, through NEAR Intents. It takes
+            ZEC, BTC, SOL, NEAR, LTC and DOGE, USDC on Solana and NEAR, and USDT
+            on Tron. It is always two steps: you send the coin to a one-time
+            address, it lands in your wallet as the vault&apos;s stablecoin, then
+            you add it privately.
+          </p>
+          <p>
+            Send the exact amount before the time shown. Too little, too late, or
+            a fill under the minimum, and it goes back to the refund address you
+            gave, less the network fee. If the price improves while it fills,
+            NEAR Intents may keep part of the difference.
+          </p>
+          <p>
+            This route shows more than Relay&apos;s. Anyone with the deposit
+            address can look up the amount, the wallet it lands in and the
+            refund address{NEAR_OUT_ENABLED ? ", for a cash out too" : ""}.
+          </p>
+        </>
+      )}
+
       <h2 id="costs">What it costs</h2>
       <p>
         A deposit made directly from a wallet on the vault&apos;s own chain is
@@ -123,6 +151,14 @@ export default function DocsBridgePage() {
         on the chain you cashed out from. That refund is public.
       </p>
       <p>
+        {NEAR_OUT_ENABLED && (
+          <>
+            On {NEAR_ON}, a cash out can also land as ZEC, BTC, SOL, NEAR, LTC or
+            DOGE, as USDC on NEAR or as USDT on Tron, through NEAR Intents, with
+            the same checks before your proof is made. Zcash payouts go to a
+            transparent address, so they are public too.{" "}
+          </>
+        )}
         A cash out to another chain goes now and all at once. Cashing out later
         or in pieces stays on the same chain, and Tempo isn&apos;t a starting
         point yet. Like any cash out, the amount and where it goes are public,
