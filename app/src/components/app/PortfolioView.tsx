@@ -331,7 +331,7 @@ export function PortfolioView() {
   const marksNeeded = useMemo(() => needsMarks(unified.holdings), [unified.holdings]);
   const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(showBalances && (hasCoingeckoMarks(network.chainId) || marksNeeded));
   // BDX, or ETH on Robinhood Chain, is offered to Add only once the vault's live limit for it is open.
-  const { open: openGated, read: gatedRead } = useOpenGated();
+  const { open: openGated, read: gatedRead } = useOpenGated(showBalances);
   // A mainnet stock token is worth the share price times its uiMultiplier / 1e18 per raw
   // token (splits and dividends move it; balances never rebase), as the private swap marks it.
   const multTokens = useMemo(
@@ -558,7 +558,7 @@ export function PortfolioView() {
     tokens: tokenAddresses,
     address,
     chainId: network.chainId,
-    enabled: onProduct,
+    enabled: showBalances && onProduct,
   });
 
   const positions = useMemo(() => {
