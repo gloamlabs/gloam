@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import { Asset, Keypair, Networks, Operation, Transaction, TransactionBuilder } from "@stellar/stellar-sdk/base";
@@ -24,6 +25,12 @@ const resolve = M._resolveFilename;
 M._resolveFilename = function (req: string, ...rest: unknown[]) {
   return req === "server-only" ? local("./server-only-stub.cjs") : resolve.call(this, req, ...rest);
 };
+// The proof files as this checkout serves them, where the page and the relay look for them.
+const CIRCUITS = "https://www.gloam.trade/circuits";
+const online = globalThis.fetch;
+globalThis.fetch = async (u, init) => String(u).startsWith(CIRCUITS)
+  ? new Response(await readFile(local("../public/circuits" + String(u).slice(CIRCUITS.length))))
+  : online(u, init);
 const main = Keypair.random();
 Object.assign(process.env, {
   GLOAM_PARTNERS_STORE: "memory", GLOAM_RATE_LIMIT_KEY: randomBytes(32).toString("hex"), NEXT_PUBLIC_STELLAR_TESTNET: "1",
@@ -101,7 +108,6 @@ for (let i = 0; i < 20 && (await rpc.getTransaction(bought.hash)).status !== "SU
 const usdcOf = async () => Math.round(Number((await balances(wallet.publicKey(), signal))!.usdc) * 1e7);
 assert.equal(await usdcOf(), 70_000_000, "bought 7 test USDC");
 
-const CIRCUITS = process.env.STELLAR_CIRCUITS ?? "https://www.gloam.trade/circuits";
 const files = new Map<string, ReturnType<typeof loadFiles>>();
 const prove: Request_["prove"] = async (job) => {
   if (!files.has(job.circuit)) files.set(job.circuit, loadFiles(job.circuit, CIRCUITS));
