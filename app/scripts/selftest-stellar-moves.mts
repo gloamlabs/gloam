@@ -63,6 +63,12 @@ function account(own: Note[], opts: { late?: number; meddle?: (own: Note[]) => N
           own = own.filter((x) => x !== n);
           return "hash";
         }
+        if (i.kind === "payroll") {
+          const n = own.filter((x) => x.amount >= i.amount).sort((a, b) => (a.amount < b.amount ? -1 : 1))[0];
+          assert.ok(n, "a payroll spends one note");
+          own = [...own.filter((x) => x !== n), ...(n.amount > i.amount ? [makeNote(n.amount - i.amount, asset)] : [])];
+          return "hash";
+        }
         assert.ok(i.kind === "send" || i.kind === "arrange");
         // As lib/stellarPrivate/flow does: it picks the notes, and refuses another count than it was told.
         const used = selectNotes(own, asset, i.amount);
@@ -78,6 +84,7 @@ function account(own: Note[], opts: { late?: number; meddle?: (own: Note[]) => N
   };
 }
 const pay = (amount: bigint): Move => ({ kind: "pay", amount, tag: "tag" });
+const payroll = (amount: bigint): Move => ({ kind: "payroll", amount, people: [{ tag: "tag", amount }] });
 const cash = (amount: bigint): Move => ({ kind: "cash", amount, to: "G", feeBps: 50 });
 
 await step("how many moves come first", () => {
@@ -88,6 +95,7 @@ await step("how many moves come first", () => {
   assert.equal(movesBefore(notes(10n), asset, 10n, "cash"), 0);
   assert.equal(movesBefore(notes(10n), asset, 4n, "cash"), 1);
   assert.equal(movesBefore(notes(3n, 3n, 3n), asset, 9n, "cash"), 2);
+  assert.deepEqual([[10n], [3n, 3n], [3n, 3n, 3n], [6n, 1n]].map((set) => movesBefore(notes(...set), asset, 6n, "payroll")), [0, 1, 1, 0]);
   assert.equal(movesBefore(notes(3n), asset, 4n, "pay"), null);
   assert.equal(movesBefore(notes(3n), asset, 0n, "pay"), null);
   assert.equal(movesBefore([makeNote(9n, other)], asset, 4n, "pay"), null, "another asset never counts");
@@ -95,13 +103,13 @@ await step("how many moves come first", () => {
 
 await step("every amount goes out once, in as many moves as said", async () => {
   const sets = [[10n], [6n, 4n], [5n, 3n, 2n], [4n, 3n, 2n, 1n], [2n, 2n, 2n, 2n, 2n], [7n, 1n, 1n, 1n]];
-  for (const set of sets) for (let amount = 1n; amount <= 10n; amount++) for (const move of [pay(amount), cash(amount)]) {
+  for (const set of sets) for (let amount = 1n; amount <= 10n; amount++) for (const move of [pay(amount), cash(amount), payroll(amount)]) {
     const own = notes(...set), acc = account(own, { late: 2 });
     const before = movesBefore(own, asset, amount, move.kind)!;
     const seen: number[] = [];
     assert.equal(await makeMove(acc.engine, move, (n) => seen.push(n)), "hash");
     const last = acc.ran.at(-1)!;
-    assert.equal(last.kind, move.kind === "pay" ? "send" : "cash");
+    assert.equal(last.kind, move.kind === "pay" ? "send" : move.kind);
     assert.equal(last.amount, amount);
     assert.ok(acc.ran.slice(0, -1).every((i) => i.kind === "arrange"), "only the last move pays anyone");
     assert.ok(acc.ran.length - 1 <= before, `${set} ${move.kind} ${amount}: ${acc.ran.length - 1} moves first, said ${before}`);

@@ -2,7 +2,7 @@ import "server-only";
 
 /**
  * Gloam's Stellar relay, server side (api/stellar/relay). It sends a private account's payments,
- * two-note payments and cash outs and pays the network fee, so the person's own Stellar account
+ * two-note payments, payrolls and cash outs and pays the network fee, so the person's own Stellar account
  * never appears in them and needs no XLM for them.
  *
  * What it can't do: the proof names the notes, the amounts, the encrypted message and who a cash
@@ -29,7 +29,7 @@ import { kv1 } from "@/lib/partnersKv";
 import { stellarNet } from "../stellarNet";
 import type { StellarVault } from "./deployment";
 import { toWord } from "./field";
-import { opStatement, vaultCalls, type VaultCall, type VaultOp } from "./ops";
+import { feeKind, opStatement, outputs, vaultCalls, type VaultCall, type VaultOp } from "./ops";
 import { ARTIFACTS } from "./pins";
 import { checkOp, checkState, LOW_XLM, MIN_CASH_OUT, relayCaps, type OpState, type RelayRefusal } from "./relayPolicy";
 import { stellarPqWasmBackend } from "../../../../packages/sdk/src/pqWasm";
@@ -88,6 +88,9 @@ const VALID_S = 60;
 /** The most it bids to be included when the network is busy: 0.01 XLM. */
 const MAX_INCLUSION = 100_000;
 
+/** The most a transaction may declare on Stellar, and run (mainnet and testnet, December 2026). */
+const MAX_INSTRUCTIONS = 400_000_000;
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function relayChain(vault: StellarVault, main: Keypair, upstream = stellarUpstream(vault)): RelayChain {
@@ -143,6 +146,15 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     return data?.type === "account" ? BigInt(data.value.balance.toString()) : null;
   }
 
+  /** Whether any of these notes is in the vault already: its own `Seen` markers, in one read. */
+  async function anySeen(notes: readonly bigint[]): Promise<boolean> {
+    if (!notes.length) return false;
+    const contract = Address.fromString(vault.contract).toScAddress();
+    const { entries } = await server.getLedgerEntries(...notes.map((n) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
+      contract, durability: xdr.ContractDataDurability.persistent, key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Seen"), bytes(n)]) }))));
+    return entries.length > 0;
+  }
+
   return {
     wait,
     balance: () => funds(main.publicKey()),
@@ -150,13 +162,13 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
       const [knownRoot, spent, seen, canReceive] = await Promise.all([
         read(vault.contract, "is_known_root", [bytes(op.root)]),
         Promise.all(op.nullifiers.map((n) => read(vault.contract, "is_spent", [bytes(n)]))),
-        // Either output there already would fail at the last step, after its proof was paid for.
-        op.kind === "unshield" ? [] : Promise.all([op.payment, op.change].map((n) => read(vault.contract, "is_seen", [bytes(n)]))),
+        // Any output there already would fail at the last step, after its proof was paid for.
+        anySeen(outputs(op)),
         // The token answers for an account that holds it, and fails for one with no trustline.
         op.kind !== "unshield" ? true : op.asset === vault.assets.XLM ? funds(op.to).then((b) => b !== null)
           : read(op.asset, "authorized", [Address.fromString(op.to).toScVal()]).then((v) => v === true, () => false),
       ]);
-      return { knownRoot: knownRoot === true, spent: spent.some((s) => s === true), seen: seen.some((s) => s === true), canReceive };
+      return { knownRoot: knownRoot === true, spent: spent.some((s) => s === true), seen, canReceive };
     },
     async open(channel) {
       if ((await funds(channel.publicKey())) !== null) return;
@@ -187,11 +199,15 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
       .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: call.method, args: call.args })).setTimeout(VALID_S).build();
     const sim = await server.simulateTransaction(tx);
     if (!rpc.Api.isSimulationSuccess(sim) || rpc.Api.isSimulationRestore(sim)) throw new NotSent(`${call.method} would not run`);
+    // The node declares a little more than it measured. A payroll's check is within a few percent of
+    // the most a transaction may declare, so that margin alone would have the network refuse it.
+    const { resources } = sim.transactionData.build();
+    if (resources.instructions > MAX_INSTRUCTIONS) sim.transactionData.setResources(MAX_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes);
     const inner = rpc.assembleTransaction(tx, sim).build() as Transaction;
     inner.sign(channel);
     const bump = TransactionBuilder.buildFeeBumpTransaction(main, await inclusionFee(), inner, net.passphrase);
     const fee = BigInt(bump.fee);
-    const most = call.method === "transfer" || call.method === "settle2" ? net.maxFee.settle : call.method === "unshield" ? net.maxFee.move : net.maxFee.stage;
+    const most = net.maxFee[feeKind(call.method)];
     if (fee > most) throw new NotSent(`${call.method} asks ${fee} stroops, over the relay's ${most}`);
     bump.sign(main);
     return { bump, fee };
@@ -275,8 +291,8 @@ export async function relayAttempt(req: Request, vault: StellarVault, now = Date
   return (await addRateCount(clientIp(req), "stellar-relay-try", 1, now)) > caps.attemptsPerIpPerMin ? BUSY : null;
 }
 
-/** Count one move that passed every check. On mainnet, without the shared count, nothing is sent. */
-export async function relayCount(req: Request, vault: StellarVault, env: Env = process.env, now = Date.now()): Promise<RelayRefusal | null> {
+/** Count one move that passed every check, `weight` of the day's (relayPolicy moveWeight). On mainnet, without the shared count, nothing is sent. */
+export async function relayCount(req: Request, vault: StellarVault, env: Env = process.env, now = Date.now(), weight = 1): Promise<RelayRefusal | null> {
   const mainnet = vault.network === "mainnet";
   const strict = { failClosed: mainnet };
   const caps = relayCaps(mainnet, env);
@@ -285,9 +301,9 @@ export async function relayCount(req: Request, vault: StellarVault, env: Env = p
     if ((await addRateCount("all", "stellar-relay-spend", 0, now, DAY, strict)) >= Number(caps.spendPerDay))
       return refuse(503, "relay_day_used", "Gloam’s Stellar relay has sent all it can today. Nothing was sent. Try again after 00:00 UTC.");
     if ((await addRateCount(ip, "stellar-relay-move", 1, now)) > caps.movesPerIpPerMin) return BUSY;
-    if ((await addRateCount(ip, "stellar-relay-move-day", 1, now, DAY, strict)) > caps.movesPerIpPerDay)
+    if ((await addRateCount(ip, "stellar-relay-move-day", weight, now, DAY, strict)) > caps.movesPerIpPerDay)
       return refuse(429, "rate_limited", "That’s all the private moves that can be sent from here today. Try again after 00:00 UTC.");
-    if ((await addRateCount("all", "stellar-relay-move-all", 1, now, DAY, strict)) > caps.movesPerDay)
+    if ((await addRateCount("all", "stellar-relay-move-all", weight, now, DAY, strict)) > caps.movesPerDay)
       return refuse(503, "relay_day_used", "Gloam’s Stellar relay has sent all it can today. Nothing was sent. Try again after 00:00 UTC.");
     return null;
   } catch (e) {

@@ -22,12 +22,16 @@ import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
 import { ensureActive, scanBudget } from "./scanBudget";
 import type { History } from "./history";
+import { MAX_LINE_AMOUNT, openPayroll, readPayroll, sealPayroll } from "./payrollMessage";
+import type { Output } from "./prover";
 import { stellarNet } from "../stellarNet";
 import { WalletError, validateAddress } from "../stellarWallet";
 
 export type Activity = {
   label: "Shielded" | "Received" | "Sent" | "Cashed out";
   ledger: number; asset: string; amount: bigint; inputs?: number;
+  /** A payroll this account sent: how many payments it made, as the explorer counts them. */
+  payroll?: number;
   /** Received payments only. `open`: its payer can still take it back. `taken back`: it did. */
   status?: "open" | "final" | "taken back";
 };
@@ -119,6 +123,15 @@ function keysFor({ vault, seed, who, address, legacy }: {
     return utf8("gloam2t." + b64.encode(join(Uint8Array.of(255, 2), pub, cipherText, iv, cipher)));
   }
 
+  /** The one message a payroll posts: each payment's line opens for the account it is `to` only. */
+  function sealMany(payments: readonly { to: string; note: Output }[], change: bigint, remainder: bigint) {
+    if (legacy) throw new WalletError("Previous vault is withdrawal only.");
+    if (remainder < 0n || remainder >= 1n << 96n) throw new WalletError("Change exceeds the limit.");
+    if (payments.some(({ note }) => note.amount > MAX_LINE_AMOUNT)) throw new WalletError("One payment is too large for a payroll.");
+    return sealPayroll(vault.contract, payments.map(({ to, note }) =>
+      ({ to: recipient(to, vault), commitment: toWord(note.commitment), secret: toWord(note.secret), amount: note.amount })), mask(change, toWord(remainder).slice(20)));
+  }
+
   function* replaySteps(history: History) {
     if (history.vault !== vault.contract || history.passphrase !== net.passphrase) throw new WalletError("Wrong Stellar vault.");
     const owned = new Map<bigint, Note>();
@@ -172,6 +185,37 @@ function keysFor({ vault, seed, who, address, legacy }: {
       yield;
       const event = events.get(index);
       if (!event || event.kind === "shield" || event.leaves[0] !== commitment || processed.has(index)) continue;
+      if (event.kind === "payroll") {
+        processed.add(index);
+        const payments = event.leaves.slice(0, -1), change = event.leaves.at(-1)!;
+        const parts = readPayroll(memo, payments.length);
+        if (!parts) continue;
+        // Paid by this account: the note it spent is ours, and only this account can make its change.
+        const spent = owned.get(event.nullifiers[0]!);
+        const left = fromWord(join(new Uint8Array(20), mask(change, parts.change)));
+        const key = spent && changeKey(spent.nullifier, commitment);
+        const mine = spent !== undefined && left <= spent.amount && poseidon3(key!, left, spent.assetInput) === change;
+        let toSelf = 0n;
+        for (const line of openPayroll(vault.contract, memo, payments.map(toWord), { point, p256: sk, kem: kem.secretKey })) {
+          yield;
+          // A payment of nothing only hides how many people were paid.
+          if (!line || line.amount < 1n) continue;
+          const secret = fromWord(line.secret);
+          if (secret === 0n || !isField(secret)) continue;
+          const note = assets.map(asset => makeNote(line.amount, asset, secret)).find(n => n.commitment === payments[line.line]);
+          if (!note || !add(note, index + line.line, mine ? "own" : "open")) continue;
+          if (mine) { toSelf += note.amount; continue; }
+          const row: Activity = { label: "Received", ledger: event.ledger, asset: note.asset, amount: note.amount, status: "open" };
+          activity.push(row);
+          received.push({ nullifier: note.nullifier, row });
+        }
+        if (!mine) continue;
+        if (left > 0n) add(makeNote(left, spent.asset, key!), index + payments.length);
+        ours.add(spent.nullifier);
+        const amount = spent.amount - left - toSelf;
+        if (amount > 0n) activity.push({ label: "Sent", ledger: event.ledger, asset: spent.asset, amount, inputs: 1, payroll: payments.length });
+        continue;
+      }
       let raw: Uint8Array;
       try {
         const text = new TextDecoder().decode(memo);
@@ -258,6 +302,6 @@ function keysFor({ vault, seed, who, address, legacy }: {
   const recover = (history: History) => replay(history).notes;
   /** A key for what this browser keeps about the account (payroll runs), apart from every key above. */
   const localKey = (purpose: string) => derive("local/" + purpose);
-  return { legacy, vault, tag, address, localKey, deposit, changeKey, secured, seal, replay, replayAsync, recover };
+  return { legacy, vault, tag, address, localKey, deposit, changeKey, secured, seal, sealMany, replay, replayAsync, recover };
 }
 export type Keys = ReturnType<typeof openKeys>;

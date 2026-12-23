@@ -162,7 +162,7 @@ function StellarActivity({ rows, hidden }: { rows: readonly Activity[] | null; h
               <li key={`${a.ledger}-${a.label}-${i}`} className="flex min-h-[64px] items-center gap-3 px-5 py-3 sm:px-6">
                 <ActivityIcon kind={w.icon} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] text-foreground">{w.title}</span>
+                  <span className="block truncate text-[14px] text-foreground">{a.payroll ? "Payroll" : w.title}</span>
                   {note && <span className="block truncate text-[12.5px] text-mute">{note}</span>}
                 </span>
                 <span className={`tnum shrink-0 text-[14px] ${back ? "text-mute line-through" : "text-foreground"}`}>

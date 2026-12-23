@@ -7,6 +7,7 @@ import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
 import { makeNote } from "../src/lib/stellarPrivate/note";
 import { loadFiles, proveLocal } from "../src/lib/stellarPrivate/proofEngine";
 import { Prover, memoInput } from "../src/lib/stellarPrivate/prover";
+import { poseidon3 } from "../src/lib/stellarPrivate/poseidon";
 import { NoteTree } from "../src/lib/stellarPrivate/tree";
 
 test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repeated randomness", async () => {
@@ -59,6 +60,15 @@ test("pinned Stellar proofs verify, use fresh randomness and refuse zero or repe
     assert.equal(pair.publicInputs.length, 6);
     assert.equal(pair.publicInputs[5], memoInput(memo));
     assert.notEqual(pair.publicInputs[5], memoInput(Uint8Array.of(1, 2, 4)));
+    const team = [700n, 0n, 299n].map((amount) => {
+      const { secret, assetInput } = makeNote(1n, asset);
+      return { asset, amount, secret, commitment: poseidon3(secret, amount, assetInput) };
+    });
+    const payroll = await prover.payroll({ memo, root, path, input: note, payments: team, change: makeNote(1n, asset) });
+    assert.equal(payroll.publicInputs.length, 29);
+    assert.deepEqual(payroll.publicInputs.slice(2, 6), [...team.map((p) => p.commitment), 0n]);
+    assert.ok(payroll.proof.length < 300000);
+    assert.throws(() => prover.payroll({ memo, root, path, input: note, payments: team, change: makeNote(2n, asset) }), /add up/);
     const fixed =
       (byte: number): Crypto["getRandomValues"] =>
       <T,>(a: T) => {

@@ -1,5 +1,5 @@
-// One private move as the vault takes it: a payment from one note, a payment from two, or a cash
-// out. The proof fixes everything in it (which notes, how much, the encrypted message and, for a
+// One private move as the vault takes it: a payment from one note, a payment from two, a payroll
+// or a cash out. The proof fixes everything in it (which notes, how much, the encrypted message and, for a
 // cash out, who is paid), so whoever sends it can't change it. That is what lets Gloam's relay
 // send it (relayServer.ts) instead of the person's own Stellar account.
 //
@@ -9,17 +9,22 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { base64 } from "@scure/base";
 import { addressInput, FIELD_ORDER, MAX_AMOUNT, toWord } from "./field";
 import type { Circuit } from "./pins";
+import { MAX_LINES } from "./payrollMessage";
 import { memoInput } from "./prover";
+import type { StellarNet } from "../stellarNet";
 
 type Spend = { proof: Uint8Array; root: bigint };
 export type VaultOp =
   | (Spend & { kind: "transfer"; nullifiers: [bigint]; payment: bigint; change: bigint; memo: Uint8Array })
   | (Spend & { kind: "transfer2"; nullifiers: [bigint, bigint]; payment: bigint; change: bigint; memo: Uint8Array })
+  /** One note into up to 25 payments and the change: everyone is paid or nobody is. */
+  | (Spend & { kind: "payroll"; nullifiers: [bigint]; payments: bigint[]; change: bigint; memo: Uint8Array })
   | (Spend & { kind: "unshield"; nullifiers: [bigint]; asset: string; to: string; amount: bigint });
 
-/** Vault limits (gloam-vault MAX_PROOF, MAX_MEMO) and the sizes a transaction can carry. */
+/** Vault limits (gloam-vault MAX_PROOF, MAX_MEMO, MAX_PAYROLL_MEMO) and the sizes a transaction can carry. */
 export const MAX_PROOF = 300_000;
 export const MAX_MEMO = 8_192;
+export const MAX_PAYROLL_MEMO = 32_768;
 const TAIL = 120_000;
 const PART = 64_000;
 
@@ -27,8 +32,19 @@ const addr = (a: string) => Address.fromString(a).toScVal();
 const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(b);
 const word = (n: bigint) => bytes(toWord(n));
 
-export type VaultMethod = "stage" | "transfer" | "prepare2" | "settle2" | "unshield";
+export type VaultMethod = "stage" | "transfer" | "prepare2" | "settle2" | "prepare_many" | "settle_many" | "unshield";
 export type VaultCall = { method: VaultMethod; args: xdr.ScVal[]; /** Moves money. The calls before it only bring the proof. */ final: boolean };
+
+/** The notes `op` adds to the vault, in order. */
+export const outputs = (op: VaultOp): bigint[] =>
+  op.kind === "unshield" ? [] : [...(op.kind === "payroll" ? op.payments : [op.payment]), op.change];
+
+/** Which of a network's fee limits a vault call falls under. Rent on the new notes and their messages is most of a payment's fee. */
+export function feeKind(method: "shield" | VaultMethod): keyof StellarNet["maxFee"] {
+  if (method === "settle_many") return "payroll";
+  if (method === "transfer" || method === "settle2") return "settle";
+  return method === "shield" || method === "unshield" ? "move" : "stage";
+}
 
 /** The vault calls that make `op`, in order, all sent by `sender` (the vault keeps proof parts per sender). */
 export function vaultCalls(op: VaultOp, sender: string): VaultCall[] {
@@ -43,6 +59,13 @@ export function vaultCalls(op: VaultOp, sender: string): VaultCall[] {
     calls.push({ method: "unshield", final: true, args: [...proof, word(op.root), word(op.nullifiers[0]), addr(op.asset), addr(op.to), nativeToScVal(op.amount, { type: "i128" })] });
     return calls;
   }
+  if (op.kind === "payroll") {
+    // As with two notes: checking the proof pays nobody, and settling pays everyone at once.
+    const statement = [word(op.root), word(op.nullifiers[0]), xdr.ScVal.scvVec(op.payments.map(word)), word(op.change)];
+    calls.push({ method: "prepare_many", final: false, args: [...proof, ...statement, bytes(keccak_256(op.memo))] });
+    calls.push({ method: "settle_many", final: true, args: [who, ...statement, bytes(op.memo)] });
+    return calls;
+  }
   const statement = [word(op.root), ...op.nullifiers.map(word), word(op.payment), word(op.change), bytes(op.memo)];
   if (op.kind === "transfer") calls.push({ method: "transfer", final: true, args: [...proof, ...statement] });
   else {
@@ -55,6 +78,10 @@ export function vaultCalls(op: VaultOp, sender: string): VaultCall[] {
 
 /** The circuit `op`'s proof is for, and the public inputs it must be a proof of. */
 export function opStatement(op: VaultOp): { circuit: Circuit; publicInputs: bigint[] } {
+  if (op.kind === "payroll") {
+    const slots = Array.from({ length: MAX_LINES }, (_, i) => op.payments[i] ?? 0n);
+    return { circuit: "payroll", publicInputs: [op.root, op.nullifiers[0], ...slots, op.change, memoInput(op.memo)] };
+  }
   return op.kind === "unshield"
     ? { circuit: "unshield", publicInputs: [op.root, op.nullifiers[0], addressInput(op.asset), op.amount, addressInput(op.to)] }
     : { circuit: op.kind, publicInputs: [op.root, ...op.nullifiers, op.payment, op.change, memoInput(op.memo)] };
@@ -65,6 +92,7 @@ export function opStatement(op: VaultOp): { circuit: Circuit; publicInputs: bigi
 /** An op as JSON: numbers in decimal, bytes in base64. */
 export function encodeOp(op: VaultOp): Record<string, unknown> {
   const base = { kind: op.kind, proof: base64.encode(op.proof), root: String(op.root), nullifiers: op.nullifiers.map(String) };
+  if (op.kind === "payroll") return { ...base, payments: op.payments.map(String), change: String(op.change), memo: base64.encode(op.memo) };
   return op.kind === "unshield"
     ? { ...base, asset: op.asset, to: op.to, amount: String(op.amount) }
     : { ...base, payment: String(op.payment), change: String(op.change), memo: base64.encode(op.memo) };
@@ -98,6 +126,12 @@ export function parseOp(value: unknown): VaultOp | null {
     if (BigInt(amount) > MAX_AMOUNT) return null;
     try { Address.fromString(asset); Address.fromString(to); } catch { return null; }
     return { kind: "unshield", proof, root, nullifiers: [nullifiers[0]!], asset, to, amount: BigInt(amount) };
+  }
+  if (o.kind === "payroll") {
+    if (!Array.isArray(o.payments) || !o.payments.length || o.payments.length > MAX_LINES) return null;
+    const payments = o.payments.map(field), change = field(o.change), memo = blob(o.memo, MAX_PAYROLL_MEMO);
+    if (change === null || !memo || payments.some(p => p === null) || new Set([...payments, change]).size !== payments.length + 1) return null;
+    return { kind: "payroll", proof, root, nullifiers: [nullifiers[0]!], payments: payments as bigint[], change, memo };
   }
   if (o.kind !== "transfer" && o.kind !== "transfer2") return null;
   const payment = field(o.payment), change = field(o.change), memo = blob(o.memo, MAX_MEMO);
