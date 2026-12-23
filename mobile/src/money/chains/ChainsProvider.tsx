@@ -1,9 +1,10 @@
 /**
- * Solana and Starknet private accounts on the phone: which ones this account has,
- * opened in the chains WebView (./ChainsHost), with their balances.
+ * Solana, Starknet and Stellar private accounts on the phone: which ones this account
+ * has, opened in the chains WebView (./ChainsHost), with their balances. Stellar's
+ * wait until Gloam is open there (./assets STELLAR_OPEN).
  *
- * Where they come from (./keys): the Solana backup codes the recovery backup
- * carries (MoneyProvider backupSolana, a passkey-keyed backup only), the codes
+ * Where they come from (./keys): the Solana and Stellar backup codes the recovery backup
+ * carries (MoneyProvider backupCodes, a passkey-keyed backup only), the codes
  * typed on this phone, and the account seeds gloam.trade sent with Add this
  * phone (./codes, ./sources). Each is opened here to read its balance, and to
  * pay or cash out from it (act); nothing is registered or added. A Solana
@@ -11,7 +12,8 @@
  * new. What each account sent from this phone is kept sealed here too (./moves)
  * and listed in Activity, with what each account's own history shows
  * (./history: moves made on gloam.trade or another phone too), placed in time
- * by the block clocks (./solanaClock, ./starknetClock).
+ * by the block clocks (./solanaClock, ./starknetClock); Stellar's own history
+ * already says when.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -24,19 +26,19 @@ import { MONEY_LIVE } from '@/data/mode';
 import { useMoney } from '../MoneyProvider';
 import type { SentTo } from '../payees';
 import { usdPrices } from '../prices';
-import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
-import { keptCodes, keptSeeds, type KeptCodes, type SentSeed } from './codes';
+import { CHAIN_ASSETS, CHAIN_NETWORK, OPEN_CHAINS, type ChainNetwork } from './assets';
+import { keptCodes, keptSeeds, noCodes, type SentSeed } from './codes';
 import { onPageLost } from './host';
 import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
 import { movesKey, movesStorageKey, openMoves, recordMove, recordPayee, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
-import { historyMoves, starknetHex, starknetHistoryMoves } from './history';
+import { historyMoves, starknetHex, starknetHistoryMoves, stellarHistoryMoves } from './history';
 import { CLOCK_STORAGE_KEY, parsePoints, slotTime, withPoint, type ClockPoint } from './solanaClock';
 import { solanaSlotNow } from './solanaTip';
 import { STARKNET_CLOCK_KEY, starknetClock } from './starknetClock';
 import { starknetBlockNow } from './starknetTip';
-import type { SolanaHistoryRow, StarknetHistoryTx } from './types';
+import type { SolanaHistoryRow, StarknetHistoryTx, StellarHistoryRow } from './types';
 
 export type ChainAccount = {
   chain: ChainKey;
@@ -49,18 +51,24 @@ export type ChainAccount = {
   balances: Record<string, bigint>;
   /** Starknet: what sits at the account's own address, ready to add (not private yet). */
   waiting?: Record<string, bigint>;
+  /** Stellar: payments received that wait to be accepted. Their sender can still take them back, so they aren't balance. */
+  incoming?: readonly { id: string; amount: bigint }[];
   /** Solana: the account's private history, newest first (the last one read, if this read couldn't). */
   history?: readonly SolanaHistoryRow[];
   /** Starknet: the account's history, newest first (the last one read, if this read couldn't). */
   starknetHistory?: readonly StarknetHistoryTx[];
+  /** Stellar: the same. */
+  stellarHistory?: readonly StellarHistoryRow[];
   readAt: number;
   error: string | null;
 };
 
-export type ChainHolding = { chain: ChainKey; network: 'Solana' | 'Starknet'; symbol: string; units: bigint; decimals: number; usd: number | null };
+export type ChainHolding = { chain: ChainKey; network: ChainNetwork; symbol: string; units: bigint; decimals: number; usd: number | null };
 
 export type Chains = {
   status: 'off' | 'idle' | 'reading' | 'ready';
+  /** The chains an account can be opened on now. */
+  open: readonly ChainKey[];
   accounts: ChainAccount[];
   /** How many accounts this phone keeps, read yet or not (accounts lists only the ones read). */
   known: number;
@@ -85,21 +93,28 @@ export type Chains = {
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
   /** A change to account `id`'s kept moves (a link paid or used), sealed back. */
   edit: (id: string, f: (list: ChainMoveRecord[]) => ChainMoveRecord[]) => Promise<void>;
+  /** Stellar: accept a payment that waits, so it is this account's and its sender can't take it back. Goes on if the sheet closes. */
+  accept: (id: string, payment: string) => Promise<void>;
+  /** The payments being accepted now. */
+  accepting: readonly string[];
   refresh: () => void;
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
+/** A payment that couldn't be accepted by itself is tried again after this. */
+const ACCEPT_AGAIN_MS = 5 * 60_000;
 
+type Clocked = 'solana' | 'starknet';
 /** Each network's block clock: where the points this phone saw are kept, and how one more is added. */
-const CLOCKS: Record<ChainKey, { key: string; withPoint: typeof withPoint; parse: typeof parsePoints }> = {
+const CLOCKS: Record<Clocked, { key: string; withPoint: typeof withPoint; parse: typeof parsePoints }> = {
   solana: { key: CLOCK_STORAGE_KEY, withPoint, parse: parsePoints },
   starknet: { key: STARKNET_CLOCK_KEY, withPoint: starknetClock.withPoint, parse: starknetClock.parse },
 };
-type Clocks = Record<ChainKey, ClockPoint[]>;
+type Clocks = Record<Clocked, ClockPoint[]>;
 
 /** A balance as text, to see whether it moved since the last read. */
 const balanceSig = (b: Record<string, bigint>) =>
@@ -155,8 +170,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!owner) return;
     let live = true;
-    const none = (): KeptCodes => ({ solana: [], starknet: [] });
-    void Promise.all([keptCodes.get(owner).catch(none), keptSeeds.get(owner).catch(none)]).then(([codes, seeds]) => live && setKept({ owner, codes, seeds }));
+    void Promise.all([keptCodes.get(owner).catch(noCodes), keptSeeds.get(owner).catch(noCodes)]).then(([codes, seeds]) => live && setKept({ owner, codes, seeds }));
     const map = opened.current;
     const keys = moveKeys.current;
     return () => {
@@ -165,13 +179,13 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       keys.clear();
       const open = [...map.keys()];
       map.clear();
-      for (const id of open) (id.startsWith('solana:') ? chains.solana.close(id) : chains.starknet.close(id)).catch(() => {});
+      for (const id of open) chains[id.slice(0, id.indexOf(':')) as ChainKey].close(id).catch(() => {});
     };
   }, [owner]);
   useEffect(() => onPageLost(() => opened.current.clear()), []);
 
   // The block clocks' points this phone saw (no secret, kept across accounts), and one more after each read.
-  const tick = useCallback((chain: ChainKey, p: ClockPoint) => {
+  const tick = useCallback((chain: Clocked, p: ClockPoint) => {
     const c = CLOCKS[chain];
     const next = c.withPoint(clockRef.current[chain], p, Date.now());
     clockRef.current = { ...clockRef.current, [chain]: next };
@@ -180,7 +194,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     let live = true;
-    for (const chain of Object.keys(CLOCKS) as ChainKey[]) {
+    for (const chain of Object.keys(CLOCKS) as Clocked[]) {
       const c = CLOCKS[chain];
       void AsyncStorage.getItem(c.key)
         .catch(() => null)
@@ -199,8 +213,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const mine = kept && kept.owner === owner ? kept : null;
-  const backup = money.status === 'ready' ? money.backupSolana : undefined;
-  const sources = useMemo(() => (owner && mine ? sourcesFrom(backup, mine) : []), [owner, mine, backup]);
+  const backup = money.status === 'ready' ? money.backupCodes : undefined;
+  const sources = useMemo(() => (owner && mine ? sourcesFrom(backup, mine).filter((s) => OPEN_CHAINS.includes(s.chain)) : []), [owner, mine, backup]);
   const sourcesRef = useRef(sources);
   // Each read of the backup makes a new list; only a different set of accounts is a change.
   const sig = sources.map((x) => x.id).join(',');
@@ -213,6 +227,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         if (s.chain === 'solana') {
           const snapshot = (await AsyncStorage.getItem(snapshotKey(s.id)).catch(() => null)) ?? undefined;
           address = (await chains.solana.open(s.id, seed, snapshot)).address;
+        } else if (s.chain === 'stellar') {
+          address = (await chains.stellar.open(s.id, seed, 'mainnet')).address;
         } else {
           address = (await chains.starknet.open(s.id, seed)).address;
         }
@@ -229,6 +245,13 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       // The history the sync just read (offline, from the wallet); a failure keeps the last one.
       const history = await chains.solana.history(s.id).catch(() => undefined);
       return { chain: s.chain, id: s.id, address, source: s.source, balances, history, readAt: Date.now(), error: null };
+    }
+    if (s.chain === 'stellar') {
+      const got = await chains.stellar.balances(s.id);
+      for (const a of CHAIN_ASSETS.stellar) balances[a.id] = units(got.balances[a.id]);
+      const incoming = got.waiting.map((w) => ({ id: w.id, amount: units(w.amount) }));
+      const stellarHistory = await chains.stellar.history(s.id).catch(() => undefined);
+      return { chain: s.chain, id: s.id, address, source: s.source, balances, incoming, stellarHistory, readAt: Date.now(), error: null };
     }
     const got = await chains.starknet.balances(s.id);
     const waiting: Record<string, bigint> = {};
@@ -287,6 +310,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
             if (a.error) return { ...(was ?? a), error: a.error };
             if (a.chain === 'solana' && a.history === undefined && was?.history) return { ...a, history: was.history };
             if (a.chain === 'starknet' && a.starknetHistory === undefined && was?.starknetHistory) return { ...a, starknetHistory: was.starknetHistory };
+            if (a.chain === 'stellar' && a.stellarHistory === undefined && was?.stellarHistory) return { ...a, stellarHistory: was.stellarHistory };
             return a;
           }),
         );
@@ -416,6 +440,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     async (chain: ChainKey, text: string) => {
       const who = current.current;
       if (!who) throw new Error('Sign in first.');
+      if (!OPEN_CHAINS.includes(chain)) throw new Error(`Gloam isn't open on ${CHAIN_NETWORK[chain]} yet.`);
       const secret = secretFromBackupCode(text);
       if (!secret) throw new Error(BAD_CODE_TEXT);
       const hex = toHex(secret);
@@ -428,7 +453,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       const next = await keptCodes.add(who, chain, hex);
       if (current.current === who) {
         setAccounts((before) => [...before.filter((b) => b.id !== account.id), account]);
-        setKept((k) => ({ owner: who, codes: next, seeds: k?.owner === who ? k.seeds : { solana: [], starknet: [] } }));
+        setKept((k) => ({ owner: who, codes: next, seeds: k?.owner === who ? k.seeds : noCodes() }));
       }
       return account.address;
     },
@@ -440,27 +465,65 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     if (!who) throw new Error('Sign in first.');
     if (!list.length) return;
     const seeds = await keptSeeds.addAll(who, list);
-    const codes = await keptCodes.get(who).catch((): KeptCodes => ({ solana: [], starknet: [] }));
+    const codes = await keptCodes.get(who).catch(noCodes);
     // The read that follows (the sources changed) opens them and shows their balances.
     if (current.current === who) setKept({ owner: who, codes, seeds });
   }, []);
 
+  const moving = useRef(0); // payments and cash outs under way
   const act = useCallback(
     async <T,>(id: string, run: () => Promise<T>, reread = true): Promise<T> => {
       const s = sourcesRef.current.find((x) => x.id === id);
       if (!s) throw new Error('That account is not on this phone.');
-      if (!opened.current.has(id)) await readOne(s);
+      if (reread) moving.current++;
       try {
+        if (!opened.current.has(id)) await readOne(s);
         const out = await run();
         const snap = out && typeof out === 'object' ? (out as { snapshot?: unknown }).snapshot : undefined;
         if (typeof snap === 'string') await AsyncStorage.setItem(snapshotKey(id), snap).catch(() => {});
         return out;
       } finally {
-        if (reread) void readAll(true);
+        if (reread) {
+          moving.current--;
+          void readAll(true);
+        }
       }
     },
     [readOne, readAll],
   );
+
+  const [accepting, setAccepting] = useState<readonly string[]>([]);
+  const acceptingNow = useRef(new Map<string, Promise<void>>());
+  const accept = useCallback(
+    (id: string, payment: string): Promise<void> => {
+      // Asked for twice (by hand while it runs by itself): the one that runs answers both.
+      const under = acceptingNow.current.get(payment);
+      if (under) return under;
+      const run = act(id, () => chains.stellar.accept(id, payment))
+        .then(() => undefined)
+        .finally(() => {
+          acceptingNow.current.delete(payment);
+          setAccepting([...acceptingNow.current.keys()]);
+        });
+      acceptingNow.current.set(payment, run);
+      setAccepting([...acceptingNow.current.keys()]);
+      return run;
+    },
+    [act],
+  );
+  // With Auto-secure payments on (Settings), payments that wait are accepted while the app is open: one at a
+  // time, and never beside a payment someone is making. Each read that follows brings the next.
+  const triedAccept = useRef(new Map<string, number>());
+  useEffect(() => {
+    if (!money.autoReceive || moving.current || AppState.currentState !== 'active') return;
+    const now = Date.now();
+    const next = accounts
+      .flatMap((a) => (a.error ? [] : (a.incoming ?? []).map((n) => ({ id: a.id, payment: n.id }))))
+      .find((x) => now - (triedAccept.current.get(x.payment) ?? 0) > ACCEPT_AGAIN_MS);
+    if (!next) return;
+    triedAccept.current.set(next.payment, now);
+    accept(next.id, next.payment).catch(() => {});
+  }, [accounts, money.autoReceive, accept]);
 
   const value = useMemo<Chains>(() => {
     if (!owner) return OFF;
@@ -501,10 +564,12 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(...historyMoves(a.id, a.history, new Set((records[a.id] ?? []).map((r) => r.tx)), when, prices));
       } else if (a.chain === 'starknet' && a.starknetHistory && a.address) {
         moves.push(...starknetHistoryMoves(a.id, a.address, a.starknetHistory, new Set((records[a.id] ?? []).map((r) => hexOrNone(r.tx))), whenBlock));
+      } else if (a.chain === 'stellar' && a.stellarHistory) {
+        moves.push(...stellarHistoryMoves(a.id, a.stellarHistory, records[a.id] ?? []));
       }
     }
-    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, readAll]);
+    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
+  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, accept, accepting, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -518,7 +583,7 @@ export function useChains() {
   return useContext(Ctx);
 }
 
-/** A row of the private balance: the vaults' (money.holdings) and the Solana and Starknet accounts', priced ones only. */
+/** A row of the private balance: the vaults' (money.holdings) and the other chains' accounts', priced ones only. */
 export type BalanceRow = { symbol: string; network: string; usd: number; vault: 'new' | 'old' };
 
 export function balanceRows(vaults: readonly BalanceRow[], chainHoldings: readonly ChainHolding[]): BalanceRow[] {

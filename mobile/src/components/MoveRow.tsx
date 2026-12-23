@@ -43,6 +43,8 @@ export function spokenMove(m: Move, sealed: boolean, when: string): string {
   const who = m.who.replace(/^(From|To) /, '');
   const what = m.claimed
     ? `Claimed by @${m.claimed}`
+    : m.account?.back
+    ? 'A payment taken back by its sender'
     : m.who === 'Claim link'
       ? m.kind === 'in'
         ? 'Claimed a link'
@@ -73,7 +75,7 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   const { sentLink, depositAddress } = useMoney();
   const [checked, setChecked] = useState<{ owner: string; id: string; state: Usage }>();
   const outgoing = link && move.kind === 'out';
-  // A Solana or Starknet link keeps what this phone saw of it; the vaults' links are looked up.
+  // A link from an account on its own chain keeps what this phone saw of it; the vaults' links are looked up.
   const own = outgoing ? move.account?.link : undefined;
   useEffect(() => {
     if (!outgoing || own || !sentLink || !depositAddress) return;
@@ -88,9 +90,10 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   const unpaid = Boolean(own && !own.paid && !own.used);
   const usage = unpaid ? 'Not confirmed' : state ? usageLabel[state] : '';
   // A link taken back left and came back: no minus, the amount crossed out. One not seen paid has no minus either.
-  const back = state === 'taken';
+  // Nor a plus on a payment its sender took back before it was accepted.
+  const back = state === 'taken' || Boolean(move.account?.back);
   const sign = back || unpaid ? undefined : k.sign;
-  const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
+  const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : move.account?.accept ? (move.eta ?? 'Arriving') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
   const sub = usage ? usage + ' · ' + when :
     move.kind === 'cashout'
       ? `${move.who.replace(/^To /, '')} · ${when}`

@@ -11,6 +11,8 @@ import { SuccessMark } from '@/components/Sealing';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type Arrived, type PendingAdd } from '@/money/addPhone';
+import { chainList } from '@/money/chains/assets';
+import type { ChainKey } from '@/money/chains/keys';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { pendingAddStore } from '@/money/walletKeyStore';
@@ -22,13 +24,12 @@ type Step = 'start' | 'waiting' | 'confirm' | 'joining' | 'done';
 const spaced = (code: string) => `${code.slice(0, 4)} ${code.slice(4)}`;
 const shortTag = (t: string) => `${t.slice(0, 14)}…${t.slice(-6)}`;
 const shortWallet = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const CHAIN_NAME = { solana: 'Solana', starknet: 'Starknet' } as const;
 
 /** "Your Solana and Starknet private accounts came too.", or null when none came. */
-function cameToo(chains: readonly ('solana' | 'starknet')[]): string | null {
-  const names = [...new Set(chains)].map((c) => CHAIN_NAME[c]);
-  if (!names.length) return null;
-  return `Your ${names.join(' and ')} private account${names.length > 1 ? 's' : ''} came too.`;
+function cameToo(chains: readonly ChainKey[]): string | null {
+  const came = [...new Set(chains)];
+  if (!came.length) return null;
+  return `Your ${chainList(came)} private account${came.length > 1 ? 's' : ''} came too.`;
 }
 
 /**
@@ -52,7 +53,7 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
   // sent from a browser on another wallet: held here until the person says it is theirs
   const [arrived, setArrived] = useState<Arrived | null>(null);
   // the Solana and Starknet accounts that came with the wallet, for the done screen
-  const [brought, setBrought] = useState<('solana' | 'starknet')[]>([]);
+  const [brought, setBrought] = useState<ChainKey[]>([]);
   const live = useRef(true);
   const store = useRef(pendingAdd(pendingAddStore(owner)));
 

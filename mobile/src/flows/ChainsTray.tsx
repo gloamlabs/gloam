@@ -11,19 +11,20 @@ import { Tray } from '@/components/Tray';
 import { networkNamed } from '@/data/networks';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
-import { CHAIN_ASSETS, CHAIN_NETWORK } from '@/money/chains/assets';
+import { AcceptPayment } from '@/flows/AcceptPayment';
+import { CHAIN_ASSETS, CHAIN_NETWORK, chainList } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import type { ChainKey } from '@/money/chains/keys';
-import { unitsText as amountText } from '@/money/chains/rules';
+import { shortAddress as short, unitsText as amountText } from '@/money/chains/rules';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
-
-const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
 function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; onMove: (mode: ChainSendMode | 'add') => void }) {
   const p = usePalette();
   const held = CHAIN_ASSETS[a.chain].filter((x) => (a.balances[x.id] ?? 0n) > 0n);
   const waiting = CHAIN_ASSETS[a.chain].filter((x) => (a.waiting?.[x.id] ?? 0n) > 0n);
+  const incoming = a.incoming ?? [];
+  const [dollar] = CHAIN_ASSETS[a.chain];
   const hide = (s: string) => (sealed ? '••••' : s);
   return (
     <View style={{ gap: 12, paddingVertical: 14, borderTopWidth: first ? 0 : 1, borderTopColor: p.line }}>
@@ -47,6 +48,11 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
               {hide(amountText(a.waiting?.[x.id] ?? 0n, x.decimals, x.stable))} {x.symbol} at the account, not private yet
             </T>
           ))}
+          {incoming.length ? (
+            <T size={13} tone="faint">
+              {hide(amountText(incoming.reduce((s, x) => s + x.amount, 0n), dollar.decimals, dollar.stable))} {dollar.symbol} waiting for you to accept
+            </T>
+          ) : null}
           {a.error && a.readAt ? <T size={13} tone="faint">Showing the last read. {a.error}</T> : null}
         </View>
       </View>
@@ -54,6 +60,11 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
         <View style={{ flexDirection: 'row', gap: 10, paddingLeft: 50 }}>
           <Button label="Send" kind="secondary" flex onPress={() => onMove('send')} />
           <Button label="Cash out" kind="secondary" flex onPress={() => onMove('cashout')} />
+        </View>
+      ) : null}
+      {incoming.length && a.address ? (
+        <View style={{ paddingLeft: 50 }}>
+          <AcceptPayment key={incoming.map((x) => x.id).join()} account={a.id} payments={incoming.map((x) => x.id)} label={incoming.length > 1 ? `Accept ${incoming.length} payments` : 'Accept'} />
         </View>
       ) : null}
       {a.chain === 'starknet' && waiting.length && a.address ? (
@@ -66,7 +77,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
 }
 
 /**
- * The Solana and Starknet private accounts open on this phone, a way to open
+ * The private accounts open on this phone on chains of their own (Solana, Starknet, Stellar), a way to open
  * one with its backup code, and Send and Cash out from each one that holds
  * something (ChainSendFlow), and Add privately for USDC that sits on a Starknet
  * account's own address (ChainAddFlow). Adding from a public wallet is on gloam.trade;
@@ -108,7 +119,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
         <View style={{ paddingTop: 10, gap: 14 }}>
           <T size={15} tone="soft">The 32-character code gloam.trade showed when you made the account. It stays on this phone.</T>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {(['solana', 'starknet'] as const).map((c) => (
+            {chains.open.map((c) => (
               <Press
                 key={c}
                 haptic="select"
@@ -166,7 +177,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
   const empty = !chains.accounts.length && chains.status !== 'reading';
 
   return (
-    <Tray title="Solana and Starknet" stepKey="list" onClose={onClose}>
+    <Tray title={chainList(chains.open)} stepKey="list" onClose={onClose}>
       <View style={{ paddingTop: 6 }}>
         {chains.status === 'reading' && !chains.accounts.length ? (
           <View accessible accessibilityLabel="Loading accounts" style={{ flexDirection: 'row', gap: 14, paddingVertical: 14 }}>

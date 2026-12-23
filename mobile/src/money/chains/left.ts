@@ -1,6 +1,7 @@
 /**
- * Delete account's look at the Solana and Starknet accounts on this phone: what
- * they still hold, private or (Starknet) waiting at the account's own address.
+ * Delete account's look at the Solana, Starknet and Stellar accounts on this phone: what
+ * they still hold, private, waiting at the account's own address (Starknet) or waiting
+ * to be accepted (Stellar).
  * Deleting the account deletes the keys those accounts come from, so a balance
  * that couldn't be read never counts as empty.
  */
@@ -34,6 +35,7 @@ export function chainsLeft(c: Pick<Chains, 'status' | 'accounts' | 'known'>, sin
       if (held >= floor) left.push({ kind: 'private', symbol: asset.symbol, network, amount: text(held) });
       if (waiting >= floor) left.push({ kind: 'wallet', symbol: asset.symbol, network, amount: text(waiting) });
     }
+    if (a.incoming?.length) left.push({ kind: 'arriving', symbol: null, network, amount: null });
   }
   return { kind: 'read', left };
 }

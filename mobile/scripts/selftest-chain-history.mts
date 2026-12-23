@@ -14,9 +14,9 @@
  */
 import assert from 'node:assert/strict';
 
-import { FROM_A_WALLET, PRIVATE_PAYMENT, TO_A_WALLET, historyMoves } from '../src/money/chains/history.ts';
+import { FROM_A_WALLET, PRIVATE_PAYMENT, TAKEN_BACK, TO_ACCEPT, TO_A_WALLET, historyMoves, stellarHistoryMoves } from '../src/money/chains/history.ts';
 import { seenBy } from '../src/money/chains/moves.ts';
-import type { SolanaHistoryRow } from '../src/money/chains/types.ts';
+import type { SolanaHistoryRow, StellarHistoryRow } from '../src/money/chains/types.ts';
 
 let n = 0;
 const ok = (name: string, f: () => void) => {
@@ -135,6 +135,60 @@ ok('a Solana cash out never says the account is hidden', () => {
 ok('malformed entries are skipped', () => {
   const rows = [row({ signature: 'not a signature' }), row({ amount: '-5' }), row({ amount: '1.5' }), row({ slot: 'x' })];
   assert.deepEqual(historyMoves('solana:abc', rows, none, when, {}), []);
+});
+
+/* Stellar */
+const TX = (c: string) => c.repeat(64);
+const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const xlm = (over: Partial<StellarHistoryRow>): StellarHistoryRow => ({ key: 'k1', label: 'Received', ledger: 5, amount: '125000000', status: 'final', payment: null, party: null, people: null, at: 1_766_000_000_000, exact: true, tx: TX('a'), ...over });
+const on = (rows: StellarHistoryRow[], kept: { tx: string; kind: string; got: string }[] = []) => stellarHistoryMoves('stellar:abc', rows, kept);
+
+ok('stellar: every kind of row, with who only where the network shows it', () => {
+  const [inn, out, pay, team, cash, away] = on([
+    xlm({}),
+    xlm({ key: 'k2', label: 'Shielded', status: null, party: G }),
+    xlm({ key: 'k3', label: 'Sent', status: null }),
+    xlm({ key: 'k4', label: 'Sent', status: null, people: 5 }),
+    xlm({ key: 'k5', label: 'Cashed out', status: null, party: G }),
+    xlm({ key: 'k6', label: 'Cashed out', status: null, party: `C${G.slice(1)}` }),
+  ]);
+  assert.deepEqual([inn, out, pay, team, cash, away].map((m) => m!.kind), ['in', 'add', 'out', 'out', 'cashout', 'cashout']);
+  assert.equal(inn!.who, PRIVATE_PAYMENT);
+  assert.equal(inn!.usd, 12.5);
+  assert.equal(inn!.network, 'Stellar');
+  assert.equal(inn!.state, undefined);
+  assert.equal(out!.who, 'From GBBD47…FLA5');
+  assert.equal(pay!.who, PRIVATE_PAYMENT);
+  assert.equal(team!.who, 'Payroll, up to 5 people');
+  assert.equal(cash!.who, 'To GBBD47…FLA5');
+  assert.equal(away!.who, 'To another network');
+  assert.equal(cash!.account!.explorer, `https://stellar.expert/explorer/public/tx/${TX('a')}`);
+});
+
+ok('stellar: a payment to accept waits, and one taken back never counted', () => {
+  const [wait, back] = on([xlm({ status: 'open', payment: '77' }), xlm({ key: 'k2', status: 'taken back' })]);
+  assert.equal(wait!.state, 'arriving');
+  assert.equal(wait!.eta, TO_ACCEPT);
+  assert.deepEqual(wait!.account!.accept, { account: 'stellar:abc', payment: '77' });
+  assert.match(wait!.account!.sees, /take it back until you accept/);
+  assert.equal(back!.who, TAKEN_BACK);
+  assert.equal(back!.account!.back, true);
+  assert.equal(back!.account!.accept, undefined);
+  assert.equal(back!.state, undefined);
+});
+
+ok('stellar: a move this phone wrote down keeps its own row', () => {
+  const rows = [xlm({ label: 'Sent', status: null }), xlm({ key: 'k2', label: 'Cashed out', status: null, tx: null, exact: false, amount: '99500000' }), xlm({ key: 'k3', label: 'Cashed out', status: null, tx: null, exact: false, amount: '99500000' })];
+  const kept = [{ tx: TX('a'), kind: 'out', got: '125000000' }, { tx: TX('b'), kind: 'cashout', got: '99500000' }];
+  const left = on(rows, kept);
+  assert.equal(left.length, 1, 'one of the two old cash outs is the kept one, never both');
+  assert.equal(left[0]!.kind, 'cashout');
+  // the same transaction can also have paid this account: that stays
+  assert.equal(on([xlm({})], [{ tx: TX('a'), kind: 'out', got: '125000000' }]).length, 1);
+});
+
+ok('stellar: a row with no time or no amount is left out', () => {
+  assert.deepEqual(on([xlm({ at: null }), xlm({ amount: '0' }), xlm({ amount: '-1' }), xlm({ key: '' }), xlm({ label: 'Else' as 'Sent' })]), []);
 });
 
 console.log(`selftest-chain-history: ${n} checks passed`);

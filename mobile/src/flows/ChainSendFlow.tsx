@@ -51,8 +51,22 @@ import { OUT_CHAINS, looksEvm, outAddressProblem, outChain, outCosts, shownFees,
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
 import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
-import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
+import {
+  CASH_OUT_FEE_BPS,
+  STELLAR_PRIVATE,
+  parseUnits,
+  shortAddress,
+  solanaAddressProblem,
+  solanaCashOutSplit,
+  starknetAddressProblem,
+  stellarAddressProblem,
+  stellarCashOutSplit,
+  stellarPrivateProblem,
+  unitsInput,
+  unitsText,
+} from '@/money/chains/rules';
 import { heldFirst, sendGate } from '@/money/chains/sendForm';
+import type { StellarCashedOut, StellarSent } from '@/money/chains/types';
 import { moneyNetwork } from '@/money/config';
 import type { PayeeKind } from '@/money/payees';
 import { readChainScan } from '@/money/scanned';
@@ -65,7 +79,8 @@ export type ChainSendMode = 'send' | 'cashout';
 
 // form and sending are the same sheet: only its slider and what can be tapped change.
 type Step = 'form' | 'lands' | 'scan' | 'sending' | 'done' | 'unsure';
-type Relay = { on: boolean; funded: boolean; fee: bigint | null };
+/** `fee`: Starknet's, per move. `outBps`: what Stellar's vault keeps of a cash out. */
+type Relay = { on: boolean; funded: boolean; fee: bigint | null; outBps?: number | null };
 type Result = {
   explorer: string | null;
   pending: boolean;
@@ -76,8 +91,8 @@ type Result = {
   out?: { chain: string; arrives: bigint; tx: string };
 };
 type Out = Pick<OutInfo, 'on' | 'burnFee' | 'prices'>;
-/** What the pool said about an address to pay on Starknet, and which address that was. */
-type Payee = { to: string; state: 'closed' | 'first' | 'ready' | 'failed'; why?: string };
+/** What the pool said about an address to pay on Starknet, or the vault's network about one on Stellar (`no`: it can't be, and why), and which address that was. */
+type Payee = { to: string; state: 'closed' | 'first' | 'ready' | 'failed' | 'no'; why?: string };
 
 const OUT_LOGO: Record<number, number> = {
   8453: require('../../assets/chains/base.png'),
@@ -128,7 +143,9 @@ function useArrived(tx: string | undefined): boolean {
   return Boolean(tx) && arrived === tx;
 }
 
-const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+const short = shortAddress;
+/** A whole payment link for Stellar: gloam.trade's Pay with its body in the fragment. */
+const STELLAR_REQUEST = /#xlmreq=\w{40,}\s*$/;
 /** When this phone saw a move land (called from the slide's handler, never while drawing). */
 const landedAt = () => Date.now();
 const percent = (bps: number) => `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : bps % 10 === 0 ? 1 : 2)}%`;
@@ -139,6 +156,8 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const { prefs, hidden } = useSession();
   const net = CHAIN_NETWORK[account.chain];
   const solana = account.chain === 'solana';
+  const starknet = account.chain === 'starknet';
+  const stellar = account.chain === 'stellar';
   const held = useMemo(() => heldFirst(CHAIN_ASSETS[account.chain], account.balances), [account]);
   const [assetId, setAssetId] = useState(held[0]?.id ?? CHAIN_ASSETS[account.chain][0].id);
   const asset: ChainAsset = CHAIN_ASSETS[account.chain].find((x) => x.id === assetId) ?? CHAIN_ASSETS[account.chain][0];
@@ -158,15 +177,25 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const [result, setResult] = useState<Result | null>(null);
   // Send as a claim link instead of to an account.
   const [asLink, setAsLink] = useState(false);
-  const linkable = mode === 'send';
+  const linkable = mode === 'send' && !stellar;
   const link = linkable && asLink;
 
-  // Starknet: Gloam's relay sends every move and takes its fee from the private balance.
+  // Starknet and Stellar: Gloam's relay sends every move. Starknet's takes its fee from the private balance;
+  // Stellar's is free, and the vault keeps its cut of a cash out.
   const [relay, setRelay] = useState<Relay | null>(null);
   const [relayTry, setRelayTry] = useState(0);
   useEffect(() => {
     if (solana) return;
     let live = true;
+    if (stellar) {
+      chains.act(account.id, () => engine.stellar.relay(account.id), false).then(
+        (r) => live && setRelay({ on: r.on, funded: r.funded, fee: 0n, outBps: r.cashOutFeeBps }),
+        () => live && setRelay({ on: false, funded: false, fee: null }),
+      );
+      return () => {
+        live = false;
+      };
+    }
     chains
       .act(account.id, () => engine.starknet.relay(account.id), false)
       .then((r) => {
@@ -184,10 +213,10 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     };
     // the relay is read once per sheet, and on Try again; the asset list on Starknet is USDC only
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account.id, solana, relayTry]);
+  }, [account.id, solana, stellar, relayTry]);
 
   // Starknet cash out only: the network it lands on (null: Starknet), and what the others cost now.
-  const elsewhere = !solana && mode === 'cashout';
+  const elsewhere = starknet && mode === 'cashout';
   const { address: wallet } = useAuth();
   const [land, setLand] = useState<number | null>(null);
   const [out, setOut] = useState<Out | null>(null);
@@ -244,12 +273,30 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const value = parseUnits(amount, asset.decimals);
   const toText = to.trim();
   const outNet = dest ? moneyNetwork(dest.chainId) : undefined;
+  // Stellar: a payment link pasted or scanned here fills in who asks and how much. What they wrote only shows.
+  const [asks, setAsks] = useState<{ to: string; note: string } | null>(null);
+  const takeTo = (text: string) => {
+    if (!stellar || mode !== 'send' || !STELLAR_REQUEST.test(text)) return putTo(text);
+    setProblem(null);
+    chains.act(account.id, () => engine.stellar.readRequest(account.id, text), false).then(
+      (r) => {
+        putTo(r.to);
+        if (r.amount !== null) setAmount(unitsInput(BigInt(r.amount), asset.decimals));
+        setAsks({ to: r.to, note: r.note });
+      },
+      (e) => setProblem(e instanceof Error ? e.message : String(e)),
+    );
+  };
   const addressProblem = !toText
     ? null
     : solana
       ? solanaAddressProblem(toText, account.address)
-      : dest
-        ? (outAddressProblem(dest, toText) ?? (outNet ? gloamContractProblem(outNet, toText) : null))
+      : stellar
+        ? mode === 'send'
+          ? stellarPrivateProblem(toText, account.address)
+          : stellarAddressProblem(toText)
+        : dest
+          ? (outAddressProblem(dest, toText) ?? (outNet ? gloamContractProblem(outNet, toText) : null))
         : dests.length && looksEvm(toText)
           ? 'Not a Starknet address. Pick its network under Lands on.'
           : starknetAddressProblem(toText, account.address);
@@ -259,10 +306,12 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const alike = toText && !addressProblem ? payees.alike(toText) : null;
   const price = dest ? out?.prices[dest.chainId] : undefined;
   const costs = dest && value && price && out ? outCosts(value, price, fee, out.burnFee) : null;
-  const split = solana && mode === 'cashout' && value ? solanaCashOutSplit(value, toText) : null;
+  const outBps = solana ? CASH_OUT_FEE_BPS : (relay?.outBps ?? null);
+  const split = mode !== 'cashout' || !value ? null : solana ? solanaCashOutSplit(value, toText) : stellar && outBps !== null ? stellarCashOutSplit(value, outBps) : null;
 
-  // Starknet: whether they can be paid privately yet, asked as soon as the address is in.
-  const asked = !solana && mode === 'send' && !link && toText && !addressProblem ? toText : null;
+  // Whether they can be paid, asked as soon as the address is in: on Starknet whether they have a private account yet,
+  // on Stellar whether it is a whole private address, or a public account that takes USDC and needs no memo.
+  const asked = (stellar || (starknet && mode === 'send')) && !link && toText && !addressProblem ? toText : null;
   const [payee, setPayee] = useState<Payee | null>(null);
   const [payeeTry, setPayeeTry] = useState(0);
   useEffect(() => {
@@ -270,9 +319,17 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     let live = true;
     const timer = setTimeout(() => {
       chains
-        .act(account.id, () => engine.starknet.payee(account.id, asked, asset.id), false)
+        .act(
+          account.id,
+          async (): Promise<Payee> => {
+            if (!stellar) return { to: asked, state: (await engine.starknet.payee(account.id, asked, asset.id)).state };
+            const why = await engine.stellar.destination(account.id, asked, mode === 'send' ? 'pay' : 'cashout');
+            return why ? { to: asked, state: 'no', why } : { to: asked, state: 'ready' };
+          },
+          false,
+        )
         .then(
-          (got) => live && setPayee({ to: asked, state: got.state }),
+          (got) => live && setPayee(got),
           (e) => live && setPayee({ to: asked, state: 'failed', why: e instanceof Error ? e.message : String(e) }),
         );
     }, TYPED_MS);
@@ -291,10 +348,11 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     balance,
     fees,
     manyFees: link || dest !== null,
-    relay: solana ? null : !relay ? 'reading' : relay.on && relay.funded && relay.fee !== null ? 'on' : 'off',
+    // A Stellar cash out waits for the vault's fee too: the review shows it, and more than that is never taken.
+    relay: solana ? null : !relay ? 'reading' : relay.on && relay.funded && relay.fee !== null && (!stellar || mode === 'send' || outBps !== null) ? 'on' : 'off',
     link,
     to: toText,
-    toProblem: addressProblem,
+    toProblem: addressProblem ?? (them?.state === 'no' ? (them.why ?? 'That address can’t be paid.') : null),
     payee: !asked ? null : !them ? 'reading' : them.state === 'closed' ? 'closed' : them.state === 'failed' ? 'failed' : 'ok',
     out: dest ? { name: dest.name, price: priced !== dest.chainId ? 'reading' : !price ? 'off' : value && !costs ? 'short' : 'ok' } : null,
   });
@@ -315,7 +373,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     if (link) return void (solana ? sendSolanaLink(value) : sendLink(value));
     try {
       let r: Result;
-      let kept: ChainMoveRecord;
+      let kept: ChainMoveRecord | null;
       const base = { v: 1 as const, chain: account.chain, kind: mode === 'send' ? ('out' as const) : ('cashout' as const), asset: asset.id, to: toText, usd: null };
       if (solana) {
         if (mode === 'send') {
@@ -330,6 +388,13 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           const taken = BigInt(got.fee);
           kept = { ...base, tx: got.signature, amount: (out + taken).toString(), got: out.toString(), fee: taken.toString(), at: landedAt(), explorer: got.explorer, ...(r.pending ? { pending: { blockhash: got.blockhash } } : {}) };
         }
+      } else if (stellar) {
+        const sent = mode === 'send';
+        const got = await chains.act<StellarSent | StellarCashedOut>(account.id, () => (sent ? engine.stellar.pay(account.id, toText, asset.id, value) : engine.stellar.cashOut(account.id, toText, asset.id, value, outBps!)));
+        const took = 'fee' in got ? BigInt(got.fee) : 0n;
+        r = { explorer: got.explorer, pending: false };
+        // Landed, but which transaction it was isn't known: the vault's own history shows it.
+        kept = got.txHash ? { ...base, tx: got.txHash, amount: value.toString(), got: (value - took).toString(), fee: took.toString(), at: landedAt(), explorer: got.explorer } : null;
       } else if (dest && costs) {
         const got = await chains.act(account.id, () =>
           engine.starknet.cashOutTo(account.id, { chainId: dest.chainId, to: toText, amount: value, maxFee: relay?.fee ?? undefined, maxSpent: costs.spent, arrives: costs.arrives }),
@@ -350,7 +415,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         kept = { ...base, tx: got.txHash, amount: value.toString(), got: value.toString(), fee: BigInt(got.fee).toString(), at: landedAt(), explorer: got.explorer, ...(got.firstPayment ? { first: true } : {}) };
       }
       // Written down for Activity; a write that fails never turns a sent move into an error.
-      await chains.remember(account.id, kept).catch(() => {});
+      if (kept) await chains.remember(account.id, kept).catch(() => {});
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setResult(r);
       setStep('done');
@@ -564,8 +629,8 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   if (step === 'scan') {
     const took = (text: string) => {
       const got = readChainScan(account.chain, text, dest, dests);
-      if ('to' in got) putTo(got.to);
       setProblem('to' in got ? null : got.problem);
+      if ('to' in got) takeTo(got.to);
       setStep('form');
     };
     return (
@@ -590,7 +655,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       rows.push(['Leaves your balance', money(costs.spent)]);
     }
   } else if (split) {
-    rows.push(['Fee', split.fee > 0n ? `${money(split.fee)} (${percent(CASH_OUT_FEE_BPS)})` : 'No fee']);
+    rows.push(['Fee', split.fee > 0n ? `${money(split.fee)} (${percent(outBps ?? 0)})` : 'No fee']);
     rows.push(['They get', money(split.out)]);
   } else {
     rows.push(['Fee', fee > 0n ? money(fee) : 'No fee']);
@@ -606,9 +671,11 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         : 'The amount and address are public. Which private account it came from is not.'
       : solana
         ? 'Both private accounts show on chain. The amount and token do not.'
-        : them?.state === 'first'
-          ? 'A first payment to them shows their private account on chain. The amount does not.'
-          : 'Only you and they can see this payment.';
+        : stellar
+          ? 'Who paid, who was paid and the amount don’t show. It is theirs once they accept it.'
+          : them?.state === 'first'
+            ? 'A first payment to them shows their private account on chain. The amount does not.'
+            : 'Only you and they can see this payment.';
 
   // Half an address typed by hand isn't wrong yet.
   const toWrong = typingTo && toText.length < 30 ? null : gate.to;
@@ -622,6 +689,8 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       ? `Another Gloam private account on ${net}.`
       : solana
         ? 'Any Solana wallet address.'
+        : stellar
+          ? 'Any Stellar wallet with USDC added. Not an exchange: a cash out can’t carry a memo.'
         : dest
           ? `Any address on ${dest.name}.`
           : dests.length
@@ -758,6 +827,27 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             </T>
             <Clear label="Send to an account instead" disabled={sending} onPress={() => setAsLink(false)} />
           </View>
+        ) : stellar && mode === 'send' && STELLAR_PRIVATE.test(toText) ? (
+          // Too long to read (it carries a post-quantum key), so its ends stand for it.
+          <View style={{ gap: 6 }}>
+            <View
+              accessible={false}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 16, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
+              <Icon name="seal" size={18} color={p.text} />
+              <View style={{ flex: 1 }}>
+                <T size={15}>{known ?? 'Private address'}</T>
+                <T size={13} tone="soft">
+                  {short(toText)}
+                </T>
+              </View>
+              <Clear label="Clear the address" disabled={sending} onPress={() => putTo('')} />
+            </View>
+            {gate.to || alike || (asks?.to === toText && asks.note) ? (
+              <T size={13} tone={gate.to || alike ? 'danger' : 'faint'} announce={Boolean(gate.to || alike)} style={{ paddingHorizontal: 4 }}>
+                {gate.to ?? alike ?? `They wrote: ${asks?.note}`}
+              </T>
+            ) : null}
+          </View>
         ) : (
           <View style={{ gap: 6 }}>
             <View
@@ -784,8 +874,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
                 onFocus={() => setTypingTo(true)}
                 onBlur={() => setTypingTo(false)}
                 onChangeText={(v) => {
-                  setTo(v);
                   setProblem(null);
+                  if (stellar && STELLAR_REQUEST.test(v)) takeTo(v);
+                  else setTo(v);
                 }}
                 placeholder={mode === 'send' ? `${net} private account` : `${dest?.name ?? net} address`}
                 placeholderTextColor={p.textFaint}
@@ -810,7 +901,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
                 <>
                   <PasteButton
                     onText={(t) => {
-                      putTo(t);
+                      takeTo(t);
                       // Next is the amount, or the slide.
                       if (value) Keyboard.dismiss();
                       else amountField.current?.focus();

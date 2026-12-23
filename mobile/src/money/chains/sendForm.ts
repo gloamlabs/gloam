@@ -1,5 +1,5 @@
 /**
- * The one sheet a Solana or Starknet send or cash out happens on
+ * The one sheet a send or cash out from an account on its own chain (Solana, Starknet, Stellar) happens on
  * (flows/ChainSendFlow): what is still missing, what is wrong and what is still
  * being checked, worked out as it is typed, so the slide shows as soon as
  * nothing stands in its way and stays locked until every check has answered.
@@ -17,13 +17,13 @@ export type SendForm = {
   /** What Gloam takes on top of the amount, once the relay said. */
   fees: bigint;
   manyFees: boolean;
-  /** Starknet's relay, which sends every move there. Null on Solana, which has none. */
+  /** The relay that sends every move on Starknet and Stellar. Null on Solana, which has none. */
   relay: 'reading' | 'off' | 'on' | null;
   /** A claim link goes to nobody in particular. */
   link: boolean;
   to: string;
   toProblem: string | null;
-  /** Whether a Starknet account can be paid privately. Null where that isn't asked. */
+  /** Whether the address can be paid, as the network answers. Null where that isn't asked. */
   payee: 'reading' | 'closed' | 'failed' | 'ok' | null;
   /** The price to another network, for a cash out that lands on one. Short: the amount doesn't cover it. */
   out: { name: string; price: 'reading' | 'off' | 'short' | 'ok' } | null;

@@ -19,6 +19,9 @@ import { makeMove, movesBefore, type Move } from '../../../app/src/lib/stellarPr
 import { MAX_LINES, MAX_LINE_AMOUNT } from '../../../app/src/lib/stellarPrivate/payrollMessage';
 import type { Circuit } from '../../../app/src/lib/stellarPrivate/pins';
 import { loadFiles, proveLocal } from '../../../app/src/lib/stellarPrivate/proofEngine';
+import { ledgerClock } from '../../../app/src/lib/stellarPrivate/ledgerTime';
+import { REQUEST_KEY, requestBodyFromHash } from '../../../app/src/lib/stellarPrivate/links';
+import { readRequest, requestLinks } from '../../../app/src/lib/stellarPrivate/requestLink';
 import { activityId, recordTimes, timeOf } from '../../../app/src/lib/stellarPrivate/recordTimes';
 import { httpRelay, RelayRefused, type StellarRelay } from '../../../app/src/lib/stellarPrivate/relayClient';
 import { stellarNet, stellarTx, type StellarNetwork } from '../../../app/src/lib/stellarNet';
@@ -113,15 +116,39 @@ async function move(a: Account, m: Move) {
 
 const sent = (a: Account, hash: string | null) => ({ txHash: hash, explorer: hash ? stellarTx(a.vault.network, hash) : null });
 
-/** The payee of a private payment: a whole private address on this account's network, not its own. */
-function payee(a: Account, raw: unknown): string {
-  const to = String(raw ?? '').trim();
+/** Why `to` can't be paid privately from this account, or null: it takes a whole private address on this account's network, not its own. */
+function payProblem(a: Account, to: string): string | null {
+  if (/^G[A-Z2-7]{55}$/.test(to)) return "That's a public Stellar address. Ask for their private one, or cash out to it.";
   try {
     recipient(to, a.vault);
   } catch {
-    throw new Error(`That isn't a whole Gloam private address on ${stellarNet(a.vault.network).label}. Nothing was sent.`);
+    return `That isn't a whole Gloam private address on ${stellarNet(a.vault.network).label}.`;
   }
-  if (to === a.keys.tag) throw new Error("That's your own private address. Nothing was sent.");
+  return to === a.keys.tag ? "That's your own private address." : null;
+}
+
+/** Why a cash out can't go to `to`, or null. The network says whether the account is open, takes USDC, and needs no memo. */
+async function outProblem(a: Account, to: string): Promise<string | null> {
+  if (/^M[A-Z2-7]{68}$/.test(to)) return "Addresses that start with M don't work here. Use one that starts with G.";
+  try {
+    validateAddress(to);
+  } catch {
+    return "That isn't a Stellar address.";
+  }
+  const can = await canReceive(a.vault, SYMBOL, to);
+  if (can === 'not open') return "That Stellar account isn't open yet, so it can't be paid.";
+  if (can === 'not added') return "That Stellar account hasn't added USDC, so it can't be paid.";
+  if (can === 'needs memo') return "That address needs a memo, as exchanges' do, and a cash out can't carry one. Cash out to your own wallet, then send it on.";
+  return null;
+}
+
+const nothingSent = (problem: string) => new Error(`${problem} Nothing was sent.`);
+
+/** The payee of a private payment. */
+function payee(a: Account, raw: unknown): string {
+  const to = String(raw ?? '').trim();
+  const problem = payProblem(a, to);
+  if (problem) throw nothingSent(problem);
   return to;
 }
 
@@ -171,6 +198,48 @@ export const stellarOps = {
     return { on: row?.on === true, funded: row?.funded === true, cashOutFeeBps: bps };
   },
 
+  /**
+   * Whether an address can be paid (or cashed out to), as soon as it is typed: why not, or null.
+   * A node that doesn't answer isn't a reason to stop: it is read again before anything is sent.
+   */
+  'stellar.destination': async (req: Req) => {
+    const a = accountOf(req.id);
+    const to = String(req.to ?? '').trim();
+    return { problem: req.kind === 'pay' ? payProblem(a, to) : await outProblem(a, to).catch(() => null) };
+  },
+
+  /**
+   * This account's private address as a link that opens Pay filled in, asking for `amount` or for any.
+   * `qr` is the same link in digits, which a QR code packs tighter: the address alone is too long for one.
+   */
+  'stellar.request': async (req: Req) => {
+    const a = accountOf(req.id);
+    const amount = req.amount === undefined ? null : amountOf(req.amount, stellarNet(a.vault.network).maxSend);
+    return requestLinks({ to: a.keys.tag, amount, note: String(req.note ?? ''), name: String(req.name ?? '') }, a.vault);
+  },
+
+  /** Such a link (scanned or pasted) back to who it asks to be paid. */
+  'stellar.readRequest': async (req: Req) => {
+    const a = accountOf(req.id);
+    const text = String(req.text ?? '').trim();
+    const from = text.indexOf(`#${REQUEST_KEY}=`);
+    const body = from < 0 ? null : requestBodyFromHash(text.slice(from));
+    if (!body) throw new Error("That isn't a payment link for Stellar.");
+    const r = readRequest(body, a.vault);
+    if (!r.ok) {
+      throw new Error(
+        {
+          damaged: 'That link is cut off or damaged. Ask them to send it again.',
+          unknown: 'That link is from a newer Gloam. Update the app and try again.',
+          network: `That link is for another Stellar network, not ${stellarNet(a.vault.network).label}.`,
+          vault: 'That link holds an address from an earlier Gloam vault on Stellar. Ask them for a new one.',
+        }[r.why],
+      );
+    }
+    const { to, amount, note, name } = r.request;
+    return { to, amount: amount?.toString() ?? null, note, name };
+  },
+
   'stellar.pay': async (req: Req) => {
     const a = accountOf(req.id);
     assetOf(req.asset);
@@ -194,16 +263,11 @@ export const stellarOps = {
     const a = accountOf(req.id);
     assetOf(req.asset);
     const amount = amountOf(req.amount, stellarNet(a.vault.network).maxSend);
-    let to: string;
-    try {
-      to = validateAddress(String(req.to ?? '').trim());
-    } catch {
-      throw new Error("That isn't a Stellar address. Nothing was sent.");
-    }
+    const to = String(req.to ?? '').trim();
     const feeBps = Number(req.feeBps);
     if (!Number.isSafeInteger(feeBps) || feeBps < 0 || feeBps > 100) throw new Error('Read the fee again, then cash out. Nothing was sent.');
-    const can = await canReceive(a.vault, SYMBOL, to);
-    if (can !== 'yes') throw new Error(can === 'not open' ? "That Stellar account isn't open yet, so it can't be paid. Nothing was sent." : "That Stellar account hasn't added USDC, so it can't be paid. Nothing was sent.");
+    const problem = await outProblem(a, to);
+    if (problem) throw nothingSent(problem);
     const r = await move(a, { kind: 'cash', amount, to, feeBps });
     const fee = cashOutFee(amount, feeBps);
     return { ...r, fee: fee.toString(), out: (amount - fee).toString() };
@@ -221,29 +285,33 @@ export const stellarOps = {
   /**
    * What the account did, newest first. The hour and the transaction come from one
    * list of every record in the vault, the same for whoever reads it: no node or
-   * server is asked about one of this account's own.
+   * server is asked about one of this account's own. A record older than the list gets
+   * its day off the line between two ledgers that are the same for everyone (`exact` false).
    */
   'stellar.history': async (req: Req) => {
     const a = accountOf(req.id);
     const [v, times] = await Promise.all([statement(a.keys), recordTimes(a.vault).catch(() => null)]);
+    const rows = v.activity
+      .filter((r) => r.asset === a.asset)
+      .map((r) => {
+        const id = r.record ? activityId(r.record) : null;
+        return { r, id, at: id ? timeOf(times, id) : null };
+      });
+    const day = rows.some((x) => !x.at) ? await ledgerClock(a.vault).catch(() => null) : null;
     return {
-      rows: v.activity
-        .filter((r) => r.asset === a.asset)
-        .map((r, i) => {
-          const id = r.record ? activityId(r.record) : null;
-          const at = id ? timeOf(times, id) : null;
-          return {
-            key: `${id ?? `${r.label}-${r.ledger}-${i}`}${r.note !== undefined ? `:${r.note}` : ''}`,
-            label: r.label,
-            ledger: r.ledger,
-            amount: r.amount.toString(),
-            status: r.status ?? null,
-            party: r.party ?? null,
-            people: r.payroll ?? null,
-            at: at?.at ?? null,
-            tx: at?.tx ?? null,
-          };
-        }),
+      rows: rows.map(({ r, id, at }, i) => ({
+        key: `${id ?? `${r.label}-${r.ledger}-${i}`}${r.note !== undefined ? `:${r.note}` : ''}`,
+        label: r.label,
+        ledger: r.ledger,
+        amount: r.amount.toString(),
+        status: r.status ?? null,
+        payment: r.status === 'open' && r.note !== undefined ? r.note.toString() : null,
+        party: r.party ?? null,
+        people: r.payroll ?? null,
+        at: at?.at ?? day?.(r.ledger) ?? null,
+        exact: at !== null,
+        tx: at?.tx ?? null,
+      })),
     };
   },
 

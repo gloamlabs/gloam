@@ -21,9 +21,13 @@ import {
   SOLANA_TREASURY,
   STARKNET_CONTRACTS,
   parseUnits,
+  shortAddress,
   solanaAddressProblem,
   solanaCashOutSplit,
   starknetAddressProblem,
+  stellarAddressProblem,
+  stellarCashOutSplit,
+  stellarPrivateProblem,
   unitsInput,
   unitsText,
 } from '../src/money/chains/rules';
@@ -103,6 +107,34 @@ for (const [u, d] of [
 assert.equal(unitsText(12_500_000n, 6, true), '12.50');
 assert.equal(unitsText(1_234_567_890n, 9, false), '1.234567');
 assert.equal(unitsText(500_000_000n, 9, false), '0.50');
+
+// Stellar: addresses with their check, and the vault's cut of a cash out
+const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+for (const a of [G, 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN']) assert.equal(stellarAddressProblem(a), null, a);
+for (let i = 1; i < G.length; i++) {
+  const typo = G.slice(0, i) + (G[i] === 'A' ? 'B' : 'A') + G.slice(i + 1);
+  assert.equal(stellarAddressProblem(typo), 'Not a Stellar address', `a typo at ${i}`);
+}
+assert.match(stellarAddressProblem('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913') ?? '', /EVM address/);
+assert.match(stellarAddressProblem(`M${'A'.repeat(68)}`) ?? '', /start with M/);
+assert.equal(stellarAddressProblem(`C${G.slice(1)}`), 'Not a Stellar address', 'a contract is not a wallet');
+const gs1 = `gs1.${'B'.repeat(1666)}.0123456789ab`;
+assert.match(stellarAddressProblem(gs1) ?? '', /Use Send/);
+assert.equal(stellarPrivateProblem(gs1), null);
+assert.match(stellarPrivateProblem(gs1, gs1) ?? '', /your own/);
+assert.match(stellarPrivateProblem(gs1.slice(0, -1)) ?? '', /isn't the whole address/);
+assert.match(stellarPrivateProblem(gs1.replace('gs1', 'gst1')) ?? '', /testnet/);
+assert.match(stellarPrivateProblem(G) ?? '', /public Stellar address/);
+assert.match(stellarPrivateProblem('hello') ?? '', /Not a private address/);
+assert.equal(shortAddress(gs1), 'gs1.BBBBBB…6789ab');
+assert.equal(shortAddress(G), 'GBBD47…FLA5');
+// the web's cashOutFee, as written there (app/src/lib/stellarPrivate/flow)
+const webCashOutFee = (amount: bigint, bps: number) => (amount * BigInt(bps)) / 10_000n;
+for (const n of [1n, 199n, 200n, 10_000_001n]) {
+  const cut = stellarCashOutSplit(n, 50);
+  assert.equal(cut.fee, webCashOutFee(n, 50), `the web's fee of ${n}`);
+  assert.equal(cut.out + cut.fee, n);
+}
 
 // the sheet: 100 USDC held on Starknet, a 0.25 fee, 10 to an account that can be paid
 const usdc = CHAIN_ASSETS.starknet[0]!;

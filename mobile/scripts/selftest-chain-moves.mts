@@ -92,6 +92,24 @@ assert.ok(!isMoveRecord({ ...solCashOut, explorer: 'javascript:alert(1)' }));
 assert.ok(!isMoveRecord({ ...solCashOut, pending: { blockhash: '' } }));
 assert.deepEqual(openMoves(keyA, idA, sealMoves(keyA, idA, [solCashOut, { ...snPay, at: 'soon' } as unknown as ChainMoveRecord])), [solCashOut]);
 
+// Stellar: a private address is long, and only there, only for a payment.
+const gs1 = `gs1.${'B'.repeat(1666)}.0123456789ab`;
+const xlmPay: ChainMoveRecord = { ...snPay, chain: 'stellar', tx: 'ab'.repeat(32), to: gs1, fee: '0', got: '10000000', first: undefined };
+delete (xlmPay as Partial<ChainMoveRecord>).first;
+assert.ok(isMoveRecord(xlmPay));
+assert.ok(!isMoveRecord({ ...xlmPay, chain: 'starknet' }), 'no address on Starknet is that long');
+assert.ok(!isMoveRecord({ ...xlmPay, kind: 'cashout' }), 'nor one a cash out goes to');
+assert.ok(!isMoveRecord({ ...xlmPay, asset: 'sol' }));
+assert.ok(!isMoveRecord({ ...xlmPay, chain: 'ethereum' }));
+const xlmRow = recordMove(xlmPay);
+assert.equal(xlmRow.usd, 1, 'seven places');
+assert.equal(xlmRow.network, 'Stellar');
+assert.equal(xlmRow.account?.fee, 'Free');
+assert.ok(xlmRow.who.length < 24, 'the row never holds the whole address');
+const xlmOut = recordMove({ ...xlmPay, kind: 'cashout', to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5', amount: '100000000', got: '99500000', fee: '500000' });
+assert.equal(xlmOut.account?.fee, '0.05 USDC (0.5%)');
+assert.match(xlmOut.account!.sees, /Which private account it came from is not/);
+
 // One per transaction, newest first, capped.
 let list = withMove([], solCashOut);
 list = withMove(list, snPay);

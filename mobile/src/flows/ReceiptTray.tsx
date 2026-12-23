@@ -12,6 +12,7 @@ import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { ProvePanel } from '@/flows/ProvePanel';
+import { AcceptPayment } from '@/flows/AcceptPayment';
 import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { Press } from '@/components/Press';
@@ -32,7 +33,7 @@ type Step = 'receipt' | 'prove' | 'proving' | 'proved';
 export function canProve(m: Move) {
   // A payment listed from the boards (rx-) or the vault's events (wa-) has no note on this phone to prove it with.
   if (m.id.startsWith('rx-') || m.id.startsWith('wa-')) return false;
-  // A Solana or Starknet account's move: the vaults' proof of payment doesn't cover those networks.
+  // A move of an account on its own chain: the vaults' proof of payment doesn't cover those networks.
   if (m.account) return false;
   return (m.kind === 'in' || m.kind === 'out') && m.state !== 'arriving' && !m.claimed && !m.parts;
 }
@@ -45,6 +46,8 @@ const leaving = (m: Move) => m.state === 'arriving' && m.kind === 'out' && !m.pa
 
 function headline(m: Move) {
   if (m.parts && !m.parts.complete) return 'Partial private payment';
+  if (m.account?.accept) return 'A private payment for you';
+  if (m.account?.back) return m.who;
   if (leaving(m)) return m.who === UNKNOWN_PAYER ? 'Sending privately' : `Sending to ${m.who}`;
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
   if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
@@ -193,7 +196,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 12, height: 30, borderRadius: 15, backgroundColor: move.state === 'arriving' ? p.surface : p.sealSoft }}>
           {move.state === 'arriving' ? <Orbit size={16} /> : null}
           <T size={12} weight="medium" tone={move.state === 'arriving' ? 'soft' : 'seal'}>
-            {move.state === 'arriving' ? (move.eta ?? 'On its way') : BADGE[move.kind]}
+            {move.state === 'arriving' ? (move.eta ?? 'On its way') : move.account?.back ? 'Never yours' : BADGE[move.kind]}
           </T>
         </View>
       </View>
@@ -262,7 +265,13 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </View>
       ) : null}
 
-      {MONEY_SEND_LIVE && move.state === 'arriving' && move.kind === 'in' && move.who === UNKNOWN_PAYER ? <SecureNow /> : null}
+      {move.account?.accept ? (
+        <View style={{ marginTop: 16 }}>
+          <AcceptPayment account={move.account.accept.account} payments={[move.account.accept.payment]} />
+        </View>
+      ) : MONEY_SEND_LIVE && move.state === 'arriving' && move.kind === 'in' && move.who === UNKNOWN_PAYER ? (
+        <SecureNow />
+      ) : null}
 
       {move.account?.link ? <ChainLinkPanel link={move.account.link} onBusy={setLinkBusy} /> : null}
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}

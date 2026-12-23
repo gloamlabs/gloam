@@ -63,4 +63,10 @@ if (both.kind === 'read') {
   ok(both.left[1].kind === 'wallet' && both.left[1].network === 'Starknet' && both.left[1].amount === '3.00', 'Starknet money waiting at the address');
 }
 
+// A payment on Stellar that waits to be accepted would go with the account's keys too.
+const comes = chainsLeft({ status: 'ready', accounts: [acct({ chain: 'stellar', balances: { usdc: 0n }, incoming: [{ id: '1', amount: 5n }, { id: '2', amount: 6n }] })], known: 1 }, since);
+ok(comes.kind === 'read' && comes.left.length === 1 && comes.left[0].kind === 'arriving' && comes.left[0].network === 'Stellar', 'a payment waiting to be accepted holds it back');
+const seven = chainsLeft({ status: 'ready', accounts: [acct({ chain: 'stellar', balances: { usdc: 125_000_000n }, incoming: [] })], known: 1 }, since);
+ok(seven.kind === 'read' && seven.left.length === 1 && seven.left[0].amount === '12.50', 'Stellar USDC has seven places');
+
 console.log(`Chains left: ${checks} checks passed.`);

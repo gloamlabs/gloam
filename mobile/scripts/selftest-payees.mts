@@ -38,6 +38,15 @@ assert.equal(payeeAddress('starknet', evm), null, 'an Ethereum address is lost m
 assert.equal(payeeAddress('starknet', stark.toUpperCase().replace('0X', '0x')), stark);
 assert.equal(payeeAddress('starknet', `0x${stark.slice(3)}`), stark, 'a dropped leading zero is the same address');
 
+const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const gs1 = (body: string, check = '0123456789ab') => `gs1.${body.padEnd(1666, 'x')}.${check}`;
+assert.equal(payeeAddress('stellar', ` ${G} `), G);
+assert.equal(payeeAddress('stellar', `${G.slice(0, -1)}6`), null, 'a mistyped Stellar address');
+assert.equal(payeeAddress('stellar', gs1('B')), null, 'a private address is not one to cash out to');
+assert.equal(payeeAddress('stellar-private', gs1('B')), gs1('B'));
+assert.equal(payeeAddress('stellar-private', gs1('B').replace('gs1', 'gst1')), null, 'a testnet one never saves as real');
+assert.equal(payeeAddress('stellar-private', G), null);
+
 // The most used first, then the latest.
 const sent = [
   { kind: 'evm' as const, to: evm, at: 1 },
@@ -60,6 +69,10 @@ assert.equal(lookAlike('evm', evm.toLowerCase(), [{ kind: 'evm', to: evm }]), nu
 assert.equal(lookAlike('evm', evm2, [{ kind: 'evm', to: evm }]), null);
 assert.equal(lookAlike('evm', fake, [{ kind: 'solana', to: sol }]), null);
 assert.equal(lookAlike('solana', `9xQe${'a'.repeat(36)}VFin`, [{ kind: 'solana', to: sol }]), sol);
+
+// Every private address on Stellar starts gs1., so that part alone never makes two alike.
+assert.equal(lookAlike('stellar-private', gs1('BKq9', 'ffffffffffff'), [{ kind: 'stellar-private', to: gs1('Bz11') }]), null);
+assert.equal(lookAlike('stellar-private', gs1('BKq9zz'), [{ kind: 'stellar-private', to: gs1('BKq9aa') }]), gs1('BKq9aa'));
 
 // Saving.
 let list = withPayee([], 'evm', evm.toLowerCase(), '  Cold   wallet ', 1);

@@ -158,22 +158,24 @@ const linkPart = (link: string) => link.slice(link.indexOf('#gloam-add-phone=') 
   const stores = new Map<string, ReturnType<typeof memoryStore>>();
   const seeds = keptSeedsIn((who) => stores.get(who) ?? stores.set(who, memoryStore()).get(who)!);
   const kept = await seeds.addAll(owner, [...chains, chains[0], { chain: 'solana', seed: 'zz'.repeat(32) }, { chain: 'ethereum' as 'solana', seed: chains[0].seed }]);
-  assert.deepEqual(kept, { solana: [chains[0].seed], starknet: [chains[1].seed] });
+  assert.deepEqual(kept, { solana: [chains[0].seed], starknet: [chains[1].seed], stellar: [] });
   assert.deepEqual(await seeds.get(owner), kept);
-  assert.deepEqual(await seeds.get('0x' + 'd'.repeat(40)), { solana: [], starknet: [] }, 'another account on this phone sees none');
+  assert.deepEqual(await seeds.get('0x' + 'd'.repeat(40)), { solana: [], starknet: [], stellar: [] }, 'another account on this phone sees none');
   const more = Buffer.from(random(32)).toString('hex');
   assert.deepEqual((await seeds.addAll(owner, [{ chain: 'solana', seed: more }])).solana, [chains[0].seed, more], 'adding keeps what was there');
   await seeds.clear(owner);
-  assert.deepEqual(await seeds.get(owner), { solana: [], starknet: [] });
+  assert.deepEqual(await seeds.get(owner), { solana: [], starknet: [], stellar: [] });
   // the typed-code store never reads a seed list, and the seed store never a code list
-  assert.deepEqual(decodeCodes(encodeCodes({ solana: [chains[0].seed], starknet: [] })), { solana: [], starknet: [] });
+  assert.deepEqual(decodeCodes(encodeCodes({ solana: [chains[0].seed], starknet: [], stellar: [] })), { solana: [], starknet: [], stellar: [] });
+  // a list kept before Stellar was one of them reads back whole
+  assert.deepEqual(decodeCodes(new TextEncoder().encode(JSON.stringify({ v: 1, solana: ['ab'.repeat(16)], starknet: [] }))), { solana: ['ab'.repeat(16)], starknet: [], stellar: [] });
 
   // an account sent as a seed and also kept as its code lists once, as the code
   const code = Buffer.from(random(16)).toString('hex');
   const fromCode = seedFromRoot('starknet', Buffer.from(code, 'hex'), 'code');
   const list = sourcesFrom(undefined, {
-    codes: { solana: [], starknet: [code] },
-    seeds: { solana: [chains[0].seed], starknet: [Buffer.from(fromCode).toString('hex'), chains[1].seed] },
+    codes: { solana: [], starknet: [code], stellar: [] },
+    seeds: { solana: [chains[0].seed], starknet: [Buffer.from(fromCode).toString('hex'), chains[1].seed], stellar: [] },
   });
   assert.deepEqual(
     list.map((x) => [x.chain, x.source]),

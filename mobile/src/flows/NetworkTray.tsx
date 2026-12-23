@@ -9,6 +9,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { ALL, useActivity } from '@/activity';
 import { ACCOUNT_NETWORKS, PRIVATE_NETWORKS } from '@/data/networks';
+import { CHAIN_NETWORK } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { usePalette } from '@/theme';
 
@@ -55,7 +56,7 @@ export function NetworkTray({ value, sealed, onPick, onClose, balances }: { bala
   const p = usePalette();
   const { balanceOn } = useActivity();
   const chains = useChains();
-  const open = new Set<string>(chains.accounts.map((a) => (a.chain === 'solana' ? 'Solana' : 'Starknet')));
+  const open = new Set<string>(chains.accounts.map((a) => CHAIN_NETWORK[a.chain]));
   const nets = [...PRIVATE_NETWORKS, ...ACCOUNT_NETWORKS.filter((n) => open.has(n.name) && !PRIVATE_NETWORKS.some((x) => x.name === n.name))];
   const rows = [{ name: ALL, logo: null as number | null }, ...nets.map((n) => ({ name: n.name, logo: n.logo as number | null }))];
   return (

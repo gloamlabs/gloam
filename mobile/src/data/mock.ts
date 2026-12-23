@@ -47,7 +47,7 @@ export type Move = {
   /** A swap: what it gave, two decimals ("100 USDG"); `usd`, `symbol` and `coin` are what came in. */
   gave?: { symbol: string; amount: string };
   /**
-   * A move from a Solana or Starknet private account: its receipt, as the move
+   * A move from a private account on its own chain (Solana, Starknet, Stellar): its receipt, as the move
    * said it (money/chains/moves), or as the network's history says it
    * (money/chains/history, `history`), which knows no fee or what they got (null).
    */
@@ -57,6 +57,10 @@ export type Move = {
     explorer: string | null;
     sees: string;
     history?: true;
+    /** Stellar: a payment received that waits for this account to accept it. */
+    accept?: { account: string; payment: string };
+    /** Stellar: a payment its sender took back before it was accepted. It never counted. */
+    back?: true;
     /** A claim link this account made: the link (whoever holds it can claim it), the account to take it back into, and whether it was used. */
     link?: { url: string; account: string; paid: boolean; used?: 'claimed' | 'taken' };
   };

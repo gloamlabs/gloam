@@ -64,6 +64,26 @@ await refused({ op: 'stellar.payTeam', id: 'code', people: [{ to, amount: '1' },
 await refused({ op: 'stellar.cashOut', id: 'code', to: 'GABC', amount: '1', feeBps: 0 }, /isn't a Stellar address/);
 await refused({ op: 'stellar.cashOut', id: 'code', to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5', amount: '1', feeBps: 101 }, /Read the fee again/);
 await refused({ op: 'stellar.cashOut', id: 'code', to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5', amount: '1' }, /Read the fee again/);
+await refused({ ...pay, to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5' }, /public Stellar address.*Nothing was sent/);
+await refused({ op: 'stellar.cashOut', id: 'code', to: `M${'A'.repeat(68)}`, amount: '1', feeBps: 0 }, /start with M.*Nothing was sent/);
+
+// The same said while typing, as a reason and not an error.
+const fits = async (to: unknown, kind: string) => (await ask({ op: 'stellar.destination', id: 'code', to, kind })).problem as string | null;
+assert.equal(await fits(to, 'pay'), null);
+assert.match((await fits(tags.code, 'pay')) ?? '', /your own/);
+assert.match((await fits(`${to.slice(0, -1)}${to.endsWith('0') ? '1' : '0'}`, 'pay')) ?? '', /isn't a whole/);
+assert.match((await fits('GABC', 'cashout')) ?? '', /isn't a Stellar address/);
+
+// This account's address as a link: the text and the digits a QR code holds say the same.
+const links = await ask({ op: 'stellar.request', id: 'code' });
+assert.match(links.url, /^https:\/\/www\.gloam\.trade\/app\/vault\?tab=move&mode=pay#xlmreq=[1-9A-HJ-NP-Za-km-z]+$/);
+assert.match(links.qr, /#xlmreq=[0-9]{2900,4200}$/);
+for (const text of [links.url, links.qr, ` ${links.qr}\n`]) assert.deepEqual(await ask({ op: 'stellar.readRequest', id: 'passkey', text }), { to: tags.code, amount: null, note: '', name: '' });
+const due = await ask({ op: 'stellar.request', id: 'code', amount: '125000000', note: 'Design work', name: 'Yomi' });
+assert.deepEqual(await ask({ op: 'stellar.readRequest', id: 'passkey', text: due.url }), { to: tags.code, amount: '125000000', note: 'Design work', name: 'Yomi' });
+await refused({ op: 'stellar.request', id: 'code', amount: '0' }, /Enter an amount/);
+await refused({ op: 'stellar.readRequest', id: 'code', text: links.url.slice(0, -5) }, /cut off or damaged/);
+await refused({ op: 'stellar.readRequest', id: 'code', text: 'https://www.gloam.trade/c#xlm=abc' }, /isn't a payment link/);
 assert.deepEqual(asked, [], 'nothing was asked of a node or of Gloam');
 
 if (live) {

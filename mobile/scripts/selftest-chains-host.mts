@@ -56,7 +56,7 @@ await ok('after that the page answers as before', async () => {
 await ok('every request is sorted: it moves money, or it is one of these', async () => {
   const types = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/money/chains/types.ts'), 'utf8');
   const ops = [...types.matchAll(/\{ op: '([\w.]+)'/g)].map((m) => m[1]!);
-  const harmless = ['ping', 'open', 'balances', 'history', 'status', 'close', 'relay', 'payee', 'readLink', 'unlockLink', 'claimLink', 'linkStart', 'linkStop', 'outFees', 'delivery'];
+  const harmless = ['ping', 'open', 'balances', 'history', 'status', 'close', 'relay', 'payee', 'readLink', 'unlockLink', 'claimLink', 'linkStart', 'linkStop', 'outFees', 'delivery', 'destination', 'request', 'readRequest'];
   const money: string[] = [];
   for (const op of ops) {
     attach(() => {});

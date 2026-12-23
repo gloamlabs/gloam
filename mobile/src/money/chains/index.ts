@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
 export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarSent } from './types';
 
@@ -18,7 +18,7 @@ export function previewEngine(answer: ((req: ChainsRequest) => Promise<unknown>)
 
 function ask<T>(req: ChainsRequest): Promise<T> {
   if (__DEV__ && standIn) return standIn(req) as Promise<T>;
-  if (Platform.OS === 'web') return Promise.reject(new Error('Solana and Starknet are in the phone app.'));
+  if (Platform.OS === 'web') return Promise.reject(new Error('Private accounts on other chains are in the phone app.'));
   return request<T>(req);
 }
 
@@ -107,6 +107,11 @@ export const chains = {
     open: (id: string, seed: Uint8Array, network: StellarNetwork) => ask<Opened & { network: StellarNetwork }>({ op: 'stellar.open', id, seed: seedHex(seed), network }),
     balances: (id: string) => ask<StellarBalances>({ op: 'stellar.balances', id }),
     relay: (id: string) => ask<StellarRelay>({ op: 'stellar.relay', id }),
+    /** Why `to` can't be paid privately, or cashed out to, or null. Nothing is sent. */
+    destination: (id: string, to: string, kind: 'pay' | 'cashout') => ask<{ problem: string | null }>({ op: 'stellar.destination', id, to, kind }).then((r) => r.problem),
+    /** This account's private address as a link (and for a QR code), asking for `amount` or for any. */
+    request: (id: string, amount?: bigint) => ask<StellarRequestLinks>({ op: 'stellar.request', id, ...(amount === undefined ? {} : { amount: amount.toString() }) }),
+    readRequest: (id: string, text: string) => ask<StellarAsked>({ op: 'stellar.readRequest', id, text }),
     pay: (id: string, to: string, asset: string, amount: bigint) => ask<StellarSent>({ op: 'stellar.pay', id, to, asset, amount: amount.toString() }),
     /** Up to 25 people in one transaction: all of them are paid or none is. */
     payTeam: (id: string, people: readonly { to: string; amount: bigint }[]) =>

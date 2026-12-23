@@ -14,6 +14,7 @@ import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { forgetPhone } from '@/lib/pairedView';
 import { passkeyKeys } from '@/money/passkey';
+import { OPEN_CHAINS, chainList } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { keptCodes, keptSeeds } from '@/money/chains/codes';
 import { chainsLeft } from '@/money/chains/left';
@@ -31,18 +32,18 @@ type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 const bringInOpen = (wallet: string) => async () => openFor(await load<OpenBridge>(OPEN_BRIDGE_KEY), wallet);
 
 function line(l: Left): string {
-  if (l.kind === 'arriving') return 'A payment on its way';
+  if (l.kind === 'arriving') return l.network ? `A payment waiting for you to accept on ${l.network}` : 'A payment on its way';
   if (l.kind === 'bring-in') return "A bring-in from another chain that hasn't finished";
   const what = l.symbol && l.amount ? `${l.amount} ${l.symbol}` : l.symbol ? `Some ${l.symbol}` : "A balance the app can't read";
   return l.kind === 'private' ? `${what}, private on ${l.network}` : `${what} in your Gloam wallet on ${l.network}`;
 }
 
-/** Long enough for a slow node on every Solana and Starknet account; then the check says it couldn't read them. */
+/** Long enough for a slow node on every account on Solana, Starknet and Stellar; then the check says it couldn't read them. */
 const CHAINS_WAIT_MS = 45_000;
 
 /**
  * Settings, Delete account. Checks the account is empty (the networks above,
- * and the Solana and Starknet accounts on this phone, read again once it opens),
+ * and the Solana, Starknet and Stellar accounts on this phone, read again once it opens),
  * asks once, then deletes it at Turnkey, removes its backup and this phone's
  * copy, and signs out.
  */
@@ -53,7 +54,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
   const money = useMoney();
   const chains = useChains();
   const [step, setStep] = useState<Step>(auth.live ? 'checking' : 'confirm');
-  // Solana and Starknet balances count only once read after this.
+  // The balances on those chains count only once read after this.
   const [since, setSince] = useState(() => Date.now());
   const onChains = chainsLeft(chains, since);
   const [left, setLeft] = useState<Left[]>([]);
@@ -83,7 +84,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
     chains.refresh();
   }, [chains]);
 
-  // Read Solana and Starknet again on open; the check runs once they have been read (or one failed).
+  // Read those accounts again on open; the check runs once they have been read (or one failed).
   useEffect(() => {
     if (auth.live) chains.refresh();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -199,7 +200,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
           {"Your sign-in, your backup and this phone's copy go with it. Payments sent to your @name or receive code after this can't be opened."}
         </T>
         <T size={14} tone="soft">
-          {"Solana or Starknet accounts this phone hasn't added, and money kept only in a browser on gloam.trade, go with it too, and this app can't see them. Cash them out there first."}
+          {`${chainList(OPEN_CHAINS, 'or')} accounts this phone hasn't added, and money kept only in a browser on gloam.trade, go with it too, and this app can't see them. Cash them out there first.`}
         </T>
         <Press haptic="select" onPress={deleteNow} style={{ alignSelf: 'center', paddingVertical: 12 }}>
           <T size={15} weight="medium" tone="danger">

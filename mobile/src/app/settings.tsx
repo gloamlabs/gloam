@@ -25,6 +25,7 @@ import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { ChainsTray } from '@/flows/ChainsTray';
+import { chainList, chainNamed } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
 import { Avatar } from '@/flows/SendFlow';
@@ -77,7 +78,7 @@ export default function Settings() {
   const people = usePeople();
   const money = useMoney();
   const chains = useChains();
-  // Solana and Starknet accounts open in the phone app's own engine (money/chains), beside a ready wallet.
+  // Accounts on Solana, Starknet and Stellar (once it is open) are opened in the phone app's own engine (money/chains), beside a ready wallet.
   const liveChains = MONEY_LIVE && Platform.OS !== 'web' && money.status === 'ready';
   // With real money on and no @name yet: claim one here, paid privately (not in the store apps, see SELLS_NAMES).
   // Paused while balances move to the post-quantum vaults, as on gloam.trade (money/nameClaim NAME_CLAIMS_OPEN).
@@ -166,7 +167,7 @@ export default function Settings() {
           <Row icon="person" title="People" value={people.saved.length + people.wallets.length ? String(people.saved.length + people.wallets.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={!liveChains && process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {liveChains ? (
-            <Row icon="stack" title="Solana and Starknet" value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
+            <Row icon="stack" title={chainList(chains.open)} value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           ) : null}
           {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
             <Row icon="wallet" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
@@ -274,7 +275,7 @@ export default function Settings() {
         />
       ) : null}
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
-      {open === 'shows' ? <WhatShowsTray start={s.view === 'Solana' ? 'solana' : s.view === 'Starknet' ? 'starknet' : 'vaults'} onClose={() => setOpen(null)} /> : null}
+      {open === 'shows' ? <WhatShowsTray start={chainNamed(s.view) ?? 'vaults'} onClose={() => setOpen(null)} /> : null}
       {open === 'look' ? (
         <Tray title="Appearance" stepKey="look" onClose={() => setOpen(null)}>
           <Choices

@@ -1,5 +1,5 @@
 /**
- * A Solana or Starknet account's private history as Activity rows: payments in
+ * A Solana, Starknet or Stellar account's private history as Activity rows: payments in
  * and out, money added and cash outs, including the ones made on gloam.trade
  * or another phone.
  *
@@ -14,8 +14,8 @@
  */
 import type { Coin, Move } from '../../data/mock';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
-import { unitsText } from './rules';
-import type { SolanaHistoryRow, StarknetHistoryTx } from './types';
+import { shortAddress, unitsText } from './rules';
+import type { SolanaHistoryRow, StarknetHistoryTx, StellarHistoryRow } from './types';
 
 /** Who a private payment was from or to: the history never says. */
 export const PRIVATE_PAYMENT = 'Private payment';
@@ -209,3 +209,98 @@ export function starknetHistoryMoves(
   return out;
 }
 
+/* ------------------------------------------------------------------- Stellar */
+
+/**
+ * Stellar (the vault's own records opened on this phone, stellar.history), by
+ * gloam.trade's rules (lib/stellarPrivate/activity there): a payment received
+ * waits until this account accepts it, since its sender can still take it back,
+ * so it isn't counted before; one taken back never was. The vault never says who
+ * a payment was from or to. The times come with the rows, from one list of the
+ * whole vault that is the same for everyone.
+ */
+const STELLAR_SEES = {
+  in: 'Stellar shows that a payment was made. Who paid, who was paid and the amount do not show.',
+  out: 'Stellar shows that a payment was made. Who paid, who was paid and the amount do not show.',
+  add: 'The wallet it came from and the amount are public. Where it goes after is not.',
+  cashout: 'The amount and the address are public. Which private account it came from is not.',
+} as const;
+const STELLAR_OPEN_SEES = 'Whoever sent it can take it back until you accept it. It counts once you do.';
+
+export const TO_ACCEPT = 'Waiting for you to accept';
+export const TAKEN_BACK = 'Taken back by its sender';
+const STELLAR_KIND: Record<StellarHistoryRow['label'], Shown> = { Shielded: 'add', Received: 'in', Sent: 'out', 'Cashed out': 'cashout' };
+const STELLAR_TX = /^[0-9a-f]{64}$/;
+
+export const stellarExplorer = (tx: string) => `https://stellar.expert/explorer/public/tx/${tx}`;
+
+/**
+ * Activity rows for Stellar account `id` from its history `rows`. `kept`: what
+ * this phone wrote down for the account, which keeps its own rows. A record too
+ * old for the list of times has no transaction to match it by, so a kept move
+ * then takes one row of the same kind and amount.
+ */
+export function stellarHistoryMoves(id: string, rows: readonly StellarHistoryRow[], kept: readonly { tx: string; kind: string; got: string }[]): Move[] {
+  const asset = CHAIN_ASSETS.stellar[0];
+  const seen = new Set(rows.map((r) => r.tx));
+  const byTx = new Set(kept.map((k) => k.tx));
+  const loose = kept.filter((k) => !seen.has(k.tx));
+  const out: Move[] = [];
+  for (const r of rows) {
+    const kind = STELLAR_KIND[r.label];
+    if (!kind || typeof r.key !== 'string' || !r.key || !DIGITS.test(r.amount) || BigInt(r.amount) === 0n) continue;
+    // A row with no time can't be placed: it shows once the times can be read.
+    if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at <= 0) continue;
+    if (r.tx && byTx.has(r.tx) && kind !== 'in') continue;
+    if (!r.tx && kind !== 'in') {
+      // The vault's record of a cash out is what the address got, after the fee.
+      const i = loose.findIndex((k) => k.kind === kind && k.got === r.amount);
+      if (i >= 0) {
+        loose.splice(i, 1);
+        continue;
+      }
+    }
+    const open = kind === 'in' && r.status === 'open';
+    const back = kind === 'in' && r.status === 'taken back';
+    const party = typeof r.party === 'string' && r.party ? r.party : null;
+    // A cash out to another network pays a contract made for it, which names no one.
+    const place = party && party.startsWith('G') ? shortAddress(party) : null;
+    out.push({
+      id: `acct-stellar-${r.key}-${id}`,
+      kind,
+      who: back
+        ? TAKEN_BACK
+        : kind === 'in'
+          ? PRIVATE_PAYMENT
+          : kind === 'out'
+            ? r.people
+              ? `Payroll, up to ${r.people} ${r.people === 1 ? 'person' : 'people'}`
+              : PRIVATE_PAYMENT
+            : kind === 'add'
+              ? place
+                ? `From ${place}`
+                : FROM_A_WALLET
+              : place
+                ? `To ${place}`
+                : party
+                  ? 'To another network'
+                  : TO_A_WALLET,
+      at: r.at,
+      usd: Number(BigInt(r.amount)) / 10 ** asset.decimals,
+      coin: 'USDC',
+      symbol: asset.symbol,
+      network: CHAIN_NETWORK.stellar,
+      ...(open ? { state: 'arriving' as const, eta: TO_ACCEPT } : {}),
+      account: {
+        fee: kind === 'in' ? 'Free' : null,
+        got: null,
+        explorer: r.tx && STELLAR_TX.test(r.tx) ? stellarExplorer(r.tx) : null,
+        sees: open ? STELLAR_OPEN_SEES : back ? 'It was never part of your balance.' : STELLAR_SEES[kind],
+        history: true,
+        ...(open && r.payment ? { accept: { account: id, payment: r.payment } } : {}),
+        ...(back ? { back: true as const } : {}),
+      },
+    });
+  }
+  return out;
+}

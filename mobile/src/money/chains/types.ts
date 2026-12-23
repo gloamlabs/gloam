@@ -1,6 +1,6 @@
 /**
  * What the chains engine (scripts/chains/entry.mjs, in its own hidden WebView)
- * does: Gloam's private accounts on Solana and Starknet. `id` is the app's name
+ * does: Gloam's private accounts on Solana, Starknet and Stellar. `id` is the app's name
  * for an open account; seeds are 32 bytes as hex and stay in the page only while
  * the account is open. Amounts are base units as decimal strings.
  */
@@ -39,6 +39,9 @@ export type ChainsRequest =
   | { op: 'stellar.open'; id: string; seed: string; network: StellarNetwork }
   | { op: 'stellar.balances'; id: string }
   | { op: 'stellar.relay'; id: string }
+  | { op: 'stellar.destination'; id: string; to: string; kind: 'pay' | 'cashout' }
+  | { op: 'stellar.request'; id: string; amount?: string; note?: string; name?: string }
+  | { op: 'stellar.readRequest'; id: string; text: string }
   | { op: 'stellar.pay'; id: string; to: string; asset: string; amount: string }
   | { op: 'stellar.payTeam'; id: string; people: { to: string; amount: string }[] }
   | { op: 'stellar.cashOut'; id: string; to: string; asset: string; amount: string; feeBps: number }
@@ -50,6 +53,10 @@ export type ChainsRequest =
 export type StellarNetwork = 'mainnet' | 'testnet';
 /** `waiting`: payments received and not accepted yet (their sender can still take them back), so not balance. */
 export type StellarBalances = { balances: Record<string, string>; waiting: { id: string; amount: string }[] };
+/** A private address on Stellar as a link that opens Pay filled in, and the same link for a QR code. */
+export type StellarRequestLinks = { url: string; qr: string };
+/** What such a link asks for: who to pay, how much in base units (null: any), and what they wrote. */
+export type StellarAsked = { to: string; amount: string | null; note: string; name: string };
 /** Gloam's relay for this account's vault, and what the vault keeps of a cash out (null when it can't be read). */
 export type StellarRelay = { on: boolean; funded: boolean; cashOutFeeBps: number | null };
 /** A move that landed. No transaction when it landed and which one isn't known. */
@@ -64,12 +71,16 @@ export type StellarHistoryRow = {
   amount: string;
   /** Payments received only. `open`: its sender can still take it back. */
   status: 'open' | 'final' | 'taken back' | null;
+  /** An open one's id, for accepting it. */
+  payment: string | null;
   /** The public side: who a deposit came from, or where a cash out went. */
   party: string | null;
   /** A payroll: the most people it can have paid. */
   people: number | null;
-  /** Ms, and the transaction: from one list of the whole vault, null for a record older than it. */
+  /** Ms: from one list of the whole vault (`exact`), or worked out from its ledger for a record older than it. */
   at: number | null;
+  exact: boolean;
+  /** Its transaction, while that list has it. */
   tx: string | null;
 };
 

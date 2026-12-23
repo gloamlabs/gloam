@@ -94,7 +94,8 @@ import {
   type SwapQuoteView,
   type SwapResult,
 } from './swap';
-import { solanaCodesIn } from './chains/keys';
+import { solanaCodesIn, stellarCodesIn } from './chains/keys';
+import type { BackupCodes } from './chains/sources';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -120,11 +121,10 @@ export type Money = {
   /** When the web last saved the backup (ms). */
   savedAt: number | null;
   /**
-   * The Solana backup-code secrets (hex) the backup carries, by Gloam account
-   * address: in a backup keyed by a passkey only. They open those accounts' private
-   * Solana accounts (money/chains).
+   * The Solana and Stellar backup-code secrets (hex) the backup carries: in one keyed
+   * by a passkey only. They open this person's private accounts there (money/chains).
    */
-  backupSolana?: { owner: string; secret: string }[];
+  backupCodes?: BackupCodes;
   /** When this phone last finished reading the balance (ms), success or not; 0 before the first read. */
   readAt: number;
   error: string | null;
@@ -536,7 +536,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupSolana: solanaCodesIn(payload) });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), stellar: stellarCodesIn(payload) } });
         // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.
         // It moves no money, so it holds no lock; one being sent this moment is left to its own sheet.
         if (MONEY_SEND_LIVE && !phoneProblem && !finishing.current && !spendRunning(address) && AppState.currentState === 'active') {

@@ -1,5 +1,6 @@
 import { MONEY_LIVE } from '@/data/flags';
 import type { Coin } from '@/data/mock';
+import { chainNamed } from '@/money/chains/assets';
 import { MONEY_NETWORKS } from '@/money/config';
 
 /** The networks Gloam keeps private balances on. */
@@ -12,6 +13,7 @@ export const NETWORKS: Network[] = [
   { name: 'Elysium', logo: require('../../assets/chains/elysium.png'), asset: 'USDC' },
   { name: 'Solana', logo: require('../../assets/chains/solana.png'), asset: 'USDC' },
   { name: 'Starknet', logo: require('../../assets/chains/starknet.png'), asset: 'USDC' },
+  { name: 'Stellar', logo: require('../../assets/chains/stellar.png'), asset: 'USDC' },
   { name: 'Robinhood Chain', logo: require('../../assets/chains/robinhood.png'), asset: 'USDG' },
   { name: 'Tempo', logo: require('../../assets/chains/tempo.png'), asset: 'USDC.e' },
 ];
@@ -20,10 +22,10 @@ export const NETWORKS: Network[] = [
  * Where a private balance can sit. With real money on that is only the
  * networks the app has a pool on; Solana money comes in through Add instead.
  */
-export const PRIVATE_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => MONEY_NETWORKS.some((m) => m.name === n.name)) : NETWORKS.filter((n) => n.name !== 'Starknet');
+export const PRIVATE_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => MONEY_NETWORKS.some((m) => m.name === n.name)) : NETWORKS.filter((n) => n.name !== 'Starknet' && n.name !== 'Stellar');
 
-/** Solana and Starknet: private accounts of their own (money/chains), listed once one is open on this phone. */
-export const ACCOUNT_NETWORKS: Network[] = NETWORKS.filter((n) => n.name === 'Solana' || n.name === 'Starknet');
+/** The chains with private accounts of their own (money/chains), each listed once one is open on this phone. */
+export const ACCOUNT_NETWORKS: Network[] = NETWORKS.filter((n) => chainNamed(n.name));
 
 /** A private network by name; Base when it isn't one (a default saved before the list changed). */
 export function privateNetworkNamed(name: string): Network {

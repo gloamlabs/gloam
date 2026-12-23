@@ -1,11 +1,11 @@
 /**
  * What each action shows on the public chain, and what it hides. The words follow
- * gloam.trade/docs/privacy-model and the SDK's notes for Solana and Starknet; the
+ * gloam.trade/docs/privacy-model and the SDK's notes for Solana, Starknet and Stellar; the
  * line under Review says the same for the one payment on screen. Never claim more
  * here than those do (scripts/selftest-what-shows).
  */
 export type Shows = { action: string; public?: string; hidden?: string };
-export type Where = 'vaults' | 'solana' | 'starknet';
+export type Where = 'vaults' | 'solana' | 'starknet' | 'stellar';
 
 export const WHAT_SHOWS: Record<Where, { label: string; rows: Shows[]; note: string }> = {
   vaults: {
@@ -38,5 +38,14 @@ export const WHAT_SHOWS: Record<Where, { label: string; rows: Shows[]; note: str
       { action: 'Cash out', public: 'The address and the amount', hidden: 'Which private account it came from' },
     ],
     note: 'Starknet’s pool has an auditor key that can read what an account does, and so can the service that makes the proofs. Neither can spend.',
+  },
+  stellar: {
+    label: 'Stellar',
+    rows: [
+      { action: 'Add money', public: 'Your wallet and the amount', hidden: 'Where it goes next' },
+      { action: 'Send', public: 'That a payment was made', hidden: 'Who paid, who was paid, how much' },
+      { action: 'Cash out', public: 'The address and the amount', hidden: 'Which private account it came from' },
+    ],
+    note: 'Whoever pays you can take it back until you accept it. The vault is new, so the crowd to hide in is still small.',
   },
 };

@@ -1,7 +1,8 @@
 /**
- * Where a Solana or Starknet private account's 32-byte seed comes from on the
- * phone, the same derivations as gloam.trade (app/src/lib/solanaRings/gloamRoot,
- * app/src/lib/starknetPrivacy/account, @gloamtrade/sdk starknetInfo):
+ * Where a Solana, Starknet or Stellar private account's 32-byte seed comes from
+ * on the phone, the same derivations as gloam.trade (app/src/lib/solanaRings/gloamRoot,
+ * app/src/lib/starknetPrivacy/account, app/src/lib/stellarPrivate/account,
+ * @gloamtrade/sdk starknetInfo):
  *
  *  - a Gloam account's backup code: 16 random bytes made in the browser and shown
  *    once as 32 characters (Crockford base32 with a 4-byte check). Solana's code
@@ -16,10 +17,15 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 
 export type RootKind = 'passkey' | 'code';
-export type ChainKey = 'solana' | 'starknet';
+export type ChainKey = 'solana' | 'starknet' | 'stellar';
+export const CHAIN_KEYS: readonly ChainKey[] = ['solana', 'starknet', 'stellar'];
 
 const enc = new TextEncoder();
-const SALT: Record<ChainKey, string> = { solana: 'gloam/solana-account/root/v1', starknet: 'gloam/starknet-account/root/v1' };
+const SALT: Record<ChainKey, string> = {
+  solana: 'gloam/solana-account/root/v1',
+  starknet: 'gloam/starknet-account/root/v1',
+  stellar: 'gloam/stellar-account/root/v1',
+};
 
 /** The 32-byte seed of private account `index` on `chain`, from a root. */
 export function seedFromRoot(chain: ChainKey, root: Uint8Array, kind: RootKind, index = 0): Uint8Array {
@@ -33,7 +39,7 @@ export const CODE_SECRET_BYTES = 16;
 const CODE_CHECK_BYTES = 4;
 /** Crockford's base32: no I, L, O or U. */
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-/** Both chains' codes carry this check (the web makes Starknet's with Solana's backupCodeFor). */
+/** Every chain's codes carry this check (the web makes Starknet's and Stellar's with Solana's backupCodeFor). */
 const CHECK_PREFIX = enc.encode('gloam/solana-backup-code/v1:');
 
 function codeCheck(secret: Uint8Array): Uint8Array {
@@ -114,4 +120,17 @@ export function solanaCodesIn(payload: unknown): { owner: string; secret: string
     out.push({ owner, secret });
   }
   return out;
+}
+
+/** Stellar's as gloam.trade keeps them (lib/ownerCodes, under `stellar.codes`): the Gloam wallet each is for, and its secret. Anything malformed is left out. */
+export function stellarCodesIn(payload: unknown): { owner: string; secret: string }[] {
+  const list = (payload as { stellar?: { codes?: unknown } | null } | null)?.stellar?.codes;
+  if (!Array.isArray(list)) return [];
+  const out = new Map<string, string>();
+  for (const e of list) {
+    const owner = (e as { owner?: unknown })?.owner;
+    const secret = (e as { secret?: unknown })?.secret;
+    if (typeof owner === 'string' && /^0x[0-9a-f]{40}$/.test(owner) && typeof secret === 'string' && SECRET_HEX.test(secret) && !out.has(owner)) out.set(owner, secret);
+  }
+  return [...out].map(([owner, secret]) => ({ owner, secret }));
 }

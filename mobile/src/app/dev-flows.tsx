@@ -4,7 +4,7 @@
  * and made-up answers, so how they look can be checked on a simulator without an
  * account. Nothing here reaches a chain or the relay.
  */
-import { Redirect, Stack } from 'expo-router';
+import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,6 +16,11 @@ import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
+import { ChainsTray } from '@/flows/ChainsTray';
+import { ReceiptTray } from '@/flows/ReceiptTray';
+import { WhatShowsTray } from '@/flows/WhatShowsTray';
+import { MoveRow } from '@/components/MoveRow';
+import type { Move } from '@/data/mock';
 import { ChainSendFlow } from '@/flows/ChainSendFlow';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
@@ -28,7 +33,9 @@ import { cashOutLink } from '@/money/cashOutLink';
 import { previewEngine } from '@/money/chains';
 import { ChainsPreview } from '@/money/chains/ChainsProvider';
 import { outCosts } from '@/money/chains/cashOutTo';
-import type { ChainsRequest } from '@/money/chains/types';
+import { stellarHistoryMoves } from '@/money/chains/history';
+import type { ChainKey } from '@/money/chains/keys';
+import type { ChainsRequest, StellarHistoryRow } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
@@ -53,7 +60,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address';
+type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -102,11 +109,36 @@ function fakeBridge(): BridgeApi {
 
 const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
 const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
+// Stellar, shown here while Gloam isn't open there yet. Made-up addresses, right in shape only.
+const XLM_WALLET = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const xlmTag = (at: string) => `gs1.B${at.repeat(1666).slice(0, 1665)}.${'0123456789ab'}`;
+const HELD_XLM = {
+  chain: 'stellar' as const,
+  id: 'stellar:sample',
+  address: xlmTag('Kq7x-Zp2'),
+  source: 'backup' as const,
+  balances: { usdc: 842_500_000n },
+  incoming: [{ id: '1', amount: 250_000_000n }],
+  readAt: Date.now(),
+  error: null,
+};
+const XLM_PAYEE = xlmTag('r4Vn_Lw9');
+const XLM_ASK = 'https://www.gloam.trade/app/vault?tab=move&mode=pay#xlmreq=';
+const XLM_HISTORY = [
+  { key: 'a', label: 'Received', ledger: 9, amount: '250000000', status: 'open', payment: '1', party: null, people: null, at: Date.now() - 4 * 60_000, exact: true, tx: 'a1'.repeat(32) },
+  { key: 'b', label: 'Received', ledger: 8, amount: '100000000', status: 'taken back', payment: null, party: null, people: null, at: Date.now() - 3 * 3_600_000, exact: true, tx: 'b2'.repeat(32) },
+  { key: 'c', label: 'Cashed out', ledger: 7, amount: '497500000', status: null, payment: null, party: XLM_WALLET, people: null, at: Date.now() - 26 * 3_600_000, exact: true, tx: 'c3'.repeat(32) },
+  { key: 'd', label: 'Sent', ledger: 6, amount: '1200000000', status: null, payment: null, party: null, people: 5, at: Date.now() - 50 * 3_600_000, exact: true, tx: 'd4'.repeat(32) },
+  { key: 'e', label: 'Shielded', ledger: 5, amount: '2500000000', status: null, payment: null, party: XLM_WALLET, people: null, at: Date.now() - 74 * 3_600_000, exact: true, tx: 'e5'.repeat(32) },
+] satisfies StellarHistoryRow[];
+
 // Made-up addresses: one saved on each network, and a few used before.
 const SAVED: SavedPayee[] = [
   { kind: 'solana', to: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', name: 'Exchange', at: 1 },
   { kind: 'starknet', to: `0x${'5a'.repeat(31)}01`.replace('0x5a', '0x00'), name: 'Ready wallet', at: 1 },
   { kind: 'evm', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', name: 'Ledger', at: 1 },
+  { kind: 'stellar', to: XLM_WALLET, name: 'Lobstr', at: 1 },
+  { kind: 'stellar-private', to: XLM_PAYEE, name: 'Yomi', at: 1 },
 ];
 const SENT: SentTo[] = [
   ...[3, 2, 1].map((at) => ({ kind: 'solana' as const, to: '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2', at })),
@@ -136,6 +168,20 @@ function fakeChainsEngine() {
     switch (req.op) {
       case 'starknet.relay':
         return wait(500).then(() => ({ on: true, funded: true, fees: { usdc: '250000' } }));
+      case 'stellar.relay':
+        return wait(500).then(() => ({ on: true, funded: true, cashOutFeeBps: 50 }));
+      case 'stellar.destination':
+        return wait(600).then(() => ({ problem: end.startsWith('ga5z') ? "That Stellar account hasn't added USDC, so it can't be paid." : null }));
+      case 'stellar.request':
+        return wait(300).then(() => ({ url: `${XLM_ASK}${'4kVq'.repeat(420)}`, qr: `${XLM_ASK}${'8264190375'.repeat(298)}` }));
+      case 'stellar.readRequest':
+        return wait(300).then(() => ({ to: XLM_PAYEE, amount: '250000000', note: 'Design work', name: 'Yomi' }));
+      case 'stellar.pay':
+        return move({ txHash: 'f6'.repeat(32), explorer: 'https://stellar.expert/' });
+      case 'stellar.cashOut': {
+        const fee = (BigInt(req.amount) * BigInt(req.feeBps)) / 10_000n;
+        return move({ txHash: 'f7'.repeat(32), explorer: 'https://stellar.expert/', fee: fee.toString(), out: (BigInt(req.amount) - fee).toString() });
+      }
       case 'starknet.outFees':
         return wait(400).then(() => ({ on: true, burnFee: '250000', prices: PRICES }));
       case 'starknet.payee':
@@ -177,7 +223,9 @@ function fakeChainsEngine() {
   };
 }
 
-const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout'];
+const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout', 'xlm-send', 'xlm-cashout'];
+const XLM_SHEETS: Open[] = ['receive-xlm', 'xlm-accounts', 'xlm-activity', 'xlm-shows'];
+const ALL_CHAINS: readonly ChainKey[] = ['solana', 'starknet', 'stellar'];
 // The links scripts/selftest-claim-links reads: made from a fixed secret, never paid.
 const SOL_LINK = 'https://www.gloam.trade/c#sol=tJC1g98ZH95SsJymHt7MgjDEKd4p6e1WYxLCnca9J';
 const STARK_LINK = 'https://www.gloam.trade/c#sn=3etRTpXAiosDYhqyj15NMscVvExd2Z9MhknTY6ogxq';
@@ -327,6 +375,17 @@ export default function DevFlows() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState<Open>(null);
+  // gloam://dev-flows?open=xlm-send goes straight to one.
+  const { open: asked } = useLocalSearchParams<{ open?: string }>();
+  const show = (key: Open) => {
+    // Set before the sheet mounts: it asks for prices at once.
+    previewEngine(CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
+    setOpen(key);
+  };
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a dev link opens a sheet once
+    if (asked) show(asked as Open);
+  }, [asked]);
   const short = open === 'name-short' || open === 'swap-short';
   // One stand-in per case: the flows' effects key on these functions.
   const money = useMemo(() => fakeMoney(short ? '2' : '1200'), [short]);
@@ -368,6 +427,12 @@ export default function DevFlows() {
           { key: 'stark-send', label: 'Send on Starknet' },
           { key: 'sol-cashout', label: 'Cash out from Solana' },
           { key: 'sol-send', label: 'Send on Solana' },
+          { key: 'xlm-cashout', label: 'Cash out from Stellar' },
+          { key: 'xlm-send', label: 'Send on Stellar' },
+          { key: 'receive-xlm', label: 'Receive on Stellar' },
+          { key: 'xlm-accounts', label: 'Accounts, Stellar open' },
+          { key: 'xlm-activity', label: 'Activity on Stellar' },
+          { key: 'xlm-shows', label: 'What Stellar shows' },
           { key: 'sol-claim', label: 'Solana claim link' },
           { key: 'stark-claim', label: 'Starknet claim link' },
           { key: 'stark-locked', label: 'Starknet claim link, locked' },
@@ -391,11 +456,7 @@ export default function DevFlows() {
               key={r.key}
               label={r.label}
               kind="secondary"
-              onPress={() => {
-                // Set before the sheet mounts: it asks for prices at once.
-                previewEngine(CHAIN_FLOWS.includes(r.key) || (r.key && CHAIN_CLAIMS[r.key]) ? fakeChainsEngine() : null);
-                setOpen(r.key);
-              }}
+              onPress={() => show(r.key)}
             />
           ))}
         </View>
@@ -452,8 +513,16 @@ export default function DevFlows() {
       {chainFlow ? (
         <ChainsPreview value={{ act: (_id, run) => run(), remember: async () => {}, edit: async () => {}, sent: SENT }}>
           <PeoplePreview list={SAVED}>
-            <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
+            <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : chainFlow.startsWith('xlm') ? HELD_XLM : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
           </PeoplePreview>
+        </ChainsPreview>
+      ) : null}
+      {open && XLM_SHEETS.includes(open) ? (
+        <ChainsPreview value={{ open: ALL_CHAINS, accounts: [HELD_SOL, HELD_STARK, HELD_XLM], act: (_id, run) => run(), accept: async () => void (await wait(2500)) }}>
+          {open === 'receive-xlm' ? <ChainReceiveFlow accounts={[HELD_XLM]} onClose={close} /> : null}
+          {open === 'xlm-accounts' ? <ChainsTray onClose={close} /> : null}
+          {open === 'xlm-shows' ? <WhatShowsTray start="stellar" onClose={close} /> : null}
+          {open === 'xlm-activity' ? <StellarActivity onClose={close} /> : null}
         </ChainsPreview>
       ) : null}
       {open === 'takeback' ? (
@@ -470,5 +539,20 @@ export default function DevFlows() {
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />
       ) : null}
     </MoneyPreview>
+  );
+}
+
+/** The rows a Stellar account's history makes, and the receipt each opens. */
+function StellarActivity({ onClose }: { onClose: () => void }) {
+  const [move, setMove] = useState<Move | null>(null);
+  if (move) return <ReceiptTray move={move} sealed={false} onClose={() => setMove(null)} />;
+  return (
+    <Tray title="Activity" stepKey="xlm-activity" onClose={onClose}>
+      <View style={{ paddingTop: 6 }}>
+        {stellarHistoryMoves(HELD_XLM.id, XLM_HISTORY, []).map((m) => (
+          <MoveRow key={m.id} move={m} sealed={false} onPress={() => setMove(m)} />
+        ))}
+      </View>
+    </Tray>
   );
 }

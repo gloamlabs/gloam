@@ -15,19 +15,23 @@
 import { Buffer } from 'buffer';
 import { getAddress, isAddress, zeroAddress } from 'viem';
 
+import type { ChainKey } from './chains/keys';
+import { STELLAR_PRIVATE, isStellarAddress } from './chains/rules';
 import type { KeyStore } from './vault/keyStore';
 
-/** A public address to cash out to, on each kind of network; or a private account to pay on Solana or Starknet. */
-export type PayeeKind = 'evm' | 'solana' | 'starknet' | 'solana-private' | 'starknet-private';
-export const PAYEE_KINDS: readonly PayeeKind[] = ['evm', 'solana', 'starknet', 'solana-private', 'starknet-private'];
+/** A public address to cash out to, on each kind of network; or a private account to pay on a chain that has its own. */
+export type PayeeKind = 'evm' | ChainKey | `${ChainKey}-private`;
+export const PAYEE_KINDS: readonly PayeeKind[] = ['evm', 'solana', 'starknet', 'stellar', 'solana-private', 'starknet-private', 'stellar-private'];
 
 /** What each kind is called where kinds are listed together. */
 export const PAYEE_LABEL: Record<PayeeKind, string> = {
   evm: '0x wallet',
   solana: 'Solana',
   starknet: 'Starknet',
+  stellar: 'Stellar',
   'solana-private': 'Private account on Solana',
   'starknet-private': 'Private account on Starknet',
+  'stellar-private': 'Private account on Stellar',
 };
 
 export type SavedPayee = { kind: PayeeKind; to: string; name: string; at: number };
@@ -44,6 +48,8 @@ export function payeeAddress(kind: PayeeKind, text: string): string | null {
   const t = typeof text === 'string' ? text.trim() : '';
   if (kind === 'evm') return isAddress(t) && t.toLowerCase() !== zeroAddress ? getAddress(t) : null;
   if (kind === 'solana' || kind === 'solana-private') return BASE58.test(t) && t !== '1'.repeat(32) ? t : null;
+  if (kind === 'stellar') return isStellarAddress(t) ? t : null;
+  if (kind === 'stellar-private') return STELLAR_PRIVATE.test(t) ? t : null;
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return null;
   const n = BigInt(t);
   // Below 2^160 it is an Ethereum address put in the wrong place: no Starknet account is there.
@@ -82,7 +88,8 @@ export function oftenTo(kind: PayeeKind, sent: readonly SentTo[], skip: { own?: 
 export function lookAlike(kind: PayeeKind, text: string, known: readonly { kind: PayeeKind; to: string }[]): string | null {
   const to = payeeAddress(kind, text);
   if (!to) return null;
-  const at = kind === 'solana' || kind === 'solana-private' ? 0 : 2;
+  // Where the part that differs starts: after 0x, or the gs1. of every private address on Stellar.
+  const at = kind === 'stellar-private' ? 4 : kind === 'evm' || kind.startsWith('starknet') ? 2 : 0;
   const ends = (a: string) => `${a.slice(at, at + 4)}${a.slice(-4)}`.toLowerCase();
   const near = known.filter((k) => k.kind === kind).map((k) => payeeAddress(kind, k.to));
   if (near.includes(to)) return null;

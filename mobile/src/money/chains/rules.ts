@@ -1,5 +1,5 @@
 /**
- * The rules a payment or cash out from a Solana or Starknet private account
+ * The rules a payment or cash out from a private account on its own chain
  * follows, shared by the app (what the review shows) and the chains engine
  * (scripts/chains/entry.mjs, what is sent), so the two can't disagree. Plain
  * TypeScript, no React Native and no SDK. Checked by
@@ -70,6 +70,60 @@ export function starknetAddressProblem(v: string, own?: string): string | null {
   if (STARKNET_CONTRACTS.some((c) => sameFelt(c, t))) return "That's a contract, not an account";
   if (own && sameFelt(own, t)) return "That's your own account";
   return null;
+}
+
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+/** Whether `v` is a whole Stellar account address: G, its 32-byte key, and the check at its end (CRC-16 XModem), so a mistyped one is caught before anything is asked. */
+export function isStellarAddress(v: string): boolean {
+  if (!/^G[A-Z2-7]{55}$/.test(v)) return false;
+  const bytes: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const c of v) {
+    value = ((value << 5) | B32.indexOf(c)) & 0xffff;
+    bits += 5;
+    if (bits >= 8) bytes.push((value >>> (bits -= 8)) & 0xff);
+  }
+  let crc = 0;
+  for (const b of bytes.slice(0, 33)) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = (crc & 0x8000 ? (crc << 1) ^ 0x1021 : crc << 1) & 0xffff;
+  }
+  return bytes.length === 35 && bytes[33] === (crc & 0xff) && bytes[34] === crc >>> 8;
+}
+
+/** Why `v` can't be a Stellar address to cash out to, or null when it can. Whether the account can take USDC is the network's to say (stellar.destination). */
+export function stellarAddressProblem(v: string): string | null {
+  const t = v.trim();
+  if (!t) return 'Enter an address';
+  if (/^0x/i.test(t)) return "That's an EVM address, not a Stellar one";
+  if (/^gst?1\./.test(t)) return "That's a private address. Use Send to pay it";
+  if (/^M[A-Z2-7]{68}$/.test(t)) return "Addresses that start with M don't work here. Use one that starts with G";
+  return isStellarAddress(t) ? null : 'Not a Stellar address';
+}
+
+/** A Gloam private address on Stellar: a P-256 point and an ML-KEM key, then a check that names its vault (gloam.trade's stellarPrivate/keys). Long, so it is copied or scanned, never typed. */
+export const STELLAR_PRIVATE = /^gs1\.[\w-]{1666}\.[0-9a-f]{12}$/;
+
+/** Why `v` can't be a private address to pay on Stellar, or null when it can. The engine checks its check and its keys too. */
+export function stellarPrivateProblem(v: string, own?: string): string | null {
+  const t = v.trim();
+  if (!t) return 'Enter an address';
+  if (/^G[A-Z2-7]{55}$/.test(t)) return "That's a public Stellar address. Ask for their private one, or use Cash out";
+  if (t.startsWith('gst1.')) return "That's a testnet address";
+  if (!STELLAR_PRIVATE.test(t)) return t.startsWith('gs1.') ? "That isn't the whole address. Ask them to copy it again" : 'Not a private address on Stellar';
+  if (own && t === own) return "That's your own private address";
+  return null;
+}
+
+/** An address cut to its ends. A private one on Stellar keeps the gs1. they all start with, then the ends that tell it apart. */
+export const shortAddress = (a: string) => (/^gst?1\./.test(a) ? `${a.slice(0, a.indexOf('.') + 7)}…${a.slice(-6)}` : a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** What the Stellar vault keeps of a cash out of `amount`, rounded down as it does (gloam.trade's cashOutFee). */
+export function stellarCashOutSplit(amount: bigint, feeBps: number): { out: bigint; fee: bigint } {
+  const fee = (amount * BigInt(feeBps)) / 10_000n;
+  return { out: amount - fee, fee };
 }
 
 /** `text` ("12.5") as base units with `decimals` places, or null when it isn't an amount (or has too many places). */

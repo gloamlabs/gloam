@@ -1,9 +1,9 @@
 /**
- * Moves sent from this phone's Solana and Starknet private accounts
+ * Moves sent from this phone's private accounts on their own chains
  * (flows/ChainSendFlow), claim links made there, and claim links claimed into
  * them (flows/ChainClaimFlow), written down when they land: what the review showed,
- * where it went, its transaction and when this phone saw it land. Neither
- * network's history says who a move went to or what it cost, and neither says
+ * where it went, its transaction and when this phone saw it land. No
+ * network's history says who a move went to or what it cost, and most don't say
  * when it happened (a block's time would be asked of Gloam's node proxy, which
  * would tie this phone to its private payments). A Solana account's history
  * rows (./history) are placed by the slot clock (./solanaClock) instead; a
@@ -29,8 +29,8 @@ import { randomBytes } from '../vault/random';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
 import type { SentTo } from '../payees';
 import { outChain } from './cashOutTo';
-import type { ChainKey } from './keys';
-import { unitsText } from './rules';
+import { CHAIN_KEYS, type ChainKey } from './keys';
+import { STELLAR_PRIVATE, shortAddress, unitsText } from './rules';
 
 /** Moves kept per account, newest first, besides links nobody has used yet (those are always kept). */
 export const KEEP_MOVES = 200;
@@ -104,23 +104,25 @@ const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link']);
 const LINK: Record<ChainKey, RegExp> = {
   solana: /^https:\/\/[^\s#]+\/c#sol=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
   starknet: /^https:\/\/[^\s#]+\/c#sn=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
+  stellar: /^https:\/\/[^\s#]+\/c#xlm=[1-9A-HJ-NP-Za-km-z]{16,200}$/,
 };
 
 export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   const r = v as Partial<ChainMoveRecord> | null;
-  if (!r || r.v !== 1 || (r.chain !== 'solana' && r.chain !== 'starknet')) return false;
+  if (!r || r.v !== 1 || !CHAIN_KEYS.includes(r.chain as ChainKey)) return false;
   if (typeof r.tx !== 'string' || !r.tx || r.tx.length > 100) return false;
   if (typeof r.kind !== 'string' || !KINDS.has(r.kind)) return false;
-  if (typeof r.asset !== 'string' || !CHAIN_ASSETS[r.chain].some((a) => a.id === r.asset)) return false;
+  if (typeof r.asset !== 'string' || !CHAIN_ASSETS[r.chain as ChainKey].some((a) => a.id === r.asset)) return false;
   for (const n of [r.amount, r.got, r.fee]) if (typeof n !== 'string' || !DIGITS.test(n)) return false;
-  if (typeof r.to !== 'string' || !r.to || r.to.length > 100) return false;
+  // A private address on Stellar carries a post-quantum key, so it is long.
+  if (typeof r.to !== 'string' || !r.to || (r.to.length > 100 && !(r.chain === 'stellar' && r.kind === 'out' && STELLAR_PRIVATE.test(r.to)))) return false;
   if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at <= 0) return false;
   if (r.explorer !== null && (typeof r.explorer !== 'string' || !r.explorer.startsWith('https://'))) return false;
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
   if (r.net !== undefined && (r.chain !== 'starknet' || r.kind !== 'cashout' || !outChain(r.net))) return false;
-  if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain].test(r.link) : r.link !== undefined) return false;
+  if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
   if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
   return true;
@@ -210,7 +212,7 @@ export function recordPayee(r: ChainMoveRecord): SentTo | null {
   return null;
 }
 
-const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+const short = shortAddress;
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net'>): string {
@@ -220,6 +222,8 @@ export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'ba
     return r.chain === 'solana'
       ? 'Your private account, the address and the amount are public.'
       : 'The amount and the address are public. Which private account it came from is not.';
+  // Every private move in the Stellar vault looks the same: a payment, a link paid, a link claimed.
+  if (r.chain === 'stellar' && !r.back) return 'Stellar shows that a payment was made. Who paid, who was paid and the amount do not show.';
   if (r.kind === 'link')
     return r.chain === 'solana'
       ? "Your private account and the link's one-time account show on chain. The amount and the token do not."
@@ -261,7 +265,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     network: CHAIN_NETWORK[r.chain],
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
-      fee: fee === 0n ? 'Free' : r.chain === 'solana' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
+      fee: fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
       got: `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
       explorer: r.explorer,
       sees: seenBy(r),

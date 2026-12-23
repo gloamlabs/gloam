@@ -76,6 +76,19 @@ stops('a request', readChainScan('solana', 'https://www.gloam.trade/r#a8Kd93LmQ2
 stops('a name', readChainScan('starknet', '@duke_01'), /main balance/);
 stops('a gloam address', readChainScan('solana', tag), /main balance/);
 stops('a website', readChainScan('solana', 'https://example.com/menu'), /isn't an address/);
+// Stellar: a wallet's code, a private address, and the link its code holds
+const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const gs1 = `gs1.${'Ab3_-'.repeat(334).slice(0, 1666)}.0123456789ab`;
+const asked = `https://www.gloam.trade/app/vault?tab=move&mode=pay#xlmreq=${'7'.repeat(3100)}`;
+goes('stellar: a plain address', readChainScan('stellar', ` ${G} `), G);
+goes('stellar: a private address', readChainScan('stellar', gs1), gs1);
+goes('stellar: a payment uri', readChainScan('stellar', `web+stellar:pay?destination=${G}&amount=5`), G);
+goes('stellar: a payment link is the sheet to read', readChainScan('stellar', asked), asked);
+stops('stellar: a code that needs a memo', readChainScan('stellar', `web+stellar:pay?destination=${G}&memo=12345`), /needs a memo/);
+stops('stellar: a transaction to sign is not an address', readChainScan('stellar', 'web+stellar:tx?xdr=AAAA'), /isn't an address/);
+stops('stellar: a gloam address', readChainScan('stellar', tag), /main balance, not from Stellar/);
+stops('solana: a Stellar payment link', readChainScan('solana', asked), /private account on Stellar/);
+
 // The sheet itself refuses an address of the wrong kind, so it is filled in and named there.
 goes('an EVM address on Solana is left to the sheet', readChainScan('solana', evm), evm);
 

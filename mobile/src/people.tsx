@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { useChains } from '@/money/chains/ChainsProvider';
+import { shortAddress } from '@/money/chains/rules';
 import { savedPayeesIn, withPayee, withoutPayee, type PayeeKind, type SavedPayee, type SentTo } from '@/money/payees';
 import { savedPayeeStore } from '@/money/walletKeyStore';
 import { useSession } from '@/session';
@@ -164,6 +165,5 @@ export function usePeople() {
 /** An address shown short: 0x7a3f…c21e. An @name as it is. */
 export function personLabel(to: string) {
   const v = to.trim();
-  if (v.startsWith('@')) return v;
-  return v.length > 14 ? `${v.slice(0, 6)}…${v.slice(-4)}` : v;
+  return v.startsWith('@') ? v : shortAddress(v);
 }

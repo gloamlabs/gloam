@@ -6,17 +6,20 @@ import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { WHAT_SHOWS, type Where } from '@/data/whatShows';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { usePalette } from '@/theme';
 
 /** Settings, How privacy works: what each action shows on the chain, and what it hides. */
 export function WhatShowsTray({ onClose, start = 'vaults' }: { onClose: () => void; start?: Where }) {
   const p = usePalette();
-  const [where, setWhere] = useState<Where>(start);
+  const { open } = useChains();
+  const shown = (Object.keys(WHAT_SHOWS) as Where[]).filter((w) => w === 'vaults' || open.includes(w));
+  const [where, setWhere] = useState<Where>(shown.includes(start) ? start : 'vaults');
   const { rows, note } = WHAT_SHOWS[where];
   return (
     <Tray title="What the chain shows" stepKey="what-shows" onClose={onClose}>
       <View style={{ paddingTop: 18, gap: 18 }}>
-        <Segmented value={where} onChange={setWhere} options={(Object.keys(WHAT_SHOWS) as Where[]).map((value) => ({ value, label: WHAT_SHOWS[value].label }))} />
+        <Segmented value={where} onChange={setWhere} options={shown.map((value) => ({ value, label: WHAT_SHOWS[value].label }))} />
         <View>
           {rows.map((r, i) => (
             <View

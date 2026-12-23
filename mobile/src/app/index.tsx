@@ -43,7 +43,7 @@ import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
-import { CHAIN_ASSETS } from '@/money/chains/assets';
+import { CHAIN_ASSETS, chainNamed } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
 import { MoveFlow } from '@/flows/MoveFlow';
@@ -79,8 +79,8 @@ export default function Home() {
   // Kept in the session, so it holds across tabs and Receive, Add and Send start on it.
   const net = session.view;
   const chains = useChains();
-  // Home on Solana or Starknet: Send and Cash out go from that chain's account, never from a vault elsewhere.
-  const chainView = net === 'Solana' ? 'solana' : net === 'Starknet' ? 'starknet' : null;
+  // Home on a chain with accounts of its own (Solana, Starknet, Stellar): Send and Cash out go from that chain's account, never from a vault elsewhere.
+  const chainView = chainNamed(net);
   const [chainMove, setChainMove] = useState<{ account: ChainAccount; mode: ChainSendMode } | null>(null);
   const startMove = (mode: ChainSendMode) => {
     if (!chainView) return setOpen(mode);
@@ -424,7 +424,7 @@ export default function Home() {
             </T>}
             {canUse && <View style={{ marginTop: 14 }}>
               {chainView ? (
-                // Adding on Solana or Starknet goes to that chain's account, never a Base or Ethereum deposit.
+                // Adding on such a chain goes to that chain's account, never a Base or Ethereum deposit.
                 <Button label="Receive" kind="secondary" onPress={startReceive} />
               ) : (
                 <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />

@@ -28,4 +28,7 @@ assert.match(row('solana', 'Send').public!, /private account and theirs/);
 assert.equal(row('solana', 'Cash out').hidden, undefined);
 assert.match(row('starknet', 'Send').public!, /first time/);
 assert.match(WHAT_SHOWS.starknet.note, /auditor key/);
-console.log('what shows: 3 networks checked');
+// Stellar shows that a payment happened, and its sender can take it back at first.
+assert.match(row('stellar', 'Send').public!, /a payment was made/);
+assert.match(WHAT_SHOWS.stellar.note, /take it back until you accept/);
+console.log('what shows: 4 networks checked');

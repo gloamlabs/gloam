@@ -6,6 +6,9 @@
  */
 import { isAddress } from 'viem';
 
+import { CHAIN_NETWORK } from './chains/assets';
+import type { ChainKey } from './chains/keys';
+
 export type Scanned =
   /** gloam.trade/r#...: someone asking to be paid. */
   | { kind: 'request'; text: string }
@@ -60,17 +63,35 @@ function fromStarknetUri(t: string): string | null {
 }
 
 /**
- * A code scanned on the Solana or Starknet send sheet: the address to fill in, or why it isn't one.
+ * SEP-7: web+stellar:pay?destination=... A code that asks for a memo (an exchange's
+ * deposit code does) can't be paid by a cash out, which carries none: the money
+ * would arrive with no name on it.
+ */
+function fromStellarUri(t: string): { to: string } | { problem: string } {
+  const m = /^web\+stellar:pay\?(.*)$/i.exec(t);
+  const params = new URLSearchParams(m?.[1] ?? '');
+  const to = params.get('destination');
+  if (!to) return { problem: "That code isn't an address." };
+  if (params.get('memo')) return { problem: "That code needs a memo, as exchanges' do, and a cash out can't carry one. Cash out to your own wallet, then send it on." };
+  return { to };
+}
+
+/**
+ * A code scanned on a Solana, Starknet or Stellar send sheet: the address to fill in, or why it isn't one.
  * `lands` is the 0x network a Starknet cash out goes to (null: Starknet), and `dests` the ones it could.
  * The sheet's own checks still apply to what comes back.
  */
 export function readChainScan(
-  chain: 'solana' | 'starknet',
+  chain: ChainKey,
   raw: string,
   lands: { chainId: number; name: string } | null = null,
   dests: readonly { chainId: number; name: string }[] = [],
 ): { to: string } | { problem: string } {
   const t = raw.trim();
+  if (/^web\+stellar:/i.test(t)) return fromStellarUri(t);
+  // A Stellar payment link: the sheet reads who it is for (stellar.readRequest).
+  if (/#xlmreq=/.test(t)) return chain === 'stellar' ? { to: t } : { problem: 'That code is for a private account on Stellar.' };
+  if (/^gst?1\./.test(t) || /^[GM][A-Z2-7]{55,68}$/.test(t)) return { to: t };
   if (/^starknet:/i.test(t)) {
     const to = fromStarknetUri(t);
     return to ? { to } : { problem: "That code isn't an address." };
@@ -79,14 +100,14 @@ export function readChainScan(
   const s = readScanned(t);
   if (s.kind === 'claim') return { problem: "That's a claim link. Open it from Receive, under Claim a link." };
   if (s.kind === 'request' || (s.kind === 'to' && /^(@|gloamr)/.test(s.text))) {
-    return { problem: `That one is paid from your main balance, not from ${chain === 'solana' ? 'Solana' : 'Starknet'}.` };
+    return { problem: `That one is paid from your main balance, not from ${CHAIN_NETWORK[chain]}.` };
   }
   if (s.kind !== 'to') return { problem: "That code isn't an address." };
   if (s.chainId && s.chainId !== lands?.chainId) {
     // An exchange's code can name its network. Paying that address on another one can lose the money.
     const named = dests.find((d) => d.chainId === s.chainId);
     if (named) return { problem: `That code is for ${named.name}. Pick it under Lands on, then scan again.` };
-    return { problem: `That code is for another network, not ${lands?.name ?? (chain === 'solana' ? 'Solana' : 'Starknet')}.` };
+    return { problem: `That code is for another network, not ${lands?.name ?? CHAIN_NETWORK[chain]}.` };
   }
   return { to: s.text };
 }

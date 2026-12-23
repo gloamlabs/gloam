@@ -10,6 +10,7 @@ import { holdings } from '@/data/mock';
 import { WEB_TOOLS } from '@/data/flags';
 import { MONEY_LIVE } from '@/data/mode';
 import { networkNamed } from '@/data/networks';
+import { chainNamed } from '@/money/chains/assets';
 import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { PQ_COPY } from '@/money/pq';
@@ -95,8 +96,8 @@ export function BalanceTray({
   const p = usePalette();
   const all = useRows();
   const rows = network ? all.filter((r) => r.network === network) : all;
-  // Swaps and balance proofs run on the vault networks, never from a Solana or Starknet account.
-  const vaultNet = network !== 'Solana' && network !== 'Starknet';
+  // Swaps and balance proofs run on the vault networks, never from an account on a chain of its own.
+  const vaultNet = !network || !chainNamed(network);
   const current = rows.filter((r) => !r.old);
   const old = rows.filter((r) => r.old);
   const { swapCoins, proveFunds } = useMoney();

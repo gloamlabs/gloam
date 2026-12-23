@@ -12,6 +12,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Elapsed, Orbit } from '@/components/Loaders';
 import { Seal } from '@/components/Sealing';
 import { NETWORKS } from '@/data/networks';
+import { OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
 import { STABLES_ONLY } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { BridgeInFlow } from '@/flows/BridgeIn';
@@ -35,7 +36,11 @@ import { usePalette } from '@/theme';
 type Step = 'choose' | 'own' | 'wallet' | 'exchange' | 'network' | 'chain' | 'bridge' | 'tracking';
 type Chain = { name: string; logo: number; asset: string };
 
-const HOME: Chain[] = NETWORKS;
+/** Every network Gloam is open on (Stellar only once it is). */
+const HOME: Chain[] = NETWORKS.filter((n) => {
+  const chain = chainNamed(n.name);
+  return !chain || OPEN_CHAINS.includes(chain);
+});
 
 /** Chains Gloam doesn't live on. Money from these is bridged in, then made private. */
 const AWAY_ALL: Chain[] = [
@@ -130,7 +135,7 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
           <Option
             icon="wallet"
             title="From a wallet"
-            sub={`Stablecoins on ${NETWORKS.length} networks`}
+            sub={`Stablecoins on ${HOME.length} networks`}
             onPress={() => {
               setFrom('wallet');
               setStep('wallet');
