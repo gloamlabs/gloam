@@ -553,7 +553,7 @@ pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promise<PqWasmBackend>
 pqProver({ backend, circuit, load }): PqProve   // a Prover with publicSignals always set
   // circuit: "shield" | "transfer" | "unshield"
   // load: () => Promise<{ blob: Uint8Array; wasm: Uint8Array }>  (.pqc blob + witness generator)
-PQ_ARTIFACTS          // pq/pq_prover.wasm and pq/<circuit>.pqc, each with its SHA-256
+PQ_ARTIFACTS          // versioned prover and pq/<circuit>.pqc, each with its SHA-256
 PQ_PROOF_MAX_BYTES    // 256 KB: a larger proof is refused
 
 // Groth16: the old vaults and the Groth16 testnets

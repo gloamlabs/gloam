@@ -1,15 +1,19 @@
 //! BN254 scalar field helpers: 32-byte big-endian words, canonical decoding, small utilities.
 
-use ark_ff::{AdditiveGroup, BigInteger, Field, One, PrimeField, Zero};
+use ark_ff::{AdditiveGroup, Field, One, PrimeField, Zero};
 
 pub type F = ark_bn254::Fr;
 pub type Word = [u8; 32];
 
 /// Field element as a 32-byte big-endian word.
 pub fn to_word(x: &F) -> Word {
-    let bytes = x.into_bigint().to_bytes_be();
+    // Write the four limbs straight into the fixed-width output. This
+    // runs once per encoded cell and needs no temporary heap allocation.
+    let limbs = x.into_bigint().0;
     let mut w = [0u8; 32];
-    w[32 - bytes.len()..].copy_from_slice(&bytes);
+    for (dst, limb) in w.chunks_exact_mut(8).zip(limbs.iter().rev()) {
+        dst.copy_from_slice(&limb.to_be_bytes());
+    }
     w
 }
 
@@ -98,6 +102,14 @@ mod tests {
         p[31] += 1;
         assert_eq!(from_word(&p), None);
         assert_eq!(from_word(&[0xffu8; 32]), None);
+    }
+
+    #[test]
+    fn words_match_arkworks_big_endian() {
+        use ark_ff::BigInteger;
+        for x in [F::zero(), F::one(), F::from(u64::MAX), -F::one(), -F::from(123456789u64)] {
+            assert_eq!(to_word(&x).as_slice(), x.into_bigint().to_bytes_be());
+        }
     }
 
     #[test]

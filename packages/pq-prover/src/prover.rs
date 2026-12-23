@@ -143,14 +143,10 @@ pub fn prove(c: &Circuit, witness: &[F], seed: [u8; 32]) -> Result<Vec<u8>, Erro
 
     // encode
     let domain = Radix2EvaluationDomain::<F>::new(n).ok_or(Error::Internal("domain"))?;
-    let enc: Vec<Vec<F>> = polys
-        .iter()
-        .map(|row| {
-            let mut c = row.clone();
-            c.resize(n, F::zero());
-            domain.fft(&c)
-        })
-        .collect();
+    // ark-poly pads coefficients to the domain internally. Pass the
+    // actual length so it can select its degree-aware FFT and avoid
+    // cloning an entire zero-padded domain for every row.
+    let enc: Vec<Vec<F>> = polys.iter().map(|row| domain.fft(row)).collect();
     let mut salts: Vec<Word> = Vec::with_capacity(n);
     let mut leaves: Vec<Word> = Vec::with_capacity(n);
     let mut colbuf: Vec<Word> = vec![[0u8; 32]; rows_n];
