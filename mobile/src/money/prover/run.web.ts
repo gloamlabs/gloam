@@ -2,11 +2,11 @@ import { ENGINE_SOURCE } from './engine.generated';
 import { RUNNER } from './page';
 import { SNARKJS_SOURCE } from './snarkjs.generated';
 import { askVault, type VaultQuestion } from './vaultAsk';
-import type { EngineAnswer, EngineRequest, ProveFile, ProveOutput, ProveRequest } from './types';
+import type { EngineAnswer, EngineRequest, PqFileSet, ProveFile, ProveOutput, ProveRequest } from './types';
 
 type PageWindow = Window & {
   gloamProve?: (req: ProveRequest) => Promise<ProveOutput>;
-  gloamWarm?: (files: ProveFile[]) => Promise<{ loaded: number }>;
+  gloamWarm?: (files: ProveFile[], transfer?: PqFileSet['transfer']) => Promise<{ loaded: number }>;
   gloamEngine?: { handle: (req: EngineRequest) => Promise<unknown> };
   gloamVault?: (q: VaultQuestion) => Promise<boolean>;
 };
@@ -29,6 +29,6 @@ export async function run(req: ProveRequest): Promise<ProveOutput> {
 }
 
 export async function ask<R extends EngineRequest>(req: R): Promise<EngineAnswer[R['op']]> {
-  if (req.op === 'warm') return (await load().gloamWarm!(req.files)) as EngineAnswer[R['op']];
+  if (req.op === 'warm') return (await load().gloamWarm!(req.files, req.transfer)) as EngineAnswer[R['op']];
   return (await load().gloamEngine!.handle(req)) as EngineAnswer[R['op']];
 }

@@ -7,7 +7,7 @@ import { createPaymentRunStore, resumePaymentRun, unfinished, type PaymentRun, t
 import { asyncStorage, markNote } from './vault/notes';
 import { keyStore } from './vault/keyStore';
 import { randomBytes, type PhoneNote } from './vault/seal';
-import { classifyRecipient, resolvePayee, needsSecuring, planSend, keepNote, maybeSent, postMemo, mustSend, relayServer, saveFirst, show, waitLanded, type SendPlan, type SpendDeps } from './spend';
+import { classifyRecipient, resolvePayee, needsSecuring, planSend, planSendParts, keepNote, maybeSent, postMemo, mustSend, relayServer, saveFirst, show, waitLanded, type SendPlan, type SpendDeps } from './spend';
 import { MONEY_NETWORKS } from './config';
 import { MEMO_HISTORY_RANGES, scanMemoHistory } from './memoHistory';
 
@@ -21,19 +21,27 @@ export async function planPrivateSend(p: Parameters<typeof planSend>[0]): Promis
   const candidates = p.notes.filter(n => n.chainId === p.net.chainId && n.pool.toLowerCase() === p.net.pool.toLowerCase()
     && n.asset.toLowerCase() === p.token.address.toLowerCase() && spendable(n) && !n.sweepPending && !needsSecuring(n));
   // Money spent on another device can still be listed here: the vault says which, before any is picked.
-  const gone = await (p.spent ?? spentOnChain)(p.net, candidates);
+  const recipient = classifyRecipient(p.to);
+  // Resolve a name once while the vault checks the notes. Every part
+  // uses that same resolved address, including a single covering note.
+  const [gone, resolved] = await Promise.all([
+    (p.spent ?? spentOnChain)(p.net, candidates),
+    recipient.kind === 'name' ? resolvePayee(recipient, p.read) : null,
+  ]);
   const spent = async (_net: unknown, notes: PhoneNote[]) => new Set(notes.filter(n => gone.has(n.id)).map(n => n.id));
   const chosen = planMultiNotePayment(candidates.filter(n => !gone.has(n.id)), { asset: p.token.address, amount: p.amountWei });
-  if (chosen.kind === 'single') return planSend({ ...p, notes: [chosen.parts[0].note], spent });
+  if (chosen.kind === 'single') {
+    const plan = await planSend({ ...p, to: resolved?.tag ?? p.to, notes: [chosen.parts[0].note], spent });
+    return resolved ? { ...plan, payee: resolved } : plan;
+  }
   if (chosen.kind === 'short') throw new Error(`Not enough private ${p.token.symbol} on ${p.net.name}.`);
   if (chosen.kind === 'too_many') throw new Error(`One send can take up to ${show(chosen.most, p.token)} ${p.token.symbol} from this balance. Send the rest after.`);
-  const payee = await resolvePayee(classifyRecipient(p.to), p.read);
+  const payee = resolved ?? await resolvePayee(recipient, p.read);
   const runId = Array.from(randomBytes(16), b => b.toString(16).padStart(2, '0')).join('');
-  const parts: SendPlan[] = [];
-  for (const [index, part] of chosen.parts.entries()) {
-    parts.push(await planSend({ ...p, notes: [part.note], spent, to: payee.tag, amountWei: part.amount,
-      part: { id: runId.slice(0, 8), index: index + 1, count: chosen.parts.length } }));
-  }
+  const parts = await planSendParts(chosen.parts.map((part, index) => ({
+    ...p, notes: [part.note], spent, to: payee.tag, amountWei: part.amount,
+    part: { id: runId.slice(0, 8), index: index + 1, count: chosen.parts.length },
+  })));
   return { net: p.net, token: p.token, amountWei: p.amountWei, payee, owner: p.owner, link: null, runId, parts,
     dryRun: parts.find(x => !x.dryRun.ok)?.dryRun ?? { ok: true, detail: null } };
 }

@@ -67,6 +67,7 @@ export const engine = {
   warm: (opts: { old?: boolean } = {}) =>
     ask({
       op: 'warm',
+      transfer: PQ_CIRCUITS.transfer,
       files: [
         PQ_CIRCUITS.shield.prover,
         PQ_CIRCUITS.shield.blob,

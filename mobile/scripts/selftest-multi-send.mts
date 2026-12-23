@@ -54,6 +54,52 @@ await test('planner pins original notes, one recipient resolution and part metad
   assert.deepEqual(parts, [{ id: p.runId.slice(0, 8), index: 1, count: 2 }, { id: p.runId.slice(0, 8), index: 2, count: 2 }]);
   assert.equal(p.payee.label, '@alice');
 });
+await test('name and spent reads overlap, and the name stays pinned for a single payment', async () => {
+  let started = false;
+  let lookups = 0;
+  const result = await planPrivateSend({ notes: [input(1)], net, token, amountWei: 2n, to: '@alice',
+    owner, engine: fakeEngine, client: fakeClient,
+    spent: async () => { await Promise.resolve(); assert.ok(started); return new Set(); },
+    read: async name => { started = true; lookups++; return { name, tag: recipient.tag, holder: owner, expires: 0 }; } });
+  assert.equal(lookups, 1);
+  assert.equal(result.payee.tag, recipient.tag);
+  assert.equal(result.payee.label, '@alice');
+});
+
+await test('the next proof overlaps simulation but never another proof, and a failed simulation stays failed', async () => {
+  let proving = false;
+  let made = 0;
+  let calls = 0;
+  let release!: () => void;
+  const first = new Promise<void>(r => { release = r; });
+  const deadline = setTimeout(() => assert.fail('second proof never started during simulation'), 5000);
+  const engine: SpendEngine = { ...fakeEngine, proveSend: async (...args) => {
+    assert.equal(proving, false);
+    proving = true;
+    if (++made === 2) {
+      assert.equal(calls, 1);
+      clearTimeout(deadline);
+      release();
+    }
+    const proof = await fakeEngine.proveSend(...args);
+    proving = false;
+    return proof;
+  } };
+  const client = { call: async () => {
+    if (++calls === 1) {
+      await first;
+      throw new Error('simulation refused');
+    }
+    return { data: '0x' };
+  } } as unknown as PublicClient;
+  const result = await planPrivateSend({ notes: [input(1), input(2, 3)], net, token, amountWei: 6n,
+    to: recipient.tag, owner, engine, client, spent: async () => new Set() });
+  assert.ok(isMultiSend(result));
+  assert.equal(calls, 2);
+  assert.deepEqual(result.parts.map(x => x.dryRun.ok), [false, true]);
+  assert.equal(result.dryRun.ok, false);
+});
+
 await test('a single covering note uses the ordinary send path', async () => {
   const p = await planPrivateSend({ notes: [input(1)], net, token, amountWei: 2n, to: recipient.tag, owner, engine: fakeEngine, client: fakeClient, spent: async () => new Set() });
   assert.equal(isMultiSend(p), false);

@@ -80,8 +80,11 @@ export const RUNNER = `
   }
   // The money engine proves post-quantum from the same checked files (scripts/engine/entry.mjs pqProverFor).
   window.gloamLoad = load;
-  window.gloamWarm = function (list) {
-    return Promise.all(list.map(load)).then(function () { return { loaded: list.length }; });
+  window.gloamWarm = function (list, transfer) {
+    // Give the first payment priority over other downloads. The engine and
+    // the ordinary loader share the same checked, retryable file promises.
+    var start = transfer ? window.gloamEngine.prepareTransfer(transfer) : null;
+    return Promise.all([start].concat(list.map(load))).then(function () { return { loaded: list.length }; });
   };
   window.gloamProve = function (req) {
     var t0 = performance.now();
@@ -131,7 +134,7 @@ export const BRIDGE = `
 window.gloamRun = function (id, req) {
   var p;
   try {
-    p = req && req.op === 'warm' ? window.gloamWarm(req.files) : req && req.op ? window.gloamEngine.handle(req) : window.gloamProve(req);
+    p = req && req.op === 'warm' ? window.gloamWarm(req.files, req.transfer) : req && req.op ? window.gloamEngine.handle(req) : window.gloamProve(req);
   } catch (e) {
     p = Promise.reject(e);
   }

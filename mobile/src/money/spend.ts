@@ -371,7 +371,7 @@ export type SendPlan = {
   dryRun: DryRun;
 };
 
-export async function planSend(p: {
+type SendInput = {
   notes: PhoneNote[];
   net: MoneyNetwork;
   token: MoneyToken;
@@ -385,15 +385,42 @@ export async function planSend(p: {
   read?: (name: string) => Promise<NameRecord | null | 'failed'>;
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   now?: number;
-}): Promise<SendPlan> {
+};
+
+async function prepareSend(p: SendInput) {
   privateSendHere(p.net);
-  const payee = await resolvePayee(classifyRecipient(p.to), p.read);
-  const spends = await pickNote(p.notes, p.net, p.token, p.amountWei, p.spent);
+  const recipient = classifyRecipient(p.to);
+  const choose = () => pickNote(p.notes, p.net, p.token, p.amountWei, p.spent);
+  // Only a name requires a remote lookup. Reject malformed recipients
+  // locally before requesting any wallet reads.
+  const [payee, spends] = recipient.kind === 'name'
+    ? await Promise.all([resolvePayee(recipient, p.read), choose()])
+    : [await resolvePayee(recipient, p.read), await choose()] as const;
   const proof = await p.engine.proveSend(poolOf(p.net), 'pay', spendNoteOf(spends), { amountPayWei: p.amountWei, tag: payee.tag, payNote: p.payNote, part: p.part });
   const client = p.client ?? clientFor(p.net);
   const now = p.now ?? Date.now();
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
-  return { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner, dryRun: await dryRun(client, p.net.pool, proof.relay) };
+  const plan = { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner };
+  return { plan, check: dryRun(client, p.net.pool, proof.relay) };
+}
+
+export async function planSend(p: SendInput): Promise<SendPlan> {
+  const { plan, check } = await prepareSend(p);
+  return { ...plan, dryRun: await check };
+}
+
+/** One proof at a time on the phone. While the RPC simulates it, prepare
+ * the next part. Preserve order and wait for every result before review. */
+export async function planSendParts(inputs: SendInput[]): Promise<SendPlan[]> {
+  const parts: SendPlan[] = [];
+  let previous: Awaited<ReturnType<typeof prepareSend>> | undefined;
+  for (const input of inputs) {
+    const current = await prepareSend(input);
+    if (previous) parts.push({ ...previous.plan, dryRun: await previous.check });
+    previous = current;
+  }
+  if (previous) parts.push({ ...previous.plan, dryRun: await previous.check });
+  return parts;
 }
 
 /**

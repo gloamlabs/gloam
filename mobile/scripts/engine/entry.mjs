@@ -167,6 +167,17 @@ async function pqBackendOf(proverFile) {
   return pqBackend;
 }
 
+// Only public files are prepared here. The note and its path stay out of
+// warm-up. No proof, witness or randomness is reused between sends.
+async function prepareTransfer(files) {
+  const [backend, blob] = await Promise.all([
+    pqBackendOf(files.prover),
+    window.gloamLoad(files.blob),
+    window.gloamLoad(files.wasm),
+  ]);
+  await backend.loadCircuit('transfer', blob);
+}
+
 const newTiming = () => ({ loadMs: 0, proveMs: 0, pq: 0, proofBytes: 0, wasmBytes: 0 });
 /** What a proof cost, as the app shows it: files, proving, and for a post-quantum proof its size and the memory it took. */
 const timingOut = (t) => ({ loadMs: t.loadMs, proveMs: t.proveMs, ...(t.pq ? { pq: { proofs: t.pq, proofBytes: t.proofBytes, wasmBytes: t.wasmBytes } } : {}) });
@@ -404,7 +415,12 @@ async function proveSend(req) {
   if (req.part) need(tag && !req.asLink && paymentPartText(req.part), 'payment part');
   const timing = newTiming();
   const prove = vaultProver(req, 'transfer', req.files, timing);
-  const path = await pathFor(req, note.commitment);
+  // A send can arrive before the background warm-up runs, or after the
+  // WebView has restarted. Overlap setup with the read-only vault lookup.
+  const [path] = await Promise.all([
+    pathFor(req, note.commitment),
+    req.proofSystem === 'pq' ? prepareTransfer(req.pq.transfer) : undefined,
+  ]);
   const intent = await buildPrivateSendIntent({
     secretHex: note.secret,
     amountInWei: amountIn,
@@ -1194,6 +1210,7 @@ const OPS = {
 };
 
 window.gloamEngine = {
+  prepareTransfer,
   version: SDK_VERSION,
   handle(req) {
     const op = req && OPS[req.op];

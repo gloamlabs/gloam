@@ -650,13 +650,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   // for them: the post-quantum ones (about 7 MB), and the old vault's (about 7 MB more) only with money left there.
   useEffect(() => {
     if (state.status !== 'ready' || warmed.current) return;
-    warmed.current = true;
     const t = setTimeout(() => {
+      // A cancelled timer must leave the next ready state free to retry.
+      warmed.current = true;
       const old = allNotes.current.some((n) => spendable(n) && networkOfNote(n)?.vault === 'old');
       engine.warm({ old }).catch(() => {
         warmed.current = false;
       });
-    }, 4_000);
+    }, 1_000);
     return () => clearTimeout(t);
   }, [state.status]);
 
