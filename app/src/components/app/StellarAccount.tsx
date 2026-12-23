@@ -39,9 +39,10 @@ import type { StellarPayrollStore } from "@/lib/stellarPrivate/payrollStore";
 import { useStellarSession } from "@/lib/stellarSession";
 import type { Balances } from "@/lib/stellarWallet";
 import type { WaitShape } from "@/lib/waitProgress";
+import { useStellarBridge, type Onward, type StellarBridge } from "./useStellarBridge";
 
 export type StellarOpener = { first: string; seed: (index: number) => Promise<Uint8Array> };
-export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh" | "payroll";
+export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh" | "payroll" | "bringin" | "onway";
 export type StellarTask = WaitShape & { kind: StellarTaskKind };
 
 /** USDC, the one asset the app moves on Stellar (mainnet's vault lists nothing else). */
@@ -109,6 +110,8 @@ type StellarCtx = {
   accept(note: Note): Promise<StellarDone | null>;
   /** Payroll, once the account is open. */
   payroll: StellarPayrollEngine | null;
+  /** USDC to and from other networks. */
+  bridge: StellarBridge;
   close(): void;
 };
 /** A move that landed. No hash when the vault shows it and its transaction isn't known. */
@@ -165,6 +168,8 @@ function words(e: unknown, WalletError: typeof import("@/lib/stellarWallet").Wal
 
 const PROOF = "Making the proof on this device";
 const WAIT = "Waiting for Stellar";
+/** A deposit's three steps, from the wallet `f`. */
+const shieldSteps = (f: StellarFunding | null) => [PROOF, f?.kind === "Freighter" ? "Confirm in Freighter" : "Sending", WAIT];
 /** Which of a move's own three steps the engine's words are about (lib/stellarPrivate/flow progress). */
 function phaseOf(label: string): 0 | 1 | 2 {
   if (/^Waiting|went through/.test(label)) return 2;
@@ -172,6 +177,7 @@ function phaseOf(label: string): 0 | 1 | 2 {
   return 0;
 }
 
+const landed = async (hash: string | null): Promise<StellarDone> => ({ hash });
 const total = (notes: readonly Note[]) => notes.reduce((sum, n) => sum + n.amount, 0n);
 
 export function StellarAccountProvider({ children }: { children: ReactNode }) {
@@ -483,36 +489,39 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     })) === true;
   }, [open, funding, run, read, readFunds]);
 
+  /** One deposit from `f`, landed. */
+  const shield = useCallback(async (o: Open, f: StellarFunding, amount: bigint, step: (at: number) => void) => {
+    const screened = await fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ stellar: f.address }) })
+      .then((r) => r.json() as Promise<{ allowed?: boolean }>).catch(() => null);
+    const [flow] = await parts();
+    const { WalletError } = await import("@/lib/stellarWallet");
+    // Asked again by the node route before a deposit is passed on, so a lost answer here can wait.
+    if (screened?.allowed === false) throw new WalletError(SCREEN_BLOCKED_MESSAGE);
+    const req: Request = { ...(await request(o, { kind: "shield", symbol: SYMBOL, amount }, (label) => step(phaseOf(label)))), from: f.address };
+    return f.kind === "Gloam" && session ? session.pay(req) : flow.execute(req, freighter.current?.sign ?? null);
+  }, [session, request]);
+
   const add = useCallback(async (amount: bigint) => {
     const o = open, f = funding;
     if (!o || !f || !vault) return null;
-    const hash = await run("add", [PROOF, f.kind === "Freighter" ? "Confirm in Freighter" : "Sending", WAIT], async (step) => {
-      const screened = await fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ stellar: f.address }) })
-        .then((r) => r.json() as Promise<{ allowed?: boolean }>).catch(() => null);
-      const [flow] = await parts();
-      const { WalletError } = await import("@/lib/stellarWallet");
-      // Asked again by the node route before a deposit is passed on, so a lost answer here can wait.
-      if (screened?.allowed === false) throw new WalletError(SCREEN_BLOCKED_MESSAGE);
-      const req: Request = { ...(await request(o, { kind: "shield", symbol: SYMBOL, amount }, (label) => step(phaseOf(label)))), from: f.address };
-      return f.kind === "Gloam" && session ? session.pay(req) : flow.execute(req, freighter.current?.sign ?? null);
-    });
+    const hash = await run("add", shieldSteps(f), (step) => shield(o, f, amount, step));
     // Behind the result, whether it went through or not: a deposit whose answer was lost may still have landed.
     void read(o).catch(() => {});
     void readFunds(f.address).catch(() => {});
     void parts().then(([flow]) => flow.depositLimit(vault, SYMBOL)).then(setMaxAdd, () => {});
     return hash;
-  }, [open, funding, vault, session, run, request, read, readFunds]);
+  }, [open, funding, vault, run, shield, read, readFunds]);
 
-  const move = useCallback(async (kind: "pay" | "cashout", make: (feeBps: number) => import("@/lib/stellarPrivate/moves").Move): Promise<StellarDone | null> => {
+  const move = useCallback(async <T,>(kind: "pay" | "cashout", make: (feeBps: number, o: Open) => Promise<Onward<T>>): Promise<T | null> => {
     const o = open;
     if (!o || !vault) return null;
-    const done = await run<StellarDone>(kind, [PROOF, "Sending privately", WAIT], async (step, name) => {
+    const done = await run<T>(kind, [PROOF, "Sending privately", WAIT], async (step, name) => {
       const [[flow], moves] = await Promise.all([parts(), import("@/lib/stellarPrivate/moves")]);
-      const what = make(feeBps ?? (await flow.cashOutFeeBps(vault)));
+      const { move: what, last: own, more = [], after } = await make(feeBps ?? (await flow.cashOutFeeBps(vault)), o);
       const notes = (await flow.statement(o.keys, o.stop.signal)).notes;
       // Each move before the one that pays is proved, sent and waited for too: three steps of the bar.
       const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind) ?? 0);
-      name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT]);
+      name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT, ...more]);
       let ready = 0;
       const engine: MoveEngine = {
         symbol: SYMBOL,
@@ -521,19 +530,21 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
         run: async (intent) => {
           const last = intent.kind !== "arrange";
           let sent = false;
-          const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last; });
-          return flow.execute(req, null);
+          // One that goes on to another network isn't "Sent" until it has.
+          const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last && !own; });
+          return flow.execute(last && own ? { ...req, ...own() } : req, null);
         },
       };
       const hash = await moves.makeMove(engine, what, (n) => { ready = 3 * n; step(ready); });
-      return { hash };
+      return after(hash, (at, detail, sent) => step(before + 3 + at, detail, sent));
     });
     void read(o).catch(() => {});
     return done;
   }, [open, vault, asset, feeBps, run, request, read]);
 
-  const pay = useCallback((tag: string, amount: bigint) => move("pay", () => ({ kind: "pay", tag, amount })), [move]);
-  const cashOut = useCallback((to: string, amount: bigint) => move("cashout", (bps) => ({ kind: "cash", to, amount, feeBps: bps })), [move]);
+  const pay = useCallback((tag: string, amount: bigint) => move("pay", async () => ({ move: { kind: "pay", tag, amount }, after: landed })), [move]);
+  const cashOut = useCallback((to: string, amount: bigint) => move("cashout", async (bps) => ({ move: { kind: "cash", to, amount, feeBps: bps }, after: landed })), [move]);
+  const bridge = useStellarBridge<StellarFunding>({ on, vault, open, view, funding, run, move, shield, shieldSteps, read, readFunds });
 
   const accept = useCallback(async (note: Note) => {
     const o = open;
@@ -615,10 +626,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       incoming: view?.incoming.filter(mine) ?? [],
       activity: view ? view.activity.filter(mine) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, bridge, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, bridge, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

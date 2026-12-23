@@ -15,7 +15,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeFunctionData, erc20Abi, parseAbi, type Address } from "viem";
 import { useConfig, useReadContract } from "wagmi";
 import { useAppAccount } from "@/lib/demo";
-import { chainLogoSrc } from "@/lib/chainLogo";
 import type { GloamChainId } from "@/lib/networks";
 import { payRelayTxs, wagmiPayActions, walletPaysAcrossChains } from "@/lib/relayWalletPay";
 import { displayAmount, displayAmountText } from "@/lib/amountShort";
@@ -23,9 +22,9 @@ import { CCTP_SOURCES, EVM_CCTP_ABI, EVM_TOKEN_MESSENGER_V2, bringInCosts, circl
 import { RELAY_HOP, RELAY_SOURCES, type RelayBringInQuote, type RelaySource } from "@/lib/starknetPrivacy/cctpRelay";
 import type { StarknetToken } from "@/lib/starknetPrivacy/config";
 import { Select, type SelectOption } from "@/components/ui/Select";
+import { BringInQuickPick, ChainMark } from "./NetPickerParts";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
-import { logoImg } from "@/lib/logoImage";
 
 /** "account" adds what sits on the Starknet account; a chain id brings it in from there. */
 export type StarknetAddFrom = "account" | number;
@@ -34,17 +33,6 @@ const CCTP_ABI = parseAbi(EVM_CCTP_ABI);
 
 /** The least a bring-in may be: a dollar, and more than the fees it pays. */
 const MIN_BRING_IN = 1_000_000n;
-
-function ChainMark({ id, size = 22 }: { id: number; size?: number }) {
-  return (
-    <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img {...logoImg(chainLogoSrc(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img {...logoImg(chainLogoSrc(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
-    </span>
-  );
-}
 
 /**
  * The networks money can come from with Circle's CCTP: its EVM chains and
@@ -108,40 +96,6 @@ export function StarknetAddFromPicker({
         className="mt-2 w-full"
       />
       {value === "account" && <BringInQuickPick sources={[...sources, ...relaySources]} onPick={onChange} disabled={disabled} />}
-    </div>
-  );
-}
-
-/** Networks shown as buttons under From before the rest stay in its list. */
-const QUICK_PICKS = 4;
-
-/**
- * Under From while it says the Starknet account: the networks money can come in
- * from, as buttons, so bringing it in is in sight and not only inside the list
- * (on 15 Dec 2026 it read as not live there).
- */
-function BringInQuickPick({ sources, onPick, disabled }: { sources: { chainId: number; name: string }[]; onPick: (v: StarknetAddFrom) => void; disabled?: boolean }) {
-  if (!sources.length) return null;
-  const shown = sources.slice(0, QUICK_PICKS);
-  const more = sources.length - shown.length;
-  return (
-    <div className="mt-4">
-      <p className="text-[13px] text-mute">Or bring USDC in from another network</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {shown.map((s) => (
-          <button
-            key={s.chainId}
-            type="button"
-            onClick={() => onPick(s.chainId)}
-            disabled={disabled}
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-line bg-panel pl-2 pr-3.5 text-[13.5px] text-foreground transition-colors duration-150 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40 disabled:opacity-50"
-          >
-            <ChainMark id={s.chainId} size={22} />
-            {s.name}
-          </button>
-        ))}
-        {more > 0 && <span className="text-[13px] text-mute">and {more} more in the list</span>}
-      </div>
     </div>
   );
 }

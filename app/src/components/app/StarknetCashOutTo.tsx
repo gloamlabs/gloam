@@ -14,30 +14,18 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { CashOutAddresses } from "./CashOutAddresses";
 import { isAddress } from "viem";
-import { chainLogoSrc } from "@/lib/chainLogo";
 import { STARKNET_CASHOUT_SOLANA, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { CCTP_DESTINATIONS, cashOutToChainCosts, type ForwardFee } from "@/lib/starknetPrivacy/cctpOut";
 import { cctpContractMessage, cctpRecipientProblem, cctpRecipientRefused, type CctpSource } from "@/lib/starknetPrivacy/cctp";
 import { solanaAddress, type SolanaRecipientState } from "@/lib/starknetPrivacy/cctpOutSolana";
 import { Select, type SelectOption } from "@/components/ui/Select";
+import { ChainMark } from "./NetPickerParts";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
-import { logoImg } from "@/lib/logoImage";
 import { useAppAccount } from "@/lib/demo";
 
 /** "starknet" cashes out on Starknet; a chain id cashes out there. */
 export type StarknetCashOutNet = "starknet" | number;
-
-function ChainMark({ id, size = 22 }: { id: number; size?: number }) {
-  return (
-    <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img {...logoImg(chainLogoSrc(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img {...logoImg(chainLogoSrc(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
-    </span>
-  );
-}
 
 type FeeRow = { low: string; med: string; high: string };
 type DestInfo = { domain: number; fastBps: number | null; forward: FeeRow | null; forwardSetup?: FeeRow | null };

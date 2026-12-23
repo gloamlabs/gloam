@@ -16,6 +16,7 @@ import {
   CCTP_BODY_VERSION, CCTP_MESSAGE_VERSION, EVM_CCTP_ABI, burnFinality, burnMaxFee, bytesToHex, evmMessenger, hexToBytes, mintedAmount, sameBytes32,
   type CctpBurnMessage, type CctpSource,
 } from "../cctp";
+import { WalletError } from "../stellarWallet";
 import { CCTP_STELLAR_DOMAIN, MIN_BRING_IN, UNIT, chainByDomain, type StellarCctp } from "./cctp";
 
 const ABI = parseAbi(EVM_CCTP_ABI);
@@ -26,7 +27,7 @@ const HOOK_HEAD = 32;
 
 /** What the forwarder reads in a message: 24 zero bytes, version 0, a length, then the Stellar address as text. */
 export function stellarHook(recipient: string): Uint8Array {
-  if (!StrKey.isValidEd25519PublicKey(recipient)) throw new Error("That isn’t a Stellar wallet’s address.");
+  if (!StrKey.isValidEd25519PublicKey(recipient)) throw new WalletError("That isn’t a Stellar wallet’s address.");
   const text = new TextEncoder().encode(recipient);
   const out = new Uint8Array(HOOK_HEAD + text.length);
   out[HOOK_HEAD - 1] = text.length; // 56: the length is a big-endian uint32, the rest of the head is zero
@@ -59,8 +60,8 @@ export type BurnTerms = { amount: bigint; domain: number; mintRecipient: string;
 
 /** The burn, on any network. The forwarder is the recipient and the only one who may deliver. */
 export function bringInTerms({ cctp, source, to, amount, bps }: BringIn): BurnTerms {
-  if (!cctp.chains.includes(source)) throw new Error("Gloam doesn’t bring money in from there.");
-  if (amount < MIN_BRING_IN) throw new Error("Bring in at least 1 USDC.");
+  if (!cctp.chains.includes(source)) throw new WalletError("Gloam doesn’t bring money in from there.");
+  if (amount < MIN_BRING_IN) throw new WalletError("Bring in at least 1 USDC.");
   return {
     amount,
     domain: CCTP_STELLAR_DOMAIN,
@@ -87,7 +88,7 @@ function checkTerms(t: BurnTerms, b: BringIn): void {
     t.finality === burnFinality(b.source) &&
     feeInRange(t.amount, t.maxFee) &&
     readStellarHook(t.hook) === b.to;
-  if (!ok) throw new Error(LOST);
+  if (!ok) throw new WalletError(LOST);
 }
 
 export type EvmCall = { to: string; data: Hex; value: string; chainId: number };
@@ -112,11 +113,11 @@ export function evmBurn(b: BringIn): EvmCall {
 /** Reads the call a wallet is about to be asked for and throws unless it is exactly this bring-in. */
 export function checkEvmBurn(call: EvmCall, b: BringIn): void {
   const { functionName, args } = decodeFunctionData({ abi: ABI, data: call.data });
-  if (functionName !== "depositForBurnWithHook" || call.to.toLowerCase() !== evmMessenger(b.source).toLowerCase() || BigInt(call.value) !== 0n || call.chainId !== b.source.chainId) throw new Error(LOST);
+  if (functionName !== "depositForBurnWithHook" || call.to.toLowerCase() !== evmMessenger(b.source).toLowerCase() || BigInt(call.value) !== 0n || call.chainId !== b.source.chainId) throw new WalletError(LOST);
   const [amount, domain, mintRecipient, token, caller, maxFee, finality, hook] = args;
-  if (!sameBytes32(token, b.source.usdc)) throw new Error(LOST);
+  if (!sameBytes32(token, b.source.usdc)) throw new WalletError(LOST);
   // Decoding forgives trailing or odd bytes; encoding what was read again doesn't.
-  if (encodeFunctionData({ abi: ABI, functionName, args }) !== call.data.toLowerCase()) throw new Error(LOST);
+  if (encodeFunctionData({ abi: ABI, functionName, args }) !== call.data.toLowerCase()) throw new WalletError(LOST);
   checkTerms({ amount, domain, mintRecipient, caller, maxFee, finality, hook: hexToBytes(hook) }, b);
 }
 
@@ -155,17 +156,17 @@ export function readSolanaBurn(data: Uint8Array): BurnTerms | null {
 export async function checkSolanaBurn(tx: Uint8Array, owner: string, b: BringIn): Promise<void> {
   const { getCompiledTransactionMessageDecoder, getTransactionDecoder } = await import("@solana/kit");
   const m = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(tx).messageBytes);
-  if (m.version !== 0 && m.version !== "legacy") throw new Error(LOST);
+  if (m.version !== 0 && m.version !== "legacy") throw new WalletError(LOST);
   // An account from a lookup table can't be read here, so a transaction that uses one is refused.
-  if ("addressTableLookups" in m && m.addressTableLookups?.length) throw new Error(LOST);
+  if ("addressTableLookups" in m && m.addressTableLookups?.length) throw new WalletError(LOST);
   const at = (i: number | undefined): string => (i === undefined ? "" : String(m.staticAccounts[i] ?? ""));
-  if (at(0) !== owner) throw new Error(LOST);
+  if (at(0) !== owner) throw new WalletError(LOST);
   const calls = m.instructions.filter((ix) => at(ix.programAddressIndex) !== COMPUTE_BUDGET);
   const [burn] = calls;
-  if (calls.length !== 1 || !burn || at(burn.programAddressIndex) !== SOLANA_MESSENGER) throw new Error(LOST);
-  if (at(burn.accountIndices?.[OWNER_AT]) !== owner || at(burn.accountIndices?.[MINT_AT]) !== SOLANA_USDC) throw new Error(LOST);
+  if (calls.length !== 1 || !burn || at(burn.programAddressIndex) !== SOLANA_MESSENGER) throw new WalletError(LOST);
+  if (at(burn.accountIndices?.[OWNER_AT]) !== owner || at(burn.accountIndices?.[MINT_AT]) !== SOLANA_USDC) throw new WalletError(LOST);
   const terms = readSolanaBurn(Uint8Array.from(burn.data ?? []));
-  if (!terms) throw new Error(LOST);
+  if (!terms) throw new WalletError(LOST);
   checkTerms(terms, b);
 }
 
