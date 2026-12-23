@@ -65,7 +65,7 @@ if (RH_MAIN) PQ_VAULTS[RH_MAIN.chainId] = { pool: RH_MAIN_NEW, deployBlock: 1n, 
 const ARTIFACTS = mkdtempSync(join(tmpdir(), "gloam-pq-artifacts-"));
 const PUBLIC = new URL("../../app/public/circuits/", import.meta.url);
 mkdirSync(join(ARTIFACTS, "pq"));
-for (const f of ["shield.wasm", "transfer.wasm", "unshield.wasm", "pq/pq_prover.wasm", "pq/shield.pqc", "pq/transfer.pqc", "pq/unshield.pqc"]) {
+for (const f of ["shield.wasm", "transfer.wasm", "unshield.wasm", PQ_ARTIFACTS.prover.file, "pq/shield.pqc", "pq/transfer.pqc", "pq/unshield.pqc"]) {
   copyFileSync(new URL(f, PUBLIC), join(ARTIFACTS, f));
 }
 process.env.GLOAM_ARTIFACTS_DIR = ARTIFACTS;
