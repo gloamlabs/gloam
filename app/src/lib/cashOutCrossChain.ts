@@ -47,6 +47,13 @@
  * for now. Elysium HYPE (and its other coins) got "Deposit addresses only
  * supported for major tokens", so only its USDC leaves this way.
  *
+ * NEAR Intents (lib/nearIntents), behind its flag, is a second route here: BTC,
+ * ZEC, SOL, NEAR and more, from the chains 1Click reaches. Its destinations
+ * carry `via: "near"` and an id starting with "near:". They are quoted by
+ * /api/near-intents/cash-out, never by Relay's route, and crossChainProblem
+ * holds them to the same rule: the proof pays exactly the deposit address and
+ * amount that were priced, for the recipient and refund wallet shown.
+ *
  * Cross-chain is for "now" only. A cash out for later, or in pieces, stays on
  * its own chain: a scheduled proof can wait hours, and an order's price
  * should not.
@@ -58,6 +65,17 @@ import { relayDepositAddress, relayFees, relayRequestId, relayStepTx } from "./r
 import { ARC } from "./arc";
 import { ARBITRUM } from "./arbitrum";
 import { cashOutTargetProblemOn } from "./cashOutTarget";
+import {
+  NEAR_CASH_OUT_MARGIN_MS,
+  NEAR_COINS,
+  NEAR_OUT_ENABLED,
+  nearAddressProblem,
+  nearVaultAsset,
+  type NearCoin,
+  type NearKind,
+  type NearQuote,
+  type NearVaultAsset,
+} from "./nearIntents";
 
 /** Relay's id for Solana. */
 export const SOLANA_RELAY_ID = 792703809;
@@ -75,18 +93,22 @@ export const XCHAIN_DEADLINE_MARGIN_SEC = 6 * 60 * 60;
  */
 export const XCHAIN_REQUOTE_TOLERANCE_BPS = 50n;
 
-export type CrossChainKind = "evm" | "svm";
+/** What an address looks like there. Relay's destinations are EVM chains and Solana; NEAR Intents adds the rest. */
+export type CrossChainKind = NearKind;
 
 export type CrossChainToken = { symbol: string; address: string; decimals: number; logo: string };
 
 export type CrossChainDestination = {
   /** Stable id for the picker and the API: "base-usdc". */
   id: string;
-  /** Relay's chain id. */
+  /** Relay's chain id. 0 for a NEAR Intents destination, whose mark is `chainLogo`. */
   chainId: number;
   chain: string;
   kind: CrossChainKind;
   token: CrossChainToken;
+  /** Set when NEAR Intents carries it instead of Relay. */
+  via?: "near";
+  chainLogo?: string;
   /** The destination chain's explorer page for a transaction. */
   explorerTx: (hash: string) => string;
 };
@@ -173,12 +195,33 @@ export function crossChainSource(chainId: number, asset: string): { symbol: stri
   return CROSS_CHAIN_SOURCES[chainId]?.find((t) => t.address === want) ?? null;
 }
 
-/** Where this asset can land from this chain: every destination on another chain, or none. */
-export function crossChainDestinations(chainId: number, asset: string): CrossChainDestination[] {
-  if (!crossChainSource(chainId, asset)) return [];
-  return CROSS_CHAIN_DESTINATIONS.filter((d) => d.chainId !== chainId);
+const nearDestination = (c: NearCoin): CrossChainDestination => ({
+  id: `near:${c.id}`,
+  chainId: 0,
+  chain: c.chain,
+  kind: c.kind,
+  token: { symbol: c.symbol, address: c.assetId, decimals: c.decimals, logo: c.logo },
+  explorerTx: c.explorerTx,
+  via: "near",
+  chainLogo: c.chainLogo,
+});
+
+/** Where NEAR Intents lands a cash out: the coins Relay's list doesn't have. */
+export const NEAR_CROSS_CHAIN_DESTINATIONS: readonly CrossChainDestination[] = NEAR_COINS.filter((c) => !c.inOnly).map(nearDestination);
+
+export function nearCrossChainDestination(id: unknown): { coin: NearCoin; destination: CrossChainDestination } | null {
+  const coin = NEAR_COINS.find((c) => !c.inOnly && `near:${c.id}` === id);
+  return coin ? { coin, destination: nearDestination(coin) } : null;
 }
 
+/** Where this asset can land from this chain: every destination on another chain, or none. NEAR Intents' come last, while it is on. */
+export function crossChainDestinations(chainId: number, asset: string, near: boolean = NEAR_OUT_ENABLED): CrossChainDestination[] {
+  if (!crossChainSource(chainId, asset)) return [];
+  const relay = CROSS_CHAIN_DESTINATIONS.filter((d) => d.chainId !== chainId);
+  return near && nearVaultAsset(chainId, asset) ? [...relay, ...NEAR_CROSS_CHAIN_DESTINATIONS] : relay;
+}
+
+/** One of Relay's destinations by id. Never a NEAR Intents one (nearCrossChainDestination), so Relay's route can't be asked for it. */
 export function crossChainDestination(id: unknown): CrossChainDestination | null {
   return CROSS_CHAIN_DESTINATIONS.find((d) => d.id === id) ?? null;
 }
@@ -194,7 +237,8 @@ const SOLANA_SYSTEM_PROGRAM = "11111111111111111111111111111111";
  * one's, and the money in it can't be moved again. A 0x address is also never one of Gloam's own
  * contracts there (crossChainContractProblem): the same list a cash out on the vault's own chain refuses.
  */
-export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token" | "chainId" | "chain">, v: string): boolean {
+export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token" | "chainId" | "chain" | "via">, v: string): boolean {
+  if (dest.kind !== "evm" && (dest.via === "near" || dest.kind !== "svm")) return nearAddressProblem(dest.kind, v) === null;
   if (dest.kind === "svm") return SOLANA_ADDRESS.test(v) && v !== SOLANA_SYSTEM_PROGRAM && v !== dest.token.address;
   return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase() && crossChainContractProblem(dest, v) === null;
 }
@@ -218,12 +262,14 @@ export function cashOutNet(gross: bigint, bps: number): bigint {
 }
 
 const sameAddress = (kind: CrossChainKind, a: unknown, b: string) =>
-  typeof a === "string" && (kind === "svm" ? a === b : a.toLowerCase() === b.toLowerCase());
+  typeof a === "string" && (kind === "evm" ? a.toLowerCase() === b.toLowerCase() : a === b);
 
 /** A quote for a cash out to another chain, as the app shows and checks it. */
 export type CrossChainQuote = {
+  /** Set when NEAR Intents priced it (lib/nearIntents); absent, Relay did. */
+  via?: "near";
   requestId: string;
-  /** The one-time strict Relay address the vault pays. The proof is made for it. */
+  /** The one-time strict Relay (or NEAR Intents) address the vault pays. The proof is made for it. */
   depositAddress: string;
   /** The vault's chain and asset. */
   sourceChainId: number;
@@ -234,12 +280,12 @@ export type CrossChainQuote = {
   amountIn: string;
   /** Relay's dollar value of amountIn, when it gives one. */
   sendUsd: number | null;
-  destination: { id: string; chainId: number; chain: string; symbol: string; logo: string; decimals: number };
+  destination: { id: string; chainId: number; chain: string; symbol: string; logo: string; decimals: number; kind?: CrossChainKind; chainLogo?: string };
   recipient: string;
   /** Where Relay sends a refund on the vault's chain. */
   refundTo: string;
   receive: { amount: string; minimum: string; amountRaw: string; minimumRaw: string };
-  /** Relay's own fee, in dollars. */
+  /** The route's own fee, in dollars. */
   feeUsd: number;
   timeSec: number;
   /** When the order stops, in Unix seconds. */
@@ -395,6 +441,38 @@ export function readCrossChainQuote(
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** A checked NEAR Intents quote (readNearQuote) in the shape the cash out uses. */
+export function nearCrossChainQuote(
+  q: NearQuote,
+  a: { origin: NearVaultAsset; destination: CrossChainDestination; recipient: string; refundTo: string }
+): CrossChainQuote {
+  const d = a.destination;
+  return {
+    via: "near",
+    requestId: q.id,
+    depositAddress: q.depositAddress,
+    sourceChainId: a.origin.chainId,
+    sourceChain: a.origin.chain,
+    asset: a.origin.address,
+    sourceSymbol: a.origin.symbol,
+    amountIn: q.amountIn,
+    sendUsd: q.usdIn,
+    destination: { id: d.id, chainId: d.chainId, chain: d.chain, symbol: d.token.symbol, logo: d.token.logo, decimals: d.token.decimals, kind: d.kind, chainLogo: d.chainLogo },
+    recipient: a.recipient,
+    refundTo: a.refundTo,
+    receive: {
+      amount: formatUnits(BigInt(q.amountOut), d.token.decimals),
+      minimum: formatUnits(BigInt(q.minOut), d.token.decimals),
+      amountRaw: q.amountOut,
+      minimumRaw: q.minOut,
+    },
+    feeUsd: q.feeUsd,
+    timeSec: q.timeSec,
+    deadline: Math.floor(q.deadline / 1000),
+    at: q.at,
+  };
+}
+
 /**
  * The dollar bounds on what reaches the deposit address, the same as a bridge
  * in. Compared in raw units, never as a float: in 18 decimals (BNB Chain) a wei
@@ -423,7 +501,10 @@ export function crossChainProblem(
   now = Date.now()
 ): string | null {
   const stale = "The price for the other chain changed. Check it and try again.";
-  const kind: CrossChainKind = q.destination.chainId === SOLANA_RELAY_ID ? "svm" : "evm";
+  const near = q.via === "near" ? nearCrossChainDestination(q.destination.id) : null;
+  // The two routes never stand in for each other: a "near:" destination is only ever priced by NEAR Intents.
+  if ((q.via === "near") !== c.destinationId.startsWith("near:") || (q.via === "near" && !near)) return stale;
+  const kind: CrossChainKind = near ? near.coin.kind : q.destination.chainId === SOLANA_RELAY_ID ? "svm" : "evm";
   if (q.sourceChainId !== c.chainId || q.asset.toLowerCase() !== c.asset.toLowerCase()) return stale;
   if (q.destination.id !== c.destinationId) return stale;
   if (!isAddress(q.depositAddress) || q.depositAddress.toLowerCase() !== c.to.toLowerCase()) {
@@ -434,7 +515,8 @@ export function crossChainProblem(
   }
   if (!sameAddress(kind, q.recipient, c.recipient)) return stale;
   if (q.refundTo.toLowerCase() !== c.refundTo.toLowerCase()) return stale;
-  if (q.deadline * 1000 < now + XCHAIN_DEADLINE_MARGIN_SEC * 1000) return stale;
+  // Relay's orders run for days. A 1Click quote runs two hours, and one paid late is refunded, not filled.
+  if (q.deadline * 1000 < now + (near ? NEAR_CASH_OUT_MARGIN_MS : XCHAIN_DEADLINE_MARGIN_SEC * 1000)) return stale;
   return null;
 }
 
@@ -462,7 +544,7 @@ export async function requestCrossChainQuote(p: {
 }): Promise<CrossChainQuote> {
   let res: Response;
   try {
-    res = await fetch("/api/cashout/cross-chain", {
+    res = await fetch(p.destination.startsWith("near:") ? "/api/near-intents/cash-out" : "/api/cashout/cross-chain", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ network: p.network, asset: p.asset, amount: p.amount.toString(), destination: p.destination, recipient: p.recipient, refundTo: p.refundTo }),
