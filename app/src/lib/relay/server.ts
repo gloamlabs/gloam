@@ -1365,6 +1365,25 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
     }
   };
   let fees: FeeCap | undefined;
+  // Start one read-only fee estimate alongside simulation for private payments.
+  // Keep capped chains on their existing fee policy. Never share a quote across
+  // submissions or let a slow stage make the forward use a stale quote.
+  const quoteStarted = Date.now();
+  let quoted: FeeCap | undefined;
+  if (ceiling === null && (call.kind === "transfer" || call.kind === "memo")
+    && [4663, 46630, 8453, 84532].includes(net.chainId) && net.chain.id === net.chainId) {
+    // Never hold a nonce lock waiting for this optional read.
+    void pub.estimateFeesPerGas({ chain: net.chain, type: "eip1559" }).then(
+      value => { quoted = value; },
+      () => undefined
+    );
+  }
+  function paymentFees() {
+    if (fees) return fees;
+    if (quoted && Date.now() - quoteStarted < 2_000) return { ...quoted, chainId: net.chain.id };
+    // Legacy, failed, or slow estimate: let the wallet price the write.
+    return undefined;
+  }
   // set after the dry run when the send must be staged (stagedSpend)
   let plan: StagePlan | null = null;
   let writes: { data: Hex; gas: bigint }[] = [];
@@ -1372,8 +1391,8 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
     const wallet = walletFor(net, from);
     switch (call.kind) {
       case "transfer":
-        if (plan) return wallet.sendTransaction({ to: plan.stage, data: plan.forward, gas, nonce, chain: net.chain, account: from, ...fees });
-        return wallet.writeContract({ address: pool, abi: relayPoolAbi, functionName: "transfer", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
+        if (plan) return wallet.sendTransaction({ to: plan.stage, data: plan.forward, gas, nonce, chain: net.chain, account: from, ...paymentFees() });
+        return wallet.writeContract({ address: pool, abi: relayPoolAbi, functionName: "transfer", args: call.args, gas, nonce, chain: net.chain, account: from, ...paymentFees() });
       case "unshield":
         if (plan) return wallet.sendTransaction({ to: plan.stage, data: plan.forward, gas, nonce, chain: net.chain, account: from, ...fees });
         return wallet.writeContract({ address: pool, abi: relayPoolAbi, functionName: "unshield", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
@@ -1382,7 +1401,7 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
       case "pump":
         return wallet.writeContract({ address: call.station, abi: gasStationAbi, functionName: "pump", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
       case "memo":
-        return wallet.writeContract({ address: net.payMemo!.address, abi: memoAbi, functionName: "postMemo", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
+        return wallet.writeContract({ address: net.payMemo!.address, abi: memoAbi, functionName: "postMemo", args: call.args, gas, nonce, chain: net.chain, account: from, ...paymentFees() });
       case "swap":
         return wallet.writeContract({ address: call.router, abi: swapCallAbi, functionName: "swap", args: call.args, gas, nonce, chain: net.chain, account: from, ...fees });
       case "swapV3":
@@ -1519,7 +1538,7 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         let out: { value: Hex } | null = null;
         try {
           out = await inSendLanes(lanes, (i, nonce) =>
-            walletFor(net, accounts[i]!).sendTransaction({ to: plan!.stage, data: w.data, gas: padGas(w.gas, net.chainId), nonce, chain: net.chain, account: accounts[i]!, ...fees })
+            walletFor(net, accounts[i]!).sendTransaction({ to: plan!.stage, data: w.data, gas: padGas(w.gas, net.chainId), nonce, chain: net.chain, account: accounts[i]!, ...paymentFees() })
           );
         } catch (e) {
           if (e instanceof LockStoreDown) sendError = relayOff();

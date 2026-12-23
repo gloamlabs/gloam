@@ -293,6 +293,7 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
       const no = deps.refusal(e);
       // Its notes are spent already: the vault says by whom, so step 1 decides, not this answer.
       if (run.inflight && (!no || no.code === "already_spent")) continue;
+      const refused = run.inflight;
       run.inflight = null;
       set(next, { status: "queued" });
       if (unsaved) return pause(SAVE_FAILED);
@@ -302,6 +303,18 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
       await keep();
       if (deps.stopRequested()) return pause();
       await deps.sleep(no.code === "rate_limited" ? toNextMinute(deps.now()) : 6_000);
+      // The relay had this one and says it couldn't send it. Nobody is paid again on its word alone.
+      if (refused && no.code === "relay_failed") {
+        try {
+          if ((await deps.fate(refused)) === "landed") {
+            set(next, { status: "paid", reason: undefined });
+            passing = lost = 0;
+            await keep();
+          }
+        } catch (e) {
+          return pause(deps.message(e));
+        }
+      }
     }
   }
 }

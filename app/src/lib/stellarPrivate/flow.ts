@@ -1,5 +1,5 @@
 import {
-  Account, Address, Asset, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Asset, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { stellarNet, stellarRpc, type StellarNetwork } from "../stellarNet";
@@ -82,6 +82,9 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
+/** What a wallet's own transaction bids to be included, in stroops: 0.01 XLM at most. Stellar charges the least that got in, 100 on a quiet day. */
+const BID = "100000";
+
 async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, vault: StellarVault = TEST_VAULT, reading = false) {
   // A read is never signed. Every operation that can be submitted
   // still needs the account's real sequence number.
@@ -89,7 +92,7 @@ async function simulate(source: string, method: string, args: xdr.ScVal[] = [], 
   const net = stellarNet(vault.network);
   const server = serverFor(vault.network);
   const account = reading ? new Account(address, "0") : await rpcRead(() => server.getAccount(address), signal);
-  const tx = new TransactionBuilder(account, { networkPassphrase: net.passphrase, fee: "1000" })
+  const tx = new TransactionBuilder(account, { networkPassphrase: net.passphrase, fee: BID })
     .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: method, args }))
     .setTimeout(180).build();
   const sim = await rpcRead(() => server.simulateTransaction(tx), signal);
@@ -124,8 +127,17 @@ export async function cashOutFeeBps(vault: StellarVault, signal?: AbortSignal): 
 /** What the vault keeps of a cash out of `amount` (rounded down, as it does). */
 export const cashOutFee = (amount: bigint, bps: number) => amount * BigInt(bps) / 10000n;
 
-/** Whether `to` can be paid `symbol` now. An account must be open, and to hold USDC it must have added it. */
-export async function canReceive(vault: StellarVault, symbol: SymbolName, to: string): Promise<"yes" | "not open" | "not added"> {
+/** The entry an account sets to say every payment to it needs a memo (SEP-29): most exchanges' do. */
+const MEMO_REQUIRED = "config.memo_required";
+export const memoRequiredKey = (address: string) =>
+  xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: Keypair.fromPublicKey(address).xdrAccountId(), dataName: MEMO_REQUIRED }));
+
+/**
+ * Whether `to` can be paid `symbol` now. An account must be open, and to hold USDC it must have
+ * added it. One that needs a memo can't be: the vault sends none, and its owner couldn't tell whose
+ * money came in.
+ */
+export async function canReceive(vault: StellarVault, symbol: SymbolName, to: string): Promise<"yes" | "not open" | "not added" | "needs memo"> {
   const address = validateAddress(to);
   const net = stellarNet(vault.network);
   const server = serverFor(vault.network);
@@ -137,6 +149,7 @@ export async function canReceive(vault: StellarVault, symbol: SymbolName, to: st
   await rpcRead(() => server.getHealth());
   if (!(await found(server.getAccountEntry(address)))) return "not open";
   if (symbol === "USDC" && !(await found(server.getTrustline(address, new Asset("USDC", net.usdcIssuer))))) return "not added";
+  if ((await rpcRead(() => server.getLedgerEntries(memoRequiredKey(address)))).entries.length) return "needs memo";
   return "yes";
 }
 
@@ -362,8 +375,16 @@ function shuffled<T>(items: T[]): T[] {
  * (its notes went elsewhere), or it is still open. Payroll asks before it pays that person again.
  */
 export async function fate(keys: Keys, move: { payment: bigint; nullifiers: readonly bigint[] }, signal?: AbortSignal): Promise<"landed" | "never" | "open"> {
-  const history = await snapshot(keys, signal);
-  if (history.events.some(e => e.leaves[0] === move.payment)) return "landed";
+  return fateIn(await snapshot(keys, signal), move);
+}
+
+/**
+ * `fate`, read from a history. Landed is this payment made by these notes: its first note alone
+ * isn't enough, because a payment that failed on the network is public, and whoever it paid could
+ * put the same note in with their own money and have it count as paid.
+ */
+export function fateIn(history: Pick<History, "events" | "spent">, move: { payment: bigint; nullifiers: readonly bigint[] }): "landed" | "never" | "open" {
+  if (history.events.some(e => e.leaves[0] === move.payment && move.nullifiers.every(n => e.nullifiers.includes(n)))) return "landed";
   return move.nullifiers.some(n => history.spent.has(n)) ? "never" : "open";
 }
 
@@ -397,34 +418,60 @@ export async function contractBalances(vault: StellarVault, symbol: SymbolName, 
 const TAKEN_BACK = "The sender took this payment back before it was secured. Nothing was received.";
 const LINK_USED = "This link was used before yours got there. Nothing was moved.";
 
+/** Refusals the vault's history is asked about before they are believed (relayServer.ts, relayPolicy.ts). */
+const DOUBTED = new Set(["relay_failed", "already_spent"]);
+
 /** How long a move whose answer was lost is looked for in the vault's history. */
 const LOOK_MS = 90_000;
 
-// A move whose answer was lost, or that failed, may still have landed: the vault's history says.
-// Its notes are spent and its own outputs are there: it landed (null when its transaction isn't
-// known). Spent by something else: it can never land. Still unspent at the end: say what happened.
+// A private account's payment is written down before it goes (request.proved), then sent and followed.
 async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { gone: string }): Promise<string | null> {
   const { keys, signal, progress } = request;
-  if (keys.address === null) await request.proved?.({ payment: outputs(op)[0] ?? null, nullifiers: op.nullifiers });
+  const own = keys.address === null;
+  if (own) await request.proved?.({ payment: outputs(op)[0] ?? null, nullifiers: op.nullifiers });
+  return landing(op, { own, securing, signal, progress, send: () => send(request, sign, op), history: () => snapshot(keys, signal) });
+}
+
+/**
+ * Send `op` and say what became of it. A move whose answer was lost, or that failed, may still have
+ * landed: the vault's history says. Its notes are spent and its own outputs are there: it landed
+ * (null when its transaction isn't known). Spent by something else: it can never land. Still
+ * unspent at the end: say what happened. Checked by scripts/selftest-stellar-claim-links.mts.
+ */
+export async function landing(op: VaultOp, o: {
+  send(): Promise<string>;
+  history(): Promise<Pick<History, "spent" | "withdrawals" | "events">>;
+  /** Sent by the relay for a private account, not by an older backup's own public one. */
+  own: boolean;
+  /** A received payment being secured, or a link claimed: what to say when its payer or someone else was faster. */
+  securing?: { gone: string };
+  signal: AbortSignal;
+  progress(label: string): void;
+  wait?(ms: number): Promise<void>;
+}): Promise<string | null> {
+  const { own, securing, signal } = o;
   try {
-    return await send(request, sign, op);
+    return await o.send();
   } catch (err) {
-    // Refused before it went out, or an older backup's own signed payment: as it was.
-    if (signal.aborted || err instanceof RelayRefused || (keys.address !== null && !securing)) throw err;
-    const look = keys.address === null && !(err instanceof ChainRejected);
-    if (look) progress("Checking whether it went through…");
+    // Refused before it went out, or an older backup's own signed payment: as it was. The relay's
+    // word that it couldn't send, or that the money has moved, is checked in the vault first:
+    // called unsent when it landed, a payment would be made twice.
+    const doubted = err instanceof RelayRefused && DOUBTED.has(err.code);
+    if (signal.aborted || (err instanceof RelayRefused && !doubted) || (!own && !securing)) throw err;
+    const look = own && !(err instanceof ChainRejected) && !doubted;
+    if (look) o.progress("Checking whether it went through…");
     for (const until = Date.now() + (look ? LOOK_MS : 0); ;) {
-      const history = await snapshot(keys, signal).catch(() => null);
+      const history = await o.history().catch(() => null);
       if (history && op.nullifiers.some(n => history.spent.has(n))) {
         const ours = op.kind === "unshield"
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
-          : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change);
+          : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change && op.nullifiers.every(n => e.nullifiers.includes(n)));
         if (ours) return null;
         if (securing) throw new ChainRejected(securing.gone);
         throw new ChainRejected("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
       }
       if (Date.now() >= until || signal.aborted) throw err;
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await (o.wait?.(5000) ?? new Promise(resolve => setTimeout(resolve, 5000)));
     }
   }
 }

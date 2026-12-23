@@ -24,6 +24,8 @@ export type VaultOp =
 
 /** Vault limits (gloam-vault MAX_PROOF, MAX_MEMO, MAX_PAYROLL_MEMO) and the sizes a transaction can carry. */
 export const MAX_PROOF = 300_000;
+/** The message of a private payment, as keys.ts seals it: how it starts, and its length whatever it says. */
+export const PAYMENT_MEMO = { start: "gloam2t.", length: 2268 } as const;
 export const MAX_MEMO = 8_192;
 export const MAX_PAYROLL_MEMO = 32_768;
 const TAIL = 120_000;
