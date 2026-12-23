@@ -19,7 +19,6 @@ import {
   isAddableToken,
   isDollarStable,
   knownTokens,
-  shieldTokensFor,
   isNativeAddable,
   swapDisplayTokensFor,
   walletDisplayTokensFor,
@@ -28,7 +27,10 @@ import {
 import { isElysiumChainId } from "@/lib/elysium";
 import { isBnbChainId } from "@/lib/bnb";
 import { COINGECKO_MARKED, hasCoingeckoMarks, useCoingeckoMarks } from "@/hooks/useCoingeckoMarks";
-import { useOpenGatedTokens } from "@/hooks/useOpenGatedTokens";
+import { useOpenGated } from "@/hooks/useOpenGatedTokens";
+import { useWalletElsewhere } from "@/hooks/useWalletElsewhere";
+import { homeNudge, nothingToAdd, offerHref, publicMoneyLine } from "@/lib/firstDeposit";
+import { AskToBePaid, MoneyElsewhere } from "./FirstDeposit";
 import { useUnifiedBalance } from "@/hooks/useUnifiedBalance";
 import {
   feedUnitUsd,
@@ -47,7 +49,7 @@ import {
   rowState,
 } from "@/lib/homeOverview";
 import { splitWalletRows, walletRowValue, walletTotal, type WalletHolding } from "@/lib/portfolioValue";
-import { activeSpendableNotes, assetLabel, formatAssetAmount, isNativeAsset, isShieldDeployed, loadWalletNotes } from "@/lib/shield";
+import { activeSpendableNotes, assetLabel, formatAssetAmount, isNativeAsset, isShieldDeployed, loadWalletNotes, nativeGasReserve } from "@/lib/shield";
 import { networkName, type NetworkKey } from "@/lib/networks";
 import { isClaimedNote, isSecuredClaim, isUnsecuredClaim } from "@/lib/claimSweep";
 import { canExitVaultSwap } from "@/lib/vaultSwap";
@@ -68,7 +70,7 @@ import { PaymentNoteLine } from "./PaymentNote";
 import { TokenLogo } from "./TokenLogo";
 import { HomeBreakdown, NetworkValue, type BreakdownRow, type NoteLine } from "./HomeBreakdown";
 import { SidePanel } from "@/components/ui/SidePanel";
-import { BRIDGE_DESTINATIONS, bridgeVisible } from "@/lib/bridge";
+import { BRIDGE_DESTINATIONS } from "@/lib/bridge";
 import { addAssetHref, pickAddAsset } from "@/lib/vaultHub";
 import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { FitText } from "@/components/ui/FitText";
@@ -326,7 +328,7 @@ export function PortfolioView() {
   const marksNeeded = useMemo(() => needsMarks(unified.holdings), [unified.holdings]);
   const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(hasCoingeckoMarks(network.chainId) || marksNeeded);
   // BDX, or ETH on Robinhood Chain, is offered to Add only once the vault's live limit for it is open.
-  const openGated = useOpenGatedTokens();
+  const { open: openGated, read: gatedRead } = useOpenGated();
   // A mainnet stock token is worth the share price times its uiMultiplier / 1e18 per raw
   // token (splits and dividends move it; balances never rebase), as the private swap marks it.
   const multTokens = useMemo(
@@ -545,9 +547,8 @@ export function PortfolioView() {
   // Public tokens differ by chain: equities on Robinhood, faucet stablecoins on
   // Tempo. Reading Robinhood's stock tokens on Tempo (or vice-versa) is exactly
   // why the holdings looked empty on the wrong chain.
-  const tokenSet = useMemo(() => shieldTokensFor(network.chainId), [network.chainId]);
   // The wallet card also reads what a private swap or a cash-out can leave there
-  // (stocks, WETH) that Add does not take: tokenSet stays what Add offers.
+  // (stocks, WETH) that Add does not take.
   const walletTokenSet = useMemo(() => walletDisplayTokensFor(network.chainId), [network.chainId]);
   const tokenAddresses = useMemo(() => walletTokenSet.map((t) => t.address), [walletTokenSet]);
   const tokenBals = useAppTokenBalances({
@@ -658,7 +659,40 @@ export function PortfolioView() {
     rows: walletRows,
     formatUsd: formatUsdCompact,
   });
-  const [walletOpen, setWalletOpen] = useState(false);
+
+  // ---------------------------------------------------------------- $0 private: where the money is (lib/firstDeposit)
+
+  const nativeOk = isNativeAddable(network.chainId, openGated);
+  /** What Add takes of it: a stock in the wallet can't be made private as it is, so it is left out of the line. */
+  const toMakePrivate = walletRows.filter((r) => (r.native ? nativeOk : r.addable));
+  const addableSum = walletTotal({ showUsd: settings.showUsd, loading: walletReading, rows: toMakePrivate, formatUsd: formatUsdCompact });
+  const addableTexts = splitWalletRows(toMakePrivate).held.map((r) => r.text);
+  const moneyLine =
+    addableSum.state === "ready"
+      ? publicMoneyLine({ main: addableSum.figure, rest: addableSum.extra }, amountsHidden)
+      : addableSum.state === "off" && addableTexts.length > 0
+        ? publicMoneyLine({ main: addableTexts[0]!, rest: addableTexts.length > 1 ? `+ ${addableTexts.slice(1).join(" + ")}` : null }, amountsHidden)
+        : null;
+  const nothingHere =
+    balancesVisible &&
+    nothingToAdd({
+      listRead: gatedRead,
+      tokens: walletTokenSet.flatMap((t, i) => (isAddableToken(network.chainId, t, openGated) ? [tokenBals[i]] : [])),
+      native: nativeOk ? { value: bal?.value, reserve: nativeGasReserve(network.chainId) } : null,
+    });
+  const zeroPrivate = isConnected && !demo && !network.testnet && shieldLive && !anyHeld && !restoring && !balanceSyncing;
+  const elsewhere = useWalletElsewhere({ address, on: zeroPrivate, nothingHere });
+  const nudge = homeNudge({
+    live: isConnected && shieldLive,
+    hasPrivate: anyHeld,
+    privateKnown: !restoring && !balanceSyncing && figure !== null,
+    walletHas: balancesVisible && moneyLine !== null && !nothingHere,
+    walletNothing: nothingHere,
+    offer: elsewhere !== null,
+  });
+  /** Closed, unless it holds the money the line above points at; a tap decides from then on. */
+  const [walletTapped, setWalletTapped] = useState<boolean | null>(null);
+  const walletOpen = walletTapped ?? nudge === "wallet";
   const [showEmptyRows, setShowEmptyRows] = useState(false);
   const foldEmpty = walletSplit.held.length > 0 && walletSplit.empty.length > 0;
   const walletShown = foldEmpty && !showEmptyRows ? walletSplit.held : [...walletSplit.held, ...walletSplit.empty];
@@ -792,7 +826,13 @@ export function PortfolioView() {
           addHref={addSuggestion ? addAssetHref(addSuggestion.id) : "/app/vault?tab=shield"}
           disabled={!shieldLive}
         />
+        {/* under the buttons, so what the wallet's read adds never moves them */}
+        {nudge === "wallet" && <p className="tnum mt-4 max-w-[52ch] text-[14.5px] leading-relaxed text-soft">{moneyLine}</p>}
+        {(nudge === "ask" || nudge === "offer") && <AskToBePaid className="mt-3" />}
       </section>
+
+      {/* Nothing to add here, and money on another network: one tap goes there. */}
+      {nudge === "offer" && elsewhere && <MoneyElsewhere offer={elsewhere} onTake={(o) => router.push(offerHref(o))} />}
 
       {attention && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[14px] border border-line bg-panel px-5 py-2 sm:px-6">
@@ -839,7 +879,7 @@ export function PortfolioView() {
               aria-expanded={walletOpen}
               aria-controls="home-public-wallet-list"
               disabled={!balancesVisible}
-              onClick={() => setWalletOpen((v) => !v)}
+              onClick={() => setWalletTapped(!walletOpen)}
               className="flex min-h-[68px] w-full cursor-pointer items-center gap-3 rounded-[18px] px-5 py-3 text-left transition-colors hover:bg-surface/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50 disabled:cursor-default disabled:hover:bg-transparent sm:px-6"
             >
               <span className="min-w-0 flex-1">
@@ -872,7 +912,10 @@ export function PortfolioView() {
             )}
             {balancesVisible && walletOpen && (
               <div id="home-public-wallet-list" className="border-t border-line">
-                {walletRows.length === 0 ? (
+                {walletReading && walletSplit.held.length === 0 ? (
+                  // never "no tokens" while a balance is being read, or after a read that failed
+                  <EmptyState title="Reading your balances" />
+                ) : walletRows.length === 0 || (nothingHere && !network.testnet && walletSplit.held.length === 0) ? (
                   faucet ? (
                     <EmptyState
                       title="No tokens yet"
@@ -891,11 +934,11 @@ export function PortfolioView() {
                   ) : (
                     <EmptyState
                       title="No tokens yet"
-                      body={`Gloam takes ${tokenSet.map((t) => t.symbol).join(", ")} on ${network.label}. Once one is in your wallet, you can add it privately.`}
+                      body={`Send money to this wallet on ${network.label}, then add it privately.`}
                       action={
-                        shieldLive && bridgeVisible(network) ? (
+                        shieldLive ? (
                           <IntentLink href="/app/vault?tab=shield" className="btn btn-quiet h-10 bg-surface">
-                            Bring money over
+                            Show my address
                           </IntentLink>
                         ) : undefined
                       }

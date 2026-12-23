@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { claimSide, splitProduct, weekChange } from "../src/components/admin/data";
+import { addSide, claimSide, splitProduct, weekChange } from "../src/components/admin/data";
 import { fmtUsd, fmtUsdBig, fmtUsdShort, lastDays, pctText, utcDay } from "../src/components/admin/format";
 import { countPoints, dayPoints, markDays } from "../src/components/admin/series";
 import { topSegments } from "../src/components/admin/charts";
@@ -107,6 +107,11 @@ ok(main.dims["app_view|network=robinhood-mainnet"] === 6 && !main.dims["app_view
 // claimSide: a day stored before the split is all testnet
 const before = { day: "2026-10-10", link_created: 3, link_opened: 4, link_claimed: 2, claimer_sent: 1 } as never;
 ok(claimSide(before, "mainnet").link_created === 0 && claimSide(before, "testnet").link_created === 3, "old days are testnet");
+
+// addSide: each side its own, and a day from before the Add funds counts is zero, never blank
+const adds = { day: "2026-12-23", mainnet: { add_opened: 9, add_empty: 4, add_started: 2, add_done: 1 }, testnet: { add_opened: 5 } } as never;
+ok(addSide(adds, "mainnet").add_empty === 4 && addSide(adds, "testnet").add_opened === 5 && addSide(adds, "testnet").add_done === 0, "Add funds counts by side");
+ok(Object.values(addSide(before, "testnet")).every((v) => v === 0), "a day before the Add funds counts is zero");
 
 // movedBuckets: the last 30 days one a day, or every day by UTC week (Monday to Sunday)
 {

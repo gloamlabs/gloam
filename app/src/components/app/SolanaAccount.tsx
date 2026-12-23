@@ -132,6 +132,8 @@ type SolanaCtx = {
   /** Sign out: close the account, forget the wallet and the kept account on this device. */
   disconnect(): void;
   refresh(): Promise<boolean>;
+  /** Read the main wallet's public balances again, quietly: a read that fails leaves them as they were. */
+  refreshWallet(): Promise<void>;
   add(asset: RingsAsset, amount: bigint): Promise<string | null>;
   pay(to: string, asset: RingsAsset, amount: bigint): Promise<string | null>;
   cashOut(to: string, asset: RingsAsset, amount: bigint): Promise<string | null>;
@@ -1062,6 +1064,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       setUp,
       disconnect,
       refresh,
+      refreshWallet: readPublic,
       add,
       pay,
       cashOut,
@@ -1078,7 +1081,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
       setBalances,
       payroll,
     }),
-    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, add, pay, cashOut, quoteSend, sendPublic, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, demoMoves, setBalances, payroll]
+    [on, demo, network, wallets, relay, ready, main, returning, restoring, address, session, balances, walletBalances, task, error, connect, setUp, disconnect, refresh, readPublic, add, pay, cashOut, quoteSend, sendPublic, makeLink, readLink, readLinks, claimLink, sentLinks, linksTick, demoMoves, setBalances, payroll]
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

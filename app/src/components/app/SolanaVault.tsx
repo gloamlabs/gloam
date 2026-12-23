@@ -49,9 +49,12 @@ import {
   solToAdd,
   solanaSendTargetProblem,
 } from "@/lib/solanaRings/publicSend";
+import { WATCH_MS, addScreen, nothingToAdd } from "@/lib/firstDeposit";
+import { countAdd } from "@/lib/funnel";
 import { ADD_FIRST, addAssetHref, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
+import { MoneyLanded, WalletAddressToFund } from "./FirstDeposit";
 import { SuccessModal } from "./SuccessModal";
 import { PayReasonAsk } from "./PayReasonAsk";
 import { TokenLogo } from "./TokenLogo";
@@ -142,7 +145,14 @@ export function SolanaVaultHome({ missing }: { missing?: string | null }) {
             </div>
           ),
         }
-      : { text: `Nothing to add yet. Send ${symbols} to your Solana wallet first.`, action: null };
+      : {
+          text: `Nothing to add yet. Send ${symbols} to your Solana wallet first.`,
+          action: (
+            <Link href="/app/vault?tab=shield" className="btn btn-ink">
+              Show my address
+            </Link>
+          ),
+        };
 
   return (
     <div className="space-y-6">
@@ -293,6 +303,9 @@ function RelayPaused() {
 
 // ---------------------------------------------------------------- Add privately
 
+/** Kept back from Max: SOL also pays the network fee for adding. */
+const SOL_KEPT = 10_000_000n;
+
 export function SolanaAddView() {
   const sol = useSolana()!;
   const sp = useSearchParams();
@@ -307,7 +320,7 @@ export function SolanaAddView() {
   const asset = assets.find((a) => a.id === assetId) ?? assets[0]!;
   const inWallet = sol.walletBalances?.[asset.id] ?? null;
   // SOL also pays the network fee for adding: keep a little back from Max.
-  const spendable = inWallet === null ? null : asset.id === "sol" ? (inWallet > 10_000_000n ? inWallet - 10_000_000n : 0n) : inWallet;
+  const spendable = inWallet === null ? null : asset.id === "sol" ? (inWallet > SOL_KEPT ? inWallet - SOL_KEPT : 0n) : inWallet;
   const problem = amountProblem(amount, asset, inWallet);
   const value = parseSolAmount(amount, asset.decimals);
   const working = sol.task?.kind === "add";
@@ -324,12 +337,56 @@ export function SolanaAddView() {
               ? `Not enough ${asset.symbol}`
               : "Enter a valid amount"
             : null;
-  const walletEmpty = sol.walletBalances !== null && Object.values(sol.walletBalances).every((v) => v === 0n);
+  // A balance Solana didn't answer for is missing, not zero.
+  const walletEmpty = sol.walletBalances !== null && nothingToAdd({ listRead: true, tokens: assets.map((a) => sol.walletBalances![a.id]), native: null });
+  const testnet = sol.network !== "mainnet";
+  // An empty wallet: its own address to send money to, watched while the page is on screen, as on EVM (ShieldView).
+  const screen = addScreen({ ready: Boolean(sol.address && sol.main) && !working, nothing: walletEmpty, testnet, paused: false, demo: sol.demo });
+  // the wallet this visit saw empty: another one with money in it is not money that landed
+  const wallet = sol.main?.account.address ?? null;
+  const [waitingFor, setWaitingFor] = useState<string | null>(null);
+  const waiting = waitingFor !== null && waitingFor === wallet;
+  const [landed, setLanded] = useState<{ id: string; amount: string } | null>(null);
+  if (screen === "address" && !waiting) {
+    setWaitingFor(wallet);
+    setLanded(null);
+  } else if (waiting && screen === "form" && !working && sol.walletBalances) {
+    const best = preferredAsset(sol.walletBalances, assets);
+    const raw = sol.walletBalances[best.id] ?? 0n;
+    const most = best.id === "sol" ? (raw > SOL_KEPT ? raw - SOL_KEPT : 0n) : raw;
+    // a little SOL sent for the fee can land first; the money itself then takes its place, unless the form was changed
+    const untouched = !landed || (assetId === landed.id && amount === landed.amount);
+    if (most > 0n && best.id !== landed?.id && untouched) {
+      const filled = plainSolAmount(most, best.decimals);
+      setLanded({ id: best.id, amount: filled });
+      setAssetId(best.id);
+      setAmount(filled);
+    }
+  }
+  const { refreshWallet } = sol;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshWallet();
+    }, WATCH_MS);
+    return () => window.clearInterval(t);
+  }, [waiting, refreshWallet]);
+  const openedAdd = Boolean(sol.address) && !sol.demo;
+  useEffect(() => {
+    if (openedAdd) countAdd("add_opened", testnet);
+  }, [openedAdd, testnet]);
+  const cameEmpty = !sol.demo && screen !== "form";
+  const [added, setAdded] = useState(false);
+  useEffect(() => {
+    // a wallet this visit's own deposit just emptied did not come empty
+    if (cameEmpty && !added) countAdd("add_empty", testnet);
+  }, [cameEmpty, added, testnet]);
   // Who pays the network fee, by the client's rule (lib/solanaRings/client buildAddFor, which reads the SOL again just before).
-  const feePayer =
+  const feePayerFor = (a: RingsAsset) =>
     sol.main && sol.relay
-      ? addFeePayer({ asset, walletLamports: sol.walletBalances?.sol ?? null, relay: sol.relay, signOnly: sol.demo || canSignOnly(sol.main.wallet) })
+      ? addFeePayer({ asset: a, walletLamports: sol.walletBalances?.sol ?? null, relay: sol.relay, signOnly: sol.demo || canSignOnly(sol.main.wallet) })
       : "wallet";
+  const feePayer = feePayerFor(asset);
 
   return (
     <div className="grid items-start gap-6">
@@ -337,6 +394,17 @@ export function SolanaAddView() {
         {/* titled by the page, and the form says from where to where itself, as on EVM */}
         <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
 
+        {waiting && landed?.id === asset.id && !working && <MoneyLanded symbol={asset.symbol} />}
+
+        {screen === "address" ? (
+          <WalletAddressToFund
+            address={sol.main!.account.address}
+            what={listOr(assets.map((a) => a.symbol))}
+            network="Solana"
+            feeCoin={assets.some((a) => feePayerFor(a) === "needs_sol") ? "SOL" : null}
+          />
+        ) : (
+        <>
         <div className="mt-6">
           <SolanaAmountCard
             id="sol-add-amount"
@@ -384,8 +452,13 @@ export function SolanaAddView() {
             stop={stop}
             onClick={() => {
               if (value === null) return;
+              if (!sol.demo) countAdd("add_started", testnet);
               void sol.add(asset, value).then((sig) => {
                 if (!sig) return;
+                if (!sol.demo) countAdd("add_done", testnet);
+                setAdded(true);
+                setWaitingFor(null);
+                setLanded(null);
                 show({
                   title: "Added privately",
                   body: "It is in your private balance now. Only you can see it.",
@@ -397,7 +470,7 @@ export function SolanaAddView() {
               });
             }}
           />
-          {walletEmpty && !working && (
+          {screen === "test-funds" && (
             <p className="mt-3 rounded-[16px] bg-surface px-4 py-3 text-[13.5px] leading-relaxed text-soft">
               Nothing to add yet. Send {listOr(assets.map((a) => a.symbol))} to {shortSol(sol.main?.account.address ?? "")} first.
             </p>
@@ -407,6 +480,8 @@ export function SolanaAddView() {
             <p className="mt-3 rounded-[16px] bg-surface px-4 py-3 text-[13.5px] leading-relaxed text-soft">Your wallet needs a little SOL for the network fee.</p>
           )}
         </div>
+        </>
+        )}
         <SolanaSteps task={working ? sol.task : null} amount={value !== null ? `${typedAmount(amount)} ${asset.symbol}` : undefined} className="mt-4" />
         <SolanaError kind="add" className="mt-4" />
 

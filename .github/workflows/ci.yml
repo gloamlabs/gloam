@@ -612,6 +612,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-eth-for-gloam.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-ethereum.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-ethereum-sepolia.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-first-deposit.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-fresh-wallet.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-funnel.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pay-reason.mts

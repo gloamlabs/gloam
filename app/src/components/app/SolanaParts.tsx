@@ -557,15 +557,8 @@ export function SolanaNotHere({ what, back = { href: "/app/vault", label: "Open 
   );
 }
 
-/**
- * Under a private balance of $0.00: where the money is, when the public wallet
- * holds some (`main` and `rest` as the wallet's total reads). Null when there is
- * nothing there worth a cent.
- */
-export function publicMoneyLine({ main, rest }: { main: string; rest: string | null }, hidden: boolean): string | null {
-  if (main === usd(0) && !rest) return null;
-  return `Your ${hidden ? "money" : [main, rest].filter(Boolean).join(" ")} is in your public wallet below. Add it to make it private.`;
-}
+/** The line under an empty private balance while the wallet holds some: the same words as Home on every other network. */
+export { publicMoneyLine } from "@/lib/firstDeposit";
 
 /**
  * The empty private balance on Pay and Cash out. With a listed asset in the

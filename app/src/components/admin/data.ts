@@ -13,6 +13,7 @@ import { SOLANA_ADMIN_ON } from "@/lib/solanaRings/metrics";
 import { STARKNET_ADMIN_NAME, STARKNET_ADMIN_ON } from "@/lib/starknetPrivacy/metrics";
 import type { CombinedRevenue, NetworkMetrics, OnchainMetrics, Windowed } from "@/lib/onchainMetrics";
 import type { DailyCounters, StoredEvent } from "@/lib/tractionStore";
+import type { AddEvent } from "@/lib/funnel";
 import type { FunnelDay } from "@/lib/funnelStore";
 import type { PayReasonSummary } from "@/lib/payReasonStore";
 import type { PeopleSummary } from "@/lib/peopleStore";
@@ -36,7 +37,7 @@ export type MetricsPayload = {
     daily?: DailyCounters[];
     recent: StoredEvent[];
   };
-  /** Claim-link totals per UTC day, oldest first (lib/funnel). */
+  /** Claim-link and Add funds totals per UTC day, oldest first (lib/funnel). */
   claimLinks?: FunnelDay[];
   /** Bridges and swaps through Gloam's Relay panel (lib/relayVolume). */
   relay?: RelayVolume | { error: string };
@@ -188,6 +189,14 @@ export function claimSide(r: FunnelDay, env: Env): ClaimCounts {
   return env === "testnet"
     ? { link_created: r.link_created, link_opened: r.link_opened, link_claimed: r.link_claimed, claimer_sent: r.claimer_sent }
     : zero;
+}
+
+export type AddCounts = Record<AddEvent, number>;
+
+/** One day of Add funds counts for a side: always sent with it, so there is nothing to guess, and a day from before them is zero. */
+export function addSide(r: FunnelDay, env: Env): AddCounts {
+  const side = r.mainnet && r.testnet ? r[env] : null;
+  return { add_opened: side?.add_opened ?? 0, add_empty: side?.add_empty ?? 0, add_started: side?.add_started ?? 0, add_done: side?.add_done ?? 0 };
 }
 
 /** A network's name as the admin shows it. */

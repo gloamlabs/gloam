@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 22, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 23, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -73,7 +73,9 @@ export default function PrivacyPage() {
       <p>
         Your browser talks to each network&apos;s RPC nodes and explorers
         directly. They see your IP address and the addresses you look up, under
-        their own policies. On the {rpcProxyNetworkNames()} mainnets, if the
+        their own policies. If your wallet has nothing to add on the network
+        you picked, or is on another one, the app also looks up its balance on
+        the other networks Gloam runs on, to show you money you have there. On the {rpcProxyNetworkNames()} mainnets, if the
         network&apos;s RPC does not answer your browser, the app sends those
         reads (balances, your wallet&apos;s history) through our server
         instead, which passes them on to that network&apos;s RPC. Our server
@@ -101,16 +103,23 @@ export default function PrivacyPage() {
         may also post the events to a private team chat.
       </p>
       <p>
-        <strong>Claim-link counts.</strong>{" "}To see whether payment links
-        reach people, the app adds 1 to one of four daily totals: a claim link
-        was made (once its payment lands), a claim link was opened in Gloam, a
-        claim link was claimed, and someone who claimed a link made their own
-        first payment. The request carries only which of the four it is, and
+        <strong>Claim-link and Add funds counts.</strong>{" "}To see whether
+        payment links reach people, and where people stop when they add money,
+        the app adds 1 to one of eight daily totals. Four are about claim
+        links: a claim link was made (once its payment lands), a claim link was
+        opened in Gloam, a claim link was claimed, and someone who claimed a
+        link made their own first payment. Four are about Add funds: it was
+        opened with a wallet connected, that wallet had nothing to add, Add was
+        pressed, and the money landed in the private balance. Each of those
+        four counts at most once a day in your browser. The request carries
+        only which of the eight it is, and
         whether it happened on mainnet or a testnet. It has
         no cookie or ID, and nothing about the link, the amount, the people
-        involved or your wallet, and our server keeps no IP address or browser
-        details with it. Your browser remembers on its own which links it
-        already counted, so the same one is not counted twice. Because these
+        involved or which wallet it was, and our server keeps
+        no IP address or browser
+        details with it. Your browser remembers on its own which links, and
+        which Add funds steps today, it already counted, so the same one is not
+        counted twice. Because these
         totals cannot say who did what, they run whether or not you accept the
         cookie banner. We keep the daily totals for about 13 months.
       </p>

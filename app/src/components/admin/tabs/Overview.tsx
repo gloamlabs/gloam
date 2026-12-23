@@ -326,7 +326,7 @@ function ActivityPanel({ side, solanaName, starknetName }: { side: Side; solanaN
  * figure with its vault addresses.
  */
 function MoreFigures({ side, sol, sn, moves }: { side: Side; sol: SolanaMetrics | null; sn: StarknetMetrics | null; moves: number }) {
-  const { agg, oc, nets, nameOf, isMain, money, claim, funnel, days, peopleByDay, heldNoPrice } = side;
+  const { agg, oc, nets, nameOf, isMain, money, claim, adds, funnel, days, peopleByDay, heldNoPrice } = side;
   // Solana's column sits right after Base and Starknet's right after it, as in the network menu.
   const solAt = sol ? solanaSlot(nets.map((m) => m.key)) : nets.length;
   const sides: (SolanaMetrics | StarknetMetrics)[] = [...(sol ? [sol] : []), ...(sn ? [sn] : [])];
@@ -351,7 +351,7 @@ function MoreFigures({ side, sol, sn, moves }: { side: Side; sol: SolanaMetrics 
     <details className="group pt-4">
       <summary className="flex w-fit cursor-pointer list-none items-baseline gap-3 [&::-webkit-details-marker]:hidden">
         <span className="text-[15px] font-medium tracking-[-0.005em] text-foreground">More figures</span>
-        <span className="text-[13px] text-mute group-open:hidden">Claim links, the funnel, the last 14 days, held by asset and every network figure</span>
+        <span className="text-[13px] text-mute group-open:hidden">Claim links, Add funds, the funnel, the last 14 days, held by asset and every network figure</span>
         <span className="hidden text-[13px] text-mute group-open:inline">Hide</span>
       </summary>
       <div className="mt-4 space-y-4">
@@ -371,6 +371,19 @@ function MoreFigures({ side, sol, sn, moves }: { side: Side; sol: SolanaMetrics 
                 "Opened counts each link once per browser, so a link opened in a chat app and again in a wallet counts twice.",
                 "Counting by network started on launch day at 17:43 UTC; launch-day counts from before that could be either network, so they are listed apart and not added to either total.",
                 "Everything before launch day is Testnet.",
+              ]}
+            />
+          </Panel>
+          <Panel title="Add funds, last 14 days" sub="Totals only, counted without cookies or ids">
+            <BarChart rows={adds.steps} />
+            <HowItWorks
+              title="How Add funds is counted"
+              items={[
+                "Each step counts at most once a day per browser, so a person who comes back on another day or another device counts again.",
+                "Nothing to add: every balance Add takes on the network picked was read, and there was nothing over the network fee.",
+                "Pressed Add: a valid amount, before the wallet is asked. Added privately: the deposit landed.",
+                "Money brought from another chain straight into the private balance never goes through these steps, so it is not in them.",
+                "Counting started on 23 Dec 2026, on the EVM networks, Solana and Starknet. On Solana and Starknet it starts once the private account is open.",
               ]}
             />
           </Panel>
@@ -398,6 +411,16 @@ function MoreFigures({ side, sol, sn, moves }: { side: Side; sol: SolanaMetrics 
             ])}
             empty="No claim links yet"
             minWidth={420}
+            dense
+          />
+        </Panel>
+
+        <Panel title="Add funds by day" sub="UTC days, newest first">
+          <DataTable
+            headers={["Day", "Opened", "Nothing to add", "Pressed Add", "Added"]}
+            rows={adds.rows.map((d) => [fmtDay(d.day), n(d.add_opened), n(d.add_empty), n(d.add_started), n(d.add_done)])}
+            empty="Nothing counted yet"
+            minWidth={460}
             dense
           />
         </Panel>
