@@ -46,6 +46,7 @@ const { poseidon3 } = await import("../src/lib/stellarPrivate/poseidon");
 const flow = await import("../src/lib/stellarPrivate/flow");
 const policy = await import("../src/lib/stellarPrivate/relayPolicy");
 const server = await import("../src/lib/stellarPrivate/relayServer");
+const { addRateCount } = await import("../src/lib/mcpRemote/rateLimit");
 const { httpRelay, RelayRefused } = await import("../src/lib/stellarPrivate/relayClient");
 const { rpcAllowed } = await import("../src/lib/stellarPrivate/rpcPolicy");
 const { WalletError } = await import("../src/lib/stellarWallet");
@@ -274,7 +275,7 @@ function rig(over: Over = {}) {
   const sent: string[] = [], opened: string[] = [];
   const chain: import("../src/lib/stellarPrivate/relayServer").RelayChain = {
     balance: async () => over.xlm === undefined ? 1_000_000_000n : over.xlm,
-    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true, ...over.state }),
+    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true, needsMemo: false, ...over.state }),
     open: async c => { opened.push(c.publicKey()); },
     send: async (c, call) => { over.send?.(call.method); sent.push(call.method); return { hash: call.method + sent.length, fee: 100n }; },
     wait: async h => over.land?.(h) ?? "success",
@@ -304,6 +305,7 @@ await step("everything is checked before the relay pays for anything", async () 
   assert.deepEqual(await code({ state: { seen: true } }), ["already_spent", 0]);
   assert.deepEqual(await code({ state: { knownRoot: false } }), ["stale", 0]);
   assert.deepEqual(await code({ state: { canReceive: false } }, cash()), ["no_trustline", 0]);
+  assert.deepEqual(await code({ state: { needsMemo: true } }, cash()), ["needs_memo", 0], "an exchange couldn't tell whose it was");
   assert.deepEqual(await code({ xlm: 1n }), ["relay_low", 0]);
   assert.deepEqual(await code({ xlm: null }), ["relay_low", 0]);
   assert.deepEqual(await code({ screen: async () => false }, cash()), ["screened", 0]);
@@ -352,13 +354,15 @@ await step("a lost answer is followed, whatever the node says to the next copy",
   const { SorobanDataBuilder } = load("@stellar/stellar-sdk/base") as typeof import("@stellar/stellar-sdk/base");
   const was = { ...Object.fromEntries((["getAccount", "getFeeStats", "simulateTransaction", "getTransaction", "sendTransaction"] as const).map(m => [m, Server.prototype[m]])) };
   const proto = Server.prototype as unknown as Record<string, unknown>;
+  const fees: number[] = [];
+  let last: { innerTransaction: { toEnvelope(): unknown } } | null = null;
   type Reply = "lost" | "PENDING" | "DUPLICATE" | "TRY_AGAIN_LATER" | "ERROR";
   let replies: Reply[] = [], ledger = false, asked = 0;
   proto.getAccount = async (address: string) => new Account(address, "1");
   proto.getFeeStats = async () => ({ sorobanInclusionFee: { p90: "100" } });
   proto.simulateTransaction = async () => ({ _parsed: true, id: "1", latestLedger: 1, events: [], minResourceFee: "1000", transactionData: new SorobanDataBuilder().setResources(1000, 10, 10).setResourceFee(1000), result: { auth: [], retval: xdr.ScVal.scvVoid() } });
   proto.getTransaction = async () => ({ status: ledger ? "SUCCESS" : "NOT_FOUND" });
-  proto.sendTransaction = async () => { const r = replies[Math.min(asked++, replies.length - 1)]!; if (r === "lost") throw new Error("socket hang up"); return { status: r, hash: "", latestLedger: 1, latestLedgerCloseTime: 1 }; };
+  proto.sendTransaction = async (tx: { fee: string; innerTransaction: { toEnvelope(): unknown } }) => { fees.push(Number(tx.fee)); last = tx; const r = replies[Math.min(asked++, replies.length - 1)]!; if (r === "lost") throw new Error("socket hang up"); return { status: r, hash: "", latestLedger: 1, latestLedgerCloseTime: 1 }; };
   const later = globalThis.setTimeout;
   globalThis.setTimeout = ((f: () => void) => later(f, 0)) as typeof setTimeout;
   try {
@@ -374,6 +378,21 @@ await step("a lost answer is followed, whatever the node says to the next copy",
     assert.equal(asked, 1);
     assert.equal(await go(["TRY_AGAIN_LATER"]), "not sent", "a queue that stays full took nothing");
     assert.equal(await go(["TRY_AGAIN_LATER", "ERROR"], true), 64, "found in a ledger after all");
+    // The last call of a two-note payment or a payroll has room for the place its notes get in the tree.
+    const declared = async (op: VaultOp) => {
+      await chain.send(channels[0]!, ops.vaultCalls(op, channels[0]!.publicKey()).at(-1)!);
+      const data = (last!.innerTransaction.toEnvelope() as { value: { tx: { ext: { value: { resources: { instructions: number }; resourceFee: unknown } } } } }).value.tx.ext.value;
+      return [data.resources.instructions, Number(data.resourceFee)];
+    };
+    replies = ["PENDING"];
+    assert.deepEqual([await declared(cash()), await declared(pay2()), await declared(payroll())], [[1000, 1000], [25_001_000, 11_000], [25_001_000, 11_000]]);
+    // One that ran out of time was held out of the ledgers: the next ones bid more, up to a limit,
+    // and what a call itself may cost doesn't count the bid.
+    const bid = async () => { await go(["PENDING"]); return fees.at(-1)!; };
+    const [first, second] = [await bid(), (ledger = false, assert.equal(await chain.wait("ab".repeat(32), 1), "unknown"), await bid())];
+    assert.equal(second - first, 2 * (server.INCLUSION_BIDS[1] - server.INCLUSION_BIDS[0]));
+    for (let i = 0; i < 4; i++) await chain.wait("ab".repeat(32), 1);
+    assert.equal((await bid()) - first, 2 * (server.INCLUSION_BIDS[2] - server.INCLUSION_BIDS[0]));
   } finally {
     globalThis.setTimeout = later;
     Object.assign(Server.prototype, was);
@@ -402,6 +421,15 @@ await step("caps hold per IP and for everyone, and the day's XLM", async () => {
   for (let i = 0; i < 2; i++) assert.equal(await server.relayCount(from("2.2.2." + i), vault, e, at), null);
   assert.equal((await server.relayCount(from("3.3.3.3"), vault, e, at))?.code, "relay_day_used");
   assert.equal((await server.relayCount(from("4.4.4.4"), vault, { STELLAR_RELAY_XLM_PER_DAY: "0" }, at + 9e8))?.code, "relay_day_used");
+  // Payments, which cost whoever makes them nothing, can't use up the way out: cash outs have their own count,
+  assert.equal(await server.relayCount(from("3.3.3.4"), vault, e, at, 1, true), null);
+  // and the last of the day's XLM.
+  const xlm = { STELLAR_RELAY_XLM_PER_DAY: "10" }, day = at + 5 * 864e5;
+  await addRateCount("all", "stellar-relay-spend", 70_000_000, day, 86_400);
+  assert.equal((await server.relayCount(from("5.5.5.5"), vault, xlm, day))?.code, "relay_day_used");
+  assert.equal(await server.relayCount(from("5.5.5.5"), vault, xlm, day, 1, true), null);
+  await addRateCount("all", "stellar-relay-spend", 30_000_000, day, 86_400);
+  assert.equal((await server.relayCount(from("5.5.5.6"), vault, xlm, day, 1, true))?.code, "relay_day_used");
   assert.deepEqual([policy.relayCaps(true, {}).spendPerDay, policy.relayCaps(true, { STELLAR_RELAY_XLM_PER_DAY: "lots" }).spendPerDay], [1_500_000_000n, 1_500_000_000n]);
 });
 

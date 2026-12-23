@@ -48,13 +48,16 @@ export function checkOp(op: VaultOp, ctx: PolicyContext): RelayRefusal | null {
 }
 
 /** What the vault says about an op's notes, read just before the relay pays for anything. */
-export type OpState = { knownRoot: boolean; spent: boolean; seen: boolean; canReceive: boolean };
+export type OpState = { knownRoot: boolean; spent: boolean; seen: boolean; canReceive: boolean; needsMemo: boolean };
+
+export const NEEDS_MEMO = "That address needs a memo with every payment, as most exchanges’ do, and a private cash out can’t carry one. Cash out to your own wallet, then send it on from there.";
 
 export function checkState(state: OpState): RelayRefusal | null {
   if (state.spent) return no("already_spent", "That money was already moved. Refresh to see it.", 409);
   if (state.seen) return no("already_spent", "That payment was already made. Refresh to see it.", 409);
   if (!state.knownRoot) return no("stale", "The vault moved on while this was being prepared. Nothing was sent. Try again.", 409);
   if (!state.canReceive) return no("no_trustline", "That address can’t receive USDC yet. Add USDC in its wallet first, then try again.");
+  if (state.needsMemo) return no("needs_memo", NEEDS_MEMO);
   return null;
 }
 
@@ -95,6 +98,9 @@ export function relayCaps(mainnet: boolean, env: Env): RelayCaps {
  * half a payment's for each person.
  */
 export const moveWeight = (op: VaultOp): number => (op.kind === "payroll" ? Math.max(1, Math.ceil(op.payments.length * 0.6)) : 1);
+
+/** The part of the day's XLM payments may use, in percent. The rest is kept for cash outs. */
+export const PAYMENTS_SHARE = 70n;
 
 /** Below this much XLM the relay says it is paused rather than fail a payment halfway. */
 export const LOW_XLM = { mainnet: 25n * XLM, testnet: 25n * XLM } as const;

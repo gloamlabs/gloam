@@ -29,9 +29,10 @@ import { kv1 } from "@/lib/partnersKv";
 import { stellarNet } from "../stellarNet";
 import type { StellarVault } from "./deployment";
 import { toWord } from "./field";
+import { memoRequiredKey } from "./flow";
 import { feeKind, opStatement, outputs, vaultCalls, type VaultCall, type VaultOp } from "./ops";
 import { ARTIFACTS } from "./pins";
-import { checkOp, checkState, LOW_XLM, MIN_CASH_OUT, relayCaps, type OpState, type RelayRefusal } from "./relayPolicy";
+import { checkOp, checkState, LOW_XLM, MIN_CASH_OUT, PAYMENTS_SHARE, relayCaps, type OpState, type RelayRefusal } from "./relayPolicy";
 import { stellarPqWasmBackend } from "../../../../packages/sdk/src/pqWasm";
 
 type Env = Record<string, string | undefined>;
@@ -96,11 +97,28 @@ export type RelayNode = Pick<RelayChain, "balance" | "open" | "wait"> & {
 
 /** How long a transaction the relay signs may still land. */
 const VALID_S = 60;
-/** The most it bids to be included when the network is busy: 0.01 XLM. */
-const MAX_INCLUSION = 100_000;
+/**
+ * What it bids to be included, in stroops an operation, by how many of its transactions ran out of
+ * time in the last ten minutes. Stellar charges the least that got in (100 on a quiet day), so a
+ * high bid costs nothing until someone fills the ledgers. Every call of the vault writes its tree,
+ * so one transaction a ledger that claims it too can hold all of them out, and at the node's own
+ * suggested bid that costs almost nothing. At these it costs whoever tries it more each time.
+ */
+export const INCLUSION_BIDS = [100_000, 1_000_000, 10_000_000] as const;
+const LAPSES_MS = 10 * 60_000;
+/** A fee bump pays for the operation it carries and for itself. */
+const BUMP_OPS = 2n;
 
 /** The most a transaction may declare on Stellar, and run (mainnet and testnet, December 2026). */
 const MAX_INSTRUCTIONS = 400_000_000;
+/**
+ * Room for one more note in the tree. The last call of a two-note payment or a payroll does little
+ * but put notes in, and what that takes depends on the place they get: when someone else's lands
+ * between the simulation and this, it can take up to 31% more, and the network would stop it. Paid
+ * for on top, about 0.001 XLM.
+ */
+const PLACE_ROOM = { instructions: 25_000_000, fee: 10_000n } as const;
+const PLACES = new Set(["settle2", "settle_many"]);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -117,9 +135,9 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     return scValToNative(sim.result.retval);
   }
 
-  async function inclusionFee(): Promise<string> {
-    const p = Number((await server.getFeeStats().catch(() => null))?.sorobanInclusionFee.p90 ?? 100);
-    return String(Math.min(MAX_INCLUSION, Math.max(100, Number.isFinite(p) ? Math.ceil(p) : 100)));
+  async function inclusionBid(): Promise<number> {
+    const lapsed = await addRateCount("all", "stellar-relay-lapsed", 0, Date.now(), LAPSES_MS).catch(() => 0);
+    return INCLUSION_BIDS[Math.min(lapsed, INCLUSION_BIDS.length - 1)]!;
   }
 
   async function submit(tx: Transaction | FeeBumpTransaction): Promise<string> {
@@ -153,6 +171,7 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
       if (r?.status === "SUCCESS") return "success";
       if (r?.status === "FAILED") return "failed";
     }
+    await addRateCount("all", "stellar-relay-lapsed", 1, Date.now(), LAPSES_MS).catch(() => 0);
     return "unknown";
   };
 
@@ -190,7 +209,7 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     ledger: async () => (await server.getLatestLedger()).sequence,
     balance: () => funds(main.publicKey()),
     async state(op) {
-      const [knownRoot, spent, seen, canReceive] = await Promise.all([
+      const [knownRoot, spent, seen, canReceive, needsMemo] = await Promise.all([
         read(vault.contract, "is_known_root", [bytes(op.root)]),
         Promise.all(op.nullifiers.map((n) => read(vault.contract, "is_spent", [bytes(n)]))),
         // Any output there already would fail at the last step, after its proof was paid for.
@@ -198,8 +217,10 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
         // The token answers for an account that holds it, and fails for one with no trustline.
         op.kind !== "unshield" ? true : op.asset === vault.assets.XLM ? funds(op.to).then((b) => b !== null)
           : read(op.asset, "authorized", [Address.fromString(op.to).toScVal()]).then((v) => v === true, () => false),
+        // Only an account can ask for one, never an exit's contract address.
+        op.kind === "unshield" && op.to.startsWith("G") && server.getLedgerEntries(memoRequiredKey(op.to)).then((r) => r.entries.length > 0),
       ]);
-      return { knownRoot: knownRoot === true, spent: spent.some((s) => s === true), seen, canReceive };
+      return { knownRoot: knownRoot === true, spent: spent.some((s) => s === true), seen, canReceive, needsMemo };
     },
     async open(channel) {
       if ((await funds(channel.publicKey())) !== null) return;
@@ -228,13 +249,18 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     }
     // The node declares a little more than it measured. A payroll's check is within a few percent of
     // the most a transaction may declare, so that margin alone would have the network refuse it.
-    const { resources } = sim.transactionData.build();
-    if (resources.instructions > MAX_INSTRUCTIONS) sim.transactionData.setResources(MAX_INSTRUCTIONS, resources.diskReadBytes, resources.writeBytes);
+    const { resources, resourceFee } = sim.transactionData.build();
+    const room = PLACES.has(call.method);
+    const instructions = Math.min(MAX_INSTRUCTIONS, resources.instructions + (room ? PLACE_ROOM.instructions : 0));
+    if (instructions !== resources.instructions) sim.transactionData.setResources(instructions, resources.diskReadBytes, resources.writeBytes);
+    if (room) sim.transactionData.setResourceFee((BigInt(resourceFee.toString()) + PLACE_ROOM.fee).toString());
     const inner = rpc.assembleTransaction(tx, sim).build() as Transaction;
     inner.sign(channel);
-    const bump = TransactionBuilder.buildFeeBumpTransaction(main, await inclusionFee(), inner, net.passphrase);
+    const bid = await inclusionBid();
+    const bump = TransactionBuilder.buildFeeBumpTransaction(main, String(bid), inner, net.passphrase);
     const fee = BigInt(bump.fee);
-    if (fee > call.most) throw new NotSent(`${call.method} asks ${fee} stroops, over the relay's ${call.most}`);
+    const work = fee - BigInt(bid) * BUMP_OPS; // what the call itself costs: its resources and rent
+    if (work > call.most) throw new NotSent(`${call.method} asks ${work} stroops, over the relay's ${call.most}`);
     bump.sign(main);
     return { bump, fee };
   }
@@ -317,19 +343,23 @@ export async function relayAttempt(req: Request, vault: StellarVault, now = Date
   return (await addRateCount(clientIp(req), "stellar-relay-try", 1, now)) > caps.attemptsPerIpPerMin ? BUSY : null;
 }
 
-/** Count one move that passed every check, `weight` of the day's (relayPolicy moveWeight). On mainnet, without the shared count, nothing is sent. */
-export async function relayCount(req: Request, vault: StellarVault, env: Env = process.env, now = Date.now(), weight = 1): Promise<RelayRefusal | null> {
+/**
+ * Count one move that passed every check, `weight` of the day's (relayPolicy moveWeight). On mainnet, without the shared count, nothing is sent.
+ * Cash outs (`out`) have their own count and the last of the day's XLM, so payments, which anyone
+ * can make to themselves for nothing, can't use up everyone's way out.
+ */
+export async function relayCount(req: Request, vault: StellarVault, env: Env = process.env, now = Date.now(), weight = 1, out = false): Promise<RelayRefusal | null> {
   const mainnet = vault.network === "mainnet";
   const strict = { failClosed: mainnet };
   const caps = relayCaps(mainnet, env);
   const ip = clientIp(req);
   try {
-    if ((await addRateCount("all", "stellar-relay-spend", 0, now, DAY, strict)) >= Number(caps.spendPerDay))
+    if ((await addRateCount("all", "stellar-relay-spend", 0, now, DAY, strict)) >= Number(out ? caps.spendPerDay : caps.spendPerDay * PAYMENTS_SHARE / 100n))
       return refuse(503, "relay_day_used", "Gloam’s Stellar relay has sent all it can today. Nothing was sent. Try again after 00:00 UTC.");
     if ((await addRateCount(ip, "stellar-relay-move", 1, now)) > caps.movesPerIpPerMin) return BUSY;
     if ((await addRateCount(ip, "stellar-relay-move-day", weight, now, DAY, strict)) > caps.movesPerIpPerDay)
       return refuse(429, "rate_limited", "That’s all the private moves that can be sent from here today. Try again after 00:00 UTC.");
-    if ((await addRateCount("all", "stellar-relay-move-all", weight, now, DAY, strict)) > caps.movesPerDay)
+    if ((await addRateCount("all", out ? "stellar-relay-out-all" : "stellar-relay-move-all", weight, now, DAY, strict)) > caps.movesPerDay)
       return refuse(503, "relay_day_used", "Gloam’s Stellar relay has sent all it can today. Nothing was sent. Try again after 00:00 UTC.");
     return null;
   } catch (e) {

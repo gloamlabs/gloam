@@ -1,5 +1,5 @@
 import {
-  Account, Address, Asset, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Asset, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { stellarNet, stellarRpc, type StellarNetwork } from "../stellarNet";
@@ -82,6 +82,9 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
+/** What a wallet's own transaction bids to be included, in stroops: 0.01 XLM at most. Stellar charges the least that got in, 100 on a quiet day. */
+const BID = "100000";
+
 async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, vault: StellarVault = TEST_VAULT, reading = false) {
   // A read is never signed. Every operation that can be submitted
   // still needs the account's real sequence number.
@@ -89,7 +92,7 @@ async function simulate(source: string, method: string, args: xdr.ScVal[] = [], 
   const net = stellarNet(vault.network);
   const server = serverFor(vault.network);
   const account = reading ? new Account(address, "0") : await rpcRead(() => server.getAccount(address), signal);
-  const tx = new TransactionBuilder(account, { networkPassphrase: net.passphrase, fee: "1000" })
+  const tx = new TransactionBuilder(account, { networkPassphrase: net.passphrase, fee: BID })
     .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: method, args }))
     .setTimeout(180).build();
   const sim = await rpcRead(() => server.simulateTransaction(tx), signal);
@@ -124,8 +127,17 @@ export async function cashOutFeeBps(vault: StellarVault, signal?: AbortSignal): 
 /** What the vault keeps of a cash out of `amount` (rounded down, as it does). */
 export const cashOutFee = (amount: bigint, bps: number) => amount * BigInt(bps) / 10000n;
 
-/** Whether `to` can be paid `symbol` now. An account must be open, and to hold USDC it must have added it. */
-export async function canReceive(vault: StellarVault, symbol: SymbolName, to: string): Promise<"yes" | "not open" | "not added"> {
+/** The entry an account sets to say every payment to it needs a memo (SEP-29): most exchanges' do. */
+const MEMO_REQUIRED = "config.memo_required";
+export const memoRequiredKey = (address: string) =>
+  xdr.LedgerKey.data(new xdr.LedgerKeyData({ accountId: Keypair.fromPublicKey(address).xdrAccountId(), dataName: MEMO_REQUIRED }));
+
+/**
+ * Whether `to` can be paid `symbol` now. An account must be open, and to hold USDC it must have
+ * added it. One that needs a memo can't be: the vault sends none, and its owner couldn't tell whose
+ * money came in.
+ */
+export async function canReceive(vault: StellarVault, symbol: SymbolName, to: string): Promise<"yes" | "not open" | "not added" | "needs memo"> {
   const address = validateAddress(to);
   const net = stellarNet(vault.network);
   const server = serverFor(vault.network);
@@ -137,6 +149,7 @@ export async function canReceive(vault: StellarVault, symbol: SymbolName, to: st
   await rpcRead(() => server.getHealth());
   if (!(await found(server.getAccountEntry(address)))) return "not open";
   if (symbol === "USDC" && !(await found(server.getTrustline(address, new Asset("USDC", net.usdcIssuer))))) return "not added";
+  if ((await rpcRead(() => server.getLedgerEntries(memoRequiredKey(address)))).entries.length) return "needs memo";
   return "yes";
 }
 
@@ -362,8 +375,16 @@ function shuffled<T>(items: T[]): T[] {
  * (its notes went elsewhere), or it is still open. Payroll asks before it pays that person again.
  */
 export async function fate(keys: Keys, move: { payment: bigint; nullifiers: readonly bigint[] }, signal?: AbortSignal): Promise<"landed" | "never" | "open"> {
-  const history = await snapshot(keys, signal);
-  if (history.events.some(e => e.leaves[0] === move.payment)) return "landed";
+  return fateIn(await snapshot(keys, signal), move);
+}
+
+/**
+ * `fate`, read from a history. Landed is this payment made by these notes: its first note alone
+ * isn't enough, because a payment that failed on the network is public, and whoever it paid could
+ * put the same note in with their own money and have it count as paid.
+ */
+export function fateIn(history: Pick<History, "events" | "spent">, move: { payment: bigint; nullifiers: readonly bigint[] }): "landed" | "never" | "open" {
+  if (history.events.some(e => e.leaves[0] === move.payment && move.nullifiers.every(n => e.nullifiers.includes(n)))) return "landed";
   return move.nullifiers.some(n => history.spent.has(n)) ? "never" : "open";
 }
 
@@ -444,7 +465,7 @@ export async function landing(op: VaultOp, o: {
       if (history && op.nullifiers.some(n => history.spent.has(n))) {
         const ours = op.kind === "unshield"
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
-          : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change);
+          : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change && op.nullifiers.every(n => e.nullifiers.includes(n)));
         if (ours) return null;
         if (securing) throw new ChainRejected(securing.gone);
         throw new ChainRejected("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");

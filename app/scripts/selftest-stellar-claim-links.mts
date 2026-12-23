@@ -283,6 +283,10 @@ await step("the relay's word that nothing was sent is checked in the vault first
   // The same money moved by something else: never sent, and never will be.
   for (const err of [failed, spent]) await assert.rejects(go(op(5n, 6n), err), /already moved, on another device/);
   await assert.rejects(go(op(5n, 6n), failed, { securing: { gone: "gone" } }), /^WalletError: gone$|gone/);
+  // Its first note put in by someone else's own deposit, copied from a payment that failed: not this payment.
+  const copied = { events: [{ ...event, kind: "shield" as const, nullifiers: [] }], spent: new Set<bigint>() } as unknown as typeof b.history;
+  const asked = { payment: landed.payment, nullifiers: landed.nullifiers };
+  assert.deepEqual([F.fateIn(b.history, asked), F.fateIn(copied, asked), F.fateIn(b.history, { ...asked, payment: 5n })], ["landed", "open", "never"]);
   // Refused before anything was tried: said at once.
   const busy = new RelayRefused("busy", "busy");
   await assert.rejects(go(landed, busy), (e) => e === busy);

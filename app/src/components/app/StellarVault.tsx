@@ -442,6 +442,7 @@ async function outProblem(to: string): Promise<string | null> {
   // A node that doesn't answer isn't a reason to stop: the relay reads this again before it sends.
   const can = await canReceive(currentVault(STELLAR_APP!)!, symbol, to).catch(() => "yes" as const);
   if (can === "yes") return null;
+  if (can === "needs memo") return "This address needs a memo, as exchanges' do, and a cash out can't carry one. Cash out to your own wallet, then send it on.";
   return can === "not open" ? "That Stellar account isn't open yet, so it can't be paid." : `That account hasn't turned on ${symbol}, so it can't be paid ${symbol} yet.`;
 }
 
@@ -471,7 +472,7 @@ export function AddressField({ kind, value, onChange, problem, disabled }: { kin
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
       <label htmlFor={id} className="text-[13px] text-mute">
-        {pay ? "To (their private address)" : "To any Stellar address"}
+        {pay ? "To (their private address)" : "To a Stellar wallet"}
       </label>
       <input
         id={id}
@@ -481,11 +482,11 @@ export function AddressField({ kind, value, onChange, problem, disabled }: { kin
         autoCapitalize="none"
         spellCheck={false}
         onChange={(e) => onChange(e.target.value.trim())}
-        placeholder={pay ? "Their private address on Stellar" : "Paste any Stellar address, G..."}
+        placeholder={pay ? "Their private address on Stellar" : "Paste a Stellar wallet address, G..."}
         className="tnum mt-2 w-full min-w-0 truncate bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
       />
       <p className={`mt-1 min-h-5 text-[13px] ${problem ? "text-danger" : "text-mute"}`} role={problem ? "alert" : undefined}>
-        {problem ?? " "}
+        {problem ?? (pay ? " " : "Not an exchange address: a cash out can't carry a memo.")}
       </p>
     </div>
   );
