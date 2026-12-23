@@ -58,6 +58,11 @@ export function recipient(tag: string, vault: StellarVault = TEST_VAULT) {
   } catch { throw invalid; }
 }
 
+/** The receive code of a P-256 point (uncompressed) and an ML-KEM key: what `recipient` reads back (requestLink.ts). */
+export function receiveTag(point: Uint8Array, kem: Uint8Array, vault: StellarVault = TEST_VAULT) {
+  return wrap("receive", stellarNet(vault.network).receivePrefix + b64.encode(join(point, kem)), vault);
+}
+
 function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: Uint8Array, ciphertext: Uint8Array) {
   const info = join(utf8("gloam-pay-to-tag-v2"), ephem, point, sha256(ciphertext));
   return hkdf(sha256, join(kem, shared.slice(1, 33)), undefined, info, 32);
