@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import { Keypair, Networks, Transaction } from "@stellar/stellar-sdk/base";
@@ -18,6 +19,13 @@ M._resolveFilename = function (req: string, ...rest: unknown[]) {
 };
 if (process.argv[2] !== "testnet") throw Error("Say testnet: this sends real testnet transactions.");
 process.env.GLOAM_PARTNERS_STORE = "memory";
+
+// The proof files as this checkout serves them.
+const CIRCUITS = "https://local.invalid/circuits";
+const online = globalThis.fetch;
+globalThis.fetch = async (u, init) => String(u).startsWith(CIRCUITS)
+  ? new Response(await readFile(fileURLToPath(new URL("../public/circuits" + String(u).slice(CIRCUITS.length), import.meta.url))))
+  : online(u, init);
 
 const { activate, balances } = await import("../src/lib/stellarWallet");
 type SignTrust = import("../src/lib/stellarWallet").SignTrust;
@@ -34,7 +42,6 @@ const C = await import("../src/lib/stellarPrivate/claim");
 const L = await import("../src/lib/stellarPrivate/claimLink");
 const S = await import("../src/lib/stellarPrivate/sentLinks");
 
-const CIRCUITS = process.env.STELLAR_CIRCUITS ?? "https://www.gloam.trade/circuits";
 const started = Date.now();
 const say = (...a: unknown[]) => console.log(((Date.now() - started) / 1000).toFixed(0).padStart(4) + "s", ...a);
 const signal = new AbortController().signal;
