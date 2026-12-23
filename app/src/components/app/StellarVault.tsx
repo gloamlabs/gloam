@@ -1,0 +1,621 @@
+"use client";
+
+/**
+ * The Vault on Stellar: the same overview, action row and forms as on the
+ * other networks, over the Stellar account (StellarAccount). Add privately
+ * pays in from any public Stellar wallet; Pay goes to another private
+ * address; a payment received is accepted before it is yours for good, since
+ * its sender can take it back until then; Cash out goes to any Stellar
+ * account that can hold USDC. Swap, Agent top-ups and Public send are not on
+ * Stellar yet, so they are not listed.
+ */
+import Link from "next/link";
+import { useEffect, useId, useState } from "react";
+import { countAdd } from "@/lib/funnel";
+import { STELLAR_NETS } from "@/lib/stellarNet";
+import { STELLAR_APP, STELLAR_NAME, currentVault } from "@/lib/stellarPrivate/deployment";
+import type { Note } from "@/lib/stellarPrivate/note";
+import { STELLAR_VAULT_ACTIONS } from "@/lib/stellarPrivate/vaultActions";
+import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
+import { FadingHint } from "./SolanaParts";
+import { StarknetAmountCard, starkAmountProblem } from "./StarknetParts";
+import { parseStarkAmount } from "./StarknetAccount";
+import { STELLAR_TOKEN, shortStellar, useStellar, type StellarDone } from "./StellarAccount";
+import { StellarActionButton, StellarError, StellarGate, StellarPaused, StellarPrivacyNote, StellarSteps, relayStop, stellarAmount } from "./StellarParts";
+import { SuccessModal } from "./SuccessModal";
+import { PayReasonAsk } from "./PayReasonAsk";
+import { TokenLogo } from "./TokenLogo";
+import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
+
+const { symbol, decimals } = STELLAR_TOKEN;
+const TESTNET = STELLAR_APP !== "mainnet";
+/** The relay's smallest cash out on mainnet (lib/stellarPrivate/relayPolicy MIN_CASH_OUT), base units. */
+const MIN_OUT = TESTNET ? 1n : 1_000_000n;
+
+const holding = (v: bigint | null): Holding[] =>
+  v === null || v <= 0n ? [] : [{ id: "usdc", symbol, logoId: "usdc", text: stellarAmount(v), amount: Number(v) / 10 ** decimals, dollar: true }];
+
+/** A balance as Stellar writes it ("12.5000000"), in base units. */
+function units(text: string): bigint {
+  const [whole = "0", frac = ""] = text.split(".");
+  return BigInt(whole + (frac + "0".repeat(decimals)).slice(0, decimals));
+}
+
+/** USDC in the public wallet money is added from: null until one is connected and read. */
+function useWalletUsdc(): bigint | null {
+  const f = useStellar()?.funding;
+  if (!f || f.funds === undefined) return null;
+  return f.funds?.usdc ? units(f.funds.usdc) : 0n;
+}
+
+// ---------------------------------------------------------------- overview
+
+export function StellarVaultHome({ missing }: { missing?: string | null }) {
+  const st = useStellar();
+  const wallet = useWalletUsdc();
+  if (!st) return null;
+  const { tag, privateBalance, incoming } = st;
+  const rows = holding(privateBalance);
+  const hasPrivate = rows.length > 0;
+  const known = Boolean(tag && privateBalance !== null);
+  const blockedFor = (a: VaultActionInfo) => (known && !hasPrivate && (a.id === "pay" || a.id === "cashout") ? ADD_FIRST : null);
+
+  return (
+    <div className="space-y-6">
+      {missing && (
+        <p role="status" className="rounded-[16px] bg-surface px-4 py-3 text-[14px] text-soft">
+          {missing} is not on Stellar yet. Here is what Gloam does on Stellar.
+        </p>
+      )}
+      <QuickRow actions={STELLAR_VAULT_ACTIONS} blockedFor={blockedFor} />
+
+      {!tag ? (
+        <StellarGate />
+      ) : (
+        <>
+          <StellarIncoming />
+          <section className="gl-card overflow-hidden" aria-labelledby="vault-money-title">
+            <h2 id="vault-money-title" className="px-5 pt-5 text-[15px] text-foreground sm:px-7 sm:pt-6">
+              Your money on {STELLAR_NAME}
+            </h2>
+            <div className="mt-4 grid gap-px border-y border-line bg-line sm:grid-cols-2">
+              <BalancePane
+                sealed
+                title="Private balance"
+                badge="Only you"
+                rows={rows}
+                loading={privateBalance === null}
+                empty="0.00"
+                note={hasPrivate ? "Read and decrypted on this device." : "Nothing here yet. Only you will see this number."}
+              />
+              <BalancePane
+                sealed={false}
+                title="In your Stellar wallet"
+                badge={null}
+                rows={holding(wallet)}
+                loading={Boolean(st.funding) && wallet === null}
+                empty="0.00"
+                note={st.funding ? "Not private yet. Anyone can see this on the explorer." : "Connect a Stellar wallet when you add money."}
+              />
+            </div>
+            <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7" aria-live="polite">
+              <p className="min-w-0 text-[14px] leading-relaxed text-soft">
+                {hasPrivate
+                  ? "Pay privately from your private balance, or cash out to any Stellar address."
+                  : incoming.length > 0
+                    ? "Accept what you were paid, then pay or cash out to any address."
+                    : `Add ${symbol} from any Stellar wallet, then pay or cash out to any address.`}
+              </p>
+              <Link href={hasPrivate ? "/app/vault?tab=move" : "/app/vault?tab=shield"} className="btn btn-ink shrink-0 max-sm:w-full">
+                {hasPrivate ? "Pay privately" : "Add privately"}
+              </Link>
+            </div>
+          </section>
+          <StellarError kind="refresh" />
+        </>
+      )}
+
+      <section aria-labelledby="vault-actions-title">
+        <h2 id="vault-actions-title" className="t-eyebrow mb-3 px-1">
+          What you can do
+        </h2>
+        <ul className="gl-card divide-y divide-line overflow-hidden xl:grid xl:grid-cols-4 xl:divide-x xl:divide-y-0">
+          {STELLAR_VAULT_ACTIONS.map((a) => (
+            <li key={a.id} className="min-w-0">
+              <ActionTile action={a} blocked={blockedFor(a)} />
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {tag && <StellarPrivacyNote className="max-w-[68ch] px-1 text-[13px]" />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- the panel under the action row
+
+export function StellarVaultPanel({ id, onReceive }: { id: VaultActionId; onReceive: () => void }) {
+  const st = useStellar();
+  if (!st) return null;
+  if (!st.tag) return <StellarGate />;
+  if (id === "shield") return <AddView />;
+  if (id === "pay") return <SpendView kind="pay" onReceive={onReceive} />;
+  if (id === "cashout") return <SpendView kind="cashout" onReceive={onReceive} />;
+  if (id === "receive") return <ReceiveView />;
+  return null;
+}
+
+type Shown = { title: string; body: string; amount: bigint; hash: string | null; paid?: boolean };
+
+function useSuccess() {
+  const [shown, setShown] = useState<Shown | null>(null);
+  const href = shown?.hash && STELLAR_APP ? `${STELLAR_NETS[STELLAR_APP].explorer}/tx/${shown.hash}` : undefined;
+  const modal = (
+    <SuccessModal
+      open={Boolean(shown)}
+      title={shown?.title ?? ""}
+      body={shown?.body ?? ""}
+      logo={<TokenLogo id="usdc" symbol={symbol} size={56} />}
+      amount={shown ? `${stellarAmount(shown.amount)} ${symbol}` : undefined}
+      primaryHref={href}
+      primaryLabel={href ? "View on explorer" : undefined}
+      secondaryLabel="Done"
+      after={shown?.paid ? <PayReasonAsk testnet={TESTNET} /> : undefined}
+      onClose={() => setShown(null)}
+    />
+  );
+  return { show: setShown, modal };
+}
+
+// ---------------------------------------------------------------- Add privately
+
+function AddView() {
+  const st = useStellar()!;
+  const wallet = useWalletUsdc();
+  const [amount, setAmount] = useState("");
+  const { show, modal } = useSuccess();
+  const working = st.task?.kind === "add";
+  const value = parseStarkAmount(amount, decimals);
+  const { funding, maxAdd } = st;
+  const short = starkAmountProblem(amount, STELLAR_TOKEN, wallet);
+  const over =
+    value === null || maxAdd === null || value <= maxAdd
+      ? null
+      : maxAdd === 0n
+        ? "Deposits are paused for a moment"
+        : `One deposit is at most ${stellarAmount(maxAdd)} ${symbol}`;
+  const problem = short ?? over;
+  const stop = !amount.trim() || !value ? "Enter an amount" : problem;
+  useEffect(() => countAdd("add_opened", TESTNET), []);
+
+  return (
+    <div className="max-w-[720px]">
+      <section className="gl-card p-5 sm:p-7">
+        <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
+        <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
+          Move {symbol} from a Stellar wallet into your private balance. Adding shows that wallet and the amount.
+        </p>
+        <div className="mt-5">
+          <FundingWallet />
+        </div>
+        {funding?.funds?.usdc != null && (
+          <>
+            <div className="mt-3">
+              <StarknetAmountCard
+                id="xlm-add-amount"
+                label="Add"
+                balanceLabel="In this wallet"
+                balance={wallet}
+                token={STELLAR_TOKEN}
+                amount={amount}
+                onAmount={setAmount}
+                problem={problem}
+                disabled={working}
+              />
+            </div>
+            <p className="mt-3 text-[13px] text-mute">Gloam&apos;s fee: Free. Stellar takes a small network fee in XLM from this wallet.</p>
+            <div className="mt-5">
+              <StellarActionButton
+                kind="add"
+                label="Add privately"
+                stop={stop}
+                onClick={() => {
+                  countAdd("add_started", TESTNET);
+                  void st.add(value!).then((hash) => {
+                    if (!hash) return;
+                    countAdd("add_done", TESTNET);
+                    setAmount("");
+                    show({ title: "Added privately", body: "It's in your private balance now.", amount: value!, hash });
+                  });
+                }}
+              />
+            </div>
+            <StellarSteps task={working ? st.task : null} amount={value ? `${stellarAmount(value)} ${symbol}` : undefined} className="mt-4" />
+            <StellarError kind="add" className="mt-4" />
+          </>
+        )}
+      </section>
+      {modal}
+    </div>
+  );
+}
+
+/** The public Stellar wallet the money comes from, and what it still needs before it can pay in. */
+function FundingWallet() {
+  const st = useStellar()!;
+  const { funding, gloamFunding } = st;
+  const errors = <StellarError kind={["wallet", "trust"]} className="mt-3" />;
+  if (!funding) {
+    return (
+      <>
+        <div className="flex flex-wrap gap-2">
+          {gloamFunding && (
+            <button type="button" className="btn btn-ink" disabled={Boolean(st.task)} onClick={() => void st.connectFunding("Gloam")}>
+              Use my Gloam wallet
+            </button>
+          )}
+          <button type="button" className={`btn ${gloamFunding ? "btn-ghost" : "btn-ink"}`} disabled={Boolean(st.task)} onClick={() => void st.connectFunding("Freighter")}>
+            Connect Freighter
+          </button>
+        </div>
+        <StellarSteps task={st.task?.kind === "wallet" ? st.task : null} className="mt-4" />
+        {errors}
+      </>
+    );
+  }
+  const { funds, address, kind } = funding;
+  const box = "mt-3 rounded-[16px] bg-surface p-4";
+  const text = "text-[13.5px] leading-relaxed text-soft";
+  return (
+    <>
+      <div className="flex items-center gap-3 rounded-[16px] border border-line py-2.5 pl-3 pr-2">
+        <TokenLogo id="stellar" symbol="Stellar" size={32} network />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[14px] text-foreground">{kind === "Gloam" ? "Your Gloam wallet" : "Freighter"}</span>
+          <span className="tnum block truncate text-[12.5px] text-mute">
+            {shortStellar(address)}
+            {funds ? ` · ${stellarAmount(units(funds.xlm))} XLM` : funds === undefined ? " · Reading" : ""}
+          </span>
+        </span>
+        <button type="button" disabled={Boolean(st.task)} onClick={st.dropFunding} className="btn btn-quiet btn-sm h-10 text-mute">
+          Change
+        </button>
+      </div>
+      {funds === null && (
+        <div className={box}>
+          <p className={text}>This wallet isn&apos;t open on Stellar yet. Send at least 2 XLM to it from an exchange or another wallet, then check again.</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <StellarActionButton kind="refresh" label="Check again" onClick={() => void st.refresh()} className="btn btn-ink btn-sm h-10" />
+            <CopyWhole text={address} label="Copy address" />
+          </div>
+        </div>
+      )}
+      {funds && funds.usdc === null && (
+        <div className={box}>
+          <p className={text}>A Stellar wallet turns {symbol} on once before it can hold it. Stellar sets aside 0.5 XLM in the wallet for that.</p>
+          <StellarActionButton kind="trust" label={`Turn on ${symbol}`} onClick={() => void st.addUsdc()} className="btn btn-ink btn-sm mt-3 h-10" />
+        </div>
+      )}
+      {funds?.usdc != null && units(funds.usdc) === 0n && (
+        <div className={`${box} flex flex-wrap items-center justify-between gap-2`}>
+          <p className={`min-w-0 ${text}`}>
+            Send {symbol} on {STELLAR_NAME} to this wallet first.
+          </p>
+          <span className="flex gap-2">
+            <StellarActionButton kind="refresh" label="Check again" onClick={() => void st.refresh()} className="btn btn-quiet btn-sm h-10" />
+            <CopyWhole text={address} label="Copy address" />
+          </span>
+        </div>
+      )}
+      {errors}
+    </>
+  );
+}
+
+function CopyWhole({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn btn-quiet btn-sm h-10 shrink-0"
+      onClick={() => {
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1600);
+          })
+          .catch(() => {});
+      }}
+    >
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------- Pay privately and Cash out
+
+/** What is wrong with a private address to pay, or null. */
+async function payProblem(to: string, own: string | null): Promise<string | null> {
+  if (/^G[A-Z2-7]{55}$/.test(to)) return "That's a public Stellar address. Ask for their private address, or use Cash out.";
+  const { recipient } = await import("@/lib/stellarPrivate/keys");
+  try {
+    recipient(to, currentVault(STELLAR_APP!)!);
+  } catch {
+    return "That isn't a full private address. Ask them to copy it again.";
+  }
+  return to === own ? "That's your own private address" : null;
+}
+
+/** What is wrong with a public address to cash out to, or null. */
+async function outProblem(to: string): Promise<string | null> {
+  const [{ validateAddress }, { canReceive }] = await Promise.all([import("@/lib/stellarWallet"), import("@/lib/stellarPrivate/flow")]);
+  try {
+    validateAddress(to);
+  } catch {
+    return /^M[A-Z2-7]{68}$/.test(to) ? "Addresses that start with M don't work here. Use one that starts with G." : "That isn't a Stellar address";
+  }
+  // A node that doesn't answer isn't a reason to stop: the relay reads this again before it sends.
+  const can = await canReceive(currentVault(STELLAR_APP!)!, symbol, to).catch(() => "yes" as const);
+  if (can === "yes") return null;
+  return can === "not open" ? "That Stellar account isn't open yet, so it can't be paid." : `That account hasn't turned on ${symbol}, so it can't be paid ${symbol} yet.`;
+}
+
+/** Where it goes, checked a moment after typing stops. */
+function useDestination(kind: "pay" | "cashout", to: string, own: string | null) {
+  const [read, setRead] = useState<{ to: string; problem: string | null }>({ to: "", problem: null });
+  useEffect(() => {
+    if (!to) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      void (kind === "pay" ? payProblem(to, own) : outProblem(to))
+        .catch(() => "Couldn't check that address. Check your connection.")
+        .then((problem) => live && setRead({ to, problem }));
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [kind, to, own]);
+  const known = read.to === to;
+  return { ok: Boolean(to) && known && !read.problem, problem: to && known ? read.problem : null, checking: Boolean(to) && !known };
+}
+
+function AddressField({ kind, value, onChange, problem, disabled }: { kind: "pay" | "cashout"; value: string; onChange: (v: string) => void; problem: string | null; disabled: boolean }) {
+  const id = useId();
+  const pay = kind === "pay";
+  return (
+    <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
+      <label htmlFor={id} className="text-[13px] text-mute">
+        {pay ? "To (their private address)" : "To any Stellar address"}
+      </label>
+      <input
+        id={id}
+        value={value}
+        disabled={disabled}
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        onChange={(e) => onChange(e.target.value.trim())}
+        placeholder={pay ? "Their private address on Stellar" : "Paste any Stellar address, G..."}
+        className="tnum mt-2 w-full min-w-0 truncate bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
+      />
+      <p className={`mt-1 min-h-5 text-[13px] ${problem ? "text-danger" : "text-mute"}`} role={problem ? "alert" : undefined}>
+        {problem ?? " "}
+      </p>
+    </div>
+  );
+}
+
+function SpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onReceive: () => void }) {
+  const st = useStellar()!;
+  const pay = kind === "pay";
+  const [to, setTo] = useState("");
+  const [amount, setAmount] = useState("");
+  const { show, modal } = useSuccess();
+  const dest = useDestination(kind, to, st.tag);
+  const balance = st.privateBalance;
+  const working = st.task?.kind === kind;
+  const value = parseStarkAmount(amount, decimals);
+  const problem = starkAmountProblem(amount, STELLAR_TOKEN, balance) ?? (!pay && value !== null && value < MIN_OUT ? `Cash out at least 0.1 ${symbol}` : null);
+  // The vault keeps its fee out of what a cash out sends, rounded down (lib/stellarPrivate/flow cashOutFee).
+  const fee = !pay && value && st.feeBps !== null ? (value * BigInt(st.feeBps)) / 10_000n : 0n;
+  const mine = pay ? null : (st.funding?.address ?? (st.wallet?.freighter ? st.wallet.address : null));
+  let stop = relayStop(st.relay);
+  if (!stop) {
+    if (!to) stop = pay ? "Enter a private address" : "Enter an address";
+    else if (dest.checking) stop = "Checking the address";
+    else if (!dest.ok) stop = "Check the address";
+    else if (!amount.trim() || !value) stop = "Enter an amount";
+    else stop = problem;
+  }
+  const title = <h2 className="gl-action-title t-title text-foreground">{pay ? "Pay privately" : "Cash out"}</h2>;
+
+  if (balance === 0n && !working) {
+    // A move that spent the whole balance lands here: its success shows over the empty state.
+    const waiting = st.incoming.length > 0;
+    return (
+      <section className="gl-card max-w-[720px] p-5 sm:p-7">
+        {title}
+        <p className="mt-2 max-w-[56ch] text-[14px] leading-relaxed text-mute">
+          {waiting ? "Accept what you were paid first, then you can spend it." : "Your private balance is empty. Add money, or get paid, first."}
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2">
+          {!waiting && (
+            <Link href="/app/vault?tab=shield" className="btn btn-ink">
+              Add privately
+            </Link>
+          )}
+          <button type="button" onClick={onReceive} className={`btn ${waiting ? "btn-ink" : "btn-ghost"}`}>
+            Receive
+          </button>
+        </div>
+        {modal}
+      </section>
+    );
+  }
+
+  const go = () =>
+    void (pay ? st.pay(to, value!) : st.cashOut(to, value!)).then((done: StellarDone | null) => {
+      if (!done) return;
+      setAmount("");
+      if (pay) show({ title: "Paid privately", body: "They'll see it on Receive, to accept. It is theirs once they do.", amount: value!, hash: done.hash, paid: true });
+      else show({ title: "Cashed out", body: `It went to ${to === mine ? "your Stellar wallet" : shortStellar(to)}, public there like any transfer.`, amount: value! - fee, hash: done.hash });
+    });
+
+  return (
+    <section className="gl-card max-w-[720px] p-5 sm:p-7">
+      {title}
+      <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
+        {pay
+          ? "Pay another private address on Stellar. The explorer never shows who paid, who was paid or how much."
+          : "Send from your private balance to any Stellar address. The explorer shows where it went and how much."}
+      </p>
+      <div className="mt-5 space-y-3">
+        <AddressField kind={kind} value={to} onChange={setTo} problem={dest.problem} disabled={working} />
+        {mine && to !== mine && (
+          <button type="button" onClick={() => setTo(mine)} disabled={working} className="gl-chip">
+            My Stellar wallet
+          </button>
+        )}
+        {mine && to === mine && (
+          <FadingHint key={to} className="-mt-1">
+            This is your Stellar wallet. To pay someone else, paste their address.
+          </FadingHint>
+        )}
+        <StarknetAmountCard
+          id={`xlm-${kind}-amount`}
+          plain={!pay}
+          label={pay ? "Pay" : "Cash out"}
+          balanceLabel="Private balance"
+          balance={balance}
+          token={STELLAR_TOKEN}
+          amount={amount}
+          onAmount={setAmount}
+          problem={problem}
+          disabled={working}
+        />
+      </div>
+      {!pay && value !== null && !problem && st.feeBps !== null && (
+        <dl className="tnum mt-4 space-y-1.5 px-1 text-[13px]">
+          <div className="flex justify-between gap-4">
+            <dt className="text-mute">Gloam&apos;s fee ({st.feeBps / 100}%)</dt>
+            <dd className="text-soft">
+              {fee > 0n && fee < 100_000n ? "Under 0.01" : stellarAmount(fee)} {symbol}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-mute">They get</dt>
+            <dd className="text-foreground">
+              {stellarAmount(value - fee)} {symbol}
+            </dd>
+          </div>
+        </dl>
+      )}
+      <StellarPaused />
+      <div className="mt-5">
+        <StellarActionButton
+          kind={kind}
+          label={pay ? "Pay privately" : to === mine ? "Cash out to my wallet" : to ? `Cash out to ${shortStellar(to)}` : "Cash out"}
+          stop={stop}
+          onClick={go}
+        />
+      </div>
+      <StellarSteps task={working ? st.task : null} amount={value ? `${stellarAmount(value)} ${symbol}` : undefined} className="mt-4" />
+      <StellarError kind={kind} className="mt-4" />
+      {modal}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- Receive
+
+/** What was paid to this account and isn't accepted yet, each with its one button. */
+export function StellarIncoming() {
+  const st = useStellar();
+  const [taking, setTaking] = useState<bigint | null>(null);
+  const { show, modal } = useSuccess();
+  if (!st) return null;
+  const { incoming } = st;
+  const working = st.task?.kind === "accept";
+  const accept = (note: Note) => {
+    setTaking(note.commitment);
+    void st.accept(note).then((done) => {
+      setTaking(null);
+      if (done) show({ title: "Accepted", body: "It's yours now, in your private balance.", amount: note.amount, hash: done.hash });
+    });
+  };
+  return (
+    <>
+      {incoming.length > 0 && (
+        <section className="gl-card overflow-hidden" aria-label="Payments to accept">
+          <header className="px-5 pb-3 pt-5 sm:px-7">
+            <h2 className="text-[17px] text-foreground">{incoming.length === 1 ? "You were paid" : `${incoming.length} payments to accept`}</h2>
+            <p className="mt-0.5 text-[13px] text-mute">Accept to keep it. Until you do, whoever sent it can still take it back.</p>
+          </header>
+          <ul className="divide-y divide-line border-t border-line">
+            {incoming.map((note) => {
+              const mine = working && taking === note.commitment;
+              return (
+                <li key={note.commitment.toString()} className="px-5 py-3.5 sm:px-7">
+                  <div className="flex items-center gap-3">
+                    <TokenLogo id="usdc" symbol={symbol} size={34} />
+                    <p className="tnum min-w-0 flex-1 truncate text-[16px] text-foreground">
+                      {stellarAmount(note.amount)} {symbol}
+                    </p>
+                    {(mine || !working) && (
+                      <StellarActionButton kind="accept" label="Accept" stop={relayStop(st.relay)} onClick={() => accept(note)} className="btn btn-ink btn-sm h-10" />
+                    )}
+                  </div>
+                  {mine && <StellarSteps task={st.task} className="mt-3" />}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      <StellarError kind="accept" />
+      {modal}
+    </>
+  );
+}
+
+function ReceiveView() {
+  const st = useStellar()!;
+  const [looked, setLooked] = useState(false);
+  const none = looked && !st.task && !st.error && st.incoming.length === 0;
+  return (
+    <div className="max-w-[720px] space-y-6">
+      <StellarIncoming />
+      <section className="gl-card p-5 sm:p-7">
+        <h2 className="gl-action-title t-title text-foreground">Receive</h2>
+        <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
+          Share your private address with anyone who pays with Gloam on Stellar. The explorer never shows what it receives.
+        </p>
+        <StellarTag tag={st.tag!} className="mt-5" />
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2" aria-live="polite">
+          <StellarActionButton kind="refresh" label="Check for payments" onClick={() => void st.refresh().then(() => setLooked(true))} className="btn btn-ghost" />
+          {none && <p className="text-[13px] text-mute">Nothing new yet.</p>}
+        </div>
+        <StellarError kind="refresh" className="mt-4" />
+      </section>
+    </div>
+  );
+}
+
+/** The private address. It carries a post-quantum key, so it is long: its ends are shown and Copy takes it whole. */
+export function StellarTag({ tag, className = "" }: { tag: string; className?: string }) {
+  return (
+    <div className={`rounded-[16px] border border-line px-4 py-3.5 ${className}`}>
+      <p className="text-[13px] text-mute">Your private address on Stellar</p>
+      <div className="mt-1 flex items-center gap-3">
+        <span className="tnum min-w-0 flex-1 truncate text-[14px] text-foreground">
+          {tag.slice(0, 10)}...{tag.slice(-6)}
+        </span>
+        <CopyWhole text={tag} label="Copy" />
+      </div>
+      <p className="mt-1 text-[12.5px] leading-relaxed text-mute">It is long, so only its ends show here. Copy takes all of it.</p>
+    </div>
+  );
+}

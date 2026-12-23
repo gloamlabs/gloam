@@ -20,8 +20,9 @@
  *
  * Starknet (lib/starknetPrivacy, only while NEXT_PUBLIC_STARKNET_ENABLED is on)
  * works the same way: picking it sets `starknet`, keeps the EVM network, and
- * leaves Solana; picking Solana or an EVM network leaves it. One key holds
- * which of the two (or neither) is picked.
+ * leaves Solana; picking Solana or an EVM network leaves it. Stellar
+ * (lib/stellarPrivate, only while STELLAR_APP names a network) is the third of
+ * these. One key holds which of the three (or none) is picked.
  *
  * This is the switch the app reads to know which chain to talk to. It does not
  * itself rewire the existing Robinhood write path (that stays the default);
@@ -48,9 +49,10 @@ import {
 } from "@/lib/networks";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
 
 const STORAGE_KEY = "gloam.network";
-/** "solana" or "starknet" while that is the network picked in this browser. */
+/** "solana", "starknet" or "stellar" while that is the network picked in this browser. */
 const DESTINATION_KEY = "gloam.destination";
 
 interface NetworkContextValue {
@@ -78,6 +80,10 @@ interface NetworkContextValue {
   starknet: boolean;
   /** Pick Starknet. Picking Solana or an EVM network leaves it. */
   selectStarknet: () => void;
+  /** Stellar is the network picked, the same way. Always false while Stellar is off. */
+  stellar: boolean;
+  /** Pick Stellar. Picking any other network leaves it. */
+  selectStellar: () => void;
 }
 
 const NetworkContext = createContext<NetworkContextValue | null>(null);
@@ -94,15 +100,16 @@ function readStored(): NetworkKey {
   return shownKeyOrDefault(v);
 }
 
-export type Destination = "solana" | "starknet" | null;
+export type Destination = "solana" | "starknet" | "stellar" | null;
 
 function destinationFrom(v: string | null): Destination {
   if (v === "solana" && SOLANA_RINGS_ENABLED) return "solana";
   if (v === "starknet" && STARKNET_ENABLED) return "starknet";
+  if (v === "stellar" && STELLAR_APP) return "stellar";
   return null;
 }
 
-/** Which of Solana or Starknet this browser picked last (and that one is on here), or neither. */
+/** Which of Solana, Starknet or Stellar this browser picked last (and that one is on here), or none. */
 export function readDestination(): Destination {
   if (typeof window === "undefined") return null;
   try {
@@ -129,6 +136,7 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
   const [destination, setDestination] = useState<Destination>(null);
   const solana = destination === "solana";
   const starknet = destination === "starknet";
+  const stellar = destination === "stellar";
 
   useEffect(() => {
     const stored = readStored();
@@ -158,7 +166,7 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
   const setNetworkKey = (key: NetworkKey) => {
     setShownNetworkKey(key);
     setKey(key);
-    // an EVM network picked (by hand or by a link) leaves Solana and Starknet
+    // an EVM network picked (by hand or by a link) leaves Solana, Starknet and Stellar
     setDestination(null);
     saveDestination(null);
     // a hidden testnet (opened from a claim link) is never saved over this browser's pick
@@ -182,9 +190,15 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
     saveDestination("starknet");
   };
 
+  const selectStellar = () => {
+    if (!STELLAR_APP) return;
+    setDestination("stellar");
+    saveDestination("stellar");
+  };
+
   const value = useMemo<NetworkContextValue>(
-    () => ({ network: getNetwork(networkKey), networkKey, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet }),
-    [networkKey, settled, solana, starknet]
+    () => ({ network: getNetwork(networkKey), networkKey, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet, stellar, selectStellar }),
+    [networkKey, settled, solana, starknet, stellar]
   );
 
   return (
@@ -205,5 +219,7 @@ export function useNetwork(): NetworkContextValue {
     selectSolana: () => {},
     starknet: false,
     selectStarknet: () => {},
+    stellar: false,
+    selectStellar: () => {},
   };
 }

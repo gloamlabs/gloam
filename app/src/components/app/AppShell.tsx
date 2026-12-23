@@ -20,6 +20,7 @@ import { FRESH_WALLET_PATH } from "@/lib/gasStation";
 import { LIKELY_TABS, prefetchVaultTab } from "./vaultTabChunks";
 import { SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
 
 type NavItem = {
   href: string;
@@ -29,6 +30,8 @@ type NavItem = {
   robinhoodOnly?: boolean;
   /** Not on Solana yet: left out while Solana is the network picked. */
   evmOnly?: boolean;
+  /** Not on Stellar yet: left out while Stellar is the network picked. */
+  notStellar?: boolean;
   /** A Vault action as a place of its own, shown where the network has it (VaultTopLink). */
   vaultAction?: VaultTopId;
   /** Which group of the nav it sits in: Home, the money moves, the work, then the tools. */
@@ -188,6 +191,7 @@ const nav: NavItem[] = [
     href: "/app/payroll",
     label: "Payroll",
     section: "work",
+    notStellar: true,
     tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -402,6 +406,7 @@ export function AppShell({
   subtitleTempo,
   subtitleSolana,
   subtitleStarknet,
+  subtitleStellar,
   actions,
   actionsSolana,
   headRow = false,
@@ -416,6 +421,8 @@ export function AppShell({
   subtitleSolana?: string;
   /** Optional subtitle while Starknet is the network picked. */
   subtitleStarknet?: string;
+  /** Optional subtitle while Stellar is the network picked. */
+  subtitleStellar?: string;
   /** Optional controls shown at the right of the page header. */
   actions?: ReactNode;
   /** The controls on Solana; left unset, an EVM page's controls are not shown there. */
@@ -427,9 +434,9 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { network, settled: networkSettled, solana, starknet } = useNetwork();
-  // Solana and Starknet are not EVM networks: the EVM side's sections, controls and notices step aside.
-  const offEvm = solana || starknet;
+  const { network, settled: networkSettled, solana, starknet, stellar } = useNetwork();
+  // Solana, Starknet and Stellar are not EVM networks: the EVM side's sections, controls and notices step aside.
+  const offEvm = solana || starknet || stellar;
   const account = useAppAccount();
   // Home adds up every network, so it has no network switch of its own: the account control
   // (WalletMenu) holds the network with the address. Signed out, or with the wallet on another
@@ -445,16 +452,18 @@ export function AppShell({
   // yet drop out the same way.
   const isTempo = network.family === "tempo";
   const navItems = nav.filter(
-    (item) => !(item.robinhoodOnly && (!networkSettled || !network.stocks || offEvm)) && !(item.evmOnly && offEvm)
+    (item) => !(item.robinhoodOnly && (!networkSettled || !network.stocks || offEvm)) && !(item.evmOnly && offEvm) && !(item.notStellar && stellar)
   );
   const shownSubtitle = solana
     ? (subtitleSolana ?? subtitle)
     : starknet
       ? (subtitleStarknet ?? subtitle)
+      : stellar
+      ? (subtitleStellar ?? subtitle)
       : isTempo && subtitleTempo
         ? subtitleTempo
         : subtitle;
-  const shownActions = solana ? actionsSolana : starknet ? undefined : actions;
+  const shownActions = solana ? actionsSolana : starknet || stellar ? undefined : actions;
 
   useEffect(() => {
     if (placeholder) return;
@@ -471,7 +480,7 @@ export function AppShell({
   }, [pathname, placeholder, router]);
   // And the code of the Vault's main tabs (Add funds, Pay, Swap), which no route prefetch
   // brings: without it each tab opened on blank cards while its code came. Later than the
-  // routes, so it never slows the page being opened. Solana and Starknet have their own.
+  // routes, so it never slows the page being opened. Solana, Starknet and Stellar have their own.
   useEffect(() => {
     if (placeholder || savingData() || !networkSettled || offEvm) return;
     let stop = () => {};
@@ -594,7 +603,7 @@ export function AppShell({
 
       <div className="gl-tabbar-space flex flex-1 flex-col lg:pl-[272px]">
         <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-16 pt-5 sm:px-8 sm:pt-7">
-          {/* the EVM side's notices: not while Solana or Starknet is the network picked */}
+          {/* the EVM side's notices: not while Solana, Starknet or Stellar is the network picked */}
           {!offEvm && (
             <>
               <ReceivedNotice />
@@ -628,6 +637,8 @@ export function AppShell({
                 ? `Gloam on Solana ${SOLANA_RINGS_NETWORK === "devnet" ? "devnet" : "mainnet"}. Not investment, legal or tax advice.`
                 : starknet
                 ? `Gloam on Starknet ${STARKNET_NETWORK === "mainnet" ? "mainnet" : STARKNET_NETWORK === "sepolia" ? "Sepolia" : "devnet"}. Not investment, legal or tax advice.`
+                : stellar
+                ? `Gloam on Stellar ${STELLAR_APP ?? ""}. Not investment, legal or tax advice.`
                 : !network.testnet
                 ? `Gloam on ${network.label} mainnet. Not investment, legal or tax advice.`
                 : isTempo

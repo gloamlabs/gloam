@@ -72,13 +72,13 @@ export function AddPhoneFromLink() {
 function AddPhone({ part }: { part: string }) {
   const { address } = useAppAccount();
   const { signMessageAsync } = useSignMessage();
-  const { network, networkKey, setNetworkKey, solana, starknet } = useNetwork();
+  const { network, networkKey, setNetworkKey, solana, starknet, stellar } = useNetwork();
   const [request] = useState<AddRequest | null>(() => parseAddLink(part));
   const same = (r: AddRequest) => Boolean(address) && address!.toLowerCase() === r.owner && boundAccount() === r.owner;
   // signed in to another wallet: the phone's link carries the second slot for that (app builds from Dec 2026)
   const otherWallet = request !== null && !same(request) && Boolean(request.open) && boundAccount() !== null;
   // an old link, or nobody signed in: the phone's own wallet is the way, from an EVM network
-  const elsewhere = request !== null && !same(request) && !otherWallet && !address && (solana || starknet);
+  const elsewhere = request !== null && !same(request) && !otherWallet && !address && (solana || starknet || stellar);
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"ask" | "busy" | "sent" | "done" | "quiet" | "refused">("ask");
   const [error, setError] = useState("");

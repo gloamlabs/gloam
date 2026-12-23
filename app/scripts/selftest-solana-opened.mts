@@ -285,8 +285,8 @@ function idb() {
   const picker = readFileSync(new URL("../src/components/app/NetworkSelector.tsx", import.meta.url), "utf8");
   ok(picker.includes('SOLANA_RINGS_ENABLED && title === SOLANA_GROUP) pool.push("solana")'),
     "only the enabled Solana environment gets a pool row");
-  ok(picker.includes('hint: "Owner-only proofs", rows: list') && picker.includes('hint: "Network privacy pool", rows: pool'),
-    "the picker separates owner proofs from network pools");
+  ok(picker.includes('hint: "Owner-only proofs", rows: [...list, ...(STELLAR_APP && title === STELLAR_GROUP ? (["stellar"]') && picker.includes('hint: "Network privacy pool", rows: pool'),
+    "the picker separates owner proofs (Stellar's vault with them, only while it is on) from network pools");
   ok(picker.includes('privacyGroups(title, list)') && picker.includes('group.rows.map(') && picker.includes('onClick={pickSolana}'),
     "the menu renders the grouped rows with a selectable Solana entry");
 }

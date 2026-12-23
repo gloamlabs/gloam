@@ -53,6 +53,9 @@ function account(wallet: Wallet) {
   return validateAddress(a.address);
 }
 
+/** The Gloam wallet's Stellar account, or null when it has none yet. */
+export const embeddedAccount = (session: StellarSession) => account(session.wallet);
+
 export async function connectEmbedded(session: StellarSession, signal: AbortSignal) {
   live(signal);
   const { wallet, organizationId, client } = session;

@@ -12,6 +12,8 @@
  *
  * Solana and Starknet use their own pools. Keep them distinct from local
  * proofs within each environment, including when testnets are displayed.
+ * Stellar's vault is Gloam's own, with proofs made here, so it sits with the
+ * EVM networks.
  */
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -20,6 +22,7 @@ import { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, shownAssets } from "@/lib/s
 import { useNetwork } from "./NetworkProvider";
 import { useSolana } from "./SolanaAccount";
 import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { STELLAR_APP, STELLAR_NAME } from "@/lib/stellarPrivate/deployment";
 import { TokenLogo } from "./TokenLogo";
 import type { GloamNetwork } from "@/lib/networks";
 
@@ -44,14 +47,20 @@ const STARKNET_LABEL = STARKNET_NETWORK === "mainnet" ? "Starknet" : STARKNET_NE
 /** The pages that have a Starknet side; from any other, picking Starknet opens Portfolio. */
 const STARKNET_PAGES = new Set(["/app", "/app/vault"]);
 
-type Row = GloamNetwork | "solana" | "starknet";
+/** Stellar's row the same way: with the mainnets, or with the testnets on a build that lists its testnet. */
+const STELLAR_GROUP = STELLAR_APP === "testnet" ? "Testnet" : "Mainnet";
+
+/** The pages that have a Stellar side; from any other, picking Stellar opens Portfolio. */
+const STELLAR_PAGES = new Set(["/app", "/app/vault"]);
+
+type Row = GloamNetwork | "solana" | "starknet" | "stellar";
 
 function privacyGroups(title: string, list: GloamNetwork[]) {
   const pool: Row[] = [];
   if (SOLANA_RINGS_ENABLED && title === SOLANA_GROUP) pool.push("solana");
   if (STARKNET_ENABLED && title === STARKNET_GROUP) pool.push("starknet");
   return [
-    { title, hint: "Owner-only proofs", rows: list as Row[] },
+    { title, hint: "Owner-only proofs", rows: [...list, ...(STELLAR_APP && title === STELLAR_GROUP ? (["stellar"] as const) : [])] as Row[] },
     { title, hint: "Network privacy pool", rows: pool },
   ].filter((group) => group.rows.length > 0);
 }
@@ -77,7 +86,7 @@ function assetLine(n: GloamNetwork): string {
  * Home's account control (WalletMenu) holds it that way, in its own menu.
  */
 export function NetworkSelector({ inline = false, compact = false }: { inline?: boolean; compact?: boolean } = {}) {
-  const { network, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet } = useNetwork();
+  const { network, setNetworkKey, settled, solana, selectSolana, starknet, selectStarknet, stellar, selectStellar } = useNetwork();
   const solReady = useSolana()?.ready ?? {};
   const router = useRouter();
   const pathname = usePathname();
@@ -97,7 +106,8 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
   // Solana's row joins the group of its kind; a devnet build with the testnets hidden gives it a Testnet group of its own.
   if (SOLANA_RINGS_ENABLED && !groups.some((g) => g.title === SOLANA_GROUP)) groups.push({ title: SOLANA_GROUP, hint: "", list: [] });
   if (STARKNET_ENABLED && !groups.some((g) => g.title === STARKNET_GROUP)) groups.push({ title: STARKNET_GROUP, hint: "", list: [] });
-  const shownLabel = solana ? "Solana" : starknet ? "Starknet" : network.label;
+  if (STELLAR_APP && !groups.some((g) => g.title === STELLAR_GROUP)) groups.push({ title: STELLAR_GROUP, hint: "", list: [] });
+  const shownLabel = solana ? "Solana" : starknet ? "Starknet" : stellar ? "Stellar" : network.label;
   const shownNet = solana
     ? SOLANA_RINGS_NETWORK === "devnet"
       ? "Devnet"
@@ -108,6 +118,8 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
         : STARKNET_NETWORK === "sepolia"
           ? "Sepolia"
           : "Devnet"
+      : stellar
+      ? STELLAR_GROUP
       : network.testnet
         ? "Testnet"
         : "Mainnet";
@@ -122,6 +134,12 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
     setOpen(false);
     if (!starknet) selectStarknet();
     if (!STARKNET_PAGES.has(pathname)) router.push("/app");
+  };
+
+  const pickStellar = () => {
+    setOpen(false);
+    if (!stellar) selectStellar();
+    if (!STELLAR_PAGES.has(pathname)) router.push("/app");
   };
 
   useEffect(() => {
@@ -166,6 +184,8 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
             <TokenLogo id="solana" symbol="Solana" size={compact ? 22 : 34} network />
           ) : starknet ? (
             <TokenLogo id="starknet" symbol="Starknet" size={compact ? 22 : 34} network />
+          ) : stellar ? (
+            <TokenLogo id="stellar" symbol="Stellar" size={compact ? 22 : 34} network />
           ) : (
             <TokenLogo id={network.family} symbol={network.label} size={compact ? 22 : 34} network />
           )
@@ -220,6 +240,29 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
                 {group.hint && <span className="text-[11.5px] text-mute">{group.hint}</span>}
               </p>
               {group.rows.map((n) => {
+                if (n === "stellar")
+                  return (
+                    <button
+                      key="stellar"
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={stellar}
+                      aria-label={STELLAR_APP === "mainnet" ? "Stellar mainnet" : STELLAR_NAME}
+                      onClick={pickStellar}
+                      className={`flex h-[52px] w-full items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-surface ${stellar ? "bg-surface" : ""}`}
+                    >
+                      <TokenLogo id="stellar" symbol="Stellar" size={30} network />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium leading-tight text-foreground">Stellar</span>
+                        <span className="mt-0.5 block truncate text-[12px] leading-tight text-mute">{STELLAR_APP === "testnet" ? "Test USDC" : "USDC"}</span>
+                      </span>
+                      {stellar && (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden className="shrink-0 text-foreground">
+                          <path d="m5.5 12.5 4 4 9-9" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
+                    </button>
+                  );
                 if (n === "starknet")
                   return (
                     <button
@@ -266,7 +309,7 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
                       )}
                     </button>
                   );
-                const active = !solana && !starknet && n.key === network.key;
+                const active = !solana && !starknet && !stellar && n.key === network.key;
                 const writable = isNetworkWritable(n);
                 return (
                   <button
@@ -303,7 +346,7 @@ export function NetworkSelector({ inline = false, compact = false }: { inline?: 
               })}
             </div>
           ))}
-          {process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" && (
+          {process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" && STELLAR_APP !== "testnet" && (
             <div className="mt-1 border-t border-line pt-1">
               <button type="button" role="menuitem" className="w-full rounded-xl px-2.5 py-3 text-left text-sm font-medium hover:bg-surface"
                 onClick={() => { setOpen(false); router.push("/app/stellar"); }}>

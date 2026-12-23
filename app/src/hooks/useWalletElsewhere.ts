@@ -63,12 +63,12 @@ export function useWalletElsewhere({ address, on, nothingHere, watch = false }: 
   /** Look again each minute while the page is on screen: money sent to the right address on the wrong network turns up here. */
   watch?: boolean;
 }): Offer | null {
-  const { network, settled, solana, starknet } = useNetwork();
+  const { network, settled, solana, starknet, stellar } = useNetwork();
   const { chainId, connector, demo } = useAppAccount();
   const onProduct = chainId === network.chainId;
   // a Tempo passkey account lives on Tempo alone: it can't be moved to another network
   const enabled =
-    on && Boolean(address) && !demo && settled && !solana && !starknet && !network.testnet && !isTempoWallet(connector) && (onProduct ? nothingHere : true);
+    on && Boolean(address) && !demo && settled && !solana && !starknet && !stellar && !network.testnet && !isTempoWallet(connector) && (onProduct ? nothingHere : true);
   const group = enabled ? (shownBalanceGroup(network) ?? []) : [];
   const nets = group.filter((n) => (n.key === network.key ? !onProduct : !depositsPaused(n)));
 

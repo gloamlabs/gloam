@@ -11,6 +11,7 @@ import { swapOpenTo, vaultSwapRouter } from "@/lib/vaultSwap";
 import { vaultActionFromParams, vaultActionsFor, type VaultAction, type VaultActionId } from "@/lib/vaultNav";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
+import { STELLAR_VAULT_ACTIONS } from "@/lib/stellarPrivate/vaultActions";
 
 /**
  * The fill that marks the current page. The sidebar is a panel, so a surface
@@ -25,13 +26,14 @@ export type VaultTopId = VaultActionId | "fresh-wallet";
 /**
  * The actions this network has, by the same rules the Vault page uses. Until
  * the network is known, only the ones every network has, so a Swap or Trade
- * entry never flashes in and out. Solana and Starknet have their own sets.
+ * entry never flashes in and out. Solana, Starknet and Stellar have their own sets.
  */
 function useNavActions(): readonly VaultAction[] {
-  const { network, settled, solana, starknet } = useNetwork();
+  const { network, settled, solana, starknet, stellar } = useNetwork();
   const { address } = useAppAccount();
   if (solana) return SOLANA_VAULT_ACTIONS;
   if (starknet) return STARKNET_VAULT_ACTIONS;
+  if (stellar) return STELLAR_VAULT_ACTIONS;
   return vaultActionsFor({
     swap: settled && vaultSwapRouter(network.chainId) !== null && swapOpenTo(address),
     stocks: settled && Boolean(network.stocks),
@@ -77,13 +79,13 @@ function VaultTopRow({
   tab,
   mode,
 }: VaultTopProps & { pathname: string | null; tab: string | null; mode: string | null }) {
-  const { network, settled, solana, starknet } = useNetwork();
+  const { network, settled, solana, starknet, stellar } = useNetwork();
   const actions = useNavActions();
   let href: string;
   let active: boolean;
   if (id === "fresh-wallet") {
     // Only while the flow is on (lib/freshWalletFlag), on Robinhood Chain mainnet.
-    if (solana || starknet || !(FRESH_WALLET_ENABLED && settled && network.chainId === GAS_STATION_CHAIN_ID)) return null;
+    if (solana || starknet || stellar || !(FRESH_WALLET_ENABLED && settled && network.chainId === GAS_STATION_CHAIN_ID)) return null;
     href = FRESH_WALLET_PATH;
     active = pathname === FRESH_WALLET_PATH;
   } else {

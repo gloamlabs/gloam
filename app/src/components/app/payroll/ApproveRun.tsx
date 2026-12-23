@@ -69,7 +69,7 @@ export function ApproveRun() {
   const [reason, setReason] = useState("");
   const [copied, setCopied] = useState(false);
   const { address, isConnected, demo } = useAppAccount();
-  const { solana, starknet, setNetworkKey } = useNetwork();
+  const { solana, starknet, stellar, setNetworkKey } = useNetwork();
   const { signTypedDataAsync } = useSignTypedData();
   const { signMessageAsync } = useSignMessage();
 
@@ -235,7 +235,7 @@ export function ApproveRun() {
               </div>
             ) : demo ? (
               <p className="text-[13px] leading-relaxed text-mute">Leave the demo to approve a run.</p>
-            ) : solana || starknet ? (
+            ) : solana || starknet || stellar ? (
               <>
                 <p className="text-[13px] leading-relaxed text-mute">Approvals are signed with an EVM wallet.</p>
                 <button type="button" onClick={() => setNetworkKey(evmKey)} className="btn btn-ink btn-lg btn-block mt-4">

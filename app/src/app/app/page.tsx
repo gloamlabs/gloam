@@ -4,7 +4,7 @@ import { AppShell } from "@/components/app/AppShell";
 import { PortfolioView } from "@/components/app/PortfolioView";
 import { PortfolioHelp } from "@/components/app/PortfolioHelp";
 import { SolanaOr } from "@/components/app/SolanaOr";
-import { SolanaPortfolioSide, StarknetPortfolioSide } from "@/components/app/NetworkSides";
+import { SolanaPortfolioSide, StarknetPortfolioSide, StellarPortfolioSide } from "@/components/app/NetworkSides";
 
 export const metadata: Metadata = {
   title: "Home",
@@ -17,10 +17,11 @@ export default function AppHomePage() {
       headRow
       subtitleSolana="Your private balance and your Solana wallet, side by side."
       subtitleStarknet="Your private balance on Starknet, and what sits on your Starknet account."
+      subtitleStellar="Your private balance on Stellar, and the wallet you add money from."
       actions={<PortfolioHelp />}
     >
       <AddPhoneSlot />
-      <SolanaOr solana={<SolanaPortfolioSide />} starknet={<StarknetPortfolioSide />}>
+      <SolanaOr solana={<SolanaPortfolioSide />} starknet={<StarknetPortfolioSide />} stellar={<StellarPortfolioSide />}>
         <PortfolioView />
       </SolanaOr>
     </AppShell>

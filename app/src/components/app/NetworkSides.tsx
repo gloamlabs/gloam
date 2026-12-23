@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * The Solana and Starknet sides of the app's pages (SolanaOr), each fetched
+ * The Solana, Starknet and Stellar sides of the app's pages (SolanaOr), each fetched
  * only when it is shown. A server page hands every side to SolanaOr at once,
  * and the browser downloads each component a page names, shown or not: an EVM
  * visitor fetched the Solana and Starknet screens, @solana/kit with them, on
  * every page that has them. Named through here, a page names only these small
- * wrappers, and a side's code comes when Solana or Starknet is the network
+ * wrappers, and a side's code comes when that network is
  * picked. The sides themselves are unchanged.
  */
 import dynamic from "next/dynamic";
@@ -44,6 +44,14 @@ export const SolanaProveSide = dynamic(() => import("./SolanaProve").then((m) =>
   loading: SideSkeleton,
 });
 export const StarknetProveSide = dynamic(() => import("./StarknetProve").then((m) => m.StarknetProve), {
+  ssr: false,
+  loading: SideSkeleton,
+});
+export const StellarPortfolioSide = dynamic(() => import("./StellarPortfolioView").then((m) => m.StellarPortfolioView), {
+  ssr: false,
+  loading: SideSkeleton,
+});
+export const StellarNotHere = dynamic(() => import("./StellarParts").then((m) => m.StellarNotHere), {
   ssr: false,
   loading: SideSkeleton,
 });

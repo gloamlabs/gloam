@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { SCREEN_BLOCKED_MESSAGE, SCREEN_LIST_INFO, normalizeAddress, type ScreenOptions } from "@/lib/screening";
-import { chainalysisEnabled, chainalysisOracleEnabled, screenAddresses } from "@/lib/screeningServer";
+import { chainalysisEnabled, chainalysisOracleEnabled, screenAddresses, screenStellarAddress } from "@/lib/screeningServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,12 +47,21 @@ function readOptions(body: Record<string, unknown>): ScreenOptions | null {
  * { chainId, asset, flow: "deposit" | "cashout" } so that on Tempo the asset's
  * TIP-403 issuer policy is checked too. Addresses go in the body, never the
  * URL, and are never logged.
+ * Or { stellar: "G..." }: the public Stellar account a deposit is from.
  * Returns { ok: true, allowed } and, when blocked, one message. A sanctions or
  * issuer block on the wallet gets the same neutral line; scope "asset" marks a
  * block that is about this stablecoin rather than the wallet everywhere.
  */
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (typeof body?.stellar === "string") {
+    if (!/^G[A-Z2-7]{55}$/.test(body.stellar)) return NextResponse.json({ ok: false, error: "Invalid request." }, { status: 400, headers: NO_STORE });
+    if (!(await hitRateLimit(clientIp(req), "screen", PER_IP, Date.now(), WINDOW_SEC)).allowed) {
+      return NextResponse.json({ ok: false, error: "Too many requests. Wait a few minutes." }, { status: 429, headers: NO_STORE });
+    }
+    const allowed = await screenStellarAddress(body.stellar);
+    return NextResponse.json(allowed ? { ok: true, allowed } : { ok: true, allowed, message: SCREEN_BLOCKED_MESSAGE }, { headers: NO_STORE });
+  }
   const addresses = body?.addresses;
   const opts = body && typeof body === "object" ? readOptions(body) : null;
   if (

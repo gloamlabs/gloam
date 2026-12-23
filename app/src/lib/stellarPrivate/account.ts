@@ -61,8 +61,18 @@ export async function seedFromWallet(
   isNew: (seed: Uint8Array) => Promise<boolean>,
   beforeSecond?: () => void,
 ): Promise<Uint8Array> {
+  return seedSignedTwice(async (message) => evmSignatureBytes(await sign(message)), index, isNew, beforeSecond);
+}
+
+/** The same from any wallet that hands back its signature's bytes: a Stellar wallet's 64 (Freighter). */
+export async function seedSignedTwice(
+  sign: (message: string) => Promise<Uint8Array>,
+  index: number,
+  isNew: (seed: Uint8Array) => Promise<boolean>,
+  beforeSecond?: () => void,
+): Promise<Uint8Array> {
   const once = async () => {
-    const bytes = evmSignatureBytes(await sign(stellarAccountMessage(index)));
+    const bytes = await sign(stellarAccountMessage(index));
     try { return seedFromWalletSignature(bytes, index); } finally { bytes.fill(0); }
   };
   const first = await once();

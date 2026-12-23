@@ -39,6 +39,8 @@ import { TokenLogo } from "./TokenLogo";
 import type { ChainFamily } from "@/lib/networks";
 import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 import { shortStark, useStarknet } from "./StarknetAccount";
+import { STELLAR_NAME } from "@/lib/stellarPrivate/deployment";
+import { shortStellar, useStellar } from "./StellarAccount";
 import { SolanaWalletMenu } from "./SolanaWalletMenu";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
 import { shortSol } from "./SolanaAccount";
@@ -91,14 +93,24 @@ function walletChainName(id: number): string {
  * (SolanaWalletMenu): the EVM wallet stays connected underneath, untouched.
  */
 export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
-  const { solana, starknet } = useNetwork();
+  const { solana, starknet, stellar } = useNetwork();
   const sn = useStarknet();
+  const st = useStellar();
   if (starknet && sn?.native) return (
     <button type="button" onClick={sn.close} disabled={!!sn.task}
       className="btn btn-quiet btn-sm max-w-full" title={sn.native.address}
       aria-label={`Disconnect ${sn.native.wallet.name} · ${shortStark(sn.native.address)}`}>
       Disconnect
       <span className="min-w-0 truncate [.gl-mobilebar_&]:hidden">{sn.native.wallet.name}</span>
+    </button>
+  );
+  // Opened with a Stellar wallet and nothing else connected: that is the wallet to leave.
+  if (stellar && st?.wallet?.freighter) return (
+    <button type="button" onClick={st.close} disabled={!!st.task}
+      className="btn btn-quiet btn-sm max-w-full" title={st.wallet.address}
+      aria-label={`Disconnect Freighter · ${shortStellar(st.wallet.address)}`}>
+      Disconnect
+      <span className="min-w-0 truncate [.gl-mobilebar_&]:hidden">Freighter</span>
     </button>
   );
   return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} withNetwork={withNetwork} />;
@@ -125,7 +137,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
     forgetClaim();
     disconnect();
   };
-  const { network, starknet } = useNetwork();
+  const { network, starknet, stellar } = useNetwork();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   // Gloam wallets: offered while the Turnkey kit can work on this page.
   const embeddedState = useSyncExternalStore(onEmbeddedAvailability, embeddedAvailability, () => "starting" as const);
@@ -453,10 +465,10 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
     );
   }
 
-  // On Starknet the wallet's own chain doesn't matter: it only opens the private account there.
-  const wrong = !starknet && chainId !== network.chainId;
-  const shownOn = starknet ? STARKNET_LABEL : network.label;
-  const shownOnFull = starknet ? STARKNET_LABEL_FULL : `${network.label}${network.testnet ? " testnet" : " mainnet"}`;
+  // On Starknet and Stellar the wallet's own chain doesn't matter: it only opens the private account there.
+  const wrong = !starknet && !stellar && chainId !== network.chainId;
+  const shownOn = starknet ? STARKNET_LABEL : stellar ? STELLAR_NAME : network.label;
+  const shownOnFull = starknet ? STARKNET_LABEL_FULL : stellar ? STELLAR_NAME : `${network.label}${network.testnet ? " testnet" : " mainnet"}`;
 
   // A passkey (Tempo Wallet) account cannot move to Robinhood Chain: offer a
   // browser wallet there instead of a network switch that cannot succeed.
@@ -549,7 +561,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
             open ? "bg-surface" : ""
           }`}
         >
-          <NetworkBadge show={withNetwork && !starknet} family={network.family} label={network.label}>
+          <NetworkBadge show={withNetwork && !starknet && !stellar} family={network.family} label={network.label}>
             <AddressSeal address={address} size={34} />
           </NetworkBadge>
           <span className="min-w-0 flex-1">
@@ -573,7 +585,7 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
             open ? "border-line-strong" : "border-line"
           }`}
         >
-          <NetworkBadge show={withNetwork && !starknet} family={network.family} label={network.label}>
+          <NetworkBadge show={withNetwork && !starknet && !stellar} family={network.family} label={network.label}>
             <AddressSeal address={address} size={32} />
           </NetworkBadge>
           <span className="gl-wallet-address tnum min-w-0 truncate text-[13px] font-medium">
@@ -615,13 +627,13 @@ function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuV
               {copied ? <CheckGlyph /> : <CopyGlyph />}
             </button>
           </div>
-          {withNetwork && !starknet && (
+          {withNetwork && !starknet && !stellar && (
             <div className="px-1 pb-2">
               <NetworkSelector inline />
             </div>
           )}
           {embedded && <GloamSolanaRow />}
-          {!starknet && isTempoFeeChain(network.chainId) && !demo && (
+          {!starknet && !stellar && isTempoFeeChain(network.chainId) && !demo && (
             <TempoFeeRow
               address={address as Address}
               passkey={isTempoWallet(connector)}

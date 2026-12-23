@@ -56,6 +56,7 @@ import { canExitVaultSwap } from "@/lib/vaultSwap";
 import { canExitMontra } from "@/lib/montra";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
 import { SwapExit } from "./SwapExit";
 import { SealDots } from "@/components/ui/SealDots";
 import { AmountToggle } from "@/components/ui/AmountToggle";
@@ -270,10 +271,11 @@ function EmptyState({ title, body, action }: { title: string; body?: string; act
   );
 }
 
-/** "Solana and Starknet": the networks with a private balance of their own, not counted in the EVM total. */
-const LEFT_OUT = [SOLANA_RINGS_ENABLED ? "Solana" : null, STARKNET_ENABLED ? "Starknet" : null].filter(Boolean) as string[];
+/** "Solana, Starknet and Stellar": the networks with a private balance of their own, not counted in the EVM total. */
+const LEFT_OUT = [SOLANA_RINGS_ENABLED ? "Solana" : null, STARKNET_ENABLED ? "Starknet" : null, STELLAR_APP === "mainnet" ? "Stellar" : null].filter(Boolean) as string[];
+const LEFT_OUT_NAMES = LEFT_OUT.length > 2 ? `${LEFT_OUT.slice(0, -1).join(", ")} and ${LEFT_OUT.at(-1)}` : LEFT_OUT.join(" and ");
 const LEFT_OUT_LINE = LEFT_OUT.length
-  ? `${LEFT_OUT.join(" and ")} ${LEFT_OUT.length === 1 ? "keeps its" : "keep their"} own private balance, not counted here. Pick ${LEFT_OUT.length === 1 ? "it" : "one"} in your account menu to see it.`
+  ? `${LEFT_OUT_NAMES} ${LEFT_OUT.length === 1 ? "keeps its" : "keep their"} own private balance, not counted here. Pick ${LEFT_OUT.length === 1 ? "it" : "one"} in your account menu to see it.`
   : null;
 
 /** How often the breakdown's "checked 3 h ago" is worked out again, ms. */

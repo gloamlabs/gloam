@@ -27,16 +27,19 @@ export function rpcAllowed(call: RpcCall, vault: StellarVault): boolean {
 }
 
 /** Whether `envelope` is one signed call of the vault's `shield`, on the vault's network. */
-export function isDeposit(envelope: unknown, vault: StellarVault): boolean {
-  if (typeof envelope !== "string" || envelope.length > RPC_MAX_BODY) return false;
+export const isDeposit = (envelope: unknown, vault: StellarVault): boolean => depositFrom(envelope, vault) !== null;
+
+/** The account a signed deposit is from, or null when `envelope` is anything else. */
+export function depositFrom(envelope: unknown, vault: StellarVault): string | null {
+  if (typeof envelope !== "string" || envelope.length > RPC_MAX_BODY) return null;
   try {
     const tx = new Transaction(envelope, stellarNet(vault.network).passphrase);
     const op = tx.operations[0];
-    if (tx.operations.length !== 1 || tx.signatures.length !== 1 || op?.type !== "invokeHostFunction") return false;
-    if (op.func.type !== "hostFunctionTypeInvokeContract") return false;
+    if (tx.operations.length !== 1 || tx.signatures.length !== 1 || op?.type !== "invokeHostFunction") return null;
+    if (op.func.type !== "hostFunctionTypeInvokeContract") return null;
     const { contractAddress, functionName } = op.func.value;
-    return Address.fromScAddress(contractAddress).toString() === vault.contract && functionName.toString() === "shield";
+    return Address.fromScAddress(contractAddress).toString() === vault.contract && functionName.toString() === "shield" ? tx.source : null;
   } catch {
-    return false;
+    return null;
   }
 }
