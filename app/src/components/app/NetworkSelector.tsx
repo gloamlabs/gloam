@@ -51,7 +51,7 @@ const STARKNET_PAGES = new Set(["/app", "/app/vault"]);
 const STELLAR_GROUP = STELLAR_APP === "testnet" ? "Testnet" : "Mainnet";
 
 /** The pages that have a Stellar side; from any other, picking Stellar opens Portfolio. */
-const STELLAR_PAGES = new Set(["/app", "/app/vault"]);
+const STELLAR_PAGES = new Set(["/app", "/app/vault", "/app/payroll"]);
 
 type Row = GloamNetwork | "solana" | "starknet" | "stellar";
 

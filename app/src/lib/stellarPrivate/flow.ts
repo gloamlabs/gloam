@@ -51,7 +51,11 @@ export type Request = {
   relay?: StellarRelay;
   progress: (label: string) => void;
   pending: (hash: string, stage: boolean, expiry: number) => Promise<void> | void;
+  /** A private account's move is proven and about to go to the relay. If this throws, it isn't sent. */
+  proved?: (move: Proven) => Promise<void> | void;
 };
+/** What names a proven move in the vault's history: its new note (none for a cash out) and the notes it spends. */
+export type Proven = { payment: bigint | null; nullifiers: readonly bigint[] };
 
 export function parseAmount(text: string, send = false, network: StellarNetwork = "testnet") {
   if (!/^(0|[1-9]\d{0,11})(\.\d{1,7})?$/.test(text)) throw new WalletError("Enter an amount with up to 7 decimal places.");
@@ -291,6 +295,16 @@ export async function execute(request: Request, sign: SignTrust | null) {
   return settled(request, sign, { kind: "transfer", ...rest, nullifiers: [note.nullifier], proof }, securing ? { fresh: payment, received: note } : undefined);
 }
 
+/**
+ * What became of a payment proven earlier, by the vault's own history: it landed, it never can
+ * (its notes went elsewhere), or it is still open. Payroll asks before it pays that person again.
+ */
+export async function fate(keys: Keys, move: { payment: bigint; nullifiers: readonly bigint[] }, signal?: AbortSignal): Promise<"landed" | "never" | "open"> {
+  const history = await snapshot(keys, signal);
+  if (history.events.some(e => e.leaves[0] === move.payment)) return "landed";
+  return move.nullifiers.some(n => history.spent.has(n)) ? "never" : "open";
+}
+
 /** How long a move whose answer was lost is looked for in the vault's history. */
 const LOOK_MS = 90_000;
 
@@ -299,6 +313,7 @@ const LOOK_MS = 90_000;
 // known). Spent by something else: it can never land. Still unspent at the end: say what happened.
 async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { fresh: Note; received: Note }): Promise<string | null> {
   const { keys, signal, progress } = request;
+  if (keys.address === null) await request.proved?.({ payment: op.kind === "unshield" ? null : op.payment, nullifiers: op.nullifiers });
   try {
     return await send(request, sign, op);
   } catch (err) {

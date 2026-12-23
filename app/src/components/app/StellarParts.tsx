@@ -210,7 +210,7 @@ export function StellarNotHere() {
     <div className="gl-card max-w-[620px] p-6 sm:p-8">
       <p className="t-title text-foreground">Not on Stellar yet</p>
       <p className="mt-2 max-w-[52ch] text-[14px] leading-relaxed text-mute">
-        On Stellar, Gloam adds, pays privately, receives and cashes out. Pick another network from the menu for the rest.
+        On Stellar, Gloam adds, pays privately, runs payroll, receives and cashes out. Pick another network from the menu for the rest.
       </p>
       <Link href="/app/vault" className="btn btn-ghost mt-5">
         Open the Vault

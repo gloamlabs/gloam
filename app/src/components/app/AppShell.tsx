@@ -30,8 +30,6 @@ type NavItem = {
   robinhoodOnly?: boolean;
   /** Not on Solana yet: left out while Solana is the network picked. */
   evmOnly?: boolean;
-  /** Not on Stellar yet: left out while Stellar is the network picked. */
-  notStellar?: boolean;
   /** A Vault action as a place of its own, shown where the network has it (VaultTopLink). */
   vaultAction?: VaultTopId;
   /** Which group of the nav it sits in: Home, the money moves, the work, then the tools. */
@@ -191,7 +189,6 @@ const nav: NavItem[] = [
     href: "/app/payroll",
     label: "Payroll",
     section: "work",
-    notStellar: true,
     tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -452,7 +449,7 @@ export function AppShell({
   // yet drop out the same way.
   const isTempo = network.family === "tempo";
   const navItems = nav.filter(
-    (item) => !(item.robinhoodOnly && (!networkSettled || !network.stocks || offEvm)) && !(item.evmOnly && offEvm) && !(item.notStellar && stellar)
+    (item) => !(item.robinhoodOnly && (!networkSettled || !network.stocks || offEvm)) && !(item.evmOnly && offEvm)
   );
   const shownSubtitle = solana
     ? (subtitleSolana ?? subtitle)

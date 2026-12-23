@@ -69,7 +69,7 @@ export function relayCaps(mainnet: boolean, env: Env): RelayCaps {
   return {
     attemptsPerIpPerMin: 20,
     movesPerIpPerMin: 6,
-    movesPerIpPerDay: whole(env.STELLAR_RELAY_MOVES_PER_IP_PER_DAY) ?? (mainnet ? 40 : 200),
+    movesPerIpPerDay: whole(env.STELLAR_RELAY_MOVES_PER_IP_PER_DAY) ?? (mainnet ? 120 : 200),
     movesPerDay: whole(env.STELLAR_RELAY_MOVES_PER_DAY) ?? (mainnet ? 500 : 2_000),
     spendPerDay: BigInt(whole(env.STELLAR_RELAY_XLM_PER_DAY) ?? (mainnet ? 150 : 5_000)) * XLM,
   };

@@ -33,12 +33,15 @@ import type { Request } from "@/lib/stellarPrivate/flow";
 import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
 import type { MoveEngine } from "@/lib/stellarPrivate/moves";
 import type { Note } from "@/lib/stellarPrivate/note";
+import type { ScheduleStore } from "@/lib/starknetPrivacy/payrollSchedule";
+import type { PayrollDeps } from "@/lib/stellarPrivate/payroll";
+import type { StellarPayrollStore } from "@/lib/stellarPrivate/payrollStore";
 import { useStellarSession } from "@/lib/stellarSession";
 import type { Balances } from "@/lib/stellarWallet";
 import type { WaitShape } from "@/lib/waitProgress";
 
 export type StellarOpener = { first: string; seed: (index: number) => Promise<Uint8Array> };
-export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh";
+export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh" | "payroll";
 export type StellarTask = WaitShape & { kind: StellarTaskKind };
 
 /** USDC, the one asset the app moves on Stellar (mainnet's vault lists nothing else). */
@@ -50,6 +53,22 @@ export type StellarFunding = { kind: "Gloam" | "Freighter"; address: string; fun
 type Freighter = Awaited<ReturnType<typeof import("@/app/app/stellar/freighter").connectFreighter>>;
 
 type Statement = { notes: readonly Note[]; incoming: readonly Note[]; activity: readonly Activity[] };
+
+/** What payroll pays with (StellarPayrollView): the open account, and where its runs are kept. */
+export type StellarPayrollEngine = {
+  /** The account's own private address. */
+  own: string;
+  store(): Promise<StellarPayrollStore>;
+  /** Its saved paydays, kept the same way. */
+  schedules(): Promise<ScheduleStore>;
+  /** The vault, the relay and the prover, ready to pay. */
+  deps(): Promise<Pick<PayrollDeps, "pay" | "fate" | "refusal" | "message">>;
+  /** Read the balance again. */
+  sync(): Promise<bigint>;
+  message(e: unknown): Promise<string>;
+  /** Run `fn` while nothing else spends from this account here: false when another tab or action is. */
+  alone(fn: () => Promise<void>): Promise<boolean>;
+};
 
 type StellarCtx = {
   /** Stellar is the network picked (and on). */
@@ -88,6 +107,8 @@ type StellarCtx = {
   pay(tag: string, amount: bigint): Promise<StellarDone | null>;
   cashOut(to: string, amount: bigint): Promise<StellarDone | null>;
   accept(note: Note): Promise<StellarDone | null>;
+  /** Payroll, once the account is open. */
+  payroll: StellarPayrollEngine | null;
   close(): void;
 };
 /** A move that landed. No hash when the vault shows it and its transaction isn't known. */
@@ -131,6 +152,9 @@ const parts = () => Promise.all([import("@/lib/stellarPrivate/flow"), import("@/
 /** What a failure says, plainly; never a stack. */
 async function say(e: unknown): Promise<string> {
   const { WalletError } = await import("@/lib/stellarWallet");
+  return words(e, WalletError);
+}
+function words(e: unknown, WalletError: typeof import("@/lib/stellarWallet").WalletError): string {
   if (e instanceof WalletError) return e.message;
   const m = e instanceof Error ? e.message : String(e);
   if (/user rejected|denied|rejected the request/i.test(m)) return "The wallet did not sign. Try again when you’re ready.";
@@ -525,6 +549,46 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     return done;
   }, [open, run, request, read]);
 
+  const payroll = useMemo<StellarPayrollEngine | null>(() => {
+    const o = open;
+    if (!o || !vault) return null;
+    return {
+      own: o.keys.tag,
+      store: async () => (await import("@/lib/stellarPrivate/payrollStore")).stellarPayrollStore(o.keys),
+      schedules: async () => {
+        const [{ stellarScheduleStore }, { recipient }] = await Promise.all([import("@/lib/stellarPrivate/payrollStore"), import("@/lib/stellarPrivate/keys")]);
+        return stellarScheduleStore(o.keys, (a) => {
+          try {
+            return Boolean(recipient(a, vault));
+          } catch {
+            return false;
+          }
+        });
+      },
+      deps: async () => {
+        const [{ stellarPayrollDeps }, { WalletError }] = await Promise.all([import("@/lib/stellarPrivate/payrollSession"), import("@/lib/stellarWallet")]);
+        return {
+          ...stellarPayrollDeps({ keys: o.keys, symbol: SYMBOL, signal: o.stop.signal, request: (intent) => request(o, intent, () => {}) }),
+          message: (e) => words(e, WalletError),
+        };
+      },
+      sync: async () => total((await read(o)).notes.filter((n) => n.asset === asset)),
+      message: say,
+      alone: async (fn) => {
+        if (busy.current) return false;
+        busy.current = true;
+        setError(null);
+        setTask({ kind: "payroll", steps: ["Paying your team"], at: 0 });
+        try {
+          return await (await import("@/lib/stellarPrivate/payrollStore")).oneTab(o.keys, fn);
+        } finally {
+          busy.current = false;
+          setTask(null);
+        }
+      },
+    };
+  }, [open, vault, asset, request, read]);
+
   const close = useCallback(() => {
     if (!owner || !vault) return;
     kept.get(owner)?.stop.abort();
@@ -551,10 +615,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       incoming: view?.incoming.filter(mine) ?? [],
       activity: view ? view.activity.filter(mine) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
