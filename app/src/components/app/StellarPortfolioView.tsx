@@ -14,6 +14,7 @@ import { FitText } from "@/components/ui/FitText";
 import { BalanceActions, HeroFigure, LockIcon } from "./PortfolioView";
 import { useStellar } from "./StellarAccount";
 import { StellarActivity } from "./StellarActivity";
+import { StellarLastAdd } from "./StellarLastAdd";
 import { StellarError, StellarGate, StellarPrivacyNote, stellarAmount } from "./StellarParts";
 import { StellarIncoming, StellarTag } from "./StellarVault";
 
@@ -39,6 +40,7 @@ export function StellarPortfolioView() {
 
   return (
     <div className="space-y-5">
+      <StellarLastAdd />
       <StellarIncoming />
       <section className="gl-card relative overflow-hidden">
         <SealedField tone="soft" />

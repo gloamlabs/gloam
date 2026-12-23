@@ -22,6 +22,7 @@ import { StarknetAmountCard, starkAmountProblem } from "./StarknetParts";
 import { parseStarkAmount } from "./StarknetAccount";
 import { STELLAR_TOKEN, shortStellar, useStellar, type StellarDone } from "./StellarAccount";
 import { StellarActionButton, StellarError, StellarGate, StellarPaused, StellarPrivacyNote, StellarSteps, relayStop, stellarAmount } from "./StellarParts";
+import { StellarLastAdd } from "./StellarLastAdd";
 import { SuccessModal } from "./SuccessModal";
 import { PayReasonAsk } from "./PayReasonAsk";
 import { TokenLogo } from "./TokenLogo";
@@ -186,11 +187,12 @@ function AddView() {
         ? "Deposits are paused for a moment"
         : `One deposit is at most ${stellarAmount(maxAdd)} ${symbol}`;
   const problem = short ?? over;
-  const stop = !amount.trim() || !value ? "Enter an amount" : problem;
+  const stop = st.adds.length && !working ? "Checking your last add" : !amount.trim() || !value ? "Enter an amount" : problem;
   useEffect(() => countAdd("add_opened", TESTNET), []);
 
   return (
     <div className="max-w-[720px]">
+      <StellarLastAdd className="mb-5" />
       <section className="gl-card p-5 sm:p-7">
         <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
         <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">

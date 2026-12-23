@@ -34,6 +34,7 @@ import type { Request } from "@/lib/stellarPrivate/flow";
 import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
 import type { MoveEngine } from "@/lib/stellarPrivate/moves";
 import type { Note } from "@/lib/stellarPrivate/note";
+import type { PendingAdd } from "@/lib/stellarPrivate/pendingAdd";
 import type { ScheduleStore } from "@/lib/starknetPrivacy/payrollSchedule";
 import type { PayrollDeps } from "@/lib/stellarPrivate/payroll";
 import type { StellarPayrollStore } from "@/lib/stellarPrivate/payrollStore";
@@ -105,6 +106,11 @@ type StellarCtx = {
   addUsdc(): Promise<boolean>;
   refresh(): Promise<boolean>;
   add(amount: bigint): Promise<string | null>;
+  /** Adds sent and not known to have landed yet, from before this page opened or whose answer was lost. */
+  adds: readonly PendingAdd[];
+  /** What became of the last of those, once the vault says. */
+  lastAdd: StellarLastAdd | null;
+  dismissAdd(): void;
   pay(tag: string, amount: bigint): Promise<StellarDone | null>;
   cashOut(to: string, amount: bigint): Promise<StellarDone | null>;
   accept(note: Note): Promise<StellarDone | null>;
@@ -116,6 +122,8 @@ type StellarCtx = {
 };
 /** A move that landed. No hash when the vault shows it and its transaction isn't known. */
 export type StellarDone = { hash: string | null };
+
+export type StellarLastAdd = { landed: boolean; amount: bigint; hash: string };
 
 const Ctx = createContext<StellarCtx | null>(null);
 
@@ -175,6 +183,13 @@ function phaseOf(label: string): 0 | 1 | 2 {
   return 0;
 }
 
+/** Whether two reads say the same, so a quiet one that found nothing new changes nothing on screen. */
+function sameStatement(a: Statement, b: Statement): boolean {
+  const same = (x: readonly Note[], y: readonly Note[]) => x.length === y.length && x.every((n, i) => n.nullifier === y[i]!.nullifier);
+  return same(a.notes, b.notes) && same(a.incoming, b.incoming) && a.activity.length === b.activity.length &&
+    a.activity.every((r, i) => r.status === b.activity[i]!.status && r.record?.[1] === b.activity[i]!.record?.[1]);
+}
+
 const total = (notes: readonly Note[]) => notes.reduce((sum, n) => sum + n.amount, 0n);
 
 export function StellarAccountProvider({ children }: { children: ReactNode }) {
@@ -203,6 +218,8 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(false);
   const [task, setTask] = useState<StellarTask | null>(null);
   const [error, setError] = useState<StellarCtx["error"]>(null);
+  const [adds, setAdds] = useState<readonly PendingAdd[]>([]);
+  const [lastAdd, setLastAdd] = useState<StellarLastAdd | null>(null);
   const freighter = useRef<Freighter | null>(null);
   const busy = useRef(false);
   const active = useRef<Open | null>(null);
@@ -234,7 +251,11 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     const next = owner ? (kept.get(owner) ?? null) : null;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- follow the connected wallet
     setOpen(next);
-    if (next !== active.current) setView(null);
+    if (next !== active.current) {
+      setView(null);
+      setAdds([]);
+      setLastAdd(null);
+    }
     setError(null);
   }, [owner]);
 
@@ -251,6 +272,8 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     setOpener(null);
     setOpen(null);
     setView(null);
+    setAdds([]);
+    setLastAdd(null);
     dropFunding();
     const db = stellarKeepDb();
     if (db) void forgetStellarAccount(db).catch(() => {});
@@ -296,14 +319,34 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const read = useCallback(async (o: Open): Promise<Statement> => {
     const [flow] = await parts();
     const next = await flow.statement(o.keys, o.stop.signal);
-    if (active.current === o) setView(next);
+    if (active.current === o) setView((was) => (was && sameStatement(was, next) ? was : next));
     return next;
   }, []);
+
+  /** What the vault says became of adds this browser sent and never saw land. */
+  const settleAdds = useCallback(async (o: Open, rows: readonly Activity[], readAt: number) => {
+    const [p, t] = await Promise.all([import("@/lib/stellarPrivate/pendingAdd"), import("@/lib/stellarPrivate/recordTimes")]);
+    const store = await p.pendingAddStore(o.keys);
+    const waiting = await store.load();
+    if (!waiting.length) {
+      if (active.current === o) setAdds([]);
+      return;
+    }
+    const at = p.fates(waiting, rows, asset, await t.recordTimes(o.keys.vault, o.stop.signal).catch(() => null), readAt);
+    // An add this page is making right now says its own result.
+    if (busy.current) return;
+    for (const a of waiting) if (at.get(a.id) !== "waiting") await store.remove(a.id);
+    if (active.current !== o) return;
+    setAdds(waiting.filter((a) => at.get(a.id) === "waiting"));
+    const done = waiting.find((a) => at.get(a.id) !== "waiting");
+    if (done) setLastAdd({ landed: at.get(done.id) === "landed", amount: BigInt(done.amount), hash: done.id });
+  }, [asset]);
 
   useEffect(() => {
     if (!open || !on || !vault) return;
     let live = true;
-    read(open).catch(async (e: unknown) => {
+    const readAt = Date.now();
+    read(open).then((v) => settleAdds(open, v.activity, readAt).catch(() => {}), async (e: unknown) => {
       const message = await say(e);
       if (live) setError({ kind: "refresh", message });
     });
@@ -314,7 +357,34 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       setMaxAdd(most);
     });
     return () => { live = false; };
-  }, [open, on, vault, read]);
+  }, [open, on, vault, read, settleAdds]);
+
+  // A payment that arrives while the app is open shows by itself (lib/stellarPrivate/quietCheck).
+  const waitingAdd = adds.length > 0;
+  useEffect(() => {
+    if (!open || !on) return;
+    let live = true;
+    let stop = () => {};
+    let seen: Statement | null = null;
+    void import("@/lib/stellarPrivate/quietCheck").then(({ quietCheck }) => {
+      if (!live) return;
+      stop = quietCheck({
+        soon: () => waitingAdd,
+        look: async () => {
+          if (busy.current) return false;
+          const readAt = Date.now();
+          const next = await read(open);
+          const fresh = seen !== null && !sameStatement(seen, next);
+          seen = next;
+          // It reads now, so an earlier failure to read no longer holds.
+          setError((e) => (e?.kind === "refresh" ? null : e));
+          if (waitingAdd) await settleAdds(open, next.activity, readAt).catch(() => {});
+          return fresh;
+        },
+      });
+    });
+    return () => { live = false; stop(); };
+  }, [open, on, read, settleAdds, waitingAdd]);
 
   const readFunds = useCallback(async (address: string) => {
     if (!vault) return;
@@ -489,6 +559,8 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const add = useCallback(async (amount: bigint) => {
     const o = open, f = funding;
     if (!o || !f || !vault) return null;
+    const store = import("@/lib/stellarPrivate/pendingAdd").then((p) => p.pendingAddStore(o.keys));
+    setLastAdd(null);
     const hash = await run("add", [PROOF, f.kind === "Freighter" ? "Confirm in Freighter" : "Sending", WAIT], async (step) => {
       const screened = await fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ stellar: f.address }) })
         .then((r) => r.json() as Promise<{ allowed?: boolean }>).catch(() => null);
@@ -496,15 +568,38 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       const { WalletError } = await import("@/lib/stellarWallet");
       // Asked again by the node route before a deposit is passed on, so a lost answer here can wait.
       if (screened?.allowed === false) throw new WalletError(SCREEN_BLOCKED_MESSAGE);
-      const req: Request = { ...(await request(o, { kind: "shield", symbol: SYMBOL, amount }, (label) => step(phaseOf(label)))), from: f.address };
-      return f.kind === "Gloam" && session ? session.pay(req) : flow.execute(req, freighter.current?.sign ?? null);
+      const [{ addsLike }, { ChainRejected }] = await Promise.all([import("@/lib/stellarPrivate/pendingAdd"), import("@/lib/stellarPrivate/confirmation")]);
+      const before = addsLike((await flow.statement(o.keys, o.stop.signal)).activity, asset, f.address, amount);
+      let sent: string | null = null;
+      const forget = async () => { if (sent) await (await store).remove(sent).catch(() => {}); };
+      const req: Request = {
+        ...(await request(o, { kind: "shield", symbol: SYMBOL, amount }, (label) => step(phaseOf(label)))),
+        from: f.address,
+        // Written down before it goes out, so a page closed now comes back to what became of it.
+        pending: async (id, _stage, expiry) => {
+          sent = id;
+          const until = Number.isSafeInteger(expiry) && expiry > 0 ? expiry : Math.floor(Date.now() / 1000) + 300;
+          await (await store).save({ v: 1, id, createdAt: Date.now(), expiry: until, amount: amount.toString(), from: f.address, before }).catch(() => {});
+        },
+      };
+      try {
+        const landed = await (f.kind === "Gloam" && session ? session.pay(req) : flow.execute(req, freighter.current?.sign ?? null));
+        await forget();
+        return landed;
+      } catch (e) {
+        // Stellar ran it and refused it: settled. Anything else may still land, and stays written down.
+        if (e instanceof ChainRejected) await forget();
+        throw e;
+      }
     });
     // Behind the result, whether it went through or not: a deposit whose answer was lost may still have landed.
-    void read(o).catch(() => {});
+    const readAt = Date.now();
+    void read(o).then((v) => settleAdds(o, v.activity, readAt)).catch(() => {});
     void readFunds(f.address).catch(() => {});
     void parts().then(([flow]) => flow.depositLimit(vault, SYMBOL)).then(setMaxAdd, () => {});
     return hash;
-  }, [open, funding, vault, session, run, request, read, readFunds]);
+  }, [open, funding, vault, asset, session, run, request, read, readFunds, settleAdds]);
+  const dismissAdd = useCallback(() => setLastAdd(null), []);
 
   const move = useCallback(async (kind: "pay" | "cashout", make: (feeBps: number) => import("@/lib/stellarPrivate/moves").Move): Promise<StellarDone | null> => {
     const o = open;
@@ -613,6 +708,8 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     }
     setOpen(null);
     setView(null);
+    setAdds([]);
+    setLastAdd(null);
     dropFunding();
   }, [owner, opener, vault, dropFunding]);
 
@@ -628,10 +725,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       tag: open?.keys.tag ?? null,
       privateBalance: view ? total(lists.notes) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, known, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, payroll, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, lists, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, known, payroll, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, payroll, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

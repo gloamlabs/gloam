@@ -571,6 +571,8 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-moves.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-payroll.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-activity.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-pending-add.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-quiet.mts
 
       # Every other app self-test (app/scripts/selftest-*.mts) that needs no network: bringing
       # money over privately to a post-quantum vault (selftest-bridge-private-pq), deposits,
