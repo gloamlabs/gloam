@@ -256,6 +256,8 @@ function keysFor({ vault, seed, who, address, legacy }: {
     }
   }
   const recover = (history: History) => replay(history).notes;
-  return { legacy, vault, tag, address, deposit, changeKey, secured, seal, replay, replayAsync, recover };
+  /** A key for what this browser keeps about the account (payroll runs), apart from every key above. */
+  const localKey = (purpose: string) => derive("local/" + purpose);
+  return { legacy, vault, tag, address, localKey, deposit, changeKey, secured, seal, replay, replayAsync, recover };
 }
 export type Keys = ReturnType<typeof openKeys>;

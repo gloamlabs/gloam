@@ -51,6 +51,10 @@ export const StellarPortfolioSide = dynamic(() => import("./StellarPortfolioView
   ssr: false,
   loading: SideSkeleton,
 });
+export const StellarPayrollSide = dynamic(() => import("./StellarPayrollView").then((m) => m.StellarPayrollPage), {
+  ssr: false,
+  loading: SideSkeleton,
+});
 export const StellarNotHere = dynamic(() => import("./StellarParts").then((m) => m.StellarNotHere), {
   ssr: false,
   loading: SideSkeleton,

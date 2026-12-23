@@ -27,11 +27,14 @@ export const MAX_SCHEDULES = 50;
 /** A person on a schedule: their private account, or "" to pay them by claim link (a new link each payday). */
 export type StarknetSchedulePerson = { name: string; address: string; amount: string };
 
+/** Stellar keeps its schedules with this too (stellarPrivate/payrollStore): its test network is "testnet". */
+export type ScheduleNetwork = StarknetNetwork | "testnet";
+
 export type StarknetSchedule = {
   v: 1;
   id: string;
   name: string;
-  network: StarknetNetwork;
+  network: ScheduleNetwork;
   owner: string;
   token: string;
   cadence: ScheduleCadence;
@@ -57,7 +60,7 @@ export function peopleFromRows(rows: readonly DraftRow[]): StarknetSchedulePerso
 export function newSchedule(args: {
   id: string;
   name: string;
-  network: StarknetNetwork;
+  network: ScheduleNetwork;
   owner: string;
   token: string;
   cadence: ScheduleCadence;
@@ -142,7 +145,11 @@ function isCadence(c: unknown): c is ScheduleCadence {
 }
 
 /** Whether `v` is a schedule this version reads (storage is checked before use). */
-export function isSchedule(v: unknown): v is StarknetSchedule {
+export const isSchedule = (v: unknown): v is StarknetSchedule =>
+  readsAsSchedule(v, ["mainnet", "sepolia", "devnet"], (a) => a === "" || starknetAddressText(a) === a);
+
+/** The check itself, for a network list and how that network writes a person's address. */
+export function readsAsSchedule(v: unknown, networks: readonly ScheduleNetwork[], address: (a: string) => boolean): v is StarknetSchedule {
   const s = v as Partial<StarknetSchedule> | null;
   return (
     Boolean(s) &&
@@ -151,7 +158,7 @@ export function isSchedule(v: unknown): v is StarknetSchedule {
     typeof s!.name === "string" &&
     typeof s!.owner === "string" &&
     typeof s!.token === "string" &&
-    (s!.network === "mainnet" || s!.network === "sepolia" || s!.network === "devnet") &&
+    networks.includes(s!.network as ScheduleNetwork) &&
     isCadence(s!.cadence) &&
     typeof s!.startsOn === "string" &&
     isIsoDay(s!.startsOn) &&
@@ -167,7 +174,7 @@ export function isSchedule(v: unknown): v is StarknetSchedule {
         typeof p.name === "string" &&
         typeof p.address === "string" &&
         // "" is a person paid by claim link: a new link each payday.
-        (p.address === "" || starknetAddressText(p.address) === p.address) &&
+        address(p.address) &&
         typeof p.amount === "string" &&
         /^[1-9]\d*$/.test(p.amount)
     )
@@ -179,8 +186,8 @@ export function scheduleStoreKey(network: StarknetNetwork, owner: string): strin
 }
 
 /** This account's schedules, sealed in this browser. None is ever dropped to make room: a new one past MAX_SCHEDULES is refused. */
-export function scheduleStore(opts: { key: string; cipher: RunCipher; storage?: RunStorage }) {
-  const list = sealedList<StarknetSchedule>({ ...opts, domain: DOMAIN, isItem: isSchedule, keep: () => true });
+export function scheduleStore(opts: { key: string; cipher: RunCipher; storage?: RunStorage; domain?: string; isItem?: (v: unknown) => v is StarknetSchedule }) {
+  const list = sealedList<StarknetSchedule>({ domain: DOMAIN, isItem: isSchedule, ...opts, keep: () => true });
   return {
     load: list.load,
     async save(s: StarknetSchedule): Promise<void> {

@@ -189,13 +189,40 @@ export type ParsedList = {
   notesLeftOut: boolean;
 };
 
+/** How a network writes a payee, for the one list reader below. */
+export type PayeeText = {
+  /** The address in one form, or null when it isn't one. */
+  read(v: string): string | null;
+  /** Said for a row with no address. */
+  missing: string;
+  /** Said for a row whose address doesn't read. */
+  wrong(v: string): string;
+  /** Header names for the address column, besides the usual ones. */
+  keys?: readonly string[];
+  /** Most people per run. */
+  max?: number;
+};
+
+const STARKNET_PAYEE: PayeeText = {
+  read: starknetAddressText,
+  missing: "Add their private account on Starknet.",
+  wrong: (v) =>
+    v.startsWith("gloamr") ? "That is a Gloam address for the other networks. Use their private account on Starknet." : "Not a Starknet address. Copy their private account again from Gloam.",
+};
+
+export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken, "decimals" | "symbol">, opts: { links?: boolean } = {}): ParsedList {
+  return parsePayeeList(text, token, STARKNET_PAYEE, opts);
+}
+
 /**
  * Parse a pasted or uploaded list into rows, each checked on its own (whether
  * an account can be paid privately comes after, in checkRecipients). Columns:
  * name, private account, amount; a header row is optional and may name them
  * in another order. A note column, as EVM lists have, is read past.
  */
-export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken, "decimals" | "symbol">, opts: { links?: boolean } = {}): ParsedList {
+export function parsePayeeList(text: string, token: Pick<StarknetToken, "decimals" | "symbol">, payee: PayeeText, opts: { links?: boolean } = {}): ParsedList {
+  const addressKeys = [...ADDRESS_KEYS, ...(payee.keys ?? [])];
+  const max = payee.max ?? PAYROLL_MAX_ROWS;
   const lines = text
     .replace(/^﻿/, "")
     .replace(/\r\n?/g, "\n")
@@ -209,9 +236,9 @@ export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken,
   let cols = { name: 0, address: 1, amount: 2 };
   let start = 0;
   let notesLeftOut = false;
-  const looksLikeHeader = first.some((c) => [...NAME_KEYS, ...ADDRESS_KEYS, ...AMOUNT_KEYS].includes(headerKey(c)));
+  const looksLikeHeader = first.some((c) => [...NAME_KEYS, ...addressKeys, ...AMOUNT_KEYS].includes(headerKey(c)));
   if (looksLikeHeader) {
-    const address = findCol(first, ADDRESS_KEYS);
+    const address = findCol(first, addressKeys);
     const amount = findCol(first, AMOUNT_KEYS);
     if (address < 0 || amount < 0) return { rows: [], error: "The header needs an address column and an amount column (name, address, amount).", notesLeftOut: false };
     cols = { name: findCol(first, NAME_KEYS), address, amount };
@@ -230,8 +257,8 @@ export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken,
     const cells = splitCsvLine(l, delimiter);
     return !cells || cells.some((c) => c.length > 0);
   });
-  if (body.length > PAYROLL_MAX_ROWS) {
-    return { rows: [], error: `Up to ${PAYROLL_MAX_ROWS} people per run. Split the list into smaller runs.`, notesLeftOut };
+  if (body.length > max) {
+    return { rows: [], error: `Up to ${max} people per run. Split the list into smaller runs.`, notesLeftOut };
   }
 
   const seen = new Map<string, number>();
@@ -241,16 +268,16 @@ export function parseStarknetPayrollCsv(text: string, token: Pick<StarknetToken,
     const name = ((cols.name >= 0 ? c[cols.name] : "") ?? "").slice(0, 60) || `Person ${idx + 1}`;
     const typed = (c[cols.address] ?? "").trim();
     const amountInput = (c[cols.amount] ?? "").trim();
-    const address = starknetAddressText(typed);
+    const address = payee.read(typed);
     let error: string | null = !cells
       ? "Check the quotes in this row: a quoted cell needs its closing quote, with nothing after it."
       : cells.length > width
         ? 'This row has more cells than the list has columns. Put an amount with a comma in quotes, like "1,250", and use a dot for decimals.'
         : null;
     const link = !error && !typed && opts.links === true;
-    if (!error && !typed && !link) error = "Add their private account on Starknet.";
+    if (!error && !typed && !link) error = payee.missing;
     else if (!error && typed && !address) {
-      error = typed.startsWith("gloamr") ? "That is a Gloam address for the other networks. Use their private account on Starknet." : "Not a Starknet address. Copy their private account again from Gloam.";
+      error = payee.wrong(typed);
     }
     const read = readPayrollAmount(amountInput, token.decimals);
     const amount = !error && "amount" in read ? read.amount : null;

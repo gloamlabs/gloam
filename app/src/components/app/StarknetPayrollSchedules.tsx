@@ -76,7 +76,7 @@ export function useStarknetSchedules(open: () => Promise<ScheduleStore>) {
 }
 
 /** A schedule's payday has come: shown above the team, with one button to load its list. */
-export function StarknetDueLine({ schedules, today, token, onLoad }: { schedules: StarknetSchedule[]; today: string; token: StarknetToken; onLoad: (s: StarknetSchedule) => void }) {
+export function StarknetDueLine({ schedules, today, token, onLoad }: { schedules: StarknetSchedule[]; today: string; token: Pick<StarknetToken, "symbol" | "decimals">; onLoad: (s: StarknetSchedule) => void }) {
   const due = sortStarknetSchedules(schedules, today)
     .map((s) => ({ s, st: starknetScheduleState(s, today) }))
     .filter((x) => x.st.status === "due" || x.st.status === "overdue");
@@ -118,7 +118,7 @@ export function StarknetScheduleList({
 }: {
   schedules: StarknetSchedule[];
   today: string;
-  token: StarknetToken;
+  token: Pick<StarknetToken, "symbol" | "decimals">;
   loadedId: string | null;
   onLoad: (s: StarknetSchedule) => void;
   onSave: (s: StarknetSchedule) => Promise<void>;

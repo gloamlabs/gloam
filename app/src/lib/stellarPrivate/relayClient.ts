@@ -8,7 +8,10 @@ import { encodeOp, type VaultOp } from "./ops";
 export type StellarRelay = { send(vault: StellarVault, op: VaultOp, signal: AbortSignal): Promise<string> };
 
 /** The relay said no before anything that moves money went out. Any other failure may have been sent. */
-export class RelayRefused extends WalletError {}
+export class RelayRefused extends WalletError {
+  /** `code`: the relay's own word for why (relayPolicy, relayServer). */
+  constructor(message: string, readonly code = "refused") { super(message); }
+}
 
 /** The answers after which the move may still land (relayServer.ts). */
 const MAYBE_SENT = new Set(["maybe_sent", "in_flight"]);
@@ -33,9 +36,9 @@ export function httpRelay(url = "/api/stellar/relay", fetcher: typeof fetch = (.
         if (res.ok && body?.ok === true && typeof body.hash === "string" && /^[0-9a-f]{64}$/.test(body.hash)) return body.hash;
         const { code, message } = body?.error ?? {};
         if (typeof code === "string" && typeof message === "string")
-          throw MAYBE_SENT.has(code) ? new WalletError(message) : new RelayRefused(message);
+          throw MAYBE_SENT.has(code) ? new WalletError(message) : new RelayRefused(message, code);
         // Vercel answers these itself, before or while the relay runs: only the first two are surely unsent.
-        if (res.status === 413 || res.status === 429) throw new RelayRefused("Gloam’s relay is busy. Nothing was sent. Try again in a minute.");
+        if (res.status === 413 || res.status === 429) throw new RelayRefused("Gloam’s relay is busy. Nothing was sent. Try again in a minute.", "busy");
         throw new WalletError("Gloam’s relay didn’t answer. The payment may still go through, so refresh before you try again.");
       } catch (err) {
         if (err instanceof WalletError) throw err;

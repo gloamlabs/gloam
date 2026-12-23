@@ -6,7 +6,7 @@
  * first. Each of those is a private move of the account to itself (flow.ts "arrange"): nobody is
  * paid, nothing leaves the balance, and if the last move then fails the money is where it was.
  *
- * Pure but for the engine passed in. Checked by scripts/selftest-stellar-relay.mts.
+ * Pure but for the engine passed in. Checked by scripts/selftest-stellar-moves.mts.
  */
 import { WalletError } from "../stellarWallet";
 import type { StellarSymbol } from "./deployment";
