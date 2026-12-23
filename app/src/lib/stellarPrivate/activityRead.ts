@@ -1,4 +1,5 @@
 /** Everything the activity list adds to an open account's rows (activity.ts), read together. A part that can't be read is left out. */
+import type { CashOutReceipt } from "../cashOutRecipients";
 import { paidStore, rowKey, type Known } from "./activity";
 import type { Activity, Keys } from "./keys";
 import { ledgerClock } from "./ledgerTime";
@@ -14,6 +15,16 @@ export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: 
     stellarPayrollStore(keys).then((s) => s.load()).catch(() => []),
   ]);
   return { ids, time: times && ((id) => timeOf(times, id)), day, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")) };
+}
+
+/**
+ * Who this account paid, or where it cashed out, for the addresses used most: only what is on
+ * chain. A cash out's address is in the vault's own record, a payment's only in this browser.
+ */
+export async function sentTo(keys: Keys, rows: readonly Activity[], kind: "pay" | "cashout"): Promise<CashOutReceipt[]> {
+  if (kind === "cashout") return rows.flatMap((r) => (r.label === "Cashed out" && r.party ? [{ id: rowKey(r), to: r.party, createdAt: r.ledger }] : []));
+  const landed = new Set(rows.flatMap((r) => (r.label === "Sent" && r.record ? [activityId(r.record)] : [])));
+  return (await (await paidStore(keys)).load()).filter((p) => landed.has(p.id));
 }
 
 /** Write down who a payment goes to, before it is sent. */

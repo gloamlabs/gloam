@@ -29,6 +29,7 @@ import { onForgetClaim } from "@/lib/claimLinkStore";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { STELLAR_APP, currentVault, type StellarSymbol } from "@/lib/stellarPrivate/deployment";
 import { forgetStellarAccount, keepStellarAccount, keptStellarAccount, stellarKeepDb } from "@/lib/stellarPrivate/keep";
+import type { CashOutReceipt } from "@/lib/cashOutRecipients";
 import type { Known } from "@/lib/stellarPrivate/activity";
 import type { Request } from "@/lib/stellarPrivate/flow";
 import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
@@ -116,6 +117,8 @@ type StellarCtx = {
   accept(note: Note): Promise<StellarDone | null>;
   /** What the activity list adds to its rows: hours, links and who was paid (lib/stellarPrivate/activityRead). */
   known: ((rows: readonly Activity[]) => Promise<Known>) | null;
+  /** Who was paid, or cashed out to, and how often (lib/stellarPrivate/activityRead sentTo). */
+  sentTo: ((rows: readonly Activity[], kind: "pay" | "cashout") => Promise<CashOutReceipt[]>) | null;
   /** Payroll, once the account is open. */
   payroll: StellarPayrollEngine | null;
   close(): void;
@@ -655,6 +658,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     const o = open;
     return o && (async (rows) => (await import("@/lib/stellarPrivate/activityRead")).readKnown(o.keys, rows, o.stop.signal));
   }, [open]);
+  const sentTo = useMemo<StellarCtx["sentTo"]>(() => {
+    const o = open;
+    return o && (async (rows, kind) => (await import("@/lib/stellarPrivate/activityRead")).sentTo(o.keys, rows, kind));
+  }, [open]);
 
   const payroll = useMemo<StellarPayrollEngine | null>(() => {
     const o = open;
@@ -725,10 +732,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       tag: open?.keys.tag ?? null,
       privateBalance: view ? total(lists.notes) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, sentTo, payroll, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, lists, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, payroll, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, sentTo, payroll, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

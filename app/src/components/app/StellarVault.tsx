@@ -10,7 +10,7 @@
  * Stellar yet, so they are not listed.
  */
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { countAdd } from "@/lib/funnel";
 import { STELLAR_NETS } from "@/lib/stellarNet";
 import { STELLAR_APP, STELLAR_NAME, currentVault } from "@/lib/stellarPrivate/deployment";
@@ -20,6 +20,7 @@ import type { StellarRequest, StellarRequestOnPay } from "@/lib/stellarPrivate/r
 import { STELLAR_VAULT_ACTIONS } from "@/lib/stellarPrivate/vaultActions";
 import { requestAmountText } from "@/lib/starknetPrivacy/requestLink";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
+import { CashOutAddresses } from "./CashOutAddresses";
 import { FadingHint } from "./SolanaParts";
 import { StarknetAmountCard, starkAmountProblem } from "./StarknetParts";
 import { parseStarkAmount } from "./StarknetAccount";
@@ -457,6 +458,8 @@ function SpendView({ kind, onReceive, fromUrl = null }: { kind: "pay" | "cashout
   const problem = starkAmountProblem(amount, STELLAR_TOKEN, balance) ?? (!pay && value !== null && value < MIN_OUT ? `Cash out at least 0.1 ${symbol}` : null);
   // The vault keeps its fee out of what a cash out sends, rounded down (lib/stellarPrivate/flow cashOutFee).
   const fee = !pay && value && st.feeBps !== null ? (value * BigInt(st.feeBps)) / 10_000n : 0n;
+  const { activity, sentTo } = st;
+  const used = useCallback(async () => (activity && sentTo ? sentTo(activity, kind) : []), [activity, sentTo, kind]);
   const mine = pay ? null : (st.funding?.address ?? (st.wallet?.freighter ? st.wallet.address : null));
   let stop = relayStop(st.relay);
   if (!stop) {
@@ -527,6 +530,7 @@ function SpendView({ kind, onReceive, fromUrl = null }: { kind: "pay" | "cashout
             This is your Stellar wallet. To pay someone else, paste their address.
           </FadingHint>
         )}
+        <CashOutAddresses key={st.tag} kind={pay ? "stellar-private" : "stellar"} own={(pay ? st.tag : mine) ?? ""} value={to} load={used} disabled={working} onSelect={setTo} />
         <StarknetAmountCard
           id={`xlm-${kind}-amount`}
           plain={!pay}

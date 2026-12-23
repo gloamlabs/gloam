@@ -16,16 +16,23 @@ import { normalizedRecipient, type RecipientFamily } from "./cashOutRecipients";
 import { openJsonStrict, sealJson } from "./noteVault";
 import { sealedList, type RunCipher, type RunStorage } from "./starknetPrivacy/payrollStore";
 
-/** A public address to cash out to, or a private account to pay on Solana or Starknet. */
+/** A public address to cash out to, or a private account to pay on Solana, Starknet or Stellar. */
 export type AddressKind = RecipientFamily | "solana-private" | "starknet-private";
-const KINDS: readonly AddressKind[] = ["evm", "solana", "starknet", "solana-private", "starknet-private"];
+const KINDS: readonly AddressKind[] = ["evm", "solana", "starknet", "stellar", "solana-private", "starknet-private", "stellar-private"];
 
 export type SavedAddress = { id: string; kind: AddressKind; to: string; name: string; createdAt: number };
 
 export const MAX_SAVED = 50;
 export const MAX_NAME = 24;
 
-export const familyOf = (kind: AddressKind) => kind.replace("-private", "") as RecipientFamily;
+export const familyOf = (kind: AddressKind) => (kind === "stellar-private" ? kind : kind.replace("-private", "")) as RecipientFamily;
+
+/** Where what tells an address from another begins: they all start "0x" on Ethereum and Starknet, "G" on Stellar, and "gst1.B" or "gs1.B" for a private one there. */
+const startOf = (kind: AddressKind, to: string) =>
+  kind === "stellar-private" ? to.indexOf(".") + 2 : ({ evm: 2, starknet: 2, solana: 0, stellar: 1, "stellar-private": 0 } as const)[familyOf(kind)];
+
+/** The address by its ends, as a chip shows it: always the characters `lookAlike` compares. */
+export const shortAddress = (kind: AddressKind, to: string) => `${to.slice(0, kind === "stellar-private" ? startOf(kind, to) + 4 : 6)}…${to.slice(-4)}`;
 
 /** The address written one way, so the same one is the same text; null when it isn't an address of that kind. */
 export function savedAddressText(kind: AddressKind, text: string): string | null {
@@ -89,7 +96,7 @@ export function savedAddresses() {
 export function lookAlike(kind: AddressKind, text: string, known: readonly string[]): string | null {
   const to = savedAddressText(kind, text);
   if (!to) return null;
-  const at = familyOf(kind) === "solana" ? 0 : 2;
+  const at = startOf(kind, to);
   const ends = (a: string) => `${a.slice(at, at + 4)}${a.slice(-4)}`.toLowerCase();
   const near = known.map((k) => savedAddressText(kind, k));
   if (near.includes(to)) return null;
