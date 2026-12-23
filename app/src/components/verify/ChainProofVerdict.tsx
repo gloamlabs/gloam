@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * The result of checking a proof of payment on Solana or a payment disclosure
- * on Starknet (lib/proofs/chainProofs): the verdict in plain words, who it was
- * made for, every check, and what it does not show. Laid out as ProofVerdict
- * lays out the EVM proofs.
+ * The result of checking a proof of payment on Solana, a payment disclosure
+ * on Starknet or a proof of funds or payment on Stellar (lib/proofs/chainProofs):
+ * the verdict in plain words, who it was made for, every check, and what it
+ * does not show. Laid out as ProofVerdict lays out the EVM proofs.
  */
 import type { ReactNode } from "react";
 import { formatUnits } from "viem";
@@ -13,6 +13,7 @@ import type { ChainCheckState } from "@/lib/proofs/solanaPayment";
 import { displayLabel } from "@/lib/proofs/label";
 import { RINGS_ASSETS, ringsExplorerTx } from "@/lib/solanaRings/config";
 import { starknetConfig } from "@/lib/starknetPrivacy/config";
+import { currentVault } from "@/lib/stellarPrivate/deployment";
 import { SealedField } from "@/components/ui/SealedField";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
 
@@ -66,12 +67,20 @@ function starknetAmount(v: bigint, token: string, network: "mainnet" | "sepolia"
   return t ? `${exact(v, t.decimals)} ${t.symbol}` : `${v.toString()} of ${token.slice(0, 6)}…${token.slice(-4)}`;
 }
 
+/** Stellar assets have seven places. The check has already matched the asset to one the vault lists. */
+function stellarAmount(v: string, asset: string, network: "testnet" | "mainnet"): string {
+  const name = Object.entries(currentVault(network)?.assets ?? {}).find(([, contract]) => contract === asset)?.[0];
+  return name ? `${exact(BigInt(v), 7)} ${name}` : `${v} of ${short(asset)}`;
+}
+
 const NETWORK_NAMES: Record<string, string> = {
   "solana:mainnet": "Solana",
   "solana:devnet": "Solana devnet",
   "starknet:mainnet": "Starknet",
   "starknet:sepolia": "Starknet Sepolia",
   "starknet:devnet": "Starknet devnet",
+  "stellar:mainnet": "Stellar",
+  "stellar:testnet": "Stellar testnet",
 };
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
@@ -116,7 +125,7 @@ export function ChainProofVerdict({ proof: p, result: r, checkedAt }: { proof: C
   const verdict = verdictOf(r);
   const firstFail = r.checks.find((c) => c.state === "fail" && c.label !== "Expired");
   const firstUnknown = r.checks.find((c) => c.state === "unknown");
-  const net = NETWORK_NAMES[`${p.kind === "solana-payment" ? "solana" : "starknet"}:${p.network}`] ?? p.network;
+  const net = NETWORK_NAMES[`${p.kind.split("-")[0]}:${p.network}`] ?? p.network;
 
   let claim: string;
   let verified: string;
@@ -126,11 +135,12 @@ export function ChainProofVerdict({ proof: p, result: r, checkedAt }: { proof: C
     claim = `A private payment of ${a ? `${exact(BigInt(p.amount), a.decimals)} ${a.symbol}` : `${p.amount} of ${short(p.asset)}`}${r.paidAt ? ` on ${day(r.paidAt)}` : ""}`;
     verified = `Paid on ${net} into the private account that signed this proof.${r.from ? " The payer's private account is public there, and shows below." : ""}`;
     limits = ["That the money is still there.", "Who is behind either private account.", "Anything about their other payments or their balance."];
-  } else {
+  } else if (p.kind === "starknet-channel") {
+    const { network } = p;
     const pays = r.payments ?? [];
     const by = new Map<string, bigint>();
     for (const x of pays) by.set(x.token, (by.get(x.token) ?? 0n) + x.amount);
-    const total = [...by].map(([t, v]) => starknetAmount(v, t, p.network)).join(", ") || "nothing";
+    const total = [...by].map(([t, v]) => starknetAmount(v, t, network)).join(", ") || "nothing";
     claim = pays.length === 1 ? `One payment of ${total}` : `${pays.length} payments adding up to ${total}`;
     verified = `Every payment from one private account to another on ${net}, read from its privacy pool. It also opens any payment made between them after it was shared.`;
     limits = [
@@ -138,6 +148,14 @@ export function ChainProofVerdict({ proof: p, result: r, checkedAt }: { proof: C
       "That the money is still there.",
       "Who is behind either private account.",
     ];
+  } else if (p.kind === "stellar-funds") {
+    claim = `Holds at least ${stellarAmount(p.least, p.asset, p.network)}`;
+    verified = `In Gloam's vault on ${net}, when it was checked just now. Their balance, address and history stay hidden.`;
+    limits = ["That it stays there. Check again for that.", "Where the money came from.", "Who made this proof."];
+  } else {
+    claim = `A private payment of ${p.amount === null ? "at least " : ""}${stellarAmount(p.least, p.asset, p.network)}${r.paidAt ? ` on ${day(r.paidAt)}` : ""}`;
+    verified = `Made through Gloam's vault on ${net}. Whoever made this proof holds the payment's key, which the payer also knows.${p.amount === null ? " The exact amount stays hidden." : ""}`;
+    limits = ["Who paid, or who was paid. The payer can make this same proof.", "That it was not a payment to themselves.", "That the money is still there. Ask for a proof of funds for that."];
   }
 
   const badge =
@@ -171,7 +189,7 @@ export function ChainProofVerdict({ proof: p, result: r, checkedAt }: { proof: C
           {verdict === "failed" || verdict === "incomplete" ? (
             <>
               <p className="t-display-m mt-4">{verdict === "failed" ? "This did not check out" : "This can't be confirmed"}</p>
-              {p.kind === "solana-payment" && <p className="tnum mt-2 text-[14px] text-mute">It claims: {claim.charAt(0).toLowerCase() + claim.slice(1)}</p>}
+              {p.kind !== "starknet-channel" && <p className="tnum mt-2 text-[14px] text-mute">It claims: {claim.charAt(0).toLowerCase() + claim.slice(1)}</p>}
             </>
           ) : (
             <p className="t-display-m tnum mt-4">{claim}</p>
@@ -216,7 +234,7 @@ export function ChainProofVerdict({ proof: p, result: r, checkedAt }: { proof: C
               </a>
             </Row>
           </>
-        ) : (
+        ) : p.kind !== "starknet-channel" ? null : (
           <>
             <Row label="From">
               <span className="tnum">{p.sender}</span>

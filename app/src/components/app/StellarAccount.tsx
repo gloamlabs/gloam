@@ -37,6 +37,8 @@ import type { MoveEngine } from "@/lib/stellarPrivate/moves";
 import type { Note } from "@/lib/stellarPrivate/note";
 import type { PendingAdd } from "@/lib/stellarPrivate/pendingAdd";
 import type { Holding, Standing } from "@/lib/stellarPrivate/claim";
+import type { ProofFor } from "@/lib/stellarPrivate/holderProof";
+import type { StellarProof } from "@/lib/proofs/stellarProof";
 import type { SentLink } from "@/lib/stellarPrivate/sentLinks";
 import { claimBodyFromHash } from "@/lib/stellarPrivate/links";
 import type { ScheduleStore } from "@/lib/starknetPrivacy/payrollSchedule";
@@ -88,6 +90,13 @@ export type StellarLinksEngine = {
   takeBack(link: SentLink): Promise<StellarClaimed | null>;
   /** Forget a link nothing was ever paid into. */
   remove(link: SentLink): Promise<void>;
+};
+/** Proofs of what this account holds or was paid (StellarProve). Made on this device; a failure throws plain words. */
+export type StellarProveEngine = {
+  /** "I hold at least `least`." */
+  funds(o: { least: bigint } & ProofFor): Promise<StellarProof>;
+  /** A payment received, by its note: exactly what it was, or only that it was at least `least`. */
+  payment(o: { note: bigint; least: bigint | null } & ProofFor): Promise<StellarProof>;
 };
 export type StellarLinkRow = { link: SentLink; at: Standing["at"] | "unknown" };
 export type StellarClaimed = { amount: bigint; hash: string | null };
@@ -147,6 +156,8 @@ type StellarCtx = {
   sentTo: ((rows: readonly Activity[], kind: "pay" | "cashout") => Promise<CashOutReceipt[]>) | null;
   /** Payroll, once the account is open. */
   payroll: StellarPayrollEngine | null;
+  /** Proofs, once the account is open. */
+  prove: StellarProveEngine | null;
   close(): void;
 };
 /** A move that landed. No hash when the vault shows it and its transaction isn't known. */
@@ -654,13 +665,17 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     const [[flow], moves] = await Promise.all([parts(), import("@/lib/stellarPrivate/moves")]);
     const what = make(feeBps ?? (await flow.cashOutFeeBps(o.keys.vault)));
     const notes = (await flow.statement(o.keys, o.stop.signal)).notes;
+    // Notes a proof of funds has shown are moved on before a cash out, whose record is public.
+    const shown = what.kind !== "cash" ? undefined : new Set(await import("@/lib/stellarPrivate/proved")
+      .then(async (p) => (await p.provedStore(o.keys)).load()).then((all) => all.map((x) => BigInt(x.id)), () => []));
     // Each move before the one that pays is proved, sent and waited for too: three steps of the bar.
-    const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind) ?? 0);
+    const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind, shown) ?? 0);
     name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT]);
     let ready = 0;
     const engine: MoveEngine = {
       symbol: SYMBOL,
       asset,
+      shown,
       read: async () => (await flow.statement(o.keys, o.stop.signal)).notes,
       run: async (intent) => {
         const last = intent.kind !== "arrange";
@@ -861,6 +876,23 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     };
   }, [open, vault, asset, request, read]);
 
+  const prove = useMemo<StellarProveEngine | null>(() => {
+    const o = open;
+    if (!o) return null;
+    const make = async (work: (h: typeof import("@/lib/stellarPrivate/holderProof"), source: Awaited<ReturnType<typeof import("@/lib/stellarPrivate/flow").proofSource>>, run: import("@/lib/stellarPrivate/holderProof").HolderProver) => Promise<StellarProof>) => {
+      try {
+        const [[flow], h, { stellarHolderProver }] = await Promise.all([parts(), import("@/lib/stellarPrivate/holderProof"), import("@/lib/proofs/stellarProofClient")]);
+        return await work(h, await flow.proofSource(o.keys, o.stop.signal), stellarHolderProver(o.keys.vault.network));
+      } catch (e) {
+        throw new Error(await say(e));
+      }
+    };
+    return {
+      funds: (what) => make(async (h, { history, notes }, prover) => h.proveFunds({ keys: o.keys, history, notes, asset, ...what }, await (await import("@/lib/stellarPrivate/proved")).provedStore(o.keys), prover)),
+      payment: (what) => make((h, { history, all }, prover) => h.provePayment({ keys: o.keys, history, all, ...what }, prover)),
+    };
+  }, [open, asset]);
+
   const close = useCallback(() => {
     if (!owner || !vault) return;
     kept.get(owner)?.stop.abort();
@@ -890,10 +922,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       tag: open?.keys.tag ?? null,
       privateBalance: view ? total(lists.notes) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, prove, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, lists, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, prove, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -34,6 +34,8 @@ export type Activity = {
   record?: readonly [tag: 0 | 1 | 2, word: bigint];
   /** The public side, as the vault's record says it: who a deposit came from, or where a cash out went. */
   party?: string;
+  /** Received payments only: the payment's own note, by its commitment (holderProof.ts). */
+  note?: bigint;
 };
 
 const domain = (vault: StellarVault) => "gloam/stellar/" + vault.network + "/v1/" + vault.contract + "/";
@@ -200,7 +202,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
         add(opened.note, index);
         ours.add(s);
         // A payment made to a claim link's own account (claim.ts): this is where it reached this one.
-        if (!owned.has(s)) activity.push({ label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "final", record: [1, commitment] });
+        if (!owned.has(s)) activity.push({ label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "final", record: [1, commitment], note: commitment });
         continue;
       }
       // A sender can recognize the change commitment even for exact payments.
@@ -226,7 +228,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
         }
       }
       if (opened && add(opened.note, index, "open")) {
-        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open", record: [1, commitment] };
+        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open", record: [1, commitment], note: commitment };
         activity.push(row);
         received.push({ nullifier: opened.note.nullifier, row });
       }
@@ -247,7 +249,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
     // Balance counts only notes no one else can spend. A received payment stays incoming until secured.
     const notes = live.filter(n => kinds.get(n.nullifier) === "own");
     const incoming = live.filter(n => kinds.get(n.nullifier) === "open");
-    return { notes, incoming, activity: activity.sort((a, b) => b.ledger - a.ledger) };
+    return { notes, incoming, all: [...owned.values()], activity: activity.sort((a, b) => b.ledger - a.ledger) };
   }
   function replay(history: History) {
     const steps = replaySteps(history);

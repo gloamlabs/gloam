@@ -134,8 +134,8 @@ export async function canReceive(vault: StellarVault, symbol: SymbolName, to: st
   return "yes";
 }
 
-const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
-async function snapshot(keys: Keys, signal?: AbortSignal) {
+const sessions = new WeakMap<object, ReturnType<typeof historyReader>>();
+async function snapshot(keys: Pick<Keys, "vault" | "legacy">, signal?: AbortSignal) {
   const { vault } = keys;
   ensureActive(signal);
   const net = stellarNet(vault.network);
@@ -304,6 +304,15 @@ export async function execute(request: Request, sign: SignTrust | null) {
 
 /** The vault's whole history, as `keys` reads it: what a claim link's account is read from (claim.ts). */
 export const vaultHistory = (keys: Keys, signal?: AbortSignal): Promise<History> => snapshot(keys, signal);
+
+/** The same for someone with no account open: whoever checks a proof (lib/proofs/stellarProof). */
+export const publicHistory = (vault: StellarVault, signal?: AbortSignal): Promise<History> => snapshot({ vault, legacy: false }, signal);
+/** What a proof is made from (holderProof.ts): the history, and every note `keys` ever held in it. */
+export async function proofSource(keys: Keys, signal?: AbortSignal) {
+  const history = await snapshot(keys, signal);
+  const { notes, all } = await viewFor(keys, history, signal);
+  return { history, notes, all };
+}
 
 /**
  * What became of a payment proven earlier, by the vault's own history: it landed, it never can

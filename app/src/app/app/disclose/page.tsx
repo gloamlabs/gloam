@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { DiscloseView } from "@/components/app/DiscloseView";
 import { SolanaOr } from "@/components/app/SolanaOr";
-import { SolanaProveSide, StarknetProveSide } from "@/components/app/NetworkSides";
+import { SolanaProveSide, StarknetProveSide, StellarProveSide } from "@/components/app/NetworkSides";
 
 export const metadata: Metadata = {
   title: "Prove",
@@ -33,7 +33,7 @@ export default function DisclosePage() {
         </Link>
       }
     >
-      <SolanaOr solana={<SolanaProveSide />} starknet={<StarknetProveSide />}>
+      <SolanaOr solana={<SolanaProveSide />} starknet={<StarknetProveSide />} stellar={<StellarProveSide />}>
         <Suspense fallback={<ProveSkeleton />}>
           <DiscloseView />
         </Suspense>
