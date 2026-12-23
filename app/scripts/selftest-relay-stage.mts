@@ -22,13 +22,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decodeFunctionData, encodeFunctionData, keccak256, parseTransaction, size, toFunctionSelector, toHex, type Address, type Hex } from "viem";
-import { generatePrivateKey } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
 delete process.env.UPSTASH_REDIS_REST_URL;
 delete process.env.UPSTASH_REDIS_REST_TOKEN;
 delete process.env.CHAINALYSIS_API_KEY;
 process.env.SCREENING_CHAINALYSIS_ORACLE = "0"; // no live Ethereum read: selftest-screening-oracle covers the oracle
-process.env.GLOAM_RELAYER_PRIVATE_KEY = generatePrivateKey();
+const fixtureKey = generatePrivateKey();
+const expectedFrom = privateKeyToAccount(fixtureKey).address.toLowerCase();
+process.env.GLOAM_RELAYER_PRIVATE_KEY = fixtureKey;
 process.env.NEXT_PUBLIC_PQ_VAULTS = "1";
 
 const { PROOF_STAGE_ABI, PROOF_STAGE_ADDRESS, joinPlan, proofPartAddress } = await import("@gloamtrade/sdk");
@@ -74,6 +76,7 @@ const chain = {
   written: new Set<string>(),
   /** what the direct dry run saw (the whole vault call) */
   dryRuns: [] as Hex[],
+  estimates: [] as { from?: string; nonce?: string; maxFeePerGas?: string }[],
 };
 type Sent = { to: string; data: Hex; raw: number; gas: bigint };
 const sent: Sent[] = [];
@@ -107,6 +110,7 @@ function answer(r: RpcReq, chainId: number): unknown {
       return chain.written.has(a) ? "0x00ff" : "0x";
     }
     case "eth_estimateGas": {
+      chain.estimates.push(r.params?.[0] as (typeof chain.estimates)[number]);
       const tx = r.params?.[0] as { to?: string; data?: string; input?: string };
       const data = (tx.data ?? tx.input ?? "0x") as Hex;
       if (data.startsWith(SEL.stageMany)) return toHex(4_800_000n);
@@ -194,6 +198,7 @@ const settled = () => new Promise((r) => setTimeout(r, 60));
 const reset = () => {
   sent.length = 0;
   chain.dryRuns.length = 0;
+  chain.estimates.length = 0;
 };
 
 // ---------------------------------------------------------------- tests
@@ -245,6 +250,12 @@ await test("Robinhood Chain: a private send writes about 57 KB, then forward(), 
   const body = { proof: transferProof, root, nullifier: h32(n), commitments: [h32(n + 0x10000), h32(n + 0x20000)] };
   assert.equal(typeof (await relayTransfer(rh, body)), "string");
   await settled();
+  assert.equal(chain.estimates.length, 3, "simulate the whole transfer, stage and forward");
+  for (const estimate of chain.estimates) {
+    assert.equal(estimate.from?.toLowerCase(), expectedFrom, "estimate from the relayer");
+    assert.equal(estimate.nonce, undefined, "allocate nonces for writes only");
+    assert.equal(estimate.maxFeePerGas, undefined, "do not price an unsigned simulation");
+  }
   const writes = sent.filter((s) => s.data.startsWith(SEL.stageMany));
   const fwd = sent.filter((s) => s.data.startsWith(SEL.forward));
   assert.equal(fwd.length, 1);

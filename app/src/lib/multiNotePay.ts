@@ -253,7 +253,6 @@ export async function prepareMultiPart(a: {
     pool: note.pool,
   });
   if (w.blocker) throw new Error(w.blocker);
-  const { proofBytes } = await proveTransferInBrowser(w.circomInput);
   const pack = buildNotePackage({
     pool: note.pool,
     asset: w.paymentNote.asset,
@@ -265,10 +264,13 @@ export async function prepareMultiPart(a: {
     seed: w.paymentNote.seed,
     part: { id: run.id, index: part.index, count: run.parts.length },
   });
-  // wallet notes: the ticket's IV carries the change to this wallet (random IV otherwise)
-  const ticket = await encryptTicketForTag(encodeNotePackage(pack), run.tag, {
-    iv: await walletChangeIv(w, { chainId: note.chainId, pool: note.pool }),
-  });
+  const [{ proofBytes }, ticket, linkNullifier] = await Promise.all([
+    proveTransferInBrowser(w.circomInput),
+    walletChangeIv(w, { chainId: note.chainId, pool: note.pool }).then(iv =>
+      encryptTicketForTag(encodeNotePackage(pack), run.tag, { iv })
+    ),
+    paymentNullifier(pack.secret, pack.commitment).catch(() => undefined),
+  ]);
   const nullifier = fieldToBytes32(w.publicInputs.nullifier);
   const paymentCommitment = fieldToBytes32(w.publicInputs.newCommitment0);
   const change: LocalNote | null =
@@ -299,7 +301,7 @@ export async function prepareMultiPart(a: {
     asset: pack.asset,
     symbol: assetLabel(pack.asset),
     amountWei: pack.amountWei,
-    nullifier: await paymentNullifier(pack.secret, pack.commitment).catch(() => undefined),
+    nullifier: linkNullifier,
     note: pack.note,
     now: a.now,
   });
