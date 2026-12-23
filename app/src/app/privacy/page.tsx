@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { liveMainnetNames } from "@/lib/mainnet";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 23, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 24, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -302,6 +303,8 @@ export default function PrivacyPage() {
           recovery backup only when that backup uses a passkey. Without your
           passkey, the code or this browser, the private account can&apos;t be
           opened, by you or by us.
+          {STARKNET_ENABLED &&
+            " A Gloam wallet's private account on Starknet opens the same way, and its backup code is kept the same way."}
         </p>
       )}
       <h2>9. Tester applications and contest entries</h2>

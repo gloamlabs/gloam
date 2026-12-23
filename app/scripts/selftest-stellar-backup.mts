@@ -7,7 +7,7 @@
  *  - a claim link that may still hold money is in it from before its payment goes out, Stellar closed
  *    or open, and leaves once used or removed. A restored browser can take the money back, and a
  *    payment another device made into the same link is found before this one pays or drops it.
- *  - a Gloam wallet's backup code is in it only when a passkey keys the backup.
+ *  - a Gloam wallet's backup code is in it, Starknet's too, only when a passkey keys the backup.
  *  - saved addresses come back, but never one removed here.
  *  - a backup without any of it is as it was, and a copy another device saved with more in it is
  *    read without this browser and that one saving over each other.
@@ -46,6 +46,7 @@ const { linksStore, stellarLinksForBackup } = await import("../src/lib/stellarPr
 const { sentLinksStore, secretOf } = await import("../src/lib/stellarPrivate/sentLinks");
 const { newLink, payLink, linkAccount, standing, withFound } = await import("../src/lib/stellarPrivate/claim");
 const { STELLAR_CODES } = await import("../src/lib/stellarPrivate/gloamCodes");
+const { keptStarknetCode, starknetCodeRootFor } = await import("../src/lib/starknetPrivacy/gloamCodes");
 const { seedFromGloamRoot, seedFromWalletSignature } = await import("../src/lib/stellarPrivate/account");
 const { openAccount } = await import("../src/lib/stellarPrivate/keys");
 const { TEST_VAULT: vault } = await import("../src/lib/stellarPrivate/deployment");
@@ -64,7 +65,7 @@ const G = () => Keypair.random().publicKey();
 
 /* The backup as the server holds it, opened with its key. */
 type Link = import("../src/lib/stellarPrivate/linkBackup").CarriedLink;
-type Held = { notes: { id: string }[]; addresses?: unknown[]; stellar?: { links?: Link[]; codes?: unknown[] } };
+type Held = { notes: { id: string }[]; addresses?: unknown[]; stellar?: { links?: Link[]; codes?: unknown[] }; starknet?: { codes?: unknown[] } };
 type Keys = Awaited<ReturnType<typeof keysFromSecret>>;
 const raw = (keys: Keys) => crypto.subtle.importKey("raw", Buffer.from(keys.key, "base64"), "AES-GCM", false, ["encrypt", "decrypt"]);
 const aad = (keys: Keys) => new TextEncoder().encode(keys.id);
@@ -82,7 +83,7 @@ async function elsewhere(keys: Keys, change: (p: Held) => object) {
 const lose = () => {
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i)!;
-    if (/stellar|saved-addresses|gloam\.recovery/.test(k)) localStorage.removeItem(k);
+    if (/stellar|starknet|saved-addresses|gloam\.recovery/.test(k)) localStorage.removeItem(k);
   }
 };
 
@@ -194,6 +195,36 @@ await step("a backup code is carried only by a backup a passkey keys", async () 
   assert.ok(!JSON.stringify(p).includes(code), "a key Turnkey could make never opens it");
   assert.equal(p.stellar!.codes, undefined);
   assert.equal(p.stellar!.links!.length, 1);
+  await turnOffRecovery({ deleteBackup: true });
+  await connectRecovery(passkey, null);
+});
+
+await step("Starknet's backup code comes back the same way, and only there", async () => {
+  const owner = "0x" + "cd".repeat(20), secret = new Uint8Array(randomBytes(16)), code = Buffer.from(secret).toString("hex");
+  assert.equal((await held(passkey)).starknet, undefined, "nothing of Starknet's, nothing in the backup");
+  await starknetCodeRootFor(owner, secret);
+  await backupNow();
+  assert.deepEqual((await held(passkey)).starknet, { codes: [{ owner, secret: code }] });
+  assert.ok(![...Array(localStorage.length).keys()].some((i) => localStorage.getItem(localStorage.key(i)!)!.includes(code)), "sealed in this browser");
+  lose();
+  assert.equal(await keptStarknetCode(owner), null);
+  await connectRecovery(passkey, null, { mustExist: true });
+  assert.deepEqual(await keptStarknetCode(owner), secret, "signing in elsewhere opens the account with nothing to type");
+  // Never over one kept here, and junk is left out.
+  await elsewhere(passkey, (p) => ({ ...p, starknet: { codes: [{ owner, secret: "00".repeat(16) }, { owner: "x", secret: 5 }, null] } }));
+  await pullBackup({ force: true });
+  assert.deepEqual(await keptStarknetCode(owner), secret);
+  // A copy an older page saved, without the code: this browser puts it back.
+  await elsewhere(passkey, ({ starknet: _gone, ...p }) => p);
+  await pullBackup({ force: true });
+  await backupNow();
+  assert.deepEqual((await held(passkey)).starknet!.codes, [{ owner, secret: code }]);
+  await turnOffRecovery({ deleteBackup: true });
+  const wallet = await keysFromSecret("wallet", crypto.getRandomValues(new Uint8Array(65)));
+  await connectRecovery({ ...wallet, wallet: 2 } as never, null);
+  const p = await held(wallet);
+  assert.equal(p.starknet, undefined);
+  assert.ok(!JSON.stringify(p).includes(code), "a key Turnkey could make never opens it");
   await turnOffRecovery({ deleteBackup: true });
   await connectRecovery(passkey, null);
 });

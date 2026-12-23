@@ -18,3 +18,6 @@ const codes = ownerCodes(STARKNET_CODES_KEY, "gloam.starknet-codes.unreadable.v1
 export const keptStarknetCode = codes.kept;
 /** The backup-code secret that opens `owner`'s private account on Starknet now. */
 export const starknetCodeRootFor = codes.rootFor;
+/** What a passkey's recovery backup carries, and taking it in on another device (lib/recovery). */
+export const starknetCodesForBackup = codes.forBackup;
+export const restoreStarknetCodes = codes.restore;

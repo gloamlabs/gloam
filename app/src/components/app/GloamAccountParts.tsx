@@ -5,7 +5,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { EMBEDDED_WALLETS, embeddedRpId } from "@/lib/embeddedWallet";
 import { embeddedAuth, onEmbeddedAuth } from "@/lib/turnkeyBridge";
 import { GLOAM_SOLANA_OFF, gloamSolana, onGloamSolana, retryGloamSolana } from "@/lib/turnkeySolana";
-import { codeRootFor, keptCodeSecret } from "@/lib/solanaRings/gloamCodes";
+import { OWNER_CODES_SAVED_EVENT } from "@/lib/ownerCodes";
+import { SOLANA_CODES_SAVED_EVENT, codeRootFor, keptCodeSecret } from "@/lib/solanaRings/gloamCodes";
 import {
   BAD_CODE_TEXT,
   accountSeedFromRoot,
@@ -145,7 +146,17 @@ export function GloamRootOpen({
   const [copied, setCopied] = useState(false);
   const busy = Boolean(task);
 
-  // Whether this browser keeps this account's backup code (read once per account).
+  // A recovery backup can bring the code in while this card is up.
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    const again = () => setArrived((n) => n + 1);
+    for (const e of [OWNER_CODES_SAVED_EVENT, SOLANA_CODES_SAVED_EVENT]) window.addEventListener(e, again);
+    return () => {
+      for (const e of [OWNER_CODES_SAVED_EVENT, SOLANA_CODES_SAVED_EVENT]) window.removeEventListener(e, again);
+    };
+  }, []);
+
+  // Whether this browser keeps this account's backup code.
   useEffect(() => {
     if (!owner) return;
     let live = true;
@@ -159,7 +170,7 @@ export function GloamRootOpen({
     return () => {
       live = false;
     };
-  }, [owner, task, codes]);
+  }, [owner, task, codes, arrived]);
 
   // The code made for this account is wiped from memory when the card goes.
   useEffect(
