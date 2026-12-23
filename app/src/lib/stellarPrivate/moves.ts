@@ -3,7 +3,8 @@
  *
  * One proof spends one or two notes, and a cash out takes a whole note. So a balance in more
  * pieces than that is joined first, and a cash out of part of a note has that part split off
- * first. Each of those is a private move of the account to itself (flow.ts "arrange"): nobody is
+ * first. A payroll spends exactly one note, so a balance in pieces is joined into one that covers
+ * it. Each of those is a private move of the account to itself (flow.ts "arrange"): nobody is
  * paid, nothing leaves the balance, and if the last move then fails the money is where it was.
  * A cash out also never spends a note a proof of funds has shown: the record of a cash out has the
  * note's marker beside the address and the amount, so such a note is moved on first.
@@ -16,7 +17,7 @@ import type { Intent } from "./flow";
 import type { Note } from "./note";
 import { selectNotes } from "./selection";
 
-export type Move = { kind: "pay"; amount: bigint; tag: string } | { kind: "cash"; amount: bigint; to: string; feeBps: number };
+export type Move = { kind: "pay"; amount: bigint; tag: string } | { kind: "payroll"; amount: bigint; people: readonly { tag: string; amount: bigint }[] } | { kind: "cash"; amount: bigint; to: string; feeBps: number };
 
 export type MoveEngine = {
   symbol: StellarSymbol;
@@ -49,6 +50,7 @@ export function movesBefore(notes: readonly Note[], asset: string, amount: bigin
     count++;
   }
   if (sum < amount) return null;
+  if (kind === "payroll") return count - 1;
   return Math.max(0, count - 2) + (kind === "cash" ? 1 : 0);
 }
 
@@ -79,13 +81,15 @@ export async function makeMove(e: MoveEngine, move: Move, on: (done: number) => 
     if (left === 0) break;
     // Every arranging move brings the last one nearer; anything else is another device spending too.
     if (done >= most) throw new WalletError("Your balance is moving on another device. Nothing was sent. Try again in a minute.");
-    const inputs = selectNotes(own, asset, amount);
+    // For a payroll the two largest are joined whole: what is left over stays in one note for the next one.
+    const inputs = kind === "payroll" ? [] : selectNotes(own, asset, amount);
     const use = inputs.length ? inputs : largest(own).slice(0, 2);
     const to = inputs.length ? amount : use.reduce((sum, n) => sum + n.amount, 0n);
     await e.run({ kind: "arrange", symbol, amount: to, inputs: use.length as 1 | 2 });
     own = await after(use.length);
   }
   if (move.kind === "pay") return e.run({ kind: "send", symbol, amount, tag: move.tag, inputs: selectNotes(own, asset, amount).length as 1 | 2 });
+  if (move.kind === "payroll") return e.run({ kind: "payroll", symbol, amount, people: move.people });
   const note = own.find((n) => n.amount === amount && !shown.has(n.nullifier))!;
   return e.run({ kind: "cash", symbol, amount, commitment: note.commitment, to: move.to, feeBps: move.feeBps });
 }

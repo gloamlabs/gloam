@@ -2,6 +2,7 @@ import type { Circuit } from "./pins";
 import type { Note } from "./note";
 import type { MerklePath } from "./tree";
 import { addressInput, fromWord } from "./field";
+import { MAX_LINES, MAX_LINE_AMOUNT } from "./payrollMessage";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 
 // Matches the vault's 253-bit public input over the exact encrypted bytes.
@@ -12,6 +13,8 @@ export function memoInput(memo: Uint8Array) {
   return fromWord(digest);
 }
 
+/** A note a move makes, which may be worth nothing. */
+export type Output = Pick<Note, "asset" | "amount" | "secret" | "commitment">;
 export type Proof = { circuit: Circuit; proof: Uint8Array; publicInputs: bigint[] };
 
 export type Input = Record<string, string | string[]>;
@@ -26,7 +29,7 @@ export class Prover {
   constructor(run: RunProof) { this.run = run; }
   private async prove(circuit: Circuit, input: Input, expected: bigint[]): Promise<Proof> {
     const out = await this.run({ circuit, input });
-    if (!out.proof.length || out.proof.length > (circuit === "transfer2" ? 300000 : 200000) || out.publicInputs.length !== expected.length ||
+    if (!out.proof.length || out.proof.length > (circuit === "transfer2" || circuit === "payroll" ? 300000 : 200000) || out.publicInputs.length !== expected.length ||
       out.publicInputs.some((x, i) => x !== String(expected[i]))) throw new Error("Unexpected proof statement.");
     return { circuit, proof: out.proof, publicInputs: expected };
   }
@@ -86,6 +89,43 @@ export class Prover {
       secretPay: s(payment.secret), amountPay: s(payment.amount),
       secretChange: s(change.secret), amountChange: s(change.amount),
     }, [root, ...nullifiers, payment.commitment, change.commitment, m]);
+  }
+
+  /**
+   * Payroll: spend `input` into up to 25 payments and the change, all in one asset. A payment may
+   * be of nothing (it hides how many people there are). Public inputs [root, nullifier, the 25
+   * payments with 0 where there is none, change, memo digest].
+   */
+  payroll(args: { memo: Uint8Array; root: bigint; input: Note; path: MerklePath; payments: readonly Output[]; change: Output }): Promise<Proof> {
+    const { root, input, path, payments, change } = args;
+    const m = memoInput(args.memo);
+    if (!payments.length || payments.length > MAX_LINES) throw new Error(`A payroll pays 1 to ${MAX_LINES} people.`);
+    if (payments.some((p) => p.asset !== input.asset || p.amount < 0n || p.amount > MAX_LINE_AMOUNT) || change.asset !== input.asset || change.amount < 0n)
+      throw new Error("A payroll keeps the asset, and its amounts in range.");
+    if (payments.reduce((sum, p) => sum + p.amount, change.amount) !== input.amount) throw new Error("The payments and the change must add up to the note spent.");
+    const slots = (f: (p: Output) => bigint) => Array.from({ length: MAX_LINES }, (_, i) => (i < payments.length ? f(payments[i]!) : 0n));
+    const commitments = slots((p) => p.commitment);
+    return this.prove(
+      "payroll",
+      {
+        root: s(root),
+        nullifier: s(input.nullifier),
+        payments: commitments.map(s),
+        change: s(change.commitment),
+        memo: s(m),
+        secretIn: s(input.secret),
+        amountIn: s(input.amount),
+        asset: s(input.assetInput),
+        pathElements: path.pathElements.map(s),
+        pathIndices: path.pathIndices.map(s),
+        used: slots(() => 1n).map(s),
+        secretPay: slots((p) => p.secret).map(s),
+        amountPay: slots((p) => p.amount).map(s),
+        secretChange: s(change.secret),
+        amountChange: s(change.amount),
+      },
+      [root, input.nullifier, ...commitments, change.commitment, m]
+    );
   }
 
   /** Cash out the whole note to `recipient`. Public inputs [root, nullifier, asset, amount, recipient]. */

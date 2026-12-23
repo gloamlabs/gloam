@@ -40,10 +40,14 @@ export const activityWhen = (i: Pick<ActivityItem, "at" | "exact">) => (i.at ===
 /** A claim link this account paid, or took back. */
 const linkWords = (i: Pick<ActivityItem, "kind" | "name">) => `${i.name ? `Claim link for ${i.name}` : "Claim link"}${i.kind === "received" ? ", taken back" : ""}`;
 
+/** How many people a payroll paid. The vault shows it rounded up, so without this browser's run of it that is the most it can be. */
+const peopleWords = (p: NonNullable<ActivityItem["people"]>) => `${p.exact ? "" : "Up to "}${p.n} ${p.n === 1 ? "person" : "people"}`;
+const titleOf = (i: Pick<ActivityItem, "kind" | "people">) => (i.people ? "Payroll" : WORDS[i.kind].title);
+
 /** The line under a row's title. */
 export function activityLine(i: ActivityItem): string {
   const other = i.name ?? (i.party ? who(i.party) : null);
-  const side = i.link ? linkWords(i) : i.kind === "received" ? (i.status === "final" ? null : STATUS[i.status ?? "open"]) : other && `${i.kind === "added" ? "From" : "To"} ${other}`;
+  const side = i.people ? peopleWords(i.people) : i.link ? linkWords(i) : i.kind === "received" ? (i.status === "final" ? null : STATUS[i.status ?? "open"]) : other && `${i.kind === "added" ? "From" : "To"} ${other}`;
   return [side, activityWhen(i)].filter(Boolean).join(" · ");
 }
 
@@ -139,7 +143,7 @@ export function ActivityCard({ items, hidden, read }: { items: readonly Activity
           )}
         </>
       )}
-      <SidePanel open={Boolean(detail)} onClose={() => setOpen(null)} title={detail ? WORDS[detail.kind].title : ""} closeLabel="Close details">
+      <SidePanel open={Boolean(detail)} onClose={() => setOpen(null)} title={detail ? titleOf(detail) : ""} closeLabel="Close details">
         {detail && <ActivityDetail item={detail} hidden={hidden} read={read} />}
       </SidePanel>
     </section>
@@ -166,7 +170,7 @@ function Row({ item, hidden, onOpen }: { item: ActivityItem; hidden: boolean; on
     >
       <ActivityIcon kind={WORDS[item.kind].icon} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] text-foreground">{WORDS[item.kind].title}</span>
+        <span className="block truncate text-[14px] text-foreground">{titleOf(item)}</span>
         {line && <span className="tnum block truncate text-[12.5px] text-mute">{line}</span>}
       </span>
       <Amount item={item} hidden={hidden} className="shrink-0 text-[14px]" />
@@ -194,7 +198,9 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
       <dl className="mt-5 divide-y divide-line border-y border-line">
         {item.status && <Part name="Status">{STATUS[item.status]}</Part>}
         {when && <Part name="When">{when}</Part>}
-        {item.link ? (
+        {item.people ? (
+          <Part name="To">{peopleWords(item.people)}</Part>
+        ) : item.link ? (
           <Part name={item.kind === "received" ? "From" : "To"}>{linkWords(item)}</Part>
         ) : item.kind === "received" ? (
           <Part name="From">
@@ -233,6 +239,10 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
         <p className="mt-4 text-[13px] leading-relaxed text-mute">
           {item.link
             ? "Whoever has the link can claim it. Your links are in Pay, under As a claim link."
+            : item.people && !item.people.exact
+            ? "Stellar shows about how many were paid, never who. Only the browser that sent it keeps that."
+            : item.people
+            ? "Who was paid is kept in this browser only. Stellar doesn't show it."
             : party
             ? "Who you paid is kept in this browser only. Stellar doesn't show it."
             : "Stellar doesn't show who was paid. Only the browser that sent it keeps that."}

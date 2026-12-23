@@ -7,6 +7,8 @@
  *    stopped, over quiet stretches and a gap the node no longer keeps, and merged between servers.
  *  - who was paid: kept sealed in this browser before the payment goes, or said by a payroll run,
  *    and otherwise unknown. A payment that never landed shows nowhere.
+ *  - a payroll: one row that says how many people, never one of them; everyone it paid finds the
+ *    same record.
  *  - the screen: filters, status, hour or day, the link, and nothing guessed.
  *  - no caller tells the server or a node which rows are its own.
  *
@@ -213,6 +215,53 @@ await step("the screen: opens on its rows, hides amounts, links only what is kno
   assert.ok(detail({ ...paid, party: ada.tag, name: "Ada" }).includes("Ada, ..." + ada.tag.slice(-8)));
   assert.ok(!detail({ ...paid, tx: null }).includes("/tx/"));
   assert.ok(detail(items.find((i) => i.status === "final")!).includes("Accepted"));
+});
+
+await step("a payroll is one row for its payer, by how many it paid", async () => {
+  const boss = account(), tunde = account(), p = book(vault, asset);
+  const people = [{ tag: ada.tag, amount: 10_0000000n }, { tag: tunde.tag, amount: 20_0000000n }, { tag: ada.tag, amount: 5_0000000n }];
+  const run = p.payroll(boss, p.add(boss, G(), 90_0000000n), people);
+  const event = p.history.events.at(-1)!, id = T.activityId([3, run.payments[0]!]);
+  assert.equal(T.eventId(event), id);
+  assert.deepEqual(p.history.events.slice(0, 1).map(T.eventId), [T.activityId([0, p.history.events[0]!.leaves[0]!])]);
+  assert.equal(T.eventId(b.history.events.find((e) => e.kind === "transfer")!), T.activityId([1, toAda.payment.commitment]));
+
+  // The shared list has it, under the name every one of its rows looks for.
+  const tx = hex();
+  const n = node([{ ledger: vault.ledger + 5, tx, topic: [sym("paid_many")], value: xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: sym("payments"), val: xdr.ScVal.scvVec(run.payments.map(word)) })]) }], vault.ledger + 100);
+  const listed = T.readTimes({ vault: vault.contract, rows: (await S.advanceTimes(n, S.emptyTimes(vault), vault)).rows }, vault);
+  assert.equal(T.timeOf(listed, id)?.tx, tx);
+
+  const sent = boss.replay(p.history).activity.filter((r) => r.label === "Sent");
+  assert.deepEqual(sent.map((r) => [r.amount, r.payroll, r.record]), [[35_0000000n, 5, [3, run.payments[0]!]]]);
+  const known = { ...base, ids: new Map([[A.rowKey(sent[0]!), id]]), time: (x: string) => T.timeOf(listed, x) };
+  const rowsPaid = people.map((x, i) => ({ name: "P" + i, address: x.tag, amount: String(x.amount), hash: tx }));
+  const item = (k: Parameters<typeof A.buildActivity>[1]) => A.buildActivity(sent, k)[0]!;
+  const detail = (i: ReturnType<typeof item>) => renderToStaticMarkup(h(UI.ActivityDetail, { item: i, hidden: false, read: true }));
+  // Without this browser's run: about how many. With it: exactly, and still nobody by name.
+  assert.deepEqual([item(null).people, item(known).people, item(known).tx], [{ n: 5, exact: false }, { n: 5, exact: false }, tx]);
+  assert.deepEqual(item({ ...known, payroll: rowsPaid }).people, { n: 2, exact: true }, "two people, one of them paid twice");
+  assert.deepEqual(item({ ...known, payroll: rowsPaid.slice(1) }).people, { n: 5, exact: false }, "a run that doesn't add up says nothing");
+  for (const k of [known, { ...known, payroll: rowsPaid }, { ...known, payroll: [{ ...rowsPaid[0]!, amount: "350000000" }] }, { ...known, paid: [{ v: 1 as const, id, createdAt: 1, to: ada.tag }] }]) {
+    const i = item(k);
+    assert.deepEqual([i.kind, i.party, i.name, i.link], ["paid", null, null, false], "never a single payee");
+    assert.ok(!detail(i).includes("P0") && !detail(i).includes(ada.tag.slice(-8)) && detail(i).includes("/tx/" + tx));
+  }
+  assert.match(UI.activityLine(item(known)), /^Up to 5 people · Dec 20/);
+  assert.match(UI.activityLine(item({ ...known, payroll: rowsPaid })), /^2 people · /);
+  assert.ok(detail(item(known)).includes("Up to 5 people") && detail(item(known)).includes("never who"));
+  const all = A.buildActivity(boss.replay(p.history).activity, known);
+  const card = renderToStaticMarkup(h(UI.ActivityCard, { items: all, hidden: false, read: true }));
+  assert.ok(card.includes(">Payroll<") && card.includes("-35.00 USDC"));
+  assert.deepEqual(A.activityKinds(all), ["paid", "added"], "it counts as paid");
+
+  // Those it paid: each payment is a row of its own, found under the payroll's one record.
+  const hers = ada.replay(p.history).activity;
+  assert.deepEqual(hers.map((r) => [r.label, r.status, r.payroll, r.record![0], r.record![1]]), [["Received", "open", undefined, 3, run.payments[0]!], ["Received", "open", undefined, 3, run.payments[0]!]]);
+  assert.deepEqual(hers.map((r) => r.note).sort(), [run.payments[0]!, run.payments[2]!].sort());
+  const items = A.buildActivity(hers, known);
+  assert.equal(new Set(items.map((i) => i.id)).size, 2);
+  assert.ok(items.every((i) => i.people === null && i.exact && i.tx === tx && UI.activityLine(i).startsWith("Waiting for you to accept")));
 });
 
 await step("nothing asks about one row, and nothing is sent about who was paid", () => {

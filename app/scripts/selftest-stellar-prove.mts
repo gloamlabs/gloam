@@ -186,6 +186,21 @@ await step("change, a deposit and somebody else's note are no payment", async ()
   assert.equal(P.noteOrigin(b.history, 7n), null);
 });
 
+await step("a payment that came in a payroll can be proven, and the payer's change can't", async () => {
+  const p = book(vault, asset), eve = account();
+  const team = p.payroll(ada, p.add(ada, G(), 40_0000000n), [{ tag: eve.tag, amount: 3_0000000n }, { tag: bob.tag, amount: 9_0000000n }]);
+  const got = bob.replay(p.history);
+  assert.deepEqual(H.provablePayments(got.activity), [], "not before it is accepted");
+  p.accept(bob, got.incoming[0]!);
+  const v = bob.replay(p.history), [row] = H.provablePayments(v.activity);
+  assert.equal(row!.note, team.payments[1]);
+  const proof = await H.provePayment({ keys: bob, history: p.history, all: v.all, note: row!.note!, least: null, ...who() }, run);
+  const r = await P.checkStellarProof(proof, deps({ history: async () => p.history }));
+  assert.deepEqual([failed(r), proof.amount], [[], "90000000"]);
+  assert.equal(P.noteOrigin(p.history, team.payments[1]!)?.as, "payment");
+  assert.equal(P.noteOrigin(p.history, team.change.commitment)?.as, "change");
+});
+
 await step("one note never counts twice", async () => {
   const twice = { ...change, commitment: change.commitment };
   await assert.rejects(H.proveFunds({ keys: ada, history: b.history, notes: [change, twice], asset, least: 60_0000000n, ...who() }, store, run), /listed twice/);

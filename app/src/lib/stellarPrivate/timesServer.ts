@@ -41,6 +41,7 @@ function eventRecord(e: Pick<Api.EventResponse, "topic" | "value">): string | nu
   const name = scValToNative(e.topic[0]!);
   if (name === "shielded" || name === "unshielded") return recordId(name === "shielded" ? 0 : 2, scValToNative(e.topic[1]!));
   if (name === "combined" || name === "transferred") return recordId(1, scValToNative(e.value).payment);
+  if (name === "paid_many") return recordId(3, scValToNative(e.value).payments[0]);
   return null;
 }
 

@@ -204,10 +204,10 @@ export async function pqWasmBackend(proverWasm: Uint8Array | ArrayBuffer): Promi
   return makeBackend<PqCircuit>(proverWasm, PQ_CIRCUIT_IDS, NUM_PUBLIC);
 }
 
-// Internal to the Stellar testnet app. The public SDK's circuit set stays unchanged.
+// Internal to the Stellar app. The public SDK's circuit set stays unchanged.
 export function stellarPqWasmBackend(proverWasm: Uint8Array | ArrayBuffer) {
-  return makeBackend<PqCircuit | "transfer2">(proverWasm,
-    { ...PQ_CIRCUIT_IDS, transfer: 5, transfer2: 6 }, { ...NUM_PUBLIC, transfer: 5, transfer2: 6 });
+  return makeBackend<PqCircuit | "transfer2" | "payroll">(proverWasm,
+    { ...PQ_CIRCUIT_IDS, transfer: 5, transfer2: 6, payroll: 7 }, { ...NUM_PUBLIC, transfer: 5, transfer2: 6, payroll: 29 });
 }
 
 async function makeBackend<C extends string>(

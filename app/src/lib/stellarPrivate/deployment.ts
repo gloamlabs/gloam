@@ -40,8 +40,8 @@ export const PREVIOUS_VAULT = {
   "owner": "GDUEMWCCBMARZJHNFGSU6CR5PJTGV474GQFVX4JSZBQGABCIHUYBC245"
 } as const;
 
-/** The current app vault: the mainnet build of the Stellar vault and verifiers, on testnet. */
-export const TEST_VAULT = {
+/** The app vault of 20 to 23 December, before payrolls: withdrawal only since. */
+export const DECEMBER_VAULT = {
   "network": "testnet",
   "contract": "CA27TNJSGLLOL2BJ2DAS3HLTLB4Z6TGZS2AIRZMECC2UHN6CVXXUYRXS",
   "ledger": 6339826,
@@ -59,6 +59,28 @@ export const TEST_VAULT = {
   "code_hash": "a063ff2b4508ad607da636bcbd7f9d4db68d4d138cf71e3caae970b66f08da05",
   "verifier_code_hash": "e4f30cfcb6cf14f8ed95596644efce4551c196281f0500cbe89e6ae089642bad",
   "owner": "GCV4YYLLWXBL4KT5HHQQE5CST2TJ7NA5KYO7CPLGDBX4NX2MRLHPJ63O"
+} as const;
+
+/** The current app vault: the mainnet build of the Stellar vault and verifiers, on testnet. */
+export const TEST_VAULT = {
+  "network": "testnet",
+  "contract": "CDFAOUIUALKTSGAS67YK67QQIEIMRRGRMC7RMBMW3QQPLJD4656CNJ5X",
+  "ledger": 6405575,
+  "tx": "3dd708a945d9457305687b2a9586671417802df47cc23b0efa9edf6964ef589b",
+  "assets": {
+    "XLM": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "USDC": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "verifiers": {
+    "shield": "CBZ67WABQRT4Q3IWB5IZSZEMGR6B6YSSJQUU6KBH57TJCNZ3643NEJY2",
+    "transfer": "CBPAHRMLLEBKSPJKCUEW5YFXDOQLG7JS2W44A5XJMMOWCGQ673CUD57H",
+    "unshield": "CDNK6VMXBMSHQBRGDTZYNNCMZCZ4ISL2SQCYKTWQD2VAOKS6W6KMRK3A"
+  },
+  "combine": "CB372RLVT2TAOIYYGWWIRZLRQG357FBXOTDTDLSC7NSVNQO42Q7JHD2R",
+  "payroll": "CCZOURUDARZZGI4ZYQZ34TDJMP6Y3LJ4VJ5QCIXNQUOWAT7FPLVWTJUN",
+  "code_hash": "efa140babe33271bd4340588d0ce50a543d6bf28b8af87ceac354396145a2f04",
+  "verifier_code_hash": "c12f11088f5403b57df8c6f707c87608dfdd16fde8c5739f9943172f43b5f62a",
+  "owner": "GBCKH55KYX52TNEETBZQ7Z4X35KQOSRXASJZTMU35VVT6HGSFFW72ZYE"
 } as const;
 
 /**
@@ -79,6 +101,8 @@ export type StellarVault = {
   readonly assets: Readonly<Partial<Record<StellarSymbol, string>>>;
   readonly verifiers: { readonly shield: string; readonly transfer: string; readonly unshield: string };
   readonly combine: string;
+  /** The verifier of payroll proofs, on a vault that takes them. */
+  readonly payroll?: string;
   readonly code_hash: string;
   readonly verifier_code_hash?: string;
   readonly owner: string;
@@ -88,7 +112,7 @@ export type StellarVault = {
  * a backup for an earlier one opens withdrawal only. Backup checksums select one of these
  * contracts. Never take a contract address from the backup, a URL or a signing request.
  */
-export const VAULTS: readonly StellarVault[] = [TEST_VAULT, PREVIOUS_VAULT, LEGACY_VAULT];
+export const VAULTS: readonly StellarVault[] = [TEST_VAULT, DECEMBER_VAULT, PREVIOUS_VAULT, LEGACY_VAULT];
 
 /** The vault that takes deposits and payments on `network`, or null while there is none. */
 export function currentVault(network: StellarNetwork): StellarVault | null {

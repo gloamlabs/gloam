@@ -10,7 +10,7 @@ import { addressInput } from "../stellarPrivate/field";
 import { publicHistory } from "../stellarPrivate/flow";
 import type { HolderProver } from "../stellarPrivate/holderProof";
 import { ledgerClock } from "../stellarPrivate/ledgerTime";
-import { activityId, recordTimes, timeOf } from "../stellarPrivate/recordTimes";
+import { eventId, recordTimes, timeOf } from "../stellarPrivate/recordTimes";
 import { provingArtifacts, verificationKey } from "./artifacts";
 import { checkStellarProof, type StellarProof, type StellarProofDeps, type StellarProofResult } from "./stellarProof";
 
@@ -25,7 +25,7 @@ export const stellarHolderProver = (network: StellarProof["network"]): HolderPro
 /** When a record landed, from the list of every record's time, or its day from the ledgers either side. */
 export const landed: StellarProofDeps["landed"] = async (vault, event) => {
   const times = await recordTimes(vault).catch(() => null);
-  const row = timeOf(times, activityId([event.kind === "shield" ? 0 : 1, event.leaves[0]!]));
+  const row = timeOf(times, eventId(event));
   if (row) return { at: Math.floor(row.at / 1000), exact: true };
   const at = (await ledgerClock(vault))(event.ledger);
   return at === null ? null : { at: Math.floor(at / 1000), exact: false };

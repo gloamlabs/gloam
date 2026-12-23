@@ -7,7 +7,8 @@
  *  - the hour and the transaction, from one list of every record in the vault that is the same for
  *    whoever reads it (recordTimes.ts). A row it doesn't have shows its day (ledgerTime.ts).
  *  - who a payment went to. The chain can't say, so it is known only here: this browser writes it
- *    down, sealed, before the payment is sent. Payroll's runs say it for theirs.
+ *    down, sealed, before the payment is sent. Payroll's runs say it for theirs. One payroll can
+ *    pay many people at once: its row says how many, and never names one of them.
  *  - where a cash out went and who added, which the vault's own public record says.
  * What nothing says is said to be unknown, never guessed.
  *
@@ -54,11 +55,13 @@ export type ActivityItem = {
   party: string | null;
   /** The name a payroll list gave them, or a claim link's. */
   name: string | null;
+  /** A payroll: how many people it paid. `exact`: this browser's run of it says so. Otherwise the most it can have been, as the vault shows it. */
+  people: { n: number; exact: boolean } | null;
   /** Paid as a claim link (who claimed it isn't known, even here), or one of this account's own taken back. */
   link: boolean;
 };
 
-type Row = Pick<Activity, "label" | "ledger" | "amount" | "status" | "record" | "party">;
+type Row = Pick<Activity, "label" | "ledger" | "amount" | "status" | "record" | "party" | "payroll" | "note">;
 /** What is known besides the rows. Each part may be missing; the list still shows. */
 export type Known = {
   /** Vault record ids, by rowKey. */
@@ -85,8 +88,13 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
     const kind = KIND[r.label];
     let party = r.party ?? null;
     let name: string | null = null;
+    let people: ActivityItem["people"] = null;
     const link = (kind === "paid" || kind === "received") && id !== null && known!.links.has(id);
-    if (link) name = known!.links.get(id!) || null;
+    if (r.payroll) {
+      const team = time ? known!.payroll.filter((p) => p.hash === time.tx) : [];
+      const whole = team.length > 0 && team.reduce((sum, p) => sum + BigInt(p.amount), 0n) === r.amount;
+      people = whole ? { n: new Set(team.map((p) => p.address)).size, exact: true } : { n: r.payroll, exact: false };
+    } else if (link) name = known!.links.get(id!) || null;
     else if (kind === "paid" && id) {
       party = paid.get(id) ?? null;
       // One transaction may pay several people: the amount has to match too, and only one of them.
@@ -97,7 +105,8 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
       }
     }
     return {
-      id: key || `${r.label}-${r.ledger}-${i}`,
+      // One payroll can pay the same account twice: two rows of one record, apart by their notes.
+      id: key ? (r.note === undefined || r.note === r.record![1] ? key : `${key}:${r.note}`) : `${r.label}-${r.ledger}-${i}`,
       kind,
       amount: r.amount,
       status: r.status ?? null,
@@ -106,6 +115,7 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
       tx: time?.tx ?? null,
       party,
       name,
+      people,
       link,
     };
   });

@@ -12,6 +12,7 @@
 import type { StellarVault } from "./deployment";
 import { MAX_RECORDS, recordId } from "./recordBatch";
 import { toWord } from "./field";
+import type { TreeEvent } from "./history";
 
 /** A record's name in the list: the start of its id, long enough that no two share it. */
 export const SHORT_ID = 24;
@@ -20,7 +21,9 @@ export type TimeRow = readonly [id: string, tx: string, at: number];
 export type RecordTimes = ReadonlyMap<string, { tx: string; at: number }>;
 
 /** The id of the record an activity row names (keys.ts Activity `record`). */
-export const activityId = (record: readonly [0 | 1 | 2, bigint]) => recordId(record[0], toWord(record[1]));
+export const activityId = (record: readonly [0 | 1 | 2 | 3, bigint]) => recordId(record[0], toWord(record[1]));
+/** The id of the record that added notes to the vault: a deposit, a payment or a payroll. */
+export const eventId = (e: Pick<TreeEvent, "kind" | "leaves">) => activityId([e.kind === "shield" ? 0 : e.kind === "payroll" ? 3 : 1, e.leaves[0]!]);
 
 export function readTimes(body: unknown, vault: Pick<StellarVault, "contract">): RecordTimes {
   const b = body as { vault?: unknown; rows?: unknown } | null;

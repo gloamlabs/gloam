@@ -70,7 +70,7 @@ export type StellarPayrollEngine = {
   /** Its saved paydays, kept the same way. */
   schedules(): Promise<ScheduleStore>;
   /** The vault, the relay and the prover, ready to pay. */
-  deps(): Promise<Pick<PayrollDeps, "pay" | "fate" | "refusal" | "message">>;
+  deps(): Promise<Pick<PayrollDeps, "most" | "pay" | "fate" | "refusal" | "message">>;
   /** Read the balance again. */
   sync(): Promise<bigint>;
   message(e: unknown): Promise<string>;

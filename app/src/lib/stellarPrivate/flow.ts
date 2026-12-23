@@ -5,7 +5,7 @@ import * as rpc from "@stellar/stellar-sdk/rpc";
 import { stellarNet, stellarRpc, type StellarNetwork } from "../stellarNet";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
 import { TEST_VAULT, type StellarSymbol, type StellarVault } from "./deployment";
-import { toWord } from "./field";
+import { randomSecret, toWord } from "./field";
 import { recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
 import { ensureActive } from "./scanBudget";
@@ -13,10 +13,11 @@ import { selectNotes } from "./selection";
 import { HistoryChanged, historyReader, type History } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote } from "./note";
-import { vaultCalls, type VaultMethod, type VaultOp } from "./ops";
+import { MAX_LINES, MAX_LINE_AMOUNT } from "./payrollMessage";
+import { feeKind, outputs, vaultCalls, type VaultMethod, type VaultOp } from "./ops";
 import { poseidon3 } from "./poseidon";
 import { ChainRejected, confirmOnce } from "./confirmation";
-import { Prover, type RunProof } from "./prover";
+import { Prover, type Output, type RunProof } from "./prover";
 import { RelayRefused, type StellarRelay } from "./relayClient";
 
 const servers = new Map<StellarNetwork, rpc.Server>();
@@ -46,7 +47,9 @@ export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "claim"; symbol: SymbolName; commitment: bigint; amount: bigint; link: Keys } |
   /** Two of this account's notes into one of its own, or one into `amount` and the rest: what a payment or a
    *  cash out needs first when no note fits. Nobody is paid. */
-  { kind: "arrange"; symbol: SymbolName; amount: bigint; inputs: 1 | 2 };
+  { kind: "arrange"; symbol: SymbolName; amount: bigint; inputs: 1 | 2 } |
+  /** Up to 25 people from one note, all paid by the same transaction or none of them. `amount`: their total. */
+  { kind: "payroll"; symbol: SymbolName; amount: bigint; people: readonly { tag: string; amount: bigint }[] };
 export type Request = {
   keys: Keys; intent: Intent; signal: AbortSignal; prove: RunProof;
   /** The public wallet a private account (keys.address null) is adding from. */
@@ -58,7 +61,7 @@ export type Request = {
   /** A private account's move is proven and about to go to the relay. If this throws, it isn't sent. */
   proved?: (move: Proven) => Promise<void> | void;
 };
-/** What names a proven move in the vault's history: its new note (none for a cash out) and the notes it spends. */
+/** What names a proven move in the vault's history: its new note, a payroll's first (none for a cash out), and the notes it spends. */
 export type Proven = { payment: bigint | null; nullifiers: readonly bigint[] };
 
 export function parseAmount(text: string, send = false, network: StellarNetwork = "testnet") {
@@ -189,10 +192,7 @@ async function submit(request: Request, sign: SignTrust, address: string, method
   progress("Checking " + method + " on " + net.label + "…");
   const { sim, tx } = await simulate(address, method, args, signal, vault);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
-  // Persistent payment rows include the full encrypted memo, so settling costs the most.
-  const feeLimit = method === "transfer" || method === "settle2" ? net.maxFee.settle
-    : method === "shield" || method === "unshield" ? net.maxFee.move : net.maxFee.stage;
-  if (BigInt(assembled.fee) > feeLimit || assembled.source !== address || assembled.operations.length !== 1)
+  if (BigInt(assembled.fee) > net.maxFee[feeKind(method)] || assembled.source !== address || assembled.operations.length !== 1)
     throw new WalletError("Unexpected network fee (" + display(BigInt(assembled.fee)) + " XLM) or operation. Nothing signed.");
   progress("Signing " + method + "…");
   const { signed, hash } = await verifiedSignature(assembled, address, signal, sign);
@@ -234,7 +234,8 @@ export async function execute(request: Request, sign: SignTrust | null) {
   const net = stellarNet(vault.network);
   if (keys.legacy && intent.kind !== "cash") throw new WalletError("Previous vault is withdrawal only.");
   const asset = vault.assets[intent.symbol];
-  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? net.maxDeposit : net.maxSend)) throw new WalletError("Invalid " + net.label + " amount or asset.");
+  const most = intent.kind === "shield" ? net.maxDeposit : intent.kind === "payroll" ? net.maxSend * BigInt(MAX_LINES) : net.maxSend;
+  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > most) throw new WalletError("Invalid " + net.label + " amount or asset.");
   const own = keys.address === null;
   // Who a cash out pays. The proof names them, so nothing after it can change who.
   const to = intent.kind === "cash" ? validateAddress(intent.to?.trim() ?? keys.address ?? "") : null;
@@ -272,6 +273,29 @@ export async function execute(request: Request, sign: SignTrust | null) {
   const inputs = selected.map(note => ({ note, path: history.tree.path(note.index!) }));
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
+  if (intent.kind === "payroll") {
+    const { people } = intent;
+    if (!own || !vault.payroll) throw new WalletError("This vault doesn’t take payrolls.");
+    if (!people.length || people.length > MAX_LINES || people.reduce((sum, p) => sum + p.amount, 0n) !== amount ||
+      people.some(p => p.tag.trim() === keys.tag || p.amount < 1n || p.amount > net.maxSend || p.amount > MAX_LINE_AMOUNT))
+      throw new WalletError("Check who is paid and how much, then try again.");
+    const paid = (tag: string, value: bigint): { to: string; note: Output } => {
+      const secret = randomSecret();
+      return { to: tag, note: { asset, amount: value, secret, commitment: poseidon3(secret, value, note.assetInput) } };
+    };
+    // The vault shows how many payments a payroll made, so it is rounded up to the next 5 with
+    // payments of nothing to this account, and their order says nothing about the list.
+    const payments = shuffled([
+      ...people.map(p => paid(p.tag.trim(), p.amount)),
+      ...Array.from({ length: payrollSize(people.length) - people.length }, () => paid(keys.tag, 0n)),
+    ]);
+    const secret = keys.changeKey(note.nullifier, payments[0]!.note.commitment);
+    const remainder = note.amount - amount;
+    const change: Output = { secret, asset, amount: remainder, commitment: poseidon3(secret, remainder, note.assetInput) };
+    const memo = keys.sealMany(payments, change.commitment, remainder);
+    const { proof } = await prover.payroll({ memo, root, input: note, path, payments: payments.map(p => p.note), change });
+    return settled(request, sign, { kind: "payroll", proof, root, nullifiers: [note.nullifier], payments: payments.map(p => p.note.commitment), change: change.commitment, memo });
+  }
   if (intent.kind === "cash") {
     // Never take more than the person was shown.
     if (await cashOutFeeBps(vault, signal) > (intent.feeBps ?? 0)) throw new WalletError("The vault’s cash-out fee changed. Review the cash out again.");
@@ -314,6 +338,17 @@ export async function proofSource(keys: Keys, signal?: AbortSignal) {
   return { history, notes, all };
 }
 
+/** How many payments a payroll for `people` makes. */
+export const payrollSize = (people: number) => Math.min(MAX_LINES, Math.ceil(people / 5) * 5);
+
+function shuffled<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = Number(randomSecret() % BigInt(i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+}
+
 /**
  * What became of a payment proven earlier, by the vault's own history: it landed, it never can
  * (its notes went elsewhere), or it is still open. Payroll asks before it pays that person again.
@@ -335,7 +370,7 @@ const LOOK_MS = 90_000;
 // known). Spent by something else: it can never land. Still unspent at the end: say what happened.
 async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { gone: string }): Promise<string | null> {
   const { keys, signal, progress } = request;
-  if (keys.address === null) await request.proved?.({ payment: op.kind === "unshield" ? null : op.payment, nullifiers: op.nullifiers });
+  if (keys.address === null) await request.proved?.({ payment: outputs(op)[0] ?? null, nullifiers: op.nullifiers });
   try {
     return await send(request, sign, op);
   } catch (err) {
@@ -348,7 +383,7 @@ async function settled(request: Request, sign: SignTrust | null, op: VaultOp, se
       if (history && op.nullifiers.some(n => history.spent.has(n))) {
         const ours = op.kind === "unshield"
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
-          : history.events.some(e => e.leaves[0] === op.payment && e.leaves[1] === op.change);
+          : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change);
         if (ours) return null;
         if (securing) throw new WalletError(securing.gone);
         throw new WalletError("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");

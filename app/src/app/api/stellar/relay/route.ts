@@ -4,7 +4,7 @@ import { countSentMove, relayClientOf } from "@/lib/relayClients";
 import { screenStellarAddress } from "@/lib/screeningServer";
 import { currentVault, stellarOn, type StellarVault } from "@/lib/stellarPrivate/deployment";
 import { parseOp } from "@/lib/stellarPrivate/ops";
-import { LOW_XLM } from "@/lib/stellarPrivate/relayPolicy";
+import { LOW_XLM, moveWeight } from "@/lib/stellarPrivate/relayPolicy";
 import { relayAttempt, relayChain, relayChannels, relayCount, relayMain, relaySend, verifyOp } from "@/lib/stellarPrivate/relayServer";
 
 export const runtime = "nodejs";
@@ -13,8 +13,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 200;
 
 const NO_STORE = { "Cache-Control": "no-store" };
-/** A proof is at most 300,000 bytes and a message 8,192, in base64, with the numbers around them. */
-const MAX_BODY = 420_000;
+/** A proof is at most 300,000 bytes and a payroll's messages 32,768, in base64, with the numbers around them. */
+const MAX_BODY = 460_000;
 
 const refuse = (status: number, code: string, message: string) => NextResponse.json({ ok: false, error: { code, message } }, { status, headers: NO_STORE });
 const vaults = (): StellarVault[] => (["mainnet", "testnet"] as const).flatMap((n) => (stellarOn(n) ? (currentVault(n) ?? []) : []));
@@ -73,7 +73,7 @@ export async function POST(req: Request) {
     chain: relayChain(vault, main),
     verify: (o) => verifyOp(o, new URL(req.url).origin + "/circuits"),
     screen: screenStellarAddress,
-    count: () => relayCount(req, vault),
+    count: () => relayCount(req, vault, process.env, Date.now(), moveWeight(op)),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
   after(out.finish);

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, Networks } from "@stellar/stellar-sdk/base";
-import { LEGACY_VAULT, PREVIOUS_VAULT, TEST_VAULT as vault, VAULTS } from "../src/lib/stellarPrivate/deployment";
+import { DECEMBER_VAULT, LEGACY_VAULT, PREVIOUS_VAULT, TEST_VAULT as vault, VAULTS } from "../src/lib/stellarPrivate/deployment";
 import { display, execute, parseAmount } from "../src/lib/stellarPrivate/flow";
 import { historyReader, readHistory, type History } from "../src/lib/stellarPrivate/history";
 import { newBackup, openKeys, recipient } from "../src/lib/stellarPrivate/keys";
@@ -381,7 +381,7 @@ test("unsigned reads retry transport failures only, stop at three and respect di
   assert.equal(attempts, 1);
 });
 
-for (const previous of [LEGACY_VAULT, PREVIOUS_VAULT]) test(`a backup for the earlier vault ${previous.contract.slice(0, 6)} recovers its own journal and is restricted to cash out`, async () => {
+for (const previous of [LEGACY_VAULT, PREVIOUS_VAULT, DECEMBER_VAULT]) test(`a backup for the earlier vault ${previous.contract.slice(0, 6)} recovers its own journal and is restricted to cash out`, async () => {
   const address = account();
   // Reconstruct the previous encoding independently of the new backup writer.
   const body = "gst-key1." + Buffer.alloc(32, 42).toString("base64url");

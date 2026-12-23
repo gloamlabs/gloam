@@ -2,13 +2,16 @@ import type { ReadBatch } from "./recordBatch";
 import { stellarNet } from "../stellarNet";
 import { TEST_VAULT, type StellarVault } from "./deployment";
 import { fromWord, isField } from "./field";
+import { MAX_PAYROLL_MEMO } from "./ops";
+import { MAX_LINES } from "./payrollMessage";
 import { ensureActive, scanBudget } from "./scanBudget";
 import { NoteTree } from "./tree";
 import { WalletError } from "../stellarWallet";
 
 export type TreeEvent = {
   index: number; leaves: bigint[]; nullifiers: bigint[]; root: bigint; ledger: number;
-  kind: "shield" | "transfer" | "combined";
+  /** A payroll's leaves are its payments, then the change. */
+  kind: "shield" | "transfer" | "combined" | "payroll";
   deposit?: { from: string; amount: bigint; asset: string };
 };
 type Withdrawal = { ledger: number; nullifier: bigint; asset: string; to: string; amount: bigint; fee: bigint };
@@ -40,6 +43,16 @@ function same(a: unknown, b: unknown): boolean {
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
 }
 
+/** What one page of the vault's journal holds: 8 entries, of which a payroll counts for 4 (its messages are long). */
+const PAGE = 8;
+const weight = (row: unknown) => (Array.isArray(row) && row[0] === "Payroll" ? 4 : 1);
+/** Whether `rows` is a whole page with `left` entries still to read: the vault stops at the entry that fills it, or at the end. */
+function wholePage(rows: unknown[], left: number): boolean {
+  const before = rows.slice(0, -1).reduce<number>((sum, row) => sum + weight(row), 0);
+  return rows.length <= left && (rows.length ? before < PAGE : left === 0) &&
+    (rows.length === left || before + weight(rows.at(-1)) >= PAGE);
+}
+
 // One reader per unlock. Always query the tip, including when the root hasn't
 // changed (withdrawals). Only publish a new snapshot after all checks pass.
 export function historyReader(vault: StellarVault = TEST_VAULT) {
@@ -61,6 +74,7 @@ export async function readHistory(page: Page): Promise<History> {
 async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: AbortSignal, vault: StellarVault = TEST_VAULT): Promise<Snapshot> {
   let offset = 0, count = -1, expected = -1n, delta = 0;
   let next: Uint8Array = new Uint8Array(32);
+  let first = 0;
   const records: unknown[] = [];
   let cursor: Uint8Array = new Uint8Array(32);
   const seen = new Set<bigint>();
@@ -79,9 +93,9 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
       valid(delta >= 0);
     }
     if (count !== total || root !== expected) throw new HistoryChanged("Stellar history changed. Refresh and try again.");
-    valid(Array.isArray(rows) && rows.length === Math.min(8, total - offset));
+    valid(Array.isArray(rows) && wholePage(rows, total - offset));
     valid(nextCursor instanceof Uint8Array && nextCursor.length === 32);
-    if (!offset) next = nextCursor;
+    if (!offset) [next, first] = [nextCursor, rows.length];
     records.push(...rows);
     offset += rows.length;
     cursor = nextCursor;
@@ -96,7 +110,7 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
         // A withdrawal may change the journal without changing the root.
         const tip = await page(new Uint8Array(32));
         ensureActive(signal);
-        if (!same(tip, [count, rootWord, records.slice(0, 8), next]))
+        if (!same(tip, [count, rootWord, records.slice(0, first), next]))
           throw new HistoryChanged("Stellar history changed. Refresh and try again.");
         for (const row of tail) records.push(row);
         offset = count;
@@ -114,7 +128,7 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
       return prior;
     }
   }
-  const head = records.slice(0, 8);
+  const head = records.slice(0, first);
   records.length = delta;
   const tree = prior ? prior.history.tree.clone() : new NoteTree();
   const events = prior?.history.events.slice() ?? [];
@@ -142,6 +156,18 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
     }
     const [, , index, after, commitment] = row;
     valid(index === tree.size && row.length === 8);
+    if (kind === "Payroll") {
+      const [, , , , payments, change, word, memo] = row;
+      valid(Array.isArray(payments) && payments.length > 0 && payments.length <= MAX_LINES &&
+        memo instanceof Uint8Array && memo.length <= MAX_PAYROLL_MEMO);
+      const leaves = [...payments, change].map(field), nullifier = field(word), root = field(after);
+      spend(nullifier);
+      for (const leaf of leaves) tree.insert(leaf);
+      valid(tree.root() === root);
+      events.push({ kind: "payroll", index, ledger, root, leaves, nullifiers: [nullifier] });
+      memos.push({ index, commitment: leaves[0]!, memo });
+      continue;
+    }
     const leaf = field(commitment);
     const next = field(after);
     tree.insert(leaf);

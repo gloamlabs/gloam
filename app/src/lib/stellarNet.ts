@@ -24,7 +24,7 @@ export type StellarNet = {
   maxDeposit: bigint;
   maxSend: bigint;
   /** The most a transaction may cost, in stroops, before it is refused unsigned. */
-  maxFee: { settle: bigint; move: bigint; stage: bigint };
+  maxFee: { payroll: bigint; settle: bigint; move: bigint; stage: bigint };
 };
 
 export const STELLAR_NETS: Record<StellarNetwork, StellarNet> = {
@@ -42,8 +42,9 @@ export const STELLAR_NETS: Record<StellarNetwork, StellarNet> = {
     maxDeposit: 100_000_000n,
     maxSend: 1_000_000_000n,
     // The vault keeps every new entry 120 days (the mainnet minimum), so a send pays about
-    // 3.3 test XLM of rent at testnet's rate on 20 December 2026, a shield or cash out about 0.6.
-    maxFee: { settle: 60_000_000n, move: 15_000_000n, stage: 2_500_000n },
+    // 3.3 test XLM of rent at testnet's rate on 20 December 2026, a shield or cash out about 0.6. A payroll of 25 paid 11.2 on
+    // 23 December.
+    maxFee: { payroll: 250_000_000n, settle: 60_000_000n, move: 15_000_000n, stage: 2_500_000n },
   },
   mainnet: {
     network: "mainnet",
@@ -60,8 +61,9 @@ export const STELLAR_NETS: Record<StellarNetwork, StellarNet> = {
     maxSend: 10_000_000_000_000n,
     // On 20 December 2026 a private send cost about 0.5 XLM on mainnet and a deposit or a cash
     // out about 0.1. Rent rises steeply once the network's state passes its target, so there is
-    // room for about four times that, and past it nothing is signed.
-    maxFee: { settle: 20_000_000n, move: 5_000_000n, stage: 1_500_000n },
+    // room for about four times that, and past it nothing is signed. A payroll of 25 is about
+    // 7.3 at the same rent; past twice that the app pays one by one.
+    maxFee: { payroll: 150_000_000n, settle: 20_000_000n, move: 5_000_000n, stage: 1_500_000n },
   },
 };
 
