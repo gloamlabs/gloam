@@ -5,7 +5,7 @@
  * and refuses anything that differs. Checked by scripts/selftest-stellar-cctp.mts
  * against the factory on testnet.
  */
-import { Address, StrKey, hash, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk/base";
+import { Address, StrKey, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk/base";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { bytesToHex, cctpRecipientProblem, forwardHook, hexToBytes, readForwardHook, type CctpSource } from "../cctp";

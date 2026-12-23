@@ -24,6 +24,7 @@ import { parseStarkAmount } from "./StarknetAccount";
 import { useStellar } from "./StellarAccount";
 import { CCTP, Row, broughtInEnd, type Ended } from "./StellarBridgeParts";
 import { StellarActionButton, StellarError, StellarSteps, relayStop, stellarAmount } from "./StellarParts";
+import { EvmWalletMenu } from "./WalletMenu";
 import type { BringInPlan } from "./useStellarBridge";
 
 /** USDC as Circle counts it, and as every network but Stellar holds it. */
@@ -57,7 +58,7 @@ export function useBringInAmount(source: CctpSource, balance: bigint | null) {
 }
 
 /** Under the amount: what it costs, the button, the wait, and the way back in for one already sent. */
-export function BringInRest({ source, stop, fee, lands, network, plan, onEnd, onSent }: {
+export function BringInRest({ source, stop, fee, lands, network, plan, onEnd, onSent, connect }: {
   source: CctpSource;
   stop: string | null;
   fee: string | null;
@@ -67,6 +68,8 @@ export function BringInRest({ source, stop, fee, lands, network, plan, onEnd, on
   plan: () => BringInPlan | null;
   onEnd: (e: Ended) => void;
   onSent: () => void;
+  /** Shown in place of the costs and the button, while there is no wallet to pay from. */
+  connect?: ReactNode;
 }) {
   const st = useStellar()!;
   const working = st.task?.kind === "bringin";
@@ -80,16 +83,20 @@ export function BringInRest({ source, stop, fee, lands, network, plan, onEnd, on
   };
   return (
     <>
-      <dl className="mt-3 divide-y divide-line text-[13.5px]">
-        <Row name="You add privately">{lands !== null && lands > 0n ? `${stellarAmount(lands)} ${symbol}${source.fast ? " or a little more" : ""}` : `0.00 ${symbol}`}</Row>
-        {source.fast && <Row name="Transfer fee">{fee ?? "Not available right now"}</Row>}
-        <Row name="Gloam's fee">Free</Row>
-        <Row name="Network fees">{network}</Row>
-        <Row name="Arrives">In a few minutes</Row>
-      </dl>
-      <div className="mt-5">
-        <StellarActionButton kind="bringin" label="Bring in privately" stop={stop} onClick={() => go(plan())} />
-      </div>
+      {connect ?? (
+        <>
+          <dl className="mt-3 divide-y divide-line text-[13.5px]">
+            <Row name="You add privately">{lands !== null && lands > 0n ? `${stellarAmount(lands)} ${symbol}${source.fast ? " or a little more" : ""}` : `0.00 ${symbol}`}</Row>
+            {source.fast && <Row name="Transfer fee">{fee ?? "Not available right now"}</Row>}
+            <Row name="Gloam's fee">Free</Row>
+            <Row name="Network fees">{network}</Row>
+            <Row name="Arrives">In a few minutes</Row>
+          </dl>
+          <div className="mt-5">
+            <StellarActionButton kind="bringin" label="Bring in privately" stop={stop} onClick={() => go(plan())} />
+          </div>
+        </>
+      )}
       <StellarSteps task={working ? st.task : null} amount={lands ? `${stellarAmount(lands)} ${symbol}` : undefined} className="mt-4" />
       <StellarError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
@@ -201,22 +208,39 @@ export function StellarBringIn({ source, onEnd }: { source: CctpSource; onEnd: (
     };
   };
 
+  const connect = !canPay && (
+    <div className="gl-inputcard p-5 sm:p-6">
+      <p className="text-[14px] leading-relaxed text-foreground">
+        Connect the wallet that holds your {symbol} on {source.name}.
+      </p>
+      {st.wallet?.freighter && (
+        <p className="mt-1 text-[13px] leading-relaxed text-mute">It opens a private account of its own, apart from the one you opened with Freighter.</p>
+      )}
+      <div className="mt-4">
+        <EvmWalletMenu />
+      </div>
+    </div>
+  );
+
   return (
     <>
-      <StarknetAmountCard
-        id={`xlm-bring-${source.chainId}`}
-        label="Bring in"
-        balanceLabel={`In your wallet on ${source.name}`}
-        balance={balance}
-        token={CIRCLE_USDC}
-        amount={a.amount}
-        onAmount={a.setAmount}
-        problem={a.problem}
-        disabled={st.task?.kind === "bringin"}
-      />
+      {canPay && (
+        <StarknetAmountCard
+          id={`xlm-bring-${source.chainId}`}
+          label="Bring in"
+          balanceLabel={`In your wallet on ${source.name}`}
+          balance={balance}
+          token={CIRCLE_USDC}
+          amount={a.amount}
+          onAmount={a.setAmount}
+          problem={a.problem}
+          disabled={st.task?.kind === "bringin"}
+        />
+      )}
       <BringInRest
         source={source}
-        stop={canPay ? a.stop : "Connect a browser wallet"}
+        stop={a.stop}
+        connect={connect || undefined}
         fee={a.fee}
         lands={a.lands}
         network={`In your wallets, on ${source.name} and Stellar`}

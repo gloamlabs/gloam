@@ -103,7 +103,8 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
     if (kind === "cashedOut" && party && !toStellar(party)) {
       const exit = known?.exits.get(party);
       party = exit?.to ?? null;
-      network = exit?.network ?? "";
+      // Before this browser's own record of it is read, nothing is said.
+      network = known && (exit?.network ?? "");
     }
     if (r.payroll) {
       const team = time ? known!.payroll.filter((p) => p.hash === time.tx) : [];

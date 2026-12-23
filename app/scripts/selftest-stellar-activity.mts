@@ -230,6 +230,17 @@ await step("a cash out to another network says where it went, never the contract
   assert.ok(UI.activityLine(known).startsWith("To 0xaba...abab on Base"), UI.activityLine(known));
   assert.ok(UI.activityLine(lost).startsWith("To another network"), UI.activityLine(lost));
   assert.ok(detail(known).includes("0xaba...abab on Base") && detail(lost).includes("Another network"));
+  // Before this browser's record is read the row says nothing, and that record never waits for the network's times.
+  const early = A.buildActivity(mine, null).find((x) => x.kind === "cashedOut")!;
+  assert.deepEqual([early.party, early.network, UI.activityLine(early)], [null, null, ""]);
+  const order: string[] = [];
+  const { readKnown } = await import("../src/lib/stellarPrivate/activityRead");
+  const was = globalThis.fetch;
+  globalThis.fetch = (async () => { order.push("network"); await new Promise((r) => setTimeout(r, 300)); throw new Error("offline"); }) as typeof fetch;
+  try {
+    const all = await readKnown(one, mine, undefined, (k) => order.push(`own ${k.exits.size} ${k.time}`));
+    assert.ok(order.includes("own 0 null") && all.time === null, String(order));
+  } finally { globalThis.fetch = was; }
   for (const i of [known, lost, A.buildActivity(mine, null).find((x) => x.kind === "cashedOut")!])
     assert.ok(!UI.activityLine(i).includes(exit.slice(-4)) && !detail(i).includes(exit.slice(-4)));
   // One on Stellar keeps its account, and only those are offered again as an address to cash out to.

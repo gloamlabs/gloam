@@ -1,4 +1,4 @@
-/** Everything the activity list adds to an open account's rows (activity.ts), read together. A part that can't be read is left out. */
+/** Everything the activity list adds to an open account's rows (activity.ts). A part that can't be read is left out. */
 import type { CashOutReceipt } from "../cashOutRecipients";
 import { paidStore, rowKey, toStellar, type Known } from "./activity";
 import type { Activity, Keys } from "./keys";
@@ -7,20 +7,23 @@ import { stellarPayrollStore } from "./payrollStore";
 import { linksStore } from "./linkBackup";
 import { activityId, recordTimes, timeOf } from "./recordTimes";
 
-export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: AbortSignal): Promise<Known> {
+/** `soon` gets what this browser keeps at once: the times come over the network, seconds later. */
+export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: AbortSignal, soon?: (k: Known) => void): Promise<Known> {
   const ids = new Map(rows.filter((r) => r.record).map((r) => [rowKey(r), activityId(r.record!)]));
-  const [times, day, paid, runs, links, exits] = await Promise.all([
-    recordTimes(keys.vault, signal).catch(() => null),
-    ledgerClock(keys.vault).catch(() => null),
+  const far = Promise.all([recordTimes(keys.vault, signal).catch(() => null), ledgerClock(keys.vault).catch(() => null)]);
+  const [paid, runs, links, exits] = await Promise.all([
     paidStore(keys).then((s) => s.load()).catch(() => []),
     stellarPayrollStore(keys).then((s) => s.load()).catch(() => []),
     linksStore(keys).then((s) => s.load()).catch(() => []),
     // Only when a row went to another network: most accounts never load what that takes.
     rows.some((r) => r.label === "Cashed out" && r.party && !toStellar(r.party)) ? import("./cctpClient").then((c) => c.sentOut(keys)).catch(() => []) : [],
   ]);
-  return { ids, time: times && ((id) => timeOf(times, id)), day, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")),
+  const own: Known = { ids, time: null, day: null, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")),
     exits: new Map(exits),
     links: new Map(links.flatMap((l) => [...l.tries.map((t) => t.payment), ...(l.back ? [l.back] : [])].map((p) => [activityId([1, BigInt(p)]), l.name] as const))) };
+  soon?.(own);
+  const [times, day] = await far;
+  return { ...own, time: times && ((id) => timeOf(times, id)), day };
 }
 
 /**

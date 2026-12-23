@@ -59,16 +59,18 @@ export function StellarActivity() {
   const rows = st?.activity ?? null;
   const read = st?.known ?? null;
   const [known, setKnown] = useState<Known | null>(null);
+  const [looked, setLooked] = useState(false);
   useEffect(() => {
     if (!read || !rows?.length) return;
     let live = true;
     let timer = 0;
     // The rows show at once; what this adds to them comes in behind.
     const look = (again: number) =>
-      void read(rows)
+      void read(rows, (k) => live && setKnown((was) => (was ? { ...k, time: was.time, day: was.day } : k)))
         .then((k) => {
           if (!live) return;
           setKnown(k);
+          setLooked(true);
           // A move that just landed can be a few seconds ahead of the shared list.
           if (again > 0 && !buildActivity(rows.slice(0, 1), k)[0]!.exact) timer = window.setTimeout(() => look(again - 1), 9_000);
         })
@@ -80,7 +82,7 @@ export function StellarActivity() {
     };
   }, [read, rows]);
   const items = useMemo(() => rows && buildActivity(rows, known), [rows, known]);
-  return <ActivityCard items={items} hidden={hidden} read={known !== null} />;
+  return <ActivityCard items={items} hidden={hidden} read={looked} />;
 }
 
 /** The list for rows already read. Exported for its self-test; the screen uses StellarActivity. */

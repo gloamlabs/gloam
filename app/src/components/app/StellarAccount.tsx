@@ -145,7 +145,7 @@ type StellarCtx = {
   cashOut(to: string, amount: bigint): Promise<StellarDone | null>;
   accept(note: Note): Promise<StellarDone | null>;
   /** What the activity list adds to its rows: hours, links and who was paid (lib/stellarPrivate/activityRead). */
-  known: ((rows: readonly Activity[]) => Promise<Known>) | null;
+  known: ((rows: readonly Activity[], soon?: (k: Known) => void) => Promise<Known>) | null;
   /** The claim links this account sent, null until it is open. */
   links: StellarLinksEngine | null;
   /** What a claim link holds now. Needs no account of one's own. */
@@ -856,7 +856,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
 
   const known = useMemo<StellarCtx["known"]>(() => {
     const o = open;
-    return o && (async (rows) => (await import("@/lib/stellarPrivate/activityRead")).readKnown(o.keys, rows, o.stop.signal));
+    return o && (async (rows, soon) => (await import("@/lib/stellarPrivate/activityRead")).readKnown(o.keys, rows, o.stop.signal, soon));
   }, [open]);
   const sentTo = useMemo<StellarCtx["sentTo"]>(() => {
     const o = open;

@@ -119,9 +119,10 @@ export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletM
 /**
  * `withNetwork` (Home): the account control holds the network too. Its mark
  * carries the network's logo and its menu the network list, as the page has
- * no network switch of its own.
+ * no network switch of its own. On its own it is for the wallet a payment
+ * comes from while another one is open (StellarBringIn).
  */
-function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
+export function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
   const { address, isConnected, isConnecting, chainId, demo, connector } =
     useAppAccount();
   const { connect, connectors, isPending, error, variables, reset } = useConnect();
