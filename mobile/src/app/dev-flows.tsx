@@ -12,6 +12,7 @@ import { parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { Waiting } from '@/components/Loaders';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
@@ -31,6 +32,7 @@ import type { ChainsRequest } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
+import { MaybeSent } from '@/money/landing';
 import { crossChainDestination } from '@/money/crossChain';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
@@ -47,7 +49,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
+type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -319,6 +321,7 @@ export default function DevFlows() {
   const rows: { key: Open; label: string }[] = [
     { key: 'send', label: 'Send' },
     { key: 'cashout', label: 'Cash out' },
+    { key: 'unsure', label: 'Not confirmed yet' },
     { key: 'swap', label: 'Swap' },
     { key: 'name', label: 'Get your @name' },
     { key: 'name-short', label: '@name, not enough GLOAM' },
@@ -379,6 +382,7 @@ export default function DevFlows() {
         </View>
       </ScrollView>
       {open === 'send' || open === 'cashout' ? <LiveSendFlow mode={open} onClose={close} /> : null}
+      {open === 'unsure' ? <NotConfirmed text={new MaybeSent().message} onClose={close} /> : null}
       {open === 'swap' || open === 'swap-short' ? <SwapFlow onClose={close} /> : null}
       {open === 'name' || open === 'name-short' ? <NameFlow onClose={close} onSwap={() => setOpen('swap')} /> : null}
       {open === 'prove' ? <ProveFundsFlow onClose={close} /> : null}
