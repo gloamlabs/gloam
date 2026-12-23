@@ -826,6 +826,9 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
             const row = { id: sig, to, createdAt: Date.now() };
             void l.solanaRecipients(s).then(store => store.save(row)).catch(() => {});
           }
+        } else if (sig && to !== s.address) {
+          const row = { id: sig, to, createdAt: Date.now() };
+          void l.solanaPayees(s).then(store => store.save(row)).catch(() => {});
         }
         return sig;
       });

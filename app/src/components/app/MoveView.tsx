@@ -4244,8 +4244,8 @@ export function MoveView() {
                           placeholder="0x… a wallet that never added money to Gloam"
                           className="gl-input tnum mt-3"
                         />
-                        {!xActive && address && shownAccount && !demoMode && (
-                          <CashOutAddresses key={address + network.chainId} family="evm" own={address}
+                        {address && shownAccount && !demoMode && (
+                          <CashOutAddresses key={address + network.chainId} kind="evm" own={address} value={otherTo}
                             load={loadRecipients} disabled={working} onSelect={setOtherTo} />
                         )}
                         {otherToClean && !isAddress(otherToClean) && (

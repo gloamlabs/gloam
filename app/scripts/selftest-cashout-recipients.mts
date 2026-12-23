@@ -5,6 +5,7 @@ import { evmRecipients, landedDestination } from "../src/lib/evmCashOutRecipient
 import { enforceAccountScope, bindSlot, unbindSlot, setAccountSignedIn } from "../src/lib/accountSlot";
 import { shieldPoolAbi } from "../src/lib/shield";
 import { runCipher } from "../src/lib/solanaRings/payrollStore";
+import { MAX_SAVED, lookAlike, savedAddressStore, savedAddressText, savedAddresses } from "../src/lib/savedAddresses";
 
 const addr = (n: number) => ("0x" + n.toString(16).padStart(40, "0")) as Hex;
 const own = addr(1);
@@ -54,4 +55,36 @@ assert.equal(evmRecipients(b, 1), null);
 setAccountSignedIn(false);
 assert.equal(evmRecipients(own, 1), null);
 await unbindSlot();
+
+// Addresses saved with a name: one kind each, one way of writing it, sealed, and only for the signed-in account.
+const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const stark = "0x04" + "c3".repeat(31);
+assert.equal(savedAddressText("evm", ` ${usdc.toLowerCase()} `), usdc);
+assert.equal(savedAddressText("evm", usdc.replace("fCD6", "FcD6")), null, "case mixed the wrong way is a mistyped address");
+assert.equal(savedAddressText("starknet", usdc), null, "an Ethereum address is lost money on Starknet");
+assert.equal(savedAddressText("starknet-private", "0x" + stark.slice(3)), stark);
+assert.equal(savedAddressText("solana", usdc), null);
+const book = savedAddressStore("book-a", cipher, storage);
+await book.save("evm", usdc.toLowerCase(), "  Cold   wallet ", 1);
+await book.save("evm", usdc, "Ledger", 2);
+assert.deepEqual((await book.load()).map((r) => [r.to, r.name]), [[usdc, "Ledger"]], "saved again: renamed, not twice");
+await assert.rejects(book.save("evm", a, "ledger"), /already use that name/);
+await assert.rejects(book.save("evm", a, " "), /name/);
+await assert.rejects(book.save("evm", a, "x".repeat(25)), /24/);
+await assert.rejects(book.save("starknet", usdc, "Wrong"), /check out/);
+await book.save("solana", sol, "Ledger", 3);
+assert.equal((await book.load()).length, 2);
+assert.ok(!map.get("book-a")!.includes(usdc) && !map.get("book-a")!.includes("Ledger"));
+map.set("book-b", map.get("book-a")!);
+assert.deepEqual(await savedAddressStore("book-b", cipher, storage).load(), []);
+for (let i = 0; i < MAX_SAVED - 2; i++) await book.save("evm", addr(1000 + i), `n${i}`, 10 + i);
+await assert.rejects(book.save("evm", a, "One more"), /Remove one/);
+await book.remove((await book.load()).find((r) => r.name === "n0")!);
+await book.save("evm", a, "One more");
+assert.equal((await book.load()).length, MAX_SAVED);
+assert.equal(savedAddresses(), null, "no account, nowhere to save");
+const fake = "0x8335" + "1".repeat(32) + "2913";
+assert.equal(lookAlike("evm", fake, [usdc]), usdc);
+assert.equal(lookAlike("evm", usdc.toLowerCase(), [usdc]), null);
+assert.equal(lookAlike("evm", a, [usdc]), null);
 console.log("Cash-out recipient checks passed");

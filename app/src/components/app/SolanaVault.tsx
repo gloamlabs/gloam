@@ -639,9 +639,9 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
   const session = sol.session;
   const loadRecipients = useCallback(async () => {
     if (!session) return [];
-    const { solanaRecipients } = await import("@/lib/solanaRings/client");
-    return (await solanaRecipients(session)).load();
-  }, [session]);
+    const { solanaPayees, solanaRecipients } = await import("@/lib/solanaRings/client");
+    return (await (kind === "pay" ? solanaPayees : solanaRecipients)(session)).load();
+  }, [session, kind]);
   const target = byLink ? "" : to.trim();
   const shape = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(target);
   const toProblem = !target
@@ -774,9 +774,9 @@ function SolanaSpendView({ kind, onReceive }: { kind: "pay" | "cashout"; onRecei
               disabled={working}
               aria-invalid={Boolean(toProblem) || undefined}
             />
-            {kind === "cashout" && session && (
-              <CashOutAddresses key={session.address + session.network} family="solana" own={own}
-                load={loadRecipients} disabled={working} onSelect={setTo} />
+            {session && (
+              <CashOutAddresses key={session.address + session.network + kind} kind={kind === "pay" ? "solana-private" : "solana"}
+                own={kind === "pay" ? session.address : own} value={to} load={loadRecipients} disabled={working} onSelect={setTo} />
             )}
             {toProblem ? (
               <p role="alert" className="mt-1.5 text-[13px] text-danger">
