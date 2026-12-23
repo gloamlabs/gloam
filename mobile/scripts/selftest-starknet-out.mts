@@ -44,7 +44,8 @@ const ok = async (name: string, f: () => void | Promise<void>) => {
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const web = readFileSync(path.join(here, '../../app/src/lib/starknetPrivacy/cctp.ts'), 'utf8');
+const webFile = (f: string) => readFileSync(path.join(here, '../../app/src/lib', f), 'utf8');
+const web = webFile('cctp.ts') + webFile('starknetPrivacy/cctp.ts');
 const RELAY = '0x25a6c9f0c15ef30c139065096b4b8e563e6b86191fd600a4f0616df8f22fb77';
 const TO = `0x${'ab'.repeat(20)}`;
 const MAINNET = '0x534e5f4d41494e';
