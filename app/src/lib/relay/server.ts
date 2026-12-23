@@ -1759,7 +1759,14 @@ async function submitSpend(
     await assertEarlierSendSettled(net, key);
     if (plainSpend) await assertSpendMayRetry(nullifier);
     if (precheck) await precheck();
-    else if (call.kind === "transfer" || call.kind === "unshield") await precheckSpend(net, call.args[1], nullifier);
+    else if (call.kind === "transfer" || call.kind === "unshield") {
+      // On Base Sepolia the fork fetches each new storage slot serially
+      // during simulation. Read both outputs alongside the spent/root checks.
+      // A duplicate can stop here. A clear read still requires full simulation.
+      const outputs = call.kind === "transfer" && net.chainId === 84532 && net.proofSystem === "pq"
+        ? call.args[3] : [];
+      await precheckSpend(net, call.args[1], nullifier, outputs);
+    }
     const hash = await submit(net, call, {
       onMaybeSent: () => {
         keep = true;
@@ -2961,14 +2968,18 @@ export async function relayMemo(net: GloamNetwork, body: Record<string, unknown>
  * note or a stale root is refused without running the proof check (the pool
  * verifies the proof before it reads `spent`).
  */
-async function precheckSpend(net: GloamNetwork, root: Hex, nullifier: Hex) {
+async function precheckSpend(net: GloamNetwork, root: Hex, nullifier: Hex, outputs: readonly Hex[] = []) {
   const pub = relayPublicClient(net);
-  const [spent, known] = await Promise.all([
+  const [spent, known, ...seen] = await Promise.all([
     pub.readContract({ address: net.pool!, abi: relayPoolAbi, functionName: "spent", args: [nullifier] }),
     pub.readContract({ address: net.pool!, abi: relayPoolAbi, functionName: "isKnownRoot", args: [root] }),
+    ...outputs.map(commitment => pub.readContract({
+      address: net.pool!, abi: relayPoolAbi, functionName: "commitmentSeen", args: [commitment],
+    })),
   ]);
   if (spent) throw new RelayError(REVERT_MESSAGES.AlreadySpent, 409, "AlreadySpent");
   if (!known) throw new RelayError(REVERT_MESSAGES.UnknownRoot, 409, "UnknownRoot");
+  if (seen.some(Boolean)) throw new RelayError(REVERT_MESSAGES.DuplicateCommitment, 409, "DuplicateCommitment");
 }
 
 // ---------------------------------------------------------------- short addresses
