@@ -88,10 +88,10 @@ import {
   relayPreferred,
   relayTransfer,
   relayUnshield,
-  RelaySubmitError,
   setRelayPreferred,
   type RelayNetworkStatus,
 } from "@/lib/relay/client";
+import { relayMaybeSent, sentOrLanded } from "@/lib/relay/landed";
 import { gasHighMessage } from "@/lib/relay/gasCeiling";
 import { RelayGasNotice } from "./RelayGasNotice";
 import { PaymentRequestBanner, RequestPaymentCard } from "./PaymentRequest";
@@ -266,8 +266,9 @@ function earlyQuote(gross: bigint, asset: string, ask: () => Promise<CrossChainQ
 /** The longest Pay and Cash out show their shape while this device's note store opens, ms. */
 const NOTES_WAIT_MS = 2_000;
 
-/** Relay failures after which the payment may still have gone out (a timeout, a lost reply). */
-const RELAY_MAYBE_SENT = new Set(["maybe_sent", "rpc", "network", "error", "internal", "in_flight"]);
+/** The relay's answer was lost: what shows while the vault's logs are read for it (lib/relay/landed). */
+const LOOKING_ON_CHAIN = "No answer yet. Checking if it went out…";
+const CASH_OUT_MAYBE_SENT = "The relay may have sent this cash out. Your balance updates once it lands, so check it in a minute before you try again.";
 
 /** No payments listed: one constant, so the wallet-scoped list starts over on the same empty list. */
 const NO_INBOX: { memo: ScannedMemo; label: string; ticket: string; note?: string }[] = [];
@@ -1789,7 +1790,11 @@ export function MoveView() {
       if (relayOn) {
         cashOutStep("Sending through the Gloam relay…");
         // the relay registers it under the code as it sends it
-        const h = await relayUnshield({ ...call, ...(fromLink ? { partnerCode: fromLink.code } : {}) });
+        const h = await sentOrLanded(
+          () => relayUnshield({ ...call, ...(fromLink ? { partnerCode: fromLink.code } : {}) }),
+          { client: publicClientFor(network), pool: network.pool, mark: { nullifier: call.nullifier, to: call.to } },
+          { onLooking: () => cashOutStep(LOOKING_ON_CHAIN) }
+        );
         if (xOrder) setXSent(xOrder);
         else setCashedOut({ to, asset: target.asset as Address, amount: call.amount - withdrawFeeOf(call.amount, cashOutFeeBps) });
         setRelayHash(h);
@@ -1829,9 +1834,12 @@ export function MoveView() {
       // cash out is intentional exit, no onboarding mark
     } catch (e) {
       const msg = walletErrorForPeople(e, "The cash out didn't go through. Try again.");
+      // No answer and nothing on chain yet: it may still land, so never "didn't go through".
       // The first step landed: the amount is its own note in the balance now.
       setError(
-        splitDone
+        relayMaybeSent(e)
+          ? CASH_OUT_MAYBE_SENT
+          : splitDone
           ? `${msg} The amount is set aside in your private balance, so you can cash it out from there.`
           : feePaid
             ? `${msg} The partner fee is paid; the rest is in your private balance, so you can cash out from there.`
@@ -2378,17 +2386,21 @@ export function MoveView() {
       setSentLabel(formatAssetLabel(pack.amountWei, pack.asset));
       if (relayOn) {
         setStatus("Sending through the Gloam relay…");
-        const h = await relayTransfer({
-          chainId: network.chainId,
-          proof: proofBytes,
-          root: fieldToBytes32(w.publicInputs.root),
-          nullifier: fieldToBytes32(w.publicInputs.nullifier),
-          commitments: [
-            fieldToBytes32(w.publicInputs.newCommitment0),
-            fieldToBytes32(w.publicInputs.newCommitment1),
-          ],
-          ...(linkCode ? { partnerCode: linkCode } : {}),
-        });
+        const nullifier = fieldToBytes32(w.publicInputs.nullifier);
+        const commitments = [fieldToBytes32(w.publicInputs.newCommitment0), fieldToBytes32(w.publicInputs.newCommitment1)] as const;
+        const h = await sentOrLanded(
+          () =>
+            relayTransfer({
+              chainId: network.chainId,
+              proof: proofBytes,
+              root: fieldToBytes32(w.publicInputs.root),
+              nullifier,
+              commitments,
+              ...(linkCode ? { partnerCode: linkCode } : {}),
+            }),
+          { client: publicClientFor(network), pool: network.pool, mark: { nullifier, commitment: commitments[0] } },
+          { onLooking: () => setStatus(LOOKING_ON_CHAIN) }
+        );
         setRelayHash(h);
         setSuccessTitle("Sent privately");
         void import("@/lib/track").then(({ track }) => {
@@ -2433,7 +2445,7 @@ export function MoveView() {
     } catch (e) {
       // The relay may have sent it (a lost reply, a timeout): keep what was saved,
       // it settles from the chain. Any clear refusal means nothing went out.
-      const maybeSent = e instanceof RelaySubmitError && RELAY_MAYBE_SENT.has(e.code);
+      const maybeSent = relayMaybeSent(e);
       if (maybeSent) {
         setError(
           "The relay may have sent this payment. Your change and the payment's code are saved in this browser: they show in your balance and under Sent links once it lands."
