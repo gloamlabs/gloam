@@ -8,7 +8,7 @@
  * The notes spent here live in a tree of this test's own, so nothing real is
  * touched and nothing is sent.
  *
- *  - the phone's pinned files are @gloamtrade/sdk's own (PQ_ARTIFACTS, CIRCUIT_SHA256)
+ *  - the versioned prover matches the web build and uses the SDK's circuits
  *  - a deposit proof (shield) for the new vault, about 60 KB, that its shield
  *    verifier accepts, and refuses with another amount
  *  - a private payment (transfer), about 150 KB, the relay body naming the new
@@ -82,10 +82,10 @@ if (localCircuits) {
   }) as typeof fetch;
 }
 
-// ---------------------------------------------------------------- 1. the pins are the SDK's
+// The prover is newer than the installed SDK. Check its release pin independently.
 for (const c of ['shield', 'transfer', 'unshield'] as const) {
   const f = PQ_CIRCUITS[c];
-  ok(f.prover.url === `${GLOAM_ORIGIN}/circuits/${PQ_ARTIFACTS.prover.file}` && f.prover.sha256 === PQ_ARTIFACTS.prover.sha256, `${c}: the prover is the SDK's`);
+  ok(f.prover.url === `${GLOAM_ORIGIN}/circuits/pq/pq_prover_3f9b92b9.wasm` && f.prover.sha256 === '3f9b92b9e53e2394d88d5be11d783bc699b0d5f6458439577a72db7dbd066f20', `${c}: the prover matches the web release`);
   ok(f.blob.url === `${GLOAM_ORIGIN}/circuits/${PQ_ARTIFACTS.blob[c].file}` && f.blob.sha256 === PQ_ARTIFACTS.blob[c].sha256, `${c}: the blob is the SDK's`);
   ok(f.wasm.url === `${GLOAM_ORIGIN}/circuits/${c}.wasm` && f.wasm.sha256 === CIRCUIT_SHA256.wasm[c], `${c}: the witness generator is the SDK's`);
 }

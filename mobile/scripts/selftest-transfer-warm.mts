@@ -1,9 +1,10 @@
 /** Offline. Set GLOAM_CIRCUITS_DIR to app/public/circuits and run with tsx. */
 import './stub-images.mts';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { IncrementalMerkleTreePoseidon, generateReceiveKey, hexToField, pqWasmBackend } from '@gloamtrade/sdk';
+import { IncrementalMerkleTreePoseidon, generateReceiveKey, hexToField, pqWasmBackend, PQ_ARTIFACTS } from '@gloamtrade/sdk';
 import { CIRCUITS, PQ_CIRCUITS } from '../src/money/prover/artifacts';
 import { ENGINE_SOURCE } from '../src/money/prover/engine.generated';
 import { answer, attach, request } from '../src/money/prover/host';
@@ -75,4 +76,11 @@ assert.equal(r.action, 'transfer');
 const verifier = await pqWasmBackend(raw(f.prover));
 await verifier.loadCircuit('transfer', raw(f.blob));
 assert.ok(await verifier.verify('transfer', r.proof, [r.root, r.nullifier, ...r.commitments].map(BigInt)));
-console.log('Warm transfer passed fingerprint refusal, retry, reuse and proof verification.');
+// Cross-check the proof made in the bundled WebView against the SDK
+// verifier that earlier mobile clients and web sessions already have.
+const old = readFileSync(dir + '/' + PQ_ARTIFACTS.prover.file);
+assert.equal(createHash('sha256').update(old).digest('hex'), PQ_ARTIFACTS.prover.sha256);
+const previous = await pqWasmBackend(old);
+await previous.loadCircuit('transfer', raw(f.blob));
+assert.ok(await previous.verify('transfer', r.proof, [r.root, r.nullifier, ...r.commitments].map(BigInt)));
+console.log('Warm transfer passed fingerprint refusal, retry, reuse and both verifiers.');

@@ -42,14 +42,13 @@ export type PqCircuitName = 'shield' | 'transfer' | 'unshield';
 /** What a post-quantum proof of one circuit is made from. */
 export type PqFiles = { prover: File; blob: File; wasm: File };
 
-/**
- * The post-quantum prover's files, the ones gloam.trade proves with
- * (app/src/lib/pq/artifacts.ts, @gloamtrade/sdk PQ_ARTIFACTS, pq-core
- * 242c9133): the prover compiled to WebAssembly, each circuit's .pqc blob, and
- * the same circom witness generator the Groth16 proofs use. Checked against
- * these fingerprints before use (scripts/selftest-pq.mts holds them to the SDK).
- */
-const PQ_PROVER: File = { url: `${GLOAM_ORIGIN}/circuits/pq/pq_prover.wasm`, sha256: 'cb367438fb8c088440e6b19b9341edf16f36634bbb3de9b1168e9a46b5606ddb' };
+// Same EVM prover as the web SDK (source 4d61a94e8). The published
+// SDK 0.17.0 still pins the original binary. Its circuit files, witness
+// generators, proof format and verifier are unchanged.
+const PQ_PROVER: File = {
+  url: `${GLOAM_ORIGIN}/circuits/pq/pq_prover_3f9b92b9.wasm`,
+  sha256: '3f9b92b9e53e2394d88d5be11d783bc699b0d5f6458439577a72db7dbd066f20',
+};
 
 export const PQ_CIRCUITS: Record<PqCircuitName, PqFiles> = {
   shield: {
