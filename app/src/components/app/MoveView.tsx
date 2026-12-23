@@ -2265,7 +2265,37 @@ export function MoveView() {
         });
       }
 
-      const { proofBytes } = await proveTransferInBrowser(w.circomInput);
+      // Share package for recipient (shown only after on-chain success).
+      // The note rides inside it, so it is sealed or locked with the payment.
+      const pack = buildNotePackage({
+        pool: network.pool,
+        asset: w.paymentNote.asset,
+        amountWei: w.paymentNote.amountWei,
+        secret: w.paymentNote.secret,
+        commitment: w.paymentNote.commitment,
+        note: payNote,
+        chainId: network.chainId,
+        seed: w.paymentNote.seed,
+      });
+      // These use the witness independently. Do not publish or persist any
+      // output until the proof and the recipient's package are both ready.
+      const [{ proofBytes }, share, linkNullifier] = await Promise.all([
+        proveTransferInBrowser(w.circomInput),
+        (async () => {
+          if (payStyle !== "direct") {
+            return sendPassphrase.trim() ? encodeNotePackageEncrypted(pack, sendPassphrase) : encodeNotePackage(pack);
+          }
+          if (!isValidReceiveTag(sealTag)) {
+            throw new Error("Paste their Gloam address (it starts with gloamr) to pay them privately.");
+          }
+          const iv = await walletChangeIv(w, { chainId: src.chainId, pool: src.pool });
+          return encryptTicketForTag(encodeNotePackage(pack), sealTag, { iv });
+        })(),
+        // Optional for link status only. A failure shows “Couldn't check”.
+        paymentNullifier(pack.secret, pack.commitment).catch(() => undefined),
+      ]);
+      const locked = payStyle === "direct" || Boolean(sendPassphrase.trim());
+
 
       // Change stays with sender only. Payment secret goes solely into share package.
       // eslint-disable-next-line react-hooks/purity -- runs from the Pay button's handler, never during render
@@ -2291,18 +2321,6 @@ export function MoveView() {
         pendingChange.current = null;
       }
 
-      // Share package for recipient (shown only after on-chain success).
-      // The note rides inside it, so it is sealed or locked with the payment.
-      const pack = buildNotePackage({
-        pool: network.pool,
-        asset: w.paymentNote.asset,
-        amountWei: w.paymentNote.amountWei,
-        secret: w.paymentNote.secret,
-        commitment: w.paymentNote.commitment,
-        note: payNote,
-        chainId: network.chainId,
-        seed: w.paymentNote.seed,
-      });
       setSentNote(pack.note ?? null);
       setSentTo(
         payStyle === "direct"
@@ -2313,25 +2331,6 @@ export function MoveView() {
           : null
       );
       payTrack.current = { chainId: network.chainId, request: Boolean(request), note: Boolean(pack.note) };
-      let share: string;
-      let locked = false;
-      if (payStyle === "direct") {
-        const tag = sealTag;
-        if (!isValidReceiveTag(tag)) {
-          throw new Error(
-            "Paste their Gloam address (it starts with gloamr) to pay them privately."
-          );
-        }
-        const plain = encodeNotePackage(pack);
-        // wallet notes: the ticket's IV carries the change to this wallet (random IV otherwise)
-        share = await encryptTicketForTag(plain, tag, { iv: await walletChangeIv(w, { chainId: src.chainId, pool: src.pool }) });
-        locked = true; // encrypted to their key
-      } else if (sendPassphrase.trim()) {
-        share = await encodeNotePackageEncrypted(pack, sendPassphrase);
-        locked = true;
-      } else {
-        share = encodeNotePackage(pack);
-      }
       pendingShare.current = {
         blob: share,
         amountLabel: {
@@ -2340,14 +2339,6 @@ export function MoveView() {
           exact: `${formatAssetAmountExact(w.paymentNote.amountWei, w.paymentNote.asset)} ${assetLabel(w.paymentNote.asset)}`,
         },
       };
-      // Sent links record. The nullifier is worked out now, the same way a claim
-      // does, so its status can be checked later without the phrase.
-      let linkNullifier: Hex | undefined;
-      try {
-        linkNullifier = await paymentNullifier(pack.secret, pack.commitment);
-      } catch {
-        /* the row shows Couldn't check */
-      }
       pendingClaimLink.current = payStyle === "bearer";
       phoneSender.current = address;
       pendingLink.current = makeSentLink({
