@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Stellar**, on Gloam's own vault there, at the new subpath `@gloamtrade/sdk/stellar`. **Not open yet:** opening a mainnet account throws `StellarOffError` until Gloam has a vault on Stellar mainnet.
+
+- `openStellarAccount({ wallet, index })` opens the same private account the Gloam app opens. `stellarBalance`, `acceptStellarPayments`, `payStellarPrivately`, `payStellarTeam` (up to 25 people in one transaction, all or none) and `cashOutStellar` run it. Proofs are made on this machine; Gloam's relay sends them and pays the fee.
+- `StellarError` says with `maybeSent` whether money may have moved.
+- The root export gains the facts with no dependencies: `stellarNetworkInfo()`, `STELLAR_ASSETS`, `STELLAR_PRIVACY`, `STELLAR_LIST_IDS`, `isStellarAddress`, `isStellarContract`. `networkName` names Stellar.
+- `@stellar/stellar-sdk` 17.5.0 is an optional peer dependency. New dependencies: `@noble/ciphers`, `@noble/curves`, `@noble/hashes` and `@scure/base`.
+
 **A way out for a move that can't land (the move router with an exit, GloamVaultMigrate2).** Not deployed yet: `PQ_VAULTS` has a `router2` slot next to each network's `router`, null everywhere, and with it null nothing changes (moves go through the first router, as before).
 
 - `buildVaultMove({ withExit: true })` names the move's exit key (`moveExitAccount(newNoteSecret)`: keccak256 of `"gloam.vault-migrate.exit-key.v1"` and the new note's secret), so the exit key comes back from the note alone. `moveRouterFor(chainId)` picks the router (with an exit when `router2` is set). `buildVaultMoveFinish` takes the move's `exitKey`.

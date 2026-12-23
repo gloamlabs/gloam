@@ -1,6 +1,7 @@
 import { defineChain, zeroAddress, type Address, type Chain } from "viem";
 import { SOLANA_MAINNET_CHAIN_ID } from "./solanaInfo.js";
 import { STARKNET_MAINNET_LIST_ID } from "./starknetInfo.js";
+import { STELLAR_LIST_IDS } from "./stellarInfo.js";
 import { arbitrum, base, baseSepolia, bsc, mainnet as ethereum, sepolia } from "viem/chains";
 import { baseSepoliaPool, ethereumSepoliaPayMemo, ethereumSepoliaPool, mainnetPoolFor, type MainnetChainId } from "./mainnet.js";
 import type { HistoryRpc, LogCanary } from "./rpc.js";
@@ -1094,6 +1095,8 @@ export function networkName(chainId: number): string {
   if (chainId === ELYSIUM_TESTNET_CHAIN_ID) return "Elysium testnet";
   if (chainId === SOLANA_MAINNET_CHAIN_ID) return "Solana";
   if (chainId === STARKNET_MAINNET_LIST_ID) return "Starknet";
+  if (chainId === STELLAR_LIST_IDS.mainnet) return "Stellar";
+  if (chainId === STELLAR_LIST_IDS.testnet) return "Stellar testnet";
   return `chain ${chainId}`;
 }
 
