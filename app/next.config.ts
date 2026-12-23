@@ -153,7 +153,11 @@ const nextConfig: NextConfig = {
       fallback: [],
     };
   },
-  webpack: (config, { webpack }) => {
+  webpack: (config, { dev, webpack }) => {
+    // A production build keeps no webpack cache. It had grown to 2.6 GB, which a
+    // build on Vercel reads back, holds and writes again beside the compile itself:
+    // on 23 December 2026 that ran the 8 GB machine out of memory (#658).
+    if (!dev) config.cache = false;
     // WalletConnect optional deps — silence missing optional modules
     config.externals.push("pino-pretty", "encoding");
     // Two libraries import a module by a computed name: web-worker's Node shim
