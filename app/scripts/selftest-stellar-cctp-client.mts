@@ -84,7 +84,7 @@ async function cashOut(o: { say?: (a: Ask) => Said; storage?: ReturnType<typeof 
   const note = makeNote(n.gross, vault.assets.USDC!);
   const tx = hash64();
   const net = routes((a) => { o.onSend?.(storage); return o.say?.(a) ?? { hash: tx }; });
-  const exit = client.makeExit({ keys, to, typed: ` ${typed} `, net: n.net, forward, store, fetcher: net.fetcher });
+  const exit = client.makeExit({ keys, to, typed: ` ${typed} `, net: n.net, maxFee: n.maxFee, store, fetcher: net.fetcher });
   assert.throws(() => exit.terms, /Nothing was sent/, "no exit before a note is picked");
   const intents: Intent[] = [];
   const done = makeMove({
@@ -114,7 +114,7 @@ await step("where it goes is kept, sealed, before the relay is asked, and the te
   assert.equal(asked!.path, CCTP_PATHS.out);
   assert.equal(asked!.body!.vault, vault.contract);
   assert.deepEqual(parseExit(asked!.body!.exit), c.exit.terms);
-  assert.deepEqual(c.exit.terms, { domain: 6, recipient: "0x" + "0".repeat(24) + typed.slice(2), maxFee: 540_000n, hook: c.exit.terms.hook, salt: c.exit.terms.salt });
+  assert.deepEqual(c.exit.terms, { domain: 6, recipient: "0x" + "0".repeat(24) + typed.slice(2), maxFee: 590_000n, hook: c.exit.terms.hook, salt: c.exit.terms.salt });
   const [saved] = await c.store.load();
   assert.equal(saved!.id, intent.to);
   assert.equal(saved!.to, typed);
@@ -170,7 +170,9 @@ await step("a cash out is priced again as it goes, and stops when less would arr
   const plan = (fee: typeof forward | null, value = 50_000_000n) => client.planOut({ keys, dest: base, typed, value, arrives: value === 50_000_000n ? seen.arrives : 0n, feeBps: 25, store, ...priced(fee) });
   assert.deepEqual((await plan(forward)).costs, seen);
   assert.ok((await plan({ ...forward, high: 40_000n })).costs.arrives > seen.arrives, "cheaper is fine");
-  await assert.rejects(plan({ ...forward, high: 63_036n }), /just went up/);
+  // Up a little, the fee the person saw stands; once it wouldn't pay for delivery, nothing goes.
+  assert.deepEqual((await plan({ low: 57_000n, med: 58_000n, high: 63_036n })).costs, seen);
+  await assert.rejects(plan({ low: 57_000n, med: 59_001n, high: 63_036n }), /just went up/);
   await assert.rejects(plan(null), /isn’t available/);
   await assert.rejects(plan(forward, 500_000n), /less than the transfer fee/);
   assert.deepEqual(await store.load(), [], "nothing is kept until it is proved");

@@ -70,7 +70,7 @@ export function StellarCashOutTo({ dest, min, onEnd }: { dest: CctpSource; min: 
   const recipient = useRecipient(dest, to);
   // Circle's price moves with the network it delivers on.
   useEffect(() => {
-    const t = window.setInterval(() => void price().catch(() => {}), 60_000);
+    const t = window.setInterval(() => void price().catch(() => {}), 20_000);
     return () => window.clearInterval(t);
   }, [price]);
 

@@ -37,7 +37,7 @@ import { addRateCount, clientIp, SharedCountUnavailable } from "@/lib/mcpRemote/
 import { kv1 } from "@/lib/partnersKv";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { stellarNet } from "../stellarNet";
-import { CCTP_STELLAR_DOMAIN, UNIT, exitMaxFee, type StellarCctp, type StellarCctpInfo } from "./cctp";
+import { CCTP_STELLAR_DOMAIN, UNIT, exitMaxFee, maxFeeStands, type StellarCctp, type StellarCctpInfo } from "./cctp";
 import { checkReceive } from "./cctpIn";
 import { checkExit, encodeExit, exitAddress, exitArgs, exitGets, parseExit, type ExitTerms } from "./cctpOut";
 import type { StellarVault } from "./deployment";
@@ -77,7 +77,7 @@ export type CctpDeps = {
 
 let priced: { until: number; iris: string; info: StellarCctpInfo } | undefined;
 
-/** Circle's fees each way, held a minute; a few seconds when it didn't answer for one, which would leave that network out. */
+/** Circle's fees each way, held 20 seconds (some move every ten); a few seconds when it didn't answer for one, which would leave that network out. */
 export async function cctpInfo(cctp: StellarCctp, fetcher: typeof fetch = fetch, now = Date.now()): Promise<StellarCctpInfo> {
   if (priced && priced.iris === cctp.iris && now < priced.until) return priced.info;
   let missed = false;
@@ -105,17 +105,15 @@ export async function cctpInfo(cctp: StellarCctp, fetcher: typeof fetch = fetch,
     })),
   ]);
   const info: StellarCctpInfo = { on: true, sources, destinations };
-  priced = { until: now + (missed ? 5_000 : 60_000), iris: cctp.iris, info };
+  priced = { until: now + (missed ? 5_000 : 20_000), iris: cctp.iris, info };
   return info;
 }
 
-/** Whether `maxFee` still pays for delivery to `domain`, and isn't far over it: Circle keeps all of it. */
+/** Whether `maxFee` still pays for delivery to `domain` (cctp.ts). Null when Circle doesn't say. */
 async function feeStands(cctp: StellarCctp, domain: number, setup: boolean, maxFee: bigint, fetcher?: typeof fetch): Promise<boolean | null> {
   const r = await irisGet(cctp, `/v2/burn/USDC/fees/${CCTP_STELLAR_DOMAIN}/${domain}?forward=true${setup ? "&includeRecipientSetup=true" : ""}`, fetcher).catch(() => null);
   const fee = r?.status === 200 ? forwardFeeFrom(r.json, CCTP_STANDARD) : null;
-  const most = fee && exitMaxFee(fee);
-  if (!fee || !most) return null;
-  return maxFee >= fee.med * UNIT && maxFee <= most * 3n;
+  return fee && exitMaxFee(fee) !== null ? maxFeeStands(maxFee, fee) : null;
 }
 
 const bytes = (hex: string) => xdr.ScVal.scvBytes(hexToBytes(hex));

@@ -109,7 +109,11 @@ await step("terms read back exactly off the wire, and malformed ones don't", () 
 
 await step("the numbers of a cash out come out whole, and Circle's fee is all of its price", () => {
   const fee = { low: 52_557n, med: 52_802n, high: 53_036n };
-  assert.equal(c.exitMaxFee(fee), 540_000n, "rounded up to a step");
+  assert.equal(c.exitMaxFee(fee), 590_000n, "a tenth more, rounded up to a step");
+  // It stands from Circle's middle estimate up to three times the price now.
+  for (const [most, now, ok] of [[590_000n, fee, true], [530_000n, fee, true], [520_000n, fee, false], [595_000n, fee, false], [1_770_000n, fee, true], [1_780_000n, fee, false],
+    [590_000n, { low: 1n, med: 59_000n, high: 70_000n }, true], [590_000n, { low: 1n, med: 59_001n, high: 70_000n }, false], [0n, { low: 0n, med: 0n, high: 0n }, false]] as const)
+    assert.equal(c.maxFeeStands(most, now), ok, `${most} at ${now.med}`);
   for (const bps of [0, 25, 50, 100]) for (let i = 0; i < 400; i++) {
     const value = 6_000_000n + BigInt("0x" + randomBytes(5).toString("hex"));
     const n = c.outCosts(value, bps, fee)!;
@@ -117,13 +121,13 @@ await step("the numbers of a cash out come out whole, and Circle's fee is all of
     assert.equal(n.vaultFee, cashOutFee(n.gross, bps));
     assert.equal(n.net, n.gross - n.vaultFee);
     assert.equal(n.net % 10n, 0n);
-    assert.equal(n.arrives, n.net - 540_000n);
+    assert.equal(n.arrives, n.net - 590_000n);
     assert.equal(out.exitGets(n.gross, bps, n.maxFee), n.net);
   }
-  assert.equal(c.outCosts(540_000n, 0, fee), null);
+  assert.equal(c.outCosts(590_000n, 0, fee), null);
   assert.equal(c.outCosts(0n, 0, fee), null);
   assert.equal(out.exitGets(10_000_001n, 0, 10_000n), null, "a 7th decimal would stay behind");
-  assert.equal(c.exitMaxFee({ low: 1n, med: 1n, high: 10_000_001n }), null, "over 10 USDC");
+  assert.equal(c.exitMaxFee({ low: 1n, med: 1n, high: 9_090_910n }), null, "over 10 USDC");
 });
 
 await step("an account with only its keys finds its exit again, and another account's keys don't", async () => {
@@ -320,13 +324,13 @@ await step("nothing is sent to any other address, for other terms, or while Circ
     ["not_relayable", r => r.cashOut({ ...r.op(AMOUNT.gross), asset: vault.assets.XLM } as VaultOp)],
     ["not_relayable", r => r.cashOut({ kind: "transfer", proof: new Uint8Array(9), root: 1n, nullifiers: [1n], payment: 1n, change: 2n, memo: new Uint8Array(9) })],
     ["too_small", r => r.cashOut(r.op(AMOUNT.gross + 1n))],
-    ["too_small", r => r.cashOut(r.op(540_000n))],
+    ["too_small", r => r.cashOut(r.op(590_000n))],
     ["screened", r => r.cashOut(r.op(AMOUNT.gross)), { allowed: false }],
     ["cctp_off", r => r.cashOut(r.op(AMOUNT.gross)), { factory: LIVE.exit }],
-    ["fee_changed", r => r.cashOut(r.op(AMOUNT.gross)), { quote: 54_001n }],
+    ["fee_changed", r => r.cashOut(r.op(AMOUNT.gross)), { quote: 59_001n }],
     ["circle_closed", r => r.cashOut(r.op(AMOUNT.gross)), { paused: true }],
     ["circle_closed", r => r.cashOut(r.op(AMOUNT.gross)), { remote: false }],
-    ["circle_closed", r => r.cashOut(r.op(AMOUNT.gross)), { least: 540_001n }],
+    ["circle_closed", r => r.cashOut(r.op(AMOUNT.gross)), { least: 590_001n }],
     ["circle_closed", r => r.cashOut(r.op(AMOUNT.gross)), { most: 10n }],
     ["rate_limited", r => r.cashOut(r.op(AMOUNT.gross)), { count: "rate_limited" }],
   ];
@@ -350,7 +354,7 @@ await step("an exit is sent once however often it is asked, and after that the a
   assert.equal(sends.length, 1);
   assert.equal(sends[0]!.contract, FACTORY);
   assert.equal(sends[0]!.most, STELLAR_NETS.testnet.maxFee.move);
-  assert.deepEqual([sends[0]!.args[0], hex(sends[0]!.args[1] as Uint8Array), sends[0]!.args[2]], [6, padded, 540_000n]);
+  assert.deepEqual([sends[0]!.args[0], hex(sends[0]!.args[1] as Uint8Array), sends[0]!.args[2]], [6, padded, 590_000n]);
   assert.ok(all.every(x => x.ok && x.burn === (all[0] as { burn: string }).burn));
   assert.deepEqual(await r.send(), all[0]);
   assert.equal(r.counts.cctp, 0, "it was counted as the cash out it is");
@@ -481,6 +485,9 @@ await step("the page is told Circle's fees, and no destinations while there is n
   down = false;
   assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 104_000), 6), null, "held");
   assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 105_001), 6)?.high, high, "and asked again");
+  down = true;
+  assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 125_000), 6)?.high, high, "held 20 seconds");
+  assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 125_001), 6), null);
   const live = await server.cctpInfo(main, r.deps.fetcher, 2);
   assert.deepEqual(live.destinations, []);
   assert.equal(live.sources.length, main.chains.length);

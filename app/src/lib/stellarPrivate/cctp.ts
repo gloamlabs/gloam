@@ -92,13 +92,27 @@ export const FEE_STEP = 10_000n;
 export const MAX_EXIT_FEE = 100_000_000n;
 
 /**
+ * Circle's high estimate and a tenth more. The fee is fixed when the cash out is
+ * proved and must still pay for delivery when it lands, up to a minute later: at
+ * the high estimate alone, a quarter to a half of cash outs to Polygon and OP
+ * Mainnet would have been turned back in a sample on 2026-12-23. At a tenth more, none.
+ */
+const ROOM = 110n;
+
+/**
  * The most Circle may take on the way out, in Stellar's units. From Stellar its
- * own fee is 0 and there is no fast transfer, so this is its delivery fee at the
- * high estimate. With delivery Circle takes all of it, so it is the price.
+ * own fee is 0 and there is no fast transfer, so this is its delivery fee. With
+ * delivery Circle takes all of it, so it is the price.
  */
 export function exitMaxFee(forward: ForwardFee): bigint | null {
-  const fee = ((forward.high * UNIT + FEE_STEP - 1n) / FEE_STEP) * FEE_STEP;
+  const fee = ((forward.high * UNIT * ROOM + 100n * FEE_STEP - 1n) / (100n * FEE_STEP)) * FEE_STEP;
   return fee > 0n && fee <= MAX_EXIT_FEE ? fee : null;
+}
+
+/** Whether `maxFee` still pays for delivery at Circle's price now, and isn't far over it: Circle keeps all of it. */
+export function maxFeeStands(maxFee: bigint, forward: ForwardFee): boolean {
+  const now = exitMaxFee(forward);
+  return now !== null && maxFee % FEE_STEP === 0n && maxFee >= forward.med * UNIT && maxFee <= now * 3n;
 }
 
 /** What the vault keeps of a cash out (flow.ts cashOutFee; it rounds down). */

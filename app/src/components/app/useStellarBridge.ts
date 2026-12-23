@@ -136,8 +136,8 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
     return () => { live = false; };
   }, [open, view, cashedOut]);
 
-  const cashOutTo = useCallback((dest: CctpSource, typed: string, value: bigint, arrives: bigint) => {
-    return move<CashedOutTo>("cashout", async (bps, o) => {
+  const cashOutTo = useCallback(async (dest: CctpSource, typed: string, value: bigint, arrives: bigint) => {
+    const done = await move<CashedOutTo>("cashout", async (bps, o) => {
       const c = await lib();
       const store = await c.exitStore(o.keys);
       const { info: now, costs, exit } = await c.planOut({ keys: o.keys, dest, typed, value, arrives, feeBps: bps, store });
@@ -154,7 +154,10 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
         },
       };
     });
-  }, [move]);
+    // It may have stopped on the price: show the one there is now.
+    if (!done) void price().catch(() => {});
+    return done;
+  }, [move, price]);
 
   const sendOn = useCallback(async (w: WaitingExit) => {
     const o = open, { terms, dest, to } = w;
