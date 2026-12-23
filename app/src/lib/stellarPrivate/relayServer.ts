@@ -124,17 +124,23 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
 
   async function submit(tx: Transaction | FeeBumpTransaction): Promise<string> {
     const hash = Buffer.from(tx.hash()).toString("hex");
+    // A send whose answer was lost may have been taken, and a node refuses a copy of one that is
+    // already in a ledger (TRY_AGAIN_LATER, or ERROR for its used sequence number). So from the
+    // first lost answer on, no later one can say this was never sent: its hash is what to follow.
+    let unanswered = false;
     for (let i = 0; ; i++) {
-      // The same signed transaction again can only land once. With no answer at all it may have
-      // been taken, so its hash is what to follow.
       const reply = await server.sendTransaction(tx).catch(() => null);
       if (!reply) {
+        unanswered = true;
         if (i < 3) { await sleep(1_000); continue; }
         return hash;
       }
       if (reply.status === "PENDING" || reply.status === "DUPLICATE") return hash;
       // The node's queue is full or this account's last one isn't in a ledger yet: it took nothing.
       if (reply.status === "TRY_AGAIN_LATER" && i < 4) { await sleep(2_000); continue; }
+      if (unanswered) return hash;
+      // Asked more than once, and something between here and the node may have asked again too.
+      if (i > 0 && (await server.getTransaction(hash).then((r) => r.status !== "NOT_FOUND", () => true))) return hash;
       const why = reply.errorResult?.result?.type ?? reply.status;
       throw new NotSent(`refused by the network: ${why}`);
     }

@@ -5,7 +5,7 @@
 // of its own.
 import { StrKey } from "@stellar/stellar-sdk/base";
 import type { StellarVault } from "./deployment";
-import type { VaultOp } from "./ops";
+import { PAYMENT_MEMO, type VaultOp } from "./ops";
 import { readPayroll } from "./payrollMessage";
 
 export type RelayRefusal = { status: number; code: string; message: string };
@@ -21,6 +21,11 @@ export type PolicyContext = {
   exit?: string;
 };
 
+function isPaymentMemo(memo: Uint8Array): boolean {
+  const { start, length } = PAYMENT_MEMO;
+  return memo.length === length && [...start].every((c, i) => memo[i] === c.charCodeAt(0));
+}
+
 /** A cash out under this many units is refused (0.1 on mainnet; testnet takes any). */
 export const MIN_CASH_OUT = { mainnet: 1_000_000n, testnet: 1n } as const;
 
@@ -31,7 +36,9 @@ export function checkOp(op: VaultOp, ctx: PolicyContext): RelayRefusal | null {
     // The vault keeps these bytes for months at the relay's cost: one line a payment, and nothing more.
     return readPayroll(op.memo, op.payments.length) ? null : no("not_relayable", "That payroll’s messages don’t match its payments.");
   }
-  if (op.kind !== "unshield") return null; // which note, how much and to whom are private: the proof is all there is to check
+  // Which note, how much and to whom are private, so the proof is all there is to check. The
+  // message is kept like a payroll's, and every one Gloam makes is the same length (keys.ts seal).
+  if (op.kind !== "unshield") return isPaymentMemo(op.memo) ? null : no("not_relayable", "That isn’t a message Gloam makes.");
   const { vault } = ctx;
   if (!(Object.values(vault.assets) as string[]).includes(op.asset)) return no("not_relayable", "Gloam’s relay doesn’t send that asset.");
   if (ctx.exit !== undefined ? op.to !== ctx.exit : !StrKey.isValidEd25519PublicKey(op.to)) return no("bad_recipient", "Cash out to a Stellar address that starts with G.");

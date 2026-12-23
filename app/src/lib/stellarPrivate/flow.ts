@@ -397,24 +397,50 @@ export async function contractBalances(vault: StellarVault, symbol: SymbolName, 
 const TAKEN_BACK = "The sender took this payment back before it was secured. Nothing was received.";
 const LINK_USED = "This link was used before yours got there. Nothing was moved.";
 
+/** Refusals the vault's history is asked about before they are believed (relayServer.ts, relayPolicy.ts). */
+const DOUBTED = new Set(["relay_failed", "already_spent"]);
+
 /** How long a move whose answer was lost is looked for in the vault's history. */
 const LOOK_MS = 90_000;
 
-// A move whose answer was lost, or that failed, may still have landed: the vault's history says.
-// Its notes are spent and its own outputs are there: it landed (null when its transaction isn't
-// known). Spent by something else: it can never land. Still unspent at the end: say what happened.
+// A private account's payment is written down before it goes (request.proved), then sent and followed.
 async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { gone: string }): Promise<string | null> {
   const { keys, signal, progress } = request;
-  if (keys.address === null) await request.proved?.({ payment: outputs(op)[0] ?? null, nullifiers: op.nullifiers });
+  const own = keys.address === null;
+  if (own) await request.proved?.({ payment: outputs(op)[0] ?? null, nullifiers: op.nullifiers });
+  return landing(op, { own, securing, signal, progress, send: () => send(request, sign, op), history: () => snapshot(keys, signal) });
+}
+
+/**
+ * Send `op` and say what became of it. A move whose answer was lost, or that failed, may still have
+ * landed: the vault's history says. Its notes are spent and its own outputs are there: it landed
+ * (null when its transaction isn't known). Spent by something else: it can never land. Still
+ * unspent at the end: say what happened. Checked by scripts/selftest-stellar-claim-links.mts.
+ */
+export async function landing(op: VaultOp, o: {
+  send(): Promise<string>;
+  history(): Promise<Pick<History, "spent" | "withdrawals" | "events">>;
+  /** Sent by the relay for a private account, not by an older backup's own public one. */
+  own: boolean;
+  /** A received payment being secured, or a link claimed: what to say when its payer or someone else was faster. */
+  securing?: { gone: string };
+  signal: AbortSignal;
+  progress(label: string): void;
+  wait?(ms: number): Promise<void>;
+}): Promise<string | null> {
+  const { own, securing, signal } = o;
   try {
-    return await send(request, sign, op);
+    return await o.send();
   } catch (err) {
-    // Refused before it went out, or an older backup's own signed payment: as it was.
-    if (signal.aborted || err instanceof RelayRefused || (keys.address !== null && !securing)) throw err;
-    const look = keys.address === null && !(err instanceof ChainRejected);
-    if (look) progress("Checking whether it went through…");
+    // Refused before it went out, or an older backup's own signed payment: as it was. The relay's
+    // word that it couldn't send, or that the money has moved, is checked in the vault first:
+    // called unsent when it landed, a payment would be made twice.
+    const doubted = err instanceof RelayRefused && DOUBTED.has(err.code);
+    if (signal.aborted || (err instanceof RelayRefused && !doubted) || (!own && !securing)) throw err;
+    const look = own && !(err instanceof ChainRejected) && !doubted;
+    if (look) o.progress("Checking whether it went through…");
     for (const until = Date.now() + (look ? LOOK_MS : 0); ;) {
-      const history = await snapshot(keys, signal).catch(() => null);
+      const history = await o.history().catch(() => null);
       if (history && op.nullifiers.some(n => history.spent.has(n))) {
         const ours = op.kind === "unshield"
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
@@ -424,7 +450,7 @@ async function settled(request: Request, sign: SignTrust | null, op: VaultOp, se
         throw new ChainRejected("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
       }
       if (Date.now() >= until || signal.aborted) throw err;
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await (o.wait?.(5000) ?? new Promise(resolve => setTimeout(resolve, 5000)));
     }
   }
 }
