@@ -24,6 +24,8 @@ export type NoteStore = {
   list: () => Promise<PhoneNote[]>;
   /** Adds notes not held yet (by chain and commitment); returns how many were new. */
   add: (notes: PhoneNote[]) => Promise<number>;
+  /** Atomically record one confirmed payment in stores supporting grouped writes. */
+  settlePayment?: (input: string, sent: PhoneNote, change: PhoneNote | null) => Promise<void>;
   update: (id: string, patch: Partial<PhoneNote>) => Promise<void>;
   remove: (id: string) => Promise<void>;
 };
@@ -87,6 +89,25 @@ export function createNoteStore(account: string, keys: KeyStore = deviceKeys, bl
           changed = true;
         }
         if (changed) await write(held);
+      }),
+    settlePayment: (input, sent, change) =>
+      serial(async () => {
+        const held = await read();
+        const find = (commitment: string) => held.find(n =>
+          n.chainId === sent.chainId && n.pool.toLowerCase() === sent.pool.toLowerCase()
+          && n.commitment.toLowerCase() === commitment.toLowerCase());
+        const original = find(input);
+        if (!original) throw Error('The payment input is missing from this phone.');
+        original.status = 'recovered';
+        if (change) {
+          const own = find(change.commitment);
+          if (own) {
+            own.sweepPending = false;
+            if (sent.txHash) own.txHash = sent.txHash;
+          } else held.unshift(change);
+        }
+        if (!find(sent.commitment)) held.unshift(sent);
+        await write(held);
       }),
     update: (id, patch) =>
       serial(async () => {

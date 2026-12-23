@@ -126,16 +126,21 @@ export function nativePayments(c: Channel, ports: NativePorts) {
         ),
       );
   }
-  async function send(recipient: string, units: string) {
-    return exclusive(async () => {
-      if ((await pending()).length) throw Error('Finish the saved payment before starting another');
-      const details = review(recipient, units);
+  // A review is single-use and bound to its original amount, recipient,
+  // wallet and expiry. A cancelled review cannot be reused by a later tap.
+  function prepare(recipient: string, units: string) {
+    c.check();
+    const details = review(recipient, units);
+    let decide!: (send: boolean) => void;
+    const decision = new Promise<boolean>(resolve => { decide = resolve; });
+    let approved = false;
+    let used = false;
+    const planned = (async () => {
       const { notes } = await readMirror(c, ports);
       const { net, client, engine } = ports;
       // readMirror already checked commitment and spent state at a pinned
       // block. Only that snapshot may supply inputs for this one plan.
       const available = new Set(notes.map(n => n.id));
-      let approved = false;
       const prepared = await planPrivateSend({
         notes,
         net,
@@ -144,7 +149,19 @@ export function nativePayments(c: Channel, ports: NativePorts) {
         to: recipient,
         owner: owner as Address,
         client,
-        engine,
+        // Keep the first proof local while the user reviews. Nothing reaches
+        // dryRun, the biometric prompt, the journal, or the relay on preview.
+        engine: {
+          ...engine,
+          proveSend: async (...args) => {
+            c.check();
+            const proof = await engine.proveSend(...args);
+            if (!(await decision)) throw Error('Payment cancelled');
+            c.check();
+            requestId(details);
+            return proof;
+          },
+        },
         spent: async (_, candidates) => new Set(candidates.filter(n => !available.has(n.id)).map(n => n.id)),
         confirmPrepared: async parts => {
           if (!parts.length || parts.some(p => p.payee.tag !== recipient || !available.has(p.spends.id)) ||
@@ -161,14 +178,46 @@ export function nativePayments(c: Channel, ports: NativePorts) {
         : { ...prepared, runId: hex(randomBytes(16)), parts: [prepared] };
       c.check();
       requestId(details);
+      return plan;
+    })().then(plan => ({ plan }), (error: unknown) => ({ error }));
+
+    function cancel() {
+      if (used) return;
+      used = true;
+      decide(false);
+    }
+
+    const confirm = () => exclusive(async () => {
+      if (used) throw Error('Review the payment again');
+      used = true;
+      try {
+        c.check();
+        requestId(details);
+        if ((await pending()).length) throw Error('Finish the saved payment before starting another');
+        decide(true);
+      } catch (error) {
+        decide(false);
+        throw error;
+      }
+      const result = await planned;
+      if ('error' in result) throw result.error;
+      const { plan } = result;
+      c.check();
+      requestId(details);
       const current = await readMirror(c, ports);
       if (!plan.parts.every((p) => current.notes.some((n) => n.id === p.spends.id)))
         throw Error('Balance changed');
       const id = await c.withMirror((keys, backup) =>
-        savePayment(plan, journal, { keys, backup, store, client }),
+        savePayment(plan, journal, { keys, backup, store, client: ports.client }),
       );
       return run(id, details);
     });
+    return { confirm, cancel };
+  }
+  async function send(recipient: string, units: string) {
+    if (busy) throw Error('A payment is in progress');
+    if ((await pending()).length) throw Error('Finish the saved payment before starting another');
+    return prepare(recipient, units).confirm();
   }
   async function resume(id: string) {
     return exclusive(async () => {
@@ -187,5 +236,5 @@ export function nativePayments(c: Channel, ports: NativePorts) {
       .filter((r) => !r.cancelled && r.parts.some((p) => p.state !== 'landed' || !p.finalized || p.memoPending))
       .map((r) => ({ id: r.id, recipient: r.recipientTag, units: r.totalWei }));
   }
-  return { send, resume, pending, localEvents };
+  return { prepare, send, resume, pending, localEvents };
 }

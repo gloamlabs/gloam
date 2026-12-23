@@ -560,7 +560,8 @@ export async function postMemo(relay: RelayServer, body: { chainId: number; paym
       return await relay.post({ action: 'memo', ...body });
     } catch (e) {
       if (!(e instanceof RelayError && e.code === 'not_seen') || attempt >= 5) throw e;
-      await sleep(3_000);
+      // Retry only explicit not_seen responses. Keep the 12 s horizon.
+      await sleep([250, 1_250, 3_500, 7_000][attempt - 1]);
     }
   }
 }

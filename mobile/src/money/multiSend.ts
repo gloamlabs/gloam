@@ -128,8 +128,8 @@ export async function endSavedPayment(store: PaymentRunStore, id: string, kind: 
 }
 
 /** A node can be a block or two behind the one that had the receipt: how often to look again, and how long between. */
-const SETTLE_TRIES = 8;
-const SETTLE_WAIT_MS = 1_500;
+// Same 10.5 second window for a lagging node, but catch a one-block delay early.
+const SETTLE_WAITS = [250, 500, 1_000, 1_500, 2_000, 2_250, 3_000];
 
 export async function resumeSavedPayment(store: PaymentRunStore, id: string, deps: SpendDeps, currentAccount: () => string | null, progress?: (landed: number, count: number) => void): Promise<PaymentRunView> {
   mustSend();
@@ -144,16 +144,23 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
   const assertAccount = () => { if (currentAccount()?.toLowerCase() !== store.account) throw new Error('The active account changed.'); };
   const changeNote = (r: PaymentRun, p: PaymentPartState) => keepNote(p.change, netFor(r), changeId(r, p), r.account as Address, r.createdAt, { sweepPending: true });
   const memoBudget = { remaining: MEMO_HISTORY_RANGES }; // Shared across all parts in this explicit resume.
+  // The relay hash starts a read, never a second submission. Reuse that
+  // read only in this resume and only after the journal has saved the hash.
+  const wait = (r: PaymentRun, hash: Hex) =>
+    client(r).waitForTransactionReceipt({ hash, timeout: 60_000 }).catch(() => null);
+  let inflight: { hash: Hex; receipt: ReturnType<typeof wait> } | undefined;
   const run = await resumePaymentRun(store, id, {
     currentAccount,
     observe: async (r, p) => {
       if (!p.hash || p.state !== 'uncertain') return observePayment(client(r), r, p);
-      const receipt = await client(r).waitForTransactionReceipt({ hash: p.hash, timeout: 60_000 }).catch(() => null);
+      const receipt = await (inflight?.hash === p.hash ? inflight.receipt : wait(r, p.hash));
+      inflight = undefined;
+      assertAccount();
       for (let tries = 1; ; tries++) {
         const seen = await observePayment(client(r), r, p);
         // Confirmed, but this read came from a node that hasn't caught up: look again before calling it unsettled.
-        if (!receipt || (seen !== 'pending' && seen !== 'missing') || tries >= SETTLE_TRIES) return seen;
-        await sleep(SETTLE_WAIT_MS); assertAccount();
+        if (!receipt || (seen !== 'pending' && seen !== 'missing') || tries > SETTLE_WAITS.length) return seen;
+        await sleep(SETTLE_WAITS[tries - 1]); assertAccount();
       }
     },
     // A balance paid out whole leaves no change to keep.
@@ -161,22 +168,34 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
     submit: async (r, p) => {
       assertAccount();
       const result = await relay.post(p.relay);
-      // Save the hash in the journal before waiting; observe does the waiting below.
+      // A failed read cannot hide the hash from the journal.
+      if (/^0x[0-9a-f]{64}$/i.test(result.hash)) {
+        inflight = { hash: result.hash, receipt: Promise.resolve().then(() => {
+          assertAccount();
+          return wait(r, result.hash);
+        }).catch(() => null) };
+      }
       return { hash: result.hash, ...(result.memoTicket ? { memoTicket: result.memoTicket } : {}) };
     },
     refused: e => !maybeSent(e),
     progress,
     finalize: async (r, p) => {
       assertAccount();
+      const index = r.parts.findIndex(x => x.input.nullifier === p.input.nullifier);
+      const sent: PhoneNote = keepNote(p.payment, netFor(r), `pay-${r.id}-${index}`, r.account as Address, r.createdAt,
+        { status: 'recovered', sent: { kind: 'out', to: r.recipient.startsWith('@') ? r.recipient : (r.recipientTag ?? r.recipient) }, ...(p.hash ? { txHash: p.hash } : {}),
+          ...(r.parts.length > 1 ? { part: { id: r.id.slice(0, 8), index: index + 1, count: r.parts.length } } : {}) });
+      if (deps.store.settlePayment) {
+        const change = BigInt(p.change.amountWei) > 0n
+          ? { ...changeNote(r, p), sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }
+          : null;
+        return deps.store.settlePayment(p.input.commitment, sent, change);
+      }
       const notes = await deps.store.list();
       const input = notes.find(n => n.chainId === r.chainId && n.commitment.toLowerCase() === p.input.commitment.toLowerCase());
       if (!input) throw new Error('The payment input is missing from this phone.');
       await markNote(deps.store, input, { status: 'recovered' }); assertAccount();
       if (BigInt(p.change.amountWei) > 0n) { await markNote(deps.store, changeNote(r, p), { sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }); assertAccount(); }
-      const index = r.parts.findIndex(x => x.input.nullifier === p.input.nullifier);
-      const sent: PhoneNote = keepNote(p.payment, netFor(r), `pay-${r.id}-${index}`, r.account as Address, r.createdAt,
-        { status: 'recovered', sent: { kind: 'out', to: r.recipient.startsWith('@') ? r.recipient : (r.recipientTag ?? r.recipient) }, ...(p.hash ? { txHash: p.hash } : {}),
-          ...(r.parts.length > 1 ? { part: { id: r.id.slice(0, 8), index: index + 1, count: r.parts.length } } : {}) });
       await deps.store.add([sent]);
     },
     deliverMemo: async (r, p, save) => {
@@ -197,7 +216,9 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       // Recover a lost relay reply from the exact encrypted memo, not just its payment id.
       const net = netFor(r);
       if (!net.memo) throw new Error('Payment notifications are unavailable on this network.');
-      if (await scanMemoHistory(c, { board: net.memo.address, commitment: p.payment.commitment,
+      // memo-start is persisted before the first post. Only a resumed part
+      // could have lost a reply, so only it needs a historical log scan.
+      if (p.memoFromBlock !== undefined && await scanMemoHistory(c, { board: net.memo.address, commitment: p.payment.commitment,
         memo: p.memo, from, tip, checkpoint: p.memoScan }, memoBudget, assertAccount, save)) return;
       assertAccount();
       const reply = await postMemo(relay, { chainId: r.chainId, paymentCommitment: p.payment.commitment, memo: p.memo, ...(p.memoTicket ? { ticket: p.memoTicket } : {}) }, deps.sleep);

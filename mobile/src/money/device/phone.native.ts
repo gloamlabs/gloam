@@ -175,6 +175,7 @@ export function openNativeTestWallet(c: Channel, ports: Omit<NativePorts, 'confi
   }
   return {
     localEvents: payments.localEvents,
+    prepare: payments.prepare,
     send: payments.send,
     resume: payments.resume,
     pending: payments.pending,

@@ -329,20 +329,33 @@ try {
     const localPhone = memoryStore();
     let unlocked = false;
     let device = await phone();
+    let prompts = 0;
     const create = () => nativePayments(device, {
       ...reader, engine, relay: deps.relay!, ...localPhone,
-      confirm: async r => unlocked && r.recipient === recipient.tag,
+      confirm: async r => { prompts++; return unlocked && r.recipient === recipient.tag; },
     });
     let wallet = create();
     await assert.rejects(readMirror(device,{...reader,net:{...net,chainId:8453}}), /Wrong native test vault/);
     await assert.rejects(readMirror(device,{...reader,net:{...net,pool:USDC}}), /Wrong native test vault/);
     await assert.rejects(readMirror(device,{...reader,openNote:async()=>({commitment:toHex(0n,{size:32}),nullifier:toHex(0n,{size:32})})}),/does not match/);
     assert.equal((await readMirror(device, reader)).units, '7000000');
+    const draft = wallet.prepare(recipient.tag, '100000');
+    const until = Date.now() + 30000;
+    while (!timings.some(t => t.kind === 'transfer') && Date.now() < until) await new Promise(r => setTimeout(r, 20));
+    assert.ok(timings.some(t => t.kind === 'transfer'));
+    assert.equal(prompts, 0, 'review did not prompt or submit');
+    assert.equal(transfers, 0);
+    assert.equal((await wallet.pending()).length, 0);
+    draft.cancel();
+    await assert.rejects(draft.confirm(), /Review/);
     await assert.rejects(wallet.send(recipient.tag, '6000000'), /cancelled/);
     assert.equal(transfers, 0);
     assert.equal((await wallet.pending()).length, 0);
     unlocked = true;
-    await assert.rejects(wallet.send(recipient.tag, '6000000'), /Injected lost transfer reply/);
+    const split = wallet.prepare(recipient.tag, '6000000');
+    await assert.rejects(split.confirm(), /Injected lost transfer reply/);
+    await assert.rejects(split.confirm(), /Review/);
+    assert.equal(prompts, 2);
     assert.equal(transfers, 1);
     device.close();
     device = await phone();

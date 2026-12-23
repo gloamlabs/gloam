@@ -135,13 +135,16 @@ function Home() {
     Keyboard.dismiss();
     notice('');
     try {
-      setOrder(pending ? savedReview(pending) : paymentReview(recipient, amount, state.units));
+      const next = pending ? savedReview(pending) : paymentReview(recipient, amount, state.units);
+      lab.current.prepare(next);
+      setOrder(next);
       show('review');
     } catch (e) {
       notice(e instanceof Error ? e.message : 'Check your payment details.');
     }
   }
   function cancel() {
+    lab.current?.discard();
     Keyboard.dismiss();
     notice('');
     expand(false);

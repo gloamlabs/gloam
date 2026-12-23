@@ -96,6 +96,24 @@ await test('complete run is idempotent and retains the exact inputs', async () =
   assert.deepEqual(w.sent, ['note-0', 'note-1']);
   assert.deepEqual(w.finalized, ['note-0', 'note-1']);
 });
+await test('proof and backup overlap but neither alone authorizes a send', async () => {
+  const w = world(); const r = await w.store.create(input());
+  let opening = false;
+  const read = w.store.proofOf;
+  w.store.proofOf = async (run, index) => {
+    opening = true;
+    return read(run, index);
+  };
+  w.deps.backUp = async () => {
+    await Promise.resolve();
+    assert.equal(opening, true);
+    assert.equal(w.sent.length, 0);
+    throw Error('backup stopped');
+  };
+  await assert.rejects(resumePaymentRun(w.store, r.id, w.deps), /backup stopped/);
+  assert.equal(w.sent.length, 0);
+  assert.equal((await w.store.list())[0].parts[0].state, 'ready');
+});
 await test('backup or durable-write failure never reaches submission', async () => {
   for (const kind of ['backup', 'write']) {
     const w = world(); const r = await w.store.create(input());
