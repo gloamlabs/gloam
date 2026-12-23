@@ -3,9 +3,9 @@
  *
  * This browser keeps an encrypted copy of its private balance (the notes it
  * can spend, plus its receive keys) on Gloam's server, with the payment codes
- * only it may hold: sent codes whose money has not moved (Sent links) and
- * payroll runs with a payment that may still land. The key comes from one
- * of two places:
+ * only it may hold: sent codes whose money has not moved (Sent links, and
+ * Stellar's claim links) and payroll runs with a payment that may still land.
+ * Saved addresses go along. The key comes from one of two places:
  *  - a wallet signature over a fixed message. A browser wallet signs the same
  *    message the same way every time, so the same wallet always rebuilds the
  *    same key. Checked by signing twice when recovery is turned on.
@@ -40,10 +40,14 @@ import type { PayrollBatch } from "./payroll";
 import { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } from "./payrollStore";
 import { RECEIVE_IDENTITY_EVENT, exportReceiveKeys, importReceiveKeys, receiveKeyIds } from "./receiveTag";
 import { NEWER_KEY, VERSION1_SAVES_UNTIL } from "./recoveryEnd";
+import { ADDRESSES_SAVED_EVENT, addressesForBackup, restoreAddresses, type SavedAddress } from "./savedAddresses";
 import type { SentLink } from "./sentLinks";
 import { openSentLinks, restoreSentLinks, subscribeSentLinks } from "./sentLinksStore";
 import { SOLANA_CODES_SAVED_EVENT, codesForBackup, restoreCodes, type SolanaCodeEntry } from "./solanaRings/gloamCodes";
+import { OWNER_CODES_SAVED_EVENT, type OwnerCodeEntry } from "./ownerCodes";
 import type { LocalNote } from "./shield";
+import { STELLAR_CODES } from "./stellarPrivate/gloamCodes";
+import { STELLAR_LINKS_SAVED_EVENT, restoreStellarLinks, stellarLinksForBackup, type CarriedLink } from "./stellarPrivate/linkBackup";
 
 /**
  * Version 1 of the wallet message. Backups on mainnet are keyed to these exact
@@ -470,7 +474,18 @@ type Payload = {
    * which Turnkey keeps, and nothing Turnkey could open may carry these.
    */
   solana?: SolanaCodeEntry[];
+  /**
+   * Stellar, where signing in opens the private account again: its claim links that may
+   * still hold money and, under the rule above, a Gloam wallet's backup code. Left out
+   * when there is nothing, and never needed to read the rest (a phone keeps it as it is).
+   */
+  stellar?: { links?: CarriedLink[]; codes?: OwnerCodeEntry[] };
+  /** Saved addresses (lib/savedAddresses). A convenience: left out when they would crowd the backup. */
+  addresses?: SavedAddress[];
 };
+
+/** The most a backup may weigh, as text before sealing, and still take saved addresses along: the server refuses 600,000 sealed. */
+const ROOM_FOR_ADDRESSES = 300_000;
 
 function spendable(n: LocalNote): boolean {
   return n.status !== "recovered" && Boolean(n.secret) && n.secret !== "0x" && !n.id.startsWith("pay-");
@@ -518,7 +533,9 @@ async function collect(source?: RecoverySource): Promise<Payload> {
   await readNotesNow();
   // A save replaces the backup, so an empty list from notes that didn't open must never be one.
   if (!(await storedNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
-  return {
+  const links = await stellarLinksForBackup();
+  const codes = source === "passkey" ? await STELLAR_CODES.forBackup() : [];
+  const payload: Payload = {
     v: 1,
     savedAt: Date.now(),
     notes: getAllNotes().filter(spendable),
@@ -526,7 +543,11 @@ async function collect(source?: RecoverySource): Promise<Payload> {
     links: await openSentLinks(),
     payroll: await pendingPayrollRuns(),
     ...(source === "passkey" ? { solana: await codesForBackup() } : {}),
+    ...(links.length || codes.length ? { stellar: { ...(links.length ? { links } : {}), ...(codes.length ? { codes } : {}) } } : {}),
   };
+  const addresses = await addressesForBackup();
+  if (addresses.length && JSON.stringify(payload).length + JSON.stringify(addresses).length <= ROOM_FOR_ADDRESSES) payload.addresses = addresses;
+  return payload;
 }
 
 /** What a save holds, leaving out when it was made: the same unless something changed. */
@@ -611,6 +632,9 @@ async function mergePayload(p: Payload, owner?: string | null): Promise<number> 
   await restorePayrollRuns(p.payroll, owner);
   // Never over a code kept here: the person saved that one. A failure never holds up the notes; the next pull tries again.
   await restoreCodes(p.solana).catch(() => {});
+  await STELLAR_CODES.restore(p.stellar?.codes).catch(() => {});
+  await restoreStellarLinks(p.stellar?.links).catch(() => {});
+  await restoreAddresses(p.addresses).catch(() => {});
   return added;
 }
 
@@ -1236,17 +1260,22 @@ export async function pullBackup({ force = false }: { force?: boolean } = {}): P
 /**
  * Whether `backup` already holds everything `here` would save: every note (or
  * this browser has seen it spent), every receive key, every open sent code,
- * every payroll run and every Gloam account backup code it carries.
+ * every payroll run and every Gloam account backup code it carries. Saved
+ * addresses don't count: two browsers may rightly keep different ones, and
+ * would save over each other for ever.
  */
 function holdsAll(backup: Payload, here: Payload): boolean {
   if (!carriedOver(here, backup)) return false;
   const codes = new Set((backup.links ?? []).map((l) => l.code));
   const runs = new Set((backup.payroll ?? []).map((b) => b.id));
   const solana = new Set((backup.solana ?? []).map((e) => `${e.owner}:${e.secret}`));
+  const stellar = new Set([...(backup.stellar?.links ?? []).map((l) => l.id), ...(backup.stellar?.codes ?? []).map((e) => e.owner)]);
   return (
     (here.links ?? []).every((l) => codes.has(l.code)) &&
     (here.payroll ?? []).every((b) => runs.has(b.id)) &&
-    (here.solana ?? []).every((e) => solana.has(`${e.owner}:${e.secret}`))
+    (here.solana ?? []).every((e) => solana.has(`${e.owner}:${e.secret}`)) &&
+    (here.stellar?.links ?? []).every((l) => stellar.has(l.id)) &&
+    (here.stellar?.codes ?? []).every((e) => stellar.has(e.owner))
   );
 }
 
@@ -1299,6 +1328,7 @@ export function startRecoverySync() {
   window.addEventListener(PAYROLL_SAVED_EVENT, schedule);
   window.addEventListener(RECEIVE_IDENTITY_EVENT, schedule);
   window.addEventListener(SOLANA_CODES_SAVED_EVENT, schedule);
+  for (const e of [OWNER_CODES_SAVED_EVENT, STELLAR_LINKS_SAVED_EVENT, ADDRESSES_SAVED_EVENT]) window.addEventListener(e, schedule);
   window.addEventListener("online", resume);
   window.addEventListener("focus", resume);
   // Another tab moved the backup or turned recovery off: follow it, so this tab

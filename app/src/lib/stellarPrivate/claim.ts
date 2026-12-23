@@ -75,6 +75,18 @@ export function standing(l: SentLink, vault: StellarVault, history: History, now
   return { at: incoming.length ? "waiting" : "used", notes: incoming };
 }
 
+/**
+ * A link that reads as not paid, with any payment this browser doesn't know of: the same person's
+ * other device may have finished it (linkBackup.ts). Found by opening the link, as whoever claims it
+ * does, so it is asked only before one is called not paid or paid again.
+ */
+export async function withFound(l: SentLink, vault: StellarVault, history: History, signal?: AbortSignal): Promise<SentLink> {
+  const { activity } = await linkAccount(secretOf(l), vault).replayAsync(history, signal);
+  const known = new Set(l.tries.map((t) => t.payment));
+  const found = activity.flatMap((a) => (a.label === "Received" && a.record && !known.has(String(a.record[1])) ? [String(a.record[1])] : []));
+  return found.length ? { ...l, tries: [...l.tries, ...found.map((payment) => ({ payment, nullifiers: [], at: l.createdAt }))] } : l;
+}
+
 /** The link as the vault says it is: a payment that landed after all, one that was claimed, or one taken back. */
 export function settledLink(l: SentLink, at: Standing["at"], history: History): SentLink {
   if (at === "waiting") return l.state === "paid" ? l : { ...l, state: "paid" };

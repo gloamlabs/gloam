@@ -761,7 +761,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const links = useMemo<StellarLinksEngine | null>(() => {
     const o = open;
     if (!o || !vault) return null;
-    const load = () => Promise.all([import("@/lib/stellarPrivate/claim"), import("@/lib/stellarPrivate/sentLinks").then(async (s) => ({ ...s, store: await s.sentLinksStore(o.keys) })), parts().then(([flow]) => flow)]);
+    const load = () => Promise.all([import("@/lib/stellarPrivate/claim"), Promise.all([import("@/lib/stellarPrivate/sentLinks"), import("@/lib/stellarPrivate/linkBackup")]).then(async ([s, b]) => ({ ...s, store: await b.linksStore(o.keys) })), parts().then(([flow]) => flow)]);
     /** One payer at a time across tabs, as payroll is. */
     const paying = async (l: () => Promise<SentLink>) => {
       const done = await run("link", [PROOF, "Sending privately", WAIT], async (step, name) => {
@@ -781,8 +781,9 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       make: (what) => paying(async () => (await load())[0].newLink(vault, what)),
       finish: (l) => paying(async () => {
         const [c, { store }, flow] = await load();
-        const now = (await store.load()).find((x) => x.id === l.id) ?? l;
-        const at = c.standing(now, vault, await flow.vaultHistory(o.keys, o.stop.signal), Date.now()).at;
+        const history = await flow.vaultHistory(o.keys, o.stop.signal);
+        const now = await c.withFound((await store.load()).find((x) => x.id === l.id) ?? l, vault, history, o.stop.signal);
+        const at = c.standing(now, vault, history, Date.now()).at;
         if (at === "not paid") return now;
         const { WalletError } = await import("@/lib/stellarWallet");
         throw new WalletError(at === "checking" ? "The last payment may still land. Look again in a few minutes." : "This link was paid after all. Nothing was sent now.");
@@ -798,9 +799,11 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
             out.push({ link: l, at: l.state === "used" ? "used" : "unknown" });
             continue;
           }
-          const { at } = c.standing(l, vault, history, Date.now());
-          const link = c.settledLink(l, at, history);
-          if (link !== l) await store.edit(l.id, (x) => c.settledLink(x, at, history)).catch(() => {});
+          let { at } = c.standing(l, vault, history, Date.now());
+          const all = at === "not paid" ? await c.withFound(l, vault, history, o.stop.signal) : l;
+          if (all !== l) at = c.standing(all, vault, history, Date.now()).at;
+          const link = c.settledLink(all, at, history);
+          if (link !== l) await store.edit(l.id, (x) => c.settledLink({ ...x, tries: link.tries }, at, history)).catch(() => {});
           out.push({ link, at });
         }
         return out;
@@ -821,7 +824,9 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
         // Never while another tab may be paying it, and never one that was paid.
         await oneTab(o.keys, async () => {
           const now = (await store.load()).find((x) => x.id === l.id);
-          if (now && c.standing(now, vault, await flow.vaultHistory(o.keys, o.stop.signal), Date.now()).at === "not paid") await store.remove(l.id);
+          if (!now) return;
+          const history = await flow.vaultHistory(o.keys, o.stop.signal);
+          if (c.standing(await c.withFound(now, vault, history, o.stop.signal), vault, history, Date.now()).at === "not paid") await store.remove(l.id);
         });
       },
     };

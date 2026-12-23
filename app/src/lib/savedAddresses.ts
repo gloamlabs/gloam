@@ -5,10 +5,12 @@
  * account is never offered for a cash out, nor an Ethereum address on
  * Starknet, where the money would be lost.
  *
- * Kept for the signed-in account in this browser only, sealed under its data
- * key (lib/noteVault) as its notes are: who someone pays is as private as what
- * they hold. With no account bound there is no store, and nothing is offered
- * to save.
+ * Kept for the signed-in account in this browser, sealed under its data key
+ * (lib/noteVault) as its notes are: who someone pays is as private as what
+ * they hold. The recovery backup carries them, sealed too, when it is on
+ * (lib/recovery): a restore adds the ones this browser lacks, never one it
+ * removed. With no account bound there is no store, and nothing is offered to
+ * save.
  */
 import { isAddress } from "viem";
 import { accountShown, scopedKey } from "./accountSlot";
@@ -83,10 +85,55 @@ export function savedAddressStore(key: string, cipher: RunCipher, storage?: RunS
   };
 }
 
+/** Fired after the list changes, so a recovery backup takes it in. */
+export const ADDRESSES_SAVED_EVENT = "gloam:addresses-saved";
+const CIPHER: RunCipher = { seal: sealJson, open: openJsonStrict<string> };
+const KEY = "gloam.saved-addresses.v1";
+
+/** What was removed here, and when: a backup that still has it doesn't bring it back. */
+type Removed = { id: string; createdAt: number };
+const isRemoved = (v: unknown): v is Removed => typeof (v as Removed | null)?.id === "string" && Number.isSafeInteger((v as Removed).createdAt);
+const removedList = (key: string) =>
+  sealedList<Removed>({ key: `${key}.removed`, cipher: CIPHER, domain: `${key}.removed\n`, isItem: isRemoved, keep: () => false, keepOthers: 100 });
+
 /** The signed-in account's saved addresses, or null while there is no account. */
 export function savedAddresses() {
-  const key = accountShown() ? scopedKey("gloam.saved-addresses.v1") : null;
-  return key ? savedAddressStore(key, { seal: sealJson, open: openJsonStrict<string> }) : null;
+  const key = accountShown() ? scopedKey(KEY) : null;
+  if (!key) return null;
+  const store = savedAddressStore(key, CIPHER);
+  const changed = () => void window.dispatchEvent(new Event(ADDRESSES_SAVED_EVENT));
+  return {
+    load: store.load,
+    save: (...what: Parameters<typeof store.save>) => store.save(...what).then(changed),
+    remove: async (saved: SavedAddress) => {
+      await removedList(key).save({ id: saved.id, createdAt: Date.now() }).catch(() => {});
+      await store.remove(saved);
+      changed();
+    },
+  };
+}
+
+/** What the recovery backup carries. */
+export async function addressesForBackup(): Promise<SavedAddress[]> {
+  const key = typeof window === "undefined" ? null : scopedKey(KEY);
+  return key ? savedAddressStore(key, CIPHER).load() : [];
+}
+
+/** Take in the addresses a backup carried: never over one here, one removed here since, or past the most kept. */
+export async function restoreAddresses(entries: readonly unknown[] | undefined): Promise<void> {
+  const key = typeof window === "undefined" ? null : scopedKey(KEY);
+  if (!key || !Array.isArray(entries) || !entries.length) return;
+  const store = savedAddressStore(key, CIPHER);
+  const removed = new Map((await removedList(key).load()).map((r) => [r.id, r.createdAt]));
+  for (const e of [...entries].reverse()) {
+    if (!isSaved(e) || (removed.get(e.id) ?? 0) >= e.createdAt) continue;
+    const here = await store.load();
+    if (here.some((s) => s.id === e.id)) continue;
+    // The same name on another address here: this one gets a number, so the two can't be mixed up.
+    let name = e.name;
+    for (let i = 2; nameProblem(name, here, e.kind, e.to) && i < 99; i++) name = `${e.name.slice(0, MAX_NAME - 3)} ${i}`;
+    await store.save(e.kind, e.to, name, e.createdAt).catch(() => {});
+  }
 }
 
 /**

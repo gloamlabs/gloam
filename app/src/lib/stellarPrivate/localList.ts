@@ -11,7 +11,7 @@ import type { Keys } from "./keys";
 export type ListAccount = Pick<Keys, "tag" | "localKey" | "vault">;
 
 /** What names an account here: the check its private address ends with, as a number (payrollStore.ts does the same). */
-const accountId = (keys: Pick<Keys, "tag">) => "0x" + keys.tag.slice(keys.tag.lastIndexOf(".") + 1);
+export const accountId = (keys: Pick<Keys, "tag">) => "0x" + keys.tag.slice(keys.tag.lastIndexOf(".") + 1);
 
 export async function localList<T extends { id: string; createdAt: number }>(
   keys: ListAccount,

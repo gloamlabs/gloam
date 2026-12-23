@@ -228,7 +228,7 @@ function SentLinks({
         <h3 id="xlm-sent-links" className="text-[17px] text-foreground">
           Sent links
         </h3>
-        <p className="mt-0.5 text-[13px] leading-relaxed text-mute">Kept in this browser only. A link can be copied again or taken back from here, nowhere else.</p>
+        <p className="mt-0.5 text-[13px] leading-relaxed text-mute">Kept in this browser, and in your backup when it is on. Copy a link again or take it back from here.</p>
       </header>
       <ul className="divide-y divide-line border-t border-line">
         {shown.map(({ link: l, at: now }) => {

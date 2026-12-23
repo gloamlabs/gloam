@@ -15,6 +15,10 @@ import { openJson, sealJson } from "./noteVault";
 import { CODE_SECRET_BYTES, GloamRootError } from "./solanaRings/gloamRoot";
 
 const OWNER = /^0x[0-9a-f]{40}$/;
+/** Fired after a code is kept, so a recovery backup that carries it takes it in. */
+export const OWNER_CODES_SAVED_EVENT = "gloam:owner-codes-saved";
+/** One kept secret, as the backup carries it: the Gloam wallet and the secret in hex. */
+export type OwnerCodeEntry = { owner: string; secret: string };
 const SECRET_HEX = new RegExp(`^[0-9a-f]{${CODE_SECRET_BYTES * 2}}$`);
 
 /** The kept secrets in `value`, with anything malformed left out. */
@@ -63,6 +67,7 @@ export function ownerCodes(storeKey: string, unreadableKey: string, elsewhere?: 
       const all = await readAll();
       if (all[o]) return fromHex(all[o]);
       window.localStorage.setItem(writableKey(storeKey), await sealJson({ ...all, [o]: toHex(secret) }));
+      window.dispatchEvent(new Event(OWNER_CODES_SAVED_EVENT));
       return secret.slice();
     });
     writeQueue = run.catch(() => undefined);
@@ -90,5 +95,18 @@ export function ownerCodes(storeKey: string, unreadableKey: string, elsewhere?: 
     throw new GloamRootError("This browser holds another backup code for this account. Reload the page to open with it.", "badcode");
   }
 
-  return { kept, rootFor };
+  /** What a recovery backup carries: only one keyed by a passkey may (lib/recovery), since Turnkey can sign for a Gloam wallet. */
+  async function forBackup(): Promise<OwnerCodeEntry[]> {
+    await writeQueue;
+    return Object.entries(await readAll()).map(([owner, secret]) => ({ owner, secret }));
+  }
+
+  /** Take in the codes a backup carried, beside (never over) the ones kept here. */
+  async function restore(entries: readonly OwnerCodeEntry[] | undefined): Promise<void> {
+    if (!Array.isArray(entries)) return;
+    const codes = parseOwnerCodes(Object.fromEntries(entries.map((e) => [e?.owner, e?.secret])));
+    for (const [owner, secret] of Object.entries(codes)) (await keep(owner, fromHex(secret))).fill(0);
+  }
+
+  return { kept, rootFor, forBackup, restore };
 }
