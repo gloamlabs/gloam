@@ -16,20 +16,13 @@ import type { Hex } from "viem";
 import { packGroth16Proof, type Groth16Proof, type ProofSystem } from "@gloamtrade/sdk";
 import { getActiveNetwork } from "./networks";
 import { provePqInBrowser, provingPqNow } from "./pq/client";
-import {
-  assertShieldArtifacts,
-  assertTransferArtifacts,
-  assertUnshieldArtifacts,
-  activeCircuitArtifacts,
-} from "./circuitArtifacts";
+import { activeCircuitArtifacts } from "./circuitArtifacts";
+import { fetchPinned } from "./pq/artifacts";
 import { readDemo } from "./demoFlag";
 import { demoProve } from "./demo/proof";
 
 export { fieldToBytes32 } from "@gloamtrade/sdk";
 export type { Groth16Proof };
-
-// The network's key set decides the files, so read them at prove time (lib/circuitArtifacts).
-const files = () => activeCircuitArtifacts();
 
 let proving = 0;
 
@@ -55,14 +48,22 @@ async function pq(circuit: "shield" | "transfer" | "unshield", circomInput: Reco
 
 async function fullProve(
   circomInput: Record<string, string | string[]>,
-  wasm: string,
-  zkey: string
-): Promise<{ proofBytes: Hex; publicSignals: string[]; proof: Groth16Proof }> {
-  const snarkjs = await import("snarkjs");
+  circuit: "shield" | "transfer" | "unshield"
+): Promise<VaultProof> {
+  // Snapshot the key set once. Load both files and the library concurrently,
+  // then give snarkjs the exact bytes checked against the pins, never URLs.
+  const files = activeCircuitArtifacts();
+  const wasm = files[`${circuit}Wasm`];
+  const zkey = files[`${circuit}Zkey`];
   proving++;
-  let made: Awaited<ReturnType<typeof snarkjs.groth16.fullProve>>;
+  let made: Awaited<ReturnType<typeof import("snarkjs").groth16.fullProve>>;
   try {
-    made = await snarkjs.groth16.fullProve(circomInput, wasm, zkey);
+    const [snarkjs, witness, key] = await Promise.all([
+      import("snarkjs"),
+      fetchPinned(wasm.path, wasm.sha256),
+      fetchPinned(zkey.path, zkey.sha256),
+    ]);
+    made = await snarkjs.groth16.fullProve(circomInput, witness, key);
   } finally {
     proving--;
   }
@@ -81,8 +82,7 @@ export async function proveUnshieldInBrowser(
   if (proofSystemNow(opts) === "pq") return pq("unshield", circomInput);
   // Recording demo: no proof is built, it only takes as long as one.
   if (readDemo()) return demoProve(circomInput);
-  await assertUnshieldArtifacts();
-  return fullProve(circomInput, files().unshieldWasm.path, files().unshieldZkey.path);
+  return fullProve(circomInput, "unshield");
 }
 
 export async function proveTransferInBrowser(
@@ -91,8 +91,7 @@ export async function proveTransferInBrowser(
 ): Promise<VaultProof> {
   if (proofSystemNow(opts) === "pq") return pq("transfer", circomInput);
   if (readDemo()) return demoProve(circomInput);
-  await assertTransferArtifacts();
-  return fullProve(circomInput, files().transferWasm.path, files().transferZkey.path);
+  return fullProve(circomInput, "transfer");
 }
 
 /**
@@ -106,6 +105,5 @@ export async function proveShieldInBrowser(
 ): Promise<VaultProof> {
   if (proofSystemNow(opts) === "pq") return pq("shield", circomInput);
   if (readDemo()) return demoProve(circomInput, ["commitment", "amount", "asset"]);
-  await assertShieldArtifacts();
-  return fullProve(circomInput, files().shieldWasm.path, files().shieldZkey.path);
+  return fullProve(circomInput, "shield");
 }

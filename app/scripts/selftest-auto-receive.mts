@@ -412,7 +412,10 @@ await test("a payment sent from several of the payer's balances lands as one", a
   post(lone.commitment, await receive.encryptTicketForTag(lone.plain, myTag), 2131n);
   post(b.commitment, await receive.encryptTicketForTag(b.plain, myTag), 2132n);
   chain.head = 2140n;
-  const landed = await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
+  let saves = 0;
+  const off = vault.onNotesSaved(() => { saves++; });
+  const landed = await auto.receiveWaitingPayments(NET as never, ME, { client, force: true }).finally(off);
+  assert.equal(saves, 1, "the three verified notes are persisted together");
   assert.equal(landed.length, 2, "the two parts are one payment, the other payment its own");
   const one = landed.find((p) => p.part)!;
   assert.equal(one.label, "2.50 ETH", "the parts added up");

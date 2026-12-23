@@ -41,6 +41,7 @@ export class PqProveTimeoutError extends Error {
 function stopWorker(w: Worker, err: Error): void {
   if (worker !== w) return;
   worker = null;
+  warmed.clear(); // completed warm-ups belonged to the worker we just lost
   const jobs = [...waiting.values()];
   waiting.clear();
   w.terminate();
@@ -114,7 +115,7 @@ const warmed = new Map<PqCircuit, Promise<void>>();
 
 /**
  * Gets the worker ready to prove `circuits` before anyone asks for a proof: it
- * fetches and checks their files (about 1 MB each, the prover 150 KB, kept by
+ * fetches and checks their files (about 2 MB each, the prover 512 KB, kept by
  * the browser for a day) and starts the prover, so a flow's first proof starts
  * at once instead of after the downloads. Called when a screen that proves
  * opens. Nothing is proved and no input goes to the worker. Best effort: a

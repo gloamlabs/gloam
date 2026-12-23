@@ -41,7 +41,7 @@ import { fieldToHex, getPoseidon, hexToField } from "./poseidon";
 import { claimNetworkProblem } from "./paymentRequest";
 import { publicClientFor } from "./rhClient";
 import { dataKeyLocked, getAllNotes } from "./noteVault";
-import { isNativeAsset, saveLocalNote, type LocalNote } from "./shield";
+import { isNativeAsset, saveLocalNotes, type LocalNote } from "./shield";
 import { displayAmount } from "./amountShort";
 import { syncShieldTree } from "./treeSync";
 import { syncVaultState } from "./vaultState";
@@ -297,30 +297,30 @@ export async function receiveWaitingPayments(
       });
     }
 
-    // another tab may have saved some of these meanwhile: what is on disk now decides
-    const onDisk = new Set(
-      getAllNotes()
-        .filter((n) => n.chainId === net.chainId && n.pool.toLowerCase() === pool.toLowerCase())
-        .map((n) => n.commitment.toLowerCase())
-    );
-    const fresh = found.filter((f) => !onDisk.has(f.local.commitment.toLowerCase()));
-    if (fresh.length) {
-      keepStorage();
-      // where each sits in the vault, so it can be secured at once; the vault already
-      // said it holds each one, so a failed tree read only leaves the index for later
-      const tree = await syncShieldTree(client, net).catch(() => null);
-      for (const f of fresh) {
-        const idx = tree?.indexByCommitment.get(f.local.commitment.toLowerCase());
-        await saveLocalNote({
-          ...f.local,
-          id: receivedNoteId(f.local.commitment),
-          leafIndex: idx ?? undefined,
-          unfunded: false,
-        } as LocalNote);
+    // Recheck after the last network wait. A concurrent tab may have
+    // imported the same payment or a restore may have reset the scan.
+    const tree = found.length ? await syncShieldTree(client, net).catch(() => null) : null;
+    const current = () => receiveCursorEpoch() === epoch && cursorKey(net) === key && accountShown() && !dataKeyLocked();
+    if (!current()) return [];
+    const onDisk = new Set<string>();
+    if (found.length) {
+      for (const n of getAllNotes()) {
+        if (n.chainId === net.chainId && n.pool.toLowerCase() === pool.toLowerCase()) onDisk.add(n.commitment.toLowerCase());
       }
     }
+    const fresh = found.filter(f => !onDisk.has(f.local.commitment.toLowerCase()));
+    if (fresh.length) {
+      keepStorage();
+      await saveLocalNotes(fresh.map(({ local }) => ({
+        ...local,
+        id: receivedNoteId(local.commitment),
+        leafIndex: tree?.indexByCommitment.get(local.commitment.toLowerCase()),
+        unfunded: false,
+      })));
+      if (!current()) return [];
+    }
     // read up to here: the next pass starts from this block (unless a reset came meanwhile)
-    if (receiveCursorEpoch() === epoch) writeCursor(key, head);
+    writeCursor(key, head);
 
     // the parts of a payment from several balances, as one
     const landed: ReceivedPayment[] = groupReceivedParts(

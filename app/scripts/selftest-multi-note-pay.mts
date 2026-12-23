@@ -281,6 +281,30 @@ const landedOnce = (w: ReturnType<typeof world>) => [...w.chain.landedBy.values(
 
 // ---------------------------------------------------------------- the run
 
+await test("the path and spent check overlap, but no proof starts before both pass", async () => {
+  const w = world(dukes());
+  const paths = new Set<string>();
+  const checked = new Set<string>();
+  const deps = { ...w.deps };
+  deps.pathFor = async (note) => {
+    paths.add(note.nullifier!);
+    return w.deps.pathFor(note);
+  };
+  deps.isSpent = async (nf) => {
+    await Promise.resolve();
+    assert.ok(paths.has(nf));
+    checked.add(nf);
+    return w.deps.isSpent(nf);
+  };
+  deps.prepare = async (args) => {
+    assert.ok(checked.has(args.note.nullifier!));
+    return w.deps.prepare(args);
+  };
+  const end = await M.runMultiNotePayment(runFor(w, usd("550")), deps);
+  assert.ok(M.multiPayDone(end));
+  assert.equal(paths.size, 2);
+});
+
 await test("every part goes once, each from its own balance, and lands", async () => {
   const w = world(dukes());
   const end = await M.runMultiNotePayment(runFor(w, usd("550"), { partnerCode: "acme" }), w.deps);

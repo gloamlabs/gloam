@@ -23,11 +23,11 @@ export function useOpenGatedTokens(): ReadonlySet<string> {
 }
 
 /** The same, and whether every gated asset's limit is read: until it is, "Add takes nothing this wallet holds" isn't known. */
-export function useOpenGated(): { open: ReadonlySet<string>; read: boolean } {
+export function useOpenGated(active = true): { open: ReadonlySet<string>; read: boolean } {
   const { network } = useNetwork();
   const gated = useMemo(() => limitGatedAssetsFor(network.chainId), [network.chainId]);
   const pool = network.pool;
-  const enabled = gated.length > 0 && Boolean(pool) && isShieldDeployed();
+  const enabled = active && gated.length > 0 && Boolean(pool) && isShieldDeployed();
   const query = { enabled, refetchInterval: 60_000 };
   const { data: limitsOn } = useReadContract({
     address: pool ?? undefined,

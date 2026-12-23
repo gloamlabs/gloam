@@ -82,7 +82,7 @@ export function useWalletElsewhere({ address, on, nothingHere, watch = false }: 
     })),
   });
 
-  const { data: feed, isPlaceholderData: marketsPending } = useLiveMarkets();
+  const { data: feed, isPlaceholderData: marketsPending } = useLiveMarkets(enabled);
   const marked = reads.some((r) => r.data?.tokens.some((t) => t.raw > 0n && MARKED.has(t.address.toLowerCase())));
   const { marks, pending: marksPending } = useCoingeckoMarks(marked);
   if (!enabled) return null;

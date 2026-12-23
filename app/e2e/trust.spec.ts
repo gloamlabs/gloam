@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startDemo } from "./helpers";
+import { LOADED, settle, startDemo } from "./helpers";
 import { formatUsd, formatUsdCompact } from "../src/lib/markets";
 
 test("USD balances keep cents and small amounts", () => {
@@ -7,6 +7,19 @@ test("USD balances keep cents and small amounts", () => {
   expect(formatUsdCompact(10.01)).toBe("$10.01");
   expect(formatUsd(0.003)).toBe("<$0.01");
   expect(formatUsdCompact(Number.NaN)).toBe("Unavailable");
+});
+
+test("signed-out Home skips portfolio prices and vault reads", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route(/\/api\/(markets|token-marks|rpc\/\d+)(\?|$)/, async (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    await route.fulfill({ status: 503 });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/app", LOADED);
+  await expect(page.getByText(/to see your balance\./).first()).toBeVisible();
+  await settle(page);
+  expect(requests).toEqual([]);
 });
 
 for (const width of [375, 390]) {
