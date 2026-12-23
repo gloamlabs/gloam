@@ -15,7 +15,7 @@
  * that burn (cctpOutSolanaServer).
  */
 import { getAddressDecoder, getAddressEncoder, getProgramDerivedAddress, isAddress, type Address } from "@solana/kit";
-import { bytesToHex, hexToBytes } from "./cctp";
+import { bytesToHex, hexToBytes } from "../cctp";
 
 /** Circle's USDC on Solana mainnet, the classic token program and the associated token account program: public addresses, not secrets. */
 export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address; // ggignore
