@@ -79,13 +79,16 @@ export function useLocalShieldNotes(address?: string | null) {
   // the note store has been decrypted: `local` is every note this browser holds here
   const [unlocked, setUnlocked] = useState(false);
   const lastFocusSync = useRef(0);
-  // The network shown now, for async work to check it is still on the network it started on.
-  // Updated before the effects below run (effects run in order), so a sync started for the
-  // new network never sees the old key.
-  const shownKey = useRef(network.key);
+  // A request for a previous wallet can finish after a switch on the same chain.
+  const scope = useMemo(
+    () => ({ key: network.key, address, shownAccount }),
+    [network.key, address, shownAccount]
+  );
+  const shownScope = useRef<typeof scope | null>(scope);
   useEffect(() => {
-    shownKey.current = network.key;
-  }, [network.key]);
+    shownScope.current = scope;
+    return () => { shownScope.current = null; };
+  }, [scope]);
 
   // Read again on every network switch: the vault address can be the same on
   // the new network, so the address alone never triggers it.
@@ -102,14 +105,15 @@ export function useLocalShieldNotes(address?: string | null) {
     async (notes: LocalNote[], net: GloamNetwork) => {
       if (!net.pool) return;
       const any = await markSpentNotes(publicClientFor(net), notes, net, markSpentNote).catch(() => false);
-      if (any && shownKey.current === net.key) {
+      if (any && shownScope.current === scope) {
         setLocal(loadWalletNotes(address, net));
       }
     },
-    [address]
+    [address, scope]
   );
 
   const syncChain = useCallback(async () => {
+    if (shownScope.current !== scope) return;
     // Recording demo: the pretend wallet has no chain history to merge in.
     if (!address || !network.pool || readDemo()) {
       setChain([]);
@@ -122,7 +126,7 @@ export function useLocalShieldNotes(address?: string | null) {
     // switches while it runs; its results are only shown if it is still on it.
     const net = network;
     const pool = net.pool!;
-    const still = () => shownKey.current === net.key;
+    const still = () => shownScope.current === scope;
     setSyncing(true);
     try {
       const publicClient = publicClientFor(net);
@@ -173,6 +177,7 @@ export function useLocalShieldNotes(address?: string | null) {
       // settle them): an empty ETH inventory means none of them is left. Read
       // and applied on this sync's own network only, so a switch halfway
       // through can't apply another chain's empty inventory to this one's notes.
+      if (!ghostEthNotes(loadLocalNotes(address, net), net).length) return;
       try {
         const ethInPool = (await publicClient.readContract({
           address: pool,
@@ -193,7 +198,7 @@ export function useLocalShieldNotes(address?: string | null) {
       if (still()) setSyncing(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [address, reconcileSpent, network.key, settled, shownAccount]);
+  }, [address, reconcileSpent, network.key, settled, shownAccount, scope]);
 
   const refresh = useCallback(() => {
     refreshLocal();
@@ -219,7 +224,9 @@ export function useLocalShieldNotes(address?: string | null) {
 
   useEffect(() => {
     // Start on the next microtask so the effect body itself sets no state.
-    void Promise.resolve().then(() => syncChain());
+    let cancelled = false;
+    void Promise.resolve().then(() => { if (!cancelled) return syncChain(); });
+    return () => { cancelled = true; };
   }, [syncChain]);
 
   // Notes saved in this tab by something other than this hook (a restore from the
@@ -229,7 +236,11 @@ export function useLocalShieldNotes(address?: string | null) {
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key !== null && e.key === notesKey()) void syncFromDisk().then(refreshLocal);
+      if (e.key !== null && e.key === notesKey()) {
+        void syncFromDisk().then(() => {
+          if (shownScope.current === scope) refreshLocal();
+        });
+      }
     };
     const onFocus = () => {
       const now = Date.now();
@@ -260,7 +271,7 @@ export function useLocalShieldNotes(address?: string | null) {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh, refreshLocal]);
+  }, [refresh, refreshLocal, scope]);
 
   const demoLocal = demo ? loadWalletNotes(wallet, network) : null;
   // Only this network's notes and this wallet's, whatever the state still holds

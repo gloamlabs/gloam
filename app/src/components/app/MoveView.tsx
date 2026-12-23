@@ -347,10 +347,10 @@ export function MoveView() {
   // A note's tree path. The page's own tree can be missing (a read that failed or is still
   // loading) or behind a note that just landed, so before giving up read the path fresh
   // from the chain, which retries on its own (lib/cashOutSplit freshPath).
-  const notePath = async (n: LocalNote): Promise<PoseidonMerklePath | null> => {
+  const notePath = async (n: LocalNote, quiet = false): Promise<PoseidonMerklePath | null> => {
     const known = n.leafIndex != null ? await pathForLeaf(n.leafIndex) : null;
     if (known) return known as PoseidonMerklePath;
-    setStatus("Reading your private balance…");
+    if (!quiet) setStatus("Reading your private balance…");
     const fresh = await freshPath(n.commitment, networkOfNote(n) ?? network).catch(() => null);
     if (fresh) void refreshTree();
     return fresh?.path ?? null;
@@ -2202,7 +2202,12 @@ export function MoveView() {
       if (amountPay > BigInt(selected.amountWei)) {
         throw new Error("That is more than this balance holds.");
       }
-      const sealTag = payStyle === "direct" ? await directTagNow() : payTag;
+      // Checking a name or short address and reading the input path are
+      // independent. Neither can start a proof or a fee payment on its own.
+      const [sealTag, selectedPath] = await Promise.all([
+        payStyle === "direct" ? directTagNow() : payTag,
+        notePath(selected, true),
+      ]);
 
       // From a partner's link: its fee first, as its own private payment; the payment then spends the rest.
       // One already sent for this flow from this browser is never sent again.
@@ -2211,7 +2216,7 @@ export function MoveView() {
       if (partnerFee && !partnerFee.paid) {
         const cantCover = coverProblem(selected, amountPay, partnerFee.amount, partnerFee.name);
         if (cantCover) throw new Error(cantCover);
-        const feePath = await notePath(selected);
+        const feePath = selectedPath;
         if (!feePath) throw new Error("Could not read your private balance. Refresh and try again.");
         src = await payPartnerFee({
           note: selected,
@@ -2230,7 +2235,7 @@ export function MoveView() {
         refreshNotes();
       }
 
-      const path = src === selected ? await notePath(selected) : ((await freshPath(src.commitment, network))?.path ?? null);
+      const path = src === selected ? selectedPath : ((await freshPath(src.commitment, network))?.path ?? null);
       if (!path) throw new Error("Could not read your private balance. Refresh and try again.");
 
       setStatus("Proving your payment privately…");
@@ -2523,7 +2528,7 @@ export function MoveView() {
         appMultiPayDeps(network, {
           owner,
           noteById: (id) => loadLocalNotes(owner, network).find((n) => n.id === id) ?? null,
-          pathFor: notePath,
+          pathFor: note => notePath(note, true),
           onUpdate: setMultiRun,
           onStatus: setStatus,
         })

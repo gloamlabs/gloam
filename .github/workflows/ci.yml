@@ -661,6 +661,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-people.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-portfolio-value.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-prove.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-prover-loading.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pq-vaults.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-private-cashout.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-proof-claims.mts

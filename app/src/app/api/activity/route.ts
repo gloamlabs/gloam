@@ -121,7 +121,15 @@ export async function POST(req: NextRequest) {
     const data = (await res.json()) as {
       result?: TxRow[] | string;
     };
-    const rows = Array.isArray(data.result) ? data.result : [];
+    // Explorers can return rate limits or errors in a successful HTTP
+    // response. Keep the last good list and offer Retry on a failed read.
+    if (!Array.isArray(data.result)) {
+      return NextResponse.json(
+        { txs: [], error: "explorer_unavailable" },
+        { status: 502, headers: NO_STORE }
+      );
+    }
+    const rows = data.result;
     const txs = rows.map((t) => ({
       hash: t.hash,
       from: t.from,

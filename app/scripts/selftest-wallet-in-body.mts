@@ -77,6 +77,20 @@ await test("activity: POST { address } reads the testnet explorer; nothing is ke
   assert.equal(asked.length, 1, "one explorer read");
 });
 
+await test("activity: an explorer error with HTTP 200 is distinct from an empty wallet", async () => {
+  const original = globalThis.fetch;
+  try {
+    for (const [result, status] of [["Rate limit reached", 502], [[], 200]] as const) {
+      globalThis.fetch = async () => Response.json({ result });
+      const res = await activity.POST(post("/api/activity", { address: WALLET }));
+      assert.equal(res.status, status);
+      assert.equal(res.headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 await test("activity: a mainnet is read from the chain by the app, so the route answers empty without a read", async () => {
   asked.length = 0;
   for (const chainId of [4663, "4663", 4217]) {

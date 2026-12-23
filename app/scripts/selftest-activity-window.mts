@@ -102,6 +102,51 @@ const blocksOf = (r: ActivityRead) => r.txs.map((t) => (t as unknown as { block:
 
 console.log(`selftest-activity-window (${NET.label}, head ${HEAD}, window from ${WINDOW_START})`);
 
+await ok("a busy wallet keeps older pages, checkpoints whole blocks and adds new rows once", async () => {
+  const me = wallet(101);
+  const logs = Array.from({ length: 235 }, (_, i) => sent(me, LAG + 1n + BigInt(i)));
+  // Two logs straddle the session snapshot cutoff. One is a self-transfer
+  // returned by both Transfer filters, which must still occupy a single row.
+  logs[199].blockNumber = logs[198].blockNumber;
+  logs[199].logIndex = 1;
+  logs[199].args.to = me;
+  const old = sent(me, BigInt(DAYS) * DAY + 1000n);
+  const { client } = chain([...logs, old]);
+  const first = await readWalletActivity(KEY, me, client);
+  assert.equal(first.txs.length, logs.length);
+  assert.equal(first.txs[198].hash, logs[199].transactionHash);
+  assert.equal(first.txs[199].hash, logs[198].transactionHash);
+  const storage = window.sessionStorage;
+  const slot = Array.from({ length: storage.length }, (_, i) => storage.key(i)).find(k => k?.endsWith(me));
+  assert.ok(slot);
+  const saved = JSON.parse(storage.getItem(slot)!);
+  assert.equal(saved.rows.length, 198);
+  assert.equal(BigInt(saved.from), logs[198].blockNumber + 1n);
+  // Seed a second, cold wallet with the old v6 truncated snapshot.
+  const cold = wallet(902);
+  storage.setItem(slot.replace(me, cold), JSON.stringify({
+    ...saved, from: String(WINDOW_START), rows: first.txs.slice(0, 200),
+  }).replaceAll(me, cold));
+  const replay = logs.map(l => ({
+    ...l, args: { ...l.args, from: cold, to: l.args.to === me ? cold : l.args.to },
+  }));
+  const repaired = await readWalletActivity(KEY, cold, chain(replay).client);
+  assert.deepEqual(repaired.txs.map(t => t.id), first.txs.map(t => t.id), "reload restores every log exactly once");
+  assert.ok(widenWalletActivity(KEY, me));
+  const next = await readWalletActivity(KEY, me, client);
+  assert.equal(next.txs.length, logs.length + 1);
+  assert.equal(next.txs.at(-1)?.hash, old.transactionHash);
+  assert.equal(first.txs.length, logs.length, "earlier snapshots stay immutable");
+  headNow += 20n;
+  try {
+    const recent = { ...sent(me, LAG), blockNumber: headNow - LAG };
+    const refreshed = await readWalletActivity(KEY, me, chain([recent]).client);
+    assert.deepEqual(refreshed.txs.map(t => t.hash), [recent.transactionHash, ...next.txs.map(t => t.hash)]);
+  } finally {
+    headNow = HEAD;
+  }
+});
+
 await ok("the first read covers the last window only (a week; a day on BNB Chain), newest blocks first, and rows show as the first span returns", async () => {
   const me = wallet(1);
   const newest = sent(me, LAG + 10n);

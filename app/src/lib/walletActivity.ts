@@ -109,8 +109,8 @@ export function activityHeadLag(chainId: number): bigint {
   return ACTIVITY_HEAD_LAG[chainId] ?? headLag(chainId);
 }
 
-/** Rows kept per wallet, newest first; the feed pages through them five at a time. */
-const KEEP = 200;
+/** Bound session storage, never the pages the user can browse in this tab. */
+const SESSION_ROWS = 200;
 // v6: the window reaches past a new vault's deploy block to the old vault's; a
 // v5 copy may have stopped at the new vault's (and v4 read from the deploy block)
 const CACHE_PREFIX = "gloam_wallet_activity_v6";
@@ -199,6 +199,13 @@ function loadCached(k: string): Cached | null {
     BigInt(c.to);
     BigInt(c.target);
     BigInt(c.perDay);
+    // Old v6 entries discarded every row after 200 but still marked all
+    // those blocks read. Re-read from the last possibly incomplete block.
+    if (c.rows.length >= SESSION_ROWS) {
+      const floor = BigInt(c.rows[SESSION_ROWS - 1].block) + 1n;
+      c.from = String(floor);
+      c.rows = c.rows.filter(r => BigInt(r.block) >= floor);
+    }
     memory.set(k, c);
     return c;
   } catch {
@@ -215,7 +222,15 @@ export function savedWalletActivity(net: Pick<GloamNetwork,"key"|"pool">, owner:
 function saveCached(k: string, c: Cached) {
   memory.set(k, c);
   try {
-    window.sessionStorage.setItem(k, JSON.stringify(c));
+    // Only persist whole blocks. After a reload the unread tail starts
+    // at the first omitted block, even if several logs share that block.
+    let snapshot = c;
+    if (c.rows.length >= SESSION_ROWS) {
+      const last = c.rows[SESSION_ROWS - 1].block;
+      const rows = c.rows.slice(0, SESSION_ROWS).filter(r => r.block !== last);
+      snapshot = { ...c, rows, from: String(BigInt(last) + 1n) };
+    }
+    window.sessionStorage.setItem(k, JSON.stringify(snapshot));
   } catch {
     /* storage full or blocked: memory still has it */
   }
@@ -341,9 +356,8 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(t));
 }
 
-function sortRows(rows: Row[]): Row[] {
+function sortRows(rows: Row[], seen: Set<string>): Row[] {
   // A transfer to the wallet itself matches both sides; keep one of each log.
-  const seen = new Set<string>();
   return rows
     .filter((r) => {
       const id = r.id ?? r.hash;
@@ -351,8 +365,7 @@ function sortRows(rows: Row[]): Row[] {
       seen.add(id);
       return true;
     })
-    .sort((a, b) => Number(BigInt(b.block) - BigInt(a.block)) || b.logIndex - a.logIndex)
-    .slice(0, KEEP);
+    .sort((a, b) => Number(BigInt(b.block) - BigInt(a.block)) || b.logIndex - a.logIndex);
 }
 
 function startJob(key: NetworkKey, address: Address, k: string, c: ActivityClient): Job {
@@ -442,29 +455,49 @@ async function runJob(key: NetworkKey, address: Address, k: string, c: ActivityC
       },
     };
   };
-  let taken = `${lo0}:${hi0}`;
-  /** Takes in every span read so far that joins what was read before, saves it and shows it. */
-  const commit = () => {
-    let hi = hi0;
-    let lo = lo0;
-    const add: Row[] = [];
-    if (head.length > 0 && head.every((_, i) => done[i])) {
-      for (let i = 0; i < head.length; i++) add.push(...done[i]!);
-      hi = top;
+  // Spans do not overlap. Consume each contiguous run once, even when
+  // concurrent reads finish out of order. A gap must never advance the cursor.
+  let headLeft = head.length;
+  let tail = 0;
+  let saved = base;
+  let checkpointAt = 0;
+  const seen = new Set(base.rows.map(r => r.id ?? r.hash));
+  const latestAsk = () => {
+    const ask = loadCached(k);
+    // A stale window discarded above may still be on disk until we have
+    // read our first span. Don't inherit its old target on the next refresh.
+    return ask?.to === state.to ? ask : state;
+  };
+  const commit = (index: number) => {
+    let rows = state.rows;
+    let hi = state.to;
+    let lo = state.from;
+    if (index < head.length && --headLeft === 0) {
+      const newer = done.slice(0, head.length).flatMap(span => sortRows(span!, seen));
+      if (newer.length) rows = newer.concat(rows);
+      hi = String(top);
     }
-    for (let j = 0; j < older.length && done[head.length + j]; j++) {
-      add.push(...done[head.length + j]!);
-      lo = older[j][0];
+    const extra: Row[] = [];
+    while (tail < older.length) {
+      const span = done[head.length + tail];
+      if (!span) break;
+      for (const row of sortRows(span, seen)) extra.push(row);
+      lo = String(older[tail++][0]);
     }
-    // the first read: everything from the newest span down
-    if (lo0 > hi0 && lo < lo0) hi = top;
-    const now = `${lo}:${hi}`;
-    if (now === taken) return;
-    taken = now;
-    // Show older may have moved the window while this read ran: keep its ask
-    const ask = loadCached(k) ?? base;
-    state = { ...base, target: ask.target, days: ask.days, from: String(lo), to: String(hi), rows: sortRows([...add, ...base.rows]) };
-    saveCached(k, state);
+    if (hi === state.to && lo === state.from) return;
+    if (extra.length) rows = rows.concat(extra);
+    // Show older may have moved the window while this read ran.
+    const ask = latestAsk();
+    state = { ...state, target: ask.target, days: ask.days, from: lo, to: hi, rows };
+    // The UI sees every span. Avoid blocking the main thread on a full
+    // sessionStorage rewrite for each span in a burst. Always flush at the end.
+    memory.set(k, state);
+    const now = Date.now();
+    if (now >= checkpointAt) {
+      saveCached(k, state);
+      saved = state;
+      checkpointAt = now + 1000;
+    }
     emit(result(false));
   };
 
@@ -482,10 +515,14 @@ async function runJob(key: NetworkKey, address: Address, k: string, c: ActivityC
         stopped = true;
         return;
       }
-      commit();
+      commit(i);
     }
   };
   await Promise.all(Array.from({ length: Math.min(SPANS_AT_ONCE, spans.length) }, worker));
+
+  const ask = latestAsk();
+  if (ask.target !== state.target) state = { ...state, target: ask.target, days: ask.days };
+  if (state !== saved) saveCached(k, state);
 
   if (BigInt(state.from) > BigInt(state.to) && state.rows.length === 0 && failed) {
     // nothing read at all: the card says so and offers Retry

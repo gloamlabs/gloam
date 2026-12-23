@@ -1329,15 +1329,19 @@ export async function importNotesBackup(
   const owner = (address as Address | undefined) ?? undefined;
   const here = new Set<string>();
   const candidates: LocalNote[] = [];
+  const localByCommitment = new Map<string, LocalNote>();
+  for (const m of getAllNotes()) {
+    if (m.chainId !== scope.chainId || !m.secret || m.secret === "0x") continue;
+    const key = m.commitment.toLowerCase();
+    if (!localByCommitment.has(key)) localByCommitment.set(key, m);
+  }
   for (const n of data.notes) {
     if (!n?.secret || !n?.commitment || !n?.amountWei) continue;
     if (typeof n.secret !== "string" || typeof n.commitment !== "string" || typeof n.id !== "string") continue;
     if (n.chainId !== scope.chainId) continue;
     if (n.id.startsWith("pay-") || n.status === "recovered") continue;
     const commitment = n.commitment.toLowerCase();
-    const local = getAllNotes().find(
-      (m) => m.chainId === n.chainId && m.commitment.toLowerCase() === commitment && Boolean(m.secret) && m.secret !== "0x"
-    );
+    const local = localByCommitment.get(commitment);
     if (local) {
       // the file holds this note's secret too: the same note, shown under the wallet restoring it
       if (local.secret.toLowerCase() === n.secret.toLowerCase()) here.add(local.id);
@@ -1349,10 +1353,13 @@ export async function importNotesBackup(
   const skipped = valid.filter((v) => !v).length;
   // one note per commitment
   const added: LocalNote[] = [];
+  const accepted = new Set<string>();
   candidates.forEach((n, i) => {
     if (!valid[i]) return;
     const c = n.commitment.toLowerCase();
-    if (!added.some((a) => a.commitment.toLowerCase() === c)) added.push(n);
+    if (accepted.has(c)) return;
+    accepted.add(c);
+    added.push(n);
   });
   const [spent, seen] = await Promise.all([
     // asked by the spend marker the secret gives (a legacy keccak note can only say its own)
@@ -1385,7 +1392,7 @@ export async function importNotesBackup(
       return restoredNote(n, newIds[i]!, ids, { gone, waiting, owner, taken });
     })
   );
-  for (const note of rebuilt) writes.push(saveLocalNote(note));
+  if (rebuilt.length) writes.push(saveLocalNotes(rebuilt));
   // a restore adds what it holds to the wallet restoring it, notes already here too
   const lower = owner?.toLowerCase();
   if (lower && getAllNotes().some((m) => here.has(m.id) && m.from && m.from.toLowerCase() !== lower)) {
@@ -1473,8 +1480,22 @@ const MAX_HISTORY_NOTES = 200;
  * NoteSaveError when the browser refuses the write).
  */
 export function saveLocalNote(note: LocalNote): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
-  const next = [note, ...getAllNotes().filter((n) => n.id !== note.id)];
+  return saveLocalNotes([note]);
+}
+
+/** One encrypted write per verified batch. As with sequential prepends, the
+ * last note with a given id wins and the newest entries come first. */
+export function saveLocalNotes(notes: readonly LocalNote[]): Promise<void> {
+  if (typeof window === "undefined" || !notes.length) return Promise.resolve();
+  const ids = new Set<string>();
+  const next: LocalNote[] = [];
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const note = notes[i];
+    if (ids.has(note.id)) continue;
+    ids.add(note.id);
+    next.push(note);
+  }
+  for (const n of getAllNotes()) if (!ids.has(n.id)) next.push(n);
   // Never drop a note that can still be spent (that would lose the money);
   // only trim spent or chain-only history rows once there are too many.
   let history = 0;
