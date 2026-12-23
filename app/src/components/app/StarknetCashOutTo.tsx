@@ -11,7 +11,8 @@
  * Solana the address is checked first (a wallet, and whether it has a USDC
  * account yet: Circle opens one when it doesn't, for a higher fee).
  */
-import { useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { CashOutAddresses } from "./CashOutAddresses";
 import { isAddress } from "viem";
 import { chainLogoSrc } from "@/lib/chainLogo";
 import { STARKNET_CASHOUT_SOLANA, type StarknetToken } from "@/lib/starknetPrivacy/config";
@@ -89,6 +90,13 @@ export function StarknetCashOutTo({
     setFilled(true);
     setTo(mine);
   }
+  const activity = sn.activity;
+  // Earlier cash outs to other networks: an address there is offered on any of the same kind.
+  const loadRecipients = useCallback(async () => {
+    if (!activity) return [];
+    const { records } = await activity.local();
+    return records.flatMap((r) => (r.kind === "cashout" && r.chainId != null && r.to ? [{ id: r.txHash, to: r.to, createdAt: r.createdAt }] : []));
+  }, [activity]);
   const [amount, setAmount] = useState("");
   const value = parseStarkAmount(amount, token.decimals);
   const info = sn.cctp?.destinations?.find((d) => d.domain === dest.domain) ?? null;
@@ -180,6 +188,13 @@ export function StarknetCashOutTo({
           {badTo ? (contractTo ? (cctpRecipientProblem(dest, toText) ?? cctpContractMessage(dest.name)) : `That isn't an address on ${dest.name}`) : (notWallet ?? (isMine ? "Your wallet. Another address works too; a fresh one is best." : " "))}
         </p>
       </div>
+      {sn.activity && (
+        <CashOutAddresses key={dest.kind} kind={svm ? "solana" : "evm"} own={mine ?? ""} value={to} load={loadRecipients} disabled={working}
+          onSelect={(picked) => {
+            setFilled(true);
+            setTo(picked);
+          }} />
+      )}
       <div className="mt-3">
         <StarknetAmountCard
           id={`sn-cashout-${dest.chainId}`}

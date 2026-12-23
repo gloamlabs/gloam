@@ -917,6 +917,13 @@ export async function solanaRecipients(s: RingsSession) {
   return recipientStore(key, await accountCipher(s, key));
 }
 
+/** Private accounts paid from this browser, for offering them again. Kept as the cash-out addresses are. */
+export async function solanaPayees(s: RingsSession) {
+  const { recipientStore } = await import("../cashOutRecipients");
+  const key = `gloam:payees:v1:solana:${s.network}:${s.address}`;
+  return recipientStore(key, await accountCipher(s, key));
+}
+
 async function withdraw(s: RingsSession, to: string, asset: RingsAsset, amount: bigint, opts?: SendOptions): Promise<string> {
   const { buildWithdrawalTransaction } = await import("@heliuslabs/spr/wallet");
   return relayed(

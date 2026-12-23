@@ -418,9 +418,9 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
   const loadRecipients = useCallback(async () => {
     if (!activity) return [];
     const { records } = await activity.local();
-    return records.flatMap(r => r.kind === "cashout" && r.chainId == null && r.to
+    return records.flatMap(r => r.kind === kind && r.chainId == null && r.to
       ? [{ id: r.txHash, to: r.to, createdAt: r.createdAt }] : []);
-  }, [activity]);
+  }, [activity, kind]);
   // A request link fills in who and how much, once per link (set while rendering, so it is there on the first paint).
   const [request, setRequest] = useState<StarknetRequest | null>(null);
   const [filledFor, setFilledFor] = useState<StarknetRequestOnPay | null>(null);
@@ -520,9 +520,9 @@ function StarknetSpendView({ kind, token, onReceive, fromUrl = null }: { kind: "
               </button>
             )}
             {toMine && <FadingHint key={to} className="-mt-1">This is your Starknet wallet. To pay someone else, paste their address.</FadingHint>}
-            {!pay && activity && sn.address && (
-              <CashOutAddresses key={sn.address + sn.network} family="starknet" own={sn.address}
-                load={loadRecipients} disabled={working} onSelect={setTo} />
+            {activity && sn.address && (
+              <CashOutAddresses key={sn.address + sn.network} kind={pay ? "starknet-private" : "starknet"} own={sn.address}
+                value={to} load={loadRecipients} disabled={working} onSelect={setTo} />
             )}
             <StarknetAmountCard
               id={`sn-${kind}-amount`}

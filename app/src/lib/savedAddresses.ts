@@ -1,0 +1,97 @@
+/**
+ * Wallet addresses saved with a name, to send to again.
+ *
+ * Each belongs to one kind and is only ever offered for that kind: a private
+ * account is never offered for a cash out, nor an Ethereum address on
+ * Starknet, where the money would be lost.
+ *
+ * Kept for the signed-in account in this browser only, sealed under its data
+ * key (lib/noteVault) as its notes are: who someone pays is as private as what
+ * they hold. With no account bound there is no store, and nothing is offered
+ * to save.
+ */
+import { isAddress } from "viem";
+import { accountShown, scopedKey } from "./accountSlot";
+import { normalizedRecipient, type RecipientFamily } from "./cashOutRecipients";
+import { openJsonStrict, sealJson } from "./noteVault";
+import { sealedList, type RunCipher, type RunStorage } from "./starknetPrivacy/payrollStore";
+
+/** A public address to cash out to, or a private account to pay on Solana or Starknet. */
+export type AddressKind = RecipientFamily | "solana-private" | "starknet-private";
+const KINDS: readonly AddressKind[] = ["evm", "solana", "starknet", "solana-private", "starknet-private"];
+
+export type SavedAddress = { id: string; kind: AddressKind; to: string; name: string; createdAt: number };
+
+export const MAX_SAVED = 50;
+export const MAX_NAME = 24;
+
+export const familyOf = (kind: AddressKind) => kind.replace("-private", "") as RecipientFamily;
+
+/** The address written one way, so the same one is the same text; null when it isn't an address of that kind. */
+export function savedAddressText(kind: AddressKind, text: string): string | null {
+  const t = typeof text === "string" ? text.trim() : "";
+  // An address that fits in 20 bytes is an Ethereum one in the wrong place: no Starknet account is there.
+  if (familyOf(kind) === "starknet" && /^0x[0-9a-fA-F]{1,64}$/.test(t) && BigInt(t) < 1n << 160n) return null;
+  // Upper and lower case mixed the wrong way is a mistyped address.
+  if (kind === "evm" && !isAddress(t)) return null;
+  return normalizedRecipient(familyOf(kind), t);
+}
+
+const idOf = (kind: AddressKind, to: string) => `${kind}:${to}`;
+
+function isSaved(v: unknown): v is SavedAddress {
+  const r = v as Partial<SavedAddress> | null;
+  if (!r || typeof r.name !== "string" || !cleanName(r.name) || typeof r.to !== "string") return false;
+  const kind = KINDS.find((k) => k === r.kind);
+  return Boolean(kind) && savedAddressText(kind!, r.to) === r.to && r.id === idOf(kind!, r.to) && Number.isSafeInteger(r.createdAt);
+}
+
+export const cleanName = (name: string) => name.replace(/\s+/g, " ").trim();
+
+/** Why a name can't be used for this address, in words, or null. */
+export function nameProblem(name: string, saved: readonly SavedAddress[], kind: AddressKind, to: string): string | null {
+  const n = cleanName(name);
+  if (!n) return "Give it a name.";
+  if (n.length > MAX_NAME) return `Keep it to ${MAX_NAME} characters.`;
+  if (saved.some((s) => s.kind === kind && s.to !== to && s.name.toLowerCase() === n.toLowerCase())) return "You already use that name for another address.";
+  return null;
+}
+
+export function savedAddressStore(key: string, cipher: RunCipher, storage?: RunStorage) {
+  const list = sealedList<SavedAddress>({ key, cipher, storage, domain: `${key}\n`, isItem: isSaved, keep: () => true });
+  return {
+    load: list.load,
+    /** Rejects with why, in words. Saving an address again renames it. */
+    async save(kind: AddressKind, text: string, name: string, now = Date.now()): Promise<void> {
+      const to = savedAddressText(kind, text);
+      if (!to) throw new Error("That address doesn't check out. Copy it again.");
+      const all = await list.load();
+      const wrong = nameProblem(name, all, kind, to);
+      if (wrong) throw new Error(wrong);
+      const id = idOf(kind, to);
+      if (all.length >= MAX_SAVED && !all.some((s) => s.id === id)) throw new Error(`You can save ${MAX_SAVED} addresses. Remove one first.`);
+      await list.save({ id, kind, to, name: cleanName(name), createdAt: now });
+    },
+    remove: (saved: SavedAddress) => list.remove(saved.id),
+  };
+}
+
+/** The signed-in account's saved addresses, or null while there is no account. */
+export function savedAddresses() {
+  const key = accountShown() ? scopedKey("gloam.saved-addresses.v1") : null;
+  return key ? savedAddressStore(key, { seal: sealJson, open: openJsonStrict<string> }) : null;
+}
+
+/**
+ * An address that shows the same start and end as one you know but isn't it:
+ * how a made-up address passes for a real one. The one it looks like, or null.
+ */
+export function lookAlike(kind: AddressKind, text: string, known: readonly string[]): string | null {
+  const to = savedAddressText(kind, text);
+  if (!to) return null;
+  const at = familyOf(kind) === "solana" ? 0 : 2;
+  const ends = (a: string) => `${a.slice(at, at + 4)}${a.slice(-4)}`.toLowerCase();
+  const near = known.map((k) => savedAddressText(kind, k));
+  if (near.includes(to)) return null;
+  return near.find((a): a is string => a !== null && ends(a) === ends(to)) ?? null;
+}
