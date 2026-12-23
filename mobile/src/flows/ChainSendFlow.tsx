@@ -36,6 +36,7 @@ import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
 import { LinkCopyShare } from '@/components/LinkCopyShare';
 import { PasteButton } from '@/components/PasteButton';
+import { PayeePicks, SavePayee, usePayees } from '@/components/Payees';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
@@ -53,6 +54,7 @@ import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves
 import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
 import { heldFirst, sendGate } from '@/money/chains/sendForm';
 import { moneyNetwork } from '@/money/config';
+import type { PayeeKind } from '@/money/payees';
 import { readChainScan } from '@/money/scanned';
 import { gloamContractProblem } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -251,6 +253,10 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         : dests.length && looksEvm(toText)
           ? 'Not a Starknet address. Pick its network under Lands on.'
           : starknetAddressProblem(toText, account.address);
+  const kind: PayeeKind = mode === 'send' ? `${account.chain}-private` : dest ? 'evm' : account.chain;
+  const payees = usePayees(kind, account.address);
+  const known = toText && !addressProblem ? payees.nameOf(toText) : null;
+  const alike = toText && !addressProblem ? payees.alike(toText) : null;
   const price = dest ? out?.prices[dest.chainId] : undefined;
   const costs = dest && value && price && out ? outCosts(value, price, fee, out.burnFee) : null;
   const split = solana && mode === 'cashout' && value ? solanaCashOutSplit(value, toText) : null;
@@ -490,6 +496,11 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             </T>
           ) : null}
         </View>
+        {result.link ? null : (
+          <View style={{ marginTop: 14 }}>
+            <SavePayee kind={kind} to={toText} />
+          </View>
+        )}
         {mode === 'send' && !result.link && !result.pending ? <PayReasonAsk /> : null}
         <View style={{ marginTop: 20, gap: 10 }}>
           {result.link ? <LinkCopyShare link={result.link} /> : null}
@@ -604,7 +615,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const toHint = toText
     ? dest && wallet && toText.toLowerCase() === wallet.toLowerCase()
       ? 'Your own wallet. A fresh address is more private.'
-      : null
+      : known
+        ? `Saved as ${known}.`
+        : null
     : mode === 'send'
       ? `Another Gloam private account on ${net}.`
       : solana
@@ -822,10 +835,23 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
                 </>
               )}
             </View>
-            {toWrong || toHint ? (
-              <T size={13} tone={toWrong ? 'danger' : 'faint'} announce={Boolean(toWrong)} style={{ paddingHorizontal: 4 }}>
-                {toWrong ?? toHint}
+            {toWrong || alike || toHint ? (
+              <T size={13} tone={toWrong || alike ? 'danger' : 'faint'} announce={Boolean(toWrong || alike)} style={{ paddingHorizontal: 4 }}>
+                {toWrong ?? alike ?? toHint}
               </T>
+            ) : null}
+            {!toText ? (
+              <View style={{ marginTop: 6 }}>
+                <PayeePicks
+                  payees={payees}
+                  disabled={sending}
+                  onPick={(picked) => {
+                    putTo(picked);
+                    if (value) Keyboard.dismiss();
+                    else amountField.current?.focus();
+                  }}
+                />
+              </View>
             ) : null}
           </View>
         )}

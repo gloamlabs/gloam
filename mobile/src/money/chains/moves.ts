@@ -27,6 +27,7 @@ import { Buffer } from 'buffer';
 import type { Coin, Move } from '../../data/mock';
 import { randomBytes } from '../vault/random';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
+import type { SentTo } from '../payees';
 import { outChain } from './cashOutTo';
 import type { ChainKey } from './keys';
 import { unitsText } from './rules';
@@ -200,6 +201,13 @@ export function settled(list: readonly ChainMoveRecord[], tx: string, state: 'la
   if (state === 'pending') return [...list];
   if (state === 'landed') return list.map((x) => (x.tx === tx && x.pending ? { ...x, pending: undefined } : x));
   return list.filter((x) => !(x.tx === tx && x.pending));
+}
+
+/** Who a payment or cash out went to, for offering them again (../payees). Null for a link or a claim: those accounts are used once. */
+export function recordPayee(r: ChainMoveRecord): SentTo | null {
+  if (r.kind === 'out') return { kind: `${r.chain}-private`, to: r.to, at: r.at };
+  if (r.kind === 'cashout') return { kind: outChain(r.net) ? 'evm' : r.chain, to: r.to, at: r.at };
+  return null;
 }
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);

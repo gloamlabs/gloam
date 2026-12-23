@@ -190,7 +190,7 @@ const UNCONFIRMED_MS = 60 * 60_000;
  * hasn't shown yet says so, and one that never went isn't listed for long.
  */
 export function sentMoves(
-  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string }; sweepPending?: boolean; sendFailed?: boolean })[],
+  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string }; sweepPending?: boolean; sendFailed?: boolean })[],
   prices: Record<string, number>,
   now = Date.now(),
 ): Move[] {
@@ -213,13 +213,14 @@ export function sentMoves(
     out.push({
       id: n.id,
       kind: cash ? 'cashout' : 'out',
-      who: cash ? `To ${shortAddress(n.sent.to)}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
+      who: cash ? `To ${shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
       at: n.createdAt,
       usd: value.usd,
       coin: coinFamily(value.symbol) ?? 'USDC',
       symbol: value.symbol,
       network: net.name,
       to: n.sent.to,
+      ...(cash && n.sent.entered ? { again: true as const } : {}),
       ...(n.sweepPending ? { state: 'arriving' as const, eta: age > SENDING_MS ? 'Not confirmed yet' : 'Sending' } : {}),
     });
   }

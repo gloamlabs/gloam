@@ -345,6 +345,13 @@ export function sentRecord(
   };
 }
 
+/** A cash out written down when it landed: the address that was entered, never Relay's deposit address, which takes one order and no more. */
+export function cashOutRecord(plan: Pick<CashOutPlan, 'net' | 'token' | 'amountWei' | 'to' | 'crossChain'>, hash: Hex, now = Date.now()): PhoneNote {
+  const order = plan.crossChain;
+  const note = sentRecord('out', plan.net, plan.token, plan.amountWei, order?.recipient ?? plan.to, hash, hash, now);
+  return { ...note, sent: { ...note.sent!, entered: true, ...(order ? { land: order.destination.chain } : {}) } };
+}
+
 // ---------------------------------------------------------------- private send
 
 export type SendPlan = {
@@ -912,7 +919,7 @@ export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: Sp
   const reply = await postAndFind(relay, unshield.relay, { client, net: plan.net, mark: markOf(unshield.relay), sleep });
   await waitLanded(client, reply.hash, 'cash out', sleep);
   await markNote(deps.store, spent, { status: 'recovered' }).catch(() => undefined);
-  await deps.store.add([sentRecord('out', plan.net, plan.token, plan.amountWei, plan.to, reply.hash, reply.hash)]).catch(() => 0);
+  await deps.store.add([cashOutRecord(plan, reply.hash)]).catch(() => 0);
   return { hash: reply.hash };
 }
 

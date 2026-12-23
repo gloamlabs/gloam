@@ -1,5 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { useActivity } from '@/activity';
+import { useAuth } from '@/auth/Auth';
+import { useChains } from '@/money/chains/ChainsProvider';
+import { savedPayeesIn, withPayee, withoutPayee, type PayeeKind, type SavedPayee, type SentTo } from '@/money/payees';
+import { savedPayeeStore } from '@/money/walletKeyStore';
 import { useSession } from '@/session';
 import { load, save } from '@/storage';
 
@@ -7,6 +12,9 @@ import { load, save } from '@/storage';
  * People you've saved to pay again: an @name or a full address each. Kept on
  * this phone only, and forgotten on sign out, so the next person to sign in
  * here never sees who you pay.
+ *
+ * And wallet addresses saved with a name (money/payees): kept in the Keychain or
+ * Keystore for this account, so they are here again after signing back in.
  */
 type People = {
   saved: string[];
@@ -16,7 +24,15 @@ type People = {
   /** Whether this phone has paid this Gloam address (the address, never the @name: a name can pass to someone else). */
   paidTo: (tag: string) => boolean;
   markPaid: (tag: string) => void;
+  /** Wallet addresses saved with a name, newest first. */
+  wallets: SavedPayee[];
+  /** Rejects with why, in words. */
+  saveWallet: (kind: PayeeKind, to: string, name: string) => Promise<void>;
+  removeWallet: (kind: PayeeKind, to: string) => Promise<void>;
 };
+
+const kept = savedPayeesIn(savedPayeeStore);
+const signIn = () => Promise.reject(new Error('Sign in first.'));
 
 const KEY = 'gloam.people.v1';
 const PAID_KEY = 'gloam.people.paid.v1';
@@ -25,7 +41,7 @@ const PAID_MAX = 300;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-const Ctx = createContext<People>({ saved: [], has: () => false, add: () => {}, remove: () => {}, paidTo: () => false, markPaid: () => {} });
+const Ctx = createContext<People>({ saved: [], has: () => false, add: () => {}, remove: () => {}, paidTo: () => false, markPaid: () => {}, wallets: [], saveWallet: signIn, removeWallet: signIn });
 
 export function PeopleProvider({ children }: { children: ReactNode }) {
   const { onboarded } = useSession();
@@ -58,6 +74,39 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
     if (ready) save(PAID_KEY, paid);
   }, [ready, paid]);
 
+  // Each account's own, read again whenever the account changes; the last one's never show for the next.
+  const { signedIn, address } = useAuth();
+  const owner = signedIn === true && address ? address.toLowerCase() : null;
+  const [book, setBook] = useState<{ owner: string; list: SavedPayee[] } | null>(null);
+  useEffect(() => {
+    if (!owner) return;
+    let live = true;
+    kept.get(owner).then(
+      (list) => live && setBook({ owner, list }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [owner]);
+  const wallets = useMemo(() => (owner && book?.owner === owner ? book.list : []), [owner, book]);
+  const saveWallet = useCallback(
+    async (kind: PayeeKind, to: string, name: string) => {
+      if (!owner) return signIn();
+      const list = await kept.save(owner, kind, to, name, Date.now());
+      setBook({ owner, list });
+    },
+    [owner],
+  );
+  const removeWallet = useCallback(
+    async (kind: PayeeKind, to: string) => {
+      if (!owner) return signIn();
+      const list = await kept.remove(owner, kind, to);
+      setBook({ owner, list });
+    },
+    [owner],
+  );
+
   const value = useMemo<People>(
     () => ({
       saved,
@@ -66,10 +115,46 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
       remove: (to) => setSaved((s) => s.filter((x) => !same(x, to))),
       paidTo: (tag) => paid.includes(tag),
       markPaid: (tag) => setPaid((t) => (t.includes(tag) ? t : [tag, ...t].slice(0, PAID_MAX))),
+      wallets,
+      saveWallet,
+      removeWallet,
     }),
-    [saved, paid],
+    [saved, paid, wallets, saveWallet, removeWallet],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Forget an account's saved addresses (deleting the account). */
+export const forgetWallets = (owner: string) => kept.clear(owner);
+
+/** Saved addresses handed in, kept in memory only (app/dev-flows). */
+export function PeoplePreview({ list, children }: { list: SavedPayee[]; children: ReactNode }) {
+  const base = useContext(Ctx);
+  const [wallets, setWallets] = useState(list);
+  const value = useMemo<People>(
+    () => ({
+      ...base,
+      wallets,
+      saveWallet: async (kind, to, name) => setWallets(withPayee(wallets, kind, to, name, Date.now())),
+      removeWallet: async (kind, to) => setWallets(withoutPayee(wallets, kind, to)),
+    }),
+    [base, wallets],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Every wallet this phone sent to, from its own records: the vaults' cash outs, and Solana's and Starknet's payments and cash outs. */
+export function useSentTo(): SentTo[] {
+  const { moves } = useActivity();
+  const { sent } = useChains();
+  return useMemo(() => {
+    const out = [...sent];
+    for (const m of moves) {
+      if (m.kind !== 'cashout' || !m.again || !m.to) continue;
+      out.push({ kind: m.to.startsWith('0x') ? 'evm' : 'solana', to: m.to, at: m.at });
+    }
+    return out;
+  }, [moves, sent]);
 }
 
 export function usePeople() {

@@ -36,6 +36,7 @@ import { Icon } from '@/components/Icon';
 import { Keypad, nextAmount, placesFor, TypedAmount, typedOf } from '@/components/Keypad';
 import { FreeInput } from '@/components/FreeInput';
 import { PasteButton } from '@/components/PasteButton';
+import { PayeePicks, SavePayee, usePayees } from '@/components/Payees';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { Orbit, Waiting } from '@/components/Loaders';
@@ -254,6 +255,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   }, [treePool]); // eslint-disable-line react-hooks/exhaustive-deps
   const dests = mode === 'cashout' && pot ? crossChainDestinations(pot.net.chainId, pot.token.address) : [];
   const dest = dests.find((d) => d.id === land) ?? null;
+  // Cash out: wallets saved with a name, and the ones used most, for the kind of network it lands on.
+  const payeeKind = dest?.kind === 'svm' ? 'solana' : 'evm';
+  const payees = usePayees(payeeKind, money.depositAddress);
   const amount = (() => {
     if (!pot) return 0n;
     try {
@@ -660,7 +664,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     const paidBefore = r?.kind === 'name' && !!nameNow?.tag && people.paidTo(nameNow.tag);
     const nameUsedBefore = r?.kind === 'name' && (people.has(`@${r.name}`) || moves.some((m) => m.kind === 'out' && m.to?.toLowerCase() === `@${r.name}`));
     const cashAddressOk = mode === 'cashout' && !!raw && (dest ? validCrossChainRecipient(dest, raw) : isAddress(raw));
-    const cashedHereBefore = cashAddressOk && moves.some((m) => m.kind === 'cashout' && m.to?.toLowerCase() === lower);
+    const cashedHereBefore = cashAddressOk && (payees.usedBefore(raw) || moves.some((m) => m.kind === 'cashout' && m.to?.toLowerCase() === lower));
+    const cashName = cashAddressOk ? payees.nameOf(raw) : null;
+    const alike = cashAddressOk ? payees.alike(raw) : null;
     const next = () => {
       if (!ready || readingRequest) return;
       if (isRequest) {
@@ -740,10 +746,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
               <T size={14} tone="soft">{`Checking @${r.name}…`}</T>
             )
           ) : cashAddressOk ? (
-            <T size={14} tone="soft" announce>
-              {cashedHereBefore ? 'You cashed out here before.' : 'First cash out to this address. Check every character.'}
+            <T size={14} tone={alike ? 'danger' : 'soft'} announce>
+              {alike ?? (cashName ? `Saved as ${cashName}.` : cashedHereBefore ? 'You cashed out here before. A fresh address is more private.' : 'First cash out to this address. Check every character.')}
             </T>
           ) : null}
+          {mode === 'cashout' && !raw ? <PayeePicks payees={payees} onPick={(picked) => { setProblem(null); putTo(picked); }} /> : null}
           {mode === 'send' && r?.kind === 'address' ? (
             <Button kind="secondary" label="Cash out to this address" onPress={() => { setProblem(null); setAsLink(false); setMode('cashout'); }} />
           ) : null}
@@ -1040,6 +1047,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
             {savedNow ? 'Saved' : `Save ${who}`}
           </T>
         </Press>
+      ) : null}
+      {mode === 'cashout' ? (
+        <View style={{ marginTop: 14 }}>
+          <SavePayee kind={payeeKind} to={order?.recipient ?? ('to' in plan ? plan.to : '')} />
+        </View>
       ) : null}
       {/* Not under a link: sharing it comes next. */}
       {mode === 'send' && !('link' in plan && plan.link) ? <PayReasonAsk /> : null}

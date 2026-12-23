@@ -35,6 +35,8 @@ export type Move = {
   note?: string;
   /** Who it went to in full (an @name or a whole address), for paying them again. */
   to?: string;
+  /** A cash out whose `to` is the address as it was entered, so it can be offered again (money/payees). */
+  again?: true;
   /** Real money: the token's own symbol (USDC.e, EURC, ETH) and network, when they differ from the sample coin's. */
   symbol?: string;
   network?: string;

@@ -39,6 +39,10 @@ import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { AuthPreview } from '@/auth/Auth';
 import { randomBytes } from '@/money/vault/random';
 import { MoneyPreview } from '@/money/MoneyProvider';
+import type { SavedPayee, SentTo } from '@/money/payees';
+import { PeopleTray } from '@/flows/PeopleTray';
+import { SavePayee } from '@/components/Payees';
+import { PeoplePreview } from '@/people';
 import type { NamePlan, NameQuote } from '@/money/nameClaim';
 import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
@@ -49,7 +53,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout';
+type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -98,6 +102,19 @@ function fakeBridge(): BridgeApi {
 
 const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
 const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
+// Made-up addresses: one saved on each network, and a few used before.
+const SAVED: SavedPayee[] = [
+  { kind: 'solana', to: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin', name: 'Exchange', at: 1 },
+  { kind: 'starknet', to: `0x${'5a'.repeat(31)}01`.replace('0x5a', '0x00'), name: 'Ready wallet', at: 1 },
+  { kind: 'evm', to: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', name: 'Ledger', at: 1 },
+];
+const SENT: SentTo[] = [
+  ...[3, 2, 1].map((at) => ({ kind: 'solana' as const, to: '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2', at })),
+  { kind: 'solana-private', to: '6dNUUu7eEwUf3mXFhC1CrFVrjQY2pCqVjEEoTbQj7hJd', at: 4 },
+  ...[5, 6].map((at) => ({ kind: 'starknet' as const, to: `0x04${'c3'.repeat(31)}`, at })),
+  { kind: 'starknet-private', to: `0x02${'d9'.repeat(31)}`, at: 7 },
+  { kind: 'evm', to: '0xdAC17F958D2ee523a2206206994597C13D831ec7', at: 8 },
+];
 const PRICES = { 8453: { fastBps: 12, deliver: '55121' }, 1: { fastBps: 12, deliver: '868036' }, 42161: { fastBps: 12, deliver: '66846' }, 10: { fastBps: 12, deliver: '50588' }, 137: { fastBps: 12, deliver: '56746' } };
 
 /**
@@ -321,6 +338,8 @@ export default function DevFlows() {
   const rows: { key: Open; label: string }[] = [
     { key: 'send', label: 'Send' },
     { key: 'cashout', label: 'Cash out' },
+    { key: 'people', label: 'People' },
+    { key: 'save-address', label: 'Save an address' },
     { key: 'unsure', label: 'Not confirmed yet' },
     { key: 'swap', label: 'Swap' },
     { key: 'name', label: 'Get your @name' },
@@ -381,7 +400,26 @@ export default function DevFlows() {
           ))}
         </View>
       </ScrollView>
-      {open === 'send' || open === 'cashout' ? <LiveSendFlow mode={open} onClose={close} /> : null}
+      {open === 'people' || open === 'save-address' ? (
+        <ChainsPreview value={{ sent: SENT }}>
+          <PeoplePreview list={SAVED}>
+            {open === 'people' ? (
+              <PeopleTray onClose={close} />
+            ) : (
+              <Tray title="Done" stepKey="save-address" onClose={close}>
+                <SavePayee kind="evm" to="0xdAC17F958D2ee523a2206206994597C13D831ec7" />
+              </Tray>
+            )}
+          </PeoplePreview>
+        </ChainsPreview>
+      ) : null}
+      {open === 'send' || open === 'cashout' ? (
+        <ChainsPreview value={{ sent: SENT }}>
+          <PeoplePreview list={SAVED}>
+            <LiveSendFlow mode={open} onClose={close} />
+          </PeoplePreview>
+        </ChainsPreview>
+      ) : null}
       {open === 'unsure' ? <NotConfirmed text={new MaybeSent().message} onClose={close} /> : null}
       {open === 'swap' || open === 'swap-short' ? <SwapFlow onClose={close} /> : null}
       {open === 'name' || open === 'name-short' ? <NameFlow onClose={close} onSwap={() => setOpen('swap')} /> : null}
@@ -412,8 +450,10 @@ export default function DevFlows() {
       ) : null}
       {open === 'receive-sol' || open === 'receive-stark' ? <ChainReceiveFlow key={open} accounts={open === 'receive-sol' ? SAMPLE_SOL : SAMPLE_STARK} onClose={close} /> : null}
       {chainFlow ? (
-        <ChainsPreview value={{ act: (_id, run) => run(), remember: async () => {}, edit: async () => {} }}>
-          <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
+        <ChainsPreview value={{ act: (_id, run) => run(), remember: async () => {}, edit: async () => {}, sent: SENT }}>
+          <PeoplePreview list={SAVED}>
+            <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
+          </PeoplePreview>
         </ChainsPreview>
       ) : null}
       {open === 'takeback' ? (

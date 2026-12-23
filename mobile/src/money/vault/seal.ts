@@ -45,7 +45,15 @@ export type PhoneNote = BackupNote & {
    * only: no secret, never in the balance (pay-/out- ids), never in the backup
    * (the web doesn't record them there either).
    */
-  sent?: { kind: 'out' | 'cashout'; to: string };
+  sent?: {
+    kind: 'out' | 'cashout';
+    /** Who it went to. For a cash out to another network this was Relay's one-time deposit address until `entered` came. */
+    to: string;
+    /** `to` is the address as it was entered, so it can be offered again. */
+    entered?: true;
+    /** A cash out that landed on another network: its name. */
+    land?: string;
+  };
   /**
    * On a payment sent (pay- ids): the sealed message its payee finds it by, kept
    * from before the send until the memo board has it (spend.ts finishSends). With

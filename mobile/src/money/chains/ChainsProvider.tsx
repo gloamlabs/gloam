@@ -22,6 +22,7 @@ import type { Move } from '@/data/mock';
 import { MONEY_LIVE } from '@/data/mode';
 
 import { useMoney } from '../MoneyProvider';
+import type { SentTo } from '../payees';
 import { usdPrices } from '../prices';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
 import { keptCodes, keptSeeds, type KeptCodes, type SentSeed } from './codes';
@@ -29,7 +30,7 @@ import { onPageLost } from './host';
 import { chains } from './index';
 import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
-import { movesKey, movesStorageKey, openMoves, recordMove, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
+import { movesKey, movesStorageKey, openMoves, recordMove, recordPayee, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
 import { historyMoves, starknetHex, starknetHistoryMoves } from './history';
 import { CLOCK_STORAGE_KEY, parsePoints, slotTime, withPoint, type ClockPoint } from './solanaClock';
 import { solanaSlotNow } from './solanaTip';
@@ -78,6 +79,8 @@ export type Chains = {
   act: <T>(id: string, run: () => Promise<T>, reread?: boolean) => Promise<T>;
   /** What the accounts sent from this phone, and what each account's history shows, as Activity rows. */
   moves: Move[];
+  /** Who those payments and cash outs went to, newest first (money/payees). */
+  sent: SentTo[];
   /** Write down a move account `id` sent and saw land (sealed on this phone). */
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
   /** A change to account `id`'s kept moves (a link paid or used), sealed back. */
@@ -86,7 +89,7 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], remember: signIn, edit: signIn, refresh: () => {} };
+const OFF: Chains = { status: 'off', accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
@@ -475,8 +478,11 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       }
     }
     const moves: Move[] = [];
+    const sent: SentTo[] = [];
     for (const id of ids) {
       for (const r of records[id] ?? []) {
+        const to = recordPayee(r);
+        if (to) sent.push(to);
         const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset);
         moves.push(recordMove(r, asset?.coingecko ? prices[asset.coingecko] : undefined, id));
       }
@@ -497,7 +503,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(...starknetHistoryMoves(a.id, a.address, a.starknetHistory, new Set((records[a.id] ?? []).map((r) => hexOrNone(r.tx))), whenBlock));
       }
     }
-    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, remember, edit: change, refresh: () => void readAll(true) };
+    return { status, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, refresh: () => void readAll(true) };
   }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, readAll]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

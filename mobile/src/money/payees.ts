@@ -1,0 +1,158 @@
+/**
+ * Wallet addresses to send to again: the ones saved with a name, and the ones
+ * used most.
+ *
+ * Each belongs to one kind, and is only ever offered for that kind: a Solana
+ * private account is never offered for a cash out, nor an Ethereum address on
+ * Starknet, where the money would be lost.
+ *
+ * Saved ones are kept per signed-in account in the Keychain or Keystore
+ * (walletKeyStore savedPayeeStore), on this phone only, never in a backup: who
+ * someone pays is as private as what they hold. The most used are not kept
+ * anywhere; they are counted from this phone's own sealed records of what it
+ * sent. Pure rules, checked by scripts/selftest-payees.mts.
+ */
+import { Buffer } from 'buffer';
+import { getAddress, isAddress, zeroAddress } from 'viem';
+
+import type { KeyStore } from './vault/keyStore';
+
+/** A public address to cash out to, on each kind of network; or a private account to pay on Solana or Starknet. */
+export type PayeeKind = 'evm' | 'solana' | 'starknet' | 'solana-private' | 'starknet-private';
+export const PAYEE_KINDS: readonly PayeeKind[] = ['evm', 'solana', 'starknet', 'solana-private', 'starknet-private'];
+
+/** What each kind is called where kinds are listed together. */
+export const PAYEE_LABEL: Record<PayeeKind, string> = {
+  evm: '0x wallet',
+  solana: 'Solana',
+  starknet: 'Starknet',
+  'solana-private': 'Private account on Solana',
+  'starknet-private': 'Private account on Starknet',
+};
+
+export type SavedPayee = { kind: PayeeKind; to: string; name: string; at: number };
+export type SentTo = { kind: PayeeKind; to: string; at: number };
+export type OftenPayee = { kind: PayeeKind; to: string; count: number; at: number };
+
+export const MAX_SAVED = 50;
+export const MAX_NAME = 24;
+
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** The address written one way, so the same one is the same text; null when it isn't an address of that kind. */
+export function payeeAddress(kind: PayeeKind, text: string): string | null {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (kind === 'evm') return isAddress(t) && t.toLowerCase() !== zeroAddress ? getAddress(t) : null;
+  if (kind === 'solana' || kind === 'solana-private') return BASE58.test(t) && t !== '1'.repeat(32) ? t : null;
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return null;
+  const n = BigInt(t);
+  // Below 2^160 it is an Ethereum address put in the wrong place: no Starknet account is there.
+  if (n < 1n << 160n || n >= 1n << 251n) return null;
+  return `0x${n.toString(16).padStart(64, '0')}`;
+}
+
+export const samePayee = (kind: PayeeKind, a: string, b: string): boolean => {
+  const x = payeeAddress(kind, a);
+  return x !== null && x === payeeAddress(kind, b);
+};
+
+/** The addresses of `kind` sent to most, then latest. Never your own, and never one already saved. */
+export function oftenTo(kind: PayeeKind, sent: readonly SentTo[], skip: { own?: readonly string[]; saved?: readonly SavedPayee[] } = {}, max = 6): OftenPayee[] {
+  const out = new Set<string>();
+  for (const o of skip.own ?? []) {
+    const a = payeeAddress(kind, o);
+    if (a) out.add(a);
+  }
+  for (const s of skip.saved ?? []) if (s.kind === kind) out.add(s.to);
+  const by = new Map<string, OftenPayee>();
+  for (const s of sent) {
+    if (s.kind !== kind) continue;
+    const to = payeeAddress(kind, s.to);
+    if (!to || out.has(to)) continue;
+    const was = by.get(to);
+    by.set(to, { kind, to, count: (was?.count ?? 0) + 1, at: Math.max(was?.at ?? 0, s.at) });
+  }
+  return [...by.values()].sort((a, b) => b.count - a.count || b.at - a.at).slice(0, max);
+}
+
+/**
+ * An address that shows the same start and end as one you know but isn't it:
+ * how a made-up address passes for a real one. The one it looks like, or null.
+ */
+export function lookAlike(kind: PayeeKind, text: string, known: readonly { kind: PayeeKind; to: string }[]): string | null {
+  const to = payeeAddress(kind, text);
+  if (!to) return null;
+  const at = kind === 'solana' || kind === 'solana-private' ? 0 : 2;
+  const ends = (a: string) => `${a.slice(at, at + 4)}${a.slice(-4)}`.toLowerCase();
+  const near = known.filter((k) => k.kind === kind).map((k) => payeeAddress(kind, k.to));
+  if (near.includes(to)) return null;
+  // A Starknet address may start with zeros, which most of them share.
+  return near.find((a): a is string => a !== null && ends(a) === ends(to)) ?? null;
+}
+
+export const cleanName = (name: string) => name.replace(/\s+/g, ' ').trim();
+
+/** Why a name can't be used, in words, or null. */
+export function nameProblem(name: string, saved: readonly SavedPayee[], kind: PayeeKind, to: string): string | null {
+  const n = cleanName(name);
+  if (!n) return 'Give it a name.';
+  if (n.length > MAX_NAME) return `Keep it to ${MAX_NAME} characters.`;
+  if (saved.some((s) => s.name.toLowerCase() === n.toLowerCase() && s.kind === kind && !samePayee(kind, s.to, to))) return 'You already use that name for another address.';
+  return null;
+}
+
+/** The list with `to` saved as `name`: newest first, one entry per address. */
+export function withPayee(list: readonly SavedPayee[], kind: PayeeKind, text: string, name: string, at: number): SavedPayee[] {
+  const to = payeeAddress(kind, text);
+  if (!to) throw new Error("That address doesn't check out. Copy it again.");
+  const wrong = nameProblem(name, list, kind, to);
+  if (wrong) throw new Error(wrong);
+  const rest = list.filter((s) => !(s.kind === kind && s.to === to));
+  if (rest.length >= MAX_SAVED) throw new Error(`You can save ${MAX_SAVED} addresses. Remove one in Settings, People.`);
+  return [{ kind, to, name: cleanName(name), at }, ...rest];
+}
+
+export const withoutPayee = (list: readonly SavedPayee[], kind: PayeeKind, to: string): SavedPayee[] => list.filter((s) => !(s.kind === kind && samePayee(kind, s.to, to)));
+
+export function encodePayees(list: readonly SavedPayee[]): Uint8Array {
+  return new Uint8Array(Buffer.from(JSON.stringify({ v: 1, list }), 'utf8'));
+}
+
+/** What was kept. An entry that no longer reads as an address of its kind is left out, never offered. */
+export function decodePayees(raw: Uint8Array | null): SavedPayee[] {
+  if (!raw) return [];
+  try {
+    const p = JSON.parse(Buffer.from(raw).toString('utf8')) as { v?: unknown; list?: unknown };
+    if (p?.v !== 1 || !Array.isArray(p.list)) return [];
+    const out: SavedPayee[] = [];
+    for (const v of p.list as Partial<SavedPayee>[]) {
+      if (!v || typeof v.name !== 'string' || !cleanName(v.name) || typeof v.to !== 'string' || typeof v.at !== 'number') continue;
+      const kind = PAYEE_KINDS.find((k) => k === v.kind);
+      if (!kind || payeeAddress(kind, v.to) !== v.to) continue;
+      out.push({ kind, to: v.to, name: cleanName(v.name).slice(0, MAX_NAME), at: v.at });
+    }
+    return out.slice(0, MAX_SAVED);
+  } catch {
+    return [];
+  }
+}
+
+/** The saved addresses of each signed-in account. One change at a time, each read from what is kept. */
+export function savedPayeesIn(store: (owner: string) => KeyStore) {
+  let turn: Promise<unknown> = Promise.resolve();
+  const change = (owner: string, f: (list: SavedPayee[]) => SavedPayee[]): Promise<SavedPayee[]> => {
+    const run = turn.then(async () => {
+      const next = f(decodePayees(await store(owner).get()));
+      await store(owner).set(encodePayees(next));
+      return next;
+    });
+    turn = run.catch(() => {});
+    return run;
+  };
+  return {
+    get: async (owner: string) => decodePayees(await store(owner).get()),
+    save: (owner: string, kind: PayeeKind, to: string, name: string, at: number) => change(owner, (l) => withPayee(l, kind, to, name, at)),
+    remove: (owner: string, kind: PayeeKind, to: string) => change(owner, (l) => withoutPayee(l, kind, to)),
+    clear: (owner: string) => store(owner).clear(),
+  };
+}

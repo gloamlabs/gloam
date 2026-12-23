@@ -6,7 +6,7 @@ import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { BIO_NAME, SELLS_NAMES } from '@/data/platform';
-import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AvatarCarousel } from '@/components/AvatarCarousel';
@@ -27,8 +27,9 @@ import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
-import { Avatar, Face } from '@/flows/SendFlow';
-import { personLabel, usePeople } from '@/people';
+import { Avatar } from '@/flows/SendFlow';
+import { PeopleTray } from '@/flows/PeopleTray';
+import { usePeople } from '@/people';
 import { privateNetworkNamed } from '@/data/networks';
 import { NetworkList } from '@/flows/NetworkTray';
 import { useAuth } from '@/auth/Auth';
@@ -44,7 +45,7 @@ import { SwapFlow } from '@/flows/SwapFlow';
 import { WhatShowsTray } from '@/flows/WhatShowsTray';
 import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
-import { ease, usePalette, useTheme, type Appearance } from '@/theme';
+import { usePalette, useTheme, type Appearance } from '@/theme';
 
 type Open = null | 'look' | 'shows' | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
 
@@ -162,7 +163,7 @@ export default function Settings() {
         )}
         <Section title="Payments">
           {phone && <Row icon="link" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
-          <Row icon="person" title="People" value={people.saved.length ? String(people.saved.length) : undefined} onPress={() => setOpen('people')} />
+          <Row icon="person" title="People" value={people.saved.length + people.wallets.length ? String(people.saved.length + people.wallets.length) : undefined} onPress={() => setOpen('people')} />
           <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={!liveChains && process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
           {liveChains ? (
             <Row icon="stack" title="Solana and Starknet" value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
@@ -425,43 +426,6 @@ function Choices<V extends string>({ value, options, onPick }: { value: V; optio
         );
       })}
     </View>
-  );
-}
-
-/** The people you saved after paying them, each with a way to remove them. */
-function PeopleTray({ onClose }: { onClose: () => void }) {
-  const p = usePalette();
-  const { saved, remove } = usePeople();
-  return (
-    <Tray title="People" stepKey="people" onClose={onClose}>
-      {saved.length === 0 ? (
-        <T size={14} tone="soft" style={{ paddingTop: 10, paddingBottom: 6 }}>
-          After you pay someone, save them from the done screen to pay them again in one tap.
-        </T>
-      ) : (
-        <View style={{ paddingTop: 6 }}>
-          {saved.map((to, i) => (
-            <Animated.View
-              key={to}
-              exiting={FadeOut.duration(180)}
-              layout={LinearTransition.duration(260).easing(ease)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10, borderBottomWidth: i === saved.length - 1 ? 0 : 1, borderBottomColor: p.line }}>
-              <Face to={to} size={40} />
-              <T size={16} numberOfLines={1} style={{ flex: 1 }}>
-                {personLabel(to)}
-              </T>
-              <Press
-                haptic="select"
-                onPress={() => remove(to)}
-                accessibilityLabel={`Remove ${personLabel(to)}`}
-                style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="close" size={16} color={p.textSoft} />
-              </Press>
-            </Animated.View>
-          ))}
-        </View>
-      )}
-    </Tray>
   );
 }
 
