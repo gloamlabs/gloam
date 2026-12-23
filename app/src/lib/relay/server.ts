@@ -1313,17 +1313,25 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
   // Screen before anything else: a blocked call never reaches the chain.
   if (!opts.screened) await screenCall(call, net);
   const pub = relayPublicClient(net);
-  // Over the chain's gas ceiling nothing goes out (Ethereum: 3 gwei by default).
-  const ceiling = await assertGasUnderCeiling(net, pub);
-  // only accounts that can still pay for a send take part
-  const accounts = await fundedRelayAccounts(net);
+  // Independent read-only checks after screening. Keep the gas ceiling
+  // error first even when the funding lookup also fails.
+  const [ceiling, funding] = await Promise.all([
+    assertGasUnderCeiling(net, pub),
+    fundedRelayAccounts(net).then(accounts => ({ accounts }), (error: unknown) => ({ error })),
+  ]);
+  if ("error" in funding) throw funding.error;
+  const { accounts } = funding;
   const account = accounts[0]!;
   const pool = net.pool!;
 
+  // Gas-only calls need a sender address. Supplying a local signer makes
+  // viem also prepare a nonce and fees for each estimate. The actual writes
+  // still select their funded signer and nonce inside the send lane.
+  const estimateAccount = call.kind === "transfer" || call.kind === "memo" ? account.address : account;
   const estimate = (): Promise<bigint> => {
     switch (call.kind) {
       case "transfer":
-        return pub.estimateContractGas({ address: pool, abi: relayPoolAbi, functionName: "transfer", args: call.args, account });
+        return pub.estimateContractGas({ address: pool, abi: relayPoolAbi, functionName: "transfer", args: call.args, account: estimateAccount });
       case "unshield":
         return pub.estimateContractGas({ address: pool, abi: relayPoolAbi, functionName: "unshield", args: call.args, account });
       case "make":
@@ -1331,7 +1339,7 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
       case "pump":
         return pub.estimateContractGas({ address: call.station, abi: gasStationAbi, functionName: "pump", args: call.args, account });
       case "memo":
-        return pub.estimateContractGas({ address: net.payMemo!.address, abi: memoAbi, functionName: "postMemo", args: call.args, account });
+        return pub.estimateContractGas({ address: net.payMemo!.address, abi: memoAbi, functionName: "postMemo", args: call.args, account: estimateAccount });
       case "swap":
         return pub.estimateContractGas({ address: call.router, abi: swapCallAbi, functionName: "swap", args: call.args, account });
       case "swapV3":
@@ -1401,6 +1409,26 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
     }
   };
 
+  // The part addresses depend only on the calldata. Overlap their reads
+  // with the full simulation. Never estimate writes or reserve funds until
+  // that simulation and its gas checks have passed.
+  async function readStage() {
+    let stage: StagePlan | null;
+    try {
+      stage = stagedSpend(net, call);
+    } catch {
+      throw new RelayError(GAS_OVER_CAP_MESSAGE, 422, "too_large");
+    }
+    if (!stage) return null;
+    const [ready, done] = await Promise.all([
+      proofStageReady(pub, stage.stage),
+      writtenParts(pub, stage).then(parts => ({ parts }), (error: unknown) => ({ error })),
+    ]);
+    if (!ready) throw new RelayError(PROOF_STAGE_NOT_READY_MESSAGE, 503, "stage_missing");
+    if ("error" in done) throw done.error;
+    return { stage, left: remainingWrites(stage, done.parts) };
+  }
+  const stageRead = readStage().then(value => ({ value }), (error: unknown) => ({ error }));
   let gas: bigint;
   try {
     // Dry run: reverts here (bad proof, spent note, stale root) cost nothing.
@@ -1419,27 +1447,17 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
   // no size limit); the parts not written yet are checked here, sent first below, and the
   // send itself becomes forward() on GloamProofStage. The whole call is never sent as it is,
   // so the chain's cap applies to the writes and to forward(), estimated once they land.
-  try {
-    plan = stagedSpend(net, call);
-  } catch {
-    throw new RelayError(GAS_OVER_CAP_MESSAGE, 422, "too_large");
+  const staged = await stageRead;
+  if ("error" in staged) {
+    if (staged.error instanceof RelayError) throw staged.error;
+    throw explain(staged.error, "Could not check this payment. Try again.", "check_failed");
   }
+  plan = staged.value?.stage ?? null;
   if (!plan && !fitsTxGasCap(net.chainId, gas)) throw new RelayError(GAS_OVER_CAP_MESSAGE, 422, "gas_cap");
-  if (plan) {
-    const stage = plan;
+  if (staged.value) {
+    const { stage, left } = staged.value;
     try {
-      // both reads at once; GloamProofStage missing is still what is said first
-      const [ready, done] = await Promise.all([
-        proofStageReady(pub, stage.stage),
-        writtenParts(pub, stage).then(
-          (parts) => ({ parts }),
-          (error: unknown) => ({ error })
-        ),
-      ]);
-      if (!ready) throw new RelayError(PROOF_STAGE_NOT_READY_MESSAGE, 503, "stage_missing");
-      if ("error" in done) throw done.error;
-      const left = remainingWrites(stage, done.parts);
-      writes = await Promise.all(left.map(async (w) => ({ data: w.data, gas: await pub.estimateGas({ account, to: stage.stage, data: w.data }) })));
+      writes = await Promise.all(left.map(async (w) => ({ data: w.data, gas: await pub.estimateGas({ account: estimateAccount, to: stage.stage, data: w.data }) })));
     } catch (e) {
       if (e instanceof RelayError) throw e;
       throw explain(e, "Could not check this payment. Try again.", "check_failed");
@@ -1541,7 +1559,7 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         throw new RelayError(REVERT_MESSAGES.SwapExpired!, 409, "SwapExpired");
       }
       try {
-        gas = await pub.estimateGas({ account, to: plan.stage, data: plan.forward });
+        gas = await pub.estimateGas({ account: estimateAccount, to: plan.stage, data: plan.forward });
       } catch (e) {
         throw explain(e, "Could not check this payment. Try again.", "check_failed");
       }
