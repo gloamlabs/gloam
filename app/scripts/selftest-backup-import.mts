@@ -69,6 +69,7 @@ async function realNote(amount: bigint, extra: Partial<LocalNote> = {}): Promise
   };
 }
 
+const { getAllNotes, setAllNotes, onNotesSaved } = await import("../src/lib/noteVault");
 const backupOf = (notes: unknown[]) => JSON.stringify({ v: 1, type: "gloam-notes-backup", exportedAt: Date.now(), chainId: net.chainId, notes });
 const notSpent = async () => false;
 const seenAll = async () => true;
@@ -83,6 +84,17 @@ await test("a real note the vault holds is restored and counted", async () => {
   const res = await shield.importNotesBackup(backupOf([good]), ME, notSpent, seenAll);
   assert.ok(res.ok && res.count === 1, JSON.stringify(res));
   assert.equal(balance() - before, 10_000_000n);
+});
+
+await test("a multi-note restore counts duplicates once and saves the verified batch once", async () => {
+  const before = balance();
+  const notes = await Promise.all([realNote(2n), realNote(3n), realNote(4n)]);
+  let saves = 0;
+  const off = onNotesSaved(() => { saves++; });
+  const res = await shield.importNotesBackup(backupOf([...notes, notes[1]]), ME, notSpent, seenAll).finally(off);
+  assert.ok(res.ok && res.count === 3, JSON.stringify(res));
+  assert.equal(saves, 1);
+  assert.equal(balance() - before, 9n);
 });
 
 await test("made-up notes are left out: an amount past the field, a commitment that is not the note's, junk fields", async () => {
@@ -143,7 +155,6 @@ await test("a restore that can't ask the vault still adds a real note, as before
 
 // ---------------------------------------------------------------- what a restore takes from a file
 
-const { getAllNotes, setAllNotes } = await import("../src/lib/noteVault");
 const { reconcileClaims } = await import("../src/lib/claimSweep");
 const { noteNullifierPoseidon } = await import("@gloamtrade/sdk");
 const nullifierOf = async (x: LocalNote) => fieldToHex(await noteNullifierPoseidon(BigInt(x.secret), BigInt(x.commitment))) as Hex;

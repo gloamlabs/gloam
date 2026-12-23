@@ -303,7 +303,8 @@ export function PortfolioView() {
   // same USDC as its ERC-20 row (0x3600...0000), so counting both would show it twice.
   const isTempo = network.family === "tempo" || network.family === "arc";
   const { settings } = useTradingSettings();
-  const { data: marketData, isPlaceholderData: marketsPending } = useLiveMarkets();
+  const showBalances = isConnected && Boolean(address);
+  const { data: marketData, isPlaceholderData: marketsPending } = useLiveMarkets(showBalances);
   const ethUsd = marketData?.ethUsd ?? null;
   // a euro in dollars: EURC is a euro, never $1, and counts at this rate (unpriced while there is none)
   const eurUsd = marketData?.eurUsd ?? null;
@@ -328,9 +329,9 @@ export function PortfolioView() {
   // $GLOAM and the swap tokens on Robinhood Chain mainnet, and BDX on BNB Chain, priced like Transparency does.
   // also when a network not shown holds one of the tokens they price (the list asked for is fixed, never the holdings)
   const marksNeeded = useMemo(() => needsMarks(unified.holdings), [unified.holdings]);
-  const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(hasCoingeckoMarks(network.chainId) || marksNeeded);
+  const { marks: geckoMarks, pending: geckoPending } = useCoingeckoMarks(showBalances && (hasCoingeckoMarks(network.chainId) || marksNeeded));
   // BDX, or ETH on Robinhood Chain, is offered to Add only once the vault's live limit for it is open.
-  const { open: openGated, read: gatedRead } = useOpenGated();
+  const { open: openGated, read: gatedRead } = useOpenGated(showBalances);
   // A mainnet stock token is worth the share price times its uiMultiplier / 1e18 per raw
   // token (splits and dividends move it; balances never rebase), as the private swap marks it.
   const multTokens = useMemo(
@@ -341,7 +342,7 @@ export function PortfolioView() {
     contracts: multTokens.map(
       (t) => ({ address: t.address, abi: uiMultiplierAbi, functionName: "uiMultiplier", chainId: network.chainId }) as const
     ),
-    query: { enabled: onProduct && multTokens.length > 0, staleTime: 5 * 60_000 },
+    query: { enabled: showBalances && onProduct && multTokens.length > 0, staleTime: 5 * 60_000 },
   });
   const multiplierOf = useCallback(
     (t: OnchainToken): number | null => {
@@ -409,7 +410,7 @@ export function PortfolioView() {
     contracts: heldMultTokens.map(
       ({ chainId: id, token }) => ({ address: token.address, abi: uiMultiplierAbi, functionName: "uiMultiplier", chainId: id }) as const
     ),
-    query: { enabled: heldMultTokens.length > 0, staleTime: 5 * 60_000 },
+    query: { enabled: showBalances && heldMultTokens.length > 0, staleTime: 5 * 60_000 },
   });
   const hypeUsd = marketData?.hypeUsd ?? null;
   const bnbUsd = marketData?.bnbUsd ?? null;
@@ -557,7 +558,7 @@ export function PortfolioView() {
     tokens: tokenAddresses,
     address,
     chainId: network.chainId,
-    enabled: onProduct,
+    enabled: showBalances && onProduct,
   });
 
   const positions = useMemo(() => {

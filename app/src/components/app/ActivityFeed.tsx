@@ -83,6 +83,11 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
   const { data, isFetching, refetch: retry, showOlder } = activity;
   const view = activityView(activity);
   const scope = data?.scope;
+  const readError = activity.isError
+    ? "Couldn’t update activity"
+    : scope?.stalled
+      ? "Some blocks could not be read"
+      : null;
   const pct = scope && scope.progress > 0 && scope.progress < 1 ? ` ${Math.floor(scope.progress * 100)}%` : "";
   const days = scope?.days ?? 7;
   const lastDays = days === 1 ? "the last day" : `the last ${days} days`;
@@ -90,13 +95,14 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
   const vaults = useMemo(() => activityVaults(network).map((v) => v.toLowerCase()), [network]);
   const pageCount = Math.max(1, Math.ceil(txs.length / PAGE_SIZE));
 
-  // The page belongs to one address: it resets when the address changes and is
+  // The page belongs to one address on one chain: it resets when the address changes and is
   // clamped when the list shrinks (derived, so no effect has to correct it).
-  const [pageState, setPageState] = useState({ address, page: 0 });
+  const { chainId } = network;
+  const [pageState, setPageState] = useState({ address, chainId, page: 0 });
   const page =
-    pageState.address === address ? Math.min(pageState.page, pageCount - 1) : 0;
+    pageState.address === address && pageState.chainId === chainId ? Math.min(pageState.page, pageCount - 1) : 0;
   const setPage = (next: (p: number) => number) =>
-    setPageState({ address, page: next(page) });
+    setPageState({ address, chainId, page: next(page) });
 
   const short = limit != null;
   const pageTxs = useMemo(() => {
@@ -192,7 +198,9 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
               const isVault = vaults.includes(counterparty?.toLowerCase() ?? "");
               // Human-readable label, not raw call metadata.
               const verb = tx.token && isVault ? (out ? "Added" : "Cashed out") : out ? "Sent" : "Received";
-              const title = !zero ? (
+              const title = tx.ok === false ? (
+                "Transaction failed"
+              ) : !zero ? (
                 hidden ? (
                   <>
                     {verb} <SealDots n={3} /> {sym}
@@ -220,7 +228,7 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
                   >
                     <DirIcon kind={isVault ? "vault" : out ? "out" : "in"} />
                     <div className="min-w-0 flex-1">
-                      <p className="tnum break-words text-[14px] text-foreground">{title}</p>
+                      <p className="tnum [overflow-wrap:anywhere] text-[14px] text-foreground">{title}</p>
                       <p className="tnum truncate text-[12.5px] text-mute">
                         {out ? "To" : "From"} {who}
                       </p>
@@ -234,20 +242,16 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
             })}
           </ul>
 
-          {!short && scope && (scope.reading || scope.stalled || !scope.complete) && (
-            <div className={`flex min-h-[48px] shrink-0 items-center justify-between gap-3 border-t border-line ${pad} py-1.5`}>
+          {(readError || (!short && scope && (scope.reading || !scope.complete))) && (
+            <div className={`flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line ${pad} py-1.5`}>
               <p role="status" aria-live="polite" className="tnum text-[12.5px] text-mute">
-                {scope.stalled
-                  ? "Some blocks could not be read"
-                  : scope.reading
-                    ? `Reading older blocks...${pct}`
-                    : `Showing ${lastDays}`}
+                {readError ?? (scope?.reading ? `Reading older blocks...${pct}` : `Showing ${lastDays}`)}
               </p>
-              {scope.stalled && retry ? (
+              {readError && retry ? (
                 <button type="button" onClick={retry} disabled={isFetching} className="btn btn-ghost btn-sm">
                   Try again
                 </button>
-              ) : !scope.reading && showOlder ? (
+              ) : !scope?.reading && showOlder ? (
                 <button type="button" onClick={showOlder} disabled={isFetching} className="btn btn-ghost btn-sm">
                   Show older
                 </button>
@@ -255,34 +259,34 @@ export function ActivityFeed({ limit, onViewAll, bare = false }: { limit?: numbe
             </div>
           )}
 
-          {!short && (
-          <div className={`flex shrink-0 items-center justify-between gap-2 border-t border-line ${bare ? "" : "px-3"} py-2`}>
-            <button
-              type="button"
-              disabled={page <= 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              className="grid h-10 w-10 place-items-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-              aria-label="Previous page"
-            >
-              <Chevron dir="left" />
-            </button>
-            <p className="tnum text-[12.5px] text-mute">
-              {page + 1} of {pageCount}
-              <span className="text-faint">
-                {" "}
-                · {txs.length} {txs.length === 1 ? "transaction" : "transactions"}
-              </span>
-            </p>
-            <button
-              type="button"
-              disabled={page >= pageCount - 1}
-              onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-              className="grid h-10 w-10 place-items-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
-              aria-label="Next page"
-            >
-              <Chevron dir="right" />
-            </button>
-          </div>
+          {!short && pageCount > 1 && (
+            <div className={`flex shrink-0 items-center justify-between gap-2 border-t border-line ${bare ? "" : "px-3"} py-2`}>
+              <button
+                type="button"
+                disabled={page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+                aria-label="Previous page"
+              >
+                <Chevron dir="left" />
+              </button>
+              <p aria-live="polite" className="tnum min-w-0 text-center text-[12.5px] text-mute">
+                {page + 1} of {pageCount}
+                <span className="text-faint">
+                  {" "}
+                  · {txs.length} {txs.length === 1 ? "transaction" : "transactions"}
+                </span>
+              </p>
+              <button
+                type="button"
+                disabled={page >= pageCount - 1}
+                onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+                aria-label="Next page"
+              >
+                <Chevron dir="right" />
+              </button>
+            </div>
           )}
         </>
       )}

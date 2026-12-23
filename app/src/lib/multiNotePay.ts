@@ -496,6 +496,12 @@ export async function runMultiNotePayment(start: MultiPayRun, deps: MultiPayDeps
       break;
     }
 
+    // Start the read-only tree lookup alongside the spent check. Capture
+    // failures immediately, even when we leave early on a spent note.
+    const pathRead = note.status === "recovered" ? null : Promise.resolve()
+      .then(() => deps.pathFor(note))
+      .then(path => ({ path }), error => ({ error }));
+
     // Spent here or on chain (another tab, or an earlier try of this part that landed):
     // looked up, and never replaced by another balance.
     let spent: boolean;
@@ -517,7 +523,9 @@ export async function runMultiNotePayment(start: MultiPayRun, deps: MultiPayDeps
 
     let prepared: PreparedPart;
     try {
-      const path = await deps.pathFor(note);
+      const result = await pathRead;
+      if (result && "error" in result) throw result.error;
+      const path = result ? result.path : await deps.pathFor(note);
       if (!path) {
         set(part, { state: "failed", error: PART_NO_PATH });
         break;

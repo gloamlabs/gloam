@@ -31,18 +31,24 @@ type WorkerScope = {
 
 const scope = self as unknown as WorkerScope;
 
-/** The same files and steps a proof of each circuit starts with, done ahead of it. */
-async function warm(circuits: readonly PqCircuit[], base: string): Promise<void> {
-  if (!circuits.length) return;
-  const first = pqFilesFor(circuits[0]!, base);
-  const backend = await loadPqBackend(await fetchPinned(first.prover.url, first.prover.sha256));
-  await Promise.all(
-    circuits.map(async (circuit) => {
-      const files = pqFilesFor(circuit, base);
-      const [blob] = await Promise.all([fetchPinned(files.blob.url, files.blob.sha256), fetchPinned(files.wasm.url, files.wasm.sha256)]);
-      await backend.loadCircuit(circuit, blob);
-    })
-  );
+async function warm(circuits: readonly PqCircuit[], base: string) {
+  await Promise.all(circuits.map(async (circuit) => {
+    const { backend, blob } = await prepare(circuit, base);
+    await backend.loadCircuit(circuit, blob);
+  }));
+}
+
+/** Start the three independent downloads together. Compile the smaller
+ * prover as soon as it arrives, while the witness generator is in flight.
+ * Warm-up and real proofs share the pinned downloads and backend. */
+async function prepare(circuit: PqCircuit, base: string) {
+  const files = pqFilesFor(circuit, base);
+  const [backend, blob, wasm] = await Promise.all([
+    fetchPinned(files.prover.url, files.prover.sha256).then(loadPqBackend),
+    fetchPinned(files.blob.url, files.blob.sha256),
+    fetchPinned(files.wasm.url, files.wasm.sha256),
+  ]);
+  return { backend, blob, wasm };
 }
 
 scope.onmessage = async (ev: MessageEvent<Ask>) => {
@@ -59,13 +65,7 @@ scope.onmessage = async (ev: MessageEvent<Ask>) => {
   const { id, circuit, input, base } = ev.data;
   const t0 = performance.now();
   try {
-    const files = pqFilesFor(circuit, base);
-    const [blob, wasm, prover] = await Promise.all([
-      fetchPinned(files.blob.url, files.blob.sha256),
-      fetchPinned(files.wasm.url, files.wasm.sha256),
-      fetchPinned(files.prover.url, files.prover.sha256),
-    ]);
-    const backend = await loadPqBackend(prover);
+    const { backend, blob, wasm } = await prepare(circuit, base);
     const t1 = performance.now();
     const out = await backend.prove({ circuit, blob, wasm, input });
     const publicInputs = out.publicInputs.map((x) => BigInt(x).toString());
