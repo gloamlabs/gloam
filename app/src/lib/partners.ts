@@ -8,17 +8,18 @@
  *          receiving addresses (lib/partnerBackfill)
  * Server only.
  *
- * How fees can work, honestly:
+ * How fees work (lib/partnerFeeMath, lib/partnerFees):
  *  - A private payment hides its amount from everyone, the relay included. So
- *    a partner's fee on one can only be a flat amount per payment.
+ *    a partner's fee on one is a flat amount per payment.
  *  - Deposits and cash outs cross between a public wallet and the vault, so
  *    their amount is public, and a fee can be a share of it (basis points).
- *  - Collecting a fee for real needs a fee output inside the circuits and the
- *    vault contract, which the mainnet pools do not have yet. So nothing is
- *    charged on any network, mainnet or testnet: this file records what each
- *    partner's key brought in and the fee that would have applied under the
- *    partner's setting at the time. The only fee taken on mainnet is Gloam's
- *    own 0.5% on cash outs, kept by the pool.
+ *  - It is an interface fee: the user pays it on top, as one extra private
+ *    payment to the partner's Gloam address (feeTo), added by the client (the
+ *    Gloam app for a partner's link, the partner's own app for its API key). The
+ *    vault does not enforce it. A fee counts as charged once its transfer lands,
+ *    with the amount the client reported (lib/partnerFees). The fee each record
+ *    below carries (feeUsd, feeToken) is what the setting puts on that payment,
+ *    not proof that it was paid.
  *
  * What is recorded per transaction: network, kind, tx hash, time, where it was
  * seen (source), and for public edges only the asset and amount (both already
@@ -34,11 +35,15 @@
  *   partner:<id>            partner record (JSON)
  *   relay-approved:<id>     "1" when an admin approved the relay's larger budget
  *   name-ok:<id>            the account name an admin approved to show in links
+ *   hidden:<id>             "1" when an admin hid the account from the admin list (a test account, say)
+ *   logo:<id>, logo-meta:<id>  the account's logo and what it is (lib/partnerLogo)
  *   owner:<address>         partner id for a wallet (one account per wallet)
  *   partners                set of partner ids
  *   removed:<id>            an admin removed this account (JSON; lib/partnerRemove): it reads as
  *                           no account from then on, and its past activity stays under its id
  *   removed-owner:<address> the wallet's last removed account, for the notice in the portal (JSON)
+ *                           (an admin can also delete an account for good, lib/partnerDelete: every
+ *                           key here and in the partner modules that names it goes)
  *   tx:<chainId>:<hash>     partner id that a transaction is attributed to
  *   txrec:<chainId>:<hash>  that partner and the record, so a claim can be moved (JSON)
  *   events:<id>             newest-first list of activity records (capped)
@@ -47,11 +52,12 @@
  *   v2:<id>                 set once the account's older counters were replayed into stats2
  *
  * Counter fields: <network>|<source>|<kind>|<metric>, metric n (count), usd
- * (volume, USD micros), fee (would-be partner fee, USD micros), vf (the vault's
+ * (volume, USD micros), fee (the setting's fee, USD micros), vf (the vault's
  * fee, USD micros), unp (public edges with no price), vfu (vault fees with no
  * price); a|<chainId>|<asset>|<kind>|vt|ft|vft per asset (volume, partner fee and
  * vault fee, micro-units, all-time only); last|<tier>.
  */
+import { isIP } from "node:net";
 import { getAddress, isAddress, zeroAddress, type Address } from "viem";
 import { loadEthUsd, loadSolUsd, loadZecUsd } from "./live-quotes";
 import { getNetwork, isNetworkKey, type GloamNetwork, type NetworkKey } from "./networks";
@@ -60,10 +66,15 @@ import { readSwapRef } from "./swapLink";
 import { hashNumbers, jsonOf, k, kv, kv1, type KvCommand } from "./partnersKv";
 import { randomId } from "./apiKeys";
 import { isDollarStable, shieldTokensFor, supportsNativeShield } from "./tokens";
+import { isValidReceiveTag } from "./receiveTag";
+import type { FeeAddresses } from "./partnerFeeMath";
+import { logoUrl, readLogoMeta, type LogoMeta } from "./partnerLogoMeta";
 import { ringsAssets, RINGS_SOL_MINT } from "./solanaRings/config";
 import {
+  isPartnerFeeKey,
   isPartnerNetworkKey,
   isSolanaPartnerKey,
+  partnerFeeKeyLabel,
   partnerNet,
   partnerNetForChain,
   PARTNER_NETWORK_KEYS,
@@ -133,9 +144,9 @@ export type EdgeAmount = {
 };
 
 export type Commission = {
-  /** Would-be fee in micro-dollars, null when a public edge has no price. */
+  /** The setting's fee in micro-dollars, null when a public edge has no price. */
   feeUsdMicros: bigint | null;
-  /** Would-be fee in the transaction's own token (smallest units); public edges only. */
+  /** The setting's fee in the transaction's own token (smallest units); public edges only. */
   feeToken: bigint | null;
   /** USD value of a public edge in micro-dollars; null for private payments or no price. */
   volumeUsdMicros: bigint | null;
@@ -247,9 +258,17 @@ export type Partner = {
   owner: Address;
   name: string;
   website: string | null;
-  /** Where fees would be paid, per network. */
+  /** The partner's X handle, without the @ (cleanXHandle); null or missing when none was given. */
+  x?: string | null;
+  /** Public payout addresses per network (kept; fees arrive privately at feeTo). */
   payout: PayoutAddresses;
   fees: PartnerFees;
+  /**
+   * The partner's Gloam address (gloamr2.… or gloamr1.…) where its fees arrive, by chain
+   * ("robinhood", "elysium", "bnb") or network key (lib/partnerNetworks
+   * isPartnerFeeKey). No address on a network: no fee is added there.
+   */
+  feeTo?: FeeAddresses;
   /**
    * Set by a Gloam admin, never by the partner, and kept under its own key apart
    * from the record, so a save of the record never changes it. Payment messages from
@@ -263,6 +282,14 @@ export type Partner = {
    * once an admin approves it again. null: nothing is shown.
    */
   approvedName?: string | null;
+  /** The account's logo (lib/partnerLogo), kept under its own keys like the approvals; null: its initials show. */
+  logo?: LogoMeta | null;
+  /**
+   * Set by a Gloam admin, kept under its own key: left out of the admin list's
+   * default view and of the program's totals (test accounts). The account keeps
+   * working; nothing about it changes for the partner.
+   */
+  hidden?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -311,9 +338,55 @@ export function cleanWebsite(raw: unknown): string | null {
   if (url.username || url.password || !url.hostname.includes(".")) {
     throw new PartnerError("That website does not look like a link.", 400, "bad_website");
   }
+  // a public site by its name: never an IP address or a local name
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (isIP(host) || /(^|\.)(localhost|local|internal|home\.arpa)$/.test(host) || !/\.[a-z][a-z0-9-]*$/.test(host)) {
+    throw new PartnerError("Use your site's public address, like https://yourapp.com.", 400, "bad_website");
+  }
   const out = url.toString().replace(/\/$/, "");
   if (out.length > 200) throw new PartnerError("That link is too long.", 400, "bad_website");
   return out;
+}
+
+/** An X handle: what X allows, 1 to 15 letters, digits or underscores. */
+const X_HANDLE = /^[A-Za-z0-9_]{1,15}$/;
+/** x.com paths that are not profiles. */
+const X_NOT_PROFILES = new Set([
+  "home", "explore", "search", "notifications", "messages", "settings", "i", "intent", "share", "login", "logout",
+  "signup", "tos", "privacy", "compose", "hashtag", "account", "jobs", "about", "download",
+]);
+
+/**
+ * An X profile as its handle, without the @: from "@yourapp", "yourapp" or a
+ * profile link on x.com or twitter.com (with or without https://, www. or
+ * mobile.). null for empty. Throws a PartnerError for anything else, and for
+ * Gloam's own handles: a partner's profile is its own.
+ */
+export function cleanXHandle(raw: unknown): string | null {
+  if (raw == null) return null;
+  if (typeof raw !== "string") throw new PartnerError("Your X profile must be a handle or a link.", 400, "bad_x");
+  let s = raw.trim();
+  if (!s) return null;
+  if (s.length > 200) throw new PartnerError("That X profile is too long.", 400, "bad_x");
+  if (/^(https?:\/\/)?(www\.|mobile\.)?(x|twitter)\.com(\/|$)/i.test(s)) {
+    let url: URL;
+    try {
+      url = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
+    } catch {
+      throw new PartnerError("That X link does not look right. Use your profile link, like x.com/yourapp.", 400, "bad_x");
+    }
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length !== 1 || url.username || url.password) {
+      throw new PartnerError("Use your profile link, like x.com/yourapp, or your handle.", 400, "bad_x");
+    }
+    s = decodeURIComponent(parts[0]!);
+  }
+  s = s.replace(/^@/, "");
+  if (!X_HANDLE.test(s) || X_NOT_PROFILES.has(s.toLowerCase())) {
+    throw new PartnerError("That is not an X handle. Use letters, digits and _, up to 15, like @yourapp.", 400, "bad_x");
+  }
+  if (looksLikeGloam(s)) throw new PartnerError("Your X profile can't be Gloam's. Use your app's own.", 400, "bad_x");
+  return s;
 }
 
 /** Checksummed payout addresses per known network. Empty strings clear one. */
@@ -335,15 +408,47 @@ export function validatePayout(input: unknown, base: PayoutAddresses = {}): Payo
   return out;
 }
 
-/** A stored record with its approvals, which live under their own keys. */
-function withApproval(raw: unknown, approved: unknown, nameOk: unknown = null): Partner | null {
-  const p = jsonOf<Partner>(raw);
-  return p ? { ...p, relayApproved: approved === "1", approvedName: typeof nameOk === "string" && nameOk ? nameOk : null } : null;
+/** Gloam addresses (gloamr2.… or gloamr1.…) where fees arrive, per chain or network. Empty strings clear one. */
+export function validateFeeTo(input: unknown, base: FeeAddresses = {}): FeeAddresses {
+  if (input == null) return { ...base };
+  if (typeof input !== "object") throw new PartnerError("Fee addresses must be an object.", 400, "bad_fee_to");
+  const out: FeeAddresses = { ...base };
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (!isPartnerFeeKey(key)) throw new PartnerError(`Unknown network "${key.slice(0, 24)}".`, 400, "bad_fee_to");
+    if (value === null || value === "") {
+      delete out[key];
+      continue;
+    }
+    if (typeof value !== "string" || !isValidReceiveTag(value)) {
+      throw new PartnerError(
+        `The ${partnerFeeKeyLabel(key)} fee address must be a Gloam address in full (gloamr2.… or gloamr1.…), not its short gloamr3.… form. Copy it from Receive in the Gloam app (Show full address).`,
+        400,
+        "bad_fee_to"
+      );
+    }
+    out[key] = value.trim();
+  }
+  return out;
 }
 
-/** The record as stored: everything but the approvals. */
+/** A stored record with what lives under its own keys: the approvals, the logo, the admin's hide. */
+function withApproval(raw: unknown, approved: unknown, nameOk: unknown = null, logoMeta: unknown = null, hidden: unknown = null): Partner | null {
+  const p = jsonOf<Partner>(raw);
+  return p
+    ? {
+        ...p,
+        x: typeof p.x === "string" && p.x ? p.x : null,
+        relayApproved: approved === "1",
+        approvedName: typeof nameOk === "string" && nameOk ? nameOk : null,
+        logo: readLogoMeta(logoMeta),
+        hidden: hidden === "1",
+      }
+    : null;
+}
+
+/** The record as stored: everything but what lives under its own keys. */
 function recordOf(p: Partner): string {
-  const { relayApproved: _approval, approvedName: _name, ...rest } = p;
+  const { relayApproved: _approval, approvedName: _name, logo: _logo, hidden: _hidden, ...rest } = p;
   return JSON.stringify(rest);
 }
 
@@ -354,14 +459,16 @@ export function isPartnerId(id: unknown): id is string {
 /** Null for an unknown id, and for an account an admin removed, whatever is left under its keys. */
 export async function getPartner(id: string): Promise<Partner | null> {
   if (!isPartnerId(id)) return null;
-  const [raw, approved, nameOk, removed] = await kv([
+  const [raw, approved, nameOk, removed, logoMeta, hidden] = await kv([
     ["GET", k("partner", id)],
     ["GET", k("relay-approved", id)],
     ["GET", k("name-ok", id)],
     ["EXISTS", k("removed", id)],
+    ["GET", k("logo-meta", id)],
+    ["GET", k("hidden", id)],
   ]);
   if (Number(removed) > 0) return null;
-  return withApproval(raw, approved, nameOk);
+  return withApproval(raw, approved, nameOk, logoMeta, hidden);
 }
 
 /** What the portal tells a wallet whose account an admin removed. */
@@ -381,8 +488,11 @@ export async function getPartnerByOwner(owner: string): Promise<Partner | null> 
 export type PartnerInput = {
   name?: unknown;
   website?: unknown;
+  /** An X handle or profile link (cleanXHandle). */
+  x?: unknown;
   payout?: unknown;
   fees?: unknown;
+  feeTo?: unknown;
 };
 
 /** Throws a PartnerError for what a new account would refuse, making nothing. */
@@ -390,8 +500,10 @@ export function checkNewPartner(input: PartnerInput): void {
   const problem = partnerNameProblem(cleanPartnerName(input.name));
   if (problem) throw new PartnerError(problem, 400, "bad_name");
   cleanWebsite(input.website);
+  cleanXHandle(input.x);
   validatePayout(input.payout, {});
   validateFees(input.fees, DEFAULT_FEES);
+  validateFeeTo(input.feeTo, {});
 }
 
 /** Creates the wallet's partner account, or updates it. Never changes its approval (setRelayApproved). */
@@ -405,11 +517,13 @@ export async function upsertPartner(owner: Address, input: PartnerInput): Promis
     if (problem) throw new PartnerError(problem, 400, "bad_name");
   }
   const website = input.website === undefined && existing ? existing.website : cleanWebsite(input.website);
+  const x = input.x === undefined && existing ? (existing.x ?? null) : cleanXHandle(input.x);
   const payout = validatePayout(input.payout, existing?.payout ?? {});
   const fees = validateFees(input.fees, existing?.fees ?? DEFAULT_FEES);
+  const feeTo = validateFeeTo(input.feeTo, existing?.feeTo ?? {});
 
   if (existing) {
-    const next: Partner = { ...existing, name, website, payout, fees, updatedAt: now };
+    const next: Partner = { ...existing, name, website, x, payout, fees, feeTo, updatedAt: now };
     await kv1(["SET", k("partner", existing.id), recordOf(next)]);
     return next;
   }
@@ -418,8 +532,10 @@ export async function upsertPartner(owner: Address, input: PartnerInput): Promis
     owner: owner.toLowerCase() as Address,
     name,
     website,
+    x,
     payout,
     fees,
+    feeTo,
     createdAt: now,
     updatedAt: now,
   };
@@ -473,14 +589,35 @@ export async function setApprovedName(id: string, approve: boolean, expectedName
   return getPartner(id);
 }
 
+/**
+ * Admin only: hides the account from the admin list's default view and the
+ * program's totals, or shows it again. Written under its own key; the account
+ * itself, its keys and links keep working. Null when there is no such account.
+ */
+export async function setHidden(id: string, hidden: boolean): Promise<Partner | null> {
+  if (!(await getPartner(id))) return null;
+  await kv1(hidden ? ["SET", k("hidden", id), "1"] : ["DEL", k("hidden", id)]);
+  return getPartner(id);
+}
+
 export async function listPartners(): Promise<Partner[]> {
   const ids = (await kv1(["SMEMBERS", k("partners")])) as string[];
   if (!Array.isArray(ids) || ids.length === 0) return [];
+  const per = 5;
   const raw = await kv(
-    ids.flatMap((id) => [["GET", k("partner", id)], ["GET", k("relay-approved", id)], ["GET", k("name-ok", id)]] as KvCommand[])
+    ids.flatMap(
+      (id) =>
+        [
+          ["GET", k("partner", id)],
+          ["GET", k("relay-approved", id)],
+          ["GET", k("name-ok", id)],
+          ["GET", k("logo-meta", id)],
+          ["GET", k("hidden", id)],
+        ] as KvCommand[]
+    )
   );
   return ids
-    .map((_, i) => withApproval(raw[3 * i], raw[3 * i + 1], raw[3 * i + 2]))
+    .map((_, i) => withApproval(raw[per * i], raw[per * i + 1], raw[per * i + 2], raw[per * i + 3], raw[per * i + 4]))
     .filter((p): p is Partner => Boolean(p))
     .sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -542,9 +679,9 @@ export type ActivityRecord = {
   amount: string | null;
   /** null on testnet, and for a token with no price. */
   volumeUsd: number | null;
-  /** Would-be fee in USD (null on testnet, or when a public edge has no price). */
+  /** The setting's fee in USD (null on testnet, or when a public edge has no price). */
   feeUsd: number | null;
-  /** Would-be fee in the transaction's own token, smallest units (public edges). */
+  /** The setting's fee in the transaction's own token, smallest units (public edges). */
   feeToken: string | null;
   /** The setting that produced the fee, e.g. "0.25% of each cash out". */
   feeBasis: string;
@@ -748,15 +885,22 @@ export async function countedRecord(chainId: number, txHash: string): Promise<{ 
  * transaction reverted (lib/partnerRelay). Null when it was not counted.
  *
  * The record is taken with GETDEL, so of two reversals of one transaction at once only
- * one finds it, and its counters come off once.
+ * one finds it, and its counters come off once. An account deleted for good
+ * (lib/partnerDelete) has neither its record nor a removal mark: its counters are gone,
+ * and are never written back here, so only its claim is freed.
  */
 export async function reverseActivity(chainId: number, txHash: string): Promise<{ partnerId: string; record: ActivityRecord } | null> {
   const h = txTag(txHash);
   const raw = jsonOf<{ partnerId: string; json: string }>(await kv1(["GETDEL", k("txrec", chainId, h)]));
   const record = raw ? jsonOf<ActivityRecord>(raw.json) : null;
   if (!raw || !record) return null;
+  const [hasRecord, hasMark] = await kv([
+    ["EXISTS", k("partner", raw.partnerId)],
+    ["EXISTS", k("removed", raw.partnerId)],
+  ]);
+  const deleted = Number(hasRecord) === 0 && Number(hasMark) === 0;
   await kv([
-    ...counterCommands(raw.partnerId, normalized(record), -1n),
+    ...(deleted ? [] : counterCommands(raw.partnerId, normalized(record), -1n)),
     ["LREM", k("events", raw.partnerId), 0, raw.json],
     ["DEL", k("tx", chainId, h)],
   ]);
@@ -858,7 +1002,7 @@ export type AssetTotals = {
   symbol: string;
   /** Whole tokens, as decimal strings (six places at most): what deposits and cash outs moved. */
   volume: string;
-  /** Would-be partner fees in this token. */
+  /** The setting's fees in this token. */
   commission: string;
   /** Whole tokens: the inputs of private swaps in this token. */
   swapVolume: string;
@@ -912,7 +1056,7 @@ export type PartnerStats = {
     publicVolumeUsd: number;
     /** USD of the priced inputs of private swaps (each swap's asset and amount in). */
     swapVolumeUsd: number;
-    /** Would-be commissions in USD, every kind, priced only. */
+    /** The setting's fee in USD (what it puts on these, not proof it was paid), every kind, priced only. */
     commissionUsd: number;
     /** Deposits, cash outs and swaps with no USD price (counted, not valued): every one on testnet. */
     unpriced: number;
@@ -925,6 +1069,12 @@ export type PartnerStats = {
   bySource: Record<ActivitySource, SourceTotals>;
   /** The tier's networks only. */
   byNetwork: Partial<Record<PartnerNetworkKey, Record<ActivityKind, number>>>;
+  /**
+   * Per network of the tier: USD of its priced public edges (deposits, cash outs and
+   * swap inputs) and how many had no price. Private payments carry no amount. Left
+   * out by readers that predate it, so optional.
+   */
+  byNetworkValue?: Partial<Record<PartnerNetworkKey, { volumeUsd: number; unpriced: number }>>;
   byAsset: AssetTotals[];
   daily: DayTotals[];
   lastActivity: number | null;
@@ -1011,6 +1161,13 @@ export function summarizeStats(
   const byNetwork: Partial<Record<PartnerNetworkKey, Record<ActivityKind, number>>> = {};
   for (const net of PARTNER_NETWORK_KEYS) if (tierOf(net) === tier) byNetwork[net] = zeroKinds();
   for (const { network, kind, cell } of cells.values()) byNetwork[network]![kind] += cell.n;
+  const byNetworkValue: Partial<Record<PartnerNetworkKey, { volumeUsd: number; unpriced: number }>> = {};
+  for (const { network, kind, cell } of cells.values()) {
+    if (kind === "private_payment") continue;
+    const v = (byNetworkValue[network] ??= { volumeUsd: 0, unpriced: 0 });
+    v.volumeUsd += cell.usd / 1e6;
+    v.unpriced += cell.unp;
+  }
 
   type Row = { volume: number; commission: number; swap: number; vaultFee: number; kinds: Record<string, number> };
   const assets = new Map<string, Row>();
@@ -1100,6 +1257,7 @@ export function summarizeStats(
     byKind,
     bySource: sourcesOf(cells),
     byNetwork,
+    byNetworkValue,
     byAsset,
     daily,
     lastActivity: stats[`last|${tier}`] ? stats[`last|${tier}`]! : null,
@@ -1158,8 +1316,15 @@ export async function readPartnerStats(
 
 export type PartnerTotals = PartnerStats["totals"] & { lastActivity: number | null; bySource: PartnerStats["bySource"] };
 
-/** Every partner's all-time totals for a tier in one round trip, for the admin list, and the program's sum. */
-export async function readAllPartnerTotals(ids: string[], tier: Tier = "mainnet"): Promise<{ byPartner: Record<string, PartnerTotals>; program: PartnerTotals }> {
+/**
+ * Every partner's all-time totals for a tier in one round trip, for the admin list,
+ * and the program's sum, which leaves out `outOfProgram` (accounts an admin hid).
+ */
+export async function readAllPartnerTotals(
+  ids: string[],
+  tier: Tier = "mainnet",
+  outOfProgram: ReadonlySet<string> = new Set()
+): Promise<{ byPartner: Record<string, PartnerTotals>; program: PartnerTotals }> {
   await ensureMigrated(ids);
   const res = ids.length ? await kv(ids.map((id) => ["HGETALL", k("stats2", id)] as KvCommand)) : [];
   const byPartner: Record<string, PartnerTotals> = {};
@@ -1168,6 +1333,7 @@ export async function readAllPartnerTotals(ids: string[], tier: Tier = "mainnet"
     const h = hashNumbers(res[i]);
     const s = summarizeStats(h, [], tier);
     byPartner[id] = { ...s.totals, lastActivity: s.lastActivity, bySource: s.bySource };
+    if (outOfProgram.has(id)) return;
     for (const [f, v] of Object.entries(h)) {
       if (f.startsWith("last|")) merged[f] = Math.max(merged[f] ?? 0, v);
       else merged[f] = (merged[f] ?? 0) + v;
@@ -1197,7 +1363,7 @@ export function csvCell(v: string | number | null | undefined): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const csvLines = (rows: (string | number | null | undefined)[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+export const csvLines = (rows: (string | number | null | undefined)[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 
 const usd2 = (n: number) => (Math.round(n * 1e6) / 1e6).toString();
 
@@ -1230,7 +1396,7 @@ export function dailyCsv(partners: { id: string; name: string; daily: DayTotals[
 }
 
 /** Whole tokens from smallest units, exact. */
-function units(raw: string | null | undefined, decimals: number | null | undefined): string {
+export function units(raw: string | null | undefined, decimals: number | null | undefined): string {
   if (raw == null || decimals == null) return "";
   try {
     const v = BigInt(raw);
@@ -1279,8 +1445,12 @@ export function partnerView(p: Partner) {
     owner: getAddress(p.owner),
     name: p.name,
     website: p.website,
+    x: p.x ?? null,
+    /** Gloam's own route for the logo, and where it came from; null: show the initials. */
+    logo: p.logo ? { source: p.logo.source, version: p.logo.version, url: logoUrl(p.id, p.logo) } : null,
     payout: p.payout,
     fees: p.fees,
+    feeTo: p.feeTo ?? {},
     relayApproved: p.relayApproved === true,
     approvedName: p.approvedName ?? null,
     nameAwaitingApproval: (p.approvedName ?? null) !== p.name,

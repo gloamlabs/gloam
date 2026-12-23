@@ -2,7 +2,7 @@
  * Payment request links: a link that asks someone to pay your Gloam address,
  * with an optional amount and a private note (an invoice number, an agent ID).
  *
- *   https://gloam.trade/app/vault?tab=move&mode=pay#to=gloamr1.…&amount=25
+ *   https://gloam.trade/app/vault?tab=move&mode=pay#to=gloamr2.…&amount=25
  *     &asset=0x…&note=agent-42&chain=robinhood-mainnet
  *
  * The same link the Gloam app builds and reads (app/src/lib/paymentRequest.ts),
@@ -14,9 +14,17 @@
  */
 
 import type { Address } from "viem";
-import { getGloamNetwork, networkForChainId, type GloamAsset, type GloamNetwork, type GloamNetworkKey } from "./constants.js";
+import {
+  delistedAssetMessage,
+  depositableAssets,
+  getGloamNetwork,
+  networkForChainId,
+  type GloamAsset,
+  type GloamNetwork,
+  type GloamNetworkKey,
+} from "./constants.js";
 import { PAYMENT_NOTE_MAX, cleanText } from "./paymentNote.js";
-import { assertReceiveTag } from "./receiveTag.js";
+import { assertPayableReceiveTag } from "./receiveTag.js";
 import { decodeShortRequest, encodeShortRequest, shortRequestLink } from "./shortLink.js";
 
 /** Same cap as the private note a payment carries. */
@@ -27,7 +35,7 @@ export const REQUEST_NAME_MAX = 40;
 export const GLOAM_APP_ORIGIN = "https://gloam.trade";
 
 export interface PaymentRequestParams {
-  /** Your Gloam address (receive tag, gloamr1.…). The payment is sealed to it. */
+  /** Your Gloam address (gloamr2.…, its short form gloamr3.…, or gloamr1.…). The payment is sealed to it. */
   payTo: string;
   /** The network to be paid on: a GloamNetwork, its key ("robinhood-mainnet", "tempo-mainnet"), or its chain id. */
   network: GloamNetwork | GloamNetworkKey | number;
@@ -115,11 +123,12 @@ export function buildShortPaymentRequestLink(params: PaymentRequestParams): stri
 }
 
 function checkedRequest(params: PaymentRequestParams) {
-  assertReceiveTag(params.payTo, "payTo");
+  assertPayableReceiveTag(params.payTo, "payTo");
   const net = resolveNetwork(params.network);
   const asset = findRequestAsset(net, params.asset);
+  if (asset?.delisted) throw new Error(delistedAssetMessage(asset.symbol, net.label));
   if (!asset) {
-    const listed = net.assets.map((a) => a.symbol).join(", ");
+    const listed = depositableAssets(net).map((a) => a.symbol).join(", ");
     throw new Error(`The ${net.label} vault does not take "${params.asset}". It takes: ${listed}.`);
   }
   const amount = params.amount === undefined ? "" : normalizeRequestAmount(params.amount, asset);

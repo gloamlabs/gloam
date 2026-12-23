@@ -4,6 +4,7 @@ import { GLOAM_TOKEN } from "@/lib/buybacks";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_PRIVACY_NOTE } from "@gloamtrade/sdk";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { swapsPausedForMove } from "@/lib/vaultSwap";
 
 /**
  * /llms.txt (llmstxt.org): what Gloam is and where an agent or a model should
@@ -50,7 +51,7 @@ function body(): string {
   const chains = liveMainnetNames();
   return `# Gloam
 
-> Private money on public chains. Gloam gives people and AI agents a private stablecoin balance on ${chains}: hold, pay, get paid, run payroll and swap, with amounts and payees hidden from the public chain. It is self-custodial: zero-knowledge proofs are made on the user's own device, and nobody, including the Gloam team, can move a user's money.
+> Private money on public chains. Gloam gives people and AI agents a private stablecoin balance on ${chains}: hold, pay, get paid${swapsPausedForMove() ? " and run payroll" : ", run payroll and swap"}, with amounts and payees hidden from the public chain. It is self-custodial: zero-knowledge proofs are made on the user's own device, and nobody, including the Gloam team, can move a user's money.
 
 - Adding money and cashing out are public transfers. Everything in between (balances, private payments, payroll, swaps) stays private.
 - Private payments are free. Cashing out costs ${CASH_OUT_FEE_PERCENT}. The Gloam relay can send private transactions for the user, so their wallet doesn't appear next to them.
@@ -61,12 +62,12 @@ ${solanaLine()}${starknetLine()}
 ## For agents
 
 - [Hosted MCP server](${SITE}/mcp): streamable HTTP, no key. Tools: gloam_info, gloam_networks, gloam_vault_stats, gloam_plan_deposit, gloam_swap_quote, gloam_create_payment_request, gloam_verify_proof, gloam_mpp_how_to, gloam_connect_full_agent. Add it with \`claude mcp add --transport http gloam-hosted ${SITE}/mcp\`.
-- [Local MCP server with a wallet](https://www.npmjs.com/package/@gloamtrade/mcp): \`npx -y @gloamtrade/mcp\` holds, pays and proves for the agent, under spending limits. MCP Registry name: io.github.cryptoduke01/gloam.
+- [Local MCP server with a wallet](https://www.npmjs.com/package/@gloamtrade/mcp): \`npx -y @gloamtrade/mcp\` holds, pays and proves for the agent, under spending limits. MCP Registry name: trade.gloam/gloam.
 - [SDK](https://www.npmjs.com/package/@gloamtrade/sdk): \`npm i @gloamtrade/sdk\` (TypeScript, ES modules).
 - [x402 and MPP payments](https://www.npmjs.com/package/@gloamtrade/mppx-gloam): \`@gloamtrade/mppx-gloam\`, a private payment method for paid endpoints.
 - [Virtuals GAME plugin](https://www.npmjs.com/package/@gloamtrade/game-plugin-gloam): \`@gloamtrade/game-plugin-gloam\`.
 - [Starter app](https://www.npmjs.com/package/create-gloam-app): \`npx create-gloam-app\`.
-- [Plugins for Claude Code, Codex and Cursor](https://github.com/gloamtrade/gloam-plugins)
+- [Plugins for Claude Code, Codex and Cursor](https://github.com/gloamlabs/gloam-plugins)
 
 ## Docs
 
@@ -81,7 +82,7 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 - [Security](${SITE}/security)
 - [$GLOAM](${SITE}/token)
 - [Status](https://status.gloam.trade)
-- [Source code](https://github.com/gloamtrade/gloam): MIT
+- [Source code](https://github.com/gloamlabs/gloam): MIT
 `;
 }
 

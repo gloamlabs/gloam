@@ -4,27 +4,29 @@ import { useNetwork } from "./NetworkProvider";
 
 /** "Hide my wallet" switch for relayed submission. */
 export function RelayToggle({
+  checking = false,
   available,
   on,
   onChange,
   compact = false,
 }: {
+  checking?: boolean;
   available: boolean;
   on: boolean;
   onChange: (v: boolean) => void;
   compact?: boolean;
 }) {
   const { network } = useNetwork();
-  if (!available) {
+  if (checking || !available) {
     return (
-      <p
-        className={`text-[12.5px] leading-relaxed text-mute ${
-          compact ? "" : "text-center"
-        }`}
-      >
-        Your wallet will show as the sender. The relay that hides it is offline
-        right now.
-      </p>
+      <div className="rounded-[14px] bg-surface px-4 py-3.5">
+        <button type="button" role="switch" aria-checked={false} disabled className="text-[14px] font-medium text-mute">
+          Hide my wallet
+        </button>
+        <p role="status" className={`mt-1 text-[12.5px] leading-relaxed ${checking || compact ? "text-mute" : "text-warn"}`}>
+          {checking ? "Checking relay availability…" : "Relay unavailable. Your wallet will be public as the sender."}
+        </p>
+      </div>
     );
   }
   return (

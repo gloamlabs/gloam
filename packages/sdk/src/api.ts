@@ -23,7 +23,7 @@
 import type { Address, Hex } from "viem";
 import type { GloamNetworkKey } from "./constants.js";
 import type { GloamIntent } from "./intents.js";
-import { RELAY_MAYBE_SENT } from "./relay.js";
+import { RELAY_MAYBE_SENT, postRelayBody } from "./relay.js";
 import type { SweepSubmitter } from "./sweep.js";
 import { assertSwapSendable, type SwapRelayCall } from "./swapIntent.js";
 
@@ -107,6 +107,21 @@ export interface ApiProofReport {
   claims: Record<string, unknown>;
   /** The network the proof names, when Gloam runs on it. `testnet: true` means test funds, never mainnet. */
   network?: { chainId: number; key: string; name: string; testnet: boolean } | null;
+  /**
+   * Whether the backing notes were unspent when the check ran: true or false for
+   * a proof of funds, null for the other kinds, which can't show it.
+   */
+  unspent?: boolean | null;
+  /** When the check ran (ISO 8601). */
+  checkedAt?: string;
+  /**
+   * Always false: a passing check is never settlement (as `GLOAM_NOT_FINAL` says
+   * for x402). Until the payee secures a payment in their own balance, the sender
+   * can still move it back. Left out by servers older than this field.
+   */
+  final?: false;
+  /** Why this result is not settlement, in a sentence. */
+  finality?: string;
 }
 
 export interface ApiPaymentRequest {
@@ -175,11 +190,12 @@ export function relayBodyFor(intent: GloamIntent): Record<string, unknown> {
   const a = exec.args;
   if (exec.fn === "transfer") {
     const [proof, root, nullifier, commitments] = a as readonly [Hex, Hex, Hex, readonly [Hex, Hex]];
-    return { action: "transfer", chainId: intent.chainId, proof, root, nullifier, commitments: [...commitments] };
+    // `pool` names the vault: a chain that moved to its post-quantum vault still serves its old one for notes there
+    return { action: "transfer", chainId: intent.chainId, pool: exec.poolAddress, proof, root, nullifier, commitments: [...commitments] };
   }
   if (exec.fn === "unshield") {
     const [proof, root, nullifier, asset, to, amount] = a as readonly [Hex, Hex, Hex, Address, Address, bigint];
-    return { action: "unshield", chainId: intent.chainId, proof, root, nullifier, asset, to, amount: amount.toString() };
+    return { action: "unshield", chainId: intent.chainId, pool: exec.poolAddress, proof, root, nullifier, asset, to, amount: amount.toString() };
   }
   throw new GloamApiError(
     `Only private sends and cash outs can be relayed (got ${exec.fn}). Deposits come from the depositor's own wallet; attribute them with attributeDeposit.`,
@@ -210,20 +226,26 @@ export class GloamApiClient {
 
   async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     let res: Response;
+    let answer: unknown;
+    const url = `${this.baseUrl}/api/v1${path}`;
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${this.apiKey}`,
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    };
+    const text = body === undefined ? undefined : JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
     try {
-      res = await this.f(`${this.baseUrl}/api/v1${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          Accept: "application/json",
-          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
-      });
+      if (method === "POST" && path === "/relay" && text !== undefined) {
+        // a relay body long enough goes gzipped (postRelayBody)
+        ({ res, json: answer } = await postRelayBody(this.f, url, text, headers));
+      } else {
+        res = await this.f(url, { method, headers, body: text });
+        answer = await res.json().catch(() => null);
+      }
     } catch {
       throw new GloamApiError("Could not reach the Gloam API.", "network", 0, null);
     }
-    const json = (await res.json().catch(() => null)) as {
+    const json = answer as {
       ok?: boolean;
       data?: T;
       error?: { code?: string; message?: string };

@@ -299,6 +299,11 @@ await test("a browser that keeps one backup code still opens another the person 
   const kept = card.slice(card.indexOf('if (view === "kept")'), card.indexOf('if (view === "code-show"'));
   assert.ok(kept.includes('setMode("passkey")') && kept.includes('setMode("code-enter")'), "the kept-code card links to the passkey and to another code");
   assert.ok(/openWithCode\(secret, true\)/.test(card), "the code the person types opens as typed");
+  // a browser with no kept code: the code they have reads as plainly as making one, and a new one is said to be a new account
+  const choose = card.slice(card.lastIndexOf("return ("));
+  assert.ok(/action\("Make my backup code", make\)/.test(choose), "a new code can be made");
+  assert.ok(/setMode\("code-enter"\)\} className="btn btn-ghost btn-lg btn-block[^"]*">\s*I have a backup code/.test(choose), "the code they have is a full button beside it, not a quiet link");
+  assert.ok(choose.includes("A new code makes a new, empty private account."), "and what a new code does is said before either");
 });
 
 console.log(`selftest-gloam-solana-root: ${passed} passed`);

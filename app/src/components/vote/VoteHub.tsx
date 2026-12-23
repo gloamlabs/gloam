@@ -1,8 +1,8 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { ConnectForResults, VoteWalletSheets } from "./VoteWalletSheets";
 import { useCallback, useRef, useState } from "react";
-import { whenPhrase, type Ballot } from "@/lib/vote/core";
+import { shortAddress, whenPhrase, type Ballot } from "@/lib/vote/core";
 import type { VoteSummary } from "@/lib/vote/results";
 import { FeedbackBox } from "./FeedbackBox";
 import { OptionArt } from "./OptionArt";
@@ -10,8 +10,6 @@ import { ResultsButton, ResultsDrawer } from "./ResultsDrawer";
 import m from "./vote.module.css";
 import { BallotCard, CheckIcon, ClosingLine, HowItWorks, Progress, ResultsCard, ShareVoted, Welcome } from "./VoteParts";
 import { useLiveVotes, useMe, useVoteWallet } from "./voteHooks";
-
-const WalletConnectSheet = dynamic(() => import("@/components/app/WalletConnectSheet").then((m) => m.WalletConnectSheet), { ssr: false });
 
 const isActive = (v: VoteSummary) => v.status === "open" || v.status === "upcoming" || v.draft;
 const leader = (v: VoteSummary) => v.totals.options.reduce((a, b) => (BigInt(b.weight) > BigInt(a.weight) ? b : a), v.totals.options[0]!);
@@ -100,6 +98,14 @@ export function VoteHub({ initial }: { initial: VoteSummary[] }) {
                 </>
               )}
             </p>
+            {!active.length && past.length > 0 && (wallet.address ? (
+              <div className="mt-5 flex flex-wrap items-center gap-3 text-sm">
+                <span>{shortAddress(wallet.address)}</span>
+                <button type="button" className="btn btn-quiet btn-sm" onClick={wallet.disconnect}>Disconnect</button>
+                {failed ? <button type="button" className="underline" onClick={retry}>Retry loading votes</button>
+                  : <span role="status" className="text-mute">{me ? `Voted on ${past.filter(v => voted(v.id)).length} of ${past.length} questions` : "Checking votes…"}</span>}
+              </div>
+            ) : <ConnectForResults wallet={wallet} />)}
             {shared && <ClosingLine s={shared} className="mt-6" />}
           </div>
         </div>
@@ -124,6 +130,7 @@ export function VoteHub({ initial }: { initial: VoteSummary[] }) {
                     <span className="min-w-0">{won.label}</span>
                     <span className="tnum ml-auto shrink-0 text-[17px] text-soft">{won.percent}%</span>
                   </p>
+                  {me?.votes[v.id]?.ballot && <p className="mt-2 text-sm text-soft">You voted {me.votes[v.id]?.ballot?.choice}.</p>}
                   <p className="mt-2 max-w-[60ch] text-[15px] leading-relaxed text-soft">{v.outcome}</p>
                 </li>
               );
@@ -215,7 +222,7 @@ export function VoteHub({ initial }: { initial: VoteSummary[] }) {
                 </>
               ) : (
                 <BallotCard
-                  key={active[step]!.id}
+                  key={active[step]!.id + (wallet.address ?? "")}
                   s={active[step]!}
                   standing={me?.votes[active[step]!.id] ?? null}
                   wallet={wallet}
@@ -279,7 +286,7 @@ export function VoteHub({ initial }: { initial: VoteSummary[] }) {
       )}
 
       <div className="pb-32 sm:pb-36" />
-      {wallet.sheetOpen && <WalletConnectSheet open={wallet.sheetOpen} onClose={wallet.closeSheet} />}
+      <VoteWalletSheets wallet={wallet} />
     </>
   );
 }

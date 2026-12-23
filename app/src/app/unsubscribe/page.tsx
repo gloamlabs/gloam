@@ -3,6 +3,9 @@ import Link from "next/link";
 import { Header } from "@/components/Header";
 
 export const dynamic = "force-dynamic";
+// Only renders: the button posts to /api/updates/unsubscribe, which reads the list. In
+// Frankfurt, closer to most people, like the Vault page.
+export const preferredRegion = "fra1";
 
 export const metadata: Metadata = {
   title: "Unsubscribe",

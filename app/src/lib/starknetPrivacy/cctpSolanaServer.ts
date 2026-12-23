@@ -2,7 +2,8 @@ import "server-only";
 
 /**
  * Bringing USDC in to Starknet from a Solana wallet with Circle's CCTP V2
- * (lib/starknetPrivacy/cctp says the whole flow): the deposit_for_burn
+ * (lib/starknetPrivacy/cctp says the whole flow), or to Stellar
+ * (lib/stellarPrivate/cctpIn): the deposit_for_burn
  * instruction of Circle's TokenMessengerMinterV2 program, built and simulated
  * here (lib/solanaTx), for the person's Solana wallet to sign and send.
  *
@@ -26,14 +27,21 @@ export const SOLANA_TOKEN_MESSENGER_MINTER_V2 = new PublicKey("CCTPV2vPZJS2u2BBs
 export const SOLANA_USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const ASSOCIATED_TOKEN_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
-/** Anchor's discriminator of deposit_for_burn (Circle's quickstart). */
+/** Anchor's discriminators: the first 8 bytes of sha256("global:deposit_for_burn") and of "global:deposit_for_burn_with_hook". */
 const DEPOSIT_FOR_BURN = Uint8Array.from([215, 60, 61, 46, 114, 55, 128, 176]);
+const DEPOSIT_FOR_BURN_WITH_HOOK = Uint8Array.from([111, 245, 62, 131, 204, 108, 223, 155]);
+
+/** Where a burn goes. Without `caller` anyone may deliver it; with `hook` it is Circle's burn with a hook. */
+export type SolanaBurnTo = { domain: number; mintRecipient: string; caller?: string; hook?: Uint8Array };
+/** `account`: a Starknet account. `to`: anywhere else CCTP goes (Stellar: lib/stellarPrivate/cctpIn). */
+export type SolanaBurnInput = { amount: bigint; bps: number } & ({ account: string } | { to: SolanaBurnTo });
+const goesTo = (input: SolanaBurnInput): SolanaBurnTo => ("to" in input ? input.to : { domain: CCTP_STARKNET_DOMAIN, mintRecipient: starknetToBytes32(input.account) });
 
 const enc = new TextEncoder();
 const pda = (program: PublicKey, ...seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, program)[0];
 
 /** The program accounts a burn from `owner` needs (Circle's seeds). */
-export function solanaBurnAccounts(owner: PublicKey) {
+export function solanaBurnAccounts(owner: PublicKey, domain = CCTP_STARKNET_DOMAIN) {
   const tmm = SOLANA_TOKEN_MESSENGER_MINTER_V2;
   const mt = SOLANA_MESSAGE_TRANSMITTER_V2;
   return {
@@ -43,7 +51,7 @@ export function solanaBurnAccounts(owner: PublicKey) {
     messageTransmitter: pda(mt, enc.encode("message_transmitter")),
     tokenMessenger: pda(tmm, enc.encode("token_messenger")),
     // CCTP V2 on Solana keys the remote messenger by the domain written out as text.
-    remoteTokenMessenger: pda(tmm, enc.encode("remote_token_messenger"), enc.encode(String(CCTP_STARKNET_DOMAIN))),
+    remoteTokenMessenger: pda(tmm, enc.encode("remote_token_messenger"), enc.encode(String(domain))),
     tokenMinter: pda(tmm, enc.encode("token_minter")),
     localToken: pda(tmm, enc.encode("local_token"), SOLANA_USDC.toBytes()),
     eventAuthority: pda(tmm, enc.encode("__event_authority")),
@@ -62,24 +70,31 @@ const u32 = (v: number) => {
   return b;
 };
 
-/** deposit_for_burn's data: amount, domain 25, the Starknet account, anyone delivers, maxFee, finality. */
-export function solanaBurnData(input: { amount: bigint; account: string; bps: number }): Uint8Array {
+/** The burn's data: amount, domain, recipient, who may deliver it, maxFee, finality, and the hook when it has one. */
+export function solanaBurnData(input: SolanaBurnInput): Uint8Array {
   const source = cctpSourceByDomain(5)!;
   if (input.amount <= 0n || input.amount >= 1n << 64n) throw new Error("Invalid amount.");
+  const { domain, mintRecipient, caller, hook } = goesTo(input);
+  const word = (hex: string) => {
+    const b = hexToBytes(hex);
+    if (b.length !== 32) throw new Error("Not 32 bytes.");
+    return b;
+  };
   return Uint8Array.from([
-    ...DEPOSIT_FOR_BURN,
+    ...(hook ? DEPOSIT_FOR_BURN_WITH_HOOK : DEPOSIT_FOR_BURN),
     ...u64(input.amount),
-    ...u32(CCTP_STARKNET_DOMAIN),
-    ...hexToBytes(starknetToBytes32(input.account)),
-    ...new Uint8Array(32),
+    ...u32(domain),
+    ...word(mintRecipient),
+    ...(caller ? word(caller) : new Uint8Array(32)),
     ...u64(burnMaxFee(input.amount, input.bps, source.fast)),
     ...u32(burnFinality(source)),
+    ...(hook ? [...u32(hook.length), ...hook] : []),
   ]);
 }
 
 /** The instruction, in lib/solanaTx's shape, for `owner` and the event account `event`. */
-export function solanaBurnInstruction(owner: PublicKey, event: PublicKey, input: { amount: bigint; account: string; bps: number }): RelaySolanaInstruction {
-  const a = solanaBurnAccounts(owner);
+export function solanaBurnInstruction(owner: PublicKey, event: PublicKey, input: SolanaBurnInput): RelaySolanaInstruction {
+  const a = solanaBurnAccounts(owner, goesTo(input).domain);
   const k = (pubkey: PublicKey, isSigner: boolean, isWritable: boolean) => ({ pubkey: pubkey.toBase58(), isSigner, isWritable });
   return {
     programId: SOLANA_TOKEN_MESSENGER_MINTER_V2.toBase58(),
@@ -113,7 +128,7 @@ export function solanaBurnInstruction(owner: PublicKey, event: PublicKey, input:
  * The burn for `owner` to sign: built, simulated (so a wallet short of USDC or
  * SOL hears so before it signs), and signed by the fresh event account.
  */
-export async function buildSolanaBurn(owner: string, input: { amount: bigint; account: string; bps: number }, build: typeof buildSolanaTx = buildSolanaTx): Promise<SolanaBuild> {
+export async function buildSolanaBurn(owner: string, input: SolanaBurnInput, build: typeof buildSolanaTx = buildSolanaTx): Promise<SolanaBuild> {
   let ownerKey: PublicKey;
   try {
     ownerKey = new PublicKey(owner);

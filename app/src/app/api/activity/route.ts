@@ -4,6 +4,8 @@ import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { NETWORK_KEYS } from "@/lib/networks";
 import { ELYSIUM } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
+import { ARC } from "@/lib/arc";
+import { ARBITRUM } from "@/lib/arbitrum";
 
 const EXPLORER_API = "https://explorer.testnet.chain.robinhood.com/api";
 /** Robinhood Chain mainnet's explorer answers the same account API (checked 2026-10-20). */
@@ -33,6 +35,10 @@ function explorerFor(chainId: string | null): string | null | "bad" {
   if (chainId === "99801" && NETWORK_KEYS.includes("elysium")) return null;
   // BNB Chain, once on (lib/bnb): read from the chain; BscScan's API needs a key.
   if (BNB && chainId === String(BNB.chainId) && NETWORK_KEYS.includes("bnb-mainnet")) return null;
+  // Arc, once on (lib/arc): read from the chain; its explorer's API is not relied on.
+  if (ARC && chainId === String(ARC.chainId) && NETWORK_KEYS.includes("arc-mainnet")) return null;
+  // Arbitrum One, once on (lib/arbitrum): read from the chain; Arbiscan's API needs a key.
+  if (ARBITRUM && chainId === String(ARBITRUM.chainId) && NETWORK_KEYS.includes("arbitrum-mainnet")) return null;
   return "bad";
 }
 
@@ -115,7 +121,15 @@ export async function POST(req: NextRequest) {
     const data = (await res.json()) as {
       result?: TxRow[] | string;
     };
-    const rows = Array.isArray(data.result) ? data.result : [];
+    // Explorers can return rate limits or errors in a successful HTTP
+    // response. Keep the last good list and offer Retry on a failed read.
+    if (!Array.isArray(data.result)) {
+      return NextResponse.json(
+        { txs: [], error: "explorer_unavailable" },
+        { status: 502, headers: NO_STORE }
+      );
+    }
+    const rows = data.result;
     const txs = rows.map((t) => ({
       hash: t.hash,
       from: t.from,

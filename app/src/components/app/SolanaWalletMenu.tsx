@@ -14,6 +14,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { SOLANA_NET_LABEL } from "./SolanaParts";
 import { shortSol, useSolana } from "./SolanaAccount";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
+import { SolanaOpenInWallet } from "./SolanaOpenInWallet";
 
 const glyph = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", "aria-hidden": true } as const;
 
@@ -60,7 +61,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
   if (!sol || !shape) {
     return (
       <div ref={root} className={compact ? "inline-flex" : undefined}>
-        <span aria-hidden className="block h-11 w-full rounded-full bg-surface [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]" />
+        <span aria-hidden className="block h-11 w-full rounded-full bg-surface [.gl-sidebar_&]:h-9 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]" />
       </div>
     );
   }
@@ -70,22 +71,24 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
 
   if (!sol.main) {
     return (
-      <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex"}`}>
+      <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex min-w-0"}`}>
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={compact ? "btn btn-ink btn-sm" : sidebar ? "btn btn-ink btn-block" : "btn btn-ink btn-lg btn-block"}
+          className={compact ? "btn btn-ink btn-sm" : sidebar ? "btn btn-ink btn-sm btn-block" : "btn btn-ink btn-lg btn-block"}
         >
           {connecting && <Spinner />}
-          {compact ? "Connect" : "Connect Solana wallet"}
+          {compact ? "Connect wallet" : "Connect Solana wallet"}
         </button>
         {open && (
-          <div role="menu" aria-label="Solana wallets" className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
+          <div role="menu" aria-label="Solana wallets" className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
             <p className="px-2.5 pb-1 pt-2 text-[12.5px] text-mute">Solana wallets in this browser</p>
             {sol.wallets.length === 0 ? (
-              <p className="px-2.5 pb-2.5 pt-1 text-[13px] leading-relaxed text-soft">No Solana wallet here. Install Phantom, Solflare or Backpack, then reload.</p>
+              <p className="px-2.5 pb-2.5 pt-1 text-[13px] leading-relaxed text-soft">
+                <SolanaOpenInWallet desktop="No Solana wallet here. Install Phantom, Solflare or Backpack, then reload." />
+              </p>
             ) : (
               sol.wallets.map((w) => (
                 <button
@@ -112,7 +115,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
 
   const { wallet, account } = sol.main;
   return (
-    <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex"}`}>
+    <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex min-w-0"}`}>
       {sidebar ? (
         <button
           type="button"
@@ -136,15 +139,15 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`inline-flex h-10 items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${open ? "border-line-strong" : "border-line"}`}
+          className={`gl-wallet-trigger inline-flex h-10 min-w-0 max-w-full items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${open ? "border-line-strong" : "border-line"}`}
         >
           <WalletIcon src={wallet.icon} size={30} />
-          <span className="tnum whitespace-nowrap text-[13px] font-medium">{shortSol(account.address)}</span>
+          <span className="gl-wallet-address tnum min-w-0 truncate text-[13px] font-medium">{shortSol(account.address)}</span>
         </button>
       )}
 
       {open && (
-        <div role="menu" aria-label="Wallet" className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
+        <div role="menu" aria-label="Wallet" className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${menuPlace}`}>
           <div className="flex items-center gap-3 px-2.5 pb-3 pt-2.5">
             <WalletIcon src={wallet.icon} size={38} />
             <div className="min-w-0 flex-1">
@@ -183,7 +186,7 @@ export function SolanaWalletMenu({ variant }: { variant?: "sidebar" | "compact" 
           <div className="mx-1 h-px bg-line" />
           <div className="py-1">
             {[
-              { href: "/app", label: "Portfolio", icon: <GridGlyph /> },
+              { href: "/app", label: "Home", icon: <GridGlyph /> },
               { href: "/app/vault?tab=move", label: "Pay privately", icon: <SendGlyph /> },
               { href: "/app/settings", label: "Settings", icon: <GearGlyph /> },
             ].map((l) => (

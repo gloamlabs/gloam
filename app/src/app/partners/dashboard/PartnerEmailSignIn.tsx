@@ -1,19 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AuthState, ClientState, useTurnkey } from "@turnkey/react-wallet-kit";
 import { getAddress } from "viem";
 import { createWalletErrorText, embeddedFlowStep, pickEmbeddedWallet, walletNameFor, type WalletListState } from "@/lib/embeddedWallet";
 import {
+  embeddedAuth,
+  embeddedAvailability,
   embeddedSignerState,
   getActiveTurnkeyAccount,
+  onEmbeddedAuth,
+  onEmbeddedAvailability,
   onEmbeddedSignerState,
+  onSignInWaiting,
   onTurnkeyAccountChange,
   openSignInSheet,
   retryEmbeddedSigner,
+  signInWaiting,
   signOutEmbedded,
 } from "@/lib/turnkeyBridge";
 import { PortalError, signInWithSigner } from "./client";
+import { PARTNER_KIT_UNLOADED, onPartnerKit, partnerKit } from "./kitState";
+import { loadPartnerKit } from "./PartnerKitGate";
 import { shortAddr } from "./ui";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -23,17 +30,24 @@ const LIST_TRIES = 3;
 const SIGN_IN_CHAIN = 46630;
 
 const signFailed = () => new PortalError("Your Gloam wallet did not sign. Try again.", "wallet", 0);
+/** Before the kit is on the page there is no wallet list to read (only read once signed in, when it is). */
+const noKit = () => Promise.reject(new Error("kit"));
 
 /**
  * Partner sign-in with an email, through a Gloam wallet (Turnkey). Mounted only
- * when Gloam wallets are on, inside TurnkeyEmbeddedProvider. Sign in with email
- * opens Gloam's sign-in sheet (GloamSignInSheet); closing it, or choosing a
- * browser wallet from it, comes back to this Sign in card. The email sign-in
- * opens or makes the person's Gloam wallet; that wallet then signs the same
- * partner sign-in message a browser wallet does (lib/partnersAuth), so the
- * session is the usual one. Nothing new on the server.
+ * when Gloam wallets are on. Sign in with email opens Gloam's sign-in sheet
+ * (GloamSignInSheet); closing it, or choosing a browser wallet from it, comes back
+ * to this Sign in card. The email sign-in opens or makes the person's Gloam
+ * wallet; that wallet then signs the same partner sign-in message a browser wallet
+ * does (lib/partnersAuth), so the session is the usual one. Nothing new on the server.
  *
- * Renders nothing when the kit could not start (Turnkey refused this site).
+ * It reads the kit's state from kitState and lib/turnkeyBridge, not from the kit,
+ * so it never needs the kit itself: the kit loads beside the page (PartnerKitGate)
+ * for someone already signed in with email, or when Sign in with email is tapped.
+ * Touching or pointing at the button starts the download, and the button shows it
+ * is working until the sheet opens.
+ *
+ * Renders nothing when the kit could not start (Turnkey refused this site) or load.
  */
 export default function PartnerEmailSignIn({
   onSignedIn,
@@ -51,10 +65,16 @@ export default function PartnerEmailSignIn({
   /** The card's browser-wallet sign-in, offered from inside the sheet. */
   onUseWallet?: () => void;
 }) {
-  const { authState, clientState, wallets, createWallet, refreshWallets, session } = useTurnkey();
-  const signedIn = authState === AuthState.Authenticated;
+  const kit = useSyncExternalStore(onPartnerKit, partnerKit, () => PARTNER_KIT_UNLOADED);
+  const { wallets, createWallet, refreshWallets } = kit;
+  const signedIn = kit.signedIn;
+  /** Signed in with email on an earlier visit: the kit is loading to open the wallet. */
+  const auth = useSyncExternalStore(onEmbeddedAuth, embeddedAuth, () => "signed-out" as const);
+  const availability = useSyncExternalStore(onEmbeddedAvailability, embeddedAvailability, () => "starting" as const);
+  /** Sign in with email was tapped and waits for the sheet while the kit loads. */
+  const waiting = useSyncExternalStore(onSignInWaiting, signInWaiting, () => false);
   /** The wallet list is read once per sign-in: a new sign-in starts the reads over. */
-  const sessionKey = signedIn ? (session?.organizationId ?? "signed-in") : "signed-out";
+  const sessionKey = signedIn ? (kit.organizationId ?? "signed-in") : "signed-out";
   const signer = useSyncExternalStore(onEmbeddedSignerState, embeddedSignerState, () => "idle" as const);
   const account = useSyncExternalStore(onTurnkeyAccountChange, getActiveTurnkeyAccount, () => null);
 
@@ -82,10 +102,10 @@ export default function PartnerEmailSignIn({
     dismissed: false,
   });
 
-  const refresh = useRef(refreshWallets);
+  const refresh = useRef(refreshWallets ?? noKit);
   const walletRef = useRef(onUseWallet);
   useEffect(() => {
-    refresh.current = refreshWallets;
+    refresh.current = refreshWallets ?? noKit;
     walletRef.current = onUseWallet;
   });
 
@@ -131,6 +151,7 @@ export default function PartnerEmailSignIn({
         throw new Error("wallet list");
       });
       if (!pickEmbeddedWallet(fresh)) {
+        if (!createWallet) throw new Error("kit");
         await createWallet({ walletName: walletNameFor(""), accounts: ["ADDRESS_FORMAT_ETHEREUM"] });
         await refresh.current().catch(() => []);
       }
@@ -168,11 +189,12 @@ export default function PartnerEmailSignIn({
     }
   }
 
-  // from the landing page's Sign in with email: open the sheet once the kit is up.
-  // Once, and the ?with=email comes off the address, so a reload or a Back lands
-  // on this Sign in card with both ways in.
+  // from the landing page's Sign in with email: open the sheet at once (it loads the
+  // kit and says "Getting sign-in ready…" until it is up), unless a sign-in stored
+  // in this browser turns out to be good. Once, and the ?with=email comes off the
+  // address, so a reload or a Back lands on this Sign in card with both ways in.
   useEffect(() => {
-    if (!autoStart || autoOpened.current || clientState !== ClientState.Ready || signedIn) return;
+    if (!autoStart || autoOpened.current || auth === "restoring" || signedIn) return;
     autoOpened.current = true;
     const url = new URL(window.location.href);
     if (url.searchParams.has("with")) {
@@ -182,7 +204,7 @@ export default function PartnerEmailSignIn({
     const t = window.setTimeout(() => open(), 0);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoStart, clientState, signedIn]);
+  }, [autoStart, auth, signedIn]);
 
   // the email flow was started here and the wallet is ready: finish without another click
   const ready = step === "hidden" && signer === "ready" && Boolean(account);
@@ -194,15 +216,35 @@ export default function PartnerEmailSignIn({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, started]);
 
-  if (clientState === ClientState.Error) return null;
+  if (kit.client === "error" || availability === "unavailable") return null;
 
   const quiet = "btn btn-quiet btn-sm btn-block";
   const main = "btn btn-ghost btn-lg btn-block";
 
   if (!signedIn) {
+    if (auth === "restoring") {
+      return (
+        <button type="button" disabled aria-busy="true" className={main}>
+          <Spinner />
+          Opening your Gloam wallet…
+        </button>
+      );
+    }
+    // the kit's code starts downloading on the first sign of a tap, a moment before the click
+    const prefetch = () => void loadPartnerKit().catch(() => {});
     return (
-      // Not held back while the kit starts: the sheet opens at once and says "Getting sign-in ready…".
-      <button type="button" disabled={disabled || busy !== null} onClick={open} className={main}>
+      // Not held back while the kit loads: the tap waits for the sheet, which opens and says "Getting sign-in ready…".
+      <button
+        type="button"
+        disabled={disabled || busy !== null}
+        onPointerEnter={prefetch}
+        onTouchStart={prefetch}
+        onFocus={prefetch}
+        onClick={open}
+        aria-busy={waiting || undefined}
+        className={main}
+      >
+        {waiting && <Spinner />}
         Sign in with email
       </button>
     );

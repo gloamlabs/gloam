@@ -160,7 +160,7 @@ check("every write is logged before it goes to the wallet, and the deposit-lost 
   assert.equal((view.match(/writeContract\(\{/g) ?? []).length, (view.match(/txLog\.writing\("(approve|shield)"\);\s*\n\s*writeContract\(/g) ?? []).length);
   assert.ok(view.includes("txLog.handed(hash);"));
   assert.ok(/!receiptLost \|\| !txLog\.isDeposit\(hash\) \|\| pendingKind !== "shield"/.test(view), "keyed on the deposit's own hash");
-  assert.ok(/reset\(\);\s*\n\s*setApproved\(true\);\s*\n\s*void executeShield\(pending\.value/.test(view), "the approval's hash and error are dropped before the deposit");
+  assert.ok(/reset\(\);\s*\n\s*void executeShield\(pending\.value/.test(view), "the approval's hash and error are dropped before the deposit");
   assert.ok(view.includes("depositAfterLostApproval({"));
 });
 

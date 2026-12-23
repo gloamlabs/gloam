@@ -41,11 +41,13 @@ import { WalletMenu } from "./WalletMenu";
 import { StatusPill } from "./StatusPill";
 import { VaultHealth } from "./VaultHealth";
 import { RecoverySettingsCard } from "./RecoveryPanel";
+import { WalletNotesCard } from "./WalletNotesCard";
 import { restoreMessage } from "@/lib/restoreMessage";
 import { embeddedSignInEmail, onEmbeddedSignInEmail } from "@/lib/turnkeyBridge";
 import { forgetClaim } from "@/lib/claimLinkStore";
 import { subscribeToUpdates } from "@/lib/updatesClient";
 import { BusyLabel } from "@/components/ui/Spinner";
+import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 
 /* ------------------------------------------------------------ primitives */
 
@@ -438,16 +440,10 @@ export function SettingsView() {
 
   async function addNetwork() {
     setNetMsg(null);
-    const eth = (
-      window as Window & {
-        ethereum?: {
-          request: (a: {
-            method: string;
-            params?: unknown[];
-          }) => Promise<unknown>;
-        };
-      }
-    ).ethereum;
+    // the browser wallet picked here (lib/browserWallets), not whichever
+    // extension holds window.ethereum
+    const { browserProvider } = await import("@/lib/browserWallets");
+    const eth = browserProvider();
     if (!eth?.request) {
       setNetMsg("No wallet found.");
       return;
@@ -563,7 +559,7 @@ export function SettingsView() {
           on={settings.showUsd}
           onChange={(v) => setSettings({ showUsd: v })}
           label="Show USD"
-          hint="Dollar values on Portfolio and in trades."
+          hint="Dollar values on Home and in trades."
         />
         <Toggle
           on={settings.hideZeroBalances}
@@ -631,6 +627,8 @@ export function SettingsView() {
 
       <RecoverySettingsCard />
 
+      <WalletNotesCard />
+
       <PasskeyCard demo={demo} />
 
       {/* Vault note backup, secrets leave this browser only when you export */}
@@ -658,7 +656,7 @@ export function SettingsView() {
         </p>
         {!backupReady && (
           <Status>
-            Connect your wallet to back up or restore. A backup holds the private balances of the wallet you
+            {SIGN_IN_WORDS} to back up or restore. A backup holds the private balances of the wallet you
             connect, and a restore adds them to that wallet, so nothing is copied or restored until one is
             connected.
           </Status>
@@ -849,12 +847,19 @@ export function SettingsView() {
       <Card
         title="Proof files"
         description={
-          <>
-            Your browser builds private payments with these files.{" "}
-            {network.ceremony === "dev"
-              ? "This network uses test keys, for testnet only."
-              : "This network uses the final keys from Gloam's trusted setup."}
-          </>
+          network.proofSystem === "pq" ? (
+            <>
+              This network&apos;s vault checks post-quantum proofs, which need no keys. Money still in its
+              old vault proves with the final keys from Gloam&apos;s trusted setup: these files.
+            </>
+          ) : (
+            <>
+              Your browser builds private payments with these files.{" "}
+              {network.ceremony === "dev"
+                ? "This network uses test keys, for testnet only."
+                : "This network uses the final keys from Gloam's trusted setup."}
+            </>
+          )
         }
       >
         <ul className="divide-y divide-line rounded-[14px] bg-surface px-4">
@@ -907,7 +912,7 @@ export function SettingsView() {
             className="btn btn-quiet btn-sm h-10 text-mute"
             onClick={() => {
               resetOnboarding();
-              setIntegrityMsg("Start checklist restored on Portfolio.");
+              setIntegrityMsg("Start checklist restored on Home.");
             }}
           >
             Show start checklist

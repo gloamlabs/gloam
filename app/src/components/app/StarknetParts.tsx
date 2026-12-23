@@ -15,8 +15,11 @@ import { displayAmount } from "@/lib/amountShort";
 import { STARKNET_NETWORK, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_PRIVACY_NOTE } from "@/lib/starknetPrivacy/vaultActions";
 import { CashOutPercentChips } from "./CashOutPrivacy";
-import { SolanaSteps } from "./SolanaParts";
+import { BIG_AMOUNT_INPUT, SolanaSteps, focusAmountFrom } from "./SolanaParts";
+import { shortStep } from "@/lib/waitProgress";
+import { RouteStream } from "./RouteStream";
 import { TokenLogo } from "./TokenLogo";
+import { StarknetExtensions } from "./StarknetExtensions";
 import { WalletMenu } from "./WalletMenu";
 import { GloamRootOpen, type GloamRootCodes } from "./GloamAccountParts";
 import { parseStarkAmount, plainStarkAmount, shortStark, useStarknet, type StarknetTask, type StarknetTaskKind } from "./StarknetAccount";
@@ -30,15 +33,27 @@ export function starkAmount(v: bigint, token: Pick<StarknetToken, "decimals">): 
   return displayAmount(v, token.decimals);
 }
 
-/** The wait, step by step. */
-export function StarknetSteps({ task, className = "" }: { task: StarknetTask | null; className?: string }) {
+/** The wait: a move between networks as its route (RouteStream), anything else step by step. */
+export function StarknetSteps({ task, amount, className = "" }: { task: StarknetTask | null; amount?: string; className?: string }) {
+  if (task?.route) {
+    const { stops, where } = task.route;
+    return <RouteStream key={task.kind} stops={stops} where={where[task.at] ?? 0} step={task.steps[task.at] ?? ""} detail={task.detail} className={className} />;
+  }
   // SolanaSteps draws only the steps; Starknet's own kinds (restore) don't matter to it.
-  return <SolanaSteps task={task ? { ...task, kind: "setup" } : null} className={className} />;
+  return <SolanaSteps task={task ? { ...task, kind: "setup" } : null} amount={amount} className={className} />;
+}
+
+function SentGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+      <path d="m5.5 12.5 4 4 9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
 }
 
 /**
- * The one action's button. While its wait runs it keeps its colour and shows
- * the step it is on, and ignores more taps.
+ * The one action's button. While its wait runs it keeps its colour, says
+ * where it is in a word or two (lib/waitProgress shortStep), and ignores more taps.
  */
 export function StarknetActionButton({
   kind,
@@ -69,8 +84,8 @@ export function StarknetActionButton({
     >
       {mine ? (
         <>
-          <Spinner />
-          <span className="truncate">{task!.steps[task!.at]}</span>
+          {task!.sent ? <SentGlyph /> : <Spinner />}
+          <span className="truncate">{shortStep(task!)}</span>
         </>
       ) : (
         (stop ?? label)
@@ -95,6 +110,15 @@ export function StarknetPrivacyNote({ className = "" }: { className?: string }) 
   return <p className={`text-[12.5px] leading-relaxed text-mute ${className}`}>{STARKNET_PRIVACY_NOTE}</p>;
 }
 
+// A public extension address alone must never unlock a private balance.
+const NATIVE_CODES: GloamRootCodes = {
+  kept: async () => null,
+  async rootFor(_owner, secret) {
+    if (!secret) throw Error("Enter your backup code.");
+    return secret.slice();
+  },
+};
+
 const STARKNET_CODES: GloamRootCodes = { kept: keptStarknetCode, rootFor: starknetCodeRootFor };
 
 /** A Gloam wallet's account seed from its root, salted for Starknet (loaded with the account code, not before). */
@@ -113,6 +137,8 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
   if (!sn) return null;
   const { relay, wallet } = sn;
   const paused = relay && !relay.funded;
+  // The card draws its real layout at once; until the relay is read its button waits a moment.
+  const relayStop = !relay ? "One moment" : paused ? "Paused for a moment" : null;
   const pausedNote = paused ? (
     <p className="mt-4 rounded-[16px] bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
       Private payments on {STARKNET_NAME} are paused for a moment. Try again later.
@@ -120,15 +146,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
   ) : null;
 
   let body: ReactNode;
-  if (!relay) {
-    body = (
-      <div aria-busy="true" aria-label="Loading" className="space-y-4">
-        <span className="gl-skeleton block h-6 w-56" />
-        <span className="gl-skeleton block h-4 w-80 max-w-full" />
-        <span className="gl-skeleton block h-[52px]" />
-      </div>
-    );
-  } else if (!relay.on) {
+  if (relay && !relay.on) {
     body = (
       <>
         <h2 className="t-title text-foreground">Not open yet</h2>
@@ -140,7 +158,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
       <>
         <h2 className="t-title text-foreground">Connect a wallet</h2>
         <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
-          Your wallet opens your private account on {STARKNET_NAME}. You don&apos;t need a Starknet wallet or any STRK.
+          Use a Starknet extension, sign in or connect another wallet. Gloam covers the setup fee.
         </p>
         <div className="mt-5">
           <WalletMenu />
@@ -154,22 +172,24 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
         Opening your private account
       </p>
     );
-  } else if (wallet.gloam) {
+  } else if (sn.native || wallet.gloam) {
     body = (
       <>
         <h2 className="t-title text-foreground">Open your private account</h2>
+        {sn.native && <p className="mt-2 text-sm text-mute">{sn.native.wallet.name} · {shortStark(sn.native.address)} can fund this account. Keep your backup code to reopen it.</p>}
         <GloamRootOpen
+          key={wallet.address}
           owner={wallet.address}
-          passkeys={passkeys}
+          passkeys={sn.native ? [] : passkeys}
           task={sn.task}
           returning={false}
-          codes={STARKNET_CODES}
+          codes={sn.native ? NATIVE_CODES : STARKNET_CODES}
           seedFromRoot={starknetSeedFromRoot}
           open={(opener) => void sn.setUp(opener)}
           action={(label, onClick, stop) => (
             <>
               {pausedNote}
-              <StarknetActionButton kind="setup" label={label} stop={paused ? "Paused for a moment" : (stop ?? null)} onClick={onClick} className="mt-5" />
+              <StarknetActionButton kind="setup" label={label} stop={relayStop ?? stop ?? null} onClick={onClick} className="mt-5" />
             </>
           )}
         />
@@ -192,7 +212,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
           </span>
         </div>
         {pausedNote}
-        <StarknetActionButton kind="setup" label="Sign to open" stop={paused ? "Paused for a moment" : null} onClick={() => void sn.setUp()} className="mt-5" />
+        <StarknetActionButton kind="setup" label="Sign to open" stop={relayStop} onClick={() => void sn.setUp()} className="mt-5" />
         <StarknetSteps task={sn.task?.kind === "setup" ? sn.task : null} className="mt-4" />
         <StarknetError kind={["setup", "restore"]} className="mt-4" />
       </>
@@ -204,6 +224,7 @@ export function StarknetGate({ lead }: { lead?: ReactNode }) {
       {lead}
       <section className="gl-card p-5 sm:p-7">
         {body}
+        {wallet && !sn.native && <StarknetExtensions />}
         <div className="mt-6 border-t border-line pt-5">
           <StarknetPrivacyNote />
         </div>
@@ -227,38 +248,47 @@ export function StarknetAmountCard({
   problem,
   disabled,
   balanceText,
+  fee = 0n,
+  plain,
 }: {
   id: string;
   label: string;
   balanceLabel: string;
   balance: bigint | null;
+  /** Gloam's fee, taken from the same balance on top of the amount: Max and the shares leave it out. */
+  fee?: bigint;
   /** Says the balance in its own words (another token than the one typed); the quick shares are left out then. */
   balanceText?: string;
-  token: StarknetToken;
+  token: Pick<StarknetToken, "symbol" | "decimals">;
   amount: string;
   onAmount: (v: string) => void;
   problem: string | null;
   disabled?: boolean;
+  /** Cash out: no line under the amount. */
+  plain?: boolean;
 }) {
   const typed = parseStarkAmount(amount, token.decimals);
+  // What can go out once the fee is kept back (Max typed the whole balance before, and the fee made it too much).
+  const spendable = balance === null ? null : balance > fee ? balance - fee : 0n;
   return (
-    <div className="gl-inputcard p-5 sm:p-6" data-invalid={Boolean(problem) || undefined}>
+    <div className="gl-inputcard cursor-text p-5 sm:p-6" data-invalid={Boolean(problem) || undefined} onClick={(e) => focusAmountFrom(e, id)}>
       <div className="flex items-center justify-between gap-3 text-[13px]">
         <label htmlFor={id} className="text-mute">
           {label}
         </label>
-        <span className="tnum min-w-0 truncate text-mute">{balanceText ?? `${balanceLabel} ${balance === null ? "..." : starkAmount(balance, token)} ${token.symbol}`}</span>
+        <span className="tnum min-w-0 break-words text-mute">{balanceText ?? `${balanceLabel} ${balance === null ? "..." : starkAmount(balance, token)} ${token.symbol}`}</span>
       </div>
       <div className="mt-2 flex items-center gap-3">
         <input
           id={id}
           inputMode="decimal"
           autoComplete="off"
-          placeholder="0"
+          placeholder="0.00"
           value={amount}
           disabled={disabled}
           onChange={(e) => onAmount(amountChars(e.target.value))}
-          className="tnum min-w-0 flex-1 bg-transparent text-[40px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint sm:text-[46px]"
+          data-plain={plain || undefined}
+          className={BIG_AMOUNT_INPUT}
         />
         <span className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-surface pl-1.5 pr-4 text-[15px] text-foreground">
           <TokenLogo id="usdc" symbol={token.symbol} size={30} />
@@ -268,19 +298,14 @@ export function StarknetAmountCard({
       <p className={`tnum mt-1 min-h-5 text-[13px] ${problem ? "text-danger" : "text-mute"}`} role={problem ? "alert" : undefined}>
         {problem ?? " "}
       </p>
-      {balanceText === undefined && balance !== null && balance > 0n && (
+      {balanceText === undefined && spendable !== null && spendable > 0n && (
         <CashOutPercentChips
-          balance={balance}
+          balance={spendable}
           decimals={token.decimals}
           current={typed}
-          maxActive={typed !== null && typed === balance}
+          maxActive={typed !== null && typed === spendable}
           onPick={onAmount}
-          onMax={() => onAmount(plainStarkAmount(balance, token.decimals))}
-          onCustom={() => {
-            const el = document.getElementById(id) as HTMLInputElement | null;
-            el?.focus();
-            requestAnimationFrame(() => el?.select());
-          }}
+          onMax={() => onAmount(plainStarkAmount(spendable, token.decimals))}
           disabled={disabled}
         />
       )}
@@ -289,14 +314,17 @@ export function StarknetAmountCard({
 }
 
 /** What's wrong with a typed amount against what it spends from (and the relay's fee), said once. */
-export function starkAmountProblem(text: string, token: StarknetToken, balance: bigint | null, fee = 0n): string | null {
+export function starkAmountProblem(text: string, token: Pick<StarknetToken, "symbol" | "decimals">, balance: bigint | null, fee = 0n): string | null {
   if (!text.trim()) return null;
   const t = text.trim();
   if (!/^\d+(\.\d+)?$/.test(t) || (t.split(".")[1]?.length ?? 0) > token.decimals) return "Enter a valid amount";
   const v = parseStarkAmount(t, token.decimals);
   if (v === null) return "Enter a valid amount";
   if (balance !== null && v + fee > balance) {
-    return fee > 0n ? `More than you have with Gloam's fee: ${starkAmount(balance, token)} ${token.symbol}` : `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    if (fee === 0n) return `More than you have: ${starkAmount(balance, token)} ${token.symbol}`;
+    // Say what can go out, with the fee kept back, not the whole balance (which reads as enough).
+    if (balance <= fee) return `Gloam's fee is ${starkAmount(fee, token)} ${token.symbol}, more than your balance`;
+    return `At most ${starkAmount(balance - fee, token)} ${token.symbol} with Gloam's ${starkAmount(fee, token)} ${token.symbol} fee`;
   }
   return null;
 }
@@ -304,6 +332,7 @@ export function starkAmountProblem(text: string, token: StarknetToken, balance: 
 /** A Starknet address field (0x and up to 64 hex digits). */
 export function StarknetAddressField({ label, value, onChange, placeholder, disabled }: { label: string; value: string; onChange: (v: string) => void; placeholder: string; disabled?: boolean }) {
   const id = useId();
+  const evm = isEvmShapedAddress(value);
   const bad = value.trim() !== "" && !isStarkAddress(value);
   return (
     <div className="gl-inputcard p-5 sm:p-6" data-invalid={bad || undefined}>
@@ -321,10 +350,30 @@ export function StarknetAddressField({ label, value, onChange, placeholder, disa
         className="tnum mt-2 w-full min-w-0 bg-transparent text-[16px] text-foreground outline-none! placeholder:text-faint"
       />
       <p className={`mt-1 min-h-5 text-[13px] ${bad ? "text-danger" : "text-mute"}`} role={bad ? "alert" : undefined}>
-        {bad ? "That isn't a Starknet address" : " "}
+        {evm ? EVM_ON_STARKNET : bad ? "That isn't a Starknet address" : " "}
       </p>
     </div>
   );
+}
+
+/** Said when an EVM address is typed where a Starknet one goes. */
+export const EVM_ON_STARKNET = "That's an address on an EVM network (Base, Ethereum and others), not Starknet. Nobody can use it on Starknet: pick its network.";
+
+/**
+ * An address that fits in 20 bytes: an EVM address, never a Starknet one. A
+ * Starknet address is a hash below 2^251, so one this small is never anyone's
+ * account, and money sent there can't be moved again (15 Dec 2026: two cash
+ * outs went to EVM addresses on Starknet).
+ */
+export function isEvmShapedAddress(v: string): boolean {
+  const t = v.trim();
+  if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
+  try {
+    const n = BigInt(t);
+    return n > 0n && n < 1n << 160n;
+  } catch {
+    return false;
+  }
 }
 
 export function isStarkAddress(v: string): boolean {
@@ -332,7 +381,7 @@ export function isStarkAddress(v: string): boolean {
   if (!/^0x[0-9a-fA-F]{1,64}$/.test(t)) return false;
   try {
     const n = BigInt(t);
-    return n > 0n && n < 1n << 251n;
+    return n >= 1n << 160n && n < 1n << 251n;
   } catch {
     return false;
   }

@@ -35,48 +35,39 @@
  */
 import { ec, hash, num, type Call } from "starknet";
 import { accountAddress } from "./account";
-import { CCTP_SOURCES, CCTP_FAST, CCTP_STANDARD, OUTSIDE_V2, byteArrayCalldata, bytesToHex, circleFee, evmToBytes32, hexToBytes, sameBytes32, type CctpSource, type StarknetCctp } from "./cctp";
+import {
+  CCTP_FAST,
+  CCTP_STANDARD,
+  FORWARD_HOOK,
+  bytesToHex,
+  cctpDestinationByDomain,
+  cctpRecipientRefused,
+  hexToBytes,
+  irisOutboundFrom as irisOutboundOf,
+  outMaxFee,
+  readForwardHook,
+  recipientBytes32,
+  sameBytes32,
+  type ForwardFee,
+  type IrisOutbound,
+} from "../cctp";
+import { CCTP_STARKNET_DOMAIN, OUTSIDE_V2, byteArrayCalldata, type StarknetCctp } from "./cctp";
 import { decodeApply } from "./relayPolicy";
 
-/** Circle's Forwarding Service hook, version 0 with no extra data: "cctp-forward", version 0, length 0. */
-export const FORWARD_HOOK = "0x636374702d666f72776172640000000000000000000000000000000000000000";
-
-/**
- * Where a cash out can go: every chain Gloam brings money in from, each one a
- * Forwarding Service destination (Circle's supported chains page; its fee API
- * answered for each from Starknet, Solana on 2026-11-30). On Solana the
- * recipient is the wallet's USDC token account, opened by Circle when it has
- * none (cctpOutSolana).
- */
-export const CCTP_DESTINATIONS: readonly CctpSource[] = CCTP_SOURCES;
-
-/**
- * Circle's forwarding hook: "cctp-forward" in 24 bytes, version 0, then the
- * length of Circle's own data. With a Solana owner it is the 65-byte form that
- * asks Circle to open the owner's USDC token account first (flag 1, then the
- * owner's 32 bytes); without, the static 32 bytes (FORWARD_HOOK).
- */
-export function forwardHook(setupOwner?: Uint8Array | null): Uint8Array {
-  if (!setupOwner) return hexToBytes(FORWARD_HOOK);
-  if (setupOwner.length !== 32) throw new Error("A Solana owner is 32 bytes.");
-  const out = new Uint8Array(65);
-  out.set(hexToBytes(FORWARD_HOOK).subarray(0, 28), 0);
-  out[31] = 33;
-  out[32] = 1;
-  out.set(setupOwner, 33);
-  return out;
-}
-
-/** A hook as forwardHook writes it: which form, and the owner when it asks Circle to open an account. Null for anything else. */
-export function readForwardHook(b: Uint8Array): { setupOwner: Uint8Array | null } | null {
-  const head = hexToBytes(FORWARD_HOOK);
-  if (b.length === 32) return b.every((x, i) => x === head[i]) ? { setupOwner: null } : null;
-  if (b.length !== 65) return null;
-  for (let i = 0; i < 28; i++) if (b[i] !== head[i]) return null;
-  if (b[28] !== 0 || b[29] !== 0 || b[30] !== 0 || b[31] !== 33 || b[32] !== 1) return null;
-  const owner = b.slice(33, 65);
-  return owner.some((x) => x !== 0) ? { setupOwner: owner } : null;
-}
+// The destinations, Circle's forwarding hook and its fees are the same from any chain: lib/cctp.
+export {
+  CCTP_DESTINATIONS,
+  FORWARD_HOOK,
+  cctpDestinationByChain,
+  cctpDestinationByDomain,
+  forwardFeeFrom,
+  forwardHook,
+  outMaxFee,
+  readForwardHook,
+  recipientBytes32,
+  type ForwardFee,
+  type IrisOutbound,
+} from "../cctp";
 
 /** A Cairo ByteArray read back from calldata felts (byteArrayCalldata's inverse); null when malformed. */
 export function bytesFromByteArray(f: readonly bigint[]): Uint8Array | null {
@@ -97,44 +88,6 @@ export function bytesFromByteArray(f: readonly bigint[]): Uint8Array | null {
   for (let i = 0; i < full; i++) if (!put(f[1 + i]!, 31, i * 31)) return null;
   if (!put(f[full + 1]!, pendingLen, full * 31)) return null;
   return out;
-}
-
-export function cctpDestinationByDomain(domain: number): CctpSource | null {
-  return CCTP_DESTINATIONS.find((s) => s.domain === domain) ?? null;
-}
-
-export function cctpDestinationByChain(chainId: number): CctpSource | null {
-  return CCTP_DESTINATIONS.find((s) => s.chainId === chainId) ?? null;
-}
-
-/** Circle's forwarding fee row for a route (GET /v2/burn/USDC/fees/25/{d}?forward=true), base units. */
-export type ForwardFee = { low: bigint; med: bigint; high: bigint };
-
-export function forwardFeeFrom(json: unknown, threshold = CCTP_FAST): ForwardFee | null {
-  if (!Array.isArray(json)) return null;
-  const row = json.find((r) => (r as { finalityThreshold?: unknown })?.finalityThreshold === threshold) as { forwardFee?: { low?: unknown; med?: unknown; high?: unknown } } | undefined;
-  const f = row?.forwardFee;
-  try {
-    const out = { low: BigInt(f?.low as number), med: BigInt(f?.med as number), high: BigInt(f?.high as number) };
-    return out.low >= 0n && out.med >= out.low && out.high >= out.med && out.high < 100_000_000n ? out : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The maxFee for a forwarded fast burn of `amount`: Circle's fast fee (rounded
- * up) plus its forwarding fee at the high estimate. Circle takes all of it, and
- * a maxFee short of both turns the transfer into a standard one (hours from
- * Starknet), so the high estimate is the honest price.
- */
-export function outMaxFee(amount: bigint, fastBps: number, forward: ForwardFee): bigint {
-  return circleFee(amount, fastBps) + forward.high;
-}
-
-/** The recipient as CCTP writes it: an EVM address padded to 32 bytes, or 32 bytes already (a Solana token account). */
-export function recipientBytes32(recipient: string): string {
-  return /^0x[0-9a-fA-F]{64}$/.test(recipient) ? recipient.toLowerCase() : evmToBytes32(recipient);
 }
 
 /**
@@ -264,7 +217,8 @@ function felts(call: Call | undefined): bigint[] | null {
  * account; and that account's outside execution (caller the relay, a short
  * window) holds exactly [USDC.approve(minter, amount),
  * deposit_for_burn_with_hook(amount, a listed destination, an EVM address
- * (or on Solana 32 bytes), USDC, 0, 0 < maxFee < amount, fast or standard,
+ * (or on Solana 32 bytes) that is neither the USDC there nor Circle's
+ * contracts (cctpRecipientRefused), USDC, 0, 0 < maxFee < amount, fast or standard,
  * Circle's forwarding hook, its account-opening form only to Solana),
  * USDC.transfer(relay, fee)] with fee at least the relay's. On Solana the
  * relay then checks the recipient against the chain (cctpOutSolanaServer).
@@ -320,6 +274,8 @@ export function checkCctpBurn(input: { apply: Call; deploy?: string | null; outs
   if (b[3]! >= U128 || b[4]! >= U128) return no("recipient");
   const recipient = b[3]! + (b[4]! << 128n);
   if (recipient === 0n || (dest.kind === "evm" && recipient >= 1n << 160n)) return no("recipient");
+  // USDC itself or Circle's contracts there: the money would be minted where no one can move it.
+  if (cctpRecipientRefused(dest, recipient)) return no("recipient_contract");
   if (b[5] !== usdc) return no("not_usdc");
   if (b[6] !== 0n || b[7] !== 0n) return no("destination_caller");
   const maxFee = b[8]! + (b[9]! << 128n);
@@ -394,21 +350,7 @@ export function cashOutToChainCosts(amount: bigint, fastBps: number, forward: Fo
 
 // ------------------------------------------------------------------ Circle's answer about a cash out
 
-export type IrisOutbound = { status: "pending" } | { status: "complete"; forwardState: string | null; destinationMintTxHash: string | null; destinationDomain: number };
-
-/** Circle's view of the burn in a Starknet transaction (GET /v2/messages/25?transactionHash=): pending, or signed and how its delivery stands. */
+/** lib/cctp's irisOutboundFrom, for a burn on Starknet. */
 export function irisOutboundFrom(json: unknown): IrisOutbound | null {
-  const list = (json as { messages?: unknown } | null)?.messages;
-  if (!Array.isArray(list) || !list.length) return null;
-  const m = list[0] as { status?: unknown; forwardState?: unknown; destinationMintTxHash?: unknown; decodedMessage?: { sourceDomain?: unknown; destinationDomain?: unknown } | null };
-  const src = m.decodedMessage?.sourceDomain;
-  if (src !== undefined && src !== null && Number(src) !== 25) return null;
-  if (m.status !== "complete") return { status: "pending" };
-  const dst = Number(m.decodedMessage?.destinationDomain);
-  // An EVM transaction hash, or a Solana signature (base58).
-  const hash =
-    typeof m.destinationMintTxHash === "string" && (/^0x[0-9a-fA-F]+$/.test(m.destinationMintTxHash) || /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(m.destinationMintTxHash))
-      ? m.destinationMintTxHash
-      : null;
-  return { status: "complete", forwardState: typeof m.forwardState === "string" ? m.forwardState : null, destinationMintTxHash: hash, destinationDomain: Number.isSafeInteger(dst) ? dst : -1 };
+  return irisOutboundOf(json, CCTP_STARKNET_DOMAIN);
 }

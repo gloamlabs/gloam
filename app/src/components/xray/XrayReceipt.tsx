@@ -12,6 +12,7 @@ import { displayAmountText } from "@/lib/amountShort";
 import type { XrayBalances, XrayHolding } from "@/lib/xray/balances";
 import { readWalletHistory, type XrayHistory, type XrayProgress } from "@/lib/xray/historyRead";
 import { shortAddress, type XrayQuery } from "@/lib/xray/input";
+import { logoImg } from "@/lib/logoImage";
 
 const SITE = "https://www.gloam.trade";
 const ROBINHOOD_CHAIN_ID = 4663;
@@ -84,9 +85,9 @@ function HoldingRow({ h }: { h: XrayHolding }) {
         <TokenLogo id={h.id} symbol={h.symbol} size={28} />
         <span className="absolute -bottom-1 -right-1 h-4 w-4 overflow-hidden rounded-full border border-surface bg-surface">
           {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-          <img src={chainLogoSrc(h.chainId)} alt="" width={14} height={14} className="h-full w-full object-cover dark:hidden" />
+          <img {...logoImg(chainLogoSrc(h.chainId), 14)} alt="" width={14} height={14} className="h-full w-full object-cover dark:hidden" />
           {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-          <img src={chainLogoSrc(h.chainId, true)} alt="" width={14} height={14} className="hidden h-full w-full object-cover dark:block" />
+          <img {...logoImg(chainLogoSrc(h.chainId, true), 14)} alt="" width={14} height={14} className="hidden h-full w-full object-cover dark:block" />
         </span>
       </span>
       <span className="min-w-0 flex-1">

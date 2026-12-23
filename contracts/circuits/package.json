@@ -10,7 +10,8 @@
     "gen-real-input": "node scripts/gen-real-input.mjs",
     "info": "node scripts/check-tools.js",
     "build:proofs": "node scripts/build-proof-circuits.mjs",
-    "test:proofs": "node scripts/test-proof-circuits.mjs"
+    "test:proofs": "node scripts/test-proof-circuits.mjs",
+    "test:sealed-swap": "node scripts/test-sealed-swap.mjs"
   },
   "dependencies": {
     "circomlib": "2.0.5",

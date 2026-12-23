@@ -216,7 +216,7 @@ export function ProveTotal({
                     ["The total and the asset", "Shown"],
                     ["How many payments", "Shown"],
                     ["When the payments landed", "Shown"],
-                    ["Who it is for", forLabel ?? "Not set yet"],
+                    ["Proof reader", forLabel ?? "Not set yet"],
                   ].map(([k, v]) => (
                     <div key={k} className="flex min-h-11 items-center justify-between gap-3 py-2">
                       <dt className="text-mute">{k}</dt>
@@ -225,7 +225,7 @@ export function ProveTotal({
                   ))}
                 </dl>
                 <ul className="mt-3 divide-y divide-line rounded-[14px] bg-surface px-4 text-[13.5px]">
-                  {["Each payment's amount", "Who was paid", "Your wallet and your balance"].map((n) => (
+                  {[...(count > 1 ? ["Individual amounts"] : []), "Who was paid", "Your wallet and your balance"].map((n) => (
                     <li key={n} className="flex min-h-11 items-center justify-between gap-3 py-2">
                       <span className="text-soft">{n}</span>
                       <SealDots n={5} className="shrink-0 text-foreground/45" label="Hidden" />
@@ -234,6 +234,9 @@ export function ProveTotal({
                 </ul>
               </section>
 
+              <p className="text-[13px] leading-relaxed text-mute">
+                This counts transfers, including payments to yourself. It cannot confirm who received them or how many people were paid.
+              </p>
               {records.kind === "blocked" ? (
                 <Notice tone="warn">{records.why}</Notice>
               ) : (

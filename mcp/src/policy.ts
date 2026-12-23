@@ -6,6 +6,11 @@
  * hours, who it may pay, and a date after which it cannot spend at all. Every
  * spend tool checks the policy before it signs anything.
  *
+ * Two caps count what the amount caps can't: spend attempts in a rolling 24
+ * hours, whatever became of them (a failed or reverted one too), and the network
+ * fee the agent's own wallet paid on each network in that time. A reverted send
+ * moves no money, so it never touches the amount caps, but its fee is gone.
+ *
  * Honest scope: these limits are enforced by this MCP server, off-chain. The
  * vault contract does not know about them, so anyone holding the agent's key
  * outside this server is not bound by them. Pair them with a key that only this
@@ -78,7 +83,10 @@ import {
   SOLANA_RINGS_SOL_MINT,
   STARKNET_ASSETS,
   STARKNET_MAINNET_LIST_ID,
+  STELLAR_ASSETS,
+  STELLAR_LIST_IDS,
   isStarknetAddress,
+  isStellarContract,
   starknetAddressHex,
 } from "@gloamtrade/sdk";
 import type { NetworkKey } from "./networks.js";
@@ -89,23 +97,28 @@ import type { NetworkKey } from "./networks.js";
  * (src/starknet.ts), keyed by STARKNET_MAINNET_LIST_ID. Solana's assets are
  * named by their mint (base58, matched exactly); SOL by the Rings SDK's SOL
  * mint. Starknet's by their address (0x and 64 hex digits, any case or padding).
+ * "stellar-mainnet" and "stellar-testnet" (src/stellar.ts), keyed by STELLAR_LIST_IDS,
+ * name their assets by contract (C...).
  */
-export type LimitNetworkKey = NetworkKey | "solana-mainnet" | "starknet-mainnet";
+export type LimitNetworkKey = NetworkKey | "solana-mainnet" | "starknet-mainnet" | "stellar-mainnet" | "stellar-testnet";
 
-export type SpendTool = "pay" | "send" | "shield" | "swap";
+export type SpendTool = "pay" | "send" | "shield" | "swap" | "move";
 /**
  * The tools an agent may use when its limits list none. "swap" is not among them: an
  * owner allows private swaps by listing "swap" in tools (or GLOAM_LIMIT_TOOLS).
+ * "move" is (moving notes to a network's new vault): an owner who lists tools adds
+ * "move" to allow it.
  */
-export const SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield"];
+export const SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "move"];
 /** Every tool a limits config can name. */
-export const ALL_SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "swap"];
+export const ALL_SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "swap", "move"];
 
 const TOOL_WORDS: Record<SpendTool, string> = {
-  pay: "pay privately (gloam_execute_private_pay, on Solana gloam_solana_pay and gloam_solana_cash_out, on Starknet gloam_starknet_pay and gloam_starknet_cash_out)",
+  pay: "pay privately (gloam_execute_private_pay, on Solana gloam_solana_pay and gloam_solana_cash_out, on Starknet gloam_starknet_pay and gloam_starknet_cash_out, on Stellar gloam_stellar_pay, gloam_stellar_pay_team and gloam_stellar_cash_out)",
   send: "send publicly (gloam_execute_transfer)",
   shield: "shield into a private balance (gloam_execute_shield, on Solana gloam_solana_add, on Starknet gloam_starknet_add)",
   swap: 'swap privately (gloam_execute_private_swap; the owner lists "swap" in tools to allow it)',
+  move: 'move notes to a network\'s new vault (gloam_move_to_new_vault, and gloam_move_exit for a move that can\'t land; the owner lists "move" in tools to allow it)',
 };
 
 /** One money-moving action an agent asked for, before it is signed. */
@@ -145,6 +158,10 @@ export type AgentPolicy = {
   assets: AssetLimit[];
   /** What a swap may buy. null: only the agent's own assets (`assets`). */
   swapTo: SwapTarget[] | null;
+  /** Spend attempts allowed in a rolling 24 hours, failed and reverted ones included. */
+  maxAttemptsPerDay: number;
+  /** The most network fee the agent's wallet may pay on one network in a rolling 24 hours, by that network's gas token (raw, 18 decimals). */
+  maxGasPerDay: Record<GasToken, bigint>;
 };
 
 /** What the server runs with: enforced limits, an explicit opt-out, or nothing (every spend refused). */
@@ -168,6 +185,8 @@ type KnownAsset = { symbol: string; chainId: number; address: Address; decimals:
 const RH = GLOAM_NETWORKS.robinhood.chainId;
 /** The dollar stablecoins BNB Chain's vault lists. BNB and BDX are not stablecoins. */
 const BNB_STABLES = new Set(["USDT", "USDC"]);
+/** The dollar stablecoin Elysium's vault lists. HYPE and KNTQ are not stablecoins. */
+const ELYSIUM_STABLES = new Set(["USDC"]);
 const TEMPO = GLOAM_NETWORKS.tempo.chainId;
 
 /** Chain id of each network a limit can name, mainnet or testnet (whether or not this build has its pool). */
@@ -186,15 +205,85 @@ export const NETWORK_CHAIN_IDS: Record<NetworkKey, number> = {
   elysium: testnetNetwork("elysium")?.chainId ?? 0,
   // BNB Chain (56): 0 until the SDK has its pool (src/bnb.ts), so a limit naming it is refused before.
   "bnb-mainnet": mainnetNetwork("bnb")?.chainId ?? 0,
+  // Arc (5042): 0 until the SDK has its pool (src/arc.ts), so a limit naming it is refused before.
+  "arc-mainnet": mainnetNetwork("arc")?.chainId ?? 0,
+  // Arbitrum One (42161): 0 until the SDK has its pool (src/arbitrum.ts), so a limit naming it is refused before.
+  "arbitrum-mainnet": mainnetNetwork("arbitrum")?.chainId ?? 0,
 };
 
 /** The chain id a limit's network names; refuses Elysium and BNB Chain while the SDK has no pool for them. */
 function networkChainId(key: LimitNetworkKey): number {
   if (key === "solana-mainnet") return SOLANA_MAINNET_CHAIN_ID;
   if (key === "starknet-mainnet") return STARKNET_MAINNET_LIST_ID;
+  if (key === "stellar-mainnet") return STELLAR_LIST_IDS.mainnet;
+  if (key === "stellar-testnet") return STELLAR_LIST_IDS.testnet;
   const id = NETWORK_CHAIN_IDS[key];
   if (!id) throw new Error(`${key} is not available in this version of @gloamtrade/mcp yet. Update the package.`);
   return id;
+}
+
+// ------------------------------------------------------------------ attempts and network fees
+
+/** What a network's fees are paid in: ETH, Tempo's dollar fee token (USD), USDC on Arc, BNB, HYPE on Elysium. Each counts at 18 decimals. */
+export type GasToken = "ETH" | "USD" | "USDC" | "BNB" | "HYPE";
+export const GAS_TOKENS: readonly GasToken[] = ["ETH", "USD", "USDC", "BNB", "HYPE"];
+
+const GAS_TOKEN_OF: Record<string, GasToken> = {
+  robinhood: "ETH",
+  base: "ETH",
+  ethereum: "ETH",
+  arbitrum: "ETH",
+  tempo: "USD",
+  arc: "USDC",
+  bnb: "BNB",
+  elysium: "HYPE",
+};
+
+/** Spend attempts a day when the owner names none: room for a busy agent, a stop for one stuck retrying. */
+export const DEFAULT_MAX_ATTEMPTS_PER_DAY = 200;
+
+/**
+ * The network fee the agent's own wallet may pay on one network a day when the owner names none,
+ * by gas token. About 50 to 200 dollars' worth: several post-quantum payments from the wallet on
+ * most networks (their proofs go out in parts), and a ceiling on what a run of failing sends can burn.
+ */
+export const DEFAULT_MAX_GAS_PER_DAY: Readonly<Record<GasToken, string>> = { ETH: "0.05", USD: "50", USDC: "50", BNB: "0.1", HYPE: "2" };
+
+/** The gas token of a Gloam EVM network, or null (Solana, Starknet, Stellar, or a chain this build does not know). */
+export function gasTokenFor(chainId: number): GasToken | null {
+  if (!chainId) return null;
+  const key = (Object.keys(NETWORK_CHAIN_IDS) as NetworkKey[]).find((k) => NETWORK_CHAIN_IDS[k] === chainId);
+  return key ? (GAS_TOKEN_OF[key.replace(/-mainnet$/, "")] ?? null) : null;
+}
+
+function resolveAttempts(raw: string | number | undefined): number {
+  if (raw === undefined) return DEFAULT_MAX_ATTEMPTS_PER_DAY;
+  const s = String(raw).trim();
+  if (!/^\d+$/.test(s) || Number(s) < 1 || Number(s) > 1_000_000) {
+    throw new Error(`maxAttemptsPerDay must be a whole number from 1 to 1000000, got "${s}".`);
+  }
+  return Number(s);
+}
+
+function resolveGasBudgets(raw: Record<string, string> | undefined): Record<GasToken, bigint> {
+  const out = Object.fromEntries(GAS_TOKENS.map((t) => [t, parseUnits(DEFAULT_MAX_GAS_PER_DAY[t], 18)])) as Record<GasToken, bigint>;
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    const token = GAS_TOKENS.find((t) => t === key.trim().toUpperCase());
+    if (!token) throw new Error(`maxGasPerDay: "${key}" is not a gas token. Use ${GAS_TOKENS.join(", ")}.`);
+    out[token] = toRaw(value, 18, `maxGasPerDay ${token}`);
+  }
+  return out;
+}
+
+/** GLOAM_LIMIT_MAX_GAS_PER_DAY: "ETH=0.02,USD=10". */
+function parseGasEnv(v: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of list(v)) {
+    const m = /^([A-Za-z]+)\s*=\s*(.+)$/.exec(pair);
+    if (!m) throw new Error(`GLOAM_LIMIT_MAX_GAS_PER_DAY takes gas token and amount pairs, like "ETH=0.02,USD=10". Got "${pair}".`);
+    out[m[1]!] = m[2]!.trim();
+  }
+  return out;
 }
 
 // Testnet assets first: a symbol on both sides resolves to the testnet unless a network is named.
@@ -243,12 +332,32 @@ export const KNOWN_ASSETS: KnownAsset[] = [
   { symbol: "EURC", chainId: ETHEREUM_MAINNET_CHAIN_ID, address: ETHEREUM_EURC, decimals: 6, stable: true },
   { symbol: "ETH", chainId: ETHEREUM_MAINNET_CHAIN_ID, address: NATIVE_ASSET, decimals: 18, stable: false },
   { symbol: "BDX", chainId: ETHEREUM_MAINNET_CHAIN_ID, address: ETHEREUM_BDX, decimals: 9, stable: false },
-  // Elysium, once the SDK has its values: USDC only, after the others so a bare "USDC" keeps its old meaning.
-  ...(mainnetNetwork("elysium")?.assets ?? []).map((a) => ({ symbol: a.symbol, chainId: mainnetNetwork("elysium")!.chainId, address: a.address, decimals: a.decimals, stable: true })),
+  // Elysium, once the SDK has its values: after the others so a bare "USDC" keeps its old meaning. Only USDC is a
+  // stablecoin there: HYPE, KNTQ and anything listed later count as themselves, so one agent-wide cap can't cover them.
+  ...(mainnetNetwork("elysium")?.assets ?? []).map((a) => ({
+    symbol: a.symbol,
+    chainId: mainnetNetwork("elysium")!.chainId,
+    address: a.address,
+    decimals: a.decimals,
+    stable: ELYSIUM_STABLES.has(a.symbol),
+  })),
   // BNB Chain, once the SDK has its pool: USDT and USDC with 18 decimals (not 6), BNB, and BDX with 9,
   // each with the decimals the SDK read on chain. Last, so a bare "USDT" or "USDC" keeps naming the
   // one it named before; name the network (bnb-mainnet) for BNB Chain's, and a limit then counts in 18 decimals.
   ...bnbKnownAssets(),
+  // Arc, once the SDK has its pool: USDC through its ERC-20, 6 decimals. Last, so a bare "USDC" keeps
+  // naming the one it named before; name the network (arc-mainnet) for Arc's.
+  ...(mainnetNetwork("arc")?.assets ?? []).map((a) => ({ symbol: a.symbol, chainId: mainnetNetwork("arc")!.chainId, address: a.address, decimals: a.decimals, stable: true })),
+  // Arbitrum One, once the SDK has its pool: USDC and USDT0 (6 decimals, stablecoins) and ETH (counts as
+  // itself). Last, so a bare "USDC" or "ETH" keeps naming the one it named before; name the network
+  // (arbitrum-mainnet) for Arbitrum One's.
+  ...(mainnetNetwork("arbitrum")?.assets ?? []).map((a) => ({
+    symbol: a.symbol,
+    chainId: mainnetNetwork("arbitrum")!.chainId,
+    address: a.address,
+    decimals: a.decimals,
+    stable: a.symbol !== "ETH",
+  })),
   // Solana mainnet (gloam_solana_* tools): SOL, USDC, USDT and ZEC by mint. Last, so a bare "USDC" or "USDT"
   // keeps naming the one it named before; name the network (solana-mainnet) for Solana's. "SOL" and "ZEC"
   // (Zcash bridged by NEAR's Omni Bridge, 8 decimals, not a stablecoin) are only here.
@@ -269,6 +378,11 @@ export const KNOWN_ASSETS: KnownAsset[] = [
     decimals: a.decimals,
     stable: a.stable,
   })),
+  // Stellar (gloam_stellar_* tools), by contract. Last, so a bare "USDC" keeps naming the one it named
+  // before; name the network (stellar-mainnet or stellar-testnet) for Stellar's.
+  ...(["mainnet", "testnet"] as const).flatMap((n) =>
+    STELLAR_ASSETS[n].map((a) => ({ symbol: a.symbol, chainId: STELLAR_LIST_IDS[n], address: a.address as Address, decimals: a.decimals, stable: a.stable }))
+  ),
 ];
 
 /** BNB Chain's listed assets as KnownAsset rows, or none while the SDK has no pool for it. */
@@ -292,7 +406,7 @@ export function assetLabel(chainId: number, asset: Address): string {
 // ------------------------------------------------------------------ config shape
 
 const amount = z.union([z.string(), z.number()]).transform((v) => String(v).trim());
-const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "solana-mainnet", "starknet-mainnet"]);
+const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "arc-mainnet", "arbitrum-mainnet", "solana-mainnet", "starknet-mainnet", "stellar-mainnet", "stellar-testnet"]);
 
 const assetEntry = z
   .object({
@@ -308,12 +422,16 @@ const agentSchema = z
   .object({
     expiresAt: z.string().optional(),
     recipients: z.union([z.literal("any"), z.array(z.string().min(1)).min(1)]),
-    tools: z.array(z.enum(["pay", "send", "shield", "swap"])).min(1).optional(),
+    tools: z.array(z.enum(["pay", "send", "shield", "swap", "move"])).min(1).optional(),
     maxPerPayment: amount.optional(),
     maxPerDay: amount.optional(),
     assets: z.union([z.array(z.string().min(1)).min(1), z.record(assetEntry)]),
     /** What a private swap may buy; left out, only the assets above. */
     swapTo: z.union([z.array(z.string().min(1)).min(1), z.record(z.object({ network: network.optional() }).strict())]).optional(),
+    /** Spend attempts in a rolling 24 hours, whatever became of them; left out, DEFAULT_MAX_ATTEMPTS_PER_DAY. */
+    maxAttemptsPerDay: z.union([z.string(), z.number()]).optional(),
+    /** Network fee the agent's wallet may pay on one network a day, by gas token ({ "ETH": "0.02" }); a token left out keeps its default. */
+    maxGasPerDay: z.record(amount).optional(),
   })
   .strict();
 
@@ -408,6 +526,11 @@ export function resolveAgent(agent: string, raw: AgentConfig, source: string): A
         throw new Error(`Asset ${k} is not one Gloam lists on Starknet (${STARKNET_ASSETS.mainnet.map((a) => a.symbol).join(", ")}).`);
       }
       ({ address, chainId, decimals, symbol } = known);
+    } else if (k.startsWith("C") && isStellarContract(k)) {
+      // a Stellar asset's contract: only one Gloam lists on Stellar
+      known = KNOWN_ASSETS.find((a) => a.address === k && (wantChain == null || a.chainId === wantChain));
+      if (!known) throw new Error(`Asset ${k} is not one Gloam lists on Stellar.`);
+      ({ address, chainId, decimals, symbol } = known);
     } else if (isSolanaAddress(k)) {
       // a Solana mint: only one Gloam lists on Solana (exact match, base58 is case-sensitive)
       known = KNOWN_ASSETS.find((a) => a.chainId === SOLANA_MAINNET_CHAIN_ID && a.address === k);
@@ -462,6 +585,8 @@ export function resolveAgent(agent: string, raw: AgentConfig, source: string): A
     tools: cfg.tools ?? SPEND_TOOLS,
     assets,
     swapTo: cfg.swapTo === undefined ? null : resolveSwapTargets(cfg.swapTo),
+    maxAttemptsPerDay: resolveAttempts(cfg.maxAttemptsPerDay),
+    maxGasPerDay: resolveGasBudgets(cfg.maxGasPerDay),
   };
 }
 
@@ -497,6 +622,8 @@ const ENV_KEYS = [
   "GLOAM_LIMIT_TOOLS",
   "GLOAM_LIMIT_NETWORK",
   "GLOAM_LIMIT_SWAP_TO",
+  "GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY",
+  "GLOAM_LIMIT_MAX_GAS_PER_DAY",
 ] as const;
 
 function list(v: string): string[] {
@@ -511,7 +638,10 @@ function list(v: string): string[] {
  *   GLOAM_LIMITS=off            explicit opt-out (no limits, still logged)
  *   GLOAM_LIMITS_FILE=path      a JSON file with an "agents" map, keyed by GLOAM_AGENT_ID
  *   GLOAM_LIMIT_*               one agent's limits inline (GLOAM_LIMIT_NETWORK
- *                               names the network of every asset listed there)
+ *                               names the network of every asset listed there;
+ *                               GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY and
+ *                               GLOAM_LIMIT_MAX_GAS_PER_DAY="ETH=0.02,USD=10"
+ *                               change the attempt and fee caps)
  * With none of these, every spend is refused until the owner sets limits.
  */
 export function loadPolicy(env: Record<string, string | undefined>, readFile: (path: string) => string): LoadedPolicy {
@@ -569,7 +699,7 @@ export function loadPolicy(env: Record<string, string | undefined>, readFile: (p
         mode: "invalid",
         agent,
         source,
-        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
+        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, stellar-mainnet, stellar-testnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}${mainnetNetwork("arc") ? "arc-mainnet, " : ""}${mainnetNetwork("arbitrum") ? "arbitrum-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
       };
     }
     const assetKeys = list(env.GLOAM_LIMIT_ASSETS ?? "");
@@ -586,7 +716,9 @@ export function loadPolicy(env: Record<string, string | undefined>, readFile: (p
       const to = list(env.GLOAM_LIMIT_SWAP_TO);
       raw.swapTo = limitNetwork ? Object.fromEntries(to.map((k) => [k, { network: limitNetwork }])) : to;
     }
+    if (env.GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY?.trim()) raw.maxAttemptsPerDay = env.GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY.trim();
     try {
+      if (env.GLOAM_LIMIT_MAX_GAS_PER_DAY?.trim()) raw.maxGasPerDay = parseGasEnv(env.GLOAM_LIMIT_MAX_GAS_PER_DAY);
       return { mode: "enforced", policy: resolveAgent(agent, raw as AgentConfig, source) };
     } catch (e) {
       return { mode: "invalid", agent, source, error: (e as Error).message.replace(/^assets: /, "GLOAM_LIMIT_ASSETS: ") };
@@ -640,18 +772,8 @@ function shortRecipient(r: string): string {
  * first moved (a swap's exit pays out what the swap already spent).
  */
 export function checkSpend(policy: AgentPolicy, spend: Spend, counted: CountedSpend[], now: number, opts: { capped?: boolean } = {}): Refusal | null {
-  if (policy.expiresAt && now > policy.expiresAt.getTime()) {
-    return {
-      code: "expired",
-      message: `This agent's permission to spend ended at ${policy.expiresAt.toISOString()}. The owner can move expiresAt later in the limits config.`,
-    };
-  }
-  if (!policy.tools.includes(spend.tool)) {
-    return {
-      code: "tool_not_allowed",
-      message: `This agent is not allowed to ${TOOL_WORDS[spend.tool]}. It may: ${policy.tools.join(", ")}.`,
-    };
-  }
+  const standing = checkStanding(policy, spend.tool, now);
+  if (standing) return standing;
   const limit = findAssetLimit(policy, spend.chainId, spend.asset);
   if (!limit) {
     return {
@@ -696,6 +818,70 @@ export function checkSpend(policy: AgentPolicy, spend: Spend, counted: CountedSp
         limit.maxPerDay,
         limit
       )} a day. ${fmt(left, limit)} is left right now.${when}`,
+    };
+  }
+  return null;
+}
+
+/** One spend attempt in the log, whatever became of it: when, on which chain, and the network fee the agent's wallet paid for it. */
+export type AttemptRecord = { chainId: number; at: number; gasWei: bigint };
+
+/** Attempts in the rolling 24 hours, and the fee the wallet paid on `chainId` in them. */
+export function usageWindow(attempts: AttemptRecord[], chainId: number, now: number) {
+  const recent = attempts.filter((a) => a.at > now - DAY_MS);
+  const paid = recent.filter((a) => a.chainId === chainId && a.gasWei > 0n);
+  const oldest = (xs: AttemptRecord[]) => xs.reduce<number | null>((m, a) => (m == null || a.at < m ? a.at : m), null);
+  const firstAttempt = oldest(recent);
+  const firstFee = oldest(paid);
+  return {
+    count: recent.length,
+    gasWei: paid.reduce((s, a) => s + a.gasWei, 0n),
+    nextAttemptAt: firstAttempt == null ? null : firstAttempt + DAY_MS,
+    nextFeeAt: firstFee == null ? null : firstFee + DAY_MS,
+  };
+}
+
+/**
+ * The attempt and fee caps, for a spend about to be reserved. null means allowed. Every attempt
+ * counts, failed and reverted ones too, since each can cost a fee and none moves money. A spend
+ * the relay sends (`relay`) costs the agent's wallet nothing, so only the attempt cap applies.
+ * The fee cap applies on Gloam's EVM networks; elsewhere the fee is not metered.
+ */
+export function checkUsage(policy: AgentPolicy, chainId: number, attempts: AttemptRecord[], now: number, opts: { relay?: boolean } = {}): Refusal | null {
+  const w = usageWindow(attempts, chainId, now);
+  if (w.count >= policy.maxAttemptsPerDay) {
+    const when = w.nextAttemptAt ? ` More frees up from ${new Date(w.nextAttemptAt).toISOString()}.` : "";
+    return {
+      code: "over_attempts",
+      message: `This agent has made ${w.count} spend attempts in the last 24 hours, its limit of ${policy.maxAttemptsPerDay} a day (maxAttemptsPerDay). Failed and reverted attempts count too.${when}`,
+    };
+  }
+  if (opts.relay) return null;
+  const token = gasTokenFor(chainId);
+  if (!token) return null;
+  const cap = policy.maxGasPerDay[token];
+  if (w.gasWei >= cap) {
+    const when = w.nextFeeAt ? ` More frees up from ${new Date(w.nextFeeAt).toISOString()}.` : "";
+    return {
+      code: "over_gas",
+      message: `This agent's wallet has paid ${formatUnits(w.gasWei, 18)} ${token} in network fees on ${networkName(chainId)} in the last 24 hours, and its limit is ${formatUnits(cap, 18)} ${token} a day (maxGasPerDay). Failed and reverted sends count too.${when} A payment through the Gloam relay (GLOAM_USE_RELAY=1) costs the wallet no fee.`,
+    };
+  }
+  return null;
+}
+
+/** The checks that do not depend on the spend itself: the permission has not ended, and the tool is allowed. */
+export function checkStanding(policy: AgentPolicy, tool: SpendTool, now: number): Refusal | null {
+  if (policy.expiresAt && now > policy.expiresAt.getTime()) {
+    return {
+      code: "expired",
+      message: `This agent's permission to spend ended at ${policy.expiresAt.toISOString()}. The owner can move expiresAt later in the limits config.`,
+    };
+  }
+  if (!policy.tools.includes(tool)) {
+    return {
+      code: "tool_not_allowed",
+      message: `This agent is not allowed to ${TOOL_WORDS[tool]}. It may: ${policy.tools.join(", ")}.`,
     };
   }
   return null;

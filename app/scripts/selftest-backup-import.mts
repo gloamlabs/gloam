@@ -14,6 +14,11 @@
  *   - a locked backup (gloambak1.) used 120,000 PBKDF2 rounds after claim codes
  *     moved to 310,000 on 20 Oct. New ones use 310,000; old ones still open.
  *
+ * 10 Dec 2026: a restored note comes back without its leaf index (the file's is
+ * never taken), and only the wallet's own deposits got it back on load, so a
+ * restored payment, change or swap output read "Confirming..." for good. The
+ * sync now finds each one's place in its vault's tree (lib/vaultMove confirmNoteLeaves).
+ *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-backup-import.mts
  */
 import assert from "node:assert/strict";
@@ -64,6 +69,7 @@ async function realNote(amount: bigint, extra: Partial<LocalNote> = {}): Promise
   };
 }
 
+const { getAllNotes, setAllNotes, onNotesSaved } = await import("../src/lib/noteVault");
 const backupOf = (notes: unknown[]) => JSON.stringify({ v: 1, type: "gloam-notes-backup", exportedAt: Date.now(), chainId: net.chainId, notes });
 const notSpent = async () => false;
 const seenAll = async () => true;
@@ -78,6 +84,17 @@ await test("a real note the vault holds is restored and counted", async () => {
   const res = await shield.importNotesBackup(backupOf([good]), ME, notSpent, seenAll);
   assert.ok(res.ok && res.count === 1, JSON.stringify(res));
   assert.equal(balance() - before, 10_000_000n);
+});
+
+await test("a multi-note restore counts duplicates once and saves the verified batch once", async () => {
+  const before = balance();
+  const notes = await Promise.all([realNote(2n), realNote(3n), realNote(4n)]);
+  let saves = 0;
+  const off = onNotesSaved(() => { saves++; });
+  const res = await shield.importNotesBackup(backupOf([...notes, notes[1]]), ME, notSpent, seenAll).finally(off);
+  assert.ok(res.ok && res.count === 3, JSON.stringify(res));
+  assert.equal(saves, 1);
+  assert.equal(balance() - before, 9n);
 });
 
 await test("made-up notes are left out: an amount past the field, a commitment that is not the note's, junk fields", async () => {
@@ -138,7 +155,6 @@ await test("a restore that can't ask the vault still adds a real note, as before
 
 // ---------------------------------------------------------------- what a restore takes from a file
 
-const { getAllNotes, setAllNotes } = await import("../src/lib/noteVault");
 const { reconcileClaims } = await import("../src/lib/claimSweep");
 const { noteNullifierPoseidon } = await import("@gloamtrade/sdk");
 const nullifierOf = async (x: LocalNote) => fieldToHex(await noteNullifierPoseidon(BigInt(x.secret), BigInt(x.commitment))) as Hex;
@@ -217,6 +233,80 @@ await test("history a restore brings in is never trimmed, and never pushes other
   assert.ok(spentOnes.every((x) => restored(x)), "every spent note a restore brought in is still here");
   assert.ok(stored(open.id), "a spendable note is never trimmed");
   assert.equal(stored(open.id)?.status, "open");
+});
+
+await test("a restore drops each note's leaf index, and the sync finds it in the vault's tree again", async () => {
+  // A backup file's leaf index is not taken (above), and on load only the wallet's own deposits got
+  // theirs back (the deposit scan lists Shielded logs whose `from` is the wallet): a received payment,
+  // change, a swap output and a moved note stayed on "Confirming..." for good (lib/vaultMove confirmNoteLeaves).
+  const { confirmNoteLeaves } = await import("../src/lib/vaultMove");
+  const kinds = ["imp-1796900000000-1", "chg-1796900000000", "sw-1796900000000", "pqm-1796900000000-0a1b2c3d", "1796900000000-0xabc"];
+  const inFile = await Promise.all(
+    kinds.map((id, i) => realNote(BigInt(1_000_000 + i), { id, leafIndex: 40 + i, txHash: `0x${"9".repeat(63)}${i}` as Hex }))
+  );
+  const notYet = await realNote(2_000_000n, { id: "imp-1796900000000-2", leafIndex: 50 });
+  const res = await shield.importNotesBackup(backupOf([...inFile, notYet]), ME, notSpent, seenAll);
+  assert.ok(res.ok && res.count === inFile.length + 1, JSON.stringify(res));
+  for (const x of [...inFile, notYet]) assert.equal(restored(x)?.leafIndex, undefined, `the restore drops ${x.id}'s leaf index`);
+  const before = inFile.map((x) => restored(x)!);
+  // the vault's tree: where each one sits (the restore's notes, not the file's word for it)
+  const index = new Map(inFile.map((x, i) => [x.commitment.toLowerCase(), 70 + i]));
+  let reads = 0;
+  const env = {
+    net,
+    notes: () => shield.loadLocalNotes(undefined, net),
+    update: shield.updateLocalNote,
+    newTree: async () => {
+      reads++;
+      return { indexByCommitment: index };
+    },
+    oldTree: async () => {
+      throw new Error("no old vault read in this test");
+    },
+  };
+  assert.equal(await confirmNoteLeaves(env), true);
+  inFile.forEach((x, i) => assert.equal(restored(x)?.leafIndex, 70 + i, `${x.id} is at its place in the vault's tree`));
+  assert.equal(reads, 1, "the vault's tree is read once for all of them");
+  assert.equal(restored(notYet)?.leafIndex, undefined, "a note not in the tree yet keeps waiting");
+  before.forEach((b, i) => assert.deepEqual({ ...restored(inFile[i]!)!, leafIndex: undefined }, { ...b, leafIndex: undefined }, "nothing else changes"));
+  assert.equal(balance() >= inFile.reduce((s, x) => s + BigInt(x.amountWei), 0n), true, "and every one still counts");
+});
+
+await test("a pending swap's refund comes back whole: its escrow key and its way out are the ones it was made with", async () => {
+  // The exit key and deadline are part of the escrow's key (router v3). Left out, a restored wallet looked for
+  // the money at another escrow, so it could neither finish the refund nor take it out.
+  const { canExitVaultSwap, refundEscrowKey } = await import("../src/lib/vaultSwap");
+  const from = { id: "spent-elsewhere", nullifier: `0x${"7".repeat(63)}1` as Hex };
+  const info = {
+    router: "0x00000000000000000000000000000000000beef1" as Address,
+    assetIn: ASSET,
+    amountIn: "20000000",
+    out: { commitment: `0x${"1".repeat(64)}` as Hex, asset: ASSET, amount: "7000000" },
+    route: [],
+  };
+  const v3 = { ...info, exitKey: "0x00000000000000000000000000000000000c0de1" as Address, deadline: "1796900000", unshieldTx: `0x${"a".repeat(64)}` as Hex };
+  const pending = { sweptFrom: from, sweepPending: true } as const;
+  const keyOf = (i: NonNullable<LocalNote["vaultSwap"]>, x: LocalNote) => refundEscrowKey(i, from.nullifier, x.commitment, BigInt(x.amountWei));
+
+  const swap = await realNote(19_800_000n, { ...pending, vaultSwap: v3 });
+  const old = await realNote(19_700_000n, { ...pending, vaultSwap: info });
+  const noTx = await realNote(19_600_000n, { ...pending, vaultSwap: { ...v3, unshieldTx: "0xnot" as Hex } });
+  // half a v3 key, or a broken one, would name an escrow that never held the money
+  const broken = await Promise.all(
+    [{ exitKey: "0x12" }, { deadline: "soon" }, { deadline: undefined }, { exitKey: undefined }].map((x, i) =>
+      realNote(BigInt(19_500_000 - i), { ...pending, vaultSwap: { ...v3, ...x } as LocalNote["vaultSwap"] })
+    )
+  );
+  const res = await shield.importNotesBackup(backupOf([swap, old, noTx, ...broken]), ME, notSpent, async () => false);
+  assert.ok(res.ok, JSON.stringify(res));
+
+  const back = restored(swap)!;
+  assert.deepEqual(back.vaultSwap, v3, "every part of the swap is kept");
+  assert.deepEqual(keyOf(back.vaultSwap!, back), keyOf(v3, swap), "so it names the same escrow");
+  assert.equal(canExitVaultSwap({ ...back, refundHeld: "blocked" }), true, "and money the vault won't take can still leave");
+  assert.deepEqual(restored(old)?.vaultSwap, info, "a swap from before the exit is as it was");
+  assert.deepEqual(restored(noTx)?.vaultSwap, { ...info, exitKey: v3.exitKey, deadline: v3.deadline }, "a transaction that isn't one is dropped alone: it is found again");
+  for (const x of broken) assert.equal(restored(x)?.vaultSwap, undefined, "half a key is not kept as a whole one");
 });
 
 // ---------------------------------------------------------------- locked backups

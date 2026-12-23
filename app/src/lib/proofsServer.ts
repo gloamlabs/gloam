@@ -24,6 +24,7 @@ import { LEGACY_DISCLOSURE, decodeDisclosure } from "@/lib/disclosure";
 import { decodeProof, isGloamProof, type AnyProof, type VerifyResult } from "@/lib/proofs";
 import { clientFor, networkForChain, payrollLookups } from "@/lib/proofs/chain";
 import { checkPayrollProof } from "@/lib/proofs/payrollCheck";
+import { displayLabel } from "@/lib/proofs/label";
 import { checkHolderProof } from "@/lib/proofs/verify";
 import fundsVkey from "../../public/circuits/funds_vkey.json";
 import receiptVkey from "../../public/circuits/receipt_vkey.json";
@@ -85,7 +86,42 @@ export type ApiVerifyResult = {
    * mainnet keys, so its proofs pass every check, and only this tells them apart.
    */
   network: ProofNetwork | null;
+  /**
+   * Whether the backing notes were unspent when this check ran: true or false
+   * for a proof of funds, null for the kinds that can't show it (an exact
+   * balance or a payment shows the note was made, not that it is unspent; a
+   * payroll total shows what was paid). Any proof is a snapshot, never a hold:
+   * the holder can spend the money after any check.
+   */
+  unspent: boolean | null;
+  /** When this check ran (ISO 8601). */
+  checkedAt: string;
+  /**
+   * Always false: a passing check is never settlement, as with the SDK's x402
+   * verify (GLOAM_NOT_FINAL). A payment is only the payee's once they secure it
+   * in their own balance; until then the sender, who made its secret, can still
+   * move it back. Money is only final once it is in your own Gloam balance.
+   */
+  final: false;
+  /** Why this result is not settlement, in a sentence, for this kind of proof (FINALITY). */
+  finality: string;
 };
+
+/**
+ * What each kind of proof can't promise, returned as `finality` on every result.
+ * A payment or payroll payout stays open to its sender until the payee secures
+ * it; a balance or funds can be spent by the holder right after the check.
+ */
+export const FINALITY: Record<ApiVerifyResult["kind"], string> = {
+  payment: "Not settlement. Until the payee secures this payment in their own balance, the sender can still move it back.",
+  payroll: "Not settlement. Until each payee secures their payment in their own balance, the sender can still move it back.",
+  balance:
+    "Not a hold. The holder can spend this balance at any time, and if it came in as a payment, the sender can still move it back until it is secured.",
+  funds: "Not a hold. The holder can spend these funds right after this check.",
+};
+
+/** Options for a check: `expectVerifier` fails a proof made for any other reader. */
+export type VerifyOptions = { expectVerifier?: unknown };
 
 export type ProofNetwork = { chainId: number; key: string; name: string; testnet: boolean };
 
@@ -126,12 +162,28 @@ function when(unix: number): string {
   return new Date(unix * 1000).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC";
 }
 
+/*
+ * A proof's fields are text its holder chose, passing or not, and the claims
+ * reach people and agents (/api/v1/proofs/verify, the hosted MCP's
+ * gloam_verify_proof) as the proof's own words. So each comes back only in its
+ * shape, else null, and the reader's label as the checks show it.
+ */
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+/** A field element or a whole number: 0x hex up to 32 bytes, or decimal. */
+const FIELD = /^(0x[0-9a-fA-F]{1,64}|\d{1,78})$/;
+const WHOLE = /^\d{1,78}$/;
+const shaped = (v: unknown, re: RegExp): string | null => (typeof v === "string" && re.test(v) ? v : null);
+
 function claimsOf(p: AnyProof): Record<string, unknown> {
-  const base = { chainId: p.chainId, pool: p.pool, verifier: p.verifier, expiresAt: p.expiresAt, asset: p.asset };
-  if (p.kind === "funds") return { ...base, threshold: p.threshold };
-  if (p.kind === "payment") return { ...base, amount: p.amount, minAmount: p.minAmount, commitment: p.commitment, txHash: p.txHash };
-  if (p.kind === "balance") return { ...base, amount: p.amount, commitment: p.commitment };
-  return { ...base, total: p.total, count: p.count };
+  const base = { chainId: p.chainId, pool: shaped(p.pool, ADDRESS), verifier: displayLabel(p.verifier), expiresAt: p.expiresAt, asset: shaped(p.asset, ADDRESS) };
+  // the nullifiers are public in the proof already; returned so two readers can see the same notes back two proofs
+  if (p.kind === "funds") return { ...base, threshold: shaped(p.threshold, WHOLE), nullifiers: p.nullifiers.map((n) => shaped(n, FIELD)) };
+  if (p.kind === "payment") {
+    return { ...base, amount: shaped(p.amount, WHOLE), minAmount: shaped(p.minAmount, WHOLE), commitment: shaped(p.commitment, FIELD), txHash: shaped(p.txHash, HASH) };
+  }
+  if (p.kind === "balance") return { ...base, amount: shaped(p.amount, WHOLE), commitment: shaped(p.commitment, FIELD) };
+  return { ...base, total: shaped(p.total, WHOLE), count: p.count };
 }
 
 const FORMAT: Record<AnyProof["kind"], ProofFormat> = {
@@ -199,13 +251,34 @@ async function verifyDisclosureServer(text: string): Promise<ApiVerifyResult> {
     checks,
     paidAt: null,
     paidBetween: null,
-    claims: { chainId: d.chainId, pool: d.pool, asset: d.asset, amount: d.amount, commitment: d.commitment },
+    claims: { chainId: Number.isSafeInteger(d.chainId) ? d.chainId : null, pool: shaped(d.pool, ADDRESS), asset: shaped(d.asset, FIELD), amount: shaped(d.amount, WHOLE), commitment: shaped(d.commitment, FIELD) },
     network: proofNetwork(d.chainId),
+    unspent: null,
+    checkedAt: new Date().toISOString(),
+    final: false,
+    finality: FINALITY.balance,
   };
 }
 
+/** Whether the backing notes were unspent at this check (proof of funds only). */
+function unspentOf(kind: AnyProof["kind"], checks: VerifyResult["checks"]): boolean | null {
+  if (kind !== "funds") return null;
+  const c = checks.find((x) => x.label === "Balance is still unspent");
+  return c?.state === "pass" ? true : c?.state === "fail" ? false : null;
+}
+
+/** The reader a caller expects, or null; a value that isn't a short string is refused. */
+function expectedVerifier(v: unknown): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || v.trim().length === 0 || v.length > 200) {
+    throw new ProofInputError(400, "invalid_expect_verifier", "expectVerifier is the reader name you expect, as text up to 200 characters.");
+  }
+  return v.trim();
+}
+
 /** Checks any Gloam proof text. Malformed input throws a ProofInputError (400 or 413). */
-export async function verifyProofText(raw: unknown): Promise<ApiVerifyResult> {
+export async function verifyProofText(raw: unknown, opts: VerifyOptions = {}): Promise<ApiVerifyResult> {
+  const expect = expectedVerifier(opts.expectVerifier);
   if (typeof raw !== "string" || !raw.trim()) {
     throw new ProofInputError(400, "invalid_proof", 'Send the proof text as { "proof": "gloamfunds1:..." }.');
   }
@@ -220,15 +293,30 @@ export async function verifyProofText(raw: unknown): Promise<ApiVerifyResult> {
     throw new ProofInputError(400, "invalid_proof", e instanceof Error ? e.message : "That is not a Gloam proof.");
   }
   const r = p.kind === "payroll" ? await verifyPayrollServer(p) : await verifyHolderServer(p);
+  const checks = [...r.checks];
+  let ok = r.ok;
+  if (expect !== null) {
+    const same = typeof p.verifier === "string" && p.verifier.trim() === expect;
+    checks.push({
+      label: `Made for you ("${expect}")`,
+      state: same ? "pass" : "fail",
+      detail: same ? undefined : "It was made for another reader. Ask the holder for a proof made for you.",
+    });
+    ok = ok && same;
+  }
   return {
     format: FORMAT[p.kind],
     kind: p.kind,
-    ok: r.ok,
+    ok,
     expired: r.expired,
-    checks: r.checks,
+    checks,
     paidAt: r.paidAt ?? null,
     paidBetween: r.paidBetween ?? null,
     claims: claimsOf(p),
     network: proofNetwork(p.chainId),
+    unspent: unspentOf(p.kind, r.checks),
+    checkedAt: new Date().toISOString(),
+    final: false,
+    finality: FINALITY[p.kind],
   };
 }

@@ -18,8 +18,14 @@
  *  - The figures: a deposit is a bring-in when a Gloam private account (one the
  *    relay registered) made it and a wallet add otherwise, whoever paid the
  *    fee; deposits are adds plus bring-ins, depositors are wallets plus private
- *    accounts, net in is in less out, fees are zero, SOL is priced at the time;
- *    an add both reported and read from the relay counts once.
+ *    accounts, net in is in less out, SOL is priced at the time; an add both
+ *    reported and read from the relay counts once.
+ *  - The cash-out fee: only a fee leg (the exact 0.5% of the same account's
+ *    cash out just before it, sent to the treasury) is revenue. A cash out to
+ *    the treasury itself (no fee) and the treasury's own adds are Gloam's own
+ *    money, in net in only. 7 and 8 December 2026 as Solana shows them: 151.3664
+ *    USDC cashed out to the treasury and added back, then two cash outs with
+ *    fees of 0.756832 and 0.252277: revenue 1.009109, not 152.375509.
  *  - withSolana: the mainnet totals with Solana in, day by day, held untouched.
  *  - Reading the relay: only new signatures are fetched, a transaction that
  *    could not be read is tried again, a long history is caught up over reads,
@@ -56,6 +62,7 @@ const { getShieldedPoolCpiAuthorityAddress, getSolInterfaceAddress, getSplAssetV
 const config = await import("../src/lib/solanaRings/config");
 const parse = await import("../src/lib/solanaRings/metricsParse");
 const metrics = await import("../src/lib/solanaRings/metrics");
+const cashOutFee = await import("../src/lib/solanaRings/cashOutFee");
 const server = await import("../src/lib/solanaRings/metricsServer");
 const { resetMemoryKv, kv } = await import("../src/lib/partnersKv");
 const { SHIELDED_POOL_PROGRAM, USER_REGISTRY_PROGRAM, ATA_PROGRAM } = await import("../src/lib/solanaRings/relayPolicy");
@@ -306,7 +313,7 @@ ok(sol.depositors === 3 && sol.cashoutWallets === 1 && sol.activeWallets === 4, 
 const moneyIn = 28.624356 + 300 + 2;
 ok(Math.abs(sol.revenue.depositVolume.all - moneyIn) < 1e-9 && Math.abs(sol.revenue.cashoutVolume.all - 5) < 1e-9, "money in at the time (1.5 SOL at $200) and out (5 USDC)");
 ok(Math.abs(sol.netInUsd - (moneyIn - 5)) < 1e-9, "net in is in less out");
-ok(sol.revenue.fees.all === 0 && sol.revenue.feeBps === 0 && sol.revenue.feeRows.length === 0, "no fees: Gloam charges none on Solana yet");
+ok(sol.revenue.fees.all === 0 && sol.revenue.feeBps === 0 && sol.revenue.feeRows.length === 0, "no fees while no fee address is set");
 ok(sol.revenue.depositVolume.d1 === 28.624356 && Math.abs(sol.revenue.depositVolume.d7 - moneyIn) < 1e-9, "the windows: the adds are two and three days old");
 ok(sol.assets.map((a) => `${a.symbol}:${a.added}/${a.broughtIn}/${a.cashedOut}`).join() === "SOL:1.5/0/0,USDC:2/28.624356/5", "per asset, SOL first as listed, in whole units");
 {
@@ -335,6 +342,105 @@ ok(sol.assets.map((a) => `${a.symbol}:${a.added}/${a.broughtIn}/${a.cashedOut}`)
 }
 ok(sol.recent.every((r) => r.network === "solana") && !sol.recent.some((r) => r.tx === "m1" || r.tx === "f1"), "the feed has no merges, failures or the relay's funding");
 ok(sol.recent.find((r) => r.tx === "p1")?.detail === "Private payment" && sol.recent.find((r) => r.tx === "c1")?.detail === "5 USDC", "a payment shows no amount; a cash-out shows its own");
+// 7 and 8 December 2026 as Solana shows them (relay and treasury, read 2026-12-11): amounts, order, slots
+// and times as read; the private account and the wallet it paid are made up. A private account brought in
+// 198.196228 USDC and the treasury added 3.625741. The account cashed 151.3664 out to the treasury itself
+// (no fee: cashOutSplit charges none there), the treasury added the same 151.3664 back 40 seconds later,
+// and the account cashed it out to a wallet: 150.609568, then its 0.756832 fee. The next day, the rest:
+// 50.203292, then its 0.252277 fee. Read before this, the 151.3664 was a fee, and revenue 151.3664 USDC too high.
+const TREASURY = cashOutFee.GLOAM_SOLANA_TREASURY as string;
+const decAcct = randomKey();
+const decWallet = randomKey();
+const at = (iso: string) => Date.parse(iso) / 1000;
+const usdcEv = (sig: string, k: SolEvent["k"], iso: string, slot: number, v: string, who: { acct?: string; w?: string }): SolEvent => ({ sig, k, ts: at(iso), slot, ...who, m: USDC, v, d: 6 });
+const decRelayed: SolEvent[] = [
+  { sig: "dec-open", k: "open", ts: at("2026-11-23T20:20:00Z"), slot: 473000000, acct: decAcct },
+  usdcEv("dec-in", "bring", "2026-12-07T22:13:48Z", 478751605, "198196228", { acct: decAcct }),
+  usdcEv("dec-to-treasury", "cashout", "2026-12-07T22:15:44Z", 478752148, "151366400", { acct: decAcct, w: TREASURY }),
+  usdcEv("dec-out", "cashout", "2026-12-07T22:17:04Z", 478752523, "150609568", { acct: decAcct, w: decWallet }),
+  usdcEv("dec-fee", "cashout", "2026-12-07T22:17:16Z", 478752584, "756832", { acct: decAcct, w: TREASURY }),
+  usdcEv("dec-out2", "cashout", "2026-12-08T13:52:48Z", 479015583, "50203292", { acct: decAcct, w: decWallet }),
+  usdcEv("dec-fee2", "cashout", "2026-12-08T13:52:59Z", 479015631, "252277", { acct: decAcct, w: TREASURY }),
+];
+// the treasury paid the network fee on these two itself, so only the app's report has them
+const decTreasuryAdds: SolEvent[] = [
+  usdcEv("dec-t-add", "add", "2026-12-07T22:15:24Z", 478752052, "3625741", { w: TREASURY }),
+  usdcEv("dec-t-back", "add", "2026-12-07T22:16:24Z", 478752336, "151366400", { w: TREASURY }),
+];
+const decNow = at("2026-12-11T12:00:00Z");
+const decDays = (n: number) => [...Array(n).keys()].map((i) => new Date((decNow - (n - 1 - i) * DAY) * 1000).toISOString().slice(0, 10));
+const decInput = {
+  relays: [RELAY],
+  pool: SHIELDED_POOL_PROGRAM,
+  events: decRelayed,
+  adds: decTreasuryAdds,
+  price,
+  days: decDays(14),
+  revenueDays: decDays(30),
+  launchDays: decDays(52),
+  addsSince: at("2026-11-23T00:00:00Z"),
+  lastSlot: 479015631,
+  readMs: 5,
+  error: null,
+  nowSec: decNow,
+  feeRecipient: TREASURY,
+};
+const dec = metrics.solanaFigures(decInput);
+{
+  ok(Math.abs(dec.revenue.fees.all - 1.009109) < 1e-9, "7-8 Dec: revenue is the two fee legs, 0.756832 and 0.252277 USDC, never the 151.3664 cashed out to the treasury itself");
+  const fr = dec.revenue.feeRows;
+  ok(fr.length === 1 && fr[0]!.earned === "1.009109" && fr[0]!.count === 2 && fr[0]!.collected === "1.009109", "one USDC fee row: 1.009109 from two cash outs, what the treasury holds of them");
+  const feeDay = (d: string) => dec.revenue.daily.find((r) => r.day === d)?.feesUsd ?? -1;
+  ok(Math.abs(feeDay("2026-12-07") - 0.756832) < 1e-9 && Math.abs(feeDay("2026-12-08") - 0.252277) < 1e-9, "by day: 0.756832 on 7 Dec, 0.252277 on 8 Dec");
+  ok(dec.cashouts === 2 && Math.abs(dec.revenue.cashoutVolume.all - 200.81286) < 1e-9, "cash outs: the two to the wallet, 200.81286 USDC; the one to the treasury itself is not a cash out");
+  ok(dec.deposits === 1 && dec.adds === 0 && Math.abs(dec.revenue.depositVolume.all - 198.196228) < 1e-9, "deposits: the bring-in alone; what the treasury added is Gloam's own money");
+  ok(dec.depositors === 1 && dec.cashoutWallets === 1 && dec.activeWallets === 2 && dec.users.all === 2, "the treasury is no depositor, cash-out wallet or user");
+  ok(Math.abs(dec.netInUsd) < 1e-9, "net in is 0: all 353.188369 put in, the treasury's included, was taken out, the fees included");
+  const fed = dec.recent.map((r) => r.tx).sort().join();
+  ok(fed === "dec-in,dec-open,dec-out,dec-out2", "the feed has the account opened, the bring-in and the two cash outs, never a fee leg or the treasury's own money");
+  ok(dec.revenue.daily.find((r) => r.day === "2026-12-07")!.txs === 2 && dec.daily.find((d) => d.day === "2026-12-07")!.cashouts === 1, "7 Dec: two transactions (the bring-in, one cash out), not six");
+}
+{
+  ok([...metrics.feeLegs(decRelayed, TREASURY)].sort().join() === "dec-fee,dec-fee2", "feeLegs: the two fee legs, nothing else");
+  const A = randomKey();
+  const B = randomKey();
+  const t0 = at("2026-12-09T10:00:00Z");
+  const co = (sig: string, dt: number, acct: string, w: string, v: string): SolEvent => ({ sig, k: "cashout", ts: t0 + dt, slot: 480_000_000 + dt, acct, w, m: USDC, v, d: 6 });
+  const legs = (list: SolEvent[]) => [...metrics.feeLegs(list, TREASURY)].join();
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", 12, A, TREASURY, "50000")]) === "f", "the exact 0.5% of a cash out, right after it by the same account, is its fee leg");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", 12, A, TREASURY, "50001")]) === "", "one unit off is not");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", 12, B, TREASURY, "50000")]) === "", "nor one by another account");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", metrics.FEE_LEG_WITHIN_SEC + 1, A, TREASURY, "50000")]) === "", "nor one more than an hour later");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", 12, A, TREASURY, "50000"), co("f2", 20, A, TREASURY, "50000")]) === "f", "a cash out has one fee leg at most");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), { ...co("f", 12, A, TREASURY, "50000"), m: SOL, d: 9 }]) === "", "nor one in another asset");
+  ok(legs([co("t", 0, A, TREASURY, "10000000"), co("f", 12, A, TREASURY, "50251")]) === "", "nor anything after a cash out to the treasury itself");
+  ok(legs([co("o", 0, A, decWallet, "9950000"), co("f", 12, A, TREASURY, "50000")].map((e) => ({ ...e, ts: at("2026-12-03T10:00:00Z") + (e.ts - t0) }))) === "", "nor anything before the fee began, 4 December 2026");
+  ok(
+    metrics.toFeeAddress({ sig: "x", k: "cashout", ts: Date.UTC(2026, 10, 30) / 1000, slot: 1, w: TREASURY }, TREASURY) === false &&
+      metrics.toFeeAddress({ sig: "x", k: "cashout", ts: Date.UTC(2026, 11, 5) / 1000, slot: 1, w: TREASURY }, TREASURY),
+    "by default the fee began on 4 December 2026"
+  );
+  // before the fee began, the treasury's address was a wallet like any other
+  const early = metrics.solanaFigures({ ...decInput, events: decRelayed.map((e) => ({ ...e, ts: e.ts - 10 * DAY })), adds: decTreasuryAdds.map((e) => ({ ...e, ts: e.ts - 10 * DAY })) });
+  ok(early.revenue.fees.all === 0 && early.cashouts === 5 && early.deposits === 3, "moved before 4 December, every one counts as it was: no fees, five cash outs, three deposits");
+}
+{
+  // a cash out with its fee to Gloam's fee address right after: one cash out, the fee is revenue
+  const FEE_TO = randomKey();
+  const withFee = [...events, { sig: "c1f", k: "cashout" as const, ts: NOW - 190, slot: 11, acct: acctA, w: FEE_TO, m: USDC, v: "25125", d: 6 }];
+  const feeSol = metrics.solanaFigures({ relays: [RELAY], pool: SHIELDED_POOL_PROGRAM, events: withFee, adds, price, days, revenueDays, launchDays, addsSince: NOW - 10 * DAY, lastSlot: 13, readMs: 5, error: null, nowSec: NOW, feeRecipient: FEE_TO, feeSince: NOW - DAY });
+  ok(feeSol.cashouts === 1 && feeSol.cashoutWallets === 1 && feeSol.activeWallets === 4, "the fee is not another cash out, wallet or user");
+  ok(Math.abs(feeSol.revenue.cashoutVolume.all - 5) < 1e-9 && Math.abs(feeSol.revenue.fees.all - 0.025125) < 1e-9 && Math.abs(feeSol.revenue.fees.d1 - 0.025125) < 1e-9, "money out stays 5 USDC; the fee is revenue, in its windows");
+  ok(feeSol.revenue.feeBps === 50 && feeSol.revenue.feeRecipient === FEE_TO, "the fee shows as 0.5% to Gloam's fee address");
+  const fr = feeSol.revenue.feeRows;
+  ok(fr.length === 1 && fr[0]!.symbol === "USDC" && fr[0]!.earned === "0.025125" && fr[0]!.count === 1 && fr[0]!.owed === "0", "one fee row, nothing waiting to be collected");
+  ok(Math.abs((feeSol.revenue.daily.find((d) => d.day === today)?.feesUsd ?? 0) - 0.025125) < 1e-9, "today's revenue row has the fee");
+  ok(!feeSol.recent.some((r) => r.tx === "c1f") && feeSol.daily.find((d) => d.day === today)!.cashouts === 1, "the fee is not in the feed or the day's cash-outs");
+  const noFee = metrics.solanaFigures({ relays: [RELAY], pool: SHIELDED_POOL_PROGRAM, events: withFee, adds, price, days, revenueDays, launchDays, addsSince: NOW - 10 * DAY, lastSlot: 13, readMs: 5, error: null, nowSec: NOW });
+  ok(noFee.cashouts === 2 && noFee.revenue.fees.all === 0, "with no fee address, a cash out to that wallet is a cash out like any other");
+  const before = metrics.solanaFigures({ relays: [RELAY], pool: SHIELDED_POOL_PROGRAM, events: [...events, { sig: "old", k: "cashout" as const, ts: NOW - 2 * DAY, slot: 3, acct: acctA, w: FEE_TO, m: USDC, v: "1000000", d: 6 }], adds, price, days, revenueDays, launchDays, addsSince: NOW - 10 * DAY, lastSlot: 13, readMs: 5, error: null, nowSec: NOW, feeRecipient: FEE_TO, feeSince: NOW - DAY });
+  ok(before.cashouts === 2 && before.revenue.fees.all === 0, "a cash out to the fee address before the fee began stays a cash out");
+}
 {
   const unpriced = metrics.solanaFigures({ relays: [RELAY], pool: "", events: [], adds: [{ sig: "z", k: "add", ts: NOW, slot: 1, w: walletB, m: ZEC, v: "100000000", d: 8 }], price: () => ({ usd: null, atToday: false }), days, revenueDays, launchDays, addsSince: null, lastSlot: null, readMs: 0, error: null, nowSec: NOW });
   ok(unpriced.revenue.unpriced?.join() === "ZEC" && unpriced.revenue.depositVolume.all === 0 && unpriced.deposits === 1, "ZEC with no price is named, left out of the dollars, still counted");
@@ -382,6 +488,8 @@ console.log("The mainnet totals with Solana in");
   ok(both.lastActivity === sol.lastActivity && both.firstActivity === agg.firstActivity, "first and last activity across both");
   const r = both.revenue!;
   ok(Math.abs(r.depositVolume.all - (100 + moneyIn)) < 1e-9 && r.cashoutVolume.all === 55 && r.fees.all === 4, "money in and out add Solana's; fees stay the EVM vaults'");
+  const withDec = metrics.withSolana(agg, dec).revenue!;
+  ok(Math.abs(withDec.fees.all - (4 + 1.009109)) < 1e-9 && Math.abs(withDec.cashoutVolume.all - (50 + 200.81286)) < 1e-9, "the admin's Revenue takes Solana's two fee legs, 1.009109, and its cash outs to wallets alone");
   ok(r.users.all === 9 + sol.users.all && r.unpriced?.join() === "EURC", "users add up; unpriced stays named");
   const t = r.daily.find((d) => d.day === today)!;
   ok(Math.abs(t.depositUsd - (10 + 28.624356)) < 1e-9 && t.cashoutUsd === 10 && t.txs === 2 + 4, "today's money row has Solana's in it");
@@ -571,21 +679,20 @@ console.log("The page");
   const charts = src("components/admin/AdminCharts.tsx");
   const overview = src("components/admin/tabs/Overview.tsx");
   const side = src("components/admin/side.ts");
-  const streams = src("components/admin/streams.tsx");
   const client = src("lib/solanaRings/client.ts");
   const report = src("lib/solanaRings/addReport.ts");
-  ok(/const at = solana \? solanaSlot\(nets\.map\(\(m\) => m\.key\)\) : nets\.length;/.test(charts), "Solana's card goes where the network menu puts it");
+  ok(/const solAt = sol \? solanaSlot\(nets\.map\(\(m\) => m\.key\)\) : nets\.length;/.test(overview), "Solana's column in the detail goes where the network menu puts it");
   ok(nets.solanaSlot(["robinhood-mainnet", "base-mainnet", "bnb-mainnet", "tempo-mainnet"]) === 2, "right after Robinhood Chain and Base, before BNB Chain");
-  ok(/\["Net in", money\(sol\.netInUsd\)/.test(charts) && !/\["In the vault", money\(sol/.test(charts), "the card says Net in, never In the vault");
-  ok(/\["Fees earned", money\(0\)/.test(charts), "fees earned shows $0.00, not hidden");
-  ok(/Relay \{shortAddress\(relay, 4\)\}/.test(charts) && /solscan\.io\/account\//.test(src("lib/solanaRings/metrics.ts")), "the link is the relay, labelled as one");
+  ok(/key: x\.key,\s*mark: x\.key,\s*name: x\.label,\s*held: null,/.test(overview) && /Shared pool/.test(charts), "its row in the table by network says Shared pool, never what the vault holds");
+  ok(/revenue: x\.revenue\.fees\.all,/.test(overview), "its revenue shows what the fee brought in, $0.00 while it is off, never hidden");
+  ok(/`Relay \$\{shortAddress\(x\.relays\[0\], 4\)\}`/.test(overview) && /solscan\.io\/account\//.test(src("lib/solanaRings/metrics.ts")), "the link is the relay, labelled as one");
   ok(/solCell/.test(overview) && /"Accounts opened"/.test(overview) && /Net in \$\{fmtUsd\(x\.netInUsd\)\}/.test(overview), "the by-network table has a Solana column, accounts opened and net in");
   ok(
-    /adds a wallet paid for itself are counted \$\{since \? `since \$\{since\}` : "from the day this shipped"\}, nothing before/.test(overview) && /Adds a wallet paid for itself counted since/.test(charts),
+    /adds a wallet paid for itself are counted \$\{since \? `since \$\{since\}` : "from the day this shipped"\}, nothing before/.test(overview),
     "the page says adds a wallet paid for itself count from the day this shipped"
   );
   ok(/withSolana\(evmAgg, solana\)/.test(side) && /solana\?\.recent/.test(side), "the mainnet totals and the feed have Solana in");
-  ok(/SolanaTicks/.test(streams), "the vault activity card has a Solana row");
+  ok(/solanaName=\{sol\?\.label\}/.test(overview) && /r\.network === "solana"\) return \{ where: solanaName/.test(charts), "recent activity has Solana's rows, linked to their transactions");
   const add = client.slice(client.indexOf("export async function addToPrivate"), client.indexOf("export type SendOptions"));
   ok(/if \(r\.state === "landed"\) \{\n\s*noteWalletAdd\(signature\);/.test(add) && (add.match(/noteWalletAdd/g) ?? []).length === 1, "addToPrivate reports an add once it lands, wallet-paid or relay-paid, and only then");
   ok(/void fetch\([\s\S]{0,300}keepalive: true[\s\S]{0,40}\.catch\(\(\) => \{\}\)/.test(report) && !/await/.test(report), "without waiting on it, and a failure changes nothing");
@@ -598,7 +705,6 @@ console.log("The page");
     "app/api/solana/added/route.ts",
     "components/admin/AdminCharts.tsx",
     "components/admin/tabs/Overview.tsx",
-    "components/admin/streams.tsx",
   ];
   ok(files.every((f) => !src(f).includes("—")), "no em dashes in what this added");
   ok(!/sender is hidden|recipient is hidden|hides who/i.test(charts + overview + src("lib/solanaRings/metrics.ts")), "never says Solana hides the sender or the recipient");

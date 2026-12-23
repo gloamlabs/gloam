@@ -12,8 +12,10 @@
  * AsyncLocalStorage, so two sends at once never take each other's hash.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { TransactionNotFoundError, type Hex } from "viem";
+import { TransactionNotFoundError, encodeFunctionData, type Address, type Hex } from "viem";
+import { POOL_TRANSFER_ABI, stagePlan, writeStagedParts } from "@gloamtrade/sdk";
 import type { Signer } from "./signer.js";
+import type { GasMeter } from "./gasMeter.js";
 
 const inFlight = new AsyncLocalStorage<Hex[]>();
 
@@ -117,4 +119,21 @@ export async function walletSend(signer: Signer, send: (wallet: Signer["walletCl
     if (sendRefusal(err) === "refused" && !(await mayHaveIt(signer.publicClient, hash))) throw err;
     throw new WalletSendUnclear(hash, err);
   }
+}
+
+/**
+ * A private send from the agent's own wallet. A post-quantum proof makes it too large for
+ * one transaction (about 150 KB; nodes take 128 KiB, Robinhood Chain and Elysium 95,000
+ * bytes): part of the proof is written first through GloamProofStage (@gloamtrade/sdk
+ * proofStage), then the send goes as its forward(). The writes move nothing, so one that
+ * fails means nothing was paid; only the last transaction goes through walletSend.
+ * With `gas`, each write's receipt adds its fee to it (they cost the wallet a fee
+ * whether or not the send that follows goes out); the caller adds the last one's.
+ */
+export async function walletTransfer(signer: Signer, pool: Address, args: readonly [Hex, Hex, Hex, readonly [Hex, Hex]], gas?: GasMeter): Promise<Hex> {
+  const plan = stagePlan(signer.network.chainId, pool, encodeFunctionData({ abi: POOL_TRANSFER_ABI, functionName: "transfer", args }));
+  if (!plan) return walletSend(signer, (wallet) => wallet.writeContract({ address: pool, abi: POOL_TRANSFER_ABI, functionName: "transfer", args }));
+  const reader = gas ? gas.reading(signer.publicClient, signer.account.address) : signer.publicClient;
+  await writeStagedParts((tx) => signer.walletClient.sendTransaction(tx), reader, plan);
+  return walletSend(signer, (wallet) => wallet.sendTransaction({ to: plan.stage, data: plan.forward }));
 }

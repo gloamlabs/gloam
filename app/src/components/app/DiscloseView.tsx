@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocalShieldNotes } from "@/hooks/useLocalShieldNotes";
 import { useAppAccount } from "@/lib/demo";
+import Link from "next/link";
 import { ExactBalance } from "./prove/ExactBalance";
 import { FundsFlow } from "./prove/FundsFlow";
 import { PaymentFlow } from "./prove/PaymentFlow";
@@ -15,7 +16,7 @@ import { ConnectCard, NoBalanceCard, ProveLayout, SafeToShare } from "./prove/Pr
  * onto one.
  */
 const MODES = [
-  { id: "exact", label: "Exact balance", hint: "Show one private balance exactly" },
+  { id: "exact", label: "Exact balance", hint: "Show the original value of one private note" },
   { id: "funds", label: "At least", hint: "Show you hold at least an amount, balance hidden" },
   { id: "payment", label: "Payment", hint: "Show a private payment, the amount or a minimum" },
 ] as const;
@@ -40,7 +41,7 @@ export function DiscloseView() {
     router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
   }
 
-  const what = mode === "payment" ? "a payment" : "a balance";
+  const what = mode === "payment" ? "a transfer amount" : mode === "funds" ? "available funds" : "a note’s original value";
 
   return (
     <div className="space-y-6">
@@ -61,7 +62,7 @@ export function DiscloseView() {
               aria-controls="prove-panel"
               title={m.hint}
               onClick={() => select(m.id)}
-              className={`h-10 whitespace-nowrap rounded-full px-[18px] text-[14px] transition-colors duration-200 max-sm:flex-auto max-sm:px-3 ${
+              className={`gl-tap h-8 whitespace-nowrap rounded-full px-4 text-[13px] transition-colors duration-200 max-sm:flex-auto max-sm:px-3 ${
                 active
                   ? "bg-panel font-medium text-foreground shadow-card dark:bg-surface-2"
                   : "text-mute hover:text-foreground"
@@ -73,6 +74,17 @@ export function DiscloseView() {
         })}
       </div>
 
+      <div className="space-y-2 text-[14px] leading-relaxed text-mute">
+        <p>{mode === "payment"
+          ? "This shows a private transfer into a note. It cannot identify the recipient or rule out a self-payment."
+          : mode === "exact"
+            ? "This shows a note’s original value and knowledge of its key. The note may already be spent. Choose At least to prove available funds."
+            : "This checks that unspent notes cover the minimum when the proof is verified."}</p>
+        <p>
+          Private notes are stored in this browser. Before clearing site data,{" "}
+          <Link className="underline underline-offset-2" href="/app/settings#backup">export an encrypted backup</Link>.
+        </p>
+      </div>
       <div id="prove-panel" role="tabpanel" aria-labelledby={`prove-tab-${mode}`} className="min-w-0">
         {!address ? (
           <ProveLayout aside={<SafeToShare />}>

@@ -32,8 +32,20 @@
  * USDG and PYUSD: 9.95 in came out at 9.85 to 9.91 from Robinhood Chain or
  * Base, and 9.68 to 9.76 from Ethereum. On 2026-11-22 they worked from BNB
  * Chain USDT and USDC (18 decimals there) into USDC on Base, Arbitrum and
- * Solana and USDG on X Layer. Tempo answered "strict is not supported for this
- * origin chain", so a cash out on Tempo stays on Tempo for now.
+ * Solana and USDG on X Layer. On 2026-12-02 they worked from Elysium USDC: 20
+ * in came out at 19.94 USDC on Base, Arbitrum or Solana. The same day they
+ * worked from Arc USDC (its 6-decimal ERC-20): 20 in came out at 19.963 USDC on
+ * Base, 19.929 on Ethereum, 19.961 on Arbitrum and 19.959 on Solana; and into
+ * Arc USDC from Base USDC (19.973), Ethereum USDC (19.844) and Robinhood Chain
+ * USDG (19.962). Arc is a source and a destination only while it is on (lib/arc).
+ * Arbitrum One's vault is a source only while it is on (lib/arbitrum), with its USDC
+ * and USDT0; arbitrum-usdc stays a destination either way (Relay delivers to a wallet
+ * there), never from Arbitrum's own vault. Relay already gave deposit addresses from
+ * Arbitrum USDC and USDT for Bring money over; the strict quotes out of the vault are
+ * checked live before the flag goes on (selftest-arbitrum-everywhere, XCHAIN_LIVE=1). Tempo answered "strict
+ * is not supported for this origin chain", so a cash out on Tempo stays on Tempo
+ * for now. Elysium HYPE (and its other coins) got "Deposit addresses only
+ * supported for major tokens", so only its USDC leaves this way.
  *
  * Cross-chain is for "now" only. A cash out for later, or in pieces, stays on
  * its own chain: a scheduled proof can wait hours, and an order's price
@@ -42,6 +54,10 @@
 import { decodeFunctionData, formatUnits, isAddress, parseAbi, parseUnits, zeroAddress } from "viem";
 import { displayAmountNumber } from "./amountShort";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, RELAY_REFERRER, relayChainName } from "./bridge";
+import { relayDepositAddress, relayFees, relayRequestId, relayStepTx } from "./relayQuote";
+import { ARC } from "./arc";
+import { ARBITRUM } from "./arbitrum";
+import { cashOutTargetProblemOn } from "./cashOutTarget";
 
 /** Relay's id for Solana. */
 export const SOLANA_RELAY_ID = 792703809;
@@ -86,6 +102,7 @@ const usdg = (address: string, decimals: number): CrossChainToken => ({ symbol: 
 
 const bscscanTx = (h: string) => `https://bscscan.com/tx/${h}`;
 const xlayerTx = (h: string) => `https://www.oklink.com/x-layer/evm/tx/${h}`;
+const arcTx = (explorer: string) => (h: string) => `${explorer}/tx/${h}`;
 
 /**
  * Where a cash out can land instead of its own chain. Checked with live strict
@@ -106,6 +123,8 @@ export const CROSS_CHAIN_DESTINATIONS: readonly CrossChainDestination[] = [
   // X Layer (196), OKX's chain: USDC and USDG, both 6 decimals. Relay delivers to a wallet there; Gloam has no vault on it.
   { id: "xlayer-usdc", chainId: 196, chain: "X Layer", kind: "evm", token: usdc("0xb6ceceab302e2e4948951ee7843fc24e92933061", 6), explorerTx: xlayerTx },
   { id: "xlayer-usdg", chainId: 196, chain: "X Layer", kind: "evm", token: usdg("0x4ae46a509f6b1d9056937ba4500cb143933d2dc8", 6), explorerTx: xlayerTx },
+  // Arc (5042), Circle's stablecoin chain: USDC through its ERC-20, 6 decimals. Only while Arc is on (lib/arc).
+  ...(ARC ? [{ id: "arc-usdc", chainId: ARC.chainId, chain: "Arc", kind: "evm" as const, token: usdc(ARC.usdc.address, ARC.usdc.decimals), explorerTx: arcTx(ARC.explorerUrl) }] : []),
 ];
 
 /**
@@ -127,11 +146,25 @@ export const CROSS_CHAIN_SOURCES: Readonly<Record<number, readonly { symbol: str
     { symbol: "USDG", address: "0xe343167631d89b6ffc58b88d6b7fb0228795491d", decimals: 6 },
     { symbol: "PYUSD", address: "0x6c3ea9036406852006290770bedfcaba0e23a0e8", decimals: 6 },
   ],
+  // Elysium: USDC only. HYPE, KNTQ and CLOAK have no strict deposit addresses at Relay.
+  99901: [{ symbol: "USDC", address: "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65", decimals: 6 }],
   // BNB Chain: never its own destination (crossChainDestinations leaves out chain 56).
   56: [
     { symbol: "USDT", address: "0x55d398326f99059ff775485246999027b3197955", decimals: 18 },
     { symbol: "USDC", address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18 },
   ],
+  // Arc: USDC through its ERC-20 (6 decimals), only while Arc is on. Never its own destination.
+  ...(ARC ? { [ARC.chainId]: [{ symbol: "USDC", address: ARC.usdc.address.toLowerCase(), decimals: ARC.usdc.decimals }] } : {}),
+  // Arbitrum One: USDC and USDT0 (6 decimals each), only while it is on. Never to arbitrum-usdc
+  // from here (crossChainDestinations leaves out the vault's own chain).
+  ...(ARBITRUM
+    ? {
+        [ARBITRUM.chainId]: [
+          { symbol: "USDC", address: ARBITRUM.usdc.address.toLowerCase(), decimals: ARBITRUM.usdc.decimals },
+          { symbol: "USDT0", address: ARBITRUM.usdt0.address.toLowerCase(), decimals: ARBITRUM.usdt0.decimals },
+        ],
+      }
+    : {}),
 };
 
 /** The asset as a cross-chain source on this chain, or null when it can't leave this way. */
@@ -151,11 +184,31 @@ export function crossChainDestination(id: unknown): CrossChainDestination | null
 }
 
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** Solana's all-zero key (the system program): its "zero address". */
+const SOLANA_SYSTEM_PROGRAM = "11111111111111111111111111111111";
 
-/** An address that can receive on the destination chain: a 0x wallet (not zero, not the token itself), or a Solana address. */
-export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token">, v: string): boolean {
-  if (dest.kind === "svm") return SOLANA_ADDRESS.test(v);
-  return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase();
+/**
+ * An address that can receive on the destination chain: a 0x wallet, or a Solana address, never the
+ * zero address (Solana's system program) or the token itself (its mint on Solana). The token's account
+ * is opened for the recipient as its owner, so one opened for the mint or the system program is no
+ * one's, and the money in it can't be moved again. A 0x address is also never one of Gloam's own
+ * contracts there (crossChainContractProblem): the same list a cash out on the vault's own chain refuses.
+ */
+export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind" | "token" | "chainId" | "chain">, v: string): boolean {
+  if (dest.kind === "svm") return SOLANA_ADDRESS.test(v) && v !== SOLANA_SYSTEM_PROGRAM && v !== dest.token.address;
+  return isAddress(v) && v.toLowerCase() !== zeroAddress && v.toLowerCase() !== dest.token.address.toLowerCase() && crossChainContractProblem(dest, v) === null;
+}
+
+/**
+ * Why a 0x recipient on the destination chain is one of Gloam's own contracts there (a vault, new or
+ * old, the memo board, a move or swap router, GloamProofStage) or a token it lists, or null. Money
+ * Relay delivers there can't come back: the vaults and the board have no way to pay it out, a swap
+ * router sends it to the treasury and GloamProofStage passes it to whoever calls next. Null for a
+ * Solana destination, which is read from Solana itself.
+ */
+export function crossChainContractProblem(dest: Pick<CrossChainDestination, "kind" | "chainId" | "chain">, v: string): string | null {
+  if (dest.kind !== "evm" || !isAddress(v)) return null;
+  return cashOutTargetProblemOn(dest.chainId, v, dest.chain);
 }
 
 /** What the vault pays out of `gross` at `bps`: the same floor(amount * bps / 10_000) fee as ShieldPoolCore. */
@@ -205,8 +258,8 @@ export type CrossChainAsk = {
   refundTo: string;
 };
 
-/** The body for Relay's /quote: a strict deposit address, exact input, refunds to `refundTo` on this chain. */
-export function crossChainRelayBody(ask: CrossChainAsk, opts: { apiKey?: boolean } = {}): Record<string, unknown> {
+/** The body for Relay's /quote/v3: a strict deposit address, exact input, refunds to `refundTo` on this chain. */
+export function crossChainRelayBody(ask: CrossChainAsk): Record<string, unknown> {
   return {
     // Nobody signs on the source chain: the vault pays the deposit address.
     user: "0x000000000000000000000000000000000000dEaD",
@@ -222,18 +275,19 @@ export function crossChainRelayBody(ask: CrossChainAsk, opts: { apiKey?: boolean
     refundTo: ask.refundTo,
     slippageTolerance: XCHAIN_SLIPPAGE_BPS,
     // Gloam already took its cash-out fee in the vault: no app fee on top.
-    ...(opts.apiKey ? { referrer: RELAY_REFERRER } : {}),
+    // v3 is always asked with Gloam's key, so the order is always tagged for /admin.
+    referrer: RELAY_REFERRER,
   };
 }
 
 const ERC20_TRANSFER = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
-const REQUEST_ID = /^0x[0-9a-fA-F]{64}$/;
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Relay's quote JSON is read field by field and checked */
 /**
- * Relay's answer to crossChainRelayBody, checked against what was asked, or why
- * not. Refused unless all of these hold:
- *   - one deposit step with a 0x deposit address and a request id;
+ * Relay's /quote/v3 answer to crossChainRelayBody, checked against what was
+ * asked, or why not. Refused unless all of these hold:
+ *   - one deposit step with a 0x deposit address (v3's depositAddress.address)
+ *     and the quote's request id (top-level in v3);
  *   - its transaction is a plain `transfer(depositAddress, amount)` of the asset on this chain;
  *   - the signed order pays in exactly `amount` of the asset, delivers the
  *     destination token to `recipient` on the destination chain, and refunds on
@@ -250,14 +304,14 @@ export function readCrossChainQuote(
   const steps = Array.isArray(data?.steps) ? data.steps : null;
   if (!steps || steps.length !== 1) return no("steps");
   const step = steps[0];
-  const depositAddress = step?.depositAddress;
-  if (step?.id !== "deposit" || typeof depositAddress !== "string" || !isAddress(depositAddress)) return no("deposit address");
+  const depositAddress = relayDepositAddress(step);
+  if (step?.id !== "deposit" || !isAddress(depositAddress)) return no("deposit address");
   if (depositAddress.toLowerCase() === zeroAddress) return no("deposit address");
-  const requestId = String(step?.requestId ?? data?.requestId ?? "");
-  if (!REQUEST_ID.test(requestId)) return no("request id");
+  const requestId = relayRequestId(data);
+  if (!requestId) return no("request id");
 
-  // The transaction Relay expects: the asset, sent to the deposit address, for exactly the amount.
-  const item = step?.items?.length === 1 ? step.items[0]?.data : null;
+  // The transaction Relay expects: the asset, sent to the deposit address, for exactly the amount (v3: the step's own `data`).
+  const item = relayStepTx(step) as Record<string, any> | null;
   if (!item || Number(item.chainId) !== ask.sourceChainId) return no("transfer chain");
   if (String(item.to ?? "").toLowerCase() !== ask.asset.toLowerCase()) return no("transfer token");
   if (BigInt(item.value ?? 0) !== 0n) return no("transfer value");
@@ -309,7 +363,8 @@ export function readCrossChainQuote(
   if (Number(formatUnits(expected, decimals)) > inUnits * 1.01 + 0.01) return no("amount out");
 
   const usdIn = Number(data?.details?.currencyIn?.amountUsd ?? NaN);
-  const feeUsd = Number(data?.fees?.relayer?.amountUsd ?? 0);
+  // Relay's side of v3's fees: execution, swap and platform (no app fee on a cash out).
+  const feeUsd = relayFees(data).relayUsd;
   const d = ask.destination;
   return {
     ok: true,
@@ -372,7 +427,7 @@ export function crossChainProblem(
   if (q.sourceChainId !== c.chainId || q.asset.toLowerCase() !== c.asset.toLowerCase()) return stale;
   if (q.destination.id !== c.destinationId) return stale;
   if (!isAddress(q.depositAddress) || q.depositAddress.toLowerCase() !== c.to.toLowerCase()) {
-    return "This cash out isn't going to the address Relay gave. Nothing was sent. Try again.";
+    return "This cash out isn't going to the bridge address it was priced for. Nothing was sent. Try again.";
   }
   if (cashOutNet(c.gross, c.feeBps).toString() !== q.amountIn) {
     return "The amount no longer matches the price for the other chain. Nothing was sent. Try again.";
@@ -416,9 +471,9 @@ export async function requestCrossChainQuote(p: {
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new Error("Couldn't reach Relay. Try again.");
+    throw new Error("Couldn't reach the bridge. Try again.");
   }
   const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: CrossChainQuote; error?: { message?: string } } | null;
-  if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "Relay couldn't price this right now. Try again.");
+  if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "Couldn't get a price right now. Try again.");
   return json.data;
 }

@@ -49,7 +49,7 @@ export function VaultHealth({ compact = false }: { compact?: boolean }) {
     ? "Syncing…"
     : treeError
       ? "Could not sync"
-      : `${leafCount.toLocaleString()} private ${leafCount === 1 ? "balance" : "balances"}`;
+      : `${leafCount.toLocaleString("en-US")} private ${leafCount === 1 ? "balance" : "balances"}`;
 
   if (compact) {
     return (

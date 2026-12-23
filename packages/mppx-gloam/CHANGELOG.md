@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **No two challenges share an id.** `createPaymentChallenge` (and so the paywall) puts 16 random bytes in each challenge's `opaque`, under the HMAC. Before, two challenges for the same terms issued in the same millisecond had the same id, so a server taking one payment per id served the first payer and refused the second after opening its payment. Clients echo `opaque` unchanged, as before. A caller's own `opaque.nonce` is refused: that key is the library's.
+
+## 0.7.0 (3 December 2026)
+
+- **Post-quantum recipients.** A charge's recipient may be a `gloamr2.…` tag (ML-KEM-768 and P-256). The server settles a charge to its own tag or to the old `gloamr1.…` form of the same key, and refuses any other tag.
+- Depends on `@gloamtrade/sdk` 0.12.0.
+
 ## 0.6.1 (30 November 2026)
 
 Fixes from Gloam's 30 November review. In each case before, a payer could pay and not be served, or a route could be paid on another route's terms; none let anyone be served without paying.

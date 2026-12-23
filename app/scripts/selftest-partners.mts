@@ -27,6 +27,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import { createSiweMessage } from "viem/siwe";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Address, Hex } from "viem";
@@ -90,6 +91,7 @@ const { encodeProof } = await import("../src/lib/proofs");
 const { verifyProofText, groth16Verify, SNARK_CHECK } = await import("../src/app/api/v1/_lib/verify");
 const { GET: meGet } = await import("../src/app/api/v1/me/route");
 const { POST: relayPost } = await import("../src/app/api/v1/relay/route");
+const { RELAY_MAX_BODY } = await import("../src/lib/relay/body");
 const { POST: requestPost } = await import("../src/app/api/v1/payment-requests/route");
 const { GET: indexGet } = await import("../src/app/api/v1/route");
 const { POST: depositPost } = await import("../src/app/api/v1/deposits/route");
@@ -683,6 +685,24 @@ await test("v1 relay: live key refused on testnet; relay validation errors pass 
   assert.equal(stats.totals.privatePayments, 3, "refused relays are not attributed");
 });
 
+await test("v1 relay: a gzipped body is read as the plain one is (lib/relay/body); other codings 415, past the cap 413", async () => {
+  const send = (headers: Record<string, string>, body: BodyInit) =>
+    relayPost(new Request(`${ORIGIN}/api/v1/relay`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "x-forwarded-host": HOST, "content-type": "application/json", ...headers }, body }));
+  const badProof = await send({ "content-encoding": "gzip" }, gzipSync(JSON.stringify({ chainId: 46630, action: "transfer", proof: "0x12" })));
+  assert.equal(badProof.status, 400);
+  assert.equal((await json(badProof)).error!.message, "Invalid proof.", "parsed and checked like a plain body");
+  const notJson = await send({ "content-encoding": "gzip" }, gzipSync("nope"));
+  assert.equal((await json(notJson)).error!.code, "invalid_json");
+  const br = await send({ "content-encoding": "br" }, brotliCompressSync("{}"));
+  assert.equal(br.status, 415);
+  assert.equal((await json(br)).error!.code, "unsupported_encoding");
+  const bomb = await send({ "content-encoding": "gzip" }, gzipSync(Buffer.alloc(RELAY_MAX_BODY + 1, 0x20)));
+  assert.equal(bomb.status, 413);
+  const b = await json(bomb);
+  assert.equal(b.error!.code, "too_large");
+  assert.equal(b.v, 1, "in the v1 envelope");
+});
+
 await test("v1 deposits: malformed hashes refused before any RPC", async () => {
   const bad = await depositPost(req("/api/v1/deposits", { method: "POST", key: secret, body: { chainId: 46630, txHash: "0x12" } }));
   assert.equal((await json(bad)).error!.code, "bad_tx");
@@ -715,6 +735,9 @@ await test("v1 payment requests: link with the details after the #", async () =>
     [{ to: tag, network: "solana", asset: "USDG" }, "unknown_network"],
     [{ to: tag, asset: "DOGE" }, "unknown_asset"],
     [{ to: tag, asset: "USDG", amount: "1.2345678" }, "bad_amount"],
+    // delisted on Robinhood Chain mainnet: no new deposits, so no new request in one
+    [{ to: tag, network: "robinhood-mainnet", asset: "PONS" }, "asset_delisted"],
+    [{ to: tag, network: "robinhood-mainnet", asset: "0x2E8c31162b855A2ffa90F6F8634643Ad6F111e18" }, "asset_delisted"],
   ] as const) {
     const r = await requestPost(req("/api/v1/payment-requests", { method: "POST", key: secret, body }));
     assert.equal((await json(r)).error!.code, code, JSON.stringify(body));

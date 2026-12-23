@@ -8,6 +8,7 @@ import { chainLogoSrc } from "@/lib/chainLogo";
 import { liveMainnetCountWords, liveMainnetNames } from "@/lib/mainnet";
 import { getPublicStats, type PublicNetwork, type PublicStats } from "@/lib/publicStats";
 import { displayAmountText } from "@/lib/amountShort";
+import { logoImg } from "@/lib/logoImage";
 
 /**
  * Public numbers for every Gloam mainnet, server-rendered from the cached
@@ -70,9 +71,9 @@ function ChainMark({ chainId, size = 28 }: { chainId: number; size?: number }) {
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(chainId)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogoSrc(chainId), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(chainId, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogoSrc(chainId, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 export const metadata: Metadata = {
   title: "Private pay on RH",
@@ -42,7 +43,7 @@ export default function DocsPrivatePayPage() {
           {
             n: "1",
             title: "Receive tag",
-            body: "Recipient publishes gloamr1… (shielded identity, not a public 0x transfer target).",
+            body: "Recipient publishes a Gloam address, gloamr2… (post-quantum) or gloamr1…: a shielded identity, not a public 0x transfer target.",
           },
           {
             n: "2",
@@ -52,7 +53,7 @@ export default function DocsPrivatePayPage() {
           {
             n: "3",
             title: "Encrypted package",
-            body: "Ticket sealed to their tag (gloam2t), posted on the network's memo board, where only their app can open it.",
+            body: "Ticket sealed to their address (gloam2t): with ML-KEM-768 and P-256 for gloamr2, P-256 for gloamr1. Posted on the network's memo board, where only their app can open it.",
           },
           {
             n: "4",
@@ -66,6 +67,53 @@ export default function DocsPrivatePayPage() {
           },
         ]}
       />
+
+      <h2>Paying from more than one balance</h2>
+      <p>
+        Your private balance is a set of notes, and one private payment spends
+        one of them. When no single note of that token covers what you pay but
+        several do together, Pay says so before anything is proved and sends it
+        as a few private payments to the same Gloam address, one from each
+        note: the fewest it takes, the largest ones, with your change from the
+        last.
+        Nothing is converted between tokens. They go one after another through
+        the Gloam relay, and none shows as sent until it is on chain. If one
+        stops partway, Pay says what was sent and sends what is left. The
+        recipient&apos;s app shows them as one payment. The amounts and who you
+        pay stay hidden, but payments sent together can be linked by their
+        timing on chain. A claim link still comes from one note.
+      </p>
+
+      <h2 id="short-addresses">Short addresses</h2>
+      <p>
+        A post-quantum Gloam address (<code>gloamr2.…</code>) is about 1,700
+        characters, because it carries an ML-KEM-768 key. Its short form,{" "}
+        <code>gloamr3.…</code>, is 36: it says where that key is written on
+        Base. Paying one reads the key from Base, checks it is exactly the key
+        the short address names and a whole Gloam address, and seals the
+        payment to it. One that is not written, or holds anything else, is
+        refused before anything is proved. Older <code>gloamr2.…</code> and{" "}
+        <code>gloamr1.…</code> addresses keep working.
+      </p>
+      <ul>
+        <li>
+          <strong>Public for good.</strong> Making a short address writes the
+          full address to Base, where anyone can read it, as a Gloam name does.
+          It says nothing about who pays it or how much.
+        </li>
+        <li>
+          <strong>Who sees a lookup.</strong> The app reads Base through
+          Base&apos;s public RPCs, never through gloam.trade, and Gloam keeps
+          no record of lookups. The RPC you read through sees which short
+          address you looked up, as it does for a name.
+        </li>
+        <li>
+          <strong>Who pays to make one.</strong> The Gloam relay writes it once
+          per address, a fraction of a cent on Base. Your Receive card shows
+          the short form once it reads back from the chain, and the full
+          address until then.
+        </li>
+      </ul>
 
       <h2>Claim links you send</h2>
       <p>
@@ -149,7 +197,7 @@ export default function DocsPrivatePayPage() {
         <li>
           External review beyond the vault contracts: the{" "}
           <Link href="/security">Kann Audits report</Link> did not cover the
-          routers, circuits or app
+          routers, circuits or app{PQ_MAINNET ? ", or the post-quantum verifiers, move routers and GloamProofStage" : ""}
         </li>
       </ul>
 

@@ -157,7 +157,7 @@ ok(tokens.nativeTokenFor(CHAIN_ID).symbol === "BNB", "a wallet on 56 holds BNB, 
 ok(maxGasPriceWei(CHAIN_ID, {}) === 1_000_000_000n, "the relay's gas ceiling on BNB Chain: 1 gwei");
 ok(maxGasPriceWei(CHAIN_ID, { GLOAM_RELAY_MAX_GAS_GWEI_56: "0.5" }) === 500_000_000n && maxGasPriceWei(CHAIN_ID, { GLOAM_RELAY_MAX_GAS_GWEI_56: "off" }) === null, "the ceiling's env");
 ok(maxGasPriceWei(1, {}) === 3_000_000_000n && maxGasPriceWei(8453, {}) === null, "Ethereum keeps 3 gwei, Base none");
-ok(!VAULT_SWAP_ROUTERS[CHAIN_ID], "no swap router on BNB Chain");
+ok(!VAULT_SWAP_ROUTERS[CHAIN_ID], "no swap router on BNB Chain's old vault (its post-quantum one is the first there)");
 ok(PUBLIC_MEMPOOL_CHAINS.includes(CHAIN_ID), "a public mempool: only relay-sent link payments count");
 ok(sendGasMost(CHAIN_ID, "unshield") === 1_200_000n, "a relayed cash out may use up to 1.2M gas (0.46M to 0.83M on a BNB Chain fork)");
 ok(mainnet.liveMainnetCount() >= 5, "the other mainnets still count");
@@ -316,7 +316,8 @@ if (MODE === "on") {
   const TRANSFER = `0x${"dd".repeat(32)}`;
   ok(refused(call({ address: POOL, ...span(134_300_000n, 134_349_999n) })) === null, "proxy: the vault over logRange blocks");
   ok(/maximum block range is 50000/.test(refused(call({ address: POOL, ...span(134_300_000n, 134_350_000n) })) ?? ""), "proxy: the vault over more is refused as a range a walk splits");
-  ok(refused(call({ address: POOL, fromBlock: hex(134_300_000n), toBlock: "latest" })) === null, "proxy: the vault up to latest (the tree's tail read)");
+  // Numbered blocks only: a tag skipped the cap (17 December sweep). The tree's tail read sends the head's number (selftest-bnb-log-tags).
+  ok(/maximum block range is 50000/.test(refused(call({ address: POOL, fromBlock: hex(134_300_000n), toBlock: "latest" })) ?? ""), "proxy: the vault up to latest is refused (a tag has no span)");
   ok(refused(call({ address: USDT, ...span(134_300_000n, 134_300_002n) })) === null, "proxy: the canary's three blocks");
   ok(/maximum block range is 3/.test(refused(call({ address: USDT, ...span(134_300_000n, 134_300_003n) })) ?? ""), "proxy: USDT over more, with no wallet, is refused");
   ok(refused(call({ address: [USDT, USDC, BDX], topics: [TRANSFER, null, WALLET], ...span(134_300_000n, 134_349_999n) })) === null, "proxy: listed tokens narrowed to a wallet (activity)");

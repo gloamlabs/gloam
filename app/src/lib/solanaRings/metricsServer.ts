@@ -27,6 +27,7 @@ import { loadSolUsd, loadZecUsd } from "@/lib/live-quotes";
 import { priceAt, usdSeries, type Point } from "@/lib/priceHistory";
 import { RINGS_SOL_MINT, SOLANA_RINGS_ENABLED, ZEC_SOLANA_MINT } from "./config";
 import { SHIELDED_POOL_PROGRAM } from "./relayPolicy";
+import { SOLANA_FEE_RECIPIENT } from "./cashOutFee";
 import { heliusRpcUrl, relayerSigner } from "./server";
 import { isSignature, parseAddTx, parseRelayTx, type RpcTx } from "./metricsParse";
 import { SOLANA_ADMIN_ON, solanaFigures, type SolanaMetrics, type SolEvent, type SolUnitPrice } from "./metrics";
@@ -310,7 +311,7 @@ const READ_BUDGET_MS = 25_000;
  * Solana is off or on devnet. Never throws: a failed or slow read shows the
  * last figures read, with the error.
  */
-export async function readSolanaMetrics(days: string[], revenueDays: string[], launchDays: string[]): Promise<SolanaMetrics | null> {
+export async function readSolanaMetrics(days: string[], revenueDays: string[], launchDays: string[], recentKeep?: number): Promise<SolanaMetrics | null> {
   if (!SOLANA_ADMIN_ON || !SOLANA_RINGS_ENABLED) return null;
   const started = Date.now();
   const relays = await solanaRelays();
@@ -360,6 +361,8 @@ export async function readSolanaMetrics(days: string[], revenueDays: string[], l
     lastSlot: slots.length ? Math.max(...slots) : null,
     readMs: Date.now() - started,
     error,
+    feeRecipient: SOLANA_FEE_RECIPIENT,
+    recentKeep,
   });
 }
 

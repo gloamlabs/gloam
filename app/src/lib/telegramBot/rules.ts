@@ -11,6 +11,8 @@ import { COPYCAT_GLOAM, GLOAM_TOKEN } from "./knowledge";
 import type { TgMessage, TgPhotoSize, TgUser } from "./telegram";
 import { ELYSIUM, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
+import { ARC } from "@/lib/arc";
+import { ARBITRUM } from "@/lib/arbitrum";
 
 /** Forum topics in t.me/gloamhq, by message_thread_id. General messages carry no thread id. */
 export const TOPIC = { general: 1, testers: 2, announcements: 3, help: 4, feedback: 5, buys: 798 } as const;
@@ -965,7 +967,7 @@ export function moderationAsk(text: string, command: string | null, tagged: bool
 /**
  * The Gloam strings people paste, by prefix (lib/notePackage, lib/receiveTag,
  * lib/payroll, lib/paymentRequest):
- *  - address: gloamr1.<key>, a Gloam address. Made to be shared.
+ *  - address: gloamr2.<keys> or gloamr1.<key>, a Gloam address. Made to be shared.
  *  - sealed: gloam2t.<...>, a payment sealed to one Gloam address. Only that
  *    address's owner can open it, so it is safe to share.
  *  - plain: gloam1.<...>, a plain payment code, or its short form
@@ -974,7 +976,7 @@ export function moderationAsk(text: string, command: string | null, tagged: bool
  *    phrase claims it.
  *  - claim_link: ...#claim=<code>, as bearer as the plain code inside it, or
  *    a short one, gloam.trade/c#<letters and digits> (the same payment).
- *  - request_link: ...#to=gloamr1...&amount=..., only says where to pay.
+ *  - request_link: ...#to=gloamr2...&amount=..., only says where to pay.
  * A "Scan to pay privately" QR holds an address or a request, so it is safe too.
  */
 export type CodeKind = "address" | "sealed" | "plain" | "locked" | "claim_link" | "request_link";
@@ -997,19 +999,19 @@ const CLAIM_LINK_RE = new RegExp(`${NOT_URL}*?(?:#|%23)claim(?:=|%3D)([A-Za-z0-9
  * for the scam checks to see.
  */
 const SHORT_CLAIM_LINK_RE = new RegExp(String.raw`(?<![A-Za-z0-9.-])(?:https?(?::|%3A)(?:\/|%2F){2})?(?:www\.)?gloam\.trade(?:\/|%2F)c(?:\/|%2F)?(?:#|%23)[0-9A-Za-z]{20,}${NOT_URL}*`, "gi");
-/** A payment request link: to=gloamr1... in the fragment or the query. */
-const REQUEST_LINK_RE = new RegExp(`${NOT_URL}*?[#?&]to(?:=|%3D)gloamr1\\.[A-Za-z0-9_-]{20,}${NOT_URL}*`, "gi");
-/** A bare code. Real ones run to dozens or hundreds of characters; "gloamr1." in a sentence is not one. */
+/** A payment request link: to=gloamr2... or to=gloamr1... in the fragment or the query. */
+const REQUEST_LINK_RE = new RegExp(`${NOT_URL}*?[#?&]to(?:=|%3D)gloamr[12]\\.[A-Za-z0-9_-]{20,}${NOT_URL}*`, "gi");
+/** A bare code. Real ones run to dozens or hundreds of characters; "gloamr2." in a sentence is not one. */
 // Links write the dot after the prefix as "=" (older ones "-", launch-day ones "%2E"), so a code cut
 // from one is still caught.
 // A short code (gloam3.<base62>, the same payment as a short claim link) is as bearer as a plain one.
-const RAW_CODE_RE = /(?<![A-Za-z0-9])gloam(r1|2t|1e|1|3)(?:[.=-]|%2[Ee])[A-Za-z0-9_=-]{20,}/g;
+const RAW_CODE_RE = /(?<![A-Za-z0-9])gloam(r2|r1|2t|1e|1|3)(?:[.=-]|%2[Ee])[A-Za-z0-9_=-]{20,}/g;
 /**
  * What a chat app leaves of a plain code it cut at "gloam1": the base64 JSON body ("eyJ..."), maybe
  * after "%2E", ".", "=" or "-". The claim box takes it as the code, so it is masked as one.
  */
 const BARE_BODY_RE = /(?<![A-Za-z0-9_-])(?:%2[Ee]|[.=-])?eyJ[A-Za-z0-9_-]{100,}/g;
-const RAW_KIND: Record<string, CodeKind> = { r1: "address", "2t": "sealed", "1e": "locked", "1": "plain", "3": "plain" };
+const RAW_KIND: Record<string, CodeKind> = { r2: "address", r1: "address", "2t": "sealed", "1e": "locked", "1": "plain", "3": "plain" };
 
 /** What a claim link carries: a locked or sealed code keeps its own rules. */
 function claimLinkKind(inner: string): { kind: CodeKind; label: string } {
@@ -1040,7 +1042,7 @@ function sweepCodes(text: string, kinds: Set<CodeKind>, labels: boolean): string
       return labels ? CODE_LABEL.claim_link : " ";
     });
   }
-  if (/to(?:=|%3D)gloamr1\./i.test(t)) {
+  if (/to(?:=|%3D)gloamr[12]\./i.test(t)) {
     t = t.replace(REQUEST_LINK_RE, () => {
       kinds.add("request_link");
       return labels ? CODE_LABEL.request_link : " ";
@@ -1281,6 +1283,8 @@ export function ownAddress(a: string): boolean {
   if (ethereumSepoliaPool()?.pool.toLowerCase() === l) return true;
   if (ELYSIUM?.pool.toLowerCase() === l) return true;
   if (BNB?.pool.toLowerCase() === l) return true;
+  if (ARC?.pool.toLowerCase() === l) return true;
+  if (ARBITRUM?.pool.toLowerCase() === l) return true;
   return ([4663, 4217, 8453, 1] as const).some((id) => mainnetPool(id)?.pool.toLowerCase() === l);
 }
 
@@ -1615,6 +1619,10 @@ const CHAIN_NAMES: Record<number, string> = {
   ...(ELYSIUM_TESTNET ? { [ELYSIUM_TESTNET.chainId]: "Elysium testnet" } : {}),
   // BNB Chain, only while it is on (lib/bnb.ts)
   ...(BNB ? { [BNB.chainId]: "BNB Chain mainnet" } : {}),
+  // Arc, only while it is on (lib/arc.ts)
+  ...(ARC ? { [ARC.chainId]: "Arc mainnet" } : {}),
+  // Arbitrum One, only while it is on (lib/arbitrum.ts)
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: "Arbitrum One" } : {}),
 };
 
 /** Hand-add details for a chain the app can ask for. */
@@ -1631,6 +1639,8 @@ const CHAIN_DETAILS: Record<number, string> = {
   ...(ELYSIUM_TESTNET ? { [ELYSIUM_TESTNET.chainId]: `RPC ${ELYSIUM_TESTNET.rpcUrl}, chain ID ${ELYSIUM_TESTNET.chainId}, currency HYPE.` } : {}),
   // the public RPC only, never a keyed one
   ...(BNB ? { [BNB.chainId]: `RPC ${BNB.rpcUrls[0]}, chain ID ${BNB.chainId}, currency BNB.` } : {}),
+  ...(ARC ? { [ARC.chainId]: `RPC ${ARC.rpcUrls[0]}, chain ID ${ARC.chainId}, currency USDC.` } : {}),
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: `RPC ${ARBITRUM.rpcUrls[0]}, chain ID ${ARBITRUM.chainId}, currency ETH.` } : {}),
 };
 
 /** The fix for a wrong-network error, in the helper's voice: the wallet and the app can each be on a mainnet or a testnet. */
@@ -1639,6 +1649,8 @@ export function chainFix(name: string, m: ChainMismatch): string {
     ...([4663, 4217, 8453, 1] as const).filter((id) => mainnetPool(id)),
     ...(ELYSIUM ? [ELYSIUM.chainId] : []),
     ...(BNB ? [BNB.chainId] : []),
+    ...(ARC ? [ARC.chainId] : []),
+    ...(ARBITRUM ? [ARBITRUM.chainId] : []),
   ]);
   const want = `${chainLabel(m.want)} (${m.want})`;
   const tempo = m.want === 42431 || m.want === 4217;
@@ -1646,6 +1658,8 @@ export function chainFix(name: string, m: ChainMismatch): string {
   const ethereum = m.want === 11155111 || m.want === 1;
   const elysium = (ELYSIUM !== null && m.want === ELYSIUM.chainId) || (ELYSIUM_TESTNET !== null && m.want === ELYSIUM_TESTNET.chainId);
   const bnb = BNB !== null && m.want === BNB.chainId;
+  const arc = ARC !== null && m.want === ARC.chainId;
+  const arbitrum = ARBITRUM !== null && m.want === ARBITRUM.chainId;
   const button = tempo
     ? "Switch to Tempo"
     : base
@@ -1656,7 +1670,11 @@ export function chainFix(name: string, m: ChainMismatch): string {
           ? "Switch to Elysium"
           : bnb
             ? "Switch to BNB Chain"
-            : "Switch to Robinhood Chain";
+            : arc
+              ? "Switch to Arc"
+              : arbitrum
+                ? "Switch to Arbitrum One"
+                : "Switch to Robinhood Chain";
   const twin: Record<number, number> = {
     46630: 4663,
     4663: 46630,

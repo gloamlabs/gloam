@@ -6,12 +6,22 @@ import { motion, useReducedMotion } from "framer-motion";
 import { erc20Abi, formatUnits, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useAccount, useBalance, useConfig, useReadContract } from "wagmi";
 import { getAccount, getTransactionReceipt, readContract, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
+import { receiptPollMs } from "@/lib/receiptPoll";
 import {
   BRIDGE_CHAINS,
   bridgeSources,
   BRIDGE_DESTINATIONS,
   BRIDGE_MAX_USD,
   BRIDGE_MIN_USD,
+  bridgeAmountOk,
+  bridgeFormReason,
+  payAmountText,
+  paysLandingCoin,
+  privateBridgeMinNote,
+  privateBridgeMinUsd,
+  privateLandingAllowance,
+  privateLandingFit,
+  privateLandingMax,
   SWAP_GAS_RESERVE_WEI,
   bridgeFeeLines,
   chainLogo,
@@ -26,8 +36,10 @@ import {
   swapWalletNote,
   type BridgeChain,
   type BridgeQuote,
+  type BridgeShort,
   type BridgeStatus,
   type CostedQuote,
+  type PrivateBridgeError,
   type PrivateBridgeQuote,
 } from "@/lib/bridge";
 import { prepareBridgeNote, settleBridgeNote } from "@/lib/bridgePrivate";
@@ -40,33 +52,50 @@ import { connectSolana, paySolana, preferredSolanaWallet, readSolanaBalance, rec
 import { track } from "@/lib/track";
 import type { TrackEvent } from "@/lib/trackEvents";
 import { failedBeforeSend, solanaDeclined, solanaSurelyNotSent, surelyNotSent, walletDeclined, walletErrorText } from "@/lib/walletErrors";
-import { payRelayTxs, wagmiPayActions } from "@/lib/relayWalletPay";
+import { approvalIn, approvedTooLittle, fittedApproval, payRelayTxs, wagmiPayActions } from "@/lib/relayWalletPay";
 import { SealedField } from "@/components/ui/SealedField";
 import { Select } from "@/components/ui/Select";
 import { useModalFocus } from "@/hooks/useModalFocus";
+import { useProverWarm } from "@/hooks/useProverWarm";
 import { useNetwork } from "./NetworkProvider";
 import { useAccountScope } from "./AccountScope";
-import { AmountProblem } from "./AmountProblem";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
 import { SuccessReceipt } from "./SuccessModal";
 import { displayAmount, displayAmountNumber, displayAmountText, typedAmount } from "@/lib/amountShort";
 import { amountChars } from "@/lib/amountText";
+import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
+import { logoImg } from "@/lib/logoImage";
 
 const noopSubscribe = () => () => {};
 const noop = () => {};
 
 /** Solana needs a Relay API key on the server, so it stays off until that is set. */
 const CHAINS = BRIDGE_CHAINS.filter((c) => !c.needsKey || process.env.NEXT_PUBLIC_BRIDGE_SOLANA === "1");
-/** The few logos the card shows before "+N more". */
+/** The card shows up to five logos and one source count. */
 const FEATURED = [1, 8453, 4663, 792703809, 56, 8253038, 42161, 728126428];
 
 const ADDRESS_NAME: Record<string, string> = { svm: "Solana", tvm: "Tron", bvm: "Bitcoin" };
 
+/** Paying in privately proves one shield. */
+const SHIELD_CIRCUITS = ["shield"] as const;
+
 type Stage =
-  | { kind: "form"; error: string | null }
+  /** `fit`: the wallet holds too little for `typed`, privately, but covers about `use` (lib/bridge privateLandingFit). */
+  | { kind: "form"; error: string | null; fit?: { typed: string; use: string } }
   | { kind: "loading" }
   | { kind: "address"; quote: BridgeQuote; qr: string | null };
+
+/** The private route's refusal: its words, and what the order needs when the wallet holds too little. */
+class PrivateQuoteError extends Error {
+  need: string | null;
+  have: string | null;
+  constructor(e: PrivateBridgeError) {
+    super(e.message);
+    this.need = typeof e.need === "string" ? e.need : null;
+    this.have = typeof e.have === "string" ? e.have : null;
+  }
+}
 
 /**
  * Paying from the person's own wallet straight into the private balance: a
@@ -127,9 +156,9 @@ export function ChainLogo({ id, size = 24, className = "" }: { id: number; size?
   return (
     <span className={`relative inline-block shrink-0 overflow-hidden rounded-full ${className}`} style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogo(id), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogo(id, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogo(id, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }
@@ -137,7 +166,7 @@ export function ChainLogo({ id, size = 24, className = "" }: { id: number; size?
 export function TokenMark({ src, size = 20 }: { src: string; size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- small local logos
-    <img src={src} alt="" width={size} height={size} className="shrink-0 rounded-full" style={{ width: size, height: size }} />
+    <img {...logoImg(src, size)} alt="" width={size} height={size} className="shrink-0 rounded-full" style={{ width: size, height: size }} />
   );
 }
 
@@ -179,7 +208,7 @@ export function BridgeInCard({
   const open = opened || (startOpen && !startUsed && Boolean(recipient));
   // never offer the chain the money lands on as where it comes from
   const sources = dest ? bridgeSources(CHAINS, dest.chainId) : CHAINS;
-  const featured = FEATURED.filter((id) => sources.some((c) => c.id === id));
+  const featured = FEATURED.filter((id) => sources.some((c) => c.id === id)).slice(0, 5);
   const solanaPrivate = !network.chain.testnet && Boolean(network.pool) && sources.some(privateBridgeable);
   // No bridge into this chain yet: nothing to offer.
   if (!dest) return null;
@@ -187,11 +216,8 @@ export function BridgeInCard({
   return (
     <div className="gl-card p-5 sm:p-7">
       <p className="text-[13px] text-mute">Money on another chain?</p>
-      <div className="mt-3 flex items-center">
-        {featured.map((id, i) => (
-          <ChainLogo key={id} id={id} size={28} className={`ring-2 ring-panel ${i > 0 ? "-ml-2" : ""}`} />
-        ))}
-        <span className="ml-2.5 text-[12.5px] text-mute">+{sources.length - featured.length} more</span>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {featured.map((id) => <ChainLogo key={id} id={id} size={28} />)}
       </div>
       <p className="mt-3 text-[14px] leading-relaxed text-foreground">
         Bring money over from {sources.length} chains, or straight from an exchange.
@@ -202,7 +228,7 @@ export function BridgeInCard({
           : `It lands in your wallet on ${dest.chain}, then you add it here privately.`}
       </p>
       <button type="button" disabled={!recipient} onClick={() => setOpen(true)} className="btn btn-ghost btn-sm mt-4">
-        {recipient ? "Bring money over" : "Connect a wallet first"}
+        {recipient ? "Bring money over" : `${SIGN_IN_WORDS} first`}
       </button>
       {recipient && (
         <BridgeSheet
@@ -358,6 +384,8 @@ function BridgeSheet({
   // On by default, except the Holdings "Swap to USDG", which asks for a plain swap.
   const [privateOn, setPrivateOn] = useState(!startOnSwap);
   const privately = canPrivate && privateOn;
+  // On a post-quantum vault: the shield prover's files on hand before Continue.
+  useProverWarm(network, SHIELD_CIRCUITS, open && privately);
   const payerName = solWallet?.name ?? "your wallet";
   const [priv, setPriv] = useState<PrivateStage>({ kind: "idle" });
   // Paying in privately makes a note only this browser holds: offer a backup first, as Shield does.
@@ -593,6 +621,14 @@ function BridgeSheet({
   }, [worthKey, worthWei, chain.id, chain.kind, token.symbol, token.decimals, network.key, recipient, solOwner]);
   const worthNow = worth && worth.key === worthKey ? worth : null;
 
+  // Why the button is greyed shows once typing pauses, so "12." on the way to "12.50"
+  // or "2" on the way to "25" never flashes a reason.
+  const [settledAmount, setSettledAmount] = useState(amount);
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettledAmount(amount), 450);
+    return () => window.clearTimeout(t);
+  }, [amount]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -706,7 +742,7 @@ function BridgeSheet({
     void (async () => {
       const chainId = network.chainId as GloamChainId;
       // wagmi throws on a reverted receipt, so the failed branch below needs the receipt read once more
-      const rec = await waitForTransactionReceipt(config, { hash, chainId }).catch(() =>
+      const rec = await waitForTransactionReceipt(config, { hash, chainId, pollingInterval: receiptPollMs(chainId) }).catch(() =>
         getTransactionReceipt(config, { hash, chainId }).catch(() => null)
       );
       if (!live) return;
@@ -802,21 +838,37 @@ function BridgeSheet({
         proof: prep.proof,
       }),
     });
-    const json = (await res.json().catch(() => null)) as { ok: boolean; data?: PrivateBridgeQuote; error?: { message: string } } | null;
-    if (!json?.ok || !json.data) throw new Error(json?.error?.message ?? "Something went wrong. Try again.");
+    const json = (await res.json().catch(() => null)) as { ok: boolean; data?: PrivateBridgeQuote; error?: PrivateBridgeError } | null;
+    if (!json?.ok || !json.data) throw new PrivateQuoteError(json?.error ?? { message: "Something went wrong. Try again." });
     return json.data;
+  }
+
+  /**
+   * The amount the wallet does cover, when the private route said it holds too
+   * little for `typed` and it pays in the stablecoin that lands. The route's
+   * reading of the balance comes first, then the panel's own. Null otherwise.
+   */
+  function walletFit(err: unknown, typed: string): string | null {
+    if (!(err instanceof PrivateQuoteError) || err.need === null || !paysLandingCoin(token, dest.token)) return null;
+    const balance = err.have !== null ? Number(err.have) : srcBalance != null ? Number(formatUnits(srcBalance, token.decimals)) : NaN;
+    return privateLandingFit({ typed: Number(typed), need: Number(err.need), balance, min: privateBridgeMinUsd(network) });
   }
 
   /**
    * Max when the amount is what lands: the whole balance less Relay's real fee, read
    * from a price for the whole balance (/api/bridge/quote, what you pay in), with a
-   * quarter of the fee and a cent kept over for the add on arrival and the price
-   * moving. Was a flat 0.5% (826.32 USDC left 4.13 behind for a 0.23 fee). With no
-   * price it falls back to that 0.5%.
+   * quarter of the fee and a cent kept over for the price moving. Was a flat 0.5%
+   * (826.32 USDC left 4.13 behind for a 0.23 fee). With no price it falls back to that 0.5%.
+   *
+   * That price is the public route's, which delivers to a wallet. The private one
+   * also pays for the deposit on arrival, so the network's allowance for it comes
+   * off too (lib/bridge privateLandingAllowance): without it, 93.31 USDC on Solana
+   * gave a Max of 93.07 on Base that needed 93.34. Still one request.
    */
   async function privateMax(balance: bigint) {
     const whole = Number(formatUnits(balance, token.decimals));
-    const flat = () => setAmount(String(Math.floor(whole * 0.995 * 100) / 100));
+    const allowance = privateLandingAllowance(network);
+    const flat = () => setAmount(privateLandingMax({ whole, publicOut: null, allowance }));
     try {
       const res = await fetch("/api/bridge/quote", {
         method: "POST",
@@ -832,9 +884,7 @@ function BridgeSheet({
       });
       const json = (await res.json()) as { ok: boolean; data?: BridgeQuote };
       const out = json.ok && json.data ? Number(json.data.receive.amount) : NaN;
-      if (!Number.isFinite(out) || out <= 0 || out > whole) return flat();
-      const fee = whole - out;
-      setAmount(String(Math.max(0, Math.floor((whole - fee * 1.25 - 0.01) * 100) / 100)));
+      setAmount(privateLandingMax({ whole, publicOut: Number.isFinite(out) ? out : null, allowance }));
     } catch {
       flat();
     }
@@ -873,7 +923,8 @@ function BridgeSheet({
         prepared.current = prep;
       }
       step = "price";
-      setPriv({ kind: "working", text: "Getting a price…" });
+      // A post-quantum deposit is about 60 KB, which Relay runs through once before it prices it.
+      setPriv({ kind: "working", text: network.proofSystem === "pq" ? "Getting a price. This can take half a minute…" : "Getting a price…" });
       const quote = await privateQuote(prep, amount, account?.address ?? recipient);
       setPriv({
         kind: "review",
@@ -890,9 +941,11 @@ function BridgeSheet({
       once(`private-review:${quote.requestId}`, "bridge_private_review", { source: chain.name, token: token.symbol });
     } catch (err) {
       const msg = err instanceof Error ? err.message.split("\n")[0]! : "";
+      const use = step === "price" ? walletFit(err, amount) : null;
       setPriv({ kind: "idle" });
       setStage({
         kind: "form",
+        ...(use ? { fit: { typed: amount, use } } : {}),
         error:
           step === "connect"
             ? solanaDeclined(msg)
@@ -981,6 +1034,15 @@ function BridgeSheet({
         const tx = txs[i]!;
         const last = i === txs.length - 1;
         const chainId = tx.chainId as GloamChainId;
+        const approval = last ? null : approvalIn(tx.data);
+        const tokenDecimals = approvedDecimals(quote.send.chainId, tx.to as Address, quote.send.symbol);
+        const allowanceNow = (spender: Address) =>
+          readContract(config, { address: tx.to as Address, abi: erc20Abi, functionName: "allowance", args: [getAccount(config).address as Address, spender], chainId }).catch(() => null);
+        // Already approved enough (an earlier try, or the rounded-up approve): no prompt for it.
+        if (approval && ((await allowanceNow(approval.spender)) ?? -1n) >= approval.amount) {
+          approved = true;
+          continue;
+        }
         setPriv({
           ...r,
           quote,
@@ -994,27 +1056,26 @@ function BridgeSheet({
           await switchChain(config, { chainId });
         }
         paying = last;
-        const sent = await sendTransaction(config, { to: tx.to as Address, data: tx.data as Hex, value: BigInt(tx.value), chainId });
+        // Rounded up only for a token known by its address (its decimals are sure).
+        const known = bridgeChain(tx.chainId)?.tokens.find((t) => t.address.toLowerCase() === tx.to.toLowerCase());
+        const data = approval && known ? fittedApproval(tx.data as Hex, known.decimals, known.symbol) : (tx.data as Hex);
+        const sent = await sendTransaction(config, { to: tx.to as Address, data, value: BigInt(tx.value), chainId });
         if (last) {
           hash = sent;
         } else {
           // wagmi throws on a reverted receipt, with a reason decoded from raw bytes: read it plainly then
-          const rec = await waitForTransactionReceipt(config, { hash: sent, chainId }).catch(async (e) => {
+          const rec = await waitForTransactionReceipt(config, { hash: sent, chainId, pollingInterval: receiptPollMs(chainId) }).catch(async (e) => {
             const plain = await getTransactionReceipt(config, { hash: sent, chainId }).catch(() => null);
             if (plain) return plain;
             throw e;
           });
           if (rec.status !== "success") throw new Error("The approval didn't go through.");
-          // Some wallets (OKX among them) let the approval be edited down. A payment
-          // above what was approved fails in the wallet's own check, so stop here and
-          // say so instead of handing over a payment that cannot go through.
-          if (tx.data.slice(0, 10).toLowerCase() === "0x095ea7b3") {
-            const spender = `0x${tx.data.slice(34, 74)}` as Address;
-            const needed = BigInt(`0x${tx.data.slice(74, 138)}`);
-            const allowed = await readContract(config, { address: tx.to as Address, abi: erc20Abi, functionName: "allowance", args: [getAccount(config).address as Address, spender], chainId }).catch(() => null);
-            if (allowed !== null && allowed < needed) {
-              throw new Error(`Your wallet approved less than this payment needs (${formatUnits(allowed, approvedDecimals(quote.send.chainId, tx.to as Address, quote.send.symbol))} of ${quote.send.amount} ${quote.send.symbol}). Try again and approve the amount shown, without editing it.`);
-            }
+          // A wallet can still let the approval be edited down. A payment above what
+          // was approved fails in the wallet's own check, so stop here and say so
+          // instead of handing over a payment that cannot go through.
+          if (approval) {
+            const allowed = await allowanceNow(approval.spender);
+            if (allowed !== null && allowed < approval.amount) throw new Error(approvedTooLittle(allowed, approval.amount, tokenDecimals, quote.send.symbol));
           }
           approved = true;
           // Some wallets check the payment against a node that hasn't seen the approval yet
@@ -1197,11 +1258,74 @@ function BridgeSheet({
     coinWorth && amountNum > 0 && /^\d+(\.\d+)?$/.test(amount)
       ? (coinWorth.wei * BigInt(Math.round(amountNum * 100))) / BigInt(Math.max(1, Math.round(coinWorth.out * 100)))
       : null;
-  const amountOk = privately
-    ? /^\d+(\.\d{1,2})?$/.test(amount) && amountNum >= BRIDGE_MIN_USD
-    : (token.stable ? amountNum >= BRIDGE_MIN_USD && amountNum <= BRIDGE_MAX_USD : amountNum > 0) && !overBalance;
+  const privateMin = privateBridgeMinUsd(network);
+  const privateMinNote = privateBridgeMinNote(network, dest.token.symbol);
+  const amountOk = bridgeAmountOk({ amount, privately, stable: Boolean(token.stable), privateMin, overBalance });
   const refundOk = privately || chain.kind === "evm" || refundTo.trim().length > 20;
   const refundName = ADDRESS_NAME[chain.kind] ?? chain.name;
+  // The swap privately: what the amount costs in the coin, from the price of the whole balance.
+  const typedOk = amountNum > 0 && /^\d+(\.\d+)?$/.test(amount);
+  const swapCost =
+    swapping && privately && maxOut && typedOk
+      ? (maxOut.wei * BigInt(Math.round(amountNum * 100))) / BigInt(Math.max(1, Math.round(maxOut.out * 100)))
+      : null;
+  // The paying wallet holds less than the amount needs: a block when the wallet signs
+  // (the swap here, or bridging from it), a note privately, where the price is rough. A
+  // deposit address keeps its own note under the balance: an exchange can pay it.
+  const short: BridgeShort | null =
+    swapping && gasCoin != null && (overBalance || (privately && maxOut != null && amountNum > maxOut.out))
+      ? {
+          wallet: "This wallet",
+          holds: payAmountText(gasCoin.value, token.decimals, false),
+          paySymbol: token.symbol,
+          buys: privately && maxOut ? displayAmountNumber(maxOut.out) : null,
+        }
+      : !swapping && srcBalance != null && (overWorth || (overSource && (privately || walletPays)))
+        ? {
+            wallet: `Your wallet on ${chain.name}`,
+            holds: payAmountText(srcBalance, token.decimals, Boolean(token.stable)),
+            paySymbol: token.symbol,
+            buys: overWorth && coinWorth ? displayAmountNumber(coinWorth.out) : null,
+          }
+        : null;
+  const reason =
+    settledAmount === amount
+      ? bridgeFormReason({
+          amount,
+          privately,
+          symbol: privately ? dest.token.symbol : token.symbol,
+          stable: privately || Boolean(token.stable),
+          decimals: privately ? 2 : token.decimals,
+          privateMin,
+          short,
+          refund: refundOk ? null : { name: refundName, typed: refundTo.trim().length > 0 },
+        })
+      : null;
+  // Under what you get, privately: about what it costs in the coin you pay, and Max.
+  const payEstimate: string | null = swapping
+    ? maxOut
+      ? swapCost != null
+        ? `About ${payAmountText(swapCost, token.decimals, false)} ${token.symbol}`
+        : `Your ${token.symbol} buys up to about ${displayAmountNumber(maxOut.out)} ${dest.token.symbol}`
+      : null
+    : coinWorth
+      ? coinCost != null
+        ? `About ${payAmountText(coinCost, token.decimals, false)} ${token.symbol}`
+        : `Your ${token.symbol} buys up to about ${displayAmountNumber(coinWorth.out)} ${dest.token.symbol}`
+      : null;
+  // The amount here is what lands, so Max leaves room for the fee. In a coin, Max is
+  // what the balance buys, a hair under the quoted minimum (slippage counted already).
+  const payMax: (() => void) | null = swapping
+    ? maxOut
+      ? () => setAmount(String(Math.floor(maxOut.out * 0.997 * 100) / 100))
+      : null
+    : token.stable && srcBalance != null && srcBalance > BigInt(0)
+      ? () => void privateMax(srcBalance)
+      : coinWorth
+        ? () => setAmount(String(Math.floor(Math.min(coinWorth.out * 0.997, BRIDGE_MAX_USD * 0.99) * 100) / 100))
+        : null;
+  // The amount the wallet does cover, offered under the refusal while the amount it was for is still typed.
+  const fitUse = privately && stage.kind === "form" && stage.fit && stage.fit.typed === amount ? stage.fit.use : null;
   const working = priv.kind === "working" ? priv.text : wallet.kind === "loading" ? "Getting a price…" : null;
   const privatePanel = (priv.kind !== "idle" && priv.kind !== "working") || wallet.kind === "review" || wallet.kind === "sent";
   // From the wallet, more than it holds there can't be signed. A deposit address
@@ -1354,49 +1478,69 @@ function BridgeSheet({
               </div>
             </div>
 
-            {(chain.tokens.length > 1 || (privately && chain.kind === "svm" && solWallets.length > 1)) && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {chain.tokens.length > 1 && (
+            {/* What you pay: the token, on the chain above, and what this wallet holds of it.
+                Privately the amount below is what you get, so this always shows. */}
+            {(privately || chain.tokens.length > 1) && (
+              <div>
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="min-w-0">
-                    <p className="text-[13px] text-mute">Token</p>
-                    <Select
-                      label="Token"
-                      value={token.symbol}
-                      onChange={(v) => {
-                        setSymbol(v);
-                        setAmount("");
-                      }}
-                      options={chain.tokens.map((t) => ({ value: t.symbol, label: t.symbol, icon: <TokenMark src={t.logo} size={22} /> }))}
-                      className="mt-1.5 h-12 w-full text-[15px]"
-                    />
+                    <p className="text-[13px] text-mute">You pay</p>
+                    {chain.tokens.length > 1 ? (
+                      <Select
+                        label="You pay"
+                        value={token.symbol}
+                        onChange={(v) => {
+                          setSymbol(v);
+                          setAmount("");
+                        }}
+                        options={chain.tokens.map((t) => ({ value: t.symbol, label: t.symbol, icon: <TokenMark src={t.logo} size={22} /> }))}
+                        className="mt-1.5 h-12 w-full text-[15px]"
+                      />
+                    ) : (
+                      <div className="mt-1.5 flex h-12 w-full items-center gap-2.5 rounded-xl bg-surface px-3.5">
+                        <TokenMark src={token.logo} size={22} />
+                        <span className="text-[15px] text-foreground">{token.symbol}</span>
+                      </div>
+                    )}
                   </div>
-                )}
-                {privately && chain.kind === "svm" && solWallets.length > 1 && (
-                  <div className="min-w-0">
-                    <p className="text-[13px] text-mute">Pay from</p>
-                    <Select
-                      label="Solana wallet"
-                      value={solWallet?.name ?? ""}
-                      onChange={(name) => {
-                        const w = solWallets.find((x) => x.name === name);
-                        if (w) void pickSolWallet(w);
-                      }}
-                      // Wallets already connected to Gloam first, and said so.
-                      options={[...solWallets]
-                        .sort((a, b) => Number(Boolean(solAccounts[b.name])) - Number(Boolean(solAccounts[a.name])))
-                        .map((w) => {
-                          const acct = solAccounts[w.name];
-                          return {
-                            value: w.name,
-                            label: w.name,
-                            // eslint-disable-next-line @next/next/no-img-element -- the wallet's own data-URL icon
-                            icon: <img src={w.icon} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full" />,
-                            description: acct ? `Connected, ${acct.address.slice(0, 4)}…${acct.address.slice(-4)}` : "Not connected",
-                          };
-                        })}
-                      className="mt-1.5 h-12 w-full text-[15px]"
-                    />
-                  </div>
+                  {privately && chain.kind === "svm" && solWallets.length > 1 && (
+                    <div className="min-w-0">
+                      <p className="text-[13px] text-mute">Pay from</p>
+                      <Select
+                        label="Solana wallet"
+                        value={solWallet?.name ?? ""}
+                        onChange={(name) => {
+                          const w = solWallets.find((x) => x.name === name);
+                          if (w) void pickSolWallet(w);
+                        }}
+                        // Wallets already connected to Gloam first, and said so.
+                        options={[...solWallets]
+                          .sort((a, b) => Number(Boolean(solAccounts[b.name])) - Number(Boolean(solAccounts[a.name])))
+                          .map((w) => {
+                            const acct = solAccounts[w.name];
+                            return {
+                              value: w.name,
+                              label: w.name,
+                              // eslint-disable-next-line @next/next/no-img-element -- the wallet's own data-URL icon
+                              icon: <img src={w.icon} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full" />,
+                              description: acct ? `Connected, ${acct.address.slice(0, 4)}…${acct.address.slice(-4)}` : "Not connected",
+                            };
+                          })}
+                        className="mt-1.5 h-12 w-full text-[15px]"
+                      />
+                    </div>
+                  )}
+                </div>
+                {privately && (
+                  <SourceBalance
+                    value={swapping ? (gasCoin?.value ?? null) : srcBalance}
+                    loading={!swapping && srcLoading}
+                    decimals={token.decimals}
+                    symbol={token.symbol}
+                    over={null}
+                    usd={!swapping && coinWorth?.usdEach != null && srcBalance != null ? coinWorth.usdEach * Number(formatUnits(srcBalance, token.decimals)) : null}
+                    onMax={null}
+                  />
                 )}
               </div>
             )}
@@ -1409,9 +1553,12 @@ function BridgeSheet({
 
             {privately ? (
               <div>
-                <label htmlFor="bridge-amount" className="text-[13px] text-mute">
-                  {swapping ? `${dest.token.symbol} to add privately` : "Add privately"}
-                </label>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <label htmlFor="bridge-amount" className="text-[13px] text-mute">
+                    You get
+                  </label>
+                  <span className="text-[12px] text-sealed">Private balance on {dest.chain}</span>
+                </div>
                 <div className="gl-inputwrap mt-1.5 flex h-12 items-center gap-2 px-3.5">
                   <input
                     id="bridge-amount"
@@ -1425,60 +1572,25 @@ function BridgeSheet({
                   <TokenMark src={dest.token.logo} size={20} />
                   <span className="text-[14px] text-mute">{dest.token.symbol}</span>
                 </div>
-                <AmountProblem value={amount} decimals={2} />
-                {!swapping && (
-                  <SourceBalance
-                    value={srcBalance}
-                    loading={srcLoading}
-                    decimals={token.decimals}
-                    symbol={token.symbol}
-                    over={overSource || overWorth ? chain.name : null}
-                    usd={coinWorth?.usdEach != null && srcBalance != null ? coinWorth.usdEach * Number(formatUnits(srcBalance, token.decimals)) : null}
-                    // The amount here is what lands, so Max leaves room for Relay's fee. In a
-                    // coin, Max is what the balance buys, a hair under the quoted minimum.
-                    onMax={
-                      token.stable && srcBalance != null
-                        ? () => void privateMax(srcBalance)
-                        : coinWorth
-                          ? () => setAmount(String(Math.floor(Math.min(coinWorth.out * 0.997, BRIDGE_MAX_USD * 0.99) * 100) / 100))
-                          : null
-                    }
-                  />
-                )}
-                {swapping && maxOut && (
+                <FormReason text={reason} />
+                {privateMinNote && <p className="mt-1.5 text-[12px] text-mute">{privateMinNote}</p>}
+                {(payEstimate || payMax) && (
                   <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="tnum text-[12px] text-mute">
-                      {amountNum > 0 && /^\d+(\.\d+)?$/.test(amount)
-                        ? `About ${displayAmount((maxOut.wei * BigInt(Math.round(amountNum * 100))) / BigInt(Math.max(1, Math.round(maxOut.out * 100))), token.decimals)} ${token.symbol}`
-                        : `Your ${token.symbol} buys up to about ${displayAmountNumber(maxOut.out)} ${dest.token.symbol}`}
-                    </span>
-                    <button
-                      type="button"
-                      // maxOut is Relay's minimum already (slippage counted): a hair under it, not 2%.
-                      onClick={() => setAmount(String(Math.floor(maxOut.out * 0.997 * 100) / 100))}
-                      className="h-9 rounded-full border border-line px-3 text-[12.5px] text-soft transition-colors hover:bg-surface hover:text-foreground"
-                    >
-                      Max
-                    </button>
+                    <span className="tnum text-[12px] text-mute">{payEstimate}</span>
+                    {payMax && (
+                      <button type="button" onClick={payMax} className="gl-chip">
+                        Max
+                      </button>
+                    )}
                   </div>
                 )}
-                <p className="mt-1.5 text-[12px] text-mute">
-                  {swapping && `Type the ${dest.token.symbol} you want to add, not the ${token.symbol}. `}
-                  {!swapping &&
-                    !token.stable &&
-                    (coinCost != null
-                      ? `That's about ${displayAmount(coinCost, token.decimals)} ${token.symbol}. `
-                      : `Type the ${dest.token.symbol} you want to add, not the ${token.symbol}. `)}
-                  Paid in {token.symbol}{" "}
-                  {solWallet ? `from ${solWallet.name}` : swapping ? "from this wallet" : `from this wallet on ${chain.name}`}.
-                  {swapping && gasCoin != null && ` You hold ${displayAmount(gasCoin.value, token.decimals)} ${token.symbol}.`} You
-                  see the exact cost before you sign.
-                </p>
+                <p className="mt-1.5 text-[12px] text-mute">You see the exact cost before you sign.</p>
               </div>
             ) : (
             <div>
               <label htmlFor="bridge-amount" className="text-[13px] text-mute">
-                Amount
+                {/* The token picker above says "You pay" when there is one. */}
+                {chain.tokens.length > 1 ? "Amount" : "You pay"}
               </label>
               <div className="gl-inputwrap mt-1.5 flex h-12 items-center gap-2 px-3.5">
                 <input
@@ -1496,14 +1608,15 @@ function BridgeSheet({
                 <TokenMark src={token.logo} size={20} />
                 <span className="text-[14px] text-mute">{token.symbol}</span>
               </div>
-              <AmountProblem value={amount} decimals={token.decimals} />
+              <FormReason text={reason} />
               {!swapping && (
                 <SourceBalance
                   value={srcBalance}
                   loading={srcLoading}
                   decimals={token.decimals}
                   symbol={token.symbol}
-                  over={overSource ? chain.name : null}
+                  // From the wallet, the line above says it; to a deposit address it stays a note.
+                  over={overSource && !walletPays ? chain.name : null}
                   // Stablecoins only: a chain's own coin also pays the network fee to send it.
                   onMax={token.stable && srcBalance != null ? () => setAmount(stableMax(srcBalance, token.decimals)) : null}
                 />
@@ -1523,7 +1636,7 @@ function BridgeSheet({
                           type="button"
                           disabled={pick === BigInt(0)}
                           onClick={() => setAmount(trimAmount(formatUnits(pick, token.decimals)))}
-                          className="h-9 rounded-full border border-line px-3 text-[12.5px] text-soft transition-colors hover:bg-surface hover:text-foreground disabled:opacity-40"
+                          className="gl-chip"
                         >
                           {pct === 100 ? "Max" : `${pct}%`}
                         </button>
@@ -1532,14 +1645,12 @@ function BridgeSheet({
                   </div>
                 </div>
               )}
-              <p className={`mt-1.5 text-[12px] ${overBalance ? "text-danger" : "text-mute"}`}>
-                {overBalance
-                  ? `That's more ${token.symbol} than this wallet holds.`
-                  : token.stable
-                    ? `From ${displayAmountNumber(BRIDGE_MIN_USD)} to ${displayAmountNumber(BRIDGE_MAX_USD)} ${token.symbol}.`
-                    : swapping
-                      ? `Keep a little ${token.symbol} for network fees. It arrives as ${dest.token.symbol} in this wallet.`
-                      : `Up to about $${BRIDGE_MAX_USD.toLocaleString("en-US")} worth. It arrives as ${dest.token.symbol}.`}
+              <p className="mt-1.5 text-[12px] text-mute">
+                {token.stable
+                  ? `From ${displayAmountNumber(BRIDGE_MIN_USD)} to ${displayAmountNumber(BRIDGE_MAX_USD)} ${token.symbol}.`
+                  : swapping
+                    ? `Keep a little ${token.symbol} for network fees. It arrives as ${dest.token.symbol} in this wallet.`
+                    : `Up to about $${BRIDGE_MAX_USD.toLocaleString("en-US")} worth. It arrives as ${dest.token.symbol}.`}
               </p>
             </div>
             )}
@@ -1572,9 +1683,28 @@ function BridgeSheet({
             )}
 
             {stage.kind === "form" && stage.error && (
-              <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] leading-relaxed text-danger">
-                {stage.error}
-              </p>
+              <div>
+                <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3 text-[13px] leading-relaxed text-danger">
+                  {stage.error}
+                </p>
+                {fitUse && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="tnum text-[12px] text-mute">
+                      Your wallet covers about {displayAmountText(fitUse)} {dest.token.symbol}.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAmount(fitUse);
+                        setStage({ kind: "form", error: null });
+                      }}
+                      className="gl-chip"
+                    >
+                      Use {displayAmountText(fitUse)}
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
 
             {canPrivate && (
@@ -1909,7 +2039,7 @@ function StatusLine({
           ? `Arrived in your wallet on ${quote.receive.chain}.`
           : stage === "refunded"
             ? `Sent back to ${back}.`
-            : `The transfer didn't go through. Relay returns the money to ${back}.`;
+            : `The transfer didn't go through. The money goes back to ${back}.`;
   const tone = stage === "done" ? "text-sealed" : stage === "failed" || stage === "refunded" ? "text-danger" : "text-foreground";
   return (
     <p className={`mt-4 flex items-center gap-2.5 rounded-2xl bg-surface px-4 py-3 text-[13.5px] ${tone}`}>
@@ -2018,7 +2148,7 @@ function WalletReview({
         </button>
       )}
       <p className="mt-3 text-[12px] leading-relaxed text-mute">
-        It lands in this same wallet on {q.receive.chain}. If the bridge can&apos;t finish, Relay sends it back to this wallet on {q.send.chain}.
+        It lands in this same wallet on {q.receive.chain}. If the bridge can&apos;t finish, it comes back to this wallet on {q.send.chain}.
         {steps > 1 && " Your wallet asks twice: once to approve, once to bridge."}
       </p>
     </div>
@@ -2163,7 +2293,7 @@ function PrivateReview({
       <p className="mt-3 text-[12px] leading-relaxed text-mute">
         {q.sameChain
           ? "One transaction swaps it and adds it to your private balance."
-          : `It goes into your private balance as it arrives. If that can't happen, Relay sends it to your wallet on ${q.receive.chain} instead, and you add it privately from there.`}
+          : `It goes into your private balance as it arrives. If that can't happen, it lands in your wallet on ${q.receive.chain} instead, and you add it privately from there.`}
         {steps > 1 && " Your wallet asks twice: once to approve, once to pay."}
       </p>
     </div>
@@ -2233,14 +2363,14 @@ function PrivateProgress({
       : stage.kind === "failed"
         ? "The swap didn't go through, so nothing was added. Only the network fee was spent."
         : failed
-          ? `It didn't go through. Relay returns the money to the wallet that paid, or sends it as ${q.receive.symbol} to your wallet on ${q.receive.chain}.`
+          ? `It didn't go through. The money goes back to the wallet that paid, or lands as ${q.receive.symbol} in your wallet on ${q.receive.chain}.`
           : q.sameChain
             ? `Swapping and adding ${amount} to your private balance…`
             : relay === "waiting"
               ? stage.kind === "sent" && stage.expired
                 ? `${q.send.chain} never confirmed a payment from ${stage.payer}, so it didn't go out and your money is still in your wallet. Start over to try again.`
                 : stage.kind === "sent" && stage.onChain
-                  ? `Confirmed on ${q.send.chain}. Relay is moving it to ${q.receive.chain}…`
+                  ? `Confirmed on ${q.send.chain}. Moving it to ${q.receive.chain}…`
                   : stage.unsure
                     ? `Checking whether ${stage.payer} sent it…`
                     : `Sent from ${stage.payer}. Waiting for ${q.send.chain} to confirm…`
@@ -2294,6 +2424,19 @@ export function stableMax(value: bigint, decimals: number): string {
   return trimAmount(formatUnits(value > cap ? cap : value, decimals));
 }
 
+/**
+ * Why the button below is greyed, or what will stop the payment, in one line under
+ * the amount (lib/bridge bridgeFormReason). The live region stays put, so a screen
+ * reader hears each new reason once.
+ */
+function FormReason({ text }: { text: string | null }) {
+  return (
+    <p aria-live="polite" className={text ? "mt-2 text-[12.5px] leading-relaxed text-danger" : "sr-only"}>
+      {text}
+    </p>
+  );
+}
+
 /** "Balance 727.49 USDC" under the amount, with Max when it has one. Nothing without a reading. */
 export function SourceBalance({
   value,
@@ -2334,7 +2477,7 @@ export function SourceBalance({
             type="button"
             disabled={value === BigInt(0)}
             onClick={onMax}
-            className="h-9 rounded-full border border-line px-3 text-[12.5px] text-soft transition-colors hover:bg-surface hover:text-foreground disabled:opacity-40"
+            className="gl-chip"
           >
             Max
           </button>

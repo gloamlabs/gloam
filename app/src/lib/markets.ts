@@ -209,29 +209,31 @@ export const MARKETS: Market[] = MARKET_DEFS.map((d) => ({
 
 export function formatMark(mark: number) {
   if (mark < 0.01) {
-    return mark.toLocaleString(undefined, {
+    return mark.toLocaleString("en-US", {
       maximumSignificantDigits: 4,
     });
   }
   if (mark < 1) {
-    return mark.toLocaleString(undefined, {
+    return mark.toLocaleString("en-US", {
       minimumFractionDigits: 4,
       maximumFractionDigits: 6,
     });
   }
-  return mark.toLocaleString(undefined, {
+  return mark.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 }
 
 export function formatUsd(n: number) {
-  if (!Number.isFinite(n)) return ", ";
+  if (!Number.isFinite(n)) return "Unavailable";
   if (n < 0.01 && n > 0) return "<$0.01";
-  return n.toLocaleString(undefined, {
+  return n.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: n < 10 ? 2 : 0,
+    currencyDisplay: "narrowSymbol",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
 }
 
@@ -250,7 +252,7 @@ export function formatTokenAmount(raw: bigint, decimals = 18) {
 function compactMagnitude(n: number): string {
   const abs = Math.abs(n);
   if (abs < 1_000_000) {
-    return n.toLocaleString(undefined, {
+    return n.toLocaleString("en-US", {
       maximumFractionDigits: abs < 1 ? 4 : abs < 100 ? 2 : 0,
     });
   }
@@ -263,10 +265,10 @@ function compactMagnitude(n: number): string {
     if (abs >= d) {
       const v = n / d;
       const frac = Math.abs(v) < 10 ? 2 : Math.abs(v) < 100 ? 1 : 0;
-      return `${v.toLocaleString(undefined, { maximumFractionDigits: frac })}${suffix}`;
+      return `${v.toLocaleString("en-US", { maximumFractionDigits: frac })}${suffix}`;
     }
   }
-  return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 }
 
 /** Compact bare amount (no currency), e.g. 4.24e30 or 1.2M. */
@@ -278,7 +280,7 @@ export function compactAmount(n: number): string {
 
 /** Compact USD that never overflows: precise under $1M, then $1.2M / $1.06e34. */
 export function formatUsdCompact(n: number): string {
-  if (!Number.isFinite(n)) return "$0";
+  if (!Number.isFinite(n)) return "Unavailable";
   if (n > 0 && n < 0.01) return "<$0.01";
   if (Math.abs(n) < 1_000_000) return formatUsd(n);
   return `$${compactMagnitude(n)}`;

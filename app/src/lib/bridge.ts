@@ -22,11 +22,16 @@
  * public/brand so a browser never calls a third party to draw them.
  */
 import { formatUnits, isAddress } from "viem";
-import { displayAmount, displayAmountText } from "./amountShort";
+import { PQ_PROOF_MAX_BYTES, type ProofSystem } from "@gloamtrade/sdk";
+import { amountDown, displayAmount, displayAmountNumber, displayAmountText } from "./amountShort";
+import { amountTextError } from "./amountText";
 import type { ChainFamily, GloamNetwork } from "./networks";
 import { ELYSIUM } from "./elysium";
 import { BNB } from "./bnb";
+import { ARC } from "./arc";
+import { ARBITRUM } from "./arbitrum";
 import { chainLogoSrc } from "./chainLogo";
+import { relayStepTx } from "./relayQuote";
 
 export type BridgeChainKind = "evm" | "svm" | "tvm" | "bvm";
 
@@ -81,6 +86,9 @@ export const BRIDGE_CHAINS: BridgeChain[] = [
   { id: 57073, name: "Ink", kind: "evm", tokens: [{ symbol: "ETH", address: "0x0000000000000000000000000000000000000000", decimals: 18, logo: "/brand/tokens/eth.png" }] },
   { id: 80094, name: "Berachain", kind: "evm", tokens: [{ symbol: "USDC", address: "0x549943e04f40284185054145c6e4e9568c1d3241", decimals: 6, logo: "/brand/tokens/usdc.png", stable: true }] },
   { id: 81457, name: "Blast", kind: "evm", tokens: [{ symbol: "ETH", address: "0x0000000000000000000000000000000000000000", decimals: 18, logo: "/brand/tokens/eth.png" }] },
+  // Arc, only while it is on (lib/arc): USDC through its ERC-20 (6 decimals). Live strict quotes
+  // on 2026-12-02 gave deposit addresses from it into USDC on Base, Ethereum, Arbitrum and Solana.
+  ...(ARC ? [{ id: ARC.chainId, name: "Arc", kind: "evm" as const, tokens: [{ symbol: "USDC", address: ARC.usdc.address.toLowerCase(), decimals: ARC.usdc.decimals, logo: "/brand/tokens/usdc.png", stable: true }] }] : []),
 ];
 
 export interface BridgeDestination {
@@ -137,6 +145,32 @@ export const BRIDGE_DESTINATIONS: Partial<Record<ChainFamily, BridgeDestination>
           chainId: BNB.chainId,
           chain: "BNB Chain",
           token: { symbol: "USDT", address: "0x55d398326f99059fF775485246999027B3197955", decimals: 18, logo: "/brand/tokens/usdt.png" },
+        },
+      }
+    : {}),
+  // Arc, while it is on (lib/arc): USDC through its ERC-20, 6 decimals. Live strict quotes on
+  // 2026-12-02: 20 USDC from Base came out at 19.973 USDC on Arc, from Ethereum 19.844, and
+  // 20 USDG from Robinhood Chain at 19.962, each in one step of about 1 to 3 s.
+  ...(ARC
+    ? {
+        arc: {
+          chainId: ARC.chainId,
+          chain: "Arc",
+          token: { symbol: "USDC", address: ARC.usdc.address, decimals: ARC.usdc.decimals, logo: "/brand/tokens/usdc.png" },
+        },
+      }
+    : {}),
+  // Arbitrum One, while it is on (lib/arbitrum): Circle's USDC (6 decimals), the stablecoin
+  // Relay already delivers there for cash outs (lib/cashOutCrossChain arbitrum-usdc). The order
+  // is the same EXACT_OUTPUT [approve, shieldBound] as everywhere: the post-quantum proof rides
+  // whole in the call (about 61 KB, under Arbitrum's 95,000-byte limit) and the deposit takes
+  // about 6M gas, about $0.20 at Arbitrum's 0.02 gwei floor (17 Dec 2026).
+  ...(ARBITRUM
+    ? {
+        arbitrum: {
+          chainId: ARBITRUM.chainId,
+          chain: "Arbitrum One",
+          token: { symbol: "USDC", address: ARBITRUM.usdc.address, decimals: ARBITRUM.usdc.decimals, logo: "/brand/tokens/usdc.png" },
         },
       }
     : {}),
@@ -201,6 +235,18 @@ export const SWAP_SOURCES: Partial<Record<ChainFamily, BridgeChain>> = {
         },
       }
     : {}),
+  // ETH to USDC on Arbitrum One, while it is on, the same one-transaction swap as Base's
+  ...(ARBITRUM
+    ? {
+        arbitrum: {
+          id: ARBITRUM.chainId,
+          name: "Arbitrum One",
+          kind: "evm" as const,
+          swap: true,
+          tokens: [{ symbol: "ETH", address: "0x0000000000000000000000000000000000000000", decimals: 18, logo: "/brand/tokens/eth.png" }],
+        },
+      }
+    : {}),
 };
 
 /** The swap on this network's own chain, when it has one: mainnet only, since Relay only swaps on mainnets. */
@@ -230,6 +276,200 @@ export const RELAY_REFERRER = "gloam.trade";
 /** Dollar limits for one bridge, checked against Relay's own dollar value of the deposit. */
 export const BRIDGE_MIN_USD = 1;
 export const BRIDGE_MAX_USD = 25_000;
+
+/**
+ * The least a private landing can be on a network, in its stablecoin. On Ethereum
+ * mainnet's post-quantum vault the deposit Relay runs takes about 5.7M gas, $1.50 to
+ * $3 in December 2026 (scripts/sim-pq-private-landing.mts), so a landing much under
+ * $25 costs more than 10% plus $2 and the private route refuses it as too expensive.
+ * Saying so before the quote beats a refusal after half a minute.
+ */
+export const ETHEREUM_PRIVATE_MIN_USD = 25;
+
+export function privateBridgeMinUsd(network: { key: string; proofSystem?: string }): number {
+  return network.key === "ethereum-mainnet" && network.proofSystem === "pq" ? ETHEREUM_PRIVATE_MIN_USD : BRIDGE_MIN_USD;
+}
+
+/** Why a network's private landing has a higher floor, or null where it is the general one. */
+export function privateBridgeMinNote(network: { key: string; proofSystem?: string }, symbol: string): string | null {
+  const min = privateBridgeMinUsd(network);
+  if (min <= BRIDGE_MIN_USD) return null;
+  return `Private landing on Ethereum starts at ${min} ${symbol}: the deposit costs about $2 in gas here. On Base it costs cents.`;
+}
+
+/**
+ * What a private landing costs on arrival over a plain delivery, in the
+ * stablecoin that lands. Relay's router runs approve and shieldBound on the
+ * vault there, about 5.7M gas with a 60 KB post-quantum proof (7.6M on Tempo),
+ * and prices that gas into the order. The deposit-address price Max reads
+ * (/api/bridge/quote) delivers to a wallet and leaves it out.
+ *
+ * Measured: on 2026-12-11 Relay charged 0.02 to 0.29 USD for that deposit, and
+ * 1.48 to 2.91 USD on Ethereum (scripts/sim-pq-private-landing.mts). On
+ * 2026-12-13 a 93.07 USDC landing on Base from Solana cost 0.27 against 0.18 for
+ * the public route of the whole 93.31 balance, so Max (a quarter over the public
+ * fee) asked for 0.03 more than the wallet held. Each figure here leaves room
+ * over those for gas moving.
+ *
+ * Max can't price the private route itself: that needs the note and its proof
+ * first (seconds of proving, then up to half a minute while Relay runs the
+ * deposit), and a stand-in proof doesn't work, since Relay prices a call that
+ * reverts at about 0.005. So Max stays one public price plus this allowance.
+ * A Groth16 vault's deposit costs far less, so there it only leaves more room.
+ */
+export const PRIVATE_LANDING_ALLOWANCE_USD: Partial<Record<ChainFamily, number>> = {
+  base: 0.2,
+  ethereum: 4,
+  // Arbitrum One, not yet measured through Relay: about 6M gas plus about 0.2M for posting the
+  // 61 KB call to Ethereum, at its 0.02 gwei floor, is about 0.18 USD (ETH at 1,440, 17 Dec 2026).
+  arbitrum: 0.4,
+};
+/** Every other vault's chain: the most any landing cost on 2026-12-11 (0.29), with a little over. */
+export const PRIVATE_LANDING_ALLOWANCE_DEFAULT_USD = 0.35;
+
+export function privateLandingAllowance(network: { family: ChainFamily }): number {
+  return PRIVATE_LANDING_ALLOWANCE_USD[network.family] ?? PRIVATE_LANDING_ALLOWANCE_DEFAULT_USD;
+}
+
+/** Whole cents, rounded down and never below 0. The nudge keeps float error from turning 92.87 into 92.86. */
+function centsDown(n: number): number {
+  return Math.max(0, Math.floor(n * 100 + 1e-6) / 100);
+}
+
+/**
+ * Max when a stablecoin pays privately (BridgeIn). The amount is what lands, so
+ * it is the whole balance less the public route's fee for all of it (`publicOut`
+ * is what that price delivers) with a quarter over for the price moving, less
+ * the private landing's own cost on arrival (privateLandingAllowance) and a
+ * cent. With no usable price, 0.5% of the balance stands in for the fee.
+ */
+export function privateLandingMax(f: { whole: number; publicOut: number | null; allowance: number }): string {
+  const out = f.publicOut;
+  if (out === null || !Number.isFinite(out) || out <= 0 || out > f.whole) return String(centsDown(f.whole * 0.995 - f.allowance));
+  const fee = f.whole - out;
+  return String(centsDown(f.whole - fee * 1.25 - f.allowance - 0.01));
+}
+
+/** The coin paid is the stablecoin that lands (bridged USDC.e counts as USDC), so the two compare one for one. */
+export function paysLandingCoin(pay: { symbol: string; stable?: boolean }, land: { symbol: string }): boolean {
+  return Boolean(pay.stable) && pay.symbol.replace(/\.e$/i, "").toUpperCase() === land.symbol.toUpperCase();
+}
+
+/**
+ * About the most a wallet covers when the private route says it holds too
+ * little (`need` is what the order takes, in the coin paid) and it pays in the
+ * stablecoin that lands (paysLandingCoin): the amount typed less the shortfall,
+ * less a quarter of what the route costs (need over typed) and a cent, as Max
+ * keeps. Whole cents, rounded down, as the amount field takes them.
+ *
+ * Null when the balance already covers the need (what's missing is the network
+ * fee, so a smaller amount won't help), when anything isn't a number, or when
+ * it comes out under the private minimum: then the wallet just doesn't hold enough.
+ */
+export function privateLandingFit(f: { typed: number; need: number; balance: number; min: number }): string | null {
+  if (![f.typed, f.need, f.balance, f.min].every(Number.isFinite) || !(f.typed > 0)) return null;
+  const shortfall = f.need - f.balance;
+  if (!(shortfall > 0)) return null;
+  const cost = Math.max(f.need - f.typed, 0);
+  const fit = centsDown(f.typed - shortfall - cost / 4 - 0.01);
+  return fit >= f.min && fit < f.typed ? fit.toFixed(2) : null;
+}
+
+/**
+ * The private route's refusal (app/api/bridge/private): the words, and when the
+ * paying wallet holds too little, what the order needs in the coin paid
+ * (`need`) and, when the route read it, what the wallet holds (`have`).
+ */
+export type PrivateBridgeError = { message: string; need?: string; have?: string };
+
+/**
+ * Whether the bring-over panel's amount can go on to a price (BridgeIn). Privately
+ * it is the stablecoin that lands: two places at most, at least the network's
+ * private minimum. Otherwise it is what is paid: within the bridge's limits for a
+ * stablecoin, above zero for a coin, and no more than the wallet holds for the
+ * swap on this chain. More than the balance anywhere else is a note, never a
+ * block here: a deposit address can be paid from an exchange.
+ */
+export function bridgeAmountOk(f: { amount: string; privately: boolean; stable: boolean; privateMin: number; overBalance: boolean }): boolean {
+  const n = Number(f.amount);
+  return f.privately
+    ? /^\d+(\.\d{1,2})?$/.test(f.amount) && n >= f.privateMin
+    : (f.stable ? n >= BRIDGE_MIN_USD && n <= BRIDGE_MAX_USD : n > 0) && !f.overBalance;
+}
+
+/**
+ * A coin amount in an estimate or a short balance: six places for a coin, cut
+ * down, so 0.0042 ETH reads "0.0042" and not "<0.01"; two for a stablecoin.
+ */
+export function payAmountText(raw: bigint, decimals: number, stable: boolean): string {
+  return stable ? displayAmount(raw, decimals) : amountDown(raw < BigInt(0) ? BigInt(0) : raw, decimals, 6);
+}
+
+/** The wallet that pays holds less than the amount needs. */
+export interface BridgeShort {
+  /** "Your wallet on Robinhood Chain", "Phantom", "This wallet". */
+  wallet: string;
+  /** What it holds, written for the screen (payAmountText). */
+  holds: string;
+  /** The token it holds and pays in. */
+  paySymbol: string;
+  /** A coin paying for a stablecoin: about how much of the amount's token the balance buys. */
+  buys: string | null;
+}
+
+/**
+ * Why the bring-over panel's main button can't be pressed, in one short line
+ * under the amount, or null when it can or nothing is typed yet. It follows
+ * bridgeAmountOk, then the wallet's balance (`short`, a block when the wallet
+ * signs, a note privately) and the refund address, so a greyed button always
+ * says why.
+ */
+export function bridgeFormReason(f: {
+  /** The amount field, as typed. */
+  amount: string;
+  privately: boolean;
+  /** The amount's token: what lands privately, otherwise what is paid. */
+  symbol: string;
+  /** The amount's token is a dollar stablecoin. */
+  stable: boolean;
+  /** Places the field takes: two privately, the token's own otherwise. */
+  decimals: number;
+  /** The least a private landing takes here (privateBridgeMinUsd). */
+  privateMin: number;
+  short: BridgeShort | null;
+  /** The refund address a deposit address needs is missing or too short: that chain's name, and whether anything is typed. */
+  refund: { name: string; typed: boolean } | null;
+}): string | null {
+  const text = f.amount.trim();
+  if (text === "" || text === ".") return null;
+  const typo = amountTextError(text, f.decimals);
+  if (typo) return typo;
+  if (text.includes(",")) return "Leave out the commas, like 1250.50.";
+  if (f.privately && !/^\d+(\.\d{1,2})?$/.test(text)) {
+    return `Type it like ${text.startsWith(".") ? `0${text}` : `${text.replace(/\.$/, "")}.00`}.`;
+  }
+  const n = Number(text);
+  if (f.privately) {
+    if (n < f.privateMin) return `At least ${displayAmountNumber(f.privateMin)} ${f.symbol}.`;
+  } else if (f.stable) {
+    if (n < BRIDGE_MIN_USD) return `At least ${displayAmountNumber(BRIDGE_MIN_USD)} ${f.symbol}.`;
+    if (n > BRIDGE_MAX_USD) return `At most ${displayAmountNumber(BRIDGE_MAX_USD)} ${f.symbol}.`;
+  } else if (!(n > 0)) {
+    return "Type an amount above 0.";
+  }
+  if (f.short) {
+    const s = f.short;
+    return s.buys
+      ? `${s.wallet} holds about ${s.holds} ${s.paySymbol}, enough for about ${s.buys} ${f.symbol}.`
+      : `${s.wallet} holds ${s.holds} ${s.paySymbol}.`;
+  }
+  if (f.refund) {
+    return f.refund.typed
+      ? `Check your ${f.refund.name} address. It looks too short.`
+      : `Add your ${f.refund.name} address below. A failed transfer comes back to it.`;
+  }
+  return null;
+}
 
 const CHAIN_NAMES = new Map<number, string>([
   ...BRIDGE_CHAINS.map((c) => [c.id, c.name] as [number, string]),
@@ -261,12 +501,16 @@ export function bridgeVisible(network: GloamNetwork): boolean {
   return process.env.NEXT_PUBLIC_BRIDGE_PREVIEW === "1" || !network.chain.testnet;
 }
 
-/** A refund address on a non-EVM source chain, roughly checked. */
+/**
+ * A refund address on the source chain, roughly checked. Never the zero
+ * address on an EVM chain: no one holds its key, so a refund sent there
+ * would be gone (the form and every bridge route check with this).
+ */
 export function validRefundAddress(kind: BridgeChainKind, v: string): boolean {
   if (kind === "svm") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
   if (kind === "tvm") return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(v);
   if (kind === "bvm") return /^(bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/.test(v);
-  return /^0x[0-9a-fA-F]{40}$/.test(v);
+  return /^0x[0-9a-fA-F]{40}$/.test(v) && !/^0x0{40}$/.test(v);
 }
 
 /** Gloam's cut of a quote, when it takes one: the rate, and what Relay priced it at in dollars. */
@@ -328,10 +572,11 @@ const HEX = /^0x[0-9a-fA-F]*$/;
 
 /**
  * The transactions a connected EVM wallet signs to bridge `amount` of `token`
- * to itself, read from Relay's /quote answer (`data`), or null when they are
+ * to itself, read from Relay's /quote/v3 answer (`data`), or null when they are
  * anything but the plain shape. Nothing else is handed to a wallet:
- *  - every step a "transaction" with one item, on `chain.id`, to an address,
- *    with hex data (and from `from`, when Relay names a sender);
+ *  - every step a "transaction" (v3 has one per step, on the step itself), on
+ *    `chain.id`, to an address, with hex data (and from `from`, when Relay
+ *    names a sender);
  *  - [approve, deposit] for a token, or [deposit] alone;
  *  - the approve is `token`'s own approve(spender, n), spender the deposit's
  *    contract, n at least `amount`, no value;
@@ -348,9 +593,8 @@ export function walletBridgeTxs(
   const steps = (data as { steps?: unknown } | null)?.steps;
   if (!Array.isArray(steps) || steps.length < 1 || steps.length > 2) return null;
   const txs: { to: string; data: string; value: string; chainId: number }[] = [];
-  for (const s of steps as { kind?: unknown; items?: unknown }[]) {
-    if (s?.kind !== "transaction" || !Array.isArray(s.items) || s.items.length !== 1) return null;
-    const x = (s.items[0] as { data?: Record<string, unknown> } | null)?.data;
+  for (const s of steps) {
+    const x = relayStepTx(s);
     if (!x || Number(x.chainId) !== chain.id) return null;
     if (typeof x.to !== "string" || !isAddress(x.to) || typeof x.data !== "string" || !HEX.test(x.data)) return null;
     if (x.from !== undefined && (typeof from !== "string" || String(x.from).toLowerCase() !== from.toLowerCase())) return null;
@@ -395,6 +639,57 @@ export function walletBridgeTxs(
  */
 export function privateBridgeable(chain: BridgeChain): boolean {
   return chain.kind === "svm" || chain.kind === "evm";
+}
+
+/**
+ * Relay's routers on a vault's chain: an order's payment goes to one, which
+ * then runs the order's calls, so a private landing's deposit comes from it
+ * (Shielded's `from`), never from a person's wallet. 0x0729… is the one in use
+ * (every quote of 2026-12-11, and the private landings on Base's old vault since
+ * block 63,000,000); 0xb92f… made the earlier ones. Lowercase.
+ */
+export const RELAY_DEPOSIT_ROUTERS: readonly string[] = [
+  "0x0729e2a4716d9f7dd17858d5d504426d228697f7",
+  "0xb92fe925dc43a0ecde6c8b1a2709c170ec4fff4f",
+];
+
+/** A Groth16 shield proof, packed (the old vaults): 8 words. */
+export const GROTH16_SHIELD_PROOF_BYTES = 256;
+
+/**
+ * The least a post-quantum shield proof can be. Real ones are about 60 KB
+ * (59,680 to 61,472 bytes measured); anything at Groth16's size or near it is
+ * not one. The vault's verifier makes the real check.
+ */
+export const PQ_SHIELD_PROOF_MIN_BYTES = 1024;
+
+/**
+ * Whether `proof` (0x hex) has the shape of a shield proof for a vault that
+ * checks `system` proofs: exactly 256 bytes for Groth16, 1 KB to
+ * PQ_PROOF_MAX_BYTES for post-quantum. "old" is a Groth16-sized proof sent for
+ * a post-quantum vault: a page from before the move, which should reload.
+ */
+export function shieldProofShape(proof: unknown, system: ProofSystem): "ok" | "old" | "bad" {
+  if (typeof proof !== "string" || !proof.startsWith("0x") || proof.length % 2 !== 0) return "bad";
+  const bytes = (proof.length - 2) / 2;
+  const sized =
+    system === "pq" ? bytes >= PQ_SHIELD_PROOF_MIN_BYTES && bytes <= PQ_PROOF_MAX_BYTES : bytes === GROTH16_SHIELD_PROOF_BYTES;
+  // checked on the size first, so a junk body of megabytes is never scanned
+  if (!sized) return system === "pq" && bytes === GROTH16_SHIELD_PROOF_BYTES && /^0x[0-9a-fA-F]*$/.test(proof) ? "old" : "bad";
+  return /^0x[0-9a-fA-F]*$/.test(proof) ? "ok" : "bad";
+}
+
+/** Said when a page from before the post-quantum move sends its old proof. Nothing was ordered. */
+export const PRIVATE_BRIDGE_STALE_MESSAGE = "This page is out of date. Reload it and try again. Nothing moved.";
+
+/**
+ * How long the private route waits for Relay's quote. With a post-quantum
+ * shield call (about 61 KB) Relay runs the whole deposit before it prices it:
+ * quotes on 2026-12-11 took 2 to 27 s, against 5 to 10 s with a Groth16-sized
+ * call at the same hour (scripts/sim-pq-private-landing.mts).
+ */
+export function privateQuoteTimeoutMs(system: ProofSystem): number {
+  return system === "pq" ? 50_000 : 20_000;
 }
 
 /** One transaction an EVM wallet signs for a private bridge order. */

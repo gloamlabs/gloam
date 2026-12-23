@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import { MAINNET_CHAINS, joinNames, liveMainnetNames } from "@/lib/mainnet";
 import { ELYSIUM_ENABLED, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
 import { CASH_OUT_FEE_BPS, CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { gloamCashoutVaults } from "@gloamtrade/sdk";
 
 /** The fee on the sample's 100 USDG cash out, from the live rate. */
 const EXAMPLE_FEE = (100 * CASH_OUT_FEE_BPS) / 10_000;
@@ -16,7 +18,10 @@ export const metadata: Metadata = {
   alternates: { canonical: "/docs/integrate" },
 };
 
-const REPO = "https://github.com/gloamtrade/gloam/tree/main";
+const REPO = "https://github.com/gloamlabs/gloam/tree/main";
+
+/** Gloam's vaults on Robinhood Chain a gloam-cashout payment can come from: the first one, and its post-quantum vault once deployed. */
+const CASHOUT_VAULTS = gloamCashoutVaults();
 const PACK = `${REPO}/examples/agent-kit-tools`;
 const SELLER_GUIDE = `${PACK}#sell-with-private-x402`;
 
@@ -281,6 +286,15 @@ for (const t of gloam.definitions) {
           note only the seller knows, and serves once that is in the vault. Each
           payment is served once.
         </li>
+        <li>
+          <strong>A payment is good for one route, at one price, for a short
+          time.</strong> The payer binds it to the route&apos;s URL, the asset
+          and the price, and stamps the time it presents it. The seller refuses
+          a payment made for another route or price, one that is not exactly
+          the price, and one presented more than <code>maxTimeoutSeconds</code>{" "}
+          (120 by default) after that stamp. A refused payment is not swept, so
+          the payer still holds it.
+        </li>
       </ul>
       <pre>
         <code>{`import { generateReceiveKey } from "@gloamtrade/sdk";
@@ -336,7 +350,8 @@ export const GET = protectWithGloam({
           <strong>G is gross.</strong>{" "}
           <code>G = ceil(price * 10000 / (10000 - bps)) + tag</code>, where{" "}
           <code>bps</code> is the vault&apos;s live <code>withdrawFeeBps()</code>{" "}
-          (50 today) and <code>tag</code> is 1 to 9999.
+          (50 today; the higher of the two while there are two vaults) and{" "}
+          <code>tag</code> is 1 to 9999.
         </li>
         <li>
           <strong>G is unique among your open quotes to a payTo.</strong> The
@@ -348,15 +363,26 @@ export const GET = protectWithGloam({
           quote to that <code>payTo</code> holds.
         </li>
         <li>
-          <strong>The vault takes its fee.</strong> The vault at{" "}
-          <code>0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194</code> keeps{" "}
-          <code>floor(G * bps / 10000)</code> and sends the rest to{" "}
+          <strong>The vault takes its fee.</strong> The cash out comes from the
+          Gloam vault the agent&apos;s note is in:{" "}
+          {CASHOUT_VAULTS.length > 1 ? (
+            <>
+              <code>{CASHOUT_VAULTS[0]}</code>, or the post-quantum vault{" "}
+              <code>{CASHOUT_VAULTS[1]}</code> that notes are moving to.
+            </>
+          ) : (
+            <>
+              <code>{CASHOUT_VAULTS[0]}</code>.
+            </>
+          )}{" "}
+          It keeps <code>floor(G * bps / 10000)</code> and sends the rest to{" "}
           <code>payTo</code>. That is always at least the price.
         </li>
         <li>
           <code>reserveCashoutGross</code> in <code>@gloamtrade/sdk</code>{" "}
-          reads the fee, picks the tag and returns G. Read the fee per quote:
-          it can change on a 3-day timelock.
+          reads the fee (the higher of the vaults&apos; fees), picks the tag
+          and returns G. Read the fee per quote: it can change on a 3-day
+          timelock.
         </li>
       </ul>
       <h3>The payment</h3>
@@ -386,12 +412,13 @@ export const GET = protectWithGloam({
         </li>
         <li>The receipt exists on chain 4663 and succeeded.</li>
         <li>
-          It has an <code>Unshielded</code> log from the vault, for USDG, to{" "}
-          <code>payTo</code>, with <code>amount == G</code>. The same event from
-          any other contract does not count.
+          It has an <code>Unshielded</code> log from one of Gloam&apos;s
+          vaults above, for USDG, to <code>payTo</code>, with{" "}
+          <code>amount == G</code>. The same event from any other contract
+          does not count.
         </li>
         <li>
-          It has a USDG <code>Transfer</code> from the vault to{" "}
+          It has a USDG <code>Transfer</code> from that vault to{" "}
           <code>payTo</code> of at least the price.
         </li>
         <li>The block time falls inside the quote window.</li>
@@ -409,7 +436,8 @@ export const GET = protectWithGloam({
       <pre>
         <code>{`import { createPublicClient, http, parseAbiItem, toEventSelector, pad, type Address, type Hex } from "viem";
 
-const VAULT = "0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194";
+// Gloam's vaults on Robinhood Chain (gloamCashoutVaults() in @gloamtrade/sdk)
+const VAULTS = [${CASHOUT_VAULTS.map((v) => `"${v}"`).join(", ")}];
 const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 const UNSHIELDED = toEventSelector(parseAbiItem(
   "event Unshielded(bytes32 indexed nullifier, address indexed asset, address indexed to, uint256 amount)"));
@@ -431,19 +459,20 @@ export async function verifyGloamCashout(args: {
   if (!receipt) return { ok: false, reason: "not_found" };
   if (receipt.status !== "success") return { ok: false, reason: "reverted" };
 
-  // 1. Unshielded(nullifier, USDG, payTo, G), emitted by the vault itself.
+  // 1. Unshielded(nullifier, USDG, payTo, G), emitted by one of Gloam's vaults.
   const usdgOut = receipt.logs.filter((l) => l.topics[0] === UNSHIELDED && same(l.topics[2] ?? "", word(USDG)));
-  const fromVault = usdgOut.filter((l) => same(l.address, VAULT));
+  const fromVault = usdgOut.filter((l) => VAULTS.some((v) => same(l.address, v)));
   if (!fromVault.length) return { ok: false, reason: usdgOut.length ? "not_vault" : "no_unshield" };
   const toPayee = fromVault.filter((l) => same(l.topics[3] ?? "", word(quote.payTo)));
   if (!toPayee.length) return { ok: false, reason: "wrong_payee" };
-  if (!toPayee.some((l) => BigInt(l.data) === quote.gross)) return { ok: false, reason: "wrong_amount" };
+  const exact = toPayee.filter((l) => BigInt(l.data) === quote.gross);
+  if (!exact.length) return { ok: false, reason: "wrong_amount" };
 
-  // 2. A USDG Transfer from the vault to payTo of at least the price.
-  const paid = receipt.logs.some((l) =>
+  // 2. A USDG Transfer of at least the price to payTo, from the vault that emitted that log.
+  const paid = exact.some((u) => receipt.logs.some((l) =>
     same(l.address, USDG) && l.topics[0] === TRANSFER &&
-    same(l.topics[1] ?? "", word(VAULT)) && same(l.topics[2] ?? "", word(quote.payTo)) &&
-    BigInt(l.data) >= quote.price);
+    same(l.topics[1] ?? "", word(u.address)) && same(l.topics[2] ?? "", word(quote.payTo)) &&
+    BigInt(l.data) >= quote.price));
   if (!paid) return { ok: false, reason: "short_transfer" };
 
   // 3. Mined inside the quote window.
@@ -472,8 +501,11 @@ export async function verifyGloamCashout(args: {
         as <code>apiKey</code> to the tool pack or the seller helper. Private
         payments, cash outs and sweeps then go through the partner relay, and
         deposits are attributed once they land, so the dashboard counts what
-        your kit or marketplace brings in. Partner fees are not charged yet. See
-        the <Link href="/docs/partners">Partner API</Link>.
+        your kit or marketplace brings in. To charge your own fee, your app sends
+        it as one private payment to your Gloam address before the payment and
+        relays it with <code>partnerFee</code>; the user pays it on top, and the
+        vault does not enforce it. See the{" "}
+        <Link href="/docs/partners#interface-fee">Partner API</Link>.
       </p>
 
       <h2 id="public">What is public, fees and networks</h2>
@@ -485,9 +517,9 @@ export async function verifyGloamCashout(args: {
         </li>
         <li>Deposits and private payments are free. A cash out costs {CASH_OUT_FEE_PERCENT}.</li>
         <li>
-          Mainnets: {liveMainnetNames()}, with deposit limits (50,000 of a
-          stablecoin per deposit{ELYSIUM_ENABLED ? "; 500 USDC on Elysium" : ""}
-          {BNB_ENABLED ? "; none on USDT and USDC on BNB Chain, where they have 18 decimals" : ""}).{" "}
+          Mainnets: {liveMainnetNames()}, with deposit limits set per asset by
+          each vault (none on most stablecoins today{ELYSIUM_ENABLED ? "; 500 USDC on Elysium" : ""}
+          {BNB_ENABLED ? "; on BNB Chain, USDT and USDC have 18 decimals" : ""}).{" "}
           {(() => {
             const none = [...(ELYSIUM_ENABLED && !ELYSIUM_TESTNET ? ["Elysium"] : []), ...(BNB_ENABLED ? ["BNB Chain"] : [])];
             return none.length ? `Every network but ${joinNames(none)} has a testnet` : "Every network has a testnet";
@@ -518,7 +550,8 @@ export async function verifyGloamCashout(args: {
       <p>
         Kann Audits reviewed the vault contracts (
         <Link href="/security">report, 1 November 2026</Link>) and Hey Research
-        Lab reviewed the stack. The tool pack and the seller helper are new;
+        Lab reviewed the stack.
+        {PQ_MAINNET ? " The post-quantum verifiers, the move routers and GloamProofStage came later and have had no outside review yet." : ""} The tool pack and the seller helper are new;
         read them before you trust them with money, and start on small limits.
       </p>
     </DocsLayout>

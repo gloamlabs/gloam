@@ -20,6 +20,7 @@ import {
   TIP403_POOL_SEND_MESSAGE,
   TIP403_RECEIVE_POLICY_MESSAGE,
   TIP403_RECEIVE_UNCHECKED_MESSAGE,
+  TIP1022_UNRESOLVED_MESSAGE,
   TIP403_REGISTRY,
   TEMPO_ADDRESS_REGISTRY,
   checkReceivePolicy,
@@ -35,13 +36,15 @@ import {
   type Tip403Call,
   type Tip403Reader,
 } from "../src/lib/tip403";
-import { screenTip403, setTip403ReaderFactory, tip403AssetStatus } from "../src/lib/tip403Server";
+import { screenTip403, setTip403ReaderFactory, tempoPayoutReceiver, tip403AssetStatus } from "../src/lib/tip403Server";
 import { screenAddresses } from "../src/lib/screeningServer";
 import { POST as screenPost } from "../src/app/api/screen/route";
 import { GET as policyGet } from "../src/app/api/screen/policy/route";
 import { POST as relayPost } from "../src/app/api/relay/route";
-import { RelayError, relayUnshield, screenCall } from "../src/lib/relay/server";
-import { escrowAddress } from "../src/lib/vaultSwap";
+import { RelayError, assertCashOutTargetResolved, relayUnshield, screenCall } from "../src/lib/relay/server";
+import { escrowAddress, swapRoutersOn } from "../src/lib/vaultSwap";
+import { CASH_OUT_TO_ROUTER_MESSAGE, CASH_OUT_TO_STAGE_MESSAGE, CASH_OUT_TO_VAULT_MESSAGE } from "../src/lib/cashOutTarget";
+import { PROOF_STAGE_ADDRESS } from "@gloamtrade/sdk";
 import { getNetwork } from "../src/lib/networks";
 
 let passed = 0;
@@ -83,7 +86,7 @@ type Policy =
   | { type: 2; sender: bigint; recipient: bigint; mint: bigint };
 
 /** An in-memory TIP-403 registry + TIP-20 tokens, answering readContract like the chain. */
-function fakeChain(opts: { preT2?: boolean; down?: boolean; receiveDown?: boolean; resolveDown?: boolean } = {}) {
+function fakeChain(opts: { preT2?: boolean; down?: boolean; receiveDown?: boolean; resolveDown?: boolean; masters?: Record<string, Address> } = {}) {
   const lc = (a: string) => a.toLowerCase();
   const policies = new Map<bigint, Policy>([
     // 2: allowlist with Alice, Bob and the pool.
@@ -161,6 +164,8 @@ function fakeChain(opts: { preT2?: boolean; down?: boolean; receiveDown?: boolea
       }
       if (lc(call.address) === lc(TEMPO_ADDRESS_REGISTRY) && call.functionName === "resolveRecipient") {
         if (opts.resolveDown) throw new Error("fetch failed");
+        const master = Object.entries(opts.masters ?? {}).find(([v]) => lc(v) === lc(args[0] as string))?.[1];
+        if (master) return master;
         return lc(args[0] as string) === lc(VIRTUAL) ? ALICE : args[0];
       }
       const t = tokens.get(lc(call.address));
@@ -516,6 +521,107 @@ await test("relay route on Tempo rejects a blocked recipient before any RPC call
   );
   assert.equal(res.status, 403);
   assert.deepEqual(await res.json(), { ok: false, error: SCREEN_BLOCKED_MESSAGE, code: "screened" });
+});
+
+// ---------------------------------------------------------------- Sage A3: virtual cash-out targets
+
+// TIP-1022 virtual addresses whose masters are Gloam contracts a cash out may not go to.
+const V_STAGE = "0xabcdef02fdfdfdfdfdfdfdfdfdfd000000000001" as Address;
+const V_POOL = "0xabcdef03fdfdfdfdfdfdfdfdfdfd000000000002" as Address;
+const V_ROUTER = "0xabcdef04fdfdfdfdfdfdfdfdfdfd000000000003" as Address;
+// Tempo mainnet lists a swap router whatever the build's flags (the testnet may list none).
+const TEMPO_MAIN = getNetwork("tempo-mainnet");
+const TEMPO_ROUTER = swapRoutersOn(TEMPO_MAIN.chainId)[0]!.address as Address;
+const masters = { [V_STAGE]: PROOF_STAGE_ADDRESS, [V_POOL]: POOL, [V_ROUTER]: TEMPO_ROUTER } as Record<string, Address>;
+const refused = (needle: string) => (e: RelayError) => e.code === "vault_recipient" && e.status === 400 && e.message.includes(needle);
+
+await test("A3 relay: a literal stage, vault or router address is refused as before", async () => {
+  await assert.rejects(assertCashOutTargetResolved(TEMPO, PROOF_STAGE_ADDRESS), refused(CASH_OUT_TO_STAGE_MESSAGE));
+  await assert.rejects(assertCashOutTargetResolved(TEMPO, POOL), refused(CASH_OUT_TO_VAULT_MESSAGE));
+  await assert.rejects(assertCashOutTargetResolved(TEMPO_MAIN, TEMPO_ROUTER), refused(CASH_OUT_TO_ROUTER_MESSAGE));
+  await assert.rejects(
+    relayUnshield(TEMPO, { proof: PROOF, root: H32, nullifier: H32, asset: ALLOW_T, to: PROOF_STAGE_ADDRESS, amount: "1" }),
+    refused(CASH_OUT_TO_STAGE_MESSAGE)
+  );
+});
+
+await test("A3 relay: a Tempo virtual address that forwards to the stage, the vault or a router is refused", async () => {
+  const chain = fakeChain({ masters });
+  setTip403ReaderFactory(() => chain.reader);
+  try {
+    await assert.rejects(assertCashOutTargetResolved(TEMPO, V_STAGE), refused("GloamProofStage, which passes on any call"));
+    await assert.rejects(assertCashOutTargetResolved(TEMPO, V_STAGE), refused(`forwards everything to ${PROOF_STAGE_ADDRESS}`));
+    await assert.rejects(assertCashOutTargetResolved(TEMPO, V_POOL), refused("That one is the vault itself"));
+    await assert.rejects(assertCashOutTargetResolved(TEMPO_MAIN, V_ROUTER), refused("That one is Gloam's swap router"));
+    // the relay's cash out stops there, before the screen or any send
+    await assert.rejects(
+      relayUnshield(TEMPO, { proof: PROOF, root: H32, nullifier: H32, asset: ALLOW_T, to: V_STAGE, amount: "1" }),
+      refused("GloamProofStage")
+    );
+    // the route answers the same, as a plain 400
+    const res = await relayPost(
+      req("http://localhost/api/relay", { chainId: TEMPO.chainId, action: "unshield", proof: PROOF, root: H32, nullifier: H32, asset: ALLOW_T, to: V_POOL, amount: "1" })
+    );
+    assert.equal(res.status, 400);
+    const j = await res.json();
+    assert.equal(j.code, "vault_recipient");
+    assert.match(j.error, /forwards everything to/);
+    // and so does the screen the app asks before proving
+    // (a blocklist token, so the issuer lets the address through and the target check is what stops it)
+    const v = await screenTip403([ALICE, V_STAGE], { chainId: TEMPO.chainId, asset: BLOCK_T, flow: "cashout" });
+    assert.equal(v.allowed, false);
+    if (!v.allowed) {
+      assert.equal(v.reason, "target");
+      assert.match(v.message, /GloamProofStage/);
+    }
+    const viaApi = await screenPost(req("http://localhost/api/screen", { addresses: [V_POOL], chainId: TEMPO.chainId, asset: BLOCK_T, flow: "cashout" }));
+    const aj = await viaApi.json();
+    assert.equal(aj.allowed, false);
+    assert.equal(aj.scope, "asset");
+    assert.match(aj.message, /That one is the vault itself/);
+  } finally {
+    setTip403ReaderFactory((chainId) => (chainId === TEMPO.chainId ? fake.reader : null));
+  }
+});
+
+await test("A3 relay: a Tempo virtual address that forwards to a wallet is allowed, and resolves to it", async () => {
+  const chain = fakeChain({ masters });
+  setTip403ReaderFactory(() => chain.reader);
+  try {
+    await assertCashOutTargetResolved(TEMPO, VIRTUAL);
+    assert.equal(await tempoPayoutReceiver(TEMPO, VIRTUAL), ALICE);
+    assert.equal(await tempoPayoutReceiver(TEMPO, ALICE), ALICE, "a plain address is not read");
+    assert.deepEqual(await screenTip403([VIRTUAL], { chainId: TEMPO.chainId, asset: ALLOW_T, flow: "cashout" }), { allowed: true });
+    await screenCall({ kind: "unshield", args: [PROOF, H32, H32, ALLOW_T, VIRTUAL, 1n] } as never, TEMPO);
+    // on another chain the same bytes are just an address: nothing is read
+    const calls = chain.calls.length;
+    await assertCashOutTargetResolved(RH, V_STAGE);
+    assert.equal(chain.calls.length, calls);
+  } finally {
+    setTip403ReaderFactory((chainId) => (chainId === TEMPO.chainId ? fake.reader : null));
+  }
+});
+
+await test("A3 relay: when the master can't be read, nothing is sent and it can be tried again", async () => {
+  const lost = fakeChain({ resolveDown: true });
+  setTip403ReaderFactory(() => lost.reader);
+  const unread = (e: RelayError) => e.message === TIP1022_UNRESOLVED_MESSAGE && e.code === "check_failed" && e.status === 503;
+  try {
+    await assert.rejects(assertCashOutTargetResolved(TEMPO, VIRTUAL), unread);
+    await assert.rejects(screenCall({ kind: "unshield", args: [PROOF, H32, H32, BLOCK_T, VIRTUAL, 1n] } as never, TEMPO), unread);
+    assert.deepEqual(await screenTip403([VIRTUAL], { chainId: TEMPO.chainId, asset: BLOCK_T, flow: "cashout" }), {
+      allowed: false,
+      reason: "unchecked",
+      message: TIP1022_UNRESOLVED_MESSAGE,
+    });
+    // a plain address needs no read, so it still goes
+    await assertCashOutTargetResolved(TEMPO, ALICE);
+    // no reader at all for Tempo: closed too
+    setTip403ReaderFactory(() => null);
+    await assert.rejects(assertCashOutTargetResolved(TEMPO, VIRTUAL), unread);
+  } finally {
+    setTip403ReaderFactory((chainId) => (chainId === TEMPO.chainId ? fake.reader : null));
+  }
 });
 
 setTip403ReaderFactory(null);

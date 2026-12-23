@@ -1,5 +1,7 @@
 import { ELYSIUM, ELYSIUM_LIVE_SINCE } from "./elysium";
 import { BNB, BNB_LIVE_SINCE } from "./bnb";
+import { ARC, ARC_LIVE_SINCE } from "./arc";
+import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "./arbitrum";
 
 /**
  * Mainnet: the pools and the launch time.
@@ -103,6 +105,10 @@ export const MAINNET_CHAINS: readonly { chainId: number; name: string; liveSince
   ...(ELYSIUM ? [{ chainId: ELYSIUM.chainId, name: "Elysium", liveSince: ELYSIUM_LIVE_SINCE }] : []),
   // BNB Chain, only while NEXT_PUBLIC_BNB_ENABLED is on and its pool is in (lib/bnb.ts).
   ...(BNB ? [{ chainId: BNB.chainId, name: "BNB Chain", liveSince: BNB_LIVE_SINCE }] : []),
+  // Arc, only while NEXT_PUBLIC_ARC_ENABLED is on and its pool is in (lib/arc.ts).
+  ...(ARC ? [{ chainId: ARC.chainId, name: "Arc", liveSince: ARC_LIVE_SINCE }] : []),
+  // Arbitrum One, only while NEXT_PUBLIC_ARBITRUM_ENABLED is on and its pool is in (lib/arbitrum.ts).
+  ...(ARBITRUM ? [{ chainId: ARBITRUM.chainId, name: "Arbitrum One", liveSince: ARBITRUM_LIVE_SINCE }] : []),
 ];
 
 /** A MAINNET_CHAINS entry's pool: MAINNET_POOLS, or Elysium's from lib/elysium.ts. */
@@ -113,6 +119,8 @@ export function mainnetChainPool(chainId: number): MainnetPool | null {
 function chainPool(chainId: number): MainnetPool | null {
   if (ELYSIUM && chainId === ELYSIUM.chainId) return { pool: ELYSIUM.pool, deployBlock: ELYSIUM.deployBlock };
   if (BNB && chainId === BNB.chainId) return { pool: BNB.pool, deployBlock: BNB.deployBlock };
+  if (ARC && chainId === ARC.chainId) return { pool: ARC.pool, deployBlock: ARC.deployBlock };
+  if (ARBITRUM && chainId === ARBITRUM.chainId) return { pool: ARBITRUM.pool, deployBlock: ARBITRUM.deployBlock };
   return chainId in MAINNET_POOLS ? mainnetPool(chainId as MainnetChainId) : null;
 }
 
@@ -142,7 +150,11 @@ export function liveMainnetCount(): number {
 
 /** The same count as a word for copy: "four mainnets", "one mainnet". */
 export function liveMainnetCountWords(): string {
-  const n = liveMainnetCount();
+  return mainnetsInWords(liveMainnetCount());
+}
+
+/** Any count of mainnets as words for copy: "eight mainnets", "one mainnet". */
+export function mainnetsInWords(n: number): string {
   return `${COUNT_WORDS[n] ?? String(n)} ${n === 1 ? "mainnet" : "mainnets"}`;
 }
 

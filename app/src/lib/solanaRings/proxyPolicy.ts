@@ -9,13 +9,22 @@
  * registry tag), which a sync needs to name an asset it has not seen. Any other
  * program scan is refused.
  *
+ * sendTransaction and simulateTransaction pass only for a Gloam transaction:
+ * base64, and calling the Rings pool or the user registry at its top level
+ * (ringsTxAllowed), or a public send from a wallet in its one strict shape
+ * (publicSend isPublicSendWire: one signer, one transfer of SOL or a listed
+ * token, nothing else). Without that the proxy would send anyone's transaction
+ * on Gloam's Helius key, whose send allowance is small (17 December sweep).
+ *
  * /api/solana/spr/<path>: Helius's /v1/spr namespace, which serves the Rings
  * indexer (POST /<method>) and the prover (/prove/<key>, its /status and
  * /indexed routes, /attestation, /proving-keys, /health). The SDK encrypts every prover
  * request to the attested enclave (Spr-Tee headers), so the proxy only ever
  * carries ciphertext there; it forwards those headers untouched.
  */
+import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import type { RingsNetwork } from "./config";
+import { isPublicSendBase64 } from "./publicSend";
 
 /** Solana RPC methods the proxy forwards. */
 const RPC_METHODS: ReadonlySet<string> = new Set([
@@ -70,9 +79,64 @@ function assetRegistryScan(params: unknown): boolean {
   );
 }
 
-/** Whether one JSON-RPC call may go to Helius. */
+const USER_REGISTRY = "regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ";
+
+/**
+ * The programs a transaction sent or simulated through the proxy must call at
+ * its top level, one of them at least. The Rings pool: a wallet's own add (its
+ * first send), and the payments, cash outs, merges and adds the relay sent,
+ * which the page and the SDK send again while they wait. The user registry: a
+ * registration the relay sent, sent again the same way. Other programs may sit
+ * beside them (compute budget, a token account, a wallet's own checks); a
+ * transaction that calls neither is someone else's.
+ */
+export const RINGS_TX_PROGRAMS: ReadonlySet<string> = new Set([SHIELDED_POOL, USER_REGISTRY]);
+
+/** The methods that carry a signed transaction. */
+export const RINGS_TX_METHODS: ReadonlySet<string> = new Set(["sendTransaction", "simulateTransaction"]);
+
+/** The programs one serialized transaction (base64) calls at its top level, or null when it can't be read. */
+export function topLevelPrograms(base64: string): string[] | null {
+  try {
+    const tx = getTransactionDecoder().decode(getBase64Encoder().encode(base64));
+    const m = getCompiledTransactionMessageDecoder().decode(tx.messageBytes) as {
+      staticAccounts: readonly string[];
+      instructions?: readonly { programAddressIndex: number }[];
+      instructionHeaders?: readonly { programAccountIndex: number }[];
+    };
+    // a program is always a static account: lookup tables can't name one
+    const at = m.instructionHeaders ? m.instructionHeaders.map((h) => h.programAccountIndex) : (m.instructions ?? []).map((i) => i.programAddressIndex);
+    const out: string[] = [];
+    for (const i of at) {
+      const program = m.staticAccounts[i];
+      if (!program) return null;
+      out.push(program);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a sendTransaction or simulateTransaction call carries a Gloam
+ * transaction: base64, as the app and the SDK send one, and calling a program
+ * in RINGS_TX_PROGRAMS, or a public send from a wallet in its one shape
+ * (Send from your wallet: publicSend isPublicSendWire).
+ */
+export function ringsTxAllowed(params: unknown): boolean {
+  if (!Array.isArray(params) || typeof params[0] !== "string") return false;
+  const opts = params[1] as { encoding?: unknown } | undefined;
+  if (!opts || typeof opts !== "object" || opts.encoding !== "base64") return false;
+  const programs = topLevelPrograms(params[0]);
+  if (programs === null) return false;
+  return programs.some((p) => RINGS_TX_PROGRAMS.has(p)) || isPublicSendBase64(params[0]);
+}
+
+/** Whether one JSON-RPC call may go to Helius (or, for a repeat send, to the public RPC). */
 export function ringsRpcCallAllowed(call: { method?: unknown; params?: unknown }, network: RingsNetwork): boolean {
   if (call.method === "getProgramAccounts") return assetRegistryScan(call.params);
+  if (typeof call.method === "string" && RINGS_TX_METHODS.has(call.method)) return ringsTxAllowed(call.params);
   return ringsRpcMethodAllowed(call.method, network);
 }
 

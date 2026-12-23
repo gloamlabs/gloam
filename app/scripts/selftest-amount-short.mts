@@ -152,11 +152,14 @@ test("success dialogs show two places", () => {
   assert.match(send, /setSentAmount\(displayAmount\(value, decimals\)\);/);
 });
 
-test("the fee and You get lines show two places; Max and the claim code's share text keep every unit", () => {
+test("the fee and You get lines: two places for a stablecoin, up to six for ETH on Cash out; Max and the claim code's share text keep every unit", () => {
   assert.match(move, /const maxEth = selected\s*\?\s*formatUnits\(BigInt\(selected\.amountWei\), assetDecimals\(selected\.asset\)\)/);
   assert.match(move, /onMax=\{\(\) => setSendAmount\(maxEth\)\}/);
   assert.match(move, /fee: \$\{formatAssetLabel\(cashOutFee, selected\.asset\)\}/);
+  // You get on Cash out, its fee and the receipt: two places like every shown amount (agreed 15 Dec 2026), the dollar value beside it
   assert.match(move, /\{formatAssetAmount\(cashOutAmount - outFee, selected\.asset\)\}/);
+  assert.match(move, /\{formatAssetAmount\(cashedOut\.amount, cashedOut\.asset\)\} \{assetLabel\(cashedOut\.asset\)\}/);
+  assert.doesNotMatch(move, /cashOutAmountText/);
   assert.match(move, /exact: `\$\{formatAssetAmountExact\(w\.paymentNote\.amountWei, w\.paymentNote\.asset\)\} \$\{assetLabel\(w\.paymentNote\.asset\)\}`/);
   assert.match(move, /shareLabel=\{shareAmountLabel\?\.exact\}/);
 });
@@ -198,10 +201,11 @@ test("a typed amount: partial, the whole balance, too much or not a number", () 
   }
 });
 
-test("MoveView: the field shows real text, its placeholder is a muted 0, and empty never cashes out the whole balance", () => {
+test("MoveView: the field shows real text, its placeholder is a muted 0.00, and empty never cashes out the whole balance", () => {
   const input = move.slice(move.indexOf('id="cashout-amt"'), move.indexOf("/>", move.indexOf('id="cashout-amt"')));
   assert.match(input, /value=\{cashOutText\}/);
-  assert.match(input, /placeholder="0"/);
+  assert.match(input, /placeholder="0\.00"/);
+  assert.match(input, /gl-amount-input/, "it reads as a field: underline, caret, card focus");
   assert.match(input, /placeholder:text-faint/);
   assert.ok(!/placeholder:text-foreground/.test(input));
   assert.ok(!/placeholder=\{maxEth\}/.test(move));
@@ -232,7 +236,7 @@ test("To is your own Gloam address: allowed, one quiet line, no warning", () => 
     OWN_GLOAM_ADDRESS_NOTE,
     "This is your own Gloam address. The money stays yours in a fresh note, which no longer links back to your deposit."
   );
-  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isValidReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
+  assert.match(move, /const payingSelf = payStyle === "direct" && !payToWallet && isPayableReceiveTag\(payTag\) && isOwnGloamAddress\(payTag, myIdentity\?\.tag\);/);
   const line = move.slice(move.indexOf("{payingSelf && ("), move.indexOf("{OWN_GLOAM_ADDRESS_NOTE}"));
   assert.match(line, /text-mute/);
   assert.ok(!/text-warn|text-danger|role="alert"/.test(line), "no warning colour");

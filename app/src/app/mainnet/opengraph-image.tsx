@@ -12,8 +12,9 @@ const asset = (f: string) => join(process.cwd(), "src/assets/og", f);
 
 /** One line under the title: with four or five mainnets in it runs long, so it steps down a size (two with Elysium) instead of wrapping under the etching. */
 const LINE = `Private payments on ${liveMainnetNames()}`;
-// With six mainnets (Elysium and BNB Chain both on) it steps down once more.
-const LINE_SIZE = LINE.length > 76 ? 25 : LINE.length > 64 ? 28 : LINE.length > 48 ? 32 : 38;
+// With six mainnets (Elysium and BNB Chain both on) it steps down once more, with seven (Arc too) once again,
+// and with eight (Arbitrum One too, 100 characters) once more, to fit the 1,056 px between the margins.
+const LINE_SIZE = LINE.length > 92 ? 20 : LINE.length > 82 ? 23 : LINE.length > 76 ? 25 : LINE.length > 64 ? 28 : LINE.length > 48 ? 32 : 38;
 
 /** Mainnet share card: the home card, saying mainnet is live and on which chains. */
 export default async function OpenGraphImage() {

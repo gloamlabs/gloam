@@ -21,7 +21,7 @@
 
 import type { Address, Hex, PublicClient } from "viem";
 import { HASH_SCHEME, shieldPoolAbi } from "./shield";
-import { getActiveNetwork, type GloamNetwork } from "./networks";
+import { getActiveNetwork, getNetwork, type GloamNetwork } from "./networks";
 import { IncrementalMerkleTree } from "./merkle";
 import { IncrementalMerkleTreePoseidon } from "./merklePoseidon";
 import type { MerklePath } from "./merkle";
@@ -189,7 +189,9 @@ async function fetchLeafSnapshot(net: GloamNetwork, pool: Address): Promise<Pool
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), SNAPSHOT_TIMEOUT_MS);
   try {
-    const res = await fetch(`/api/vault-leaves?network=${net.key}`, {
+    // a network's old vault (lib/pqVaults) has its own list
+    const old = getNetwork(net.key).legacyVault?.pool.toLowerCase() === pool.toLowerCase();
+    const res = await fetch(`/api/vault-leaves?network=${net.key}${old ? "&vault=old" : ""}`, {
       signal: ctrl.signal,
       credentials: "omit",
       headers: { Accept: "application/json" },
@@ -280,16 +282,22 @@ async function knownAndCurrent(client: PublicClient, pool: Address, tree: Synced
  * Inserts after `from - 1` up to the chain head, in one read where the node
  * allows it. If it does not (the gap is wider than one read, or `from` is past
  * this node's head), walk to the head block number read at the start of sync.
+ * With `numbered` (BNB Chain, whose proxy takes vault reads only between
+ * numbered blocks: lib/rpcProxyServer bnbLogReadProblem) the read ends at that
+ * head block instead of "latest".
  */
 async function readTail(
   client: PublicClient,
   pool: Address,
   from: bigint,
   tuning: WalkTuning,
-  latest: Promise<bigint>
+  latest: Promise<bigint>,
+  numbered = false
 ): Promise<RawInsert[]> {
   try {
-    const logs = await client.getLogs({ address: pool, fromBlock: from, toBlock: "latest" });
+    const to = numbered ? await latest : "latest";
+    if (to !== "latest" && from > to) return [];
+    const logs = await client.getLogs({ address: pool, fromBlock: from, toBlock: to });
     return sortInserts(decodeInserts(logs));
   } catch {
     const head = await latest;
@@ -310,12 +318,13 @@ async function fromBase(
   pool: Address,
   base: PoolLogCache,
   tuning: WalkTuning,
-  latest: Promise<bigint>
+  latest: Promise<bigint>,
+  numbered = false
 ): Promise<{ tree: SyncedTree; cache: PoolLogCache } | null> {
   const baseTo = BigInt(base.toBlock);
   const prefix = base.items.filter((r) => BigInt(r.bn) <= baseTo);
   const baseRootP = rootAt(client, pool, baseTo);
-  const tailP = readTail(client, pool, baseTo + 1n, tuning, latest);
+  const tailP = readTail(client, pool, baseTo + 1n, tuning, latest, numbered);
   warmPoseidonSoon();
   const tail = await tailP;
   const items = prefix.concat(tail);
@@ -372,7 +381,7 @@ async function syncOnce(
   for (const src of sources) {
     const base = await src.load();
     if (!base) continue;
-    const done = await fromBase(client, pool, base, tuning, latest).catch(() => undefined);
+    const done = await fromBase(client, pool, base, tuning, latest, Boolean(net.logCanary)).catch(() => undefined);
     if (done) {
       memCache.set(key, done.cache);
       writePersisted(key, done.cache);
@@ -395,6 +404,20 @@ async function syncOnce(
   memCache.set(key, cache);
   writePersisted(key, cache);
   return tree;
+}
+
+/**
+ * The root of the tree `items` build, and the root after their first
+ * `checkpointAt` leaves: for checking another copy of the vault's inserts
+ * against the pool the way a saved leaf list is checked here
+ * (lib/walletScanSource, the server's copy of the vault's history).
+ */
+export async function rootsOfInserts(
+  items: RawInsert[],
+  checkpointAt = -1
+): Promise<{ root: Hex; checkpointRoot: Hex | null; leafCount: number }> {
+  const { tree, checkpointRoot } = await buildTree(items, checkpointAt);
+  return { root: tree.root, checkpointRoot, leafCount: tree.leafCount };
 }
 
 /**

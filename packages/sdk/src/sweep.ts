@@ -22,7 +22,7 @@ import type { PoseidonMerklePath } from "./merkle.js";
 import { noteNullifierPoseidon } from "./note.js";
 import { fieldToHex, hexToField } from "./poseidon.js";
 import type { Prover } from "./prove.js";
-import type { ReceiveKey, ReceiveKeyJwk } from "./receiveTag.js";
+import { isOwnReceiveTag, type ReceiveKey, type ReceiveKeyJwk } from "./receiveTag.js";
 import { GloamRelayError, RELAY_MAYBE_SENT, relayIntent, type RelayOptions } from "./relay.js";
 import { createTreeSync, type TreeSync, type TreeSyncParams } from "./sync.js";
 import type { NoteExport } from "./witness.js";
@@ -294,6 +294,7 @@ export async function sweepReceivedNote(params: SweepParams): Promise<SweepResul
     secretHex: note.secret,
     amountInWei: amount,
     amountPayWei: amount,
+    toSelf: true,
     asset: note.asset,
     path,
     prove: params.prove,
@@ -384,6 +385,16 @@ export interface SettleParams {
    * A binding that is there and wrong is refused either way.
    */
   allowUnbound?: boolean;
+  /**
+   * Take a v1 binding (payers before 17 December 2026), which names neither the
+   * resource nor the price nor a time, so a payment made for another resource of this
+   * seller passes too. Off by default.
+   */
+  allowV1Binding?: boolean;
+  /** The seller's clock in milliseconds, for the payment's age. Default Date.now(). */
+  now?: number;
+  /** Clock skew allowed either way, in seconds. Default GLOAM_X402_CLOCK_SKEW_SECONDS (60). */
+  clockSkewSeconds?: number;
 }
 
 export interface SettleResult {
@@ -418,7 +429,7 @@ export async function settleGloamPayment(params: SettleParams): Promise<SettleRe
   });
 
   const key = params.receiveKey;
-  if (key && "tag" in key && key.tag && key.tag.trim() !== String(req.payTo).trim()) {
+  if (key && "tag" in key && key.tag && !isOwnReceiveTag(String(req.payTo), key)) {
     return reject("These requirements ask for payment to a different receive tag than this key.");
   }
   let note: NoteExport;
@@ -430,7 +441,16 @@ export async function settleGloamPayment(params: SettleParams): Promise<SettleRe
   const verify = verifyGloamPayment({ requirements: req, payload, note });
   if (!verify.ok) return reject(verify.reason ?? "payment did not verify", verify);
   // made as this payment, by its payer: not a sealed ticket copied from the payment board
-  const unbound = await checkGloamPaymentBinding({ requirements: req, payload, note, allowUnbound: params.allowUnbound });
+  // made for this resource at this price, and presented within its window
+  const unbound = await checkGloamPaymentBinding({
+    requirements: req,
+    payload,
+    note,
+    allowUnbound: params.allowUnbound,
+    allowV1Binding: params.allowV1Binding,
+    now: params.now,
+    clockSkewSeconds: params.clockSkewSeconds,
+  });
   if (unbound) return reject(unbound, verify);
 
   const sweep = await sweepReceivedNote({

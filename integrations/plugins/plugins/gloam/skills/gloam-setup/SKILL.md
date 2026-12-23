@@ -14,7 +14,7 @@ To execute it needs a key, a note-store key and limits, all read from `~/.gloam/
 600), never from the plugin config or the chat.
 
 First ask whether the user wants **mainnet** (`tempo-mainnet`, `robinhood-mainnet`,
-`base-mainnet`, `ethereum-mainnet` or `elysium-mainnet`) or the **testnet** (`tempo`, `robinhood`, `base` or
+`base-mainnet`, `ethereum-mainnet`, `elysium-mainnet` or `bnb-mainnet`) or the **testnet** (`tempo`, `robinhood`, `base` or
 `ethereum`).
 Suggest practicing on testnet first if they are new to it. `GLOAM_NETWORK` in the settings file sets
 the default network; unset, it is the Robinhood Chain testnet.
@@ -41,7 +41,7 @@ leaves the owner.
 2. Run, with their values:
 
    ```bash
-   npx -y @gloamtrade/mcp@0.12.1 authorize-access-key --network tempo-mainnet --owner <their address> --generate --limit 10 --period 1d --expires 30d
+   npx -y @gloamtrade/mcp@0.18.0 authorize-access-key --network tempo-mainnet --owner <their address> --generate --limit 10 --period 1d --expires 30d
    ```
 
    This makes the agent key, saves it to `~/.gloam/agent.env` with a note-store key and matching
@@ -58,7 +58,7 @@ leaves the owner.
 5. When the user says it is sent, check it (read-only):
 
    ```bash
-   npx -y @gloamtrade/mcp@0.12.1 authorize-access-key --check --network tempo-mainnet --owner <their address>
+   npx -y @gloamtrade/mcp@0.18.0 authorize-access-key --check --network tempo-mainnet --owner <their address>
    ```
 
    Relay every warning. Ready means authorized, limited, scoped and no standing pool allowance.

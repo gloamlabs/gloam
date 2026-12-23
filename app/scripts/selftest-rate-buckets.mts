@@ -122,7 +122,8 @@ await test("shared counts: neither the IP nor the scope is in a key in the clear
   assert.equal(new Set(keys).size, 3, "one key per IP group and code");
   for (const key of keys) {
     assert.ok(key.startsWith("gloam:mcp:rl:partner-reg-code:"), key);
-    assert.ok(!/2001|db8|203\.0\.113|zz-code-zz/.test(key), key);
+    // whole pieces of the address: "db8" or "2001" alone turn up in a random hex name by chance
+    assert.ok(!/2001:0?db8|20010db8|db8:7|203\.0\.113|cb0071|zz-code-zz/.test(key), key);
   }
   delete env.UPSTASH_REDIS_REST_URL;
   delete env.UPSTASH_REDIS_REST_TOKEN;
@@ -157,10 +158,20 @@ await test("swap prices: the bridge panel and the MCP's private swap quote count
     new Request("https://gloam.trade/api/bridge/quote", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.50" },
-      body: JSON.stringify({ chainId: swapChain }),
+      body: JSON.stringify({ network: "robinhood-mainnet", chainId: swapChain }),
     }),
   );
   assert.deepEqual(sharedBuckets(from), ["bridge-swap-quote"]);
+  // The looser swap bucket only for the network's own swap source (#484): a bare chain id counts as a bridge.
+  from = cmds.length;
+  await quote.POST(
+    new Request("https://gloam.trade/api/bridge/quote", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.50" },
+      body: JSON.stringify({ chainId: swapChain }),
+    }),
+  );
+  assert.deepEqual(sharedBuckets(from), ["bridge-quote"], "a chain id with no network takes the bridge bucket");
   from = cmds.length;
   await quote.POST(
     new Request("https://gloam.trade/api/bridge/quote", {

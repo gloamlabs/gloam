@@ -1,39 +1,44 @@
 # @gloamtrade/mcp
 
-Private stablecoin payments for AI agents on Tempo, Robinhood Chain, Base and Ethereum, powered by [`@gloamtrade/sdk`](../packages/sdk). The agent pays x402 and MPP resources, holds a shielded balance and gets paid, within spending limits it cannot lift: off-chain limits this server checks, and on Tempo an access key whose cap the protocol enforces.
+Private stablecoin payments for AI agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium and BNB Chain, powered by [`@gloamtrade/sdk`](../packages/sdk). The agent pays x402 and MPP resources, holds a shielded balance and gets paid, within spending limits it cannot lift: off-chain limits this server checks, and on Tempo an access key whose cap the protocol enforces.
 
-Live on mainnet on Tempo (`4217`) and Robinhood Chain (`4663`) since 21 October 2026, and on Base (`8453`) and Ethereum (`1`) since 26 October 2026 (from 0.6.1), and on Elysium (`99901`) since 9 November 2026 (`elysium-mainnet`, USDC only, gas in HYPE; from 0.9.0). Robinhood gives agents an MCP server for **public** trading. Gloam gives them one for **private** payments, so who an agent pays, and how much, stays off the public chain.
+Live on mainnet on Tempo (`4217`) and Robinhood Chain (`4663`) since 21 October 2026, and on Base (`8453`) and Ethereum (`1`) since 26 October 2026 (from 0.6.1), and on Elysium (`99901`) since 9 November 2026 (`elysium-mainnet`, USDC only, gas in HYPE; from 0.9.0), and on BNB Chain (`56`) since 19 November 2026 (from 0.10.0). Since 9 December 2026 each of these mainnets has a new vault that checks post-quantum proofs (hash-based, no trusted setup); from 0.14.1 deposits and new notes go there, and `gloam_move_to_new_vault` moves notes across from the original vault. Robinhood gives agents an MCP server for **public** trading. Gloam gives them one for **private** payments, so who an agent pays, and how much, stays off the public chain.
 
 ## Mainnet or testnet
 
 Every tool that touches a chain takes a `network`:
 
-| `network` | What it is | Assets | Keys |
+| `network` | What it is | Assets | Proofs |
 | --- | --- | --- | --- |
-| `tempo-mainnet` | Tempo mainnet | USDC.e, pathUSD, USDT0, OUSD | Final ceremony keys |
-| `robinhood-mainnet` | Robinhood Chain mainnet | USDG, GLOAM, PONS, CASHCAT, ETH, AI, ORBIO | Final ceremony keys |
-| `base-mainnet` | Base mainnet | USDC, EURC, USDT, ETH | Final ceremony keys |
-| `ethereum-mainnet` | Ethereum mainnet | USDC, USDT, USDG, PYUSD, EURC, ETH | Final ceremony keys |
-| `tempo` | Tempo testnet (Moderato) | PathUSD and other test stablecoins | Dev keys |
-| `robinhood` | Robinhood Chain testnet | Test ETH, test USDG | Dev keys |
-| `base` | Base Sepolia | Test USDC, EURC, ETH | Final ceremony keys |
-| `ethereum` | Ethereum Sepolia | Test USDC, USDG, PYUSD, EURC, ETH | Final ceremony keys |
+| `tempo-mainnet` | Tempo mainnet | USDC.e, pathUSD, USDT0, OUSD | Post-quantum |
+| `robinhood-mainnet` | Robinhood Chain mainnet | USDG, GLOAM, ETH (AI, ORBIO, PONS and CASHCAT no longer take new deposits; a note held in one still sends, cashes out and swaps out) | Post-quantum |
+| `base-mainnet` | Base mainnet | USDC, EURC, USDT, ETH | Post-quantum |
+| `ethereum-mainnet` | Ethereum mainnet | USDC, USDT, USDG, PYUSD, EURC, ETH | Post-quantum |
+| `elysium-mainnet` | Elysium mainnet | USDC | Post-quantum |
+| `bnb-mainnet` | BNB Chain mainnet | USDT, USDC, BNB, BDX | Post-quantum |
+| `tempo` | Tempo testnet (Moderato) | PathUSD and other test stablecoins | Groth16, dev keys |
+| `robinhood` | Robinhood Chain testnet | Test ETH, test USDG | Groth16, dev keys |
+| `base` | Base Sepolia | Test USDC, EURC, ETH | Post-quantum |
+| `ethereum` | Ethereum Sepolia | Test USDC, USDG, PYUSD, EURC, ETH | Groth16, final keys |
+
+Notes made in a mainnet's original vault before 9 December 2026 still prove with Groth16 and the trusted setup's final keys, there, until they move.
 
 `GLOAM_NETWORK` sets the network a tool uses when the agent names none. Unset, it is `robinhood` (testnet), as in earlier versions, so an existing setup never moves to mainnet by itself. For mainnet, set `GLOAM_NETWORK=tempo-mainnet` (or `robinhood-mainnet`, `base-mainnet` or `ethereum-mainnet`) and give the agent mainnet limits (see [Mainnet assets in limits](#mainnet-assets-in-limits)). A price an agent pays names its own network, and the server pays there only if that network is one it has a pool for.
 
 On mainnet:
 
-- **Payments, swaps, deposit limits.** On the mainnet pools this server makes deposits, private payments and sweeps, and private swaps on the mainnets with a swap router (see [Private swaps](#private-swaps)). A deposit is at most 50,000 of a stablecoin (20 ETH on Base and Ethereum, 11 ETH on Robinhood Chain, 2,500,000 GLOAM, 500 USDC on Elysium), checked before anything is proved; private payments are never limited.
+- **Payments, deposit limits.** On the mainnet pools this server makes deposits, private payments and sweeps. Private swaps run on Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain mainnet through the post-quantum swap routers, from 0.16.0 (BNB Chain from 0.16.1; see [Private swaps](#private-swaps)). A deposit is checked against the vault's live deposit limit before anything is proved (on 10 December 2026: no limit on the stablecoins on Tempo, Base, Ethereum, BNB Chain and Robinhood Chain; 11 ETH per deposit on Robinhood Chain, 500 USDC on Elysium); private payments are never limited.
 - **Fees.** Deposits and private payments are free. Cashing out costs 0.5% (this server does not cash out; use the Gloam app or the SDK).
-- **Final keys.** Proofs for mainnet use the final keys of the 13-contributor trusted setup, downloaded from `https://www.gloam.trade/circuits/final` and checked against the SHA-256 the SDK pins. Testnet proofs use the dev keys. The two are cached apart.
-- **Review status.** The contracts and circuits were reviewed internally before launch with no Critical or High findings open, and an independent review on 23 October found no new exploitable contract flaw (fixes in the app areas it named were merged by 24 October). Kann Audits reviewed the vault contracts (report, 1 November 2026: [gloam.trade/security](https://gloam.trade/security)) and found no Critical, High or Medium issues; the routers, circuits, app, relay, this server and the SDK were not part of it. The mainnet pools are new, so the crowd of notes to hide among is small at first.
+- **Post-quantum proofs.** On a mainnet that moved, deposits, payments and sweeps prove with pq-core's hash-based prover, which needs no trusted setup and no proving keys. Its files (`pq/pq_prover.wasm` and each circuit's `.pqc` blob) download once into the artifacts cache and are checked against the SHA-256 the SDK pins. A payment or sweep proof is about 152 KB, too large for one transaction on most chains, so it goes in parts through `GloamProofStage` (from 0.15.0, from the agent's wallet too).
+- **Final keys.** Notes still in an original vault, Ethereum Sepolia and shareable proofs use the final keys of the 13-contributor trusted setup, downloaded from `https://www.gloam.trade/circuits/final` and checked against the SHA-256 the SDK pins. The Robinhood Chain and Tempo testnets use the dev keys. Each set is cached apart.
+- **Review status.** The contracts and circuits were reviewed internally before launch with no Critical or High findings open, and an independent review on 23 October found no new exploitable contract flaw (fixes in the app areas it named were merged by 24 October). Kann Audits reviewed the original vault contracts (report, 1 November 2026: [gloam.trade/security](https://gloam.trade/security)) and found no Critical, High or Medium issues; the routers, circuits, app, relay, this server and the SDK were not part of it. The post-quantum vaults run the same vault code; their verifiers, the move routers and `GloamProofStage` have had no outside review. The mainnet pools are new, so the crowd of notes to hide among is small at first.
 - **Pools come with the version.** A mainnet appears here once the SDK this package ships with has its pool. If `GLOAM_NETWORK` names a mainnet this version lacks, the server stops at startup and says so.
 - **Your own RPC.** `GLOAM_RPC_URL_4217`, `GLOAM_RPC_URL_4663`, `GLOAM_RPC_URL_8453` and `GLOAM_RPC_URL_1` point Tempo, Robinhood Chain, Base and Ethereum mainnet at another RPC (any chain id works the same way).
 
-**Base.** `GLOAM_NETWORK=base-mainnet` runs on Base mainnet (`8453`: USDC, EURC, USDT and ETH), live since 26 October 2026, and `GLOAM_NETWORK=base` on Base Sepolia (`84532`): test USDC, EURC and ETH on the mainnet pool and final keys. Base mainnet's deposit limits are 50,000 per stablecoin and 20 ETH per deposit, Base Sepolia's are 500 per stablecoin and 0.2 ETH per deposit. Both have a payment-message board.
+**Base.** `GLOAM_NETWORK=base-mainnet` runs on Base mainnet (`8453`: USDC, EURC, USDT and ETH), live since 26 October 2026, and `GLOAM_NETWORK=base` on Base Sepolia (`84532`): test USDC, EURC and ETH on the mainnet pool, which moved to a post-quantum vault like Base mainnet. Base mainnet has no deposit limit on its stablecoins or ETH today; Base Sepolia's limits are 500 per stablecoin and 0.2 ETH per deposit. Both have a payment-message board.
 
-**Ethereum.** `GLOAM_NETWORK=ethereum-mainnet` runs on Ethereum mainnet (`1`: USDC, USDT, USDG, PYUSD, EURC and ETH, 50,000 per stablecoin and 20 ETH per deposit), live since 26 October 2026. Its testnet is Ethereum Sepolia (`ethereum`), below. Gas costs more there: the Gloam relay waits while Ethereum gas is above its ceiling (3 gwei by default) and answers `gas_high`. A USDT shield clears an old USDT approval first, since Tether's token refuses to change one non-zero approval into another. `GLOAM_RPC_URL_1` points it at your own RPC.
-**Ethereum Sepolia.** `GLOAM_NETWORK=ethereum` runs on Ethereum Sepolia (`11155111`: test USDC, USDG, PYUSD, EURC and ETH on the mainnet pool and final keys). `GLOAM_RPC_URL_11155111` points it at your own RPC.
+**Ethereum.** `GLOAM_NETWORK=ethereum-mainnet` runs on Ethereum mainnet (`1`: USDC, USDT, USDG, PYUSD, EURC and ETH, with no deposit limit today), live since 26 October 2026. Its testnet is Ethereum Sepolia (`ethereum`), below. Gas costs more there: the Gloam relay waits while Ethereum gas is above its ceiling (3 gwei by default) and answers `gas_high`. A USDT shield clears an old USDT approval first, since Tether's token refuses to change one non-zero approval into another. `GLOAM_RPC_URL_1` points it at your own RPC.
+**Ethereum Sepolia.** `GLOAM_NETWORK=ethereum` runs on Ethereum Sepolia (`11155111`: test USDC, USDG, PYUSD, EURC and ETH on the mainnet pool, still Groth16 on the final keys). `GLOAM_RPC_URL_11155111` points it at your own RPC.
 **BNB Chain.** `GLOAM_NETWORK=bnb-mainnet` (chain `56`, gas in BNB: USDT and USDC with 18 decimals each, BNB, and BDX) runs on BNB Chain mainnet, live since 19 November 2026, from 0.10.0 (0.9.1 and older refuse it by name). Its public RPCs keep about a day of logs and answer an empty list for anything older, so this server checks an empty answer about old blocks and fails loudly instead of reading it as "no payments". Set `GLOAM_RPC_URL_56` to an RPC that keeps every log. Leave `decimals` out on tools there: a listed asset always counts in its own, and a value that disagrees is refused.
 
 ## Install
@@ -52,7 +57,7 @@ Any other client (Claude Desktop, Cursor, Gemini CLI, Windsurf):
 { "mcpServers": { "gloam": { "command": "npx", "args": ["-y", "@gloamtrade/mcp"] } } }
 ```
 
-As a plugin, with the skills that teach the agent to use it safely: `claude plugin marketplace add gloamtrade/gloam-plugins`, then `claude plugin install gloam@gloam` (Codex and Cursor too, see [integrations/plugins](../integrations/plugins)).
+As a plugin, with the skills that teach the agent to use it safely: `claude plugin marketplace add gloamlabs/gloam-plugins`, then `claude plugin install gloam@gloam` (Codex and Cursor too, see [integrations/plugins](../integrations/plugins)).
 
 Nothing to install: paste `https://www.gloam.trade/mcp` into Claude (Settings, Connectors, Add custom connector), ChatGPT, Cursor or any client that connects by URL. That hosted server only reads and plans (networks, vault stats, payment request links, proof checks, MPP how-to) and never takes a key; to sign and pay, run this one.
 
@@ -90,10 +95,12 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 | `gloam_execute_private_swap` | execute | **Real private swap.** Proves locally and sends through the Gloam relay; both new notes are kept first |
 | `gloam_finish_swap` | execute | Settle a swap whose money waits at its escrow: the refund note, or an exit to an address you name |
 | `gloam_plan_shield` | plan | Describe a shield before executing (no signing) |
-| `gloam_execute_shield` | execute | **Real private deposit** on the chosen network. Mints a note, generates the Groth16 proof server-side with that network's keys, broadcasts `shieldBound()`, and returns a note handle |
+| `gloam_execute_shield` | execute | **Real private deposit** on the chosen network. Mints a note, generates the shield proof server-side (post-quantum on a mainnet that moved, Groth16 with that network's keys elsewhere), broadcasts `shieldBound()`, and returns a note handle |
 | `gloam_execute_transfer` | execute | Public transfer of test ETH on Robinhood Chain testnet (funding while practicing). Amount and recipient are visible |
 | `gloam_list_notes` | read | This server's notes as handles (network, asset, amount, status, creating tx) and the private balance per asset. `refresh` checks pending notes on chain |
-| `gloam_receive_tag` | read | This server's receive tag (`gloamr1.…`), for others to pay it. Created on first use |
+| `gloam_move_to_new_vault` | execution | On a network moved to its post-quantum vault: moves this server's notes from the old vault to fresh notes in the new one, one whole note per transaction (the old vault keeps its cash-out fee). Name one note, or pass `all: true`; with neither, it lists the notes and moves nothing. Under the spending limits (`move`): the old vault's fee counts against the caps |
+| `gloam_move_exit` | execution | For a move through a move router with an exit (none is deployed yet) whose money waits at its escrow and can't land: sends it to one `to` address, in public. Under the spending limits (`move`): the whole amount counts and the address is checked as a recipient |
+| `gloam_receive_tag` | read | This server's receive tag (`gloamr2.…`, post-quantum), for others to pay it. Created on first use; a key from before 0.13.0 gains its ML-KEM half and keeps its old `gloamr1.…` tag working |
 | `gloam_payment_requirements` | server | Price an agent resource in a private payment; returns the x402 requirements and the MPP challenge (`mpp.wwwAuthenticate`). `payTo` defaults to this server's receive tag |
 | `gloam_pay_x402` | agent | Plan the private payment that satisfies a 402 challenge (x402 or MPP) |
 | `gloam_execute_private_pay` | execute | **Real private payment** from a note handle: sync, prove, broadcast `transfer()`, keep the change. Returns the `X-PAYMENT` header, or for an MPP challenge the `Authorization: Payment` credential |
@@ -116,10 +123,16 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 | `gloam_starknet_pay` | execute | **Real private payment** to another Gloam private account on Starknet. The first payment to someone shows their account; later ones show nothing. Limits tool `pay` (amount and fee) |
 | `gloam_starknet_cash_out` | execute | **Real cash out** to any Starknet address (default: the agent's own account address). Public: destination and amount. Limits tool `pay` (amount and fee) |
 | `gloam_starknet_tx_status` | read | Accepted, reverted or pending for a Starknet transaction |
+| `gloam_stellar_info` | read | Gloam on Stellar (not open yet): the assets, what it hides and shows, the relay, this agent's private Stellar address (see [Stellar](#stellar-not-open-yet)) |
+| `gloam_stellar_balance` | read | The private balance on Stellar, and the payments waiting to be accepted |
+| `gloam_stellar_accept` | execute | Accept what this agent was paid, so its payer can't take it back. Pays nobody |
+| `gloam_stellar_pay` | execute | **Real private payment** on Stellar. Hides both sides and the amount. Limits tool `pay` |
+| `gloam_stellar_pay_team` | execute | **Real private payroll** on Stellar: up to 25 people in one transaction, all or none. Limits tool `pay`, each person checked |
+| `gloam_stellar_cash_out` | execute | **Real cash out** to a public Stellar account. Public: destination and amount. Limits tool `pay` |
 
 `gloam_execute_shield` is the private-execution rail: the agent ends up with a shielded balance only this server can spend. The agent sees a note handle such as `n-k3x9p2qw7m`, never the note's secret. When no signer is configured, every execute tool returns a plan instead of acting, and we never return a fake private fill.
 
-The x402 tools are private agent payments (the MCPay pattern, but the settlement is private). `gloam_payment_requirements` prices a resource to the payee's receive tag. The paying agent calls `gloam_execute_private_pay` (or `gloam_fetch_paid` for the whole request), which settles a private send and seals the payment note to that tag, so only the payee can open it. The payee calls `gloam_verify_payment`, which opens the note, checks it binds the required amount and asset, and sweeps it into a fresh note before saying `grantAccess: true`. Unlike a Tempo Zone, no operator sees the transaction: it is private from the public and self-custodial, with an optional per-payment issuer-scoped compliance disclosure. See `TEMPO_EXPANSION.md`.
+The x402 tools are private agent payments (the MCPay pattern, but the settlement is private). `gloam_payment_requirements` prices a resource to the payee's receive tag. The paying agent calls `gloam_execute_private_pay` (or `gloam_fetch_paid` for the whole request), which settles a private send and seals the payment note to that tag, so only the payee can open it. The payee calls `gloam_verify_payment`, which opens the note, checks it carries exactly the required amount of the asset and that its binding names this resource and price and is recent, and sweeps it into a fresh note before saying `grantAccess: true`. Unlike a Tempo Zone, no operator sees the transaction: it is private from the public and self-custodial, with an optional per-payment issuer-scoped compliance disclosure. See `TEMPO_EXPANSION.md`.
 
 Scheme `gloam-cashout` is for gateways that pay out to a public address (a creator's splitter) in USDG on Robinhood Chain. `gloam_fetch_paid` pays it with a cash out of exactly the quoted amount from this server's notes to that address, through the Gloam relay, splitting a larger note privately first, and retries with `X-PAYMENT` = base64 JSON `{ scheme, txHash, quoteId }`. The payee and the amount are public; this server's wallet and balance are not. It needs `maxAmount`, and the same quote asked again is presented, never paid twice. With `gloam-private` offered too, `gloam-private` is paid unless `prefer` says `gloam-cashout`.
 
@@ -169,9 +182,36 @@ GLOAM_LIMIT_MAX_PER_DAY=25
 GLOAM_LIMIT_RECIPIENTS=any
 ```
 
+## Stellar (not open yet)
+
+The server has Gloam on Stellar, through Gloam's own vault there (a Soroban contract that checks hash-based proofs), with the `gloam_stellar_*` tools above. **Stellar is not open on Gloam yet:** until it opens, every tool that needs it answers `"status": "not_open"` without sending, reserving or logging anything.
+
+**What it hides, plainly:** who paid, who was paid and the amount, for one payment or a whole team. Adding money shows the public wallet it came from and the amount; a cash out shows the destination and the amount, never which private account it came from; a team payment shows about how many people it paid (rounded up to the next 5). The Stellar vault and its proof verifiers have had no outside review.
+
+- **Accept before you count on it.** A payment someone sent the agent can be taken back by its payer until the agent accepts it. `gloam_stellar_balance` lists what waits, `gloam_stellar_accept` makes it the agent's. An agent that sells something should accept first and deliver after.
+- **Pay a team.** `gloam_stellar_pay_team` pays up to 25 people in one transaction with one proof: all of them are paid or none is. For more people, call it again with the next ones.
+- **Key:** the agent's EVM key, `GLOAM_AGENT_PRIVATE_KEY`. It signs the Gloam app's fixed account text, so the agent gets the same private Stellar account the Gloam app opens for that wallet (`GLOAM_STELLAR_ACCOUNT_INDEX`, default 0). It never leaves the server and is never printed.
+- **Fees:** payments are free. Gloam's relay sends every transaction and pays the network fee, so the agent never needs XLM. The vault keeps its cash-out fee out of a cash out. Proofs are made on this machine.
+- **Assets:** USDC. Fund the agent by paying its private address (`gloam_stellar_info`) from the Gloam app or another agent.
+- **Limits:** the network is `stellar-mainnet`. Name USDC with `"network": "stellar-mainnet"` (or `GLOAM_LIMIT_NETWORK=stellar-mainnet`), or by its contract. Paying, paying a team and cashing out count as `pay`; accepting pays nobody and needs no limit. A team is checked person by person: each must be an allowed recipient inside the per-payment cap, and together they count against the day. One refusal and nobody is paid. Each person also counts as one attempt in `maxAttemptsPerDay` (200 unless you set it). A recipient is the whole private address, or a public `G...` account for a cash out. No limits still means no spending.
+- **Testnet:** `GLOAM_STELLAR_NETWORK=testnet` uses the testnet vault, on a Gloam server whose testnet relay is on (`GLOAM_STELLAR_BASE_URL`). Its limits network is `stellar-testnet`.
+
+```bash
+# ~/.gloam/agent.env (chmod 600)
+GLOAM_AGENT_PRIVATE_KEY=0x...
+GLOAM_LIMIT_ASSETS=USDC
+GLOAM_LIMIT_NETWORK=stellar-mainnet
+GLOAM_LIMIT_MAX_PER_PAYMENT=500
+GLOAM_LIMIT_MAX_PER_DAY=5000
+GLOAM_LIMIT_RECIPIENTS=gs1....,gs1....
+GLOAM_LIMIT_TOOLS=pay
+```
+
 ## Private swaps
 
-A private swap takes one note out of the vault through a one-time escrow, trades it on a public DEX, and puts the result back as a new note, in one transaction the Gloam relay sends. It hides who swapped. The tokens and the amounts are public, like any trade on that DEX. The planning and the proofs are the SDK's, the same as the Gloam app's; the checks are listed below.
+From 0.16.0, private swaps run on Robinhood Chain, Tempo, Base, Ethereum and Elysium mainnet, and from 0.16.1 on BNB Chain, through the post-quantum swap routers (`GloamVaultSwapV4c` and `GloamVaultSwapTempo2`, bound to the post-quantum vaults). On BNB Chain they go between USDT, USDC and BNB. They have had internal review only. The Gloam relay sends new swaps through them once Gloam opens them; until then it refuses one before anything moves, and the note stays spendable. 0.14.0 and 0.15.0 pause swaps on every network that moved to its post-quantum vault.
+
+A private swap takes one note out of the vault through a one-time escrow, trades it on a public DEX, and puts the result back as a new note, in one transaction the Gloam relay sends. On a post-quantum vault the swap's proof is about 150 KB, so the relay first writes part of the call on chain through `GloamProofStage`, in transactions that move no money. It hides who swapped. The tokens and the amounts are public, like any trade on that DEX. The planning and the proofs are the SDK's, the same as the Gloam app's; the checks are listed below.
 
 | Tool | What it does |
 | --- | --- |
@@ -182,7 +222,7 @@ A private swap takes one note out of the vault through a one-time escrow, trades
 - **One whole note.** A swap spends one note. With an `amount` below a note's value, the server first splits the note with a private send to its own notes (the amount and the change), waits for it, then swaps the note of the right size. Notes are never combined.
 - **What stops a swap, on every network.** Price impact over the owner's cap: 2% unless `GLOAM_SWAP_MAX_IMPACT_BPS` says otherwise (in basis points, 0 to 10000). An agent's `maxImpactBps` can lower it for one swap, never raise it. Two dollar stablecoins more than 2% apart. A refund note the vault couldn't take back, an output the vault doesn't take or has no room for, the relay off or over its gas ceiling, and on Ethereum a swap under the relay's smallest. Not checked: the price against the market, which the Gloam app's swap tab also weighs with prices from outside the chain; this server passes none.
 - **Limits.** A swap goes through the spending limits on the value it spends, and only when the owner lists `swap` in `tools` (`GLOAM_LIMIT_TOOLS=pay,swap`, or `"tools": [..., "swap"]` in the limits file). What it buys is limited too: one of `swapTo` when the owner sets it (`GLOAM_LIMIT_SWAP_TO=GLOAM,ETH`, or `"swapTo": ["GLOAM"]` in the file, symbols or 0x addresses), else one of the agent's own `assets`. An exit pays a public address, so it goes through the limits too, recipients included, but its amount is not counted again: the swap already counted it.
-- **Where.** Only on a network with a swap router: Robinhood Chain and Tempo mainnet today, Base and Ethereum once their routers are switched on. Elsewhere the tools say swaps aren't live there; swaps are not on Elysium yet.
+- **Where.** Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain mainnet, through their post-quantum routers. A note still in an original vault moves to the new vault first (`gloam_move_to_new_vault`); a swap made through an earlier router (Robinhood Chain and Tempo) finishes there. On BNB Chain, between USDT, USDC and BNB (BDX is not swappable). Elsewhere the tools say swaps aren't live there.
 - **The relay.** `GLOAM_RELAY_URL` names a relay; unset, it is Gloam's. Swaps always go through a relay, whatever `GLOAM_USE_RELAY` says, so they need the note store (`GLOAM_NOTE_KEY`, or one derived from `GLOAM_AGENT_PRIVATE_KEY`) but no gas in the agent's wallet.
 - **Getting money back.** Before anything is sent, the server keeps both notes the swap makes: the new note, and a refund note that also holds the swap's exit key. One of them lands. If the swapped note's unshield is ever sent on its own, its money waits at the swap's escrow: `gloam_list_notes` with `refresh` says so, and `gloam_finish_swap` brings it back as the refund note. If the refund note can't take it (the vault's fee rose, or the vault has no room for it now), the exit sends it to an address you name (on routers with an exit). A swap the relay refused leaves the note spendable again, and the refund note stays kept until that note is spent. The same holds for the split before a swap and for a payment: once the relay (or the wallet's RPC) has seen a send's proof, the notes it would make are kept, marked dead, and come back if it lands after all. A swap that went out and reverted or ran out of time leaves its proof public and valid until the note is spent, so the server moves the note whole to a fresh note of its own right away (a private send through the relay); until that move lands the note is held, no tool spends it, and `gloam_list_notes` with `refresh` tries the move again.
 
@@ -199,6 +239,7 @@ A private balance is a note, and whoever knows a note's secret can spend it. So 
 | `GLOAM_NOTE_KEY` | 32 random bytes in hex (`openssl rand -hex 32`). The store key. Recommended, and required for a server with no signer |
 | (unset) | The store key is derived from `GLOAM_AGENT_PRIVATE_KEY` with HKDF-SHA256 under a Gloam note-store label, so it is never the signing key itself |
 | `GLOAM_NOTE_STORE` | Where the store lives. Default `~/.gloam/notes.<agent>.json` |
+| `GLOAM_X402_ALLOW_V1_BINDING=1` | Seller side. Lets `gloam_verify_payment` take an x402 payment whose binding is the older kind (v1), which names the payee but not the resource, the price or a time. Off by default: such a payment could be presented for another resource of yours, or long after it was made. Turn it on only while payers on an older server or SDK upgrade |
 | `GLOAM_X402_ALLOW_UNBOUND=1` | Seller side (from 0.9.0). Lets `gloam_verify_payment` take an x402 payment with no payment binding, from a payer older than it. Off by default: a sealed ticket copied from the payment board has no binding either, so leave it off unless you must serve such payers |
 | `GLOAM_EXPOSE_NOTE_SECRETS=1` | **Unsafe, legacy only.** Brings back the old behavior: shield and pay return note secrets, pay accepts `noteSecret`, and a `payTo` that is not a receive tag is paid with an unsealed note. Off by default. Read once at startup |
 
@@ -209,7 +250,7 @@ The store is AES-256-GCM over the whole file (amounts and counts are hidden too)
 In x402 the payer builds the payment note, so the payer knows its secret too. If a server served right after checking the payment, the payer could spend the note back before the server moved it. `gloam_verify_payment` closes that gap:
 
 1. It opens the sealed note with this server's receive key (a note sealed to anyone else does not open).
-2. It checks the note binds the required amount and asset, is the payment output of the presented transfer, and sits in Gloam's pool on that network (requirements naming any other pool are refused).
+2. It checks the note carries exactly the required amount of the asset, is the payment output of the presented transfer, and sits in Gloam's pool on that network (requirements naming any other pool are refused). The payer's binding must name this resource, asset, price and payee, and the payment must be presented within `maxTimeoutSeconds` (120 by default, plus 60 seconds for clocks) of the time the payer stamped on it. A payment made for another resource or price is refused (`unbound-payment`), and a late one too (`payment-expired`); neither is swept, so the payer still holds it. The paying tools stamp a payment again each time they present it.
 3. It sweeps the note: a private transfer of the whole amount into a fresh note only this server knows. The fresh note is stored before the sweep is sent.
 4. Only when the sweep confirms does it return `grantAccess: true`. If the payer already spent the note, the sweep cannot land and the answer is `already_spent`. The same header presented twice gets `already_settled`.
 5. If the sweep has not confirmed yet, the answer is `unconfirmed`. Present the same payment again: once the sweep is on chain it answers `grantAccess: true`, once. A sweep that never reached the node (unknown to it ten minutes on, with the payment still unspent) is sent again.
@@ -235,19 +276,19 @@ A 402 is text the payee wrote, and the agent reads it before it pays. With `GLOA
 
 ## Check the budget before paying (VEYA)
 
-A Gloam note is spent with a proof, so wallet rules can't stop a payment. A budget only holds before the payment, on the server that keeps the notes. With `GLOAM_VEYA_KEY` set, `gloam_execute_private_pay` and `gloam_fetch_paid` ask [VEYA](https://veyanet.tech) whether this agent's budget covers the payment, after the spending limits and Agent Wormhole pass and before anything is proved. Only an exact `allow` pays.
+A Gloam note is spent with a proof, so wallet rules can't stop a payment. A budget only holds before the payment, on the server that keeps the notes. With `GLOAM_VEYA_KEY` set, `gloam_execute_private_pay` and `gloam_fetch_paid` ask [VEYA](https://veyanet.tech) whether this agent's budget covers the payment, after the spending limits and Agent Wormhole pass and before anything is proved. Only an exact `allow` pays. That holds on the post-quantum vaults too: VEYA is asked before the proof, before any part of it is written through `GloamProofStage`, and before the relay is asked to send.
 
 - **Off by default.** No key, no call. To turn it on, set all three in `~/.gloam/agent.env` or the environment: `GLOAM_VEYA_KEY=<your key>`, `GLOAM_VEYA_URL=https://api.veyanet.tech/guard/v1/check` and `GLOAM_VEYA_AGENT_ID=<an id you choose>`.
 - **What VEYA covers.** USDG on Robinhood Chain (`chain_id` 4663). A payment on another chain or in another asset is refused (`wrong_chain`, `asset_not_allowed`), so with the check on, this server pays only in USDG on Robinhood Chain. A new agent id gets its budget on its first check, 5 USDG as of 1 November 2026.
-- **What VEYA sees.** With this on, VEYA sees the agent id, the chain, the asset, the amount and the payee's receive tag during the check, and nothing else: `{"agent_id", "chain_id", "asset", "amount", "payee", "resource_host": null}`. `amount` is base units as a decimal string. `chain_id` is how VEYA tells its chain. `resource_host` is always `null`, and no payment request text is sent, so VEYA learns nothing about what was bought. Never a note, a secret, a balance, a wallet or a key. Agent Wormhole, if on, still gets the payment request as before. What VEYA keeps after the check is VEYA's to say; this server can't limit it.
+- **What VEYA sees.** With this on, VEYA sees the agent id, the chain, the asset, the amount and the payee's receive tag during the check, and nothing else: `{"agent_id", "chain_id", "asset", "amount", "payee", "resource_host": null}`. `amount` is base units as a decimal string. On a post-quantum vault the payee's tag is its `gloamr2.…` form, 1,674 characters, where a `gloamr1.…` tag is 130. For an x402 `gloam-cashout` price the payee is the public address the cash out goes to, which the chain shows anyway. `chain_id` is how VEYA tells its chain. `resource_host` is always `null`, and no payment request text is sent, so VEYA learns nothing about what was bought. Never a note, a secret, a balance, a wallet or a key. Agent Wormhole, if on, still gets the payment request as before. What VEYA keeps after the check is VEYA's to say; this server can't limit it.
 - **The agent id is opaque.** Pick any id that means nothing outside your setup. A value with a wallet address in it is refused, so a wallet never goes out as the id.
 - **It fails closed.** Only a `200` with `{"decision": "allow"}` pays. `refuse`, any other answer, any other status, a redirect, an unreadable answer (one over 64 KiB counts, and none is asked for compressed), no answer within 5 seconds, or a missing or unusable setting: the tool answers `status: "refused"`, `code: "veya_refused"`, the spend is settled as failed, and nothing is spent. The note stays spendable. VEYA answers every check with a `200`, including its own `timeout` and `internal_error`, and those are refuses like any other.
 - **Nothing at or below zero.** A price of zero or less is refused (`bad_amount`) before the spending limits and both checks, with the limits on or off, so it never reaches VEYA.
 - **If VEYA wants more fields.** A `bad_request` refuse, or HTTP `400` or `422`, means VEYA could not use the check as sent. It refuses the payment like any other answer, with a message that names the fields sent, and the server never retries with more. If that happens, VEYA's format has changed and this server needs an update.
-- **Both checks on.** Agent Wormhole goes first, then VEYA, and both must allow. A request Agent Wormhole refuses never reaches VEYA.
+- **Both checks on.** Agent Wormhole goes first, then VEYA, and both must allow. A request Agent Wormhole refuses never reaches VEYA. A `gloam-cashout` payment is not sent to Agent Wormhole, so there VEYA is the only check.
 - **VEYA's reason.** A `reason` is untrusted text. Before the agent or the spending log sees it, it is stripped to letters, digits and `_.:-` and cut to 40 characters. VEYA's reasons are short codes, which come through as written: `unauthorized`, `bad_request`, `wrong_chain`, `asset_not_allowed`, `unknown_agent`, `agent_limit`, `budget_exceeded`, `timeout` and `internal_error`.
 - **This server enforces it, off-chain.** The vault does not know about this check. It binds the agent only while the notes and the key are held by this server and nowhere else: anything else holding them can spend without asking VEYA.
-- **Payments only.** VEYA checks `gloam_execute_private_pay` and `gloam_fetch_paid`. These skip it and go through the spending limits only: `gloam_execute_transfer` (a public send of test ETH on Robinhood Chain testnet), and a private swap and a swap's exit to an address (`gloam_finish_swap` with `to`), which run only when the owner lists `swap` in `tools`. Leave `swap` out if every private spend must pass VEYA.
+- **Payments only.** VEYA checks `gloam_execute_private_pay` and `gloam_fetch_paid`, whichever way `gloam_fetch_paid` pays: x402 `gloam-private`, MPP, or x402 `gloam-cashout` (a cash out to a public payee, checked before any note is split or sent). These skip it and go through the spending limits only: `gloam_execute_transfer` (a public send of test ETH on Robinhood Chain testnet), and a private swap and a swap's exit to an address (`gloam_finish_swap` with `to`), which run only when the owner lists `swap` in `tools`. Leave `swap` out if every private spend must pass VEYA.
 - **A payment can fail after an allow.** VEYA is not told how a payment ended. If the proof, the send or the note fails after an allow, VEYA's running budget may sit ahead of what was really paid, and paying again is checked as a new payment. Compare with `gloam_get_spending_report` if the numbers matter.
 - **Settings.** `GLOAM_VEYA_TIMEOUT_MS` (default 5000, 500 to 30000). `GLOAM_VEYA_URL` must be https, or http on localhost; a key with an unusable URL or agent id refuses every payment rather than quietly turning the check off.
 
@@ -260,6 +301,7 @@ VEYA's allow carries a check id (`attestation`). With `GLOAM_VEYA_ANCHOR_URL=htt
 - **The check id.** Letters, digits and `_.:-`, at most 80 characters, with no wallet address in it. It is sealed into the proof as written, so it is checked, not cleaned.
 - **How a leaf is tied to its check.** The id goes in before anything is hashed: it is the receipt's verifier, sealed into the proof's `context`, and `context` is one of the public signals the leaf hashes. So a different check id makes a different leaf. VEYA can't read the id back out of a leaf. Anyone holding the record can confirm it with `checkPaymentReceipt`.
 - **What the write shows.** VEYA writes every receipt leaf with `storeCommitment(bytes16,bytes32)` under one fixed `bytes16`, `0xf390fb03d4d038add3736706029cbdd0`, the first 16 bytes of `keccak256("veya.guard.receipt-leaves.v1")`. It marks the entry as a receipt leaf, and it is the same for every agent.
+- **A cash out has no receipt.** A receipt proves a private payment into the vault, and a `gloam-cashout` payment is a public cash out from it. So with receipts on, a `gloam-cashout` price is refused (`veya_refused`) before VEYA is asked, and nothing is spent. Pay with `gloam-private` if the resource offers it, or turn receipts off.
 - **No usable id, no payment.** With receipts on, an allow without a usable id does not pay: the tool answers `veya_refused`, decision `unchecked`, and nothing is spent. A payment can't be undone, and without the id it could never get its receipt. VEYA's running budget may already count that allow. With receipts off the id is optional, and a bad one is ignored.
 - **It never holds up or changes the payment.** The payment's answer, with its `X-PAYMENT` header or MPP credential, comes back as soon as the payment lands, with `veya.receipt.status` `pending`, and the receipt is built and anchored after it. A challenge can't expire while a proof runs, so the agent is never pushed to pay twice. The work goes on in this server: keep it running until the receipt is done. On Robinhood Chain mainnet, reading the vault's tree alone took about 92 seconds on 1 November 2026.
 - **Seeing where a receipt stands.** `gloam_retry_veya_receipts` returns each receipt's `status`, `leaf`, `anchorTx`, `checkId`, `note` and a `message`, waiting at most 30 seconds (`GLOAM_VEYA_RECEIPT_TIMEOUT_MS`, 500 to 30000) on work still going. `anchored` means VEYA answered 200 naming this leaf and a transaction, given as `anchorTx`; this server does not read the chain to confirm the write, so look that transaction up if it matters. `anchor_failed` means the receipt is built and kept, and the leaf is in the result. `receipt_failed` means there is no leaf yet.
@@ -267,13 +309,13 @@ VEYA's allow carries a check id (`attestation`). With `GLOAM_VEYA_ANCHOR_URL=htt
 - **The anchor takes seconds, and is safe to repeat.** VEYA writes to chain before it answers, which has taken 5.6 to 10 seconds, so the anchor has its own timeout, `GLOAM_VEYA_ANCHOR_TIMEOUT_MS` (default 20000, 500 to 30000). VEYA writes a leaf once: the same leaf again answers the first transaction with `duplicate: true`, and that also reads as `anchored`.
 - **When the anchor can't finish.** `409` (the leaf is still being written), `502` and `503` (the chain write is not available) go again with the same leaf, up to three tries, then read as `anchor_failed`. `400`, `401`, `403` (`agent_limit`) and `404` (`unknown_agent`) are sent once, since sending them again would get the same answer, and the message says what is wrong. The leaf is kept either way, for `gloam_retry_veya_receipts`.
 - **Retrying.** `gloam_retry_veya_receipts`, offered only with receipts on, builds a missing receipt and sends its leaf. It pays nothing and does not ask for a new check. It sends the same leaf again after an `anchor_failed`, and never sends one VEYA took. While a receipt is still being worked on, a retry joins that work instead of starting a second. For a payment that landed with no answer, call `gloam_list_notes` with `refresh` first.
-- **What a receipt proves.** That a payment of at least the record's minimum amount, in its asset, was made into the vault by its transaction, as the payment and not the change, and that the proof is tied to VEYA's check id. It does not prove who received the payment, since the payee stays private, or that anything was delivered for it. The leaf on chain shows only that VEYA wrote that leaf; whoever holds the record checks the rest with `checkPaymentReceipt`.
+- **What a receipt proves.** That a payment of at least the record's minimum amount, in its asset, was made into the vault by its transaction, as the payment and not the change, and that the proof is tied to VEYA's check id. On a post-quantum vault the transaction is the payment's `forward()` through `GloamProofStage`: it is sent to the stage, and the vault's `Transferred` event in it is what `checkPaymentReceipt` reads. The receipt names the vault the payment went into, the new one or, for a note still in the old one, the old one. It does not prove who received the payment, since the payee stays private, or that anything was delivered for it. The leaf on chain shows only that VEYA wrote that leaf; whoever holds the record checks the rest with `checkPaymentReceipt`.
 - **The record stays here.** The full record is kept on the payment's note in the encrypted note store. It shows the asset, the minimum amount and the transaction hash, so no tool returns it.
 - **Keys.** The receipt circuit's files are fetched and pinned like the others, on the key set that network's verifiers hold: the final keys on mainnet, dev keys on the older testnets.
 
 ## Spending limits
 
-An agent that can sign can spend, so every tool that moves money checks the owner's limits first: `gloam_execute_private_pay` and `gloam_fetch_paid` (pay), `gloam_execute_transfer` (send) and `gloam_execute_shield` (shield). A spend that breaks a limit is refused before anything is proved or signed, with a plain reason the agent can act on, for example:
+An agent that can sign can spend, so every tool that moves money checks the owner's limits first: `gloam_execute_private_pay` and `gloam_fetch_paid` (pay), `gloam_execute_transfer` (send), `gloam_execute_shield` (shield), the private swap tools (swap) and `gloam_move_to_new_vault` (move). A move counts the fee the old vault keeps, not the note: the rest lands in a fresh note this server holds, and a note in an old vault can only move whole, so counting it all would strand any note above the per-payment cap. A move with no fee is checked and logged without counting. A spend that breaks a limit is refused before anything is proved or signed, with a plain reason the agent can act on, for example:
 
 ```json
 { "status": "refused", "code": "over_daily",
@@ -314,10 +356,12 @@ Not protected:
 
 | Limit | Meaning |
 | --- | --- |
-| `tools` | Which money tools the agent may use: `pay`, `send`, `shield`, `swap`. Default `pay`, `send` and `shield`: `swap` is allowed only when listed |
+| `tools` | Which money tools the agent may use: `pay`, `send`, `shield`, `swap`, `move`. Default `pay`, `send`, `shield` and `move`: `swap` is allowed only when listed. A list that leaves out `move` stops moves to a new vault |
 | `assets` | Which assets it may move. Required, there is no "any" |
 | `maxPerPayment` | Cap on a single payment, in the asset's units (e.g. `"5"` is 5 USDC.e) |
 | `maxPerDay` | Cap over a rolling 24 hours, so a burst cannot straddle midnight |
+| `maxAttemptsPerDay` | Spend attempts over a rolling 24 hours, whatever became of them: a failed or reverted one counts too. Default `200` |
+| `maxGasPerDay` | The network fee the agent's own wallet may pay on each network over a rolling 24 hours, by gas token: `{ "ETH": "0.02", "USD": "10" }`. Defaults `ETH` 0.05, `USD` (Tempo) 50, `USDC` (Arc) 50, `BNB` 0.1, `HYPE` (Elysium) 2. `"0"` means the wallet pays no fees there |
 | `recipients` | `"any"`, or a list of Gloam receive tags and `0x` addresses. Required. Shields go to the agent's own balance and skip this |
 | `expiresAt` | After this the agent cannot spend. `"2026-12-31"` means through the end of that day (UTC); a full ISO timestamp is taken as written |
 
@@ -326,7 +370,7 @@ Assets are named by symbol or by `0x` token address (with `decimals` for a token
 | Network | Symbols |
 | --- | --- |
 | `tempo-mainnet` | `USDC.e`, `pathUSD`, `USDT0`, `OUSD` |
-| `robinhood-mainnet` | `USDG`, `GLOAM`, `PONS`, `CASHCAT`, `AI`, `ORBIO`, `ETH` |
+| `robinhood-mainnet` | `USDG`, `GLOAM`, `ETH`, and for a note already held, `PONS`, `CASHCAT`, `AI`, `ORBIO` (no new deposits) |
 | `tempo` (testnet) | `PathUSD`, `OUSD`, `AlphaUSD`, `BetaUSD`, `ThetaUSD` |
 | `robinhood` (testnet) | `ETH`, `USDG` |
 | `base-mainnet` | `USDC`, `EURC`, `USDT`, `ETH` |
@@ -342,7 +386,7 @@ Mainnet and testnet are different chains, so each limit is for one of them. A sy
 {
   "agents": {
     "research-bot": {
-      "recipients": ["gloamr1.MFkwEwYH...their-receive-tag"],
+      "recipients": ["gloamr2.BMAW...their-receive-tag"],
       "assets": {
         "USDC.e": { "maxPerPayment": "2", "maxPerDay": "20" },
         "pathUSD": { "network": "tempo-mainnet", "maxPerPayment": "2", "maxPerDay": "20" }
@@ -363,7 +407,7 @@ Point `GLOAM_LIMITS_FILE` at a JSON file and pick the agent with `GLOAM_AGENT_ID
   "agents": {
     "research-bot": {
       "tools": ["pay"],
-      "recipients": ["gloamr1.MFkwEwYH...their-receive-tag"],
+      "recipients": ["gloamr2.BMAW...their-receive-tag"],
       "expiresAt": "2026-12-31",
       "assets": {
         "USDC.e": { "maxPerPayment": "5", "maxPerDay": "50" }
@@ -388,7 +432,7 @@ Point `GLOAM_LIMITS_FILE` at a JSON file and pick the agent with `GLOAM_AGENT_ID
 }
 ```
 
-The array form of `assets` uses the agent-level `maxPerPayment` and `maxPerDay` for each asset; the object form can set them per asset, or leave them out to use the agent's (an asset entry may also take `network` and, for an unknown token address, `decimals`). Agent-level caps count in each asset's own units, so they can only cover assets of one kind: the stablecoins together, or one other asset. An agent that may spend ETH or GLOAM next to stablecoins needs caps on that asset's own entry, or `"50"` would mean 50 ETH; a config that mixes them under one number is refused. In the example, `research-bot` and `ops-agent` spend on mainnet and `practice-bot` only on testnet. A config that does not parse, names an unknown asset, or leaves out a cap is treated as no permission: every spend is refused with the reason.
+The array form of `assets` uses the agent-level `maxPerPayment` and `maxPerDay` for each asset; the object form can set them per asset, or leave them out to use the agent's (an asset entry may also take `network` and, for an unknown token address, `decimals`). Agent-level caps count in each asset's own units, so they can only cover assets of one kind: the stablecoins together, or one other asset. An agent that may spend ETH or GLOAM (or HYPE or KNTQ on Elysium, where only USDC is a stablecoin) next to stablecoins needs caps on that asset's own entry, or `"50"` would mean 50 ETH; a config that mixes them under one number is refused. In the example, `research-bot` and `ops-agent` spend on mainnet and `practice-bot` only on testnet. A config that does not parse, names an unknown asset, or leaves out a cap is treated as no permission: every spend is refused with the reason.
 
 ### Configure with environment variables (one agent)
 
@@ -400,8 +444,10 @@ GLOAM_LIMIT_MAX_PER_PAYMENT=5            # required, applies to each asset
 GLOAM_LIMIT_MAX_PER_DAY=50               # required, applies to each asset
 GLOAM_LIMIT_RECIPIENTS=any               # required: any, or a comma list
 GLOAM_LIMIT_EXPIRES=2026-12-31           # optional
-GLOAM_LIMIT_TOOLS=pay,shield             # optional; add swap to allow private swaps
+GLOAM_LIMIT_TOOLS=pay,shield,move        # optional; add swap to allow private swaps
 GLOAM_LIMIT_SWAP_TO=GLOAM,ETH            # optional: what a swap may buy (else the assets above)
+GLOAM_LIMIT_MAX_ATTEMPTS_PER_DAY=200     # optional: spend attempts a day, failed and reverted ones too (default 200)
+GLOAM_LIMIT_MAX_GAS_PER_DAY=ETH=0.02,USD=10  # optional: network fees the wallet may pay a day, per gas token (defaults above)
 GLOAM_SWAP_MAX_IMPACT_BPS=200            # optional: the most price impact a swap may take (default 200, 2%)
 ```
 
@@ -409,7 +455,16 @@ Use the file or the variables, not both. The variables have one pair of caps for
 
 ### The spending log
 
-Every spend is written to a local JSON file before it is signed (`~/.gloam/spend-log.<agent>.json`, or `GLOAM_SPEND_LOG`). The check and that reservation happen under a lock, so two calls at once, or two server processes sharing the log, cannot both squeeze under the daily cap. Each entry is then settled as `sent`, `unconfirmed` (broadcast, receipt unknown), `reverted` or `failed`. Pending, sent and unconfirmed count against the limit; failed, reverted and refused do not. Refusals are logged too, so you can see what an agent tried. If the log cannot be read, the agent cannot spend.
+Every spend is written to a local JSON file before it is signed (`~/.gloam/spend-log.<agent>.json`, or `GLOAM_SPEND_LOG`). The check and that reservation happen under a lock, so two calls at once, or two server processes sharing the log, cannot both squeeze under the daily cap. Each entry is then settled as `sent`, `unconfirmed` (broadcast, receipt unknown), `reverted` or `failed`. Pending, sent and unconfirmed count against the amount limits; failed, reverted and refused do not. Refusals are logged too, so you can see what an agent tried. If the log cannot be read, the agent cannot spend.
+
+### Attempts and network fees
+
+A failed or reverted spend moves no money, so it never uses the amount caps, but each one the wallet sent still paid a network fee. Two more caps cover that, and both are on by default:
+
+- **Attempts.** Every spend but a refusal counts against `maxAttemptsPerDay` (default 200), whatever became of it, so an agent stuck retrying a payment that keeps failing stops there.
+- **Network fees.** After each transaction the agent's wallet sends for a spend (an approval, each part of a post-quantum proof, the payment itself), its fee is read from the receipt (`gasUsed` times `effectiveGasPrice`) and kept on the spend's entry as `gasWei`, success or revert. Once the fees the wallet paid on a network in the last 24 hours reach `maxGasPerDay` for that network's gas token, the next spend there is refused (`over_gas`) with the time more frees up. A spend the relay sends (`GLOAM_USE_RELAY=1`, swaps, cash outs) costs the wallet no fee: it counts as an attempt, not toward the fee cap. Fees are metered on the EVM networks; Solana and Starknet spends count as attempts only, and `gloam_execute_transfer` (testnet) does not wait for its receipt, so its fee is not metered.
+
+A log written by an older version has no `gasWei` and reads as no fee. `gloam_get_spending_report` shows the attempts in the last 24 hours and the fees paid per network.
 
 `gloam_get_limits` shows the limits as the server sees them, and `gloam_get_spending_report` shows spent and remaining for the last 24 hours, the recent payments and the recent refusals. When there is no signer, the execute tools still return a plan, now with a `limits` preview saying whether it would be allowed.
 
@@ -522,8 +577,8 @@ Then the agent can shield into a private balance, pay for x402 and MPP resources
 
 ## Status
 
-- **Mainnet:** Tempo, Robinhood Chain, Base, Ethereum, Elysium (from 0.9.0) and BNB Chain (from 0.10.0), payments only, deposit limits, the trusted setup's final keys. Reviewed internally before launch and independently on 23 October; Kann Audits reviewed the vault contracts (report, 1 November 2026) and found no Critical, High or Medium issues.
-- **Testnet:** Tempo Moderato and Robinhood Chain testnet on dev keys; Base Sepolia and Ethereum Sepolia on the final keys.
-- **Circuit files** are fetched from `https://www.gloam.trade/circuits` (final keys under `/final`) on first use, checked against pinned SHA-256 and cached locally (`~/.gloam/circuits`, or `GLOAM_ARTIFACTS_DIR`); `GLOAM_ARTIFACTS_SOURCE` fetches them from another base URL with the same layout.
+- **Mainnet:** Tempo, Robinhood Chain, Base, Ethereum, Elysium (from 0.9.0) and BNB Chain (from 0.10.0), payments only, deposit limits, post-quantum vaults since 9 December 2026 (from 0.14.1); notes made before stay in the original vaults, on the trusted setup's final keys, until they move. Reviewed internally before launch and independently on 23 October; Kann Audits reviewed the original vault contracts (report, 1 November 2026) and found no Critical, High or Medium issues. The post-quantum verifiers, the move routers and `GloamProofStage` were not part of that review.
+- **Testnet:** Tempo Moderato and Robinhood Chain testnet on dev keys; Ethereum Sepolia on the final keys; Base Sepolia on a post-quantum vault.
+- **Circuit files** are fetched from `https://www.gloam.trade/circuits` (the post-quantum prover and blobs under `/pq`, final keys under `/final`) on first use, checked against pinned SHA-256 and cached locally (`~/.gloam/circuits`, or `GLOAM_ARTIFACTS_DIR`); `GLOAM_ARTIFACTS_SOURCE` fetches them from another base URL with the same layout.
 - **The vault's tree** is kept for the life of the server, one per chain and vault, so a payment, sweep or swap reads only the blocks since the last one. On a cold start the server fetches the vault's public leaf list from `https://www.gloam.trade/api/vault-leaves` (one request naming only the network, the same for everyone). The list is not trusted: the rebuilt root is checked against the vault, and the server walks the chain itself when it does not match or can't be fetched.
-- **Swaps.** Private swaps run here and in the Gloam app where the network has a swap router: who swapped stays private, the tokens and the amounts are public ([docs](https://gloam.trade/docs/private-swaps)). The old sealed trade is retired, and its planning tools are gone.
+- **Swaps.** Private swaps run on Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain mainnet through the post-quantum swap routers. Where they run, who swapped stays private; the tokens and the amounts are public ([docs](https://gloam.trade/docs/private-swaps)). The old sealed trade is retired, and its planning tools are gone.

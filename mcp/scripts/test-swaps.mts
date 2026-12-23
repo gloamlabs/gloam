@@ -13,18 +13,31 @@
  * notes, a refusal that keeps the refund note, the split of a larger note, the
  * refund and the exit (its recipient under the limits), the refresh pass, and the
  * move of a note whose swap reverted to a fresh note (held, and retried, until it lands).
+ *
+ * On a network moved to its post-quantum vault (in the SDK's PQ_VAULTS), new swaps go
+ * through its post-quantum router once that is on (the SDK's VAULT_SWAP_PQ_LIVE: Robinhood
+ * Chain and Tempo as it ships) and pause while it is off. These tests drive the swaps on the
+ * old vault as before the move, with GLOAM_PQ_VAULTS=0, the SDK's PQ_VAULTS emptied for
+ * those chains and the post-quantum switches off; a child process checks, on the new vault,
+ * that a quote goes through the post-quantum router as it ships, and the pause with that
+ * switch off.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { keccak256, toHex, type Address, type Hex } from "viem";
 import {
   GloamRelayError,
   IncrementalMerkleTreePoseidon,
+  PQ_VAULTS,
+  VAULT_SWAP_PQ_ADDRESS,
+  VAULT_SWAP_PQ_LIVE,
   VAULT_SWAP_V3_ADDRESS,
   VAULT_SWAP_V3_LIVE,
   encodeRoute,
@@ -35,9 +48,20 @@ import {
   vaultFeeOf,
   type SwapRelayCall,
 } from "@gloamtrade/sdk";
-import { createGloamServer, type ServerDeps } from "../src/server.js";
+import type { ServerDeps } from "../src/server.js";
 import type { Signer } from "../src/signer.js";
-import { openNoteStore, type StoredNote } from "../src/noteStore.js";
+import type { StoredNote } from "../src/noteStore.js";
+
+/** The child process that checks the pause: Robinhood Chain mainnet on its new vault. */
+const PQ_ON = process.env.GLOAM_TEST_SWAPS === "pq-on";
+// The networks are built from process.env when ../src loads, so the switch is set before it does.
+process.env.GLOAM_PQ_VAULTS = PQ_ON ? "1" : "0";
+// With the switch off these run as before the move: the SDK, which takes no new swap through
+// an old vault's router on a chain in its PQ_VAULTS, reads these chains as not moved either.
+const MOVED_PQ = { 4663: PQ_VAULTS[4663], 8453: PQ_VAULTS[8453] };
+if (!PQ_ON) for (const id of [4663, 8453]) PQ_VAULTS[id] = { pool: null, deployBlock: null, router: null };
+const { createGloamServer } = await import("../src/server.js");
+const { openNoteStore } = await import("../src/noteStore.js");
 
 type Env = Record<string, string | undefined>;
 const POOL = "0x39e28cde55cab798874746ac52cb4b5cc99a0194" as Address;
@@ -50,8 +74,20 @@ const lc = (h: string) => h.toLowerCase();
 const word = (a: string) => `0x${lc(a).slice(2).padStart(64, "0")}` as Hex;
 const UNSHIELDED = keccak256(toHex("Unshielded(bytes32,address,address,uint256)"));
 
+/**
+ * The SDK ships the post-quantum routers on for all six mainnets. The tests below drive
+ * the old vault's routers, so this process starts with those switches off, as before they went
+ * on; "with GLOAM_PQ_VAULTS=0" checks what ships, and the child process the new vault.
+ */
+const SHIPPED_PQ = { ...VAULT_SWAP_PQ_LIVE };
+const allPqOff = () => {
+  for (const id of Object.keys(SHIPPED_PQ)) VAULT_SWAP_PQ_LIVE[Number(id)] = null;
+};
+allPqOff();
+
 after(() => {
   VAULT_SWAP_V3_LIVE[8453] = null;
+  Object.assign(VAULT_SWAP_PQ_LIVE, SHIPPED_PQ);
 });
 
 /** A chain that answers like the vault, the routers and the quoters; the relay below changes it. */
@@ -304,6 +340,43 @@ async function keepNote(chain: Chain, env: Env, amount: bigint, asset: Address =
 
 const byOrigin = (env: Env, origin: StoredNote["origin"]) => openNoteStore(env).list().filter((n) => n.origin === origin);
 
+if (PQ_ON) {
+  // The child process of the test "with the switch on" below: no other test runs here.
+  const call = await connect(makeDeps(fakeChain(4663), swapEnv()).deps);
+  // as the SDK ships: the post-quantum router is on, so quotes go through it, against the new vault
+  Object.assign(VAULT_SWAP_PQ_LIVE, SHIPPED_PQ);
+  const q = await call("gloam_swap_quote", { network: "robinhood-mainnet", from: "USDG", to: "GLOAM", amount: 1 });
+  assert.equal(q.status, "ok", JSON.stringify(q));
+  assert.equal(lc(q.router), lc(VAULT_SWAP_PQ_ADDRESS[4663]!));
+  assert.equal(q.routerVersion, 3);
+  console.log("swaps through the post-quantum router on robinhood-mainnet");
+  // with that router's switch off, swaps pause: the old vault's routers take no new swaps there
+  VAULT_SWAP_PQ_LIVE[4663] = null;
+  for (const tool of ["gloam_swap_quote", "gloam_execute_private_swap"]) {
+    const r = await call(tool, { network: "robinhood-mainnet", from: "USDG", to: "GLOAM", amount: 1 });
+    assert.equal(r.status, "not_live", `${tool}: ${JSON.stringify(r)}`);
+    assert.match(r.message, /Private swaps are paused on Robinhood Chain mainnet while balances move to its new vault\. Move with gloam_move_to_new_vault\./);
+  }
+  console.log("swaps paused on robinhood-mainnet");
+  process.exit(0);
+}
+
+test("with GLOAM_PQ_VAULTS=0 and the post-quantum routers on, as the SDK ships, a swap says it needs the new vault", async () => {
+  // as the SDK ships: the chains moved, and their post-quantum routers on
+  Object.assign(PQ_VAULTS, MOVED_PQ);
+  Object.assign(VAULT_SWAP_PQ_LIVE, SHIPPED_PQ);
+  try {
+    for (const id of [4663, 4217, 8453, 1, 99901, 56]) assert.equal(lc(VAULT_SWAP_PQ_LIVE[id] ?? ""), lc(VAULT_SWAP_PQ_ADDRESS[id]!), `on ${id}`);
+    const call = await connect(makeDeps(fakeChain(4663), swapEnv()).deps);
+    const r = await call("gloam_swap_quote", { network: "robinhood-mainnet", from: "USDG", to: "GLOAM", amount: 1 });
+    assert.equal(r.status, "not_live", JSON.stringify(r));
+    assert.match(r.message, /post-quantum vault, which this server has off \(GLOAM_PQ_VAULTS\)/);
+  } finally {
+    allPqOff();
+    for (const id of [4663, 8453]) PQ_VAULTS[id] = { pool: null, deployBlock: null, router: null };
+  }
+});
+
 test("the quote tool prices a swap, with what is public, and the network's stops", async () => {
   const chain = fakeChain(4663);
   const env = swapEnv();
@@ -356,6 +429,16 @@ test("a network with no swap router answers that swaps aren't live there", async
     assert.match(r.message, /not live on Base mainnet/);
     assert.match(r.message, /Robinhood Chain mainnet/);
   }
+});
+
+test("on its new vault, Robinhood Chain mainnet swaps through its post-quantum router, and pauses with that switch off (child process)", () => {
+  const child = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], {
+    env: { ...process.env, GLOAM_TEST_SWAPS: "pq-on", NODE_TEST_CONTEXT: undefined },
+    encoding: "utf8",
+  });
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  assert.match(child.stdout, /swaps paused on robinhood-mainnet/);
+  assert.match(child.stdout, /swaps through the post-quantum router on robinhood-mainnet/);
 });
 
 test("a swap is refused by the limits unless the owner listed swap, before any proof", async () => {

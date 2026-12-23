@@ -5,20 +5,24 @@
  * worked out once from the metrics payload. The tabs only lay it out.
  */
 import { useMemo } from "react";
+import { FEED_PAGE, sortFeed } from "@/lib/adminFeed";
 import { getNetwork } from "@/lib/networks";
 import type { CreatorFees } from "@/lib/creatorFees";
 import type { CombinedMetrics, CombinedRevenue, DayRow, NetworkMetrics, OnchainMetrics } from "@/lib/onchainMetrics";
 import type { RelayVolume } from "@/lib/relayVolume";
-import { withSolana, type FeedRow, type SolanaMetrics } from "@/lib/solanaRings/metrics";
+import { withSolana, type SolanaMetrics } from "@/lib/solanaRings/metrics";
+import { STARKNET_ADMIN_ON, withStarknet, type AdminFeedRow, type StarknetMetrics } from "@/lib/starknetPrivacy/metrics";
 import {
   MAINNET_DAY,
   NEW_EVENTS,
   PAYROLL_KEYS,
   adminName,
+  addSide,
   claimSide,
   notInDollars,
   revenueTotals,
   splitProduct,
+  type AddCounts,
   type ClaimCounts,
   type Env,
   type MetricsPayload,
@@ -39,7 +43,7 @@ export type Side = {
   data: MetricsPayload | null;
   oc: OnchainMetrics | null;
   ocError: string | null;
-  /** This side's totals, Solana's in on mainnet; undefined on a snapshot cached before the split. */
+  /** This side's totals, Solana's and Starknet's in on mainnet; undefined on a snapshot cached before the split. */
   agg: CombinedMetrics | undefined;
   rev: CombinedRevenue | undefined;
   revenue: RevenueTotals | null;
@@ -47,6 +51,8 @@ export type Side = {
   nets: NetworkMetrics[];
   /** Gloam on Solana, on mainnet while it is on: kept apart from `nets`, added into `agg`. */
   solana: SolanaMetrics | null;
+  /** Gloam on Starknet, on mainnet while it is on: kept apart from `nets`, added into `agg`. */
+  starknet: StarknetMetrics | null;
   nameOf: (m: NetworkMetrics) => string;
   prod: SideProduct;
   claim: {
@@ -57,6 +63,12 @@ export type Side = {
     /** Per day for this side, oldest first. */
     byDay: (ClaimCounts & { day: string })[];
   };
+  /** Add funds: where a connected wallet stops (lib/funnel). */
+  adds: {
+    steps: FunnelRow[];
+    /** Days with a count, newest first. */
+    rows: (AddCounts & { day: string })[];
+  };
   funnel: FunnelRow[];
   /** The last 14 days, newest first: chain counts and product events. */
   days: { day: string; chain: DayRow | null; ev: Record<string, number> }[];
@@ -65,8 +77,8 @@ export type Side = {
   creator: CreatorFees | null;
   relay: MetricsPayload["relay"];
   liveRelay: LiveRelay | null;
-  /** This side's newest vault transactions, Solana's included, newest first. */
-  recentTx: FeedRow[];
+  /** This side's newest vault transactions, Solana's and Starknet's included, newest first. */
+  recentTx: AdminFeedRow[];
   /** Assets moved with no dollar price, named next to the dollar figures. */
   noPrice: string;
   heldNoPrice: string;
@@ -79,9 +91,13 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
   const ocError = data?.onchain && !("networks" in data.onchain) ? data.onchain.error : null;
   const isMain = env === "mainnet";
   const solana = isMain && oc?.solana ? oc.solana : null;
+  const starknet = isMain && STARKNET_ADMIN_ON && oc?.starknet ? oc.starknet : null;
   const evmAgg = oc ? (isMain ? oc.mainnet : oc.testnet) : undefined;
-  // Solana is one more mainnet: its money, counts, wallets and days go into the totals.
-  const agg = useMemo(() => (evmAgg && solana ? withSolana(evmAgg, solana) : evmAgg), [evmAgg, solana]);
+  // Solana and Starknet are two more mainnets: their money, counts, wallets, fees and days go into the totals.
+  const agg = useMemo(() => {
+    const sol = evmAgg && solana ? withSolana(evmAgg, solana) : evmAgg;
+    return sol && starknet ? withStarknet(sol, starknet) : sol;
+  }, [evmAgg, solana, starknet]);
   const counters = prod.counters;
 
   const funnel = useMemo(() => {
@@ -150,6 +166,24 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
     };
   }, [claimLinks, env]);
 
+  const adds = useMemo(() => {
+    const byDay = (claimLinks ?? []).map((r) => ({ day: r.day, ...addSide(r, env) }));
+    const sum = (k: keyof AddCounts) => byDay.reduce((a, r) => a + r[k], 0);
+    const opened = sum("add_opened");
+    const of = (v: number) => (opened > 0 ? `${Math.round((v / opened) * 100)}% of opened` : "");
+    const steps = [
+      { k: "Opened Add funds", v: opened, sub: "with a wallet connected" },
+      { k: "Nothing to add", v: sum("add_empty"), sub: of(sum("add_empty")) },
+      { k: "Pressed Add", v: sum("add_started"), sub: of(sum("add_started")) },
+      { k: "Added privately", v: sum("add_done"), sub: of(sum("add_done")) },
+    ];
+    const max = Math.max(1, ...steps.map((s) => s.v));
+    return {
+      steps: steps.map((s) => ({ ...s, pct: (s.v / max) * 100 })),
+      rows: byDay.filter((r) => r.add_opened + r.add_empty + r.add_started + r.add_done > 0).reverse(),
+    };
+  }, [claimLinks, env]);
+
   const days = useMemo(() => {
     const eventsByDay = new Map(prod.daily.map((d) => [d.day, d.counters]));
     const chain = agg?.daily ?? [];
@@ -192,9 +226,8 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
   const liveRelay = relay && "enabled" in relay && relay.enabled ? relay : null;
   // This side's own newest rows: the combined list keeps only the newest few
   // across every network, so a busy side would push the other one out of it.
-  const recentTx: FeedRow[] = [...nets.flatMap((m) => m.recent), ...(solana?.recent ?? [])]
-    .sort((a, b) => b.ts - a.ts || Number(b.block) - Number(a.block))
-    .slice(0, 25);
+  // In the feed's order (lib/adminFeed), so Show more goes on from the last one.
+  const recentTx: AdminFeedRow[] = sortFeed([...nets.flatMap((m) => m.recent), ...(solana?.recent ?? []), ...(starknet?.recent ?? [])]).slice(0, FEED_PAGE);
 
   return {
     env,
@@ -208,9 +241,11 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
     revenue: rev ? revenueTotals(rev) : null,
     nets,
     solana,
+    starknet,
     nameOf,
     prod,
     claim,
+    adds,
     funnel,
     days,
     peopleByDay,
@@ -220,12 +255,23 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
     relay,
     liveRelay,
     recentTx,
-    noPrice: [notInDollars(nets, nameOf), ...(solana?.revenue.unpriced ?? []).map((sym) => `${sym} (${solana!.label})`)].filter(Boolean).join(", "),
+    noPrice: [
+      notInDollars(nets, nameOf),
+      ...(solana?.revenue.unpriced ?? []).map((sym) => `${sym} (${solana!.label})`),
+      ...(starknet?.revenue.unpriced ?? []).map((sym) => `${sym} (${starknet!.label})`),
+    ]
+      .filter(Boolean)
+      .join(", "),
     heldNoPrice: [...new Set(nets.flatMap((m) => (m.unpriced ?? []).map((sym) => `${sym} (${nameOf(m)})`)))].join(", "),
   };
 }
 
-/** Days shown on the money charts: mainnet from its launch day, the testnets as read. */
-export function sideRevenueDays(side: Side) {
+/** Every money day kept: mainnet from its launch day, the testnets as read (lib/onchainMetrics keeps every day since launch). */
+export function sideMoneyDays(side: Side) {
   return (side.rev?.daily ?? []).filter((d) => !side.isMain || d.day >= MAINNET_DAY);
+}
+
+/** Days shown on the money charts and tables: the last 30 of them at most (lib/onchainMetrics REVENUE_DAYS). */
+export function sideRevenueDays(side: Side) {
+  return sideMoneyDays(side).slice(-30);
 }

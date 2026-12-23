@@ -4,8 +4,9 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { SealedField } from "@/components/ui/SealedField";
 import { FlowField } from "@/components/ui/FlowField";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { liveMainnetCount, liveMainnetNames, mainnetsInWords } from "@/lib/mainnet";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
+import { liveSwapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { CursorReveal } from "@/components/ui/CursorReveal";
@@ -111,7 +112,9 @@ const USES = [
   {
     icon: <IconStocks />,
     title: "Swaps and stocks",
-    body: "Swap from your private balance on Robinhood Chain, stocks included, and on Tempo. Who swapped stays private; the amounts show.",
+    body: swapsPausedForMove()
+      ? "Swap from your private balance through a public DEX. Paused while balances move to the post-quantum vaults. Who swapped stays private; the amounts show."
+      : `Swap from your private balance on ${liveSwapMainnets()}, stocks included on Robinhood Chain. Who swapped stays private; the amounts show.`,
     href: "/docs/private-swaps",
   },
 ];
@@ -123,7 +126,7 @@ const TRUST = [
   },
   {
     title: "Three days of public notice",
-    body: "Any change to how payments are checked is announced on-chain three days before it can take effect.",
+    body: "A higher fee or deposit limit is announced on-chain three days before it can take effect. The proof checkers can't be replaced at all.",
   },
   {
     title: "Open source, end to end",
@@ -160,7 +163,7 @@ const DEV_LINKS = [
 
 const SNIPPET = `import {
   buildGloamPayment,
-  encodePaymentHeader,
+  gloamPaymentHeader,
   relayIntent,
 } from "@gloamtrade/sdk";
 
@@ -175,8 +178,8 @@ const payment = await buildGloamPayment({
 // Store payment.changeNote: it is the rest of your balance.
 
 // The relay sends it, so your wallet never shows up.
-payment.payload.payload.txHash = await relayIntent(payment.intent);
-const header = encodePaymentHeader(payment.payload); // X-PAYMENT`;
+const txHash = await relayIntent(payment.intent);
+const header = await gloamPaymentHeader(payment, txHash); // X-PAYMENT`;
 
 export function Landing() {
   return (
@@ -242,12 +245,9 @@ export function Landing() {
                 Private money, live on mainnet
               </h2>
               <p className="mx-auto mt-4 max-w-[52ch] text-[17px] leading-[1.6] text-mute sm:text-[19px]">
+                {/* Short on purpose: which network proves where is said under "Why Gloam" below */}
                 Add money privately, pay anyone, and prove what you hold without
-                showing the number. Live on {liveMainnetNames()} mainnet{SHOW_TESTNETS ? ", and on testnet" : ""}.
-                {/* Solana hides the token and the amount only, and Helius's prover makes its proofs, so it gets its own line */}
-                {SOLANA_RINGS_ENABLED ? ` Also on ${SOLANA_NAME}: the token and the amount stay hidden, and Helius's prover makes the proof, not your device.` : null}
-                {/* Starknet shows the payee on a first payment, and Starkscan's prover makes its proofs: its own line too, only while it is on */}
-                {STARKNET_ENABLED ? " Also on Starknet: once a channel to someone is open, payments hide both sides and the amount. The first one shows their private account, and Starkscan's prover makes the proof." : null}
+                showing the number. Live on {mainnetsInWords(liveMainnetCount() + (SOLANA_RINGS_ENABLED ? 1 : 0) + (STARKNET_ENABLED ? 1 : 0))}{SHOW_TESTNETS ? ", and on testnet" : ""}.
               </p>
             </div>
             <LiveProduct />
@@ -263,7 +263,7 @@ export function Landing() {
             <p className="mt-5 max-w-[56ch] text-[17px] leading-[1.6] text-mute sm:text-[19px]">
               Auctions and lending pools compute on many people&apos;s hidden
               data, so someone has to hold a key for all of them. A payment does
-              not. You prove it on your own device.
+              not. In Gloam&apos;s vault, you prove it on your own device.
             </p>
           </div>
           <div className="mt-10 grid gap-3 md:grid-cols-2">
@@ -280,7 +280,7 @@ export function Landing() {
             </div>
             <div className="gl-tile flex flex-col border border-line-strong bg-panel p-6 sm:p-10">
               <p className="text-[13px] font-medium text-sealed">Gloam</p>
-              <p className="mt-1 text-[14px] text-mute">Owner-only proofs</p>
+              <p className="mt-1 text-[14px] text-mute">Owner-only proofs on {liveMainnetNames()}</p>
               <p className="mt-8 text-[22px] leading-snug tracking-[-0.01em] sm:text-[24px]">
                 Your device makes the proof. Nobody else holds a key.
               </p>
@@ -290,8 +290,14 @@ export function Landing() {
             </div>
           </div>
           <p className="mt-6 max-w-[72ch] text-[15px] leading-relaxed text-mute">
-            Some services, like Helius Privacy, make your proof on their server.
-            Gloam makes it on your device.{" "}
+            {/* Solana and Starknet run on those networks' own privacy pools, whose provers make the proof: this is where the page says so */}
+            {SOLANA_RINGS_ENABLED && STARKNET_ENABLED
+              ? `On ${SOLANA_NAME} and Starknet, Gloam runs on each network's own privacy pool, and that pool's prover makes the proof. `
+              : SOLANA_RINGS_ENABLED
+                ? `On ${SOLANA_NAME}, Gloam runs on Helius Privacy Rings, and Helius's prover makes the proof. `
+                : STARKNET_ENABLED
+                  ? "On Starknet, Gloam runs on the network's own privacy pool, and Starkscan's prover makes the proof. "
+                  : null}
             <Link href="/docs/compare" className="text-foreground underline-offset-4 hover:underline">
               How Gloam compares <span aria-hidden>→</span>
             </Link>

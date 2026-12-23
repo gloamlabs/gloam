@@ -1,19 +1,22 @@
 "use client";
 
 import { http, createConfig, createStorage, cookieStorage } from "wagmi";
+import type { Transport } from "viem";
 import { injected } from "wagmi/connectors";
 import { robinhood, robinhoodTestnet } from "./chain";
-import { NETWORK_KEYS, baseMainnet, baseTestnet, bnbMainnet, elysiumMainnet, elysiumTestnet, ethereumMainnet, ethereumTestnet, getNetwork, tempoMainnet, tempoTestnet } from "./networks";
+import { NETWORK_KEYS, arbitrumMainnet, arcMainnet, baseMainnet, baseTestnet, bnbMainnet, elysiumMainnet, elysiumTestnet, ethereumMainnet, ethereumTestnet, getNetwork, tempoMainnet, tempoTestnet } from "./networks";
 import { BNB_BROWSER_ARCHIVE_RPC } from "./bnb";
 import { BLOCK_POLL_MS, readTransport } from "./readTransport";
 import { ORIGIN_CHAINS } from "./originChains";
 import { turnkeyConnector } from "./turnkeyConnector";
 import { tempoFeeAware } from "./feeSponsor";
 import { tempoWalletConnector } from "./tempoWallet";
+import { pickedBrowserWallet } from "./browserWallets";
 import { lazyWalletConnect } from "./walletConnect";
 import { rpcListTransport } from "./rpcList";
 import { rpcProxyUrl } from "./rpcProxy";
 import { SHOW_TESTNETS } from "./showTestnets";
+import { guardVaultReads } from "./vaultState";
 
 const walletConnectFn = lazyWalletConnect();
 
@@ -26,9 +29,10 @@ const walletConnectFn = lazyWalletConnect();
  * Chain testnet.
  *
  * Connectors:
- * - injected: browser wallets on every network. On Tempo (testnet and mainnet)
- *   it sets a fee token first when the account has none and no pathUSD
- *   (lib/feeSponsor.ts).
+ * - injected: browser wallets on every network, one at a time: the one the
+ *   person picked when several are installed (lib/browserWallets.ts, EIP-6963),
+ *   else window.ethereum. On Tempo (testnet and mainnet) it sets a fee token
+ *   first when the account has none and no pathUSD (lib/feeSponsor.ts).
  * - Gloam wallet (Turnkey, email or passkey): every chain here, behind
  *   NEXT_PUBLIC_TURNKEY_ENABLED (lib/embeddedWallet). On Tempo it sets a fee
  *   token first like a browser wallet; elsewhere lib/embeddedGas picks who pays gas.
@@ -46,6 +50,11 @@ const mainnetChains = [
   // Behind NEXT_PUBLIC_BNB_ENABLED and its pool (lib/bnb.ts). Until then BNB Chain is only a
   // bridge origin (below), as before.
   ...(NETWORK_KEYS.includes("bnb-mainnet") ? [bnbMainnet] : []),
+  // Behind NEXT_PUBLIC_ARC_ENABLED and its pool (lib/arc.ts). Until then Arc is not registered at all.
+  ...(NETWORK_KEYS.includes("arc-mainnet") ? [arcMainnet] : []),
+  // Behind NEXT_PUBLIC_ARBITRUM_ENABLED and its pool (lib/arbitrum.ts). Until then Arbitrum One is
+  // only a bridge origin (below), as before.
+  ...(NETWORK_KEYS.includes("arbitrum-mainnet") ? [arbitrumMainnet] : []),
 ];
 const baseTestnetChains = NETWORK_KEYS.includes("base") ? [baseTestnet] : [];
 const ethereumTestnetChains = NETWORK_KEYS.includes("ethereum") ? [ethereumTestnet] : [];
@@ -83,6 +92,8 @@ const chains = [
   typeof elysiumMainnet,
   typeof elysiumTestnet,
   typeof bnbMainnet,
+  typeof arcMainnet,
+  typeof arbitrumMainnet,
 ];
 
 // Ethereum's 12 s blocks: receipt waits look for a new one every 2 s. Keyed by
@@ -92,10 +103,19 @@ const pollingInterval: { [id: number]: number } = Object.fromEntries(
   chains.flatMap((c) => (BLOCK_POLL_MS[c.id] ? [[c.id, BLOCK_POLL_MS[c.id]!]] : []))
 );
 
+/** Each chain's transport behind guardVaultReads. */
+function guardEach<T extends Record<number, Transport>>(transports: T): T {
+  return Object.fromEntries(Object.entries(transports).map(([id, t]) => [id, guardVaultReads(t)])) as T;
+}
+
 export const wagmiConfig = createConfig({
   chains,
+  // wagmi's own EIP-6963 connectors are off: lib/browserWallets finds the same
+  // wallets and routes the one picked through the connector below, which keeps
+  // Tempo's fee token handling and the injected reconnect rules.
+  multiInjectedProviderDiscovery: false,
   connectors: [
-    tempoFeeAware(injected({ shimDisconnect: true })),
+    tempoFeeAware(pickedBrowserWallet(injected({ shimDisconnect: true }))),
     tempoFeeAware(turnkeyConnector()),
     tempoWalletConnector(),
     ...(walletConnectFn ? [tempoFeeAware(walletConnectFn)] : []),
@@ -106,7 +126,8 @@ export const wagmiConfig = createConfig({
   // RPC proxy comes after it (lib/rpcProxy): when that one host is blocked or
   // refuses someone's IP, balances still load. Reads only, never a send. On the
   // server rpcProxyUrl is null and the list is the public RPC alone.
-  transports: {
+  // every one refuses a read that names one note of a Gloam vault (lib/vaultState): those are answered in the browser
+  transports: guardEach({
     // Robinhood Chain's public RPC answers JSON-RPC batches: the reads after a wallet
     // connects (balances, allowances, vault state) go out together instead of one by one.
     [robinhoodTestnet.id]: rpcListTransport(robinhoodTestnet.rpcUrls.default.http, { batch: { wait: 16 } }),
@@ -130,10 +151,20 @@ export const wagmiConfig = createConfig({
     [bnbMainnet.id]: NETWORK_KEYS.includes("bnb-mainnet")
       ? readTransport(getNetwork("bnb-mainnet"), { batch: { wait: 16 }, retryCount: 2 }, { proxy: rpcProxyUrl(bnbMainnet.id), archive: BNB_BROWSER_ARCHIVE_RPC })
       : http(),
+    // Arc, once it is a network: its own public RPC (it keeps every log), then gloam.trade's proxy.
+    // While it is off, 5042 is not registered and this entry is never used.
+    [arcMainnet.id]: NETWORK_KEYS.includes("arc-mainnet")
+      ? rpcListTransport(arcMainnet.rpcUrls.default.http, { batch: { wait: 16 }, retryCount: 2 }, { proxy: rpcProxyUrl(arcMainnet.id) })
+      : http(),
+    // Arbitrum One, once it is a network: its own public RPC (it keeps every log), then gloam.trade's
+    // proxy. While it is off, 42161 is a bridge origin only and the origin entry below replaces this one.
+    [arbitrumMainnet.id]: NETWORK_KEYS.includes("arbitrum-mainnet")
+      ? rpcListTransport(arbitrumMainnet.rpcUrls.default.http, { batch: { wait: 16 }, retryCount: 2 }, { proxy: rpcProxyUrl(arbitrumMainnet.id) })
+      : http(),
     // Elysium testnet: Kinetiq's RPC, then Conduit's. Only used once it is a network (registered above).
     [elysiumTestnet.id]: rpcListTransport(elysiumTestnet.rpcUrls.default.http, { batch: { wait: 16 }, retryCount: 2 }),
     ...Object.fromEntries(originChains.map((c) => [c.id, http()])),
-  },
+  }),
   ...(Object.keys(pollingInterval).length ? { pollingInterval } : {}),
   ssr: true,
   storage: createStorage({

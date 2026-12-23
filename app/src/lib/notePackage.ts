@@ -16,7 +16,7 @@ import type { Address, Hex } from "viem";
 import { NATIVE_ASSET } from "./shield";
 import { cleanPaymentNote } from "./paymentNote";
 import { codeFromLinkText } from "./claimLink";
-import { SHORT_CLAIM_PREFIX, decodeShortClaim, seedMakesSecret, shortClaimBodyIn } from "@gloamtrade/sdk";
+import { SHORT_CLAIM_PREFIX, decodeShortClaim, noteFieldProblem, paymentPartText, readPaymentPart, seedMakesSecret, shortClaimBodyIn, type PaymentPart } from "@gloamtrade/sdk";
 
 export type NotePackage = {
   v: 1;
@@ -43,6 +43,13 @@ export type NotePackage = {
    * secret. `sd` in the compact form; older readers skip it.
    */
   seed?: Hex;
+  /**
+   * Which part this is of one payment sent from several balances (lib/multiNotePay):
+   * the payment's id and "part i of n", so the payee's app shows the parts as one
+   * payment. `pt` in the compact form ("1a2b3c4d.1.2", the SDK's PaymentPart);
+   * older readers skip it.
+   */
+  part?: PaymentPart;
 };
 
 const PREFIX_PLAIN = "gloam1.";
@@ -90,6 +97,8 @@ export function buildNotePackage(args: {
   chainId?: number;
   /** The seed the secret was made from, when it was. Kept only when it makes the secret. */
   seed?: Hex;
+  /** Part i of n of a payment from several balances. Kept only when well formed. */
+  part?: PaymentPart;
 }): NotePackage {
   const note = cleanPaymentNote(args.note);
   return {
@@ -105,6 +114,7 @@ export function buildNotePackage(args: {
     ...(note ? { note } : {}),
     ...(validChainId(args.chainId) ? { chainId: args.chainId } : {}),
     ...(seedMakesSecret(args.seed, args.secret) ? { seed: args.seed } : {}),
+    ...(paymentPartText(args.part) ? { part: args.part } : {}),
   };
 }
 
@@ -137,6 +147,8 @@ function compactJson(pack: NotePackage): string {
     ...(note ? { n: note } : {}),
     // The seed, only when it makes the secret (the SDK writes the same key).
     ...(seedMakesSecret(pack.seed, pack.secret) ? { sd: pack.seed } : {}),
+    // Part i of n of a payment from several balances (the SDK writes the same key).
+    ...(paymentPartText(pack.part) ? { pt: paymentPartText(pack.part) } : {}),
   });
 }
 
@@ -234,27 +246,34 @@ function noteOf(obj: Record<string, unknown>): { note?: string } {
   return note ? { note } : {};
 }
 
+/** The part of a payment from several balances a code names (`pt`), when well formed. */
+function partOf(obj: Record<string, unknown>): { part?: PaymentPart } {
+  const part = readPaymentPart(obj.pt);
+  return part ? { part } : {};
+}
+
 /** The seed a code carries (`sd`), only when it makes the code's secret. */
 function seedOf(obj: Record<string, unknown>, secret: unknown): { seed?: Hex } {
   const sd = obj.sd ?? obj.seed;
   return typeof sd === "string" && typeof secret === "string" && seedMakesSecret(sd, secret) ? { seed: sd as Hex } : {};
 }
 
-/** Notes are range checked to < 2^128 in every Gloam circuit. */
-const AMOUNT_LIMIT = 1n << 128n;
-
 /**
- * An amount the circuits can hold: plain digits below 2^128. Poseidon reads the
- * amount mod the field prime, so a code claiming amount + p would open the same
- * note as the real one and show a balance it does not have.
+ * Fields the circuits see as written, the SDK's own rule (noteFieldProblem): the
+ * amount in plain digits below 2^128, the secret and commitment hex below the
+ * field prime, the asset a 20-byte address. Poseidon reads its inputs mod p, so
+ * a code claiming amount + p would open the same note as the real one and show
+ * a balance it does not have; a secret that is no number at all used to throw
+ * later, where nothing expected it (lib/autoReceive). An older code that left
+ * the commitment out still reads: every claim works it out again.
  */
-function amountInRange(w: string): boolean {
-  return /^\d{1,39}$/.test(w) && BigInt(w) < AMOUNT_LIMIT;
+function fieldsCanonical(pack: NotePackage): boolean {
+  return noteFieldProblem({ ...pack, commitment: pack.commitment === "0x" ? "0x0" : pack.commitment }) === null;
 }
 
 function expandCompact(obj: Record<string, unknown>): NotePackage | null {
   const pack = readFields(obj);
-  return pack && amountInRange(pack.amountWei) ? pack : null;
+  return pack && fieldsCanonical(pack) ? pack : null;
 }
 
 function readFields(obj: Record<string, unknown>): NotePackage | null {
@@ -273,6 +292,7 @@ function readFields(obj: Record<string, unknown>): NotePackage | null {
         ...noteOf(obj),
         ...chainOf(obj),
         ...seedOf(obj, obj.k),
+        ...partOf(obj),
       };
     }
     return null;
@@ -290,6 +310,7 @@ function readFields(obj: Record<string, unknown>): NotePackage | null {
     ...noteOf(obj),
     ...chainOf(obj),
     ...seedOf(obj, obj.secret || obj.k),
+    ...partOf(obj),
   };
 }
 
@@ -571,7 +592,7 @@ export function formatAmountEth(wei: string): string {
     if (!Number.isFinite(n)) return wei;
     if (n === 0) return "0";
     if (n < 0.0001) return "<0.0001";
-    return n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+    return n.toLocaleString("en-US", { maximumFractionDigits: 6 });
   } catch {
     return wei;
   }

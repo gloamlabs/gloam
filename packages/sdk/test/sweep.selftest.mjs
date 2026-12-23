@@ -42,7 +42,14 @@ import {
   decodePaymentHeader,
   checkGloamPaymentBinding,
   gloamPaymentBinding,
+  gloamPaymentBindingV1,
+  stampGloamPayment,
+  stampGloamPaymentHeader,
+  normalizeGloamResource,
+  gloamResourceHash,
   receiptInsertsCommitment,
+  classicReceiveTag,
+  upgradeReceiveKey,
 } from "../dist/index.js";
 import { keccak256, toBytes } from "viem";
 
@@ -97,18 +104,19 @@ function mockPool() {
 }
 
 /** A payer note in the pool, a sealed payment to `payee`, broadcast into the pool. */
-async function paidPool(payee, { broadcast = true, secret = 4242n, noteAmount = 1000n, price = 400n } = {}) {
+async function paidPool(payee, { broadcast = true, secret = 4242n, noteAmount = 1000n, price = 400n, resource = "r", maxTimeoutSeconds, issuedAt } = {}) {
   const pool = mockPool();
   await pool.insert(fieldToHex(await noteCommitmentPoseidon(7n, 5n, STABLE))); // a decoy leaf
   const c = fieldToHex(await noteCommitmentPoseidon(secret, noteAmount, STABLE));
   await pool.insert(c);
-  const req = buildGloamPaymentRequirements({ amountWei: price, asset: STABLE, assetSymbol: "USD", payTo: payee.tag, resource: "r", network: NETWORK });
+  const req = buildGloamPaymentRequirements({ amountWei: price, asset: STABLE, assetSymbol: "USD", payTo: payee.tag, resource, network: NETWORK, maxTimeoutSeconds });
   const built = await buildGloamPayment({
     requirements: req,
     senderSecretHex: fieldToHex(secret),
     senderNoteAmountWei: noteAmount,
     path: await pool.chain.pathForCommitment(c),
     prove: stubProve,
+    issuedAt,
   });
   if (broadcast) {
     const hash = await pool.transfer(built.intent.exec.args);
@@ -293,8 +301,12 @@ const stranger = await generateReceiveKey();
 // ── 5. wrong key, wrong tag, lying note ───────────────────────────────────────
 {
   const { pool, req, built } = await paidPool(payee);
-  const wrongKey = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: stranger.privateJwk, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
+  // another key, handed over without its tag so the up-front check cannot catch it
+  const wrongKey = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: { privateJwk: stranger.privateJwk, mlkemSeed: stranger.mlkemSeed }, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
   assert(wrongKey.status === "rejected" && /different receive tag/.test(wrongKey.reason), "another key cannot settle the payment");
+  // the payee's own P-256 key alone cannot open a payment sealed to its post-quantum tag
+  const halfKey = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: payee.privateJwk, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
+  assert(halfKey.status === "rejected" && /ML-KEM/.test(halfKey.reason), "the P-256 half alone is refused, and says why");
   const wrongTag = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: stranger, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
   assert(wrongTag.status === "rejected" && /different receive tag/.test(wrongTag.reason), "a key for another tag is refused up front");
 
@@ -311,6 +323,21 @@ const stranger = await generateReceiveKey();
   });
   assert(alias.status === "bad_note" && !alias.final && alias.freshNote === null, "a note claiming amount + p is refused");
   assert(sent.length === 0, "nothing is submitted for it");
+}
+
+// ── 5b. a key that gained its ML-KEM half still settles payments to its old tag ─
+{
+  const classic = await generateReceiveKey({ postQuantum: false });
+  const upgraded = upgradeReceiveKey(classic);
+  assert(classicReceiveTag(upgraded.tag) === classic.tag, "the upgrade keeps the P-256 key");
+  const { pool, req, built } = await paidPool(classic);
+  const r = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: upgraded, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
+  assert(r.grantAccess === true && r.status === "swept", `a payment priced to the old gloamr1 tag settles with the upgraded key (${r.reason})`);
+  // a post-quantum tag of another key on the same P-256 key is not this key's
+  const twin = upgradeReceiveKey(classic);
+  const other = await paidPool(twin);
+  const no = await settleGloamPayment({ requirements: other.req, payload: other.built.payload, receiveKey: upgraded, prove: stubProve, chain: other.pool.chain, submit: submitTo(other.pool) });
+  assert(no.status === "rejected" && /different receive tag/.test(no.reason), "another gloamr2 tag on the same P-256 key is refused up front");
 }
 
 // ── 6. submit failures ────────────────────────────────────────────────────────
@@ -480,7 +507,17 @@ const stranger = await generateReceiveKey();
   const other = { ...req, payTo: stranger.tag };
   assert((await checkGloamPaymentBinding({ requirements: other, payload: built.payload, note })) !== null, "a binding for one payee does not pass for another");
   assert(
-    (await gloamPaymentBinding({ secret: note.secret, network: req.network, poolAddress: req.poolAddress, payTo: req.payTo, commitment: note.commitment })) === built.payload.payload.binding,
+    (await gloamPaymentBinding({
+      secret: note.secret,
+      network: req.network,
+      poolAddress: req.poolAddress,
+      payTo: req.payTo,
+      commitment: note.commitment,
+      resource: req.resource,
+      asset: req.asset,
+      maxAmountRequired: req.maxAmountRequired,
+      issuedAt: built.payload.payload.issuedAt,
+    })) === built.payload.payload.binding,
     "gloamPaymentBinding recomputes it"
   );
   const r = await settleGloamPayment({ requirements: req, payload: roundTrip, receiveKey: payee, prove: stubProve, chain: pool.chain, submit: submitTo(pool) });
@@ -501,6 +538,119 @@ const stranger = await generateReceiveKey();
   const wrong = { ...built2.payload, payload: { ...built2.payload.payload, binding: "B".repeat(43) } };
   const w = await settleGloamPayment({ requirements: req2, payload: wrong, receiveKey: payee, prove: stubProve, chain: pool2.chain, submit: submitTo(pool2), allowUnbound: true });
   assert(w.grantAccess === false && w.status === "rejected", "a wrong binding is refused even with allowUnbound");
+}
+
+// ── 6h. the binding names the resource, the price and the time (v2) ───────────
+// One seller, one payee, one asset, two resources: a header paid for one must not
+// buy the other (GodwinXbt, 17 December 2026). Nor may a payment for a dearer
+// resource buy a cheaper one, nor an old header be presented long after.
+{
+  const sec = () => Math.floor(Date.now() / 1000);
+  const settleAt = (pool, req, payload, extra = {}) =>
+    settleGloamPayment({ requirements: req, payload, receiveKey: payee, prove: stubProve, chain: pool.chain, submit: submitTo(pool), ...extra });
+
+  // an honest payment, presented in time, settles
+  {
+    const { pool, req, built } = await paidPool(payee, { resource: "https://seller.example/a" });
+    assert(Number.isSafeInteger(built.payload.payload.issuedAt), "buildGloamPayment stamps issuedAt");
+    assert(built.payload.payload.terms?.resourceHash === (await gloamResourceHash("https://seller.example/a")), "and carries the terms it bound");
+    assert(!JSON.stringify(decodePaymentHeader(encodePaymentHeader(built.payload))).includes("seller.example"), "the resource travels only as its hash");
+    const r = await settleAt(pool, req, decodePaymentHeader(encodePaymentHeader(built.payload)));
+    assert(r.grantAccess === true && r.status === "swept", `an honest v2 payment settles (${r.reason})`);
+  }
+
+  // cross-resource: paid for /a, presented at /b (same payee, asset and price)
+  {
+    const { pool, req, built } = await paidPool(payee, { resource: "https://seller.example/a" });
+    const reqB = buildGloamPaymentRequirements({ amountWei: 400n, asset: STABLE, assetSymbol: "USD", payTo: payee.tag, resource: "https://seller.example/b", network: NETWORK });
+    const log = [];
+    const atB = await settleGloamPayment({ requirements: reqB, payload: built.payload, receiveKey: payee, prove: stubProve, chain: pool.chain, submit: submitTo(pool, log) });
+    assert(atB.grantAccess === false && atB.status === "rejected", "a payment for /a is refused at /b");
+    assert(/another resource/.test(atB.reason ?? ""), `the reason says so (${atB.reason})`);
+    assert(log.length === 0, "nothing swept at /b");
+    const atA = await settleAt(pool, req, built.payload);
+    assert(atA.grantAccess === true, "the payer is still served at /a");
+    // a payer who tampers with its own terms cannot move the payment either: only the binding decides
+    const relabelled = { ...built.payload, payload: { ...built.payload.payload, terms: { ...built.payload.payload.terms, resourceHash: await gloamResourceHash("https://seller.example/b") } } };
+    const n = await openGloamPaymentNote(built.payload.payload.paymentNote, payee);
+    assert((await checkGloamPaymentBinding({ requirements: reqB, payload: relabelled, note: n })) !== null, "relabelled terms do not pass at /b");
+  }
+
+  // the resource is compared normalized: host case, a default port and a fragment do not matter, the path and query do
+  {
+    assert(normalizeGloamResource("HTTPS://Seller.Example:443/a?x=1#top") === "https://seller.example/a?x=1", "a URL is normalized");
+    assert(normalizeGloamResource(" mcp:tool/search ") === "mcp:tool/search", "anything else is trimmed");
+    const { pool, built } = await paidPool(payee, { resource: "https://seller.example/a?x=1" });
+    const same = buildGloamPaymentRequirements({ amountWei: 400n, asset: STABLE, payTo: payee.tag, resource: "HTTPS://SELLER.example:443/a?x=1#frag", network: NETWORK });
+    const n = await openGloamPaymentNote(built.payload.payload.paymentNote, payee);
+    assert((await checkGloamPaymentBinding({ requirements: same, payload: built.payload, note: n })) === null, "the same resource written differently passes");
+    const otherQuery = { ...same, resource: "https://seller.example/a?x=2" };
+    assert((await checkGloamPaymentBinding({ requirements: otherQuery, payload: built.payload, note: n })) !== null, "another query is another resource");
+    void pool;
+  }
+
+  // a dearer payment presented at a cheaper resource: refused (the note is above the price, and the binding names the price)
+  {
+    const { pool, built } = await paidPool(payee, { price: 500n, resource: "https://seller.example/five" });
+    const cheap = buildGloamPaymentRequirements({ amountWei: 300n, asset: STABLE, assetSymbol: "USD", payTo: payee.tag, resource: "https://seller.example/three", network: NETWORK });
+    const r = await settleAt(pool, cheap, built.payload);
+    assert(r.grantAccess === false && r.status === "rejected", "a 500 payment does not buy a 300 resource");
+    assert(/above the required amount/.test(r.reason ?? ""), `refused for the amount (${r.reason})`);
+    // the same resource repriced: the binding names the old price
+    const n = await openGloamPaymentNote(built.payload.payload.paymentNote, payee);
+    const repriced = buildGloamPaymentRequirements({ amountWei: 300n, asset: STABLE, payTo: payee.tag, resource: "https://seller.example/five", network: NETWORK });
+    assert(/another price/.test((await checkGloamPaymentBinding({ requirements: repriced, payload: built.payload, note: n })) ?? ""), "a binding for 500 does not pass at 300");
+  }
+
+  // an aged payload: refused past maxTimeoutSeconds plus the skew, and good again once the payer stamps it afresh
+  {
+    const { pool, req, built } = await paidPool(payee, { maxTimeoutSeconds: 30, issuedAt: sec() - 200 });
+    const log = [];
+    const old = await settleGloamPayment({ requirements: req, payload: built.payload, receiveKey: payee, prove: stubProve, chain: pool.chain, submit: submitTo(pool, log) });
+    assert(old.grantAccess === false && old.status === "rejected", "a payment 200 s past its issuedAt with a 30 s window is refused");
+    assert(/window/.test(old.reason ?? ""), `the reason names the window (${old.reason})`);
+    assert(log.length === 0, "nothing swept");
+    const n = await openGloamPaymentNote(built.payload.payload.paymentNote, payee);
+    assert((await checkGloamPaymentBinding({ requirements: req, payload: built.payload, note: n, ignoreAge: true })) === null, "ignoreAge skips the age only");
+    // within window + skew: 80 s old with a 30 s window and 60 s of skew
+    const edge = await stampGloamPayment({ payload: built.payload, secret: built.paymentNote.secret, issuedAt: sec() - 80 });
+    assert((await checkGloamPaymentBinding({ requirements: req, payload: edge, note: n })) === null, "inside the window plus skew passes");
+    // ahead of the seller's clock
+    const ahead = await stampGloamPayment({ payload: built.payload, secret: built.paymentNote.secret, issuedAt: sec() + 300 });
+    assert(/ahead/.test((await checkGloamPaymentBinding({ requirements: req, payload: ahead, note: n })) ?? ""), "an issuedAt from the future is refused");
+    // the stamp itself is bound: moving issuedAt without the secret breaks the binding
+    const moved = { ...built.payload, payload: { ...built.payload.payload, issuedAt: sec() } };
+    assert(/does not match/.test((await checkGloamPaymentBinding({ requirements: req, payload: moved, note: n })) ?? ""), "issuedAt cannot be refreshed without the secret");
+    // the payer re-presents with a fresh stamp from the header alone
+    const fresh = await stampGloamPaymentHeader(encodePaymentHeader(built.payload), built.paymentNote.secret);
+    const r = await settleAt(pool, req, decodePaymentHeader(fresh));
+    assert(r.grantAccess === true, `a fresh stamp settles (${r.reason})`);
+  }
+
+  // v1: refused by default, settles when the seller allows it, and a v2 payment cannot be passed off as v1
+  {
+    const { pool, req, built } = await paidPool(payee);
+    const n = await openGloamPaymentNote(built.payload.payload.paymentNote, payee);
+    const v1 = {
+      ...built.payload,
+      payload: {
+        paymentNote: built.payload.payload.paymentNote,
+        txHash: built.payload.payload.txHash,
+        exec: built.payload.payload.exec,
+        binding: await gloamPaymentBindingV1({ secret: n.secret, network: req.network, poolAddress: req.poolAddress, payTo: req.payTo, commitment: n.commitment }),
+      },
+    };
+    const no = await settleAt(pool, req, v1);
+    assert(no.grantAccess === false && /older kind \(v1\)/.test(no.reason ?? ""), `v1 is refused by default (${no.reason})`);
+    const stripped = { ...built.payload, payload: { ...built.payload.payload } };
+    delete stripped.payload.issuedAt;
+    assert(
+      /does not match/.test((await checkGloamPaymentBinding({ requirements: req, payload: stripped, note: n, allowV1Binding: true })) ?? ""),
+      "a v2 binding with issuedAt removed is not a v1 binding"
+    );
+    const yes = await settleAt(pool, req, v1, { allowV1Binding: true });
+    assert(yes.grantAccess === true, `v1 settles with allowV1Binding (${yes.reason})`);
+  }
 }
 
 // ── 7. the zero-change sweep is a valid transfer proof ────────────────────────

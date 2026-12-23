@@ -257,7 +257,7 @@ jq -n \
     contracts: ({
       ShieldPoolPayments: $pool, deployBlock: $block, deployTx: $tx,
       PoseidonT3: $poseidon, PoseidonT3CodeHash: $poseidonCode,
-      DualProofVerifier: $dual, ShieldIVerifier: $shieldI, VaultOwnerGuard: $guard
+      DualProofVerifier: $dual, ShieldIVerifierFinal: $shieldI, VaultOwnerGuard: $guard
     } + $verifiers + (if $memo == "" then {} else {GloamPayMemo: $memo, GloamPayMemoDeployBlock: ($memoBlock | tonumber), GloamPayMemoDeployTx: $memoTx} end)),
     assets: $assets
   }' > "$OUT"

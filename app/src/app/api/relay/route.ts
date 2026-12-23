@@ -1,7 +1,11 @@
 import { NextResponse, after } from "next/server";
 import { logSafe } from "@/lib/logSafe";
+import { RelayBodyError, readRelayBody } from "@/lib/relay/body";
 import { clientIp } from "@/lib/mcpRemote/rateLimit";
 import { afterRelaySend, bindRelaySpend, relayFlowOf, unbindRelaySpend, type BoundSpend } from "@/lib/partnerAttribution";
+import { FeeReportError, feeProblem, readPartnerFee, settleFeeAfterSend } from "@/lib/partnerFees";
+import { resolveLinkCode } from "@/lib/partnerLinks";
+import { countSentMove, relayClientOf, type RelayMove } from "@/lib/relayClients";
 import {
   RelayError,
   checkChainRateLimit,
@@ -10,10 +14,16 @@ import {
   networkForChain,
   relayGasStation,
   relayMemo,
+  relayMontra,
+  relayMontraExit,
   relayNameClaim,
   relayStatus,
   relayTransfer,
   relayUnshield,
+  relayMove,
+  relayMoveExit,
+  relayShortAddress,
+  vaultNetwork,
   relayVaultSwap,
   relayVaultSwapExit,
   type SendHooks,
@@ -33,13 +43,18 @@ export async function GET() {
 
 /**
  * Submit an already-proven private action through the Gloam relay.
- * Body: { chainId, action: "transfer" | "unshield" | "memo" | "swap" | "swapExit" | "nameClaim", ...args }
+ * The body is JSON, sent as it is or gzipped (Content-Encoding: gzip), up to
+ * RELAY_MAX_BODY before and after decompression (lib/relay/body).
+ * Body: { chainId, action: "transfer" | "unshield" | "memo" | "swap" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit" | "move" | "moveExit", ...args }
  * Returns { ok: true, hash } as soon as the transaction is sent; the client
  * waits for the receipt itself. A transfer also returns `memoTicket` for its
  * payment (commitments[0]), null when the relay has no memo secret: sent back
  * as `ticket` with that payment's memo, it gets the payer's own few messages.
  * Also action "gas-station" with { wallet, step }: a fresh wallet's gas station
- * (lib/relay/gasStation), off unless switched on.
+ * (lib/relay/gasStation), off unless switched on. And action "address" with
+ * { tag } on Base: a post-quantum Gloam address's keys written once for its short
+ * form (lib/relay/server relayShortAddress), answered { ok, hash, part, short },
+ * hash null when they were already written.
  *
  * A send opened from a partner's link may carry { partnerCode }. Nothing about
  * the send changes. Once the relay's checks, dry run and holds have passed, just
@@ -49,17 +64,49 @@ export async function GET() {
  * send is out, the code is bound to the transaction's hash, and the transaction is
  * counted when it lands, after the response (lib/partnerAttribution). None of
  * this ever fails or delays a send.
+ *
+ * A transfer that is a partner's interface fee carries { partnerFee: { code, kind,
+ * asset, amount } } instead (lib/partnerFees): the partner behind the live code,
+ * with a name Gloam approved, must have that fee set and a Gloam address for fees
+ * on this network, or nothing is sent. Once it lands it counts as a fee charged,
+ * with the amount reported here. It is never counted as one of the partner's payments.
  */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    // JSON as it is or gzipped, capped before and after decompression (lib/relay/body)
+    const body = (await readRelayBody(req).catch((e: unknown) => {
+      if (e instanceof RelayBodyError) throw new RelayError(e.message, e.status, e.code);
+      throw e;
+    })) as Record<string, unknown> | null;
     if (!body || typeof body !== "object") throw new RelayError("Invalid request.");
     // a link's code is read now, bound just before the send goes out, counted after it (lib/partnerAttribution)
     const takenAt = Date.now();
     const partnerCode = body.partnerCode;
     const net = networkForChain(body.chainId);
+    // app, partner or agent: added to a monthly total once it is sent, after the answer (lib/relayClients)
+    const countMove = (move: RelayMove) => countSentMove(relayClientOf(req, partnerCode !== undefined), move, net.testnet);
     const requester = clientIp(req);
     await checkRateLimit(requester);
+    // a partner's fee: checked before anything is sent, counted once it lands
+    let partnerFee: { partner: NonNullable<Awaited<ReturnType<typeof resolveLinkCode>>>["partner"]; fee: NonNullable<ReturnType<typeof readPartnerFee>> } | null = null;
+    if (body.partnerFee !== undefined) {
+      if (body.action !== "transfer" || partnerCode !== undefined) throw new RelayError("A partner fee is a transfer of its own, sent without a link code.", 400, "bad_partner_fee");
+      try {
+        const fee = readPartnerFee(body.partnerFee);
+        if (!fee) throw new FeeReportError("partnerFee must be { code, kind, asset, amount }.", "bad_partner_fee");
+        const code = (body.partnerFee as { code?: unknown }).code;
+        const r = await resolveLinkCode(code);
+        if (!r || !r.partner.approvedName) throw new FeeReportError("That link's partner can't take a fee.", "fee_not_set");
+        const problem = feeProblem(r.partner, net, fee);
+        if (problem) throw new FeeReportError(problem, "fee_not_set");
+        partnerFee = { partner: r.partner, fee };
+      } catch (e) {
+        if (e instanceof FeeReportError) throw new RelayError(`${e.message} Nothing was sent.`, 400, e.code);
+        // a storage error while checking: surely not sent, so never the "internal" the app reads as maybe sent
+        console.error("gloam_relay_fee_check", logSafe(e));
+        throw new RelayError("Could not check this partner fee right now. Nothing was sent. Try again shortly.", 503, "fee_check_failed");
+      }
+    }
     // payment messages have budgets of their own (lib/relay/server holdMemoSlot)
     if (body.action !== "memo") await checkChainRateLimit(net, requester);
     // bound only once the relay's checks, dry run and holds passed (beforeBroadcast), never waited on
@@ -79,21 +126,41 @@ export async function POST(req: Request) {
     let hash: `0x${string}`;
     switch (body.action) {
       case "transfer": {
-        hash = await relayTransfer(net, body, requester, hooks);
+        hash = await relayTransfer(vaultNetwork(net, body.pool), body, requester, hooks);
+        if (partnerFee) {
+          const sent = hash;
+          const f = partnerFee;
+          after(() => settleFeeAfterSend({ partner: f.partner, net, hash: sent, fee: f.fee, source: "link" }).then(() => undefined));
+        }
         if (partnerCode !== undefined) {
           const sent = hash;
           after(() => afterRelaySend({ net, hash: sent, code: partnerCode, flow: relayFlowOf(body), at: takenAt, bound }));
         }
+        // a partner's fee is part of the payment beside it
+        if (!partnerFee) countMove("pay");
         // relayTransfer checked commitments[0] is a bytes32
         const payment = (body.commitments as string[])[0]!;
         return NextResponse.json({ ok: true, hash, memoTicket: memoTicket(net.chainId, payment) });
       }
       case "unshield":
-        hash = await relayUnshield(net, body, requester, hooks);
+        // `pool` names the old vault for a cash out of a note left there after a move (lib/pqVaults)
+        hash = await relayUnshield(vaultNetwork(net, body.pool), body, requester, hooks);
+        break;
+      case "move":
+        hash = await relayMove(net, body, requester);
+        break;
+      case "moveExit":
+        // a move through the router with an exit, stuck at its escrow: its money to the address its exit key signed for
+        hash = await relayMoveExit(net, body, requester);
         break;
       case "gas-station":
         hash = await relayGasStation(net, body, requester);
         break;
+      case "address": {
+        if (partnerCode !== undefined) throw new RelayError("A short address is written without a link code.", 400, "bad_partner_code");
+        const wrote = await relayShortAddress(net, body, requester);
+        return NextResponse.json({ ok: true, hash: wrote.hash, part: wrote.part, short: wrote.short });
+      }
       case "memo":
         hash = await relayMemo(net, body);
         break;
@@ -106,6 +173,13 @@ export async function POST(req: Request) {
       case "nameClaim":
         hash = await relayNameClaim(net, body, requester, hooks);
         break;
+      case "montraLaunch":
+      case "montraBuy":
+        hash = await relayMontra(net, body, requester, hooks);
+        break;
+      case "montraExit":
+        hash = await relayMontraExit(net, body, requester);
+        break;
       default:
         throw new RelayError("Unknown action.");
     }
@@ -113,6 +187,8 @@ export async function POST(req: Request) {
       const sent = hash;
       after(() => afterRelaySend({ net, hash: sent, code: partnerCode, flow: relayFlowOf(body), at: takenAt, bound }));
     }
+    if (body.action === "unshield") countMove("cashout");
+    if (body.action === "swap") countMove("swap");
     return NextResponse.json({ ok: true, hash });
   } catch (e) {
     if (e instanceof RelayError) {

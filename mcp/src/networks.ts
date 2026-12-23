@@ -26,6 +26,22 @@
  * answer an empty list for older blocks, so its reads go through the SDK's
  * guardPrunedLogs (signer.ts): a pruned answer fails loudly instead of
  * reading as "no events". GLOAM_RPC_URL_56 should name an RPC that keeps every log.
+ *
+ * Arc mainnet ("arc-mainnet", chain 5042, Circle's stablecoin chain, gas in
+ * USDC) is offered once the SDK has its pool (src/arc.ts). Its vault lists USDC
+ * through the 6-decimal ERC-20 0x3600...0000 only, never the native coin (the
+ * same USDC with 18 decimals), so nativeShield is off there.
+ *
+ * Arbitrum One ("arbitrum-mainnet", chain 42161, gas in ETH) is offered once the
+ * SDK has its pool (src/arbitrum.ts). Born post-quantum like Arc. Its vault lists
+ * ETH natively, USDC and USDT0; its public RPC keeps every log.
+ *
+ * Post-quantum vaults: once the SDK's PQ_VAULTS names a network's new vault
+ * (hash-based proofs), that network's `pool` and `deployBlock` are the new
+ * vault's, `proofSystem` is "pq", and the old vault stays in `legacyVault` while
+ * notes may still sit there, with the router that moves them across. Notes in
+ * the old vault keep proving with Groth16 (networkForNote, oldVaultNetwork).
+ * GLOAM_PQ_VAULTS=0 keeps every network on its old vault.
  */
 import type { Address } from "viem";
 import {
@@ -38,6 +54,9 @@ import {
   type GloamNetwork,
   type HistoryRpc,
   type LogCanary,
+  type ProofSystem,
+  pqVaultFor,
+  isPqOnlyChain,
 } from "@gloamtrade/sdk";
 
 export type NetworkKey =
@@ -51,8 +70,10 @@ export type NetworkKey =
   | "ethereum-mainnet"
   | "elysium-mainnet"
   | "elysium"
-  | "bnb-mainnet";
-export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb";
+  | "bnb-mainnet"
+  | "arc-mainnet"
+  | "arbitrum-mainnet";
+export type ChainFamily = "robinhood" | "tempo" | "base" | "ethereum" | "elysium" | "bnb" | "arc" | "arbitrum";
 
 export interface McpNetwork {
   key: NetworkKey;
@@ -85,12 +106,56 @@ export interface McpNetwork {
   defaultAsset: Address;
   defaultAssetSymbol: string;
   defaultAssetDecimals: number;
+  /** How the vault at `pool` checks proofs: Groth16, or post-quantum (hash-based) on a network moved to its new vault. */
+  proofSystem: ProofSystem;
+  /** The old vault while notes may still sit there; null before the new vault exists (or with GLOAM_PQ_VAULTS=0). */
+  legacyVault: { pool: Address; deployBlock: bigint } | null;
+  /** The router that moves a note from the old vault to the new one; null when there is none yet. */
+  moveRouter: Address | null;
+  /**
+   * The move router with an exit (GloamVaultMigrate2): new moves go through it once it is set, and a
+   * move of it whose money waits at its escrow but can't land can be taken out (gloam_move_exit).
+   * From the SDK's PQ_VAULTS router2, which is null on every network until it is deployed: until
+   * then moves go through moveRouter, as before, and nothing here changes.
+   */
+  moveRouter2: Address | null;
 }
+
+type BaseNetwork = Omit<McpNetwork, "proofSystem" | "legacyVault" | "moveRouter" | "moveRouter2">;
 
 type Env = Record<string, string | undefined>;
 
 const rpcFor = (chainId: number, fallback: string, env: Env = process.env) =>
   env[`GLOAM_RPC_URL_${chainId}`]?.trim() || fallback;
+
+/** Whether networks with a new vault use it: on unless GLOAM_PQ_VAULTS is 0, off, false or no. */
+export function pqVaultsOn(env: Env = process.env): boolean {
+  const v = env.GLOAM_PQ_VAULTS?.trim().toLowerCase();
+  return !(v === "0" || v === "off" || v === "false" || v === "no");
+}
+
+/**
+ * A network pointed at its new vault when the SDK names one (and GLOAM_PQ_VAULTS
+ * is not off): deposits and new notes go there and prove post-quantum, and the
+ * old vault is kept for the notes still in it. Otherwise it is as it was, on Groth16.
+ */
+export function withPqVault(net: BaseNetwork, env: Env = process.env): McpNetwork {
+  // Born post-quantum (Arc, Arbitrum One): its one vault proves post-quantum whatever GLOAM_PQ_VAULTS says; nothing older to move from.
+  if (isPqOnlyChain(net.chainId)) return { ...net, proofSystem: "pq", legacyVault: null, moveRouter: null, moveRouter2: null };
+  const base: McpNetwork = { ...net, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
+  if (!pqVaultsOn(env)) return base;
+  const pq = pqVaultFor(net.chainId);
+  if (!pq || pq.pool.toLowerCase() === net.pool.toLowerCase()) return base;
+  return {
+    ...net,
+    pool: pq.pool,
+    deployBlock: pq.deployBlock,
+    proofSystem: "pq",
+    legacyVault: { pool: net.pool, deployBlock: net.deployBlock },
+    moveRouter: pq.router,
+    moveRouter2: pq.router2,
+  };
+}
 
 const NATIVE = {
   robinhood: { name: "Ether", symbol: "ETH", decimals: 18 },
@@ -101,6 +166,10 @@ const NATIVE = {
   elysium: { name: "HYPE", symbol: "HYPE", decimals: 18 },
   // BNB Chain: gas in BNB, which its vault lists as address(0) (once the SDK has its pool)
   bnb: { name: "BNB", symbol: "BNB", decimals: 18 },
+  // Arc: gas in USDC, 18 decimals natively; its vault lists USDC through the ERC-20 alone (once the SDK has its pool)
+  arc: { name: "USDC", symbol: "USDC", decimals: 18 },
+  // Arbitrum One: gas in ETH, which its vault lists as address(0) (once the SDK has its pool)
+  arbitrum: { name: "Ether", symbol: "ETH", decimals: 18 },
 } as const;
 
 const CHAIN_NAMES: Record<ChainFamily, string> = {
@@ -110,6 +179,8 @@ const CHAIN_NAMES: Record<ChainFamily, string> = {
   ethereum: "Ethereum",
   elysium: "Elysium",
   bnb: "BNB Chain",
+  arc: "Arc",
+  arbitrum: "Arbitrum One",
 };
 
 /** A testnet's name: "Base Sepolia Testnet", "Ethereum Sepolia Testnet", "Tempo Testnet". */
@@ -118,7 +189,7 @@ function testnetName(family: ChainFamily): string {
 }
 
 export const MCP_NETWORKS: Record<"robinhood" | "tempo", McpNetwork> = {
-  robinhood: {
+  robinhood: withPqVault({
     key: "robinhood",
     family: "robinhood",
     testnet: true,
@@ -136,8 +207,8 @@ export const MCP_NETWORKS: Record<"robinhood" | "tempo", McpNetwork> = {
     defaultAsset: NATIVE_ASSET,
     defaultAssetSymbol: "ETH",
     defaultAssetDecimals: 18,
-  },
-  tempo: {
+  }),
+  tempo: withPqVault({
     key: "tempo",
     family: "tempo",
     testnet: true,
@@ -155,7 +226,7 @@ export const MCP_NETWORKS: Record<"robinhood" | "tempo", McpNetwork> = {
     defaultAsset: TEMPO_PATHUSD,
     defaultAssetSymbol: "PathUSD",
     defaultAssetDecimals: 6,
-  },
+  }),
 };
 
 /** An SDK network with a published pool (a mainnet, or Base Sepolia), or null while it has none. */
@@ -163,7 +234,7 @@ function fromSdk(n: GloamNetwork | null): McpNetwork | null {
   if (!n) return null;
   // The first listed asset is the default: USDG on Robinhood Chain, USDC.e on Tempo, USDC on Base and Ethereum, USDT on BNB Chain.
   const first = n.assets[0]!;
-  return {
+  return withPqVault({
     key: n.key,
     family: n.family,
     testnet: n.testnet,
@@ -182,7 +253,7 @@ function fromSdk(n: GloamNetwork | null): McpNetwork | null {
     defaultAsset: first.address,
     defaultAssetSymbol: first.symbol,
     defaultAssetDecimals: first.decimals,
-  };
+  });
 }
 
 /** The mainnets this build has a pool for, Robinhood Chain first. Empty before deploy day. */
@@ -195,6 +266,10 @@ export const MCP_MAINNETS: McpNetwork[] = [
   fromSdk(mainnetNetwork("elysium")),
   // BNB Chain: once the SDK's src/bnb.ts has its pool and deploy block
   fromSdk(mainnetNetwork("bnb")),
+  // Arc: once the SDK's src/arc.ts has its pool and deploy block
+  fromSdk(mainnetNetwork("arc")),
+  // Arbitrum One: once the SDK's src/arbitrum.ts has its pool and deploy block
+  fromSdk(mainnetNetwork("arbitrum")),
 ].filter((n): n is McpNetwork => n !== null);
 
 /** Base Sepolia, once the SDK has its pool; null before. */
@@ -226,6 +301,8 @@ export const ALL_NETWORK_KEYS: readonly NetworkKey[] = [
   "ethereum-mainnet",
   "elysium-mainnet",
   "bnb-mainnet",
+  "arc-mainnet",
+  "arbitrum-mainnet",
   "robinhood",
   "tempo",
   "base",
@@ -248,6 +325,34 @@ export function networkByKey(key: NetworkKey): McpNetwork {
 
 export function networkByChainId(chainId: number): McpNetwork | undefined {
   return allNetworks().find((n) => n.chainId === chainId);
+}
+
+const samePool = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * A moved network as its old vault: the old pool and deploy block, on Groth16,
+ * for reading and spending the notes still there. Null when the network has no old vault.
+ */
+export function oldVaultNetwork(net: McpNetwork): McpNetwork | null {
+  if (!net.legacyVault) return null;
+  return { ...net, pool: net.legacyVault.pool, deployBlock: net.legacyVault.deployBlock, proofSystem: "groth16", legacyVault: null, moveRouter: null, moveRouter2: null };
+}
+
+/** The network as the vault at `pool`: its old vault when `pool` is the old one, else as it is. */
+export function networkForPool(net: McpNetwork, pool: string): McpNetwork {
+  return net.legacyVault && samePool(pool, net.legacyVault.pool) ? oldVaultNetwork(net)! : net;
+}
+
+/** The network a stored note lives on, as the vault it sits in (the old one keeps proving with Groth16). */
+export function networkForNote(n: { chainId: number; pool: string }): McpNetwork | undefined {
+  const net = networkByChainId(n.chainId);
+  return net ? networkForPool(net, n.pool) : undefined;
+}
+
+/** True for a note in a moved network's old vault, which gloam_move_to_new_vault moves across. */
+export function inOldVault(n: { chainId: number; pool: string }): boolean {
+  const net = networkByChainId(n.chainId);
+  return Boolean(net?.legacyVault && samePool(n.pool, net.legacyVault.pool));
 }
 
 /** "Robinhood Chain mainnet" / "Tempo testnet" / "Ethereum Sepolia", for messages. */

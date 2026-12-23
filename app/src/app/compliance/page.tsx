@@ -8,10 +8,14 @@ import { ContractsSection } from "@/components/verify/ContractsSection";
 import { OwnershipStatement } from "@/components/verify/OwnershipStatement";
 import { COMPLIANCE_EMAIL, LAW_ENFORCEMENT_TERMS } from "@/lib/compliance";
 import { BNB_ENABLED } from "@/lib/bnb";
+import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { joinNames, liveMainnetNames } from "@/lib/mainnet";
+import { CHAINALYSIS_ORACLE_ADDRESS, ORACLE_DEADLINE_MS } from "@/lib/sanctionsOracle";
 import { SCREEN_LIST_INFO } from "@/lib/screening";
-import { chainalysisEnabled } from "@/lib/screeningServer";
+import { chainalysisEnabled, chainalysisOracleEnabled } from "@/lib/screeningServer";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 
 const description =
   "For regulators, law enforcement and anyone labelling addresses: how to reach Gloam, how deposits and cash-outs are screened, who can change what, and every address Gloam runs.";
@@ -66,11 +70,19 @@ const JUMPS = [
 ];
 
 /** Where the Gloam Owner Safe runs the vault's guard; Elysium's guard is run by the owner wallet until Safe runs there. */
-const SAFE_RUN = joinNames(["Robinhood Chain", "Tempo", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : [])]);
+const SAFE_RUN = joinNames(["Robinhood Chain", "Tempo", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ARC_ENABLED ? ["Arc"] : []), ...(ARBITRUM_ENABLED ? ["Arbitrum One"] : [])]);
 
 export default function CompliancePage() {
   const list = SCREEN_LIST_INFO;
-  const chainalysis = chainalysisEnabled();
+  const oracle = chainalysisOracleEnabled();
+  const chainalysisApi = chainalysisEnabled();
+  // What our server checks a 0x address against, as it runs in this deployment.
+  const serverLists = joinNames([
+    "the OFAC list",
+    ...(oracle ? ["Chainalysis's on-chain sanctions oracle"] : []),
+    ...(chainalysisApi ? ["Chainalysis's sanctions API"] : []),
+  ]);
+  const waitSeconds = ORACLE_DEADLINE_MS / 1000;
 
   const screening = [
     {
@@ -78,15 +90,24 @@ export default function CompliancePage() {
       body: (
         <>
           Before the Gloam app asks a wallet to sign a deposit, it checks that wallet against the {list.name} ({list.count}{" "}
-          addresses, snapshot of {list.snapshotDate}){chainalysis ? ", and our server also checks it with Chainalysis's sanctions screening" : ""}. A listed
-          wallet is refused and sees only &ldquo;This wallet can&apos;t use Gloam.&rdquo; Nothing is sent, so nothing reaches the
-          vault.
+          addresses, snapshot of {list.snapshotDate}), then our server checks it against {serverLists}. A listed wallet is
+          refused and sees only &ldquo;This wallet can&apos;t use Gloam.&rdquo; Nothing is sent, so nothing reaches the vault.
+          {STARKNET_ENABLED ? " On Starknet, deposits are screened by the Starknet privacy pool's own check rather than by Gloam." : null}
         </>
       ),
     },
     {
       label: "Cashing out",
-      body: "The app checks the address a cash out pays before it asks the wallet to sign. Every cash out the Gloam relay sends is screened again on our server before it goes out, and a listed address is refused.",
+      // What each relay path screens: lib/relay/server (EVM), the Solana routes and
+      // lib/starknetPrivacy/cctpOutServer (EVM and Solana); Starknet addresses aren't ours to screen.
+      body: [
+        "The app checks the address a cash out pays before it asks the wallet to sign.",
+        `Every cash out the Gloam relay sends to an EVM or Solana address is screened again on our server before it goes out: an EVM address against ${serverLists}, a Solana address against OFAC's Solana addresses${chainalysisApi ? " and Chainalysis's sanctions API" : ""}.`,
+        "A listed address is refused.",
+        ...(STARKNET_ENABLED
+          ? ["A cash out to a Starknet address isn't screened by Gloam: it relies on the Starknet privacy pool's own screening, which checks each deposit as it goes in."]
+          : []),
+      ].join(" "),
     },
     {
       label: "On Tempo",
@@ -101,7 +122,7 @@ export default function CompliancePage() {
       body: "Screening runs in the Gloam app, the relay and our API. The vault contracts don't screen, so a transaction sent straight to a contract, outside Gloam's software, isn't checked by Gloam.",
     },
     {
-      label: "The list",
+      label: oracle ? "The lists" : "The list",
       body: (
         <>
           A snapshot of OFAC&apos;s SDN digital currency addresses, kept in our open-source code and refreshed from{" "}
@@ -109,9 +130,34 @@ export default function CompliancePage() {
             this source
           </a>
           .
+          {oracle ? (
+            <>
+              {" "}
+              And{" "}
+              <a
+                href={`https://etherscan.io/address/${CHAINALYSIS_ORACLE_ADDRESS}`}
+                target="_blank"
+                rel="noreferrer"
+                className={inlineLink}
+              >
+                Chainalysis&apos;s sanctions oracle
+              </a>
+              , a public contract on Ethereum that Chainalysis keeps up to date and anyone can read. A wallet has the same
+              address on every network this page covers, so one read on Ethereum screens it for all of them. Our server only
+              reads the contract: nothing is written on chain.
+            </>
+          ) : null}
         </>
       ),
     },
+    ...(oracle
+      ? [
+          {
+            label: "If the oracle can't be reached",
+            body: `Our server waits up to ${waitSeconds} seconds for Ethereum to answer. If it doesn't, the OFAC snapshot's answer stands and the miss is logged. An outage never blocks a wallet the snapshot allows, and never lets through one it lists.`,
+          },
+        ]
+      : []),
   ];
 
   const controls = [

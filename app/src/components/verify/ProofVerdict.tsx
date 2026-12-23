@@ -140,7 +140,7 @@ function verdictOf(r: VerifyResult): Verdict {
 function claimOf(p: AnyProof, r: VerifyResult): { lead: string; amount: string; sym: string; tail?: string } {
   const sym = symbolOf(p.asset, p.chainId);
   if (p.kind === "funds") return { lead: "Holds at least", amount: amountOf(p.threshold, p.asset, p.chainId), sym };
-  if (p.kind === "balance") return { lead: "A private balance of exactly", amount: amountOf(p.amount, p.asset, p.chainId), sym };
+  if (p.kind === "balance") return { lead: "A private note created for exactly", amount: amountOf(p.amount, p.asset, p.chainId), sym };
   if (p.kind === "payroll") {
     const lead = p.count === 1 ? "One payment of" : `${p.count.toLocaleString("en-US")} payments adding up to`;
     return { lead, amount: amountOf(p.total, p.asset, p.chainId), sym };
@@ -156,11 +156,11 @@ function verifiedLine(p: AnyProof, where: string): string {
     case "funds":
       return `in Gloam's vault on ${where}. Their balance, wallet and history stay hidden.`;
     case "balance":
-      return `In Gloam's vault on ${where}, held by whoever made this proof. Their wallet, other balances and history stay hidden.`;
+      return `The prover knows the key to this note on ${where}. It may already be spent. Ask for a proof of funds to check an available minimum.`;
     case "payroll":
-      return `Funded by whoever made this proof, paid privately through Gloam's vault on ${where}. Each amount stays hidden, and so does who was paid.`;
+      return `Funded by whoever made this proof, paid privately through Gloam's vault on ${where}. ${p.count === 1 ? "The total reveals the single payment amount." : "Individual amounts stay hidden."} Self-payments count. This does not confirm who received the funds.`;
     case "payment":
-      return `Made through Gloam's vault on ${where}. Whoever made this proof holds the key to the note it paid into, and so does the payer.${
+      return `Made through Gloam's vault on ${where}. The prover knows the note key, which the payer also knows. This cannot identify the recipient or rule out a self-payment.${
         p.amount == null ? " The exact amount stays hidden." : ""
       }`;
   }

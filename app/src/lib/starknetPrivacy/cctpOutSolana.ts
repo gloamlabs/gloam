@@ -15,7 +15,7 @@
  * that burn (cctpOutSolanaServer).
  */
 import { getAddressDecoder, getAddressEncoder, getProgramDerivedAddress, isAddress, type Address } from "@solana/kit";
-import { bytesToHex, hexToBytes } from "./cctp";
+import { bytesToHex, hexToBytes } from "../cctp";
 
 /** Circle's USDC on Solana mainnet, the classic token program and the associated token account program: public addresses, not secrets. */
 export const SOLANA_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as Address; // ggignore
@@ -54,4 +54,4 @@ export async function solanaUsdcAta(owner: Address): Promise<Address> {
 /** What a Solana recipient needs, from /api/starknet/cctp/solana-recipient. */
 export type SolanaRecipientState =
   | { ok: true; owner: string; ata: string; hasAccount: boolean }
-  | { ok: false; code: "not_a_wallet" | "bad_address" | "unavailable"; message: string };
+  | { ok: false; code: "not_a_wallet" | "bad_address" | "unavailable" | "screened"; message: string };

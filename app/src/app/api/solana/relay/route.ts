@@ -5,8 +5,10 @@ import { RELAY_CALL_TIMEOUT_MS, RINGS_TREE, relayBroadcast, signatureOfWire, sig
 import { SHIELDED_POOL_PROGRAM, USER_REGISTRY_PROGRAM, checkSponsoredTransaction } from "@/lib/solanaRings/relayPolicy";
 import { heliusRpcUrl, rebroadcastRpcUrl, relayerSigner, ringsDepositorRate, ringsRelayAttempt, ringsRelayRate } from "@/lib/solanaRings/server";
 import { screenOtherChainAddresses } from "@/lib/screeningServer";
+import { SOLANA_WALLET_CHECK_MESSAGE, solanaNotAWallet, type SolanaAccountSeen } from "@/lib/solanaRecipient";
 import { ApiError, authApiKey, requireKeyEnv } from "@/lib/partnersApi";
 import type { Partner } from "@/lib/partners";
+import { countSentMove, relayClientOf } from "@/lib/relayClients";
 import { attributeRelayedSolana, solanaKeyEnv, solanaRpc } from "@/lib/solanaRings/partnerAttribution";
 
 export const runtime = "nodejs";
@@ -167,13 +169,22 @@ export async function POST(req: Request) {
   // token account already set up counts as rent too: lamports sent there first make
   // a bare account, and the token program still takes the rest of the rent from the
   // relay to set it up (30 November sweep).
+  //
+  // The same read names the wallet each token account is for: a token account, a mint or a program
+  // pasted as the wallet is refused, as a cash out from Starknet to Solana refuses one
+  // (lib/solanaRecipient). The money would land in a token account no one can sign for. A SOL cash
+  // out opens no token account, so the account it pays is read the same way (17 December sweep).
+  // Solana not answering refuses too (fail closed).
   let paysRent = verdict.kind === "register";
-  if (!paysRent && verdict.ataAccounts.length) {
+  if (verdict.ataAccounts.length || verdict.solRecipients.length) {
+    const n = verdict.ataAccounts.length;
+    const keys = [...verdict.ataAccounts, ...verdict.ataHolders, ...verdict.solRecipients];
     try {
-      const found = await rpc<{ value?: (unknown | null)[] }>(url, "getMultipleAccounts", [verdict.ataAccounts, { encoding: "base64", commitment: "confirmed" }]);
+      const found = await rpc<{ value?: (unknown | null)[] }>(url, "getMultipleAccounts", [keys, { encoding: "base64", commitment: "confirmed" }]);
       const value = found.result?.value;
-      if (!Array.isArray(value) || value.length !== verdict.ataAccounts.length) return refuse(502, "upstream_unavailable", "Solana is slow to answer. Try again.");
-      paysRent = value.some((a) => !isTokenAccount(a));
+      if (!Array.isArray(value) || value.length !== keys.length) return refuse(502, "upstream_unavailable", "Solana is slow to answer. Try again.");
+      if (value.slice(n).some((a) => solanaNotAWallet(a as SolanaAccountSeen))) return refuse(422, "not_a_wallet", SOLANA_WALLET_CHECK_MESSAGE.not_a_wallet);
+      paysRent = paysRent || value.slice(0, n).some((a) => !isTokenAccount(a));
     } catch {
       return refuse(502, "upstream_unavailable", "Solana is slow to answer. Try again.");
     }
@@ -242,6 +253,8 @@ export async function POST(req: Request) {
     now: () => Date.now(),
   });
   if (!out.accepted) return refuse(502, "send_failed", "Solana didn't take it. Try again.");
+  // a payment or a cash out, not an account opening or an add (lib/relayClients)
+  if (verdict.kind === "transact") countSentMove(relayClientOf(req, partner !== null), "solana", SOLANA_RINGS_NETWORK !== "mainnet");
   if (partner) {
     const counted = { ...partner, signature: sig, signedTx: signedBase64, relay: signer.address };
     // after the answer: wait for it to land, then count what the chain shows

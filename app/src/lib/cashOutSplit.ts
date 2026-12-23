@@ -16,26 +16,25 @@
  * is never counted twice, and if that note is spent some other way the two
  * that can never land leave the balance.
  */
-import type { Address, Hex, PublicClient } from "viem";
+import type { Address, Hex } from "viem";
 import { buildTransferWitness, type TransferWitness } from "./proverTransfer";
 import { fieldToBytes32, proveTransferInBrowser } from "./proveClient";
 import type { PoseidonMerklePath } from "./merklePoseidon";
 import { relayTransfer, RelaySubmitError, waitForTx } from "./relay/client";
 import { publicClientFor } from "./rhClient";
-import { readDemo } from "./demoFlag";
-import { demoLeafIndex } from "./demo/store";
 import { NETWORK_KEYS, getActiveNetwork, getNetwork, type GloamNetwork } from "./networks";
+import { oldVaultNetwork } from "./pqVaults";
 import {
   assertNoteOnNetwork,
   dropUnsentNote,
   saveLocalNote,
-  shieldPoolAbi,
   swapProofWait,
   updateLocalNote,
   type CashOutPlanTag,
   type LocalNote,
 } from "./shield";
 import { syncShieldTree } from "./treeSync";
+import { provingLine } from "./progressCopy";
 import { surelyNotSent } from "./walletErrors";
 
 /** Relay codes after which the transfer may still have gone out. */
@@ -61,15 +60,24 @@ export type TransferArgs = {
   commitments: readonly [Hex, Hex];
 };
 
-/** Rounds a base-unit amount down to whole units of the asset (whole dollars for a stablecoin). */
-export function roundDownToWhole(amountWei: bigint, decimals: number): bigint {
-  const unit = BigInt(10) ** BigInt(decimals);
-  return (amountWei / unit) * unit;
+/**
+ * The network a note is on (its chain and vault), if Gloam runs it now. A note in the
+ * vault its network moved from (a swap's refund from before the move, say) gets that
+ * vault: its address, its first block and its Groth16 proofs (lib/pqVaults oldVaultNetwork).
+ */
+export function networkOfNote(n: Pick<LocalNote, "chainId" | "pool">): GloamNetwork | undefined {
+  const pool = n.pool.toLowerCase();
+  const nets = NETWORK_KEYS.map(getNetwork).filter((x) => x.chainId === n.chainId);
+  const own = nets.find((x) => x.pool?.toLowerCase() === pool);
+  if (own) return own;
+  const moved = nets.find((x) => x.legacyVault?.pool.toLowerCase() === pool);
+  return (moved && oldVaultNetwork(moved)) ?? undefined;
 }
 
-/** The network a note is on (its chain and vault), if Gloam runs it now. */
-export function networkOfNote(n: Pick<LocalNote, "chainId" | "pool">): GloamNetwork | undefined {
-  return NETWORK_KEYS.map(getNetwork).find((x) => x.chainId === n.chainId && x.pool?.toLowerCase() === n.pool.toLowerCase());
+/** Whether a note is in the vault its network moved from (lib/pqVaults legacyVault). */
+export function inOldVault(n: Pick<LocalNote, "chainId" | "pool">): boolean {
+  const pool = n.pool.toLowerCase();
+  return NETWORK_KEYS.map(getNetwork).some((x) => x.chainId === n.chainId && x.legacyVault?.pool.toLowerCase() === pool);
 }
 
 /**
@@ -141,17 +149,6 @@ export function splitNotes(
   return { part, change };
 }
 
-async function seen(client: PublicClient, chainId: number, pool: Address, commitment: Hex): Promise<boolean> {
-  // Recording demo: in the pretend vault once it has a leaf there.
-  if (readDemo()) return demoLeafIndex(chainId, commitment) != null;
-  return (await client.readContract({
-    address: pool,
-    abi: shieldPoolAbi,
-    functionName: "commitmentSeen",
-    args: [commitment],
-  })) as boolean;
-}
-
 /**
  * How a cash out or swap of `amount` spends `note`. "direct": the note as it
  * is. "split": the amount is set aside in a fresh note first (a private
@@ -205,12 +202,16 @@ export async function splitForCashOut(args: SplitArgs): Promise<LocalNote> {
   return (await splitNote(args)).part;
 }
 
+/** What a split leaves: the amount note, its tree path (read once it landed), and the change. */
+export type SplitResult = { part: LocalNote; partPath: PoseidonMerklePath; change: LocalNote | null };
+
 /**
  * splitForCashOut, also returning the change once it is in the vault (with its
  * leaf index when the chain showed it), so a private cash out can split the
- * next piece from it. Null change when the amount is the whole note.
+ * next piece from it, and the amount note's path, so the step after it proves
+ * without reading the tree again. Null change when the amount is the whole note.
  */
-export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; change: LocalNote | null }> {
+export async function splitNote(args: SplitArgs): Promise<SplitResult> {
   const { note, amount, owner } = args;
   const total = BigInt(note.amountWei);
   if (amount <= BigInt(0) || amount > total || (amount === total && !args.allowWhole)) {
@@ -224,9 +225,7 @@ export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; cha
   const client = publicClientFor(net);
 
   args.onStatus(
-    whole
-      ? "Moving it to a fresh private balance first, this takes 10 to 30 seconds…"
-      : "Setting the amount aside privately, this takes 10 to 30 seconds…"
+    provingLine(whole ? "Moving it to a fresh private balance first" : "Setting the amount aside privately", net.proofSystem)
   );
   const w = await buildTransferWitness({
     secretHex: note.secret,
@@ -234,6 +233,10 @@ export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; cha
     amountPay: amount,
     asset: note.asset,
     path: args.path,
+    // both outputs stay with the sender: with wallet notes on, both are made from the wallet
+    toSelf: true,
+    chainId: note.chainId,
+    pool: note.pool,
   });
   if (w.blocker) throw new Error(w.blocker);
   const { proofBytes } = await proveTransferInBrowser(w.circomInput);
@@ -265,7 +268,7 @@ export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; cha
       args.onStatus(whole ? "Moving it through the Gloam relay…" : "Setting the amount aside through the Gloam relay…");
       hash = await relayTransfer({ chainId: note.chainId, ...t });
     } else {
-      args.onStatus("Confirm the first step in your wallet…");
+      args.onStatus(whole ? "Confirm the move in your wallet…" : "Confirm setting the amount aside in your wallet…");
       hash = await args.sendWithWallet(t);
     }
   } catch (e) {
@@ -274,7 +277,7 @@ export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; cha
     throw e;
   }
 
-  args.onStatus("Waiting for the first step to land…");
+  args.onStatus(whole ? "Waiting for the move to land…" : "Waiting for the amount to be set aside…");
   let outcome: "success" | "reverted" | null = null;
   try {
     outcome = await waitForTx(hash, undefined, client);
@@ -289,22 +292,25 @@ export async function splitNote(args: SplitArgs): Promise<{ part: LocalNote; cha
     throw new Error(SPLIT_REVERTED);
   }
 
-  // Landed: the original note is spent, the two new ones count from now on.
-  let landed = false;
-  for (let i = 0; i < 4 && !landed; i++) {
-    landed = await seen(client, net.chainId, note.pool, part.commitment).catch(() => false);
-    if (!landed) await new Promise((r) => setTimeout(r, 1_250));
-  }
-  const fresh = await freshPath(part.commitment, net);
-  updateLocalNote(note.id, { status: "recovered", txHash: hash });
+  // Landed: the original note is spent, the two new ones count from now on. Both
+  // paths come from one read of the tree (syncShieldTree shares a sync running for
+  // the same vault), which waits a little for a node a moment behind (freshPath).
+  const [fresh, changeAt] = await Promise.all([
+    freshPath(part.commitment, net),
+    change ? freshPath(change.commitment, net) : Promise.resolve(null),
+  ]);
+  updateLocalNote(note.id, { status: "recovered", movedBack: false, txHash: hash });
   let landedChange: LocalNote | null = null;
   if (change) {
-    const changeAt = await freshPath(change.commitment, net);
     const at = changeAt ? { leafIndex: changeAt.leafIndex } : {};
     updateLocalNote(change.id, { sweepPending: false, txHash: hash, ...at });
     landedChange = { ...change, sweepPending: false, txHash: hash, ...at };
   }
   updateLocalNote(part.id, { sweepPending: false, txHash: hash, ...(fresh ? { leafIndex: fresh.leafIndex } : {}) });
   if (!fresh) throw new Error(SPLIT_NO_PATH);
-  return { part: { ...part, txHash: hash, leafIndex: fresh.leafIndex, sweepPending: false }, change: landedChange };
+  return {
+    part: { ...part, txHash: hash, leafIndex: fresh.leafIndex, sweepPending: false },
+    partPath: fresh.path,
+    change: landedChange,
+  };
 }

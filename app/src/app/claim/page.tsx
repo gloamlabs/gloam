@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { SealedField } from "@/components/ui/SealedField";
 import { ClaimSafetyLine } from "@/components/app/ClaimSafetyLine";
+import { ClaimStateLine } from "@/components/app/ClaimStateLine";
+import { CLAIM_STATE_HELP, claimable } from "@/lib/claimStatusCopy";
+import type { ClaimFields, ClaimState, ClaimStatus } from "@/lib/claimStatus";
 import { appClaimPath, codeFromHash, shortCodeFromHash } from "@/lib/claimLink";
 import { countLinkOpened, isClaimLink } from "@/lib/funnel";
 import { NETWORK_KEYS, getNetwork, isNetworkKey, setShownNetworkKey, type NetworkKey } from "@/lib/networks";
@@ -16,24 +19,44 @@ import { claimNativeSymbol, claimNeedsWalletApp, claimSignInLine, emailClaimOn }
 import { assetLabel, formatAssetAmount } from "@/lib/shield";
 import { TokenLogo } from "@/components/app/TokenLogo";
 import { chainLogoSrc } from "@/lib/chainLogo";
+import { logoImg } from "@/lib/logoImage";
 import { SHORT_CLAIM_PREFIX, readShortClaim } from "@gloamtrade/sdk";
-import { claimBodyFromHash, claimBodyIn, decodeClaim, type SolanaClaim } from "@/lib/solanaRings/claimLink";
+import { claimBodyFromHash, claimBodyIn, decodeClaim, type ClaimRead, type SolanaClaimHead } from "@/lib/solanaRings/claimLink";
 import { SolanaClaimLanding } from "@/components/app/SolanaClaimLanding";
 
 /**
  * Where a claim link lands (gloam.trade/c#<code>, or the older
  * gloam.trade/claim?net=...#claim=<code>; /c renders this page). Phone
- * first: what was sent, one button into the app to claim it, and what to
- * expect. The code stays in the fragment, so it never reaches a server; this
- * page only reads it in the browser. A Solana claim link (gloam.trade/c#sol=...)
+ * first: what was sent, whether it can still be claimed, and one button into the
+ * app to claim it. The code stays in the fragment, so it never reaches a server;
+ * this page only reads it in the browser, and checks it against the vault's own
+ * history (lib/claimStatus), which asks nobody about this one payment. A Solana claim link (gloam.trade/c#sol=...)
  * opens its own card (SolanaClaimLanding); the EVM links read as they always did.
  */
 
 type View =
   | { kind: "loading" }
   | { kind: "missing" }
-  | { kind: "ready"; code: string; net: NetworkKey; amount: string | null; symbol: string | null; locked: boolean; note?: string }
-  | { kind: "solana"; body: string; claim: SolanaClaim };
+  | {
+      kind: "ready";
+      code: string;
+      net: NetworkKey;
+      amount: string | null;
+      symbol: string | null;
+      locked: boolean;
+      note?: string;
+      /** What the status is read from; null while a phrase still locks the code. */
+      pack: ClaimFields | null;
+    }
+  /** A Solana claim link; `locked`: it needs its phrase, asked for in the app. */
+  | { kind: "solana"; body: string; claim: SolanaClaimHead; locked: boolean };
+
+/** A Solana link's view, locked or not, or null when it can't be claimed (cut, mistyped, newer). */
+function solanaView(read: ClaimRead): View | null {
+  if (read.ok) return { kind: "solana", body: read.body, claim: read.claim, locked: false };
+  if (read.why === "locked") return { kind: "solana", body: read.body, claim: read.head, locked: true };
+  return null;
+}
 
 /**
  * A claim view for a code, with its amount and note when the code is not locked.
@@ -45,6 +68,7 @@ async function readyView(code: string, linkNet: NetworkKey): Promise<View | "dam
   let symbol: string | null = null;
   let note: string | undefined;
   let net = linkNet;
+  let fields: ClaimFields | null = null;
   const locked = isEncryptedPackage(code);
   if (!locked) {
     try {
@@ -64,11 +88,12 @@ async function readyView(code: string, linkNet: NetworkKey): Promise<View | "dam
       amount = formatAssetAmount(pack.amountWei, pack.asset);
       symbol = claimNativeSymbol(pack.asset, getNetwork(net).chainId) ?? assetLabel(pack.asset);
       note = pack.note;
+      fields = pack;
     } catch {
       return "damaged";
     }
   }
-  return { kind: "ready", code, net, amount, symbol, locked, note };
+  return { kind: "ready", code, net, amount, symbol, locked, note, pack: fields };
 }
 
 /** The network a link or pasted message names (?net=...), or null. */
@@ -90,6 +115,28 @@ export default function ClaimPage() {
   // Receive reads it). Unknown (null) until the relay answers.
   const [relayUp, setRelayUp] = useState<boolean | null>(null);
   const readyNet = view.kind === "ready" ? view.net : null;
+  // Whether the payment is still there, by the code it was read for: a link that was
+  // claimed, or that nobody paid, says so here instead of after a sign-in. The code
+  // that reads it (the vault's history, Poseidon) loads after the page has shown.
+  const [checked, setChecked] = useState<{ code: string; at: number; status: ClaimStatus } | null>(null);
+  const [recheck, setRecheck] = useState(0);
+  const pack = view.kind === "ready" ? view.pack : null;
+  const packCode = view.kind === "ready" ? view.code : null;
+  const claimState: ClaimState =
+    view.kind === "ready" && view.locked ? "locked" : checked && checked.code === packCode && checked.at === recheck ? checked.status : "checking";
+  useEffect(() => {
+    if (!pack || !packCode || !readyNet) return;
+    let live = true;
+    void import("@/lib/claimStatus")
+      .then((m) => m.readClaimStatus(pack, getNetwork(readyNet)))
+      .catch((): ClaimStatus => "unknown")
+      .then((status) => {
+        if (live) setChecked({ code: packCode, at: recheck, status });
+      });
+    return () => {
+      live = false;
+    };
+  }, [pack, packCode, readyNet, recheck]);
   // Counts the payments this page has started reading; only the newest one is
   // shown, so a slow read can never put an older payment back on screen.
   const reads = useRef(0);
@@ -120,7 +167,7 @@ export default function ClaimPage() {
         if (current()) {
           setWalletBrowser(inWalletBrowser());
           setLinkNet(null);
-          setView(read.ok ? { kind: "solana", body: read.body, claim: read.claim } : { kind: "missing" });
+          setView(solanaView(read) ?? { kind: "missing" });
         }
         return;
       }
@@ -165,11 +212,11 @@ export default function ClaimPage() {
   async function openPasted() {
     const sol = claimBodyIn(pasted);
     if (sol && !paymentCodeIn(pasted).startsWith("gloam")) {
-      const read = decodeClaim(sol);
-      if (read.ok) {
+      const view = solanaView(decodeClaim(sol));
+      if (view) {
         setPasteError(null);
         ++reads.current;
-        setView({ kind: "solana", body: read.body, claim: read.claim });
+        setView(view);
         return;
       }
       if (/sol=/.test(pasted)) {
@@ -296,17 +343,14 @@ export default function ClaimPage() {
           </div>
         )}
 
-        {view.kind === "solana" && <SolanaClaimLanding body={view.body} claim={view.claim} />}
+        {view.kind === "solana" && <SolanaClaimLanding body={view.body} claim={view.claim} locked={view.locked} />}
 
         {view.kind === "ready" && (
           <>
             <div className="relative overflow-hidden rounded-[24px] bg-panel p-7 shadow-card">
               <SealedField tone="soft" />
               <div className="relative">
-                <p className="t-eyebrow inline-flex items-center gap-2">
-                  <span className="h-1.5 w-1.5 rounded-full bg-sealed" aria-hidden />
-                  A private payment for you
-                </p>
+                <ClaimStateLine state={claimState} />
                 {view.locked ? (
                   <>
                     <h1 className="mt-4 text-[34px] font-light leading-[1.08] tracking-[-0.02em]">Someone sent you money, locked with a phrase</h1>
@@ -318,13 +362,13 @@ export default function ClaimPage() {
                   <>
                     <div className="mt-4 flex items-center gap-3">
                       {view.symbol && <TokenLogo id={view.symbol.toLowerCase()} symbol={view.symbol} size={44} />}
-                      <h1 className="tnum text-[44px] font-light leading-none tracking-[-0.025em]">
+                      <h1 className={`tnum text-[44px] font-light leading-none tracking-[-0.025em] transition-colors duration-300 ${claimable(claimState) ? "" : "text-mute"}`}>
                         {view.amount} {view.symbol}
                       </h1>
                     </div>
                     <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-surface py-1.5 pl-1.5 pr-3.5 text-[14px] text-soft">
                       {/* eslint-disable-next-line @next/next/no-img-element -- small local logo */}
-                      <img src={chainLogoSrc(getNetwork(view.net).chainId)} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full object-cover" />
+                      <img {...logoImg(chainLogoSrc(getNetwork(view.net).chainId), 22)} alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-full object-cover" />
                       On {getNetwork(view.net).label}
                     </p>
                   </>
@@ -340,15 +384,32 @@ export default function ClaimPage() {
                     {view.note}
                   </p>
                 )}
-                <a href={appClaimPath(view.code, view.net)} className="btn btn-ink btn-lg btn-block mt-7">
-                  Claim it
-                </a>
-                {relayUp !== null && <ClaimSafetyLine free={relayUp} centered className="mt-4" />}
-                {signIn && <p className="mt-3 text-center text-[13px] text-mute">{claimSignInLine(signIn)}</p>}
+                {claimable(claimState) ? (
+                  <>
+                    <a href={appClaimPath(view.code, view.net)} className="btn btn-ink btn-lg btn-block mt-7">
+                      Claim it
+                    </a>
+                    {relayUp !== null && <ClaimSafetyLine free={relayUp} centered className="mt-4" />}
+                    {signIn && <p className="mt-3 text-center text-[13px] text-mute">{claimSignInLine(signIn)}</p>}
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-5 text-[15px] leading-relaxed text-soft">{CLAIM_STATE_HELP[claimState]}</p>
+                    {claimState === "empty" ? (
+                      <button type="button" onClick={() => setRecheck((n) => n + 1)} className="btn btn-ink btn-lg btn-block mt-6">
+                        Check again
+                      </button>
+                    ) : (
+                      <Link href="/app" className="btn btn-ink btn-lg btn-block mt-6">
+                        Open Gloam
+                      </Link>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
-            {signIn && claimNeedsWalletApp(signIn) && (
+            {claimable(claimState) && signIn && claimNeedsWalletApp(signIn) && (
               <div className="mt-3 rounded-[20px] bg-panel p-5 text-[14px] leading-relaxed text-soft shadow-card">
                 <p className="text-foreground">On a phone?</p>
                 <p className="mt-1">Open this link inside your wallet app&apos;s browser, then tap Claim it.</p>
@@ -358,18 +419,20 @@ export default function ClaimPage() {
               </div>
             )}
 
-            <ol className="mt-8 grid gap-4 px-1">
-              {[
-                "Sign in or connect a wallet",
-                "Tap Claim",
-                "Only you see your balance",
-              ].map((t, i) => (
-                <li key={t} className="grid grid-cols-[28px_minmax(0,1fr)] items-center gap-3">
-                  <span className="tnum grid h-7 w-7 place-items-center rounded-full bg-sealed-soft text-[13px] font-medium text-sealed">{i + 1}</span>
-                  <span className="text-[15px] text-foreground">{t}</span>
-                </li>
-              ))}
-            </ol>
+            {claimable(claimState) && (
+              <ol className="mt-8 grid gap-4 px-1">
+                {[
+                  "Sign in or connect a wallet",
+                  "Tap Claim",
+                  "Only you see your balance",
+                ].map((t, i) => (
+                  <li key={t} className="grid grid-cols-[28px_minmax(0,1fr)] items-center gap-3">
+                    <span className="tnum grid h-7 w-7 place-items-center rounded-full bg-sealed-soft text-[13px] font-medium text-sealed">{i + 1}</span>
+                    <span className="text-[15px] text-foreground">{t}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
 
           </>
         )}

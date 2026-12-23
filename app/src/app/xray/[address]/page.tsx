@@ -9,6 +9,9 @@ type Params = { params: Promise<{ address: string }> };
 
 // the wallet is in the path: rendered per request and never written to a cache
 export const dynamic = "force-dynamic";
+// Only renders: the receipt reads the chain from the browser (/api/xray), and the preview
+// image (opengraph-image, which reads the store) keeps its own region. In Frankfurt, like the Vault page.
+export const preferredRegion = "fra1";
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const query = parseXrayQuery((await params).address);

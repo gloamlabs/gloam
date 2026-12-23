@@ -5,6 +5,13 @@
  *  - the link: its body round-trips, a cut, mistyped or other-version link is
  *    refused, the fragment is letters, digits and "=" only, and no EVM or
  *    Solana reader takes it (or it theirs);
+ *  - locked with a phrase (lib/claimLock, version 2): round trips to the same
+ *    claim, with or without the phrase's capitals and spaces; a wrong phrase
+ *    fails cleanly; a changed character, a cut, or a changed head or seal (its
+ *    check redone) never opens another account; 80 characters of letters and
+ *    digits that the reader from before (version 1 only) refuses; the link
+ *    step locks it before it is kept, and Sent links keep the secret (Take
+ *    back needs no phrase) and share the locked link;
  *  - the one-time account: the same secret always gives the same account,
  *    and another secret another;
  *  - claiming: nothing in it (claimed, taken back, not paid yet), less than the
@@ -15,7 +22,14 @@
  *    engine keeps a link before anything is sent for it, opens it before the
  *    proof, reuses the same link on resume, pauses when it can't keep one,
  *    and marks links paid; the results file carries a paid link's URL;
- *  - the sent links store: sealed, a link not used is never dropped.
+ *  - the sent links store: sealed, a link not used is never dropped;
+ *  - the link kept for the tab (lib/starknetPrivacy/claimKeep), reported
+ *    14 December 2026: someone opens a claim link with no private account,
+ *    signs in and opens one on the way, and the address bar comes back without
+ *    "#sn=". Receive still has the link, and a link someone else claimed first
+ *    says LINK_EMPTY (never a blank Receive or Home). Kept as it came (locked
+ *    stays locked), for this tab only, for 15 minutes; dropped when claimed
+ *    here or on sign out; the new wallet sheet goes back to it on Starknet.
  *
  * No network. Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-claim-links.mts
  */
@@ -95,6 +109,90 @@ const secret = Uint8Array.from({ length: 16 }, (_, i) => (i * 37 + 11) % 256);
   eq(L.unbase58(L.base58(Uint8Array.of(0, 0, 7))), Uint8Array.of(0, 0, 7), "leading zero bytes survive base58");
   eq(L.bytesOf(L.hexOf(secret)), secret, "hex round trip");
   ok(L.newClaimSecret().length === 16 && L.hexOf(L.newClaimSecret()) !== L.hexOf(L.newClaimSecret()), "new secrets are 16 random bytes");
+}
+
+// ------------------------------------------------------------------ locked with a phrase
+
+{
+  const { LOCK_SCRYPT, lockPhrase } = await import("../src/lib/claimLock");
+  const PHRASE = "Coffee Tuesday";
+  const claim = { network: "mainnet" as const, token: 0, amount: 250n * ONE, secret };
+  const open = L.claimBody(claim);
+  const locked = await L.lockClaimBody(claim, PHRASE);
+  const fnv = (bytes: Uint8Array) => {
+    let h = 0x811c9dc5;
+    for (const x of bytes) {
+      h ^= x;
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return Uint8Array.of(h & 255, (h >>> 8) & 255, (h >>> 16) & 255, h >>> 24);
+  };
+  const reseal = (b: Uint8Array) => L.base58(Uint8Array.from([...b.slice(0, -4), ...fnv(b.slice(0, -4))]));
+
+  // its shape
+  eq(locked.length, 80, "a locked body is 80 characters");
+  let lengthsOk = true;
+  for (const network of ["mainnet", "sepolia", "devnet"] as const)
+    for (const amount of [0n, 1n, (1n << 64n) - 1n]) if ((await L.lockClaimBody({ ...claim, network, amount }, "x")).length !== 80) lengthsOk = false;
+  ok(lengthsOk, "80 characters for any network and amount");
+  const url = L.lockedLinkUrl(locked, "https://www.gloam.trade");
+  eq(url, `https://www.gloam.trade/c#sn=${locked}`, "the link is /c#sn=<body>");
+  ok(/^#[A-Za-z0-9=]+$/.test(new URL(url).hash), "its fragment is letters, digits and = only");
+  ok(L.isStarknetClaimHash(`#sn=${locked}`), "the claim page opens it as a Starknet link");
+  const lb = L.unbase58(locked)!;
+  eq([lb.length, lb[0]], [59, 2], "59 bytes, version 2");
+  eq([...fnv(lb.subarray(0, 55))], [...lb.subarray(55)], "its last four bytes are FNV-1a over the rest");
+  ok(!Buffer.from(lb).includes(Buffer.from(secret)), "the secret is not in it in the clear");
+
+  // the reader from before (version 1 only) reads nothing from it; this one reads what it shows
+  eq([L.readClaimBody(locked), L.claimFromHash(`#sn=${locked}`)], [null, null], "the version 1 reader, as apps from before run it, refuses it (\"cut short or mistyped\")");
+  const r = L.readLockedBody(locked)!;
+  eq([r.network, r.token, r.amount, r.body, "secret" in r], ["mainnet", 0, 250n * ONE, locked, false], "it shows network, token and amount, and no secret");
+  eq(L.linkFromHash(`#sn=${locked}`), { locked: r }, "a fragment: a locked link");
+  eq(L.linkFromHash(`Here: ${url} (phrase to follow)`), { locked: r }, "and in a pasted message");
+  eq(L.linkFromHash(`#sn=${open}`), { claim }, "an unlocked one reads as before");
+  eq([L.linkFromHash(`#sol=${locked}`), L.readLockedBody(open)], [null, null], "a Solana fragment is not one, and an unlocked body is not locked");
+  eq([codeFromHash(`#sn=${locked}`), shortCodeFromHash(`#sn=${locked}`), Sol.solanaLinkKind(`#sn=${locked}`)], [null, null, null], "no EVM or Solana reader takes it");
+
+  // the round trip
+  eq(await L.unlockClaimBody(locked, PHRASE), claim, "the phrase opens it: the same claim and secret");
+  const a1 = await keysFromSeed(await L.claimSeed((await L.unlockClaimBody(locked, PHRASE))!.secret), 0);
+  eq(a1.address, (await keysFromSeed(await L.claimSeed(secret), 0)).address, "so the same one-time account");
+  for (const p of ["coffee tuesday", " COFFEE  TUESDAY ", "Coffee\u00a0Tuesday"]) eq((await L.unlockClaimBody(locked, p))?.amount, claim.amount, `matched as the EVM lock matches: ${JSON.stringify(p)}`);
+  for (const p of ["coffee wednesday", "", "  ", "Coffee Tuesday."]) eq(await L.unlockClaimBody(locked, p), null, `a wrong phrase fails cleanly: ${JSON.stringify(p)}`);
+  eq(await L.unlockClaimBody(open, PHRASE), null, "an unlocked body is not opened with a phrase");
+  const again = await L.lockClaimBody(claim, PHRASE);
+  ok(again !== locked, "locking again: a fresh salt, another link");
+  await assert.rejects(() => L.lockClaimBody(claim, " "), /Enter the phrase/);
+  await assert.rejects(() => L.lockClaimBody({ ...claim, secret: new Uint8Array(15) }, PHRASE));
+  checks += 2;
+
+  // one character changed anywhere, or cut: refused; changed on purpose with its check redone: the seal fails
+  let typoOk = true;
+  for (let i = 0; i < locked.length; i++)
+    for (const ch of ["1", "z", "A"]) {
+      if (locked[i] === ch) continue;
+      const bad = locked.slice(0, i) + ch + locked.slice(i + 1);
+      if (L.readLockedBody(bad) || L.readClaimBody(bad)) typoOk = false;
+    }
+  ok(typoOk, "a locked link with any one character changed is refused (its check)");
+  let cutOk = true;
+  for (let i = 1; i < locked.length; i++) if (L.readLockedBody(locked.slice(0, i)) || L.readClaimBody(locked.slice(0, i))) cutOk = false;
+  ok(cutOk, "a locked link cut at any length is refused");
+  for (const [what, at] of [["network", 1], ["amount", 6], ["salt", 15], ["sealed secret", 30], ["tag", 50]] as const) {
+    const b = lb.slice();
+    b[at] ^= what === "network" ? 2 : 1; // mainnet to devnet: a network this app reads
+    const body = reseal(b);
+    eq(await L.unlockClaimBody(body, PHRASE), null, `a changed ${what} with its check redone opens nothing: never another secret`);
+  }
+
+  // never another chain's lock
+  const solClaim = Sol.newClaim("mainnet", (await import("../src/lib/solanaRings/config")).ringsAssets("mainnet")[0]!, 250n * ONE, () => Uint8Array.from(secret));
+  const solLocked = await Sol.lockClaim(solClaim, PHRASE);
+  eq(await L.unlockClaimBody(solLocked, PHRASE), null, "a Solana lock with the same secret and phrase never opens as a Starknet link");
+
+  eq(lockPhrase(" A\u00a0B "), "a b", "the phrase matched: spaces made one, lower case");
+  eq(LOCK_SCRYPT, { N: 131072, r: 8, p: 1 }, "scrypt at OWASP's floor, fixed for version 2");
 }
 
 // ------------------------------------------------------------------ the one-time account
@@ -265,6 +363,14 @@ function linkHarness(opts: { saveFailsAt?: number; openFails?: boolean } = {}) {
   eq([off.state, off.error, h5.ledger.size], ["paused", P.LINKS_OFF, 0], "no link step: paused before anything is sent");
 
   ok(P.isRun(JSON.parse(JSON.stringify(out))), "a run with links reads back");
+
+  // a link to be locked: the run says so (never the phrase), and the link step works as before
+  const lockRun = mk();
+  lockRun.rows[1] = { ...lockRun.rows[1]!, link: { lock: true } };
+  ok(P.isRun(JSON.parse(JSON.stringify(lockRun))) && !JSON.stringify(lockRun).includes("Coffee"), "a run whose link is to be locked reads back, with no phrase in it");
+  const h6 = linkHarness();
+  const lockedOut = await P.runPayroll(lockRun, h6.deps);
+  eq([lockedOut.state, h6.kept.length], ["done", 2], "and runs as any link run");
   ok(!P.isRun({ ...out, rows: [{ ...out.rows[1]!, link: { id: 5 } }] }), "a bad link id doesn't");
 }
 
@@ -312,9 +418,252 @@ function linkHarness(opts: { saveFailsAt?: number; openFails?: boolean } = {}) {
   await store.update("l0", (l) => ({ ...l, state: "used" }));
   ok(!(await store.load()).some((l) => l.id === "l0"), "once used, the oldest makes room");
   ok(!SL.isSentLink({ ...l0, secret: "nothex" }) && !SL.isSentLink({ ...l0, state: "lost" }), "a bad record doesn't read");
+
+  // a link locked with a phrase: the secret kept (Take back), the locked link shared
+  const lockedBody = await L.lockClaimBody({ network: "devnet", token: 0, amount: 5_000_000n, secret }, "Coffee Tuesday");
+  await store.save({ ...link(70, "paid"), locked: lockedBody });
+  const l70 = (await store.load()).find((l) => l.id === "l70")!;
+  eq([l70.locked, l70.secret, SL.isLockedLink(l70)], [lockedBody, L.hexOf(secret), true], "kept with its secret and its locked link");
+  eq(SL.sentLinkUrl(l70, "https://www.gloam.trade"), `https://www.gloam.trade/c#sn=${lockedBody}`, "Copy gives the locked link");
+  ok(!mem.get(key)!.includes(lockedBody), "sealed, the locked link too");
+  const otherLock = await L.lockClaimBody({ network: "devnet", token: 0, amount: 1n, secret }, "Coffee Tuesday");
+  const mismatched = { ...l70, locked: otherLock };
+  ok(SL.isSentLink(mismatched) && !SL.isLockedLink(mismatched), "a locked copy that isn't this link is ignored, and the record (the money) still reads");
+  eq(SL.sentLinkUrl(mismatched, "https://www.gloam.trade"), L.claimLinkUrl({ network: "devnet", token: 0, amount: 5_000_000n, secret }, "https://www.gloam.trade"), "so Copy never shares another link");
+  ok(!SL.isSentLink({ ...l70, locked: 5 }), "a locked copy that isn't text doesn't read");
   const runsKey = await S.runCipher(77n, OWNER);
   await assert.rejects(runsKey.open(mem.get(key)!));
   checks++;
+}
+
+// ------------------------------------------------------------------ the seed per network (versions 3 and 4)
+
+{
+  const secret = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+  const v1: import("../src/lib/starknetPrivacy/claimLink").StarknetClaim = { network: "sepolia", token: 0, amount: 5_000_000n, secret };
+  // links made with main before the seed named its network (pinned bytes): they read and open as they always did
+  const OLD = "tVmky1j9hDeQDDtTT5nDRE8iamkSAjBh1U9WyaWrt";
+  const OLD_LOCKED = "5fesRxo4ECUL76UJFCrZBqFWBVZYywCRJcm2qiHgE9bCn3LP6Vz6CytevDHh663nxPbWcPKqGfbHpF5W";
+  eq(L.claimBody(v1), OLD, "a link from before is the same bytes as ever");
+  eq(L.readClaimBody(OLD), v1, "and reads with no seed version");
+  const oldClaim = (await L.unlockClaimBody(OLD_LOCKED, "Coffee Tuesday"))!;
+  eq(oldClaim, v1, "a locked link from before opens with its phrase, with no seed version");
+  const oldAccount = (await keysFromSeed(await L.claimSeed(secret), 0)).address;
+  for (const network of ["mainnet", "sepolia", "devnet"] as const) {
+    eq((await keysFromSeed(await L.linkAccountSeed(L.readClaimBody(OLD)!, network), 0)).address, oldAccount, `a link from before opens its one account on ${network} (the seed from before)`);
+  }
+  eq((await keysFromSeed(await L.linkAccountSeed(SL.sentLinkKey({ secret: L.hexOf(secret) }), "sepolia"), 0)).address, oldAccount, "a Sent link kept before takes back the account it paid");
+
+  // new links: version 3 (4 locked), the account on its own network only
+  const v2 = { ...v1, seed: 2 as const };
+  const body = L.claimBody(v2);
+  eq([L.unbase58(body)![0], body.length > 0], [3, true], "a new link is version 3");
+  eq(L.readClaimBody(body), v2, "and reads back with its seed");
+  eq(L.claimFromHash(`Here: https://www.gloam.trade/c#sn=${body}`), v2, "from a pasted message too");
+  const addr = async (network: "mainnet" | "sepolia" | "devnet") => (await keysFromSeed(await L.linkAccountSeed(v2, network), 0)).address;
+  const [onMain, onSepolia, onDev] = [await addr("mainnet"), await addr("sepolia"), await addr("devnet")];
+  ok(new Set([onMain, onSepolia, onDev, oldAccount]).size === 4, "one secret: a different account on each network, and none is the one from before");
+  eq(await L.claimSeedV2(secret, "sepolia"), await L.linkAccountSeed(v2, "sepolia"), "the seed is claimSeedV2 of the network it opens on");
+  const { hkdfSync } = await import("node:crypto");
+  eq(Buffer.from(await L.claimSeedV2(secret, "mainnet")).toString("hex"), Buffer.from(hkdfSync("sha256", secret, "gloam/starknet-claim/v2", "account/mainnet", 32)).toString("hex"), "HKDF-SHA256, salt gloam/starknet-claim/v2, info account/<network>");
+  const locked = await L.lockClaimBody(v2, "Coffee Tuesday");
+  eq([L.unbase58(locked)![0], locked.length], [4, 80], "locked, it is version 4, the same length");
+  eq(L.readLockedBody(locked)?.seed, 2, "its seed shows before unlocking");
+  eq(await L.unlockClaimBody(locked, "coffee tuesday"), v2, "the phrase opens it with its seed");
+  // the version is in the head the lock binds: turned back to 2 with its check redone, it opens nothing
+  const raw = L.unbase58(locked)!;
+  raw[0] = 2;
+  let h = 0x811c9dc5;
+  for (const b of raw.subarray(0, raw.length - 4)) h = Math.imul(h ^ b, 0x01000193) >>> 0;
+  raw.set([h & 255, (h >>> 8) & 255, (h >>> 16) & 255, h >>> 24], raw.length - 4);
+  const downgraded = L.base58(raw);
+  ok(L.readLockedBody(downgraded) && L.readLockedBody(downgraded)!.seed === undefined, "a version 4 link turned into a 2 still reads as a lock");
+  eq(await L.unlockClaimBody(downgraded, "Coffee Tuesday"), null, "but its phrase no longer opens it: the seed version can't be changed");
+  // Sent links keep the version, and a locked copy must match it
+  const rec = { network: "sepolia" as const, amount: "5000000", secret: L.hexOf(secret), seed: 2 as const };
+  eq(SL.sentLinkClaim(rec), v2, "a Sent link kept with the new seed gives the new link");
+  eq(SL.sentLinkKey(rec), { secret, seed: 2 }, "and opens the new account");
+  ok(SL.lockedMatches(locked, rec) && !SL.lockedMatches(locked, { ...rec, seed: undefined }), "a locked copy matches only the same seed");
+  ok(!SL.lockedMatches(OLD_LOCKED, rec), "an old lock is not a new link's");
+  const base = { v: 1, id: "x", network: "sepolia", owner: "0x1", secret: L.hexOf(secret), address: "0x2", amount: "1", claimFee: "0", name: "", createdAt: 1, state: "paid" };
+  ok(SL.isSentLink(base) && SL.isSentLink({ ...base, seed: 2 }) && !SL.isSentLink({ ...base, seed: 3 }), "a record reads with no seed or seed 2, never another");
+}
+
+// ------------------------------------------------------------------ the link step locks before it keeps
+
+{
+  const { starknetLinkDeps } = await import("../src/lib/starknetPrivacy/claimSession");
+  const { STARKNET_ACCOUNT_CLASS_HASH } = await import("../src/lib/starknetPrivacy/config");
+  const mem = new Map<string, string>();
+  const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+  const store = SL.sentLinksStore({ key: "k", cipher: await S.runCipher(78n, OWNER, SL.SENT_LINKS_DOMAIN), storage });
+  // newLink reads only these from the session: its network, account class, address and relay fee
+  const session = { cfg: { network: "devnet", accountClassHash: STARKNET_ACCOUNT_CLASS_HASH }, address: OWNER, relayInfo: { fee: {}, relayer: "" } } as unknown as import("../src/lib/starknetPrivacy/session").StarknetSession;
+  const token = { symbol: "USDC", name: "USD Coin", address: "0x1", decimals: 6 };
+  const lockedDeps = starknetLinkDeps(session, token, store, "https://www.gloam.trade", 1, { phrase: "Coffee Tuesday" });
+  const made = await lockedDeps.newLink({ name: "Ada", amount: 3n * ONE, runId: "r" });
+  const kept = (await store.load()).find((l) => l.id === made.id)!;
+  ok(kept.locked && SL.isLockedLink(kept), "a link made with a phrase is kept locked from the start");
+  const opened = (await L.unlockClaimBody(kept.locked!, "coffee tuesday"))!;
+  // the writers stay on versions 1 and 2 until WRITE_SEED_V2 is turned on (after the SDK reader is released)
+  eq(L.WRITE_SEED_V2, false, "new links keep the seed from before for now");
+  eq([L.hexOf(opened.secret), opened.amount, opened.network, opened.seed, kept.seed], [kept.secret, 3n * ONE, "devnet", undefined, undefined], "its phrase opens the very secret kept for Take back, with no seed version");
+  eq(L.unbase58(kept.locked!)![0], 2, "a locked new link is still version 2");
+  eq(`0x${BigInt((await keysFromSeed(await L.claimSeed(opened.secret), 0, STARKNET_ACCOUNT_CLASS_HASH)).address).toString(16)}`, made.address, "so the same one-time account the run pays, from the seed from before");
+  eq(L.unbase58(L.claimBody(SL.sentLinkClaim(kept)))![0], 1, "Copy shares a version 1 link, which every SDK reads");
+  eq(L.readClaimBody(L.claimBody(SL.sentLinkClaim(kept))), SL.sentLinkClaim(kept), "and it reads back as kept");
+  // turned on, the same writer gives the seed per network
+  const on = await L.newLinkSeed(opened.secret, "devnet", true);
+  eq([Buffer.from(on.seed).toString("hex"), on.tag], [Buffer.from(await L.claimSeedV2(opened.secret, "devnet")).toString("hex"), { seed: 2 }], "turned on: the seed per network, tagged 2");
+  const off = await L.newLinkSeed(opened.secret, "devnet");
+  eq([Buffer.from(off.seed).toString("hex"), off.tag], [Buffer.from(await L.claimSeed(opened.secret)).toString("hex"), {}], "by default: the seed from before, no tag");
+  const plain = await starknetLinkDeps(session, token, store, "https://www.gloam.trade", 1, { phrase: "   " }).newLink({ name: "Bo", amount: ONE, runId: "r" });
+  ok(!(await store.load()).find((l) => l.id === plain.id)!.locked, "an empty phrase leaves the link unlocked, as before");
+  const none = await starknetLinkDeps(session, token, store, "https://www.gloam.trade", 1).newLink({ name: "Cy", amount: ONE, runId: "r" });
+  ok(!(await store.load()).find((l) => l.id === none.id)!.locked, "payroll's link step (no phrase) is unchanged");
+  ok(!mem.get("k")!.includes("Coffee") && !mem.get("k")!.includes("coffee"), "the phrase is never kept");
+
+  // the screen: a link meant to be locked never finishes without its phrase
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/components/app/StarknetLinks.tsx", import.meta.url), "utf8");
+  ok(/if \(needsPhrase\(fresh\) && !hasPhrase\(linkPhrase\)\) \{\s*setError\(PHRASE_AGAIN\);\s*return;/.test(src), "a resumed link that was to be locked asks for the phrase again, never makes it unlocked");
+  ok(/links\.linkDeps\(\{ \.\.\.\(needsPhrase\(fresh\) \? \{ phrase: linkPhrase \} : \{\}\), spare: true, onSpare \}\)/.test(src), "and the phrase goes to the link step only for that link");
+  for (const f of ["src/components/app/StarknetLinks.tsx", "src/components/app/StarknetClaimLanding.tsx", "src/components/app/ClaimPhrase.tsx", "src/lib/claimLock.ts"]) {
+    const code = readFileSync(new URL(`../${f}`, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    ok(!code.includes("\u2014") && !/happy to/i.test(code), `${f}: no em dash, never "happy to"`);
+  }
+}
+
+// ------------------------------------------------------------------ the link kept for the tab
+
+{
+  const K = await import("../src/lib/starknetPrivacy/claimKeep");
+  const { vaultActionFromUrl } = await import("../src/lib/vaultHub");
+  const { STARKNET_VAULT_ACTIONS } = await import("../src/lib/starknetPrivacy/vaultActions");
+  const { claimFirstAfterWallet } = await import("../src/lib/claimHelp");
+  const tab = () => {
+    const mem = new Map<string, string>();
+    return { mem, store: { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) } };
+  };
+  const MIN = 60_000;
+
+  // The reported path. The prize link (100 USDC on mainnet) was already claimed by another solver.
+  {
+    const { store } = tab();
+    const prize = { network: "mainnet" as const, token: 0, amount: 100n * ONE, secret };
+    const body = L.claimBody(prize);
+    // 1. The landing's Claim it opens Receive with the link in the fragment. No private account yet.
+    const opened = new URL(L.appClaimPathFor(body), "https://www.gloam.trade");
+    eq(vaultActionFromUrl(opened.searchParams.get("tab"), opened.searchParams.get("mode"), opened.hash, STARKNET_VAULT_ACTIONS), "receive", "the link opens Receive on Starknet");
+    eq(K.starknetClaimInTab(opened.hash, store, 1_000)?.claim, prize, "Receive reads the link (its lead over the open-your-account card) and keeps it for the tab");
+    // 2. Signing in and opening the account on the way: the new wallet sheet's Claim a payment link, a
+    //    sign-in that comes back, a phone that reloads. The address bar comes back with no fragment.
+    for (const path of ["/app/vault?tab=move&mode=receive", "/app/vault", "/app"]) {
+      const back = new URL(path, "https://www.gloam.trade");
+      eq(back.hash, "", `${path}: no fragment`);
+      eq(L.linkFromHash(back.hash), null, `${path}: the address bar alone has lost the link (all Receive read before, so it showed nothing)`);
+      eq(K.starknetClaimInTab(back.hash, store, 1_000 + 6 * MIN)?.claim, prize, `${path}: the link is still there once the account is open`);
+    }
+    // 3. Now open, Receive reads the link's one-time account: open, and nothing in it.
+    const claimedFirst = { open: true, balance: 0n };
+    eq(C.holdingMessage(claimedFirst), C.LINK_EMPTY, "Receive says the link has nothing in it now, before any tap");
+    let moved = false;
+    const r = await C.claimAll({
+      read: async () => claimedFirst,
+      fee: async () => ONE / 4n,
+      move: async () => {
+        moved = true;
+        return "0x1";
+      },
+    });
+    eq([C.claimMessage(r), moved], [C.LINK_EMPTY, false], "and a claim says the same, moving nothing");
+    eq(K.starknetClaimInTab("", store, 1_000 + 7 * MIN)?.claim, prize, "an empty link stays kept: it may still be landing, and Receive keeps saying so");
+    eq(C.holdingMessage({ open: false, balance: 0n }), C.LINK_NOT_READY, "a link whose account isn't open yet: nothing has arrived");
+    eq(C.holdingMessage({ open: true, balance: 5n * ONE }), null, "a link with money in it: nothing said, the Claim button shows");
+  }
+
+  // Keeping: as it came, this tab only, 15 minutes, never anything else.
+  {
+    const { mem, store } = tab();
+    const one = L.claimBody({ network: "devnet", token: 0, amount: 7n * ONE, secret });
+    const two = L.claimBody({ network: "devnet", token: 0, amount: 9n * ONE, secret: secret.map((x) => x ^ 1) });
+    eq(K.starknetClaimInTab(`#sn=${one}`, store, 0)?.claim?.amount, 7n * ONE, "a link in the bar is read");
+    ok(mem.get(K.STARKNET_CLAIM_STORE_KEY)?.includes(one), "and kept under its key");
+    eq(K.starknetClaimInTab(`#sn=${two}`, store, 10)?.claim?.amount, 9n * ONE, "another link in the bar replaces it");
+    eq(K.keptStarknetClaim(store, 20), two, "the newer one is kept");
+    eq(K.keptStarknetClaim(store, 10 + K.STARKNET_CLAIM_KEEP_MS - 1), two, "still there just before 15 minutes");
+    eq(K.keptStarknetClaim(store, 10 + K.STARKNET_CLAIM_KEEP_MS), null, "gone after 15 minutes");
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "and dropped from the tab");
+    K.keepStarknetClaim(one, store, 100);
+    K.dropStarknetClaim(store);
+    eq(K.starknetClaimInTab("", store, 101), null, "dropped (claimed here, or signed out): nothing shows");
+    for (const bad of [`#sn=${one.slice(0, -3)}`, "#sn=0OIl", `#sol=${one}`, "#claim=gloam1=abc", `#snreq=${one}`, `#sn=${one}&x=1`]) {
+      eq(K.starknetClaimInTab(bad, store, 200), null, `${bad.slice(0, 12)}...: not a whole Starknet claim link, never kept`);
+    }
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "nothing kept from those");
+    mem.set(K.STARKNET_CLAIM_STORE_KEY, "{not json");
+    eq(K.keptStarknetClaim(store, 300), null, "an unreadable record reads as none");
+    ok(!mem.has(K.STARKNET_CLAIM_STORE_KEY), "and is dropped");
+    mem.set(K.STARKNET_CLAIM_STORE_KEY, JSON.stringify({ body: one, at: 500 }));
+    eq(K.keptStarknetClaim(store, 400), null, "a record from the future reads as none");
+    const locked = await L.lockClaimBody({ network: "devnet", token: 0, amount: 3n * ONE, secret }, "blue river");
+    const kept = K.starknetClaimInTab(`#sn=${locked}`, store, 1_000);
+    ok(kept?.locked?.body === locked && !kept.claim, "a locked link is kept locked, as it came");
+    ok(!mem.get(K.STARKNET_CLAIM_STORE_KEY)!.includes(L.hexOf(secret)), "never its secret");
+    eq(K.starknetClaimInTab("", store, 2_000)?.locked?.body, locked, "and reads back locked: the phrase is still asked for");
+    eq(K.starknetClaimInTab(`#sn=${one}`, null, 0)?.claim?.amount, 7n * ONE, "storage blocked: the link in the bar still shows");
+    const throwing = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+    eq([K.starknetClaimInTab(`#sn=${one}`, throwing, 0)?.claim?.amount, K.starknetClaimInTab("", throwing, 0)], [7n * ONE, null], "storage that throws: the bar still works, nothing breaks");
+  }
+
+  // The Vault: a Starknet claim link opens Receive like an EVM one, and the new wallet sheet goes back to it.
+  {
+    const body = L.claimBody({ network: "devnet", token: 0, amount: ONE, secret });
+    eq(
+      [null, "move"].map((t) => vaultActionFromUrl(t, null, `#sn=${body}`, STARKNET_VAULT_ACTIONS)),
+      ["receive", "receive"],
+      "/app/vault#sn=... with no tab, or Pay's tab with no mode, opens Receive"
+    );
+    eq(vaultActionFromUrl("shield", null, `#sn=${body}`, STARKNET_VAULT_ACTIONS), "shield", "a tab named on purpose stays");
+    eq(vaultActionFromUrl(null, null, "", STARKNET_VAULT_ACTIONS), null, "no link: the overview");
+    eq(
+      [
+        claimFirstAfterWallet({ waiting: true, relayUp: false, fundingAsked: false, starknet: true }),
+        claimFirstAfterWallet({ waiting: true, relayUp: false, fundingAsked: false }),
+        claimFirstAfterWallet({ waiting: true, relayUp: true, fundingAsked: false }),
+        claimFirstAfterWallet({ waiting: false, relayUp: true, fundingAsked: false, starknet: true }),
+        claimFirstAfterWallet({ waiting: true, relayUp: true, fundingAsked: true, starknet: true }),
+      ],
+      [true, false, true, false, false],
+      "a new wallet goes back to a waiting Starknet claim whatever the EVM relay says; Add funds asked for still wins"
+    );
+  }
+
+  // The screens read the tab's link, not the address bar alone.
+  {
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    const links = read("src/components/app/StarknetLinks.tsx");
+    const vault = read("src/components/app/StarknetVault.tsx");
+    const account = read("src/components/app/StarknetAccount.tsx");
+    const landing = read("src/components/app/StarknetClaimLanding.tsx");
+    const home = read("src/components/app/StarknetPortfolioView.tsx");
+    const sheet = read("src/components/app/EmbeddedWalletFlow.tsx");
+    ok(/setLink\(starknetClaimInTab\(window\.location\.hash\)\)/.test(links) && !/linkFromHash\(window\.location\.hash\)/.test(links), "Receive's claim comes from the tab (bar or kept), never the bar alone");
+    ok(/const said = result \? claimMessage\(result\) : holding \? holdingMessage\(holding\) : null;/.test(links), "the claim card says what an empty link holds as soon as it is read");
+    ok(/r\.state === "claimed"\) \{[\s\S]{0,160}dropStarknetClaim\(\);/.test(links), "a claim that lands drops the kept link");
+    ok(/const link = useStarknetClaimInTab\(\);/.test(vault) && /<StarknetClaimLead claim=\{link\.claim \?\? link\.locked\}/.test(vault), "the open-your-account card leads with the kept link");
+    ok(/\{link && <StarknetClaimCard link=\{link\} \/>\}/.test(vault), "and once the account is open, Receive shows its claim card");
+    ok(/useStarknetClaimWaiting\(id === "receive" && Boolean\(link\)/.test(vault), "Receive tells the new wallet sheet a claim waits");
+    ok(/<StarknetClaimWaiting \/>/.test(vault) && /<StarknetGate lead=\{<StarknetClaimWaiting \/>\} \/>/.test(home) && /<StarknetClaimWaiting \/>\s*<section/.test(home), "Home and the Vault's overview show the way back to it");
+    ok(/if \(body\) keepStarknetClaim\(body\);/.test(account) && /onForgetClaim\(\(\) => \{[\s\S]{0,200}dropStarknetClaim\(\);/.test(account), "the account keeps the link on arrival, and forgets it on sign out");
+    ok(/onClick=\{\(\) => keepStarknetClaim\(body\)\}/.test(landing), "the landing's Claim it keeps it too");
+    ok(/claimFirstAfterWallet\(\{ waiting: claimWaitingNow, relayUp, fundingAsked, starknet \}\)/.test(sheet), "the new wallet sheet knows a Starknet claim");
+    for (const f of ["src/lib/starknetPrivacy/claimKeep.ts", "src/components/app/StarknetPortfolioView.tsx", "src/components/app/StarknetVault.tsx", "src/components/app/EmbeddedWalletFlow.tsx"]) {
+      const code = read(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      ok(!code.includes("\u2014") && !/happy to/i.test(code), `${f}: no em dash, never "happy to"`);
+    }
+  }
 }
 
 console.log(`selftest-starknet-claim-links: ${checks} checks passed`);

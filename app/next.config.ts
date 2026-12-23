@@ -13,6 +13,13 @@ import {
 const STATUS_HOST = [{ type: "host" as const, value: "status.gloam.trade" }];
 
 /**
+ * The bare domain. Phones read /.well-known there with no redirect (Apple follows
+ * none), for the app's passkeys and links, so the move to www is made here, around
+ * /.well-known, instead of by the domain setting.
+ */
+const APEX_HOST = [{ type: "host" as const, value: "gloam.trade" }];
+
+/**
  * When this package is the Vercel Root Directory (`app`), keep tracing
  * inside the monorepo without pointing output at a broken `.next` path.
  */
@@ -21,6 +28,13 @@ const nextConfig: NextConfig = {
   // Compile the workspace SDK from source so there is no build-order dependency
   // (Vercel builds only `app`). @gloamtrade/sdk exports TS source; Next transpiles it.
   transpilePackages: ["@gloamtrade/sdk"],
+  // Compile in a worker process that exits before the type check. Next turns this
+  // off by default when there is a custom `webpack` hook (below), which left the
+  // whole compile's memory held while TypeScript ran: on Vercel's 8 GB build
+  // machine a build that could not reuse the cached type check ran out of memory.
+  experimental: {
+    webpackBuildWorker: true,
+  },
   // no "X-Powered-By: Next.js" on responses
   poweredByHeader: false,
   images: {
@@ -63,6 +77,19 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
       },
       {
+        // Aeonik: every page loads it, and the default for files in public/
+        // (max-age=0) made each full page load ask for every face again. A week in
+        // the browser, then a month served while it checks, so a replaced face
+        // reaches everyone within the week.
+        source: "/fonts/:file*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=2592000" }],
+      },
+      {
+        // token, network and partner logos: a day in the browser, like the proving files
+        source: "/brand/:file*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
+      },
+      {
         source: "/((?!pitch).*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
@@ -97,6 +124,8 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      // gloam.trade opens on www, except the files phones read from /.well-known.
+      { source: "/:path((?!\\.well-known/).*)", has: APEX_HOST, destination: "https://www.gloam.trade/:path", permanent: true },
       // The sealed trade is retired; its page now lives as a section of Private swaps.
       { source: "/docs/sealed-trade", destination: "/docs/private-swaps#sealed-trade", permanent: true },
       // status.gloam.trade is the status page alone: its root shows it (rewrites, below),

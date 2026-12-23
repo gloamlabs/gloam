@@ -320,7 +320,8 @@ export function GloamRootOpen({
     );
   }
 
-  // Email sign-in (or a passkey that can't here): a backup code made in this browser.
+  // Email sign-in (or a passkey that can't here): a backup code made in this browser, or the
+  // one saved before. Both read as plainly: a new code opens a new account, not theirs.
   const make = () => {
     fresh?.secret.fill(0);
     const secret = newCodeSecret();
@@ -332,9 +333,12 @@ export function GloamRootOpen({
   };
   return (
     <>
-      {lead("A backup code opens it. The code is made in this browser, so Turnkey and Gloam's servers never see it.")}
+      {lead("A backup code opens it. The code is made in this browser, so Gloam's servers never see it.")}
+      <p className="mt-2 max-w-[56ch] text-[13.5px] leading-relaxed text-foreground">A new code makes a new, empty private account.</p>
       {action("Make my backup code", make)}
-      {link("I have a backup code", () => setMode("code-enter"))}
+      <button type="button" disabled={busy} onClick={() => setMode("code-enter")} className="btn btn-ghost btn-lg btn-block mt-2.5">
+        I have a backup code
+      </button>
       {passkey && link("Use my passkey instead", () => setMode("passkey"))}
     </>
   );

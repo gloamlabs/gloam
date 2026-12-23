@@ -28,7 +28,7 @@ import {
   type RecoveryWallet,
 } from "@/lib/recovery";
 import { isTempoWallet } from "@/lib/tempoWallet";
-import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
+import { EMBEDDED_CONNECTOR_ID, signInTo } from "@/lib/embeddedWallet";
 import { TURNKEY_CAN_OPEN_TEXT } from "@/lib/embeddedRecovery";
 import { useAutoRestore } from "@/hooks/useAutoRestore";
 import { backupRoute, backupSkippedAt, backupStepNeeded, keepStorage, skipBackupStep, type BackupRoute } from "@/lib/backupGate";
@@ -55,13 +55,13 @@ function plural(n: number, word: string) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-function ago(ts: number | null): string {
+function ago(ts: number | null, prefix = "backed up"): string {
   if (!ts) return "not backed up yet";
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (s < 60) return "backed up just now";
-  if (s < 3600) return `backed up ${Math.round(s / 60)} min ago`;
-  if (s < 86_400) return `backed up ${Math.round(s / 3600)} h ago`;
-  return `backed up ${new Date(ts).toLocaleDateString()}`;
+  if (s < 60) return `${prefix} just now`;
+  if (s < 3600) return `${prefix} ${Math.round(s / 60)} min ago`;
+  if (s < 86_400) return `${prefix} ${Math.round(s / 3600)} h ago`;
+  return `${prefix} ${new Date(ts).toLocaleDateString()}`;
 }
 
 /** When this browser tries again by itself. */
@@ -285,7 +285,7 @@ export function RecoverySettingsCard() {
       </header>
       <div className="mt-2 divide-y divide-line pb-1 max-sm:px-5 max-sm:pb-4 sm:px-6 sm:pb-5">
         {!r.active ? (
-          <Choice label="Off" hint="Connect a wallet to set up recovery.">
+          <Choice label="Off" hint={signInTo("set up recovery")}>
             {null}
           </Choice>
         ) : state.on ? (
@@ -515,7 +515,20 @@ export function RecoveryNudge({ hasBalance, hasDeposits }: { hasBalance: boolean
   const noBackup = r.state.on && !r.state.savedAt && !r.state.paused && !older;
   const stayUp = noBackup || (older && r.state.paused) || (Boolean(fallback) && failed);
   const done = Boolean(r.message) && r.message?.tone !== "error" && !noBackup;
-  if (!r.active || !r.state.ready || (r.state.on && !done && !noBackup && !older) || (hidden && !stayUp) || (!hasBalance && !hasDeposits && !older && !done && !fallback)) return null;
+  if (!r.active || !r.state.ready) return null;
+  if ((r.state.on && !done && !noBackup && !older) || (hidden && !stayUp) || (!hasBalance && !hasDeposits && !older && !done && !fallback)) {
+    // A prior save is not evidence that subsequent changes are protected.
+    const status = r.state.paused ? "Backups paused"
+      : !r.state.on ? "Automatic backup off"
+      : r.state.error ? "Backup needs attention"
+      : r.state.busy ? "Saving backup…"
+      : r.state.savedAt ? ago(r.state.savedAt, "Backed up") : "No backup saved yet";
+    return (
+      <IntentLink href="/app/settings#recovery" className="inline-flex items-center rounded-full bg-surface px-3 py-2 text-[13px] text-mute hover:text-foreground">
+        {status}
+      </IntentLink>
+    );
+  }
   // Restoring by itself, or nothing left to offer: the balance says how it's going.
   if (restoreMode && !fallback && !done && !older) return null;
   if (fallback && !done) {

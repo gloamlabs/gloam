@@ -32,6 +32,7 @@ import { CheckMark } from "@/components/verify/VerifyBits";
 import { GLOAM_OWNER } from "@/lib/contractDirectory";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
+import { FINAL_KEY_TESTNET_NAMES, MAINNET_PROOFS_SENTENCE, PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 type Result =
   | { kind: "idle" }
@@ -39,7 +40,7 @@ type Result =
   /** An older balance disclosure: never verified, whatever its math (lib/disclosure). */
   | { kind: "legacy"; d: Disclosure }
   | { kind: "proof"; p: AnyProof; r: VerifyResult; at: number }
-  /** A proof of payment on Solana or a payment disclosure on Starknet (lib/proofs/chainProofs). */
+  /** A proof on Solana or Stellar, or a payment disclosure on Starknet (lib/proofs/chainProofs). */
   | { kind: "chain"; p: ChainProof; r: ChainProofResult; at: number }
   | { kind: "bad"; reason: string; title?: string };
 
@@ -78,7 +79,7 @@ function assetAddress(asset: string): string {
   }
 }
 
-const GITHUB = "https://github.com/gloamtrade/gloam";
+const GITHUB = "https://github.com/gloamlabs/gloam";
 
 type Fact = { title: string; body: string; link?: { href: string; label: string } };
 
@@ -100,13 +101,19 @@ const FACTS: Fact[] = [
   },
   {
     title: "An owner guard, run by a 2 of 3 Safe",
-    body: `${short(GLOAM_OWNER)} owned the first mainnet vaults at launch. Since 12 November 2026 each is held by the owner guard, a contract that forwards only deposit limit and fee changes and the sweep of coin sent by mistake, so it can never get a new proof checker or a new owner. The guard is run by the Gloam Owner Safe, which needs 2 of 3 signatures${ELYSIUM_ENABLED ? " (on Elysium, by the owner wallet until Safe runs there)" : ""}. The checks above show which holds each vault.`,
+    body: `${short(GLOAM_OWNER)} owned the first mainnet vaults at launch. Since 12 November 2026 each is held by the owner guard, a contract that forwards only deposit limit and fee changes and the sweep of coin sent by mistake, so it can never get a new proof checker or a new owner.${PQ_MAINNET ? " Each post-quantum vault has had its own owner guard, on the same terms, since its deploy." : ""} The guards are run by the Gloam Owner Safe, which needs 2 of 3 signatures${ELYSIUM_ENABLED ? " (on Elysium, by the owner wallet until Safe runs there)" : ""}. The checks above show which holds each vault.`,
   },
-  {
-    title: "Keys from a public ceremony",
-    body: "Mainnet proofs use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.",
-    link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
-  },
+  PQ_MAINNET
+    ? {
+        title: "Post-quantum vault proofs",
+        body: `${MAINNET_PROOFS_SENTENCE} Notes made before the move stay in the old vaults until their owner moves them, and the old vaults and the proofs this page checks still use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.`,
+        link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
+      }
+    : {
+        title: "Keys from a public ceremony",
+        body: "Mainnet proofs use the final keys from a trusted setup with 13 contributors, sealed with drand round 6561386.",
+        link: { href: `${GITHUB}/releases/tag/ceremony-final`, label: "The ceremony-final release" },
+      },
   {
     title: "The relay cannot redirect",
     body: "Private sends and cash outs can go through the Gloam relay, and swaps always do. The proofs fix where the money goes, so the relay can only submit or refuse.",
@@ -117,7 +124,7 @@ const FACTS: Fact[] = [
   },
   {
     title: "Deposit limits",
-    body: "On mainnet each stablecoin takes up to 50,000 per deposit and 2,500,000 in total, and $GLOAM 2,500,000 and 25,000,000. Cash outs and private payments are never limited. Raising a limit waits the same three days; lowering one is instant.",
+    body: "On mainnet each vault sets a deposit limit per asset, read live from the vault; most stablecoins have none today. Cash outs and private payments are never limited. Raising a limit waits the same three days; lowering one is instant.",
   },
 ];
 
@@ -151,8 +158,7 @@ function MakeYourOwn({ from }: { from: "link" | "page" }) {
     <div className="gl-card mt-4 p-5 sm:p-7">
       <p className="text-[18px] leading-snug tracking-[-0.01em] text-foreground">Make your own proof</p>
       <p className="mt-1.5 max-w-[52ch] text-[14px] leading-relaxed text-mute">
-        Prove you hold at least an amount, that you paid someone, or what a payroll run added up to.
-        Nothing else about you shows.
+        Prove a minimum balance, a private transfer or the total of a batch of payments. Transfer proofs do not identify recipients.
       </p>
       <AppLink
         href="/app/disclose"
@@ -261,7 +267,7 @@ export default function VerifyPage() {
     }
   }
 
-  /** Solana and Starknet: decode, then their own checks against that chain. */
+  /** Solana, Starknet and Stellar: decode, then their own checks against that chain. */
   async function onVerifyChain(text: string) {
     setResult({ kind: "checking", step: "Reading the proof" });
     let p: ChainProof;
@@ -276,7 +282,7 @@ export default function VerifyPage() {
       return;
     }
     try {
-      setResult({ kind: "checking", step: p.kind === "solana-payment" ? "Checking it against Solana" : "Checking it against Starknet" });
+      setResult({ kind: "checking", step: `Checking it against ${p.kind === "solana-payment" ? "Solana" : p.kind === "starknet-channel" ? "Starknet" : "the vault"}` });
       const r = await verifyChainProof(p);
       setResult({ kind: "chain", p, r, at: Math.floor(Date.now() / 1000) });
       track("proof_verified", { kind: p.kind, ok: r.ok });
@@ -352,7 +358,7 @@ export default function VerifyPage() {
               A Gloam proof, checked here
             </h1>
             <p className="mt-3 max-w-[52ch] text-[15px] leading-relaxed text-soft">
-              {result.kind === "chain"
+              {result.kind === "chain" && (result.p.kind === "solana-payment" || result.p.kind === "starknet-channel")
                 ? `Your browser checks it against ${result.p.kind === "solana-payment" ? "Solana" : "Starknet's privacy pool"}, and you need no wallet or account. It stays in your browser. The chain is read through Gloam's read-only relay, which sees the ${result.p.kind === "solana-payment" ? "transaction" : "accounts"} looked up.`
                 : "Your browser checks it against Gloam's vault on chain. Nothing is sent to Gloam, and you need no wallet or account."}
             </p>
@@ -436,8 +442,8 @@ export default function VerifyPage() {
                 <h2 className="t-display-l max-w-[12ch]">Verify a proof</h2>
                 <p className="mt-5 max-w-[46ch] text-[16px] leading-relaxed text-mute">
                   Someone sent you a Gloam proof. Paste it here to check it: an
-                  exact balance, a minimum they hold, a private payment, or the
-                  total of a payroll run they paid. You see only what they chose
+                  exact note value, a minimum they hold, a private transfer, or a
+                  batch total. You see only what they chose
                   to prove, and nothing about who they are or what else they hold.
                 </p>
                 <ul className="mt-10 divide-y divide-line border-y border-line text-[15px]">
@@ -515,9 +521,21 @@ export default function VerifyPage() {
             <div>
               <h2 className="t-display-l max-w-[10ch]">No middlemen</h2>
               <p className="mt-5 max-w-[34ch] text-[15px] leading-relaxed text-mute">
-                Mainnet proofs use the final keys from the trusted setup, which
-                closed on 17 October with 13 contributors, and Base Sepolia and
-                Ethereum Sepolia use them too. The Robinhood Chain and Tempo
+                {PQ_MAINNET ? (
+                  <>
+                    {MAINNET_PROOFS_SENTENCE} The old vaults, and the proofs this
+                    page checks, use the final keys from the trusted setup, which
+                    closed on 17 October with 13 contributors
+                    {FINAL_KEY_TESTNET_NAMES ? <>, as does {FINAL_KEY_TESTNET_NAMES}</> : null}.
+                  </>
+                ) : (
+                  <>
+                    Mainnet proofs use the final keys from the trusted setup, which
+                    closed on 17 October with 13 contributors, and Base Sepolia and
+                    Ethereum Sepolia use them too.
+                  </>
+                )}{" "}
+                The Robinhood Chain and Tempo
                 testnets keep development keys. Gloam was reviewed internally
                 before launch, and Kann Audits has since reviewed the vault
                 contracts (
@@ -525,6 +543,8 @@ export default function VerifyPage() {
                   report, 1 November 2026
                 </Link>
                 ) and found no Critical, High or Medium issues.
+                {PQ_MAINNET &&
+                  " The post-quantum vaults run the same vault code. Their verifiers, the move routers and GloamProofStage came later, were not part of it and have not had an outside review yet."}
               </p>
             </div>
             <div className="grid grid-cols-1 gap-10 sm:grid-cols-2">

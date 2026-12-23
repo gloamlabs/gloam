@@ -711,7 +711,11 @@ ok(savedBeforeSend > 15, `every send went out with its proof saved in flight (${
   eq((await store.load()).map((x) => x.id).sort(), ["s1", "s2"], "schedules save and load");
   await store.remove("s2");
   eq((await store.load()).map((x) => x.id), ["s1"], "and delete");
-  ok(!mem.get(key)!.includes("Obi"), "schedules are sealed");
+  // A short name can occur by chance in base64 ciphertext. Verify the envelope and its authenticated contents.
+  const sealedSchedule = mem.get(key)!;
+  assert.match(sealedSchedule, /^gsnp1\.[A-Za-z0-9+/_-]{16}\.[A-Za-z0-9+/_=-]+$/);
+  const openedSchedule = await (await S.runCipher(42n, OWNER, SC.SCHEDULE_DOMAIN)).open(sealedSchedule);
+  ok(openedSchedule.startsWith(SC.SCHEDULE_DOMAIN) && openedSchedule.includes("Obi"), "schedules are sealed");
   const runsKey = await S.runCipher(42n, OWNER);
   await assert.rejects(runsKey.open(mem.get(key)!));
   checks++;

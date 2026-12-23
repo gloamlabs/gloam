@@ -2,14 +2,16 @@
 
 /**
  * Portfolio on Solana, drawn as the EVM Portfolio is: the private balance as
- * the hero with its four moves, then the private balance by token and what
- * the Solana wallet holds in public, each with its mark and dollar value, and
- * the private account's address beside them. Before the private account is
- * open, the connect and set-up card (SolanaGate).
+ * the hero with its four moves (and where the money is, when it is all still
+ * public), then the private balance by token, what the Solana wallet holds in
+ * public, each with its mark and dollar value, and the account's activity,
+ * with the private account's address beside them. Before the private account
+ * is open, the connect and set-up card (SolanaGate).
  */
 import { IntentLink } from "@/components/IntentLink";
 import { RINGS_PRIVACY_NOTE, type RingsAsset } from "@/lib/solanaRings/config";
-import { addAssetHref } from "@/lib/vaultHub";
+import { addAssetHref, sendAssetHref } from "@/lib/vaultHub";
+import { BALANCE_UNREAD } from "@/lib/balanceWords";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
@@ -17,10 +19,12 @@ import { AmountToggle } from "@/components/ui/AmountToggle";
 import { CopyButton } from "@/components/ui/CodeBlock";
 import { AddressChip } from "./AddressChip";
 import { TokenLogo } from "./TokenLogo";
-import { AddIcon, CashOutIcon, HeroFigure, LockIcon, QuickAction, ReceiveIcon, SendIcon, VaultChips } from "./PortfolioView";
+import { BalanceActions, HeroFigure, LockIcon, VaultChips } from "./PortfolioView";
 import { formatSolAmount, useSolana } from "./SolanaAccount";
-import { SolanaError, SolanaGate, useShownAssets, useSolanaUsd, usd } from "./SolanaParts";
+import { SolanaError, SolanaGate, publicMoneyLine, useShownAssets, useSolanaUsd, usd } from "./SolanaParts";
 import { SolanaNotPrivateYet } from "./SolanaVault";
+import { SolanaActivity } from "./SolanaActivity";
+import { FitText } from "@/components/ui/FitText";
 
 type Row = { id: string; symbol: string; name: string; raw: bigint; decimals: number; text: string; value: number | null };
 
@@ -116,7 +120,7 @@ export function SolanaPortfolioView() {
             </div>
           </div>
 
-          <p className="tnum mt-8 truncate font-light leading-none tracking-[-0.03em] text-foreground max-sm:text-[52px] sm:text-[72px] lg:mt-10">
+          <FitText min={28} className="tnum mt-8 font-light leading-none tracking-[-0.03em] text-foreground max-sm:text-[52px] sm:text-[72px] lg:mt-10">
             {loading ? (
               <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
             ) : hidden ? (
@@ -124,9 +128,9 @@ export function SolanaPortfolioView() {
             ) : (
               <HeroFigure text={hasPrivate ? hero.main : "$0.00"} />
             )}
-          </p>
+          </FitText>
           {hasPrivate && !hidden && !loading && hero.rest && (
-            <p className="tnum mt-3 truncate text-[20px] font-light leading-none tracking-[-0.01em] text-mute">{hero.rest}</p>
+            <FitText min={14} className="tnum mt-3 text-[20px] font-light leading-none tracking-[-0.01em] text-mute">{hero.rest}</FitText>
           )}
           {hasPrivate && !hidden && (
             <VaultChips rows={held.map((r) => ({ key: r.id, id: r.id, symbol: r.symbol, amount: r.text }))} />
@@ -134,26 +138,17 @@ export function SolanaPortfolioView() {
           <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
             {hidden && hasPrivate
               ? "Amounts hidden on this screen. Tap the eye to show them."
-              : refreshing
+              : loading && !refreshing && sol.error?.kind === "refresh"
+                ? BALANCE_UNREAD
+              : refreshing || loading
                 ? "Reading your private balance on Solana..."
                 : hasPrivate
                   ? "Read and decrypted on this device. On Solana the token and the amount stay hidden."
-                  : "Nothing here yet. Add money privately and only you will see this number."}
+                  : (publicMoneyLine(walletParts, hidden) ?? "Nothing here yet. Add money privately and only you will see this number.")}
           </p>
           <SolanaError kind="refresh" className="mt-4" />
 
-          <div className="mt-8 flex flex-wrap items-center gap-x-1 gap-y-2 max-sm:grid max-sm:grid-cols-3 lg:mt-10">
-            <QuickAction
-              href={firstInWallet ? addAssetHref(firstInWallet.id) : "/app/vault?tab=shield"}
-              label="Add privately"
-              icon={<AddIcon />}
-              primary
-              className="btn-lg mr-3 max-sm:col-span-3 max-sm:mr-0"
-            />
-            <QuickAction href="/app/vault?tab=move" label="Pay privately" short="Pay" icon={<SendIcon />} className="max-sm:px-2" />
-            <QuickAction href="/app/vault?tab=move&mode=receive" label="Receive" icon={<ReceiveIcon />} className="max-sm:px-2" />
-            <QuickAction href="/app/vault?tab=move&mode=cashout" label="Cash out" icon={<CashOutIcon />} className="max-sm:px-2" />
-          </div>
+          <BalanceActions addHref={firstInWallet ? addAssetHref(firstInWallet.id) : undefined} />
         </div>
 
         {sol.main && (
@@ -202,7 +197,7 @@ export function SolanaPortfolioView() {
                     <div className="flex min-w-0 items-center gap-3">
                       <TokenLogo id={r.id} symbol={r.symbol} size={34} />
                       <div className="min-w-0">
-                        <p className="tnum truncate text-[15px] text-foreground">
+                        <p className="tnum break-words text-[15px] text-foreground">
                           {hidden ? <SealDots n={5} className="text-foreground/60" /> : r.text} <span className="text-mute">{r.symbol}</span>
                         </p>
                         <p className="mt-0.5 truncate text-[12.5px] text-mute">{r.value != null && !hidden ? usd(r.value) : "Ready to use"}</p>
@@ -255,7 +250,7 @@ export function SolanaPortfolioView() {
             <div className="flex items-center gap-x-3 border-t border-line py-2.5 max-sm:px-5 sm:px-6">
               <span className="t-label flex-1">Asset</span>
               <span className="t-label w-28 text-right">Balance</span>
-              <span className="hidden w-[200px] @xl:block" aria-hidden />
+              <span className="hidden w-[250px] @xl:block" aria-hidden />
             </div>
             <ul className="divide-y divide-line border-t border-line">
               {walletRows.map((r) => (
@@ -273,7 +268,8 @@ export function SolanaPortfolioView() {
                     </p>
                     {r.value != null && sol.walletBalances && !hidden && <p className="tnum text-[12.5px] text-mute">{usd(r.value)}</p>}
                   </div>
-                  <div className="flex gap-1 @max-xl:w-full @max-xl:justify-start @max-xl:pl-[46px] @xl:w-[200px] @xl:justify-end">
+                  {/* wide: Add privately keeps the right edge on every row, Send publicly before it */}
+                  <div className="flex gap-1 @max-xl:w-full @max-xl:pl-[46px] @xl:w-[250px] @xl:flex-row-reverse">
                     {sol.ready[r.id] === false ? (
                       <span className="inline-flex h-10 items-center text-[12.5px] text-mute">Not set up yet</span>
                     ) : (
@@ -281,11 +277,18 @@ export function SolanaPortfolioView() {
                         Add privately
                       </IntentLink>
                     )}
+                    {r.raw > 0n && (
+                      <IntentLink href={sendAssetHref(r.id)} className="btn btn-quiet btn-sm h-10">
+                        Send publicly
+                      </IntentLink>
+                    )}
                   </div>
                 </li>
               ))}
             </ul>
           </section>
+
+          <SolanaActivity />
         </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-4">

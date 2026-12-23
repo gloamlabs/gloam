@@ -101,7 +101,7 @@ export async function waitForCircle(p: Pick<PendingBringIn, "domain" | "tx">, op
       };
     }
     if (Date.now() - started > opts.timeoutMs) {
-      throw new StarknetRelayError("circle_slow", "Circle hasn't signed this transfer yet. It is still on its way: come back to this page and it carries on.");
+      throw new StarknetRelayError("circle_slow", "This transfer is still on its way. Come back to this page and it carries on.");
     }
   }
 }
@@ -176,6 +176,8 @@ export async function finishBringIn(input: {
   onRelayed?: (p: PendingBringIn) => void;
   /** The pending burn is settled (forget it): it arrived on the account, or Relay sent the money back. */
   onSettled?: () => void;
+  /** What the add is about to move into the private balance (before its fee): what arrived. */
+  onAdding?: (amount: bigint) => void;
   origin?: string;
   pollMs?: number;
 }): Promise<string> {
@@ -227,6 +229,7 @@ export async function finishBringIn(input: {
   // Delivered by someone else: the money is on the account with no approve, so the plain add runs.
   const amount = landed ? landed.approved : await session.publicBalance(token);
   if (amount <= 0n) throw new StarknetRelayError("nothing_arrived", "The transfer arrived, but there is nothing on your Starknet account to add.");
+  input.onAdding?.(amount);
   return session.add(token, amount, (at, detail) => step(at === 0 ? 1 : at + 1, detail), { approved: Boolean(landed) });
 }
 

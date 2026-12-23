@@ -350,7 +350,7 @@ export function SolanaPayrollView(props: {
 
   if (!store) {
     return (
-      <div className="grid max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6" aria-busy="true">
+      <div className="grid grid-cols-[minmax(0,1fr)] max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6" aria-busy="true">
         <div className="gl-card h-[420px] motion-safe:animate-pulse" />
         <div className="gl-card h-[320px] motion-safe:animate-pulse" />
       </div>
@@ -368,7 +368,7 @@ export function SolanaPayrollView(props: {
     const links = run.rows.filter((r) => r.link && r.status === "paid");
     const share = of > 0 ? Math.round((c.paid / of) * 100) : 0;
     return (
-      <div className="grid max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
         <section className="gl-card min-w-0 max-sm:p-5 sm:p-6">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="text-[17px] text-foreground">{done ? "Payroll done" : "This payroll"}</h2>
@@ -507,7 +507,7 @@ export function SolanaPayrollView(props: {
   const showList = Boolean(text) || pasteOpen;
 
   return (
-    <div className="grid max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
+    <div className="grid grid-cols-[minmax(0,1fr)] max-lg:gap-5 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-6">
       <div className="min-w-0 space-y-5">
         <section className="gl-card max-sm:p-5 sm:p-6">
           <div className="flex items-baseline justify-between gap-3">
@@ -698,11 +698,12 @@ export function SolanaPayrollView(props: {
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
               <div className={`h-full rounded-full ${summary.short > 0n ? "bg-warn" : "bg-foreground"}`} style={{ width: `${use}%` }} />
             </div>
-            <p className={`mt-3 text-[12.5px] leading-relaxed ${summary.short > 0n ? "text-warn" : "text-mute"}`}>
-              {summary.short > 0n
-                ? `${fmt(summary.short, asset.decimals)} ${asset.symbol} short. Add more first.`
-                : "Payments come out of your private balance."}
-            </p>
+            {/* a line only when the balance falls short: Pay in already says the money comes out of it */}
+            {summary.short > 0n && (
+              <p className="mt-3 text-[12.5px] leading-relaxed text-warn">
+                {`${fmt(summary.short, asset.decimals)} ${asset.symbol} short. Add more first.`}
+              </p>
+            )}
           </div>
           <p className="mt-4 text-[12.5px] leading-relaxed text-mute">{RINGS_PAYROLL_NOTE}</p>
           {!setUp && <p className="mt-3 text-[12.5px] text-warn">{asset.symbol} is not set up on Gloam yet.</p>}

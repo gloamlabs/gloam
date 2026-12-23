@@ -13,6 +13,9 @@
  *  - the wiring: the app layout no longer wraps its pages in the kit, the gate is
  *    mounted in Web3Provider, the kit and its sheets come in one download, and
  *    the header reads the kit's state without the kit
+ *  - the partner portal the same way: the kit loads beside the portal for a stored
+ *    sign-in or a Sign in with email, never with the page, and a Sign out pressed
+ *    while it opens the wallet waits for it, so the email sign-in ends too
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-kit-load.mts
  */
@@ -21,6 +24,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { LocalAccount } from "viem";
 import {
   TURNKEY_ACTIVE_SESSION_KEY,
   TURNKEY_DEFAULT_SESSION_KEY,
@@ -31,6 +35,9 @@ import {
   SIGN_IN_PENDING_MS,
   dropSignInWaiting,
   embeddedAuth,
+  setActiveTurnkeySigner,
+  setEmbeddedAvailability,
+  setEmbeddedSignerState,
   embeddedKitWanted,
   onEmbeddedAuth,
   onEmbeddedKitWanted,
@@ -254,6 +261,132 @@ test("nothing outside the kit's own download imports the kit", () => {
   // the bridge asks for the kit on every Sign in
   const bridge = read("../src/lib/turnkeyBridge.ts");
   assert.match(bridge, /export function openSignInSheet\(.*\): boolean \{\s*\n\s*wantEmbeddedKit\(\);/);
+});
+
+test("the partner portal loads the kit beside the page, only for a stored sign-in or a Sign in with email", () => {
+  const page = read("../src/app/partners/dashboard/page.tsx");
+  assert.doesNotMatch(page, /Turnkey|import\("/, "the portal never waits for the kit");
+  assert.match(page, /return <PartnerDashboard \/>;/);
+  assert.doesNotMatch(
+    readdirSync(fileURLToPath(new URL("../src/components/app/", import.meta.url))).join(" "),
+    /TurnkeyEmbeddedProvider/,
+    "the old wrapper is gone"
+  );
+
+  const dash = read("../src/app/partners/dashboard/PartnerDashboard.tsx");
+  assert.match(dash, /return \(\s*\n\s*<>\s*\n\s*\{EMBEDDED_WALLETS && <PartnerKitGate \/>\}\s*\n\s*\{view\}\s*\n\s*<\/>/);
+  // the email card reads the kit's state, so it loads with the page and the kit does not
+  assert.match(dash, /import PartnerEmailSignIn from "\.\/PartnerEmailSignIn";/);
+  // a Sign out ends the email sign-in too, once the kit has said whether there is one
+  assert.match(dash, /const embedded = await settledTurnkeyAccount\(\);\s*\n\s*if \(embedded && session && embedded\.address\.toLowerCase\(\) === session\.wallet\.toLowerCase\(\)\) \{\s*\n\s*await signOutEmbedded\(\)/);
+
+  const gate = read("../src/app/partners/dashboard/PartnerKitGate.tsx");
+  assert.match(gate, /if \(typeof window !== "undefined" && wantEmbeddedKitIfSignedIn\(localStore\(\)\)\) \{\s*\n\s*void loadPartnerKit\(\)\.catch\(\(\) => \{\}\);/);
+  assert.match(gate, /useEffect\(\(\) => \{\s*\n\s*wantEmbeddedKitIfSignedIn\(localStore\(\)\);\s*\n\s*\}, \[\]\);/);
+  assert.match(gate, /const wanted = useSyncExternalStore\(onEmbeddedKitWanted, embeddedKitWanted, \(\) => false\);/);
+  assert.match(gate, /dynamic\(\(\) => import\("\.\/PartnerKit"\), \{ ssr: false \}\)/);
+  assert.match(gate, /export const loadPartnerKit = \(\) => import\("\.\/PartnerKit"\);/);
+  assert.match(gate, /setEmbeddedAvailability\("unavailable"\);\s*\n\s*setEmbeddedAuth\("signed-out"\);\s*\n\s*dropSignInWaiting\(\);/);
+
+  const kit = read("../src/app/partners/dashboard/PartnerKit.tsx");
+  assert.match(kit, /<TurnkeyKitProvider>\s*<PartnerKitSync \/>\s*<\/TurnkeyKitProvider>/);
+  assert.match(kit, /useEffect\(\(\) => \(\) => setPartnerKit\(PARTNER_KIT_UNLOADED\), \[\]\);/);
+
+  const card = read("../src/app/partners/dashboard/PartnerEmailSignIn.tsx");
+  // the tap asks for the kit (openSignInSheet wants it); a touch or a pointer starts it a moment before
+  assert.match(card, /openSignInSheet\(walletRef\.current \? \{ onUseWallet: \(\) => walletRef\.current\?\.\(\) \} : \{\}\);/);
+  assert.match(card, /onPointerEnter=\{prefetch\}\s*\n\s*onTouchStart=\{prefetch\}\s*\n\s*onFocus=\{prefetch\}/);
+  assert.match(card, /if \(kit\.client === "error" \|\| availability === "unavailable"\) return null;/);
+
+  // only the kit's own download imports the kit (kitState takes its types alone, which compile away)
+  const dir = fileURLToPath(new URL("../src/app/partners/", import.meta.url));
+  for (const f of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+    if (!/\.tsx?$/.test(f)) continue;
+    const src = readFileSync(join(dir, f), "utf8");
+    const imports = src.match(/^import (?!type )[^;]*from "@turnkey\/react-wallet-kit";/gm) ?? [];
+    if (f === join("dashboard", "PartnerKit.tsx")) assert.equal(imports.length, 1, f);
+    else assert.equal(imports.length, 0, f);
+    if (f !== join("dashboard", "PartnerKit.tsx") && f !== join("dashboard", "PartnerKitGate.tsx")) {
+      assert.doesNotMatch(src, /import\("\.\/PartnerKit"\)|from "\.\/PartnerKit"|TurnkeyKit"/, `${f}: the kit comes through the gate alone`);
+    }
+  }
+});
+
+// The portal's Sign out, against the bridge as the kit drives it (TurnkeyWagmiSync).
+const { settledTurnkeyAccount, turnkeySignInSettled } = await import("../src/app/partners/dashboard/kitState");
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const ACCOUNT = { address: "0x00000000000000000000000000000000000000aa" } as unknown as LocalAccount;
+function resetBridge() {
+  setActiveTurnkeySigner(null);
+  setEmbeddedSignerState("idle");
+  setEmbeddedAvailability("starting");
+  setEmbeddedAuth("signed-out");
+}
+
+async function atest(name: string, fn: () => Promise<void>) {
+  resetBridge();
+  await fn();
+  resetBridge();
+  passed++;
+  console.log(`ok  ${name}`);
+}
+
+await atest("portal Sign out: no email sign-in in this browser answers at once, with none", async () => {
+  const t = Date.now();
+  assert.equal(turnkeySignInSettled(), true);
+  assert.equal(await settledTurnkeyAccount(5_000), null);
+  assert.ok(Date.now() - t < 100);
+});
+
+await atest("portal Sign out: a stored sign-in the kit is still opening is waited for, and its wallet signed out", async () => {
+  setEmbeddedAuth("restoring");
+  let got: unknown = "pending";
+  void settledTurnkeyAccount(5_000).then((a) => (got = a));
+  await tick();
+  assert.equal(got, "pending", "restoring: waits");
+  // the kit has the session (signed in) before it has read the wallet list
+  setEmbeddedAuth("signed-in");
+  await tick();
+  assert.equal(got, "pending", "signed in, wallet list not read: waits");
+  // ready and the signer starting in one pass, as the kit's effects run: never read from the middle of it
+  setEmbeddedAvailability("ready");
+  setEmbeddedSignerState("starting");
+  await tick();
+  assert.equal(got, "pending", "the signer is starting: waits");
+  setActiveTurnkeySigner({ account: ACCOUNT });
+  setEmbeddedSignerState("ready");
+  await tick();
+  assert.equal(got, ACCOUNT);
+});
+
+await atest("portal Sign out: a stored sign-in that turns out expired, a failed signer or no wallet ends the wait", async () => {
+  setEmbeddedAuth("restoring");
+  const expired = settledTurnkeyAccount(5_000);
+  setEmbeddedAvailability("ready");
+  setEmbeddedAuth("signed-out");
+  assert.equal(await expired, null);
+
+  setEmbeddedAuth("signed-in");
+  setEmbeddedAvailability("starting");
+  const failed = settledTurnkeyAccount(5_000);
+  setEmbeddedAvailability("ready");
+  setEmbeddedSignerState("starting");
+  await tick();
+  setEmbeddedSignerState("failed");
+  assert.equal(await failed, null);
+
+  setEmbeddedSignerState("idle");
+  setEmbeddedAvailability("starting");
+  const none = settledTurnkeyAccount(5_000);
+  setEmbeddedAvailability("ready");
+  assert.equal(await none, null, "signed in with no wallet yet: nothing to sign out of in the portal");
+});
+
+await atest("portal Sign out: a kit that never answers is waited for only so long", async () => {
+  setEmbeddedAuth("restoring");
+  const t = Date.now();
+  assert.equal(await settledTurnkeyAccount(60), null);
+  assert.ok(Date.now() - t >= 55 && Date.now() - t < 1_000);
 });
 
 console.log(`selftest-kit-load: ${passed} passed`);

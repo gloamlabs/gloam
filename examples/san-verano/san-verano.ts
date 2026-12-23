@@ -147,14 +147,15 @@ export function burnCall(token: Address, amountWei: bigint): { to: Address; data
 
 // ── the signing allowlist ────────────────────────────────────────────────────
 
-/** What San Verano adds to its allowlist for Gloam on Robinhood Chain mainnet: USDG and GRIFT. */
+/**
+ * What San Verano adds to its allowlist for Gloam on Robinhood Chain mainnet:
+ * USDG. Gloam takes no deposits of GRIFT, so there is no GRIFT approval; the
+ * shop burn (burnCall) is a public GRIFT transfer outside Gloam.
+ */
 export function sanVeranoAllowlist(): AgentSigningEntry[] {
   return agentSigningAllowlist({
     chainId: RH_MAINNET_CHAIN_ID,
-    assets: [
-      { symbol: "USDG", address: RH_MAINNET_USDG },
-      { symbol: "GRIFT", address: RH_MAINNET_GRIFT },
-    ],
+    assets: [{ symbol: "USDG", address: RH_MAINNET_USDG }],
   });
 }
 

@@ -59,6 +59,10 @@ export type StarknetRelayInfo = {
   /** Base units per token address (lowercase hex). */
   fee: Record<string, string>;
   maxApprove: Record<string, string>;
+  /** Whether "your first private deposit on Starknet is on us" is on. Absent from an older relay: off. */
+  firstAddFree?: boolean;
+  /** Read for one account (?account=): whether its next add is free, and the least it must move (base units per token). */
+  firstAdd?: { free: boolean; min: Record<string, string> };
 };
 
 /** Names the step a money move is on: one of its steps by index, with an optional detail. */
@@ -74,12 +78,76 @@ export class StarknetRelayError extends Error {
   }
 }
 
+/** How every error ends after which the payment may be out: a second try would be a second payment. */
+export const MAY_GO_THROUGH = "It may still go through, so check your balance before you try again.";
+
+/**
+ * Hand `body` to one of Gloam's relay routes: the transaction's hash. A relay
+ * that says why it sent nothing is believed. No answer, or one this page can't
+ * read (a gateway timeout can follow a send), is not: the payment may be out,
+ * and trying again makes a new proof the relay can't tell is the same payment,
+ * so the error says to check the balance first.
+ */
+export async function postToRelay(url: string, body: string): Promise<string> {
+  let res: Response | null = null;
+  let out: { ok?: boolean; txHash?: string; error?: { code?: string; message?: string } } | null = null;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+    out = await res.json();
+  } catch {
+    /* no answer, or not the relay's: below */
+  }
+  if (res?.ok && out?.ok && out.txHash) return out.txHash;
+  const code = out?.error?.code;
+  if (!code) throw new StarknetRelayError("relay_failed", `Gloam's Starknet relay didn't answer. ${MAY_GO_THROUGH}`);
+  if (code === "already_sent") throw new StarknetRelayError(code, `That was already sent. ${MAY_GO_THROUGH}`);
+  throw new StarknetRelayError(code, out?.error?.message ?? "Gloam's Starknet relay couldn't send it. Try again.");
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/**
+ * How long one read (the relay's settings, a receipt) is waited on. A
+ * connection that stalls can hold a request for minutes with no answer and no
+ * error; past this the read is asked again (a receipt) or the move stops
+ * before its proof (the relay's settings), instead of the page waiting on it.
+ */
+export const READ_MS = 15_000;
+
+/** A read that got no answer within READ_MS: nothing is known from it, so it is asked again. */
+export class ReadTimeout extends Error {
+  override readonly name = "ReadTimeout";
+  constructor() {
+    super("Starknet is slow to answer. Try again.");
+  }
+}
+
+/** `p`, or a ReadTimeout once `ms` pass first (the request itself is left to finish or fail on its own). */
+export function withinMs<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ReadTimeout()), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
+/** `read()` within READ_MS, asked again up to `tries` times when it gets no answer; any other failure is passed on as before. */
+export async function readAgainOnStall<T>(read: () => Promise<T>, tries = 3, ms = READ_MS): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await withinMs(read(), ms);
+    } catch (e) {
+      if (!(e instanceof ReadTimeout) || i >= tries) throw e;
+    }
+  }
+}
+
 /** Gloam's relay, as the page sees it. */
-export async function readRelayInfo(base = ""): Promise<StarknetRelayInfo> {
-  const res = await fetch(`${base}${STARKNET_PROXY_PATHS.relay}`, { cache: "no-store" });
-  if (!res.ok) throw new StarknetRelayError("relay_unavailable", "Gloam's Starknet relay can't be reached.");
+export async function readRelayInfo(base = "", account?: string): Promise<StarknetRelayInfo> {
+  // the account rides in a header, never the URL, so it stays out of request logs
+  const headers: Record<string, string> = account ? { "x-gloam-account": num.toHex(BigInt(account)) } : {};
+  const res = await fetch(`${base}${STARKNET_PROXY_PATHS.relay}`, { cache: "no-store", headers, signal: AbortSignal.timeout(READ_MS) }).catch(() => null);
+  if (!res?.ok) throw new StarknetRelayError("relay_unavailable", "Gloam's Starknet relay can't be reached.");
   return (await res.json()) as StarknetRelayInfo;
 }
 
@@ -87,8 +155,29 @@ export class StarknetSession {
   readonly provider: RpcProvider;
   readonly transfers: PrivateTransfersInterface;
   private readonly signer: Account;
+  /**
+   * Called once the relay has taken a payment, a cash out or an add (it has a
+   * transaction hash), before the wait for Starknet to confirm it: the page
+   * says Sent from here. Set by the page for one move; never throws into it.
+   */
+  onSent: (() => void) | null = null;
+  private sentNow(): void {
+    try {
+      this.onSent?.();
+    } catch {
+      /* the page's handler never stops a move */
+    }
+  }
   /** The block of the last transaction this session saw land (0: none yet). */
   private lastBlock = 0;
+  /**
+   * A block this session's next proof must come after though this account sent
+   * nothing there: another account's transaction the proof reads, such as a
+   * claim link's open before its payment, or a claimer's own open before the
+   * link pays them. Proven at an earlier block, that account isn't registered
+   * yet and the proof can't open a channel to it.
+   */
+  private afterBlock = 0;
   private relayNow: StarknetRelayInfo;
 
   constructor(
@@ -98,7 +187,9 @@ export class StarknetSession {
     /** The page's origin ("https://www.gloam.trade"); routes are called on it. */
     private readonly origin: string,
     /** Wait between polls. Mainnet makes a block about every 1.7 seconds (read 2026-11-27). Tests pass a short one. */
-    private readonly pollMs = 1_000
+    private readonly pollMs = 1_000,
+    /** How long one node read is waited on before it is asked again (READ_MS). Tests pass a short one. */
+    private readonly readMs = READ_MS
   ) {
     this.relayNow = relayInfo;
     if (!cfg.pool) throw new Error(`No Starknet privacy pool is set for ${cfg.network}.`);
@@ -133,6 +224,13 @@ export class StarknetSession {
     return relayFee(this.relayNow, token);
   }
 
+  /** This account's free first add as the relay last said: free or not, and the least it must move. Null when the relay didn't say. */
+  firstAdd(token: StarknetToken): { free: boolean; min: bigint } | null {
+    const f = this.relayNow.firstAdd;
+    if (!this.relayNow.firstAddFree || !f) return null;
+    return { free: f.free, min: BigInt(f.min[num.toHex(BigInt(token.address))] ?? "0") };
+  }
+
   /** Most one add may move (the relay's cap on an approve). */
   maxAdd(token: StarknetToken): bigint {
     return BigInt(this.relayNow.maxApprove[num.toHex(BigInt(token.address))] ?? "0");
@@ -141,7 +239,7 @@ export class StarknetSession {
   /** Read the relay again; whether what a proof pays it changed (its fee on `token`, or its address). */
   async refreshRelay(token: StarknetToken | null = this.cfg.tokens[0] ?? null): Promise<boolean> {
     const was = this.relayNow;
-    const now = await readRelayInfo(this.origin);
+    const now = await readRelayInfo(this.origin, this.keys.address);
     this.relayNow = now;
     const fee = (r: StarknetRelayInfo) => (token ? (relayFee(r, token)?.amount ?? 0n) : 0n);
     return now.relayer !== was.relayer || fee(now) !== fee(was);
@@ -198,24 +296,13 @@ export class StarknetSession {
 
   /** Send one call through Gloam's relay; the transaction hash. */
   async relay(calls: Call[], proof?: { proofFacts: readonly string[]; data: string }): Promise<string> {
-    const res = await fetch(`${this.origin}${STARKNET_PROXY_PATHS.relay}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
+    return postToRelay(
+      `${this.origin}${STARKNET_PROXY_PATHS.relay}`,
+      JSON.stringify({
         calls: calls.map((c) => ({ contractAddress: c.contractAddress, entrypoint: c.entrypoint, calldata: ((c.calldata ?? []) as (string | number | bigint)[]).map((x) => num.toHex(x)) })),
         ...(proof ? { proof: { proofFacts: proof.proofFacts.map((f) => num.toHex(f)), proof: proof.data } } : {}),
-      }),
-    });
-    let body: { ok?: boolean; txHash?: string; error?: { code?: string; message?: string } } = {};
-    try {
-      body = await res.json();
-    } catch {
-      /* fall through */
-    }
-    if (!res.ok || !body.ok || !body.txHash) {
-      throw new StarknetRelayError(body.error?.code ?? "relay_failed", body.error?.message ?? "Gloam's Starknet relay couldn't send it. Try again.");
-    }
-    return body.txHash;
+      })
+    );
   }
 
   /**
@@ -229,7 +316,8 @@ export class StarknetSession {
       if (tries) await sleep(this.pollMs);
       let r: Receipt | null = null;
       try {
-        r = (await this.provider.getTransactionReceipt(txHash)) as unknown as Receipt;
+        // A read that hangs (a stalled connection) is asked again rather than waited on.
+        r = (await withinMs(this.provider.getTransactionReceipt(txHash), this.readMs)) as unknown as Receipt;
       } catch {
         // Not in a block yet, or the node didn't answer: ask again.
       }
@@ -240,7 +328,7 @@ export class StarknetSession {
         return block;
       }
       if (Date.now() - started > CONFIRM_MS) {
-        throw new StarknetRelayError("unconfirmed", "Starknet hasn't confirmed it yet. It may still go through, so check your balance before you try again.");
+        throw new StarknetRelayError("unconfirmed", `Starknet hasn't confirmed it yet. ${MAY_GO_THROUGH}`);
       }
     }
   }
@@ -255,12 +343,24 @@ export class StarknetSession {
    * head to settle, not only this account's own last transaction. The hosted
    * discovery service (mainnet) reads at the proof's block.
    */
+  /** The block of the last transaction this session saw land (0: none yet). */
+  get landedBlock(): number {
+    return this.lastBlock;
+  }
+
+  /** Prove nothing at or before `block` (another account's transaction the next proof needs, see afterBlock). */
+  proveAfter(block: number): void {
+    if (Number.isSafeInteger(block) && block > 0) this.afterBlock = Math.max(this.afterBlock, block);
+  }
+
   async settle(onWait?: (left: number) => void, spend = false, until?: (at: number) => Promise<boolean>): Promise<number> {
-    if (spend && this.cfg.discovery.kind === "contract") this.lastBlock = Math.max(this.lastBlock, await this.provider.getBlockNumber());
+    // Reads that hang are asked again (readAgainOnStall); a node that answers with an error still stops the wait.
+    const headNow = () => readAgainOnStall(() => this.provider.getBlockNumber(), 3, this.readMs);
+    if (spend && this.cfg.discovery.kind === "contract") this.lastBlock = Math.max(this.lastBlock, await headNow());
     const started = Date.now();
     for (;;) {
-      const head = await this.provider.getBlockNumber();
-      const left = this.lastBlock + PROOF_DEPTH + 1 - head;
+      const head = await headNow();
+      const left = Math.max(this.lastBlock, this.afterBlock) + PROOF_DEPTH + 1 - head;
       if (left <= 0 && (!until || (await until(head - PROOF_DEPTH)))) return head - PROOF_DEPTH;
       // A count when it is known; 0 when the wait is for a block it can't name (`until`).
       onWait?.(Math.max(left, 0));
@@ -276,10 +376,12 @@ export class StarknetSession {
    */
   async spentSince(at: number, token: StarknetToken): Promise<boolean> {
     const tokens = [BigInt(token.address)];
-    const [then, now] = await Promise.all([
-      this.transfers.discoverNotes({ tokens, blockIdentifier: at }),
-      this.transfers.discoverNotes({ tokens, blockIdentifier: "latest" }),
-    ]);
+    // Two note reads, each a few pages for a busy account: a longer window than one node read.
+    const [then, now] = await readAgainOnStall(
+      () => Promise.all([this.transfers.discoverNotes({ tokens, blockIdentifier: at }), this.transfers.discoverNotes({ tokens, blockIdentifier: "latest" })]),
+      3,
+      2 * this.readMs
+    );
     const ids = (r: { notes: { get(k: string): { id: unknown }[] | undefined } }) => (r.notes.get(token.address) ?? []).map((n) => BigInt(n.id as bigint | string));
     const live = new Set(ids(now as never));
     return ids(then as never).some((id) => !live.has(id));
@@ -308,6 +410,7 @@ export class StarknetSession {
         await sleep(this.pollMs * 2 ** (tries + 1));
       }
     }
+    this.sentNow();
     await this.confirm(hash);
     return hash;
   }
@@ -374,11 +477,20 @@ export class StarknetSession {
    * Add `amount` of what sits at the account's address to the private balance.
    * Steps: 0 approving, 1 waiting for Starknet, 2 adding privately. `approved`:
    * the pool's approve already landed (a bring-in sends it with the receive).
+   * `free`: the page showed this add as the account's free first deposit; the
+   * relay is asked again first, and if it no longer is, nothing moves.
    */
-  async add(token: StarknetToken, amount: bigint, step: StepReporter, opts: { approved?: boolean } = {}): Promise<string> {
+  async add(token: StarknetToken, amount: bigint, step: StepReporter, opts: { approved?: boolean; free?: boolean } = {}): Promise<string> {
     step(0);
     await this.checkRelay(token);
-    const fee = this.feeFor(token);
+    let fee = this.feeFor(token);
+    if (opts.free) {
+      const f = this.firstAdd(token);
+      if (!f?.free || amount < f.min) {
+        throw new StarknetRelayError("first_add_gone", "Your free first deposit isn't available any more. Nothing was sent. Check the fee and try again.");
+      }
+      fee = null;
+    }
     const cap = this.maxAdd(token);
     if (amount > cap) throw new StarknetRelayError("over_cap", "That is more than one add can move. Add it in smaller parts.");
     if (!opts.approved) await this.confirm(await this.relay([await this.outsideCall([approveCall(token.address, this.cfg.pool!, amount)])]));
@@ -393,6 +505,8 @@ export class StarknetSession {
         return await this.sendProven(r);
       } catch (e) {
         if (tries === 0 && e instanceof StarknetRelayError && e.code === "screening_expired") continue;
+        // The free add went to someone else first: read the relay again, so the page shows the fee.
+        if (e instanceof StarknetRelayError && (e.code === "first_add_used" || e.code === "first_add_gone")) await this.refreshRelay(token).catch(() => false);
         throw e;
       }
     }
@@ -413,22 +527,28 @@ export class StarknetSession {
    * 1 cashing out. `send` hands the proven call to another of Gloam's relay
    * routes and returns its transaction hash (a cash out to another chain sends
    * it with the burn that follows it, lib/starknetPrivacy/cctpOut); the session
-   * waits for it either way.
+   * waits for it either way. `to` may still be on its way (a cash out to
+   * another chain looks up its one-time account while the relay and the block
+   * are read): it is needed only once the proof is about to be made.
    */
   async cashOut(
-    to: string,
+    to: string | Promise<string>,
     token: StarknetToken,
     amount: bigint,
     step: StepReporter,
     opts: { send?: (proven: { call: Call; proof: { proofFacts: readonly string[]; data: string } }) => Promise<string> } = {}
   ): Promise<string> {
+    // A lookup that fails while the relay check or the wait fails first is reported by those, not left unhandled.
+    if (typeof to !== "string") to.catch(() => {});
     step(0);
     await this.checkRelay(token);
     const at = await this.settleSpend(token, (left) => step(0, waitText(left)));
+    const recipient = await to;
     step(1);
-    const r = await cashOutAction(this.transfers, { token: token.address, self: this.keys.address, to, amount, fee: this.feeFor(token), provingBlockId: at });
+    const r = await cashOutAction(this.transfers, { token: token.address, self: this.keys.address, to: recipient, amount, fee: this.feeFor(token), provingBlockId: at });
     if (!opts.send) return this.sendProven(r);
     const hash = await opts.send(r.callAndProof);
+    this.sentNow();
     await this.confirm(hash);
     return hash;
   }

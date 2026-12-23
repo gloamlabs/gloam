@@ -53,6 +53,7 @@ const {
   seedToSecret,
   shortClaimLink,
   toBase62,
+  NATIVE_ASSET,
 } = await import("../dist/index.js");
 
 let n = 0;
@@ -95,12 +96,16 @@ n += 6;
 
 // every network and token, seed and 32-byte secret forms
 const NO_IDS_YET = new Set([56]);
+// Single places with no id yet: native HYPE on Elysium mainnet (listed in the SDK from 0.14.1) and CLOAK there
+// (listed after 0.15.0).
+const NO_ID_PLACES = new Set([`99901:${NATIVE_ASSET.toLowerCase()}`, "99901:0x5ded55d1b995088658fd9cd7c4df7d7005a8d877"]);
 for (const net of gloamNetworks()) {
   for (const [i, asset] of net.assets.entries()) {
     const hasId = SHORT_LINK_WHERE.some((x) => x.chainId === net.chainId && x.pool.toLowerCase() === net.pool.toLowerCase() && x.asset.toLowerCase() === asset.address.toLowerCase());
-    // BNB Chain has no table ids yet (DEPLOY-BNB.md): its links are written out in full (id 0) and
-    // must still read back below. Ids are forever, so they are given in a later release, once.
-    if (NO_IDS_YET.has(net.chainId)) assert.ok(!hasId, `${net.key} ${asset.symbol}: no id yet, written out in full`);
+    // BNB Chain has no table ids yet (DEPLOY-BNB.md), nor do Elysium's HYPE and CLOAK: their links are written
+    // out in full (id 0) and must still read back below. Ids are forever, so they are given in a later
+    // release, once.
+    if (NO_IDS_YET.has(net.chainId) || NO_ID_PLACES.has(`${net.chainId}:${asset.address.toLowerCase()}`)) assert.ok(!hasId, `${net.key} ${asset.symbol}: no id yet, written out in full`);
     else assert.ok(hasId, `${net.key} ${asset.symbol} has an id`);
     for (const useSeed of [true, false]) {
       const s = useSeed ? randomNoteSeed() : { seed: undefined, secret: BigInt(`0x${(i + 1).toString(16).repeat(62)}`) };
@@ -124,15 +129,38 @@ assert.throws(() => readShortClaim(body.slice(1)), /cut off or damaged/);
 n += 2;
 
 // requests: the short link reads back as the long one does
-const { tag } = await generateReceiveKey();
+// A short link carries the P-256 point only, so a classic tag is what it shortens.
+const { tag } = await generateReceiveKey({ postQuantum: false });
+{
+  // A post-quantum tag has its ML-KEM key in it too (1.7k characters): the long link it is, so nothing is dropped.
+  const pq = await generateReceiveKey();
+  const net = gloamNetworks()[0];
+  const params = { payTo: pq.tag, network: net, asset: net.assets[0].address, amount: "1" };
+  const link = buildShortPaymentRequestLink(params);
+  assert.equal(link, buildPaymentRequestLink(params), "a gloamr2 request keeps its long link");
+  assert.equal(parsePaymentRequestLink(link).payTo, pq.tag);
+  n += 2;
+}
 for (const net of gloamNetworks()) {
-  for (const asset of net.assets) {
+  // a delisted asset takes no new request (requests.selftest); older links in one still read (shortLinkTable)
+  for (const asset of net.assets.filter((a) => !a.delisted)) {
     const params = { payTo: tag, network: net, asset: asset.address, amount: asset.decimals >= 2 ? "12.5" : "7", note: "Invoice 042", name: "Robin" };
     const short = buildShortPaymentRequestLink(params);
     assert.match(short, /^https:\/\/gloam\.trade\/r#[0-9A-Za-z]+$/);
     assert.deepEqual(parsePaymentRequestLink(short), parsePaymentRequestLink(buildPaymentRequestLink(params)), `${net.key} ${asset.symbol}`);
     n += 2;
   }
+}
+
+// A short request in a delisted asset, made before it was delisted, still reads with its decimals.
+{
+  const pons = "0x39dBED3a2bd333467115dE45665cC57F813C4571";
+  const body = encodeShortRequest({ to: tag, chainId: 4663, asset: pons, amount: "12.5", decimals: 18 });
+  assert.ok(body, "a PONS request encodes");
+  const read = parsePaymentRequestLink(`https://gloam.trade/r#${body}`);
+  assert.equal(read.asset.toLowerCase(), pons.toLowerCase(), "an older PONS request still reads");
+  assert.equal(read.amount, "12.5", "with its amount");
+  n += 3;
 }
 
 // Elysium is id 45 (mainnet USDC), 46 (testnet USDC) and 47 (mainnet KNTQ), at the end of the table;

@@ -32,6 +32,7 @@ import { generatePrivateKey } from "viem/accounts";
 delete process.env.UPSTASH_REDIS_REST_URL;
 delete process.env.UPSTASH_REDIS_REST_TOKEN;
 delete process.env.CHAINALYSIS_API_KEY;
+process.env.SCREENING_CHAINALYSIS_ORACLE = "0"; // no live Ethereum read: selftest-screening-oracle covers the oracle
 process.env.GLOAM_RELAYER_PRIVATE_KEY = generatePrivateKey();
 
 const {
@@ -77,6 +78,8 @@ const { hourlySpendWei, ipSendsLimit } = await import("../src/lib/relay/spendCap
 const { resetGasReads } = await import("../src/lib/relay/gasCeiling");
 const { getNetwork } = await import("../src/lib/networks");
 const { knownTokens } = await import("../src/lib/tokens");
+const { ELYSIUM_ENABLED } = await import("../src/lib/elysium");
+const { BNB_MAINNET } = await import("@gloamtrade/sdk");
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -133,8 +136,9 @@ function quotes(rate: (amount: bigint, hops: number) => number | null) {
 // ---------------------------------------------------------------- the switch
 
 await test("nothing is on until a router address is filled in, and only the pinned one turns a chain on", () => {
-  assert.deepEqual({ ...VAULT_SWAP_V3_LIVE }, { 4663: null, 8453: null, 1: null, 4217: null });
+  assert.deepEqual({ ...VAULT_SWAP_V3_LIVE }, { 4663: null, 8453: null, 1: null, 4217: null, 99901: null });
   assert.equal(vaultSwapRouter(8453), null);
+  assert.equal(vaultSwapRouter(99901), null);
   assert.equal(vaultSwapRouter(1), null);
   VAULT_SWAP_V3_LIVE[1] = "0x000000000000000000000000000000000000dEaD";
   assert.equal(swapV3Live(1), false, "a typo stays off");
@@ -143,11 +147,21 @@ await test("nothing is on until a router address is filled in, and only the pinn
   VAULT_SWAP_V3_LIVE[1] = null;
 });
 
-await test("every dollar stablecoin is 6 decimals, and EURC is not a dollar", () => {
+await test("every dollar stablecoin is 6 decimals, BNB Chain's two are 18, and EURC is not a dollar", () => {
+  // BNB Chain's USDT and USDC have 18 decimals: both sides of a pair there match, as pegGapBps needs
+  const bnb = new Map([BNB_MAINNET.usdt, BNB_MAINNET.usdc].map((t) => [t.address.toLowerCase(), t.decimals]));
   for (const a of DOLLARS) {
-    const t = knownTokens().find((x) => x.address.toLowerCase() === a.toLowerCase());
+    if (bnb.has(a.toLowerCase())) {
+      assert.equal(bnb.get(a.toLowerCase()), 18, a);
+      continue;
+    }
+    const t = knownTokens(99901).find((x) => x.address.toLowerCase() === a.toLowerCase());
+    // Elysium off: its tokens aren't listed, and nothing swaps there
+    if (!t && !ELYSIUM_ENABLED && a.toLowerCase() === "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65") continue;
     assert.equal(t?.decimals, 6, a);
   }
+  assert.equal(bnb.size, 2);
+  assert.ok([...bnb.keys()].every((a) => DOLLARS.some((d) => d.toLowerCase() === a)), "both of BNB Chain's are dollars");
   assert.ok(!DOLLARS.some((d) => d.toLowerCase() === B.EURC.toLowerCase() || d.toLowerCase() === E.EURC.toLowerCase()));
   assert.equal(swapBufferBps(1, E.USDC, E.USDT), 10);
   assert.equal(swapBufferBps(1, E.USDT, E.USDG), 10);
@@ -218,8 +232,8 @@ await test("a route that can't fill at all is no quote", async () => {
   off(8453);
 });
 
-await test("only Base and Ethereum are held to the stops", async () => {
-  assert.ok(swapChecked(8453) && swapChecked(1));
+await test("only Base, Ethereum and Elysium are held to the stops", async () => {
+  assert.ok(swapChecked(8453) && swapChecked(1) && swapChecked(99901));
   assert.ok(!swapChecked(4663) && !swapChecked(4217));
   const USDG: Address = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
   const GLOAM: Address = "0xDcD885F5c60b3aD49F6D58718696417314e8724d";
@@ -297,6 +311,7 @@ const SEL = {
   fee: toFunctionSelector("withdrawFeeBps()"),
   round: toFunctionSelector("latestRoundData()"),
   balanceOf: toFunctionSelector("balanceOf(address)"),
+  limitsOn: toFunctionSelector("depositLimitsOn()"),
 };
 const UNSHIELDED_TOPIC = toEventSelector(UNSHIELDED_EVENT);
 const word = (v: bigint | number | boolean) => `0x${BigInt(v).toString(16).padStart(64, "0")}`;
@@ -372,6 +387,7 @@ function answer(r: RpcReq, chainId: number): unknown {
       if (sel === SEL.commitmentSeen) return word(chain.seen);
       if (sel === SEL.fee) return word(25);
       if (sel === SEL.balanceOf) return word(chain.held);
+      if (sel === SEL.limitsOn) return word(false);
       if (sel === SEL.round) return `0x${[1, chain.ethUsd, chain.feedAt(), chain.feedAt(), 1].map((v) => word(BigInt(v)).slice(2)).join("")}`;
       throw new Error(`fake chain: eth_call ${sel}`);
     }

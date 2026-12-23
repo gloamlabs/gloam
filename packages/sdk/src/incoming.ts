@@ -1,7 +1,7 @@
 /**
  * Payee side: find the payments sent to your Gloam address, and read their notes.
  *
- * When someone pays a Gloam address (gloamr1.…), their app seals the payment
+ * When someone pays a Gloam address (gloamr2.… or gloamr1.…), their app seals the payment
  * (gloam2t.…) so only that address's key opens it. Where the network has a
  * payment-message board (GloamPayMemo), the sealed payment is posted there
  * next to the payment's commitment, and the payee finds it by scanning the
@@ -45,6 +45,8 @@ import { POOL_STATE_ABI } from "./sweep.js";
 import { ethereumSepoliaPayMemo } from "./mainnet.js";
 import { elysiumMainnetConfig, elysiumTestnetConfig } from "./elysium.js";
 import { bnbMainnetConfig } from "./bnb.js";
+import { arcMainnetConfig } from "./arc.js";
+import { arbitrumMainnetConfig } from "./arbitrum.js";
 
 /** A payment-message board: where payers post sealed payments for their payees to find. */
 export interface PayMemoBoard {
@@ -87,6 +89,12 @@ if (ELYSIUM_TESTNET?.payMemo) PAY_MEMO_BOARDS[ELYSIUM_TESTNET.chainId] = { addre
 // gloamReadTransport(network): its public RPCs keep about a day of logs.
 const BNB = bnbMainnetConfig();
 if (BNB?.payMemo) PAY_MEMO_BOARDS[BNB.chainId] = { address: BNB.payMemo.address, deployBlock: BNB.payMemo.deployBlock, emitsPoster: false };
+// Arc's, once its pool and board are in (src/arc.ts).
+const ARC = arcMainnetConfig();
+if (ARC?.payMemo) PAY_MEMO_BOARDS[ARC.chainId] = { address: ARC.payMemo.address, deployBlock: ARC.payMemo.deployBlock, emitsPoster: false };
+// Arbitrum One's, once its pool and board are in (src/arbitrum.ts).
+const ARBITRUM = arbitrumMainnetConfig();
+if (ARBITRUM?.payMemo) PAY_MEMO_BOARDS[ARBITRUM.chainId] = { address: ARBITRUM.payMemo.address, deployBlock: ARBITRUM.payMemo.deployBlock, emitsPoster: false };
 
 function ethereumSepoliaBoard(): PayMemoBoard | null {
   const m = ethereumSepoliaPayMemo();
@@ -131,7 +139,7 @@ export interface ScanIncomingParams {
   client: PublicClient;
   /** The network to scan: mainnetNetwork("robinhood"), GLOAM_NETWORKS.tempo, and so on. */
   network: GloamNetwork;
-  /** Your receive key (the one behind your gloamr1. address). Keep it server-side. */
+  /** Your receive key (the one behind your Gloam address), mlkemSeed included for a gloamr2 one. Keep it server-side. */
   receiveKey: ReceiveKey | ReceiveKeyJwk;
   /** First block to scan. Default: where the board (or the pool, if later) was deployed. Pass the last scannedTo + 1 to resume. */
   fromBlock?: bigint;
@@ -203,6 +211,39 @@ function memoText(memo: Hex): string {
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   return new TextDecoder().decode(bytes);
+}
+
+/** One message on a payment-message board, as text (usually a sealed gloam2t. code). */
+export interface PayMemo {
+  commitment: Hex;
+  memo: string;
+  blockNumber: bigint | null;
+  txHash: Hex | null;
+}
+
+/**
+ * Every message on `board` from `from` to `to`, in `chunk`-block requests (a
+ * range the node refuses is split). Anyone can post to a board: open and check
+ * each before trusting it.
+ */
+export async function readPayMemos(client: PublicClient, board: PayMemoBoard, from: bigint, to: bigint, chunk = 100_000n): Promise<PayMemo[]> {
+  const out: PayMemo[] = [];
+  if (to < from) return out;
+  for (let start = from; start <= to; start += chunk) {
+    const end = start + chunk - 1n > to ? to : start + chunk - 1n;
+    for (const log of await memoLogs(client, board, start, end)) {
+      const { paymentCommitment, memo } = log.args;
+      if (!paymentCommitment || !memo) continue;
+      let text: string;
+      try {
+        text = memoText(memo).trim();
+      } catch {
+        continue;
+      }
+      out.push({ commitment: paymentCommitment, memo: text, blockNumber: log.blockNumber ?? null, txHash: log.transactionHash ?? null });
+    }
+  }
+  return out;
 }
 
 /** Opens a sealed code with the key and checks it is a real payment for `commitment` (when given). Null if it is not for this key. */

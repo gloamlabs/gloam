@@ -1,23 +1,26 @@
 "use client";
 
 import { IntentLink } from "@/components/IntentLink";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useState } from "react";
 import { Logo } from "@/components/Logo";
 import { WalletMenu } from "./WalletMenu";
 import { AutoSwitchNetwork } from "./AutoSwitchNetwork";
-import { WelcomeModal } from "./WelcomeModal";
 import { PasskeyGate } from "./PasskeyGate";
 import { NetworkSelector } from "./NetworkSelector";
 import { useNetwork } from "./NetworkProvider";
+import { useAppAccount } from "@/lib/demo";
 import { FeeRiseNotice } from "./FeeRiseNotice";
 import { ReceivedNotice } from "./ReceivedNotice";
 import { TestFundsNotice } from "./TestFundsNotice";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
-import { VaultNavGroup, VaultNavGroupStatic, navActiveFill } from "./VaultNavGroup";
+import { VaultTopLink, VaultTopLinkStatic, navActiveFill, type VaultTopId } from "./VaultNavGroup";
+import { FRESH_WALLET_PATH } from "@/lib/gasStation";
+import { LIKELY_TABS, prefetchVaultTab } from "./vaultTabChunks";
 import { SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
 
 type NavItem = {
   href: string;
@@ -25,11 +28,56 @@ type NavItem = {
   icon: ReactNode;
   exact?: boolean;
   robinhoodOnly?: boolean;
-  /** Not on Solana yet: left out while Solana is the network picked. */
+  /** Left out while Solana, Starknet or Stellar is the network picked. */
   evmOnly?: boolean;
-  /** Vault lists its actions under it (VaultNavGroup). */
-  group?: "vault";
+  /** A Vault action as a place of its own, shown where the network has it (VaultTopLink). */
+  vaultAction?: VaultTopId;
+  /** Which group of the nav it sits in: Home, the money moves, the work, then the tools. */
+  section: NavSection;
+  /** One of the phone tab bar's few places (the rest are in the menu). */
+  tab?: boolean;
 };
+
+type NavSection = "home" | "money" | "work" | "tools";
+
+/**
+ * Where people go next from any app page: Home, and Pay (the Vault, which Pay,
+ * Receive and Cash out all open). The nav fetches a page on touch or hover
+ * (IntentLink); these two are fetched once the page is loaded and idle as well,
+ * with the code of the Vault's main tabs (vaultTabChunks), so the first tap on
+ * them is instant. Skipped when the browser asks to save data or the connection
+ * is 2G.
+ */
+const LIKELY_NEXT = ["/app", "/app/vault?tab=move"];
+/** How long after the page settles the Vault tabs' code is fetched, ms: after its own first paint. */
+const TAB_PREFETCH_AFTER_MS = 1_500;
+
+function whenIdle(fn: () => void): () => void {
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  let idle: number | undefined;
+  let timer: number | undefined;
+  const start = () => {
+    if (w.requestIdleCallback) idle = w.requestIdleCallback(fn, { timeout: 5000 });
+    else timer = window.setTimeout(fn, 2000);
+  };
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
+  return () => {
+    window.removeEventListener("load", start);
+    if (idle !== undefined) w.cancelIdleCallback?.(idle);
+    if (timer !== undefined) window.clearTimeout(timer);
+  };
+}
+
+function savingData(): boolean {
+  const c = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return Boolean(c?.saveData) || /(^|-)2g$/.test(c?.effectiveType ?? "");
+}
+
+const SECTIONS: readonly NavSection[] = ["home", "money", "work", "tools"];
 
 const ic = "h-[18px] w-[18px] shrink-0";
 
@@ -39,8 +87,10 @@ const FOOT_LINK = "inline-flex min-h-10 items-center hover:text-foreground sm:mi
 const nav: NavItem[] = [
   {
     href: "/app",
-    label: "Portfolio",
+    label: "Home",
     exact: true,
+    section: "home",
+    tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
         <rect x="3.75" y="3.75" width="7" height="7" rx="2" stroke="currentColor" strokeWidth="1.5" />
@@ -51,31 +101,68 @@ const nav: NavItem[] = [
     ),
   },
   {
-    href: "/app/vault",
-    label: "Vault",
-    group: "vault",
+    href: "/app/vault?tab=move",
+    label: "Pay",
+    vaultAction: "pay",
+    section: "money",
+    tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
-        <rect x="3.75" y="5.75" width="16.5" height="13.5" rx="3" stroke="currentColor" strokeWidth="1.5" />
-        <circle cx="12" cy="12.5" r="2.75" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M12 9.75V8M7 19.25v1M17 19.25v1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M7 17L17 7M9 7h8v8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     ),
   },
   {
-    href: "/app/payroll",
-    label: "Payroll",
+    href: "/app/vault?tab=move&mode=receive",
+    label: "Receive",
+    vaultAction: "receive",
+    section: "money",
+    tab: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
-        <circle cx="9" cy="8.25" r="3.25" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M3.5 19.25c.6-3 2.8-4.75 5.5-4.75s4.9 1.75 5.5 4.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        <path d="M16 6.5h4.5M16 10h4.5M17.5 13.5h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M17 7L7 17M15 17H7V9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/vault?tab=shield",
+    label: "Add funds",
+    vaultAction: "shield",
+    tab: true,
+    section: "money",
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path d="M12 5.5v13M5.5 12h13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/vault?tab=move&mode=cashout",
+    label: "Cash out",
+    vaultAction: "cashout",
+    section: "money",
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path d="M12 4.5v10m0 0l-4-4m4 4l4-4M5 19.25h14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/vault?tab=swap",
+    label: "Swap",
+    section: "tools",
+    vaultAction: "swap",
+    evmOnly: true,
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <path d="M5 8.5h13.5l-3.25-3.25M19 15.5H5.5l3.25 3.25" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     ),
   },
   {
     href: "/app/markets",
     label: "Markets",
+    section: "tools",
     robinhoodOnly: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -85,13 +172,69 @@ const nav: NavItem[] = [
     ),
   },
   {
+    href: "/app/vault?tab=trade",
+    label: "Trade",
+    section: "tools",
+    vaultAction: "trade",
+    evmOnly: true,
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <rect x="5.75" y="7.25" width="4.5" height="9.5" rx="1.25" stroke="currentColor" strokeWidth="1.5" />
+        <rect x="13.75" y="8.75" width="4.5" height="9.5" rx="1.25" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M8 4.75v2.5M8 16.75v2.5M16 5.25v3.5M16 18.25v1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/payroll",
+    label: "Payroll",
+    section: "work",
+    tab: true,
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <circle cx="9" cy="8.25" r="3.25" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M3.5 19.25c.6-3 2.8-4.75 5.5-4.75s4.9 1.75 5.5 4.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <path d="M16 6.5h4.5M16 10h4.5M17.5 13.5h3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
     href: "/app/disclose",
     label: "Prove",
-    evmOnly: true,
+    section: "work",
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
         <path d="M12 3.5l7 3v5.25c0 4.1-2.9 7.6-7 8.75-4.1-1.15-7-4.65-7-8.75V6.5l7-3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         <path d="M9 12.25l2.1 2.1L15.25 10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/vault?tab=topups",
+    label: "Agents",
+    section: "tools",
+    vaultAction: "topups",
+    evmOnly: true,
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <rect x="4.75" y="8.25" width="14.5" height="11" rx="3.25" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M12 8.25V5.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="12" cy="4.75" r="1" stroke="currentColor" strokeWidth="1.5" />
+        <circle cx="9.25" cy="13.75" r="1.1" fill="currentColor" />
+        <circle cx="14.75" cy="13.75" r="1.1" fill="currentColor" />
+      </svg>
+    ),
+  },
+  {
+    href: FRESH_WALLET_PATH,
+    label: "Fresh wallet",
+    section: "tools",
+    vaultAction: "fresh-wallet",
+    evmOnly: true,
+    icon: (
+      <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
+        <rect x="3.75" y="6.25" width="16.5" height="12.5" rx="3" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M3.75 9.75h16.5M15.5 14h1.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
     ),
   },
@@ -149,7 +292,12 @@ function NavLink({
   );
 }
 
-/** The product nav, shared by the sidebar and the phone sheet. */
+/**
+ * The product nav, shared by the sidebar and the phone sheet, in groups by
+ * what you came to do: Home; Pay, Receive, Add funds and Cash out; Payroll and
+ * Prove; then the tools. A hairline sets each group apart, and a group with
+ * nothing on this network folds away with its line.
+ */
 function ProductNav({
   items,
   pathname,
@@ -163,36 +311,65 @@ function ProductNav({
 }) {
   return (
     <>
-      {items.map((item) =>
-        item.group === "vault" ? (
-          <Suspense key={item.href} fallback={<VaultNavGroupStatic icon={item.icon} size={size} />}>
-            <VaultNavGroup icon={item.icon} size={size} onNavigate={onNavigate} />
-          </Suspense>
-        ) : (
-          <NavLink
-            key={item.href}
-            item={item}
-            active={isActive(pathname, item.href, item.exact)}
-            onClick={onNavigate}
-            size={size}
-          />
-        )
-      )}
+      {SECTIONS.map((section) => {
+        const list = items.filter((item) => item.section === section);
+        if (list.length === 0) return null;
+        return (
+          <div
+            key={section}
+            role="group"
+            aria-label={section === "home" ? undefined : SECTION_NAME[section]}
+            className="flex flex-col gap-0.5 empty:hidden [&:not(:first-child)]:mt-2 [&:not(:first-child)]:border-t [&:not(:first-child)]:border-line [&:not(:first-child)]:pt-2"
+          >
+            {list.map((item) =>
+              item.vaultAction ? (
+                <Suspense key={item.href} fallback={<VaultTopLinkStatic id={item.vaultAction} label={item.label} icon={item.icon} size={size} />}>
+                  <VaultTopLink id={item.vaultAction} label={item.label} icon={item.icon} size={size} onNavigate={onNavigate} />
+                </Suspense>
+              ) : (
+                <NavLink
+                  key={item.href}
+                  item={item}
+                  active={isActive(pathname, item.href, item.exact)}
+                  onClick={onNavigate}
+                  size={size}
+                />
+              )
+            )}
+          </div>
+        );
+      })}
     </>
   );
 }
 
+const SECTION_NAME: Record<NavSection, string> = {
+  home: "Home",
+  money: "Money",
+  work: "Work",
+  tools: "Tools",
+};
+
 /**
- * Phones and tablets: the top-level places as a tab bar along the bottom, in
- * reach of a thumb and always in view (Apple's guidance for a tab bar: a few
- * top-level places, no More tab). The menu at the top keeps the rest:
- * Vault's actions, Settings, Docs and the network.
+ * Phones and tablets: the places used most as a tab bar along the bottom, in
+ * reach of a thumb and always in view: Home, Pay, Receive, Add funds and
+ * Payroll. The menu at the top keeps the rest (Cash out, Prove, the tools,
+ * Settings, Docs and the network).
  */
 function TabBar({ items, pathname }: { items: NavItem[]; pathname: string }) {
   return (
     <nav aria-label="App tabs" className="gl-tabbar fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background/92 backdrop-blur-xl">
       <ul className="mx-auto flex max-w-[640px] items-stretch justify-around px-2">
         {items.map((item) => {
+          if (item.vaultAction) {
+            return (
+              <li key={item.href} className="min-w-0 flex-1 empty:hidden">
+                <Suspense fallback={<VaultTopLinkStatic id={item.vaultAction} label={item.label} icon={item.icon} look="tab" />}>
+                  <VaultTopLink id={item.vaultAction} label={item.label} icon={item.icon} look="tab" />
+                </Suspense>
+              </li>
+            );
+          }
           const active = isActive(pathname, item.href, item.exact);
           return (
             <li key={item.href} className="min-w-0 flex-1">
@@ -225,8 +402,11 @@ export function AppShell({
   subtitleTempo,
   subtitleSolana,
   subtitleStarknet,
+  subtitleStellar,
   actions,
   actionsSolana,
+  headRow = false,
+  placeholder = false,
 }: {
   children: ReactNode;
   title: string;
@@ -237,15 +417,28 @@ export function AppShell({
   subtitleSolana?: string;
   /** Optional subtitle while Starknet is the network picked. */
   subtitleStarknet?: string;
+  /** Optional subtitle while Stellar is the network picked. */
+  subtitleStellar?: string;
   /** Optional controls shown at the right of the page header. */
   actions?: ReactNode;
   /** The controls on Solana; left unset, an EVM page's controls are not shown there. */
   actionsSolana?: ReactNode;
+  /** With no subtitle shown, the title and its controls share one line on a phone too (Home's help). */
+  headRow?: boolean;
+  /** A stand-in shown while the page itself loads (app/app/vault/loading): not counted as a view. */
+  placeholder?: boolean;
 }) {
   const pathname = usePathname();
-  const { network, settled: networkSettled, solana, starknet } = useNetwork();
-  // Solana and Starknet are not EVM networks: the EVM side's sections, controls and notices step aside.
-  const offEvm = solana || starknet;
+  const router = useRouter();
+  const { network, settled: networkSettled, solana, starknet, stellar } = useNetwork();
+  // Solana, Starknet and Stellar are not EVM networks: the EVM side's sections, controls and notices step aside.
+  const offEvm = solana || starknet || stellar;
+  const account = useAppAccount();
+  // Home adds up every network, so it has no network switch of its own: the account control
+  // (WalletMenu) holds the network with the address. Signed out, or with the wallet on another
+  // chain, the switch stays where it is. Other pages keep theirs.
+  const accountHoldsNetwork =
+    pathname === "/app" && !offEvm && account.isConnected && Boolean(account.address) && account.chainId === network.chainId;
   const [open, setOpen] = useState(false);
 
   // Tokenized-stock Markets only exists on Robinhood Chain testnet. On Tempo
@@ -261,16 +454,42 @@ export function AppShell({
     ? (subtitleSolana ?? subtitle)
     : starknet
       ? (subtitleStarknet ?? subtitle)
+      : stellar
+      ? (subtitleStellar ?? subtitle)
       : isTempo && subtitleTempo
         ? subtitleTempo
         : subtitle;
-  const shownActions = solana ? actionsSolana : starknet ? undefined : actions;
+  const shownActions = solana ? actionsSolana : starknet || stellar ? undefined : actions;
 
   useEffect(() => {
+    if (placeholder) return;
     void import("@/lib/track").then(({ track }) => {
       track("app_view", { title: title.slice(0, 40) });
     });
-  }, [pathname, title]);
+  }, [pathname, title, placeholder]);
+
+  useEffect(() => {
+    if (placeholder || savingData()) return;
+    return whenIdle(() => {
+      for (const href of LIKELY_NEXT) if (href.split("?")[0] !== pathname) router.prefetch(href);
+    });
+  }, [pathname, placeholder, router]);
+  // And the code of the Vault's main tabs (Add funds, Pay, Swap), which no route prefetch
+  // brings: without it each tab opened on blank cards while its code came. Later than the
+  // routes, so it never slows the page being opened. Solana, Starknet and Stellar have their own.
+  useEffect(() => {
+    if (placeholder || savingData() || !networkSettled || offEvm) return;
+    let stop = () => {};
+    const t = window.setTimeout(() => {
+      stop = whenIdle(() => {
+        for (const tab of LIKELY_TABS) void prefetchVaultTab(tab);
+      });
+    }, TAB_PREFETCH_AFTER_MS);
+    return () => {
+      window.clearTimeout(t);
+      stop();
+    };
+  }, [placeholder, networkSettled, offEvm]);
 
   useEffect(() => {
     if (!open) return;
@@ -278,9 +497,12 @@ export function AppShell({
       if (e.key === "Escape") setOpen(false);
     };
     document.body.style.overflow = "hidden";
+    // the cookie notice steps aside while the menu is open, so it never sits on the menu's last links
+    document.documentElement.classList.add("gl-menu-open");
     window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = "";
+      document.documentElement.classList.remove("gl-menu-open");
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);
@@ -290,7 +512,6 @@ export function AppShell({
     // window, so the footer sits at its foot (above the phone's tab bar), and
     // on a long one it follows the content as before.
     <div className="gloam-app relative flex min-h-full flex-1 flex-col bg-background">
-      <WelcomeModal />
       <PasskeyGate />
       <AutoSwitchNetwork />
 
@@ -302,8 +523,8 @@ export function AppShell({
         <div className="flex items-center justify-between px-2 pb-5 pt-2">
           <Logo size={24} />
         </div>
-        <NetworkSelector />
-        <nav className="-mx-1 mt-4 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3" aria-label="Product">
+        {!accountHoldsNetwork && <NetworkSelector />}
+        <nav className={`-mx-1 ${accountHoldsNetwork ? "" : "mt-4"} flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3`} aria-label="Product">
           <ProductNav items={navItems} pathname={pathname} size="desktop" />
         </nav>
         <div className="flex flex-col gap-0.5">
@@ -316,7 +537,7 @@ export function AppShell({
             active={false}
           />
           <div className="mt-2 border-t border-line pt-3">
-            <WalletMenu />
+            <WalletMenu withNetwork={accountHoldsNetwork} />
           </div>
         </div>
       </aside>
@@ -324,9 +545,9 @@ export function AppShell({
       {/* mobile top bar */}
       <header className="gl-mobilebar sticky top-0 z-40 border-b border-line bg-background/90 backdrop-blur-xl">
         <div className="flex h-14 items-center justify-between gap-2 px-4">
-          {/* Under 360px wide the mark alone, so the wallet and menu still fit on one line. */}
-          <Logo size={22} className="max-[359px]:[&>span]:hidden" />
-          <div className="flex items-center gap-1.5">
+          <Logo size={22} className="shrink-0 max-sm:[&>span]:hidden" />
+          <NetworkSelector compact />
+          <div className="flex shrink-0 items-center gap-1.5">
             <WalletMenu />
             <button
               type="button"
@@ -347,9 +568,9 @@ export function AppShell({
         </div>
         {open && (
           <div className="h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line bg-background px-4 pb-8 pt-4">
-            <NetworkSelector />
-            <nav className="mt-4 flex flex-col gap-0.5" aria-label="Product mobile">
+            <nav className="flex flex-col gap-0.5" aria-label="Product mobile">
               <ProductNav items={navItems} pathname={pathname} size="sheet" onNavigate={() => setOpen(false)} />
+              <div className="mt-2 border-t border-line pt-2" />
               <NavLink
                 item={{ href: "/app/settings", label: "Settings", icon: settingsIcon }}
                 active={isActive(pathname, "/app/settings")}
@@ -373,11 +594,12 @@ export function AppShell({
         )}
       </header>
 
-      <TabBar items={navItems} pathname={pathname} />
+      {/* The phone tab bar keeps the places used most; the rest are in the menu. */}
+      <TabBar items={navItems.filter((item) => item.tab)} pathname={pathname} />
 
       <div className="gl-tabbar-space flex flex-1 flex-col lg:pl-[272px]">
         <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-16 pt-5 sm:px-8 sm:pt-7">
-          {/* the EVM side's notices: not while Solana or Starknet is the network picked */}
+          {/* the EVM side's notices: not while Solana, Starknet or Stellar is the network picked */}
           {!offEvm && (
             <>
               <ReceivedNotice />
@@ -387,7 +609,7 @@ export function AppShell({
           )}
           {/* in the first paint, hidden or shown before the app's JavaScript runs: nothing below it moves */}
           {/* no fade on the title: it paints with the page, not after the app's JavaScript frees the phone */}
-          <div className="gl-pagehead mb-6 gap-4 sm:mb-8">
+          <div className={`gl-pagehead mb-6 gap-4 sm:mb-8 ${headRow && !shownSubtitle ? "gl-pagehead-row" : ""}`}>
             <div>
               <h1 className="t-display-m text-foreground">{title}</h1>
               {shownSubtitle && (
@@ -396,12 +618,13 @@ export function AppShell({
                 </p>
               )}
             </div>
-            {shownActions && <div className="flex shrink-0 items-center gap-2">{shownActions}</div>}
+            {/* wraps under large text instead of pushing past a phone's edge */}
+            {shownActions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-x-2 gap-y-1">{shownActions}</div>}
           </div>
           <div className="rise rise-1">{children}</div>
         </main>
 
-        <footer className="mx-auto w-full max-w-[1120px] px-4 pb-8 sm:px-8">
+        <footer className="mx-auto w-full max-w-[1120px] px-4 pb-12 sm:px-8 lg:pb-8">
           <div className="flex flex-col gap-3 border-t border-line pt-5 text-[12.5px] text-mute sm:flex-row sm:items-center sm:justify-between">
             <p>
               {!networkSettled
@@ -410,6 +633,8 @@ export function AppShell({
                 ? `Gloam on Solana ${SOLANA_RINGS_NETWORK === "devnet" ? "devnet" : "mainnet"}. Not investment, legal or tax advice.`
                 : starknet
                 ? `Gloam on Starknet ${STARKNET_NETWORK === "mainnet" ? "mainnet" : STARKNET_NETWORK === "sepolia" ? "Sepolia" : "devnet"}. Not investment, legal or tax advice.`
+                : stellar
+                ? `Gloam on Stellar ${STELLAR_APP ?? ""}. Not investment, legal or tax advice.`
                 : !network.testnet
                 ? `Gloam on ${network.label} mainnet. Not investment, legal or tax advice.`
                 : isTempo
@@ -422,7 +647,7 @@ export function AppShell({
                   Testnet guide
                 </IntentLink>
               )}
-              <IntentLink href="/app/settings#help" className={FOOT_LINK}>
+              <IntentLink href="/docs" className={FOOT_LINK}>
                 Help
               </IntentLink>
               <IntentLink href="/privacy" className={FOOT_LINK}>

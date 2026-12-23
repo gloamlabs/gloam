@@ -8,8 +8,10 @@
  * is one. Everything here only reads; each action does its work on its own page.
  */
 import Link from "next/link";
+import { IntentLink } from "@/components/IntentLink";
 import { useMemo, type ReactNode } from "react";
 import { formatUnits } from "viem";
+import { BALANCE_READING, nextUnread } from "@/lib/balanceWords";
 import { formatEth } from "@/lib/chain";
 import { displayAmount } from "@/lib/amountShort";
 import { useAppAccount, useAppBalance, useAppTokenBalances } from "@/lib/demo";
@@ -35,6 +37,7 @@ import { useNetwork } from "./NetworkProvider";
 import { TokenLogo } from "./TokenLogo";
 import { WalletMenu } from "./WalletMenu";
 import { TempoFaucetButton } from "./TempoFaucetButton";
+import { signInTo } from "@/lib/embeddedWallet";
 
 export type Holding = { id: string; symbol: string; logoId: string; text: string; amount: number; dollar: boolean };
 
@@ -140,14 +143,14 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
         action: null,
       }
     : !isConnected
-      ? { text: "Connect a wallet to see both balances and start.", action: <WalletMenu /> }
+      ? { text: signInTo("see both balances and start"), action: <WalletMenu /> }
       : !onNetwork
         ? {
             text: `Your wallet is on another network. Switch it to ${network.label} to see your balances.`,
             action: <WalletMenu />,
           }
         : walletLoading || privateLoading
-          ? { text: "Reading your balances…", action: null }
+          ? nextUnread(false)
           : suggest && !hasPrivate
             ? {
                 text: (
@@ -179,9 +182,9 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                     "Pay from your private balance, or cash out to any wallet."
                   ),
                   action: (
-                    <Link href={`/app/vault${vaultActionSearch("pay", "")}`} className="btn btn-ink">
+                    <IntentLink href={`/app/vault${vaultActionSearch("pay", "")}`} className="btn btn-ink">
                       Pay privately
-                    </Link>
+                    </IntentLink>
                   ),
                 }
               : faucet
@@ -206,9 +209,9 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                       bridgeVisible(network) ? ", or bring it over from another chain" : ""
                     }.`,
                     action: bridgeVisible(network) ? (
-                      <Link href={`/app/vault${vaultActionSearch("shield", "")}`} className="btn btn-ink">
+                      <IntentLink href={`/app/vault${vaultActionSearch("shield", "")}`} className="btn btn-ink">
                         Bring money in
-                      </Link>
+                      </IntentLink>
                     ) : null,
                   };
 
@@ -245,11 +248,13 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                   ? `Switch your wallet to ${network.label} to see it.`
                   : restoring
                     ? "Syncing your private balance…"
-                    : setAside
-                      ? `${setAside} more is set aside for agent top-ups.`
-                      : hasPrivate
-                        ? "Only you can see it."
-                        : "Nothing here yet. Only you will see this number."
+                    : privateLoading
+                      ? BALANCE_READING
+                      : setAside
+                        ? `${setAside} more is set aside for agent top-ups.`
+                        : hasPrivate
+                          ? "Only you can see it."
+                          : "Nothing here yet. Only you will see this number."
             }
           />
           <BalancePane
@@ -431,13 +436,13 @@ export function QuickRow({
                   <span className="max-w-full truncate">{a.short}</span>
                 </span>
               ) : (
-                <Link
+                <IntentLink
                   href={`/app/vault${vaultActionSearch(a.id, "")}`}
                   className={`${cell} bg-panel text-foreground shadow-card transition-colors active:bg-surface dark:bg-surface-2`}
                 >
                   <VaultActionIcon id={a.id} size={18} />
                   <span className="max-w-full truncate">{a.short}</span>
-                </Link>
+                </IntentLink>
               )}
             </li>
           );
@@ -493,12 +498,12 @@ export function ActionTile({
     );
   }
   return (
-    <Link
+    <IntentLink
       href={`/app/vault${vaultActionSearch(action.id, "")}`}
       className={`group ${layout} transition-colors duration-200 hover:bg-surface/60 focus-visible:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-foreground/50`}
     >
       {body}
-    </Link>
+    </IntentLink>
   );
 }
 

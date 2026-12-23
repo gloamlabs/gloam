@@ -27,17 +27,19 @@
  * Where the vault lists the native coin (ETH on Base), deposits and cash-outs
  * of it leave no Transfer log, so they are read from the vault's own Shielded
  * and Unshielded events for this wallet, a cash-out net of the vault's fee
- * (what the wallet received, like a token's Transfer).
+ * (what the wallet received, like a token's Transfer). Where the network moved
+ * to a new vault (lib/pqVaults), the old one's events are read too, and the
+ * list reaches back past the move, to the old vault's deploy block.
  *
  * Not here: plain native-coin transfers between wallets (they leave no log)
  * and private transfers, which carry no address by design.
  */
 
-import { parseAbiItem, zeroAddress, type Address, type PublicClient } from "viem";
+import { parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { clientFor, gated, getLogsSafe, headLag, logSpan } from "@/components/transparency/ledger";
 import type { ActivityTx } from "@/hooks/useActivity";
 import { FEE_MANAGER } from "./feeSponsor";
-import { getNetwork, type NetworkKey } from "./networks";
+import { getNetwork, type GloamNetwork, type NetworkKey } from "./networks";
 import { shieldTokensFor, supportsNativeShield } from "./tokens";
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
@@ -88,6 +90,10 @@ const BLOCKS_PER_DAY: Record<number, number> = {
   56: 192_000,
   99901: 864_000,
   99801: 864_000,
+  // Arc: a block about every 0.51 s (2 Dec 2026)
+  5042: 170_000,
+  // Arbitrum One: a block about every 0.277 s (17 Dec 2026)
+  42161: 312_000,
 };
 
 /**
@@ -103,17 +109,44 @@ export function activityHeadLag(chainId: number): bigint {
   return ACTIVITY_HEAD_LAG[chainId] ?? headLag(chainId);
 }
 
-/** Rows kept per wallet, newest first; the feed pages through them five at a time. */
-const KEEP = 200;
-// v5: a copy records the blocks it has read (from, to) and the window asked for;
-// a v4 copy (read from the deploy block, to the head) is not read
-const CACHE_PREFIX = "gloam_wallet_activity_v5";
+/** Bound session storage, never the pages the user can browse in this tab. */
+const SESSION_ROWS = 200;
+// v6: the window reaches past a new vault's deploy block to the old vault's; a
+// v5 copy may have stopped at the new vault's (and v4 read from the deploy block)
+const CACHE_PREFIX = "gloam_wallet_activity_v6";
 /**
- * Robinhood's RPC takes millions of blocks for one token and one address, but
- * only 100k when several token addresses share a query; Tempo caps every query
- * at 100k either way, so there one query covers all its tokens.
+ * Robinhood Chain's RPC takes millions of blocks for a query with one value in
+ * each position (one contract, one event, one wallet), but only 100,000 when a
+ * position holds several: several token addresses, several vaults, or several
+ * events in one query ("narrow the block range, or send one value per
+ * position"). A 4,000,000-block span asked that way split into dozens of reads,
+ * one after another, and the card gave up before the first span came back.
+ * There each token, each vault and each event is its own query, narrowed to the
+ * wallet. Tempo caps every query at 100k either way, so there one query covers
+ * all its tokens, and elsewhere one query reads the vault's three events.
  */
-const ONE_TOKEN_PER_QUERY = new Set([4663, 46630]);
+const ONE_VALUE_PER_POSITION = new Set([4663, 46630]);
+
+/**
+ * The oldest block the list reaches. Where the network moved to a new vault
+ * (lib/pqVaults), `deployBlock` is the new vault's, days old, and the wallet's
+ * public history did not start there: the window and Show older reach back to
+ * the old vault's deploy block, and the list says "nothing older" only there.
+ */
+export function activityFloor(n: Pick<GloamNetwork, "deployBlock" | "legacyVault">): bigint | null {
+  if (n.deployBlock == null) return null;
+  const old = n.legacyVault?.deployBlock;
+  return old != null && old < n.deployBlock ? old : n.deployBlock;
+}
+
+/** The vaults whose native-coin deposits and cash-outs are the wallet's: the network's, and the one it moved from. */
+export function activityVaults(n: Pick<GloamNetwork, "pool" | "legacyVault">): Address[] {
+  const out: Address[] = [];
+  for (const v of [n.pool, n.legacyVault?.pool]) {
+    if (v && !out.some((o) => o.toLowerCase() === v.toLowerCase())) out.push(v);
+  }
+  return out;
+}
 
 type Row = ActivityTx & { block: string; logIndex: number };
 type Cached = {
@@ -166,6 +199,13 @@ function loadCached(k: string): Cached | null {
     BigInt(c.to);
     BigInt(c.target);
     BigInt(c.perDay);
+    // Old v6 entries discarded every row after 200 but still marked all
+    // those blocks read. Re-read from the last possibly incomplete block.
+    if (c.rows.length >= SESSION_ROWS) {
+      const floor = BigInt(c.rows[SESSION_ROWS - 1].block) + 1n;
+      c.from = String(floor);
+      c.rows = c.rows.filter(r => BigInt(r.block) >= floor);
+    }
     memory.set(k, c);
     return c;
   } catch {
@@ -173,10 +213,24 @@ function loadCached(k: string): Cached | null {
   }
 }
 
+/** A display copy of this browser's existing rows. No chain read or change to the window. */
+export function savedWalletActivity(net: Pick<GloamNetwork,"key"|"pool">, owner: string): readonly ActivityTx[] {
+  if (!net.pool) return [];
+  return loadCached(cacheKey(net.key,net.pool,owner))?.rows ?? [];
+}
+
 function saveCached(k: string, c: Cached) {
   memory.set(k, c);
   try {
-    window.sessionStorage.setItem(k, JSON.stringify(c));
+    // Only persist whole blocks. After a reload the unread tail starts
+    // at the first omitted block, even if several logs share that block.
+    let snapshot = c;
+    if (c.rows.length >= SESSION_ROWS) {
+      const last = c.rows[SESSION_ROWS - 1].block;
+      const rows = c.rows.slice(0, SESSION_ROWS).filter(r => r.block !== last);
+      snapshot = { ...c, rows, from: String(BigInt(last) + 1n) };
+    }
+    window.sessionStorage.setItem(k, JSON.stringify(snapshot));
   } catch {
     /* storage full or blocked: memory still has it */
   }
@@ -251,17 +305,19 @@ export function readWalletActivity(
 
 /**
  * Show older: the window reaches another activityWindowDays back (to the
- * deploy block at most). The caller reads again; false when there is nothing older.
+ * first vault's deploy block at most, activityFloor). The caller reads again;
+ * false when there is nothing older.
  */
 export function widenWalletActivity(key: NetworkKey, address: Address): boolean {
   const n = getNetwork(key);
-  if (!n.pool || n.deployBlock == null) return false;
+  const floor = activityFloor(n);
+  if (!n.pool || floor == null) return false;
   const k = cacheKey(key, n.pool, address);
   const c = loadCached(k);
-  if (!c || BigInt(c.target) <= n.deployBlock) return false;
+  if (!c || BigInt(c.target) <= floor) return false;
   const days = activityWindowDays(n.chainId);
   const next = BigInt(c.target) - BigInt(c.perDay) * BigInt(days);
-  saveCached(k, { ...c, target: String(next < n.deployBlock ? n.deployBlock : next), days: c.days + days });
+  saveCached(k, { ...c, target: String(next < floor ? floor : next), days: c.days + days });
   return true;
 }
 
@@ -300,9 +356,8 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   ]).finally(() => clearTimeout(t));
 }
 
-function sortRows(rows: Row[]): Row[] {
+function sortRows(rows: Row[], seen: Set<string>): Row[] {
   // A transfer to the wallet itself matches both sides; keep one of each log.
-  const seen = new Set<string>();
   return rows
     .filter((r) => {
       const id = r.id ?? r.hash;
@@ -310,8 +365,7 @@ function sortRows(rows: Row[]): Row[] {
       seen.add(id);
       return true;
     })
-    .sort((a, b) => Number(BigInt(b.block) - BigInt(a.block)) || b.logIndex - a.logIndex)
-    .slice(0, KEEP);
+    .sort((a, b) => Number(BigInt(b.block) - BigInt(a.block)) || b.logIndex - a.logIndex);
 }
 
 function startJob(key: NetworkKey, address: Address, k: string, c: ActivityClient): Job {
@@ -327,7 +381,7 @@ function startJob(key: NetworkKey, address: Address, k: string, c: ActivityClien
       txs: cached.rows,
       scope: {
         days: cached.days,
-        complete: any && from <= getNetwork(key).deployBlock!,
+        complete: any && from <= activityFloor(getNetwork(key))!,
         reading: !any || from > target,
         progress: any && total > 0n ? Math.min(1, Number(((to - from + 1n) * 1000n) / total) / 1000) : 0,
         stalled: false,
@@ -345,7 +399,8 @@ function startJob(key: NetworkKey, address: Address, k: string, c: ActivityClien
 async function runJob(key: NetworkKey, address: Address, k: string, c: ActivityClient, emit: (r: ActivityRead) => void): Promise<ActivityRead> {
   const n = getNetwork(key);
   const id = n.chainId;
-  const deploy = n.deployBlock!;
+  // the oldest block the list reaches: the first vault's deploy, before any move
+  const deploy = activityFloor(n)!;
   const call = <T,>(fn: () => Promise<T>) => gated(id, fn);
   const windowDays = activityWindowDays(id);
 
@@ -400,29 +455,49 @@ async function runJob(key: NetworkKey, address: Address, k: string, c: ActivityC
       },
     };
   };
-  let taken = `${lo0}:${hi0}`;
-  /** Takes in every span read so far that joins what was read before, saves it and shows it. */
-  const commit = () => {
-    let hi = hi0;
-    let lo = lo0;
-    const add: Row[] = [];
-    if (head.length > 0 && head.every((_, i) => done[i])) {
-      for (let i = 0; i < head.length; i++) add.push(...done[i]!);
-      hi = top;
+  // Spans do not overlap. Consume each contiguous run once, even when
+  // concurrent reads finish out of order. A gap must never advance the cursor.
+  let headLeft = head.length;
+  let tail = 0;
+  let saved = base;
+  let checkpointAt = 0;
+  const seen = new Set(base.rows.map(r => r.id ?? r.hash));
+  const latestAsk = () => {
+    const ask = loadCached(k);
+    // A stale window discarded above may still be on disk until we have
+    // read our first span. Don't inherit its old target on the next refresh.
+    return ask?.to === state.to ? ask : state;
+  };
+  const commit = (index: number) => {
+    let rows = state.rows;
+    let hi = state.to;
+    let lo = state.from;
+    if (index < head.length && --headLeft === 0) {
+      const newer = done.slice(0, head.length).flatMap(span => sortRows(span!, seen));
+      if (newer.length) rows = newer.concat(rows);
+      hi = String(top);
     }
-    for (let j = 0; j < older.length && done[head.length + j]; j++) {
-      add.push(...done[head.length + j]!);
-      lo = older[j][0];
+    const extra: Row[] = [];
+    while (tail < older.length) {
+      const span = done[head.length + tail];
+      if (!span) break;
+      for (const row of sortRows(span, seen)) extra.push(row);
+      lo = String(older[tail++][0]);
     }
-    // the first read: everything from the newest span down
-    if (lo0 > hi0 && lo < lo0) hi = top;
-    const now = `${lo}:${hi}`;
-    if (now === taken) return;
-    taken = now;
-    // Show older may have moved the window while this read ran: keep its ask
-    const ask = loadCached(k) ?? base;
-    state = { ...base, target: ask.target, days: ask.days, from: String(lo), to: String(hi), rows: sortRows([...add, ...base.rows]) };
-    saveCached(k, state);
+    if (hi === state.to && lo === state.from) return;
+    if (extra.length) rows = rows.concat(extra);
+    // Show older may have moved the window while this read ran.
+    const ask = latestAsk();
+    state = { ...state, target: ask.target, days: ask.days, from: lo, to: hi, rows };
+    // The UI sees every span. Avoid blocking the main thread on a full
+    // sessionStorage rewrite for each span in a burst. Always flush at the end.
+    memory.set(k, state);
+    const now = Date.now();
+    if (now >= checkpointAt) {
+      saveCached(k, state);
+      saved = state;
+      checkpointAt = now + 1000;
+    }
     emit(result(false));
   };
 
@@ -440,10 +515,14 @@ async function runJob(key: NetworkKey, address: Address, k: string, c: ActivityC
         stopped = true;
         return;
       }
-      commit();
+      commit(i);
     }
   };
   await Promise.all(Array.from({ length: Math.min(SPANS_AT_ONCE, spans.length) }, worker));
+
+  const ask = latestAsk();
+  if (ask.target !== state.target) state = { ...state, target: ask.target, days: ask.days };
+  if (state !== saved) saveCached(k, state);
 
   if (BigInt(state.from) > BigInt(state.to) && state.rows.length === 0 && failed) {
     // nothing read at all: the card says so and offers Retry
@@ -488,7 +567,8 @@ async function readSpan(
   const id = n.chainId;
   const tokens = shieldTokensFor(id);
   const byAddress = new Map(tokens.map((t) => [t.address.toLowerCase(), t]));
-  const groups: Address[][] = ONE_TOKEN_PER_QUERY.has(id) ? tokens.map((t) => [t.address]) : [tokens.map((t) => t.address)];
+  const oneValue = ONE_VALUE_PER_POSITION.has(id);
+  const groups: Address[][] = oneValue ? tokens.map((t) => [t.address]) : [tokens.map((t) => t.address)];
   const rows: Row[] = [];
 
   const transfers = groups.flatMap((addresses) =>
@@ -527,19 +607,22 @@ async function readSpan(
     })
   );
 
-  // The native coin, where the vault lists it: its deposits and cash-outs for this wallet.
+  // The native coin, where the vault lists it: its deposits and cash-outs for this wallet,
+  // from the network's vault and the one it moved from.
   const native = async () => {
     if (!supportsNativeShield(id) || !n.paymentsPool || !n.pool) return;
-    const pool = n.pool;
+    const vaults = activityVaults(n);
     const coin = { symbol: n.primaryAsset.symbol, decimals: n.primaryAsset.decimals };
-    // One query for the vault's deposits, cash-outs and fees, matched to this wallet
-    // here: the vault logs a few of each a day, and one read in place of three
-    // matters where a log read costs its whole range (BNB Chain).
-    const logs = await getLogsSafe(
-      (a, b) => call(() => c.getLogs({ address: pool, events: VAULT_EVENTS, fromBlock: a, toBlock: b })),
-      from,
-      to
-    );
+    const logs: VaultLog[] = oneValue
+      ? await vaultLogsOneValue(vaults, address, [from, to], c, call)
+      : // One query for the vaults' deposits, cash-outs and fees, matched to this wallet
+        // here: a vault logs a few of each a day, and one read in place of three
+        // matters where a log read costs its whole range (BNB Chain).
+        await getLogsSafe(
+          (a, b) => call(() => c.getLogs({ address: vaults.length === 1 ? vaults[0] : vaults, events: VAULT_EVENTS, fromBlock: a, toBlock: b })),
+          from,
+          to
+        );
     const me = address.toLowerCase();
     const fees = new Map<string, bigint>();
     for (const l of logs) {
@@ -553,7 +636,8 @@ async function readSpan(
           id: `${l.transactionHash}:${l.logIndex}`,
           hash: l.transactionHash ?? "",
           from: address,
-          to: pool,
+          // the vault that took it: the network's, or the one it moved from
+          to: l.address,
           valueWei: amount.toString(),
           timestamp: 0,
           ok: true,
@@ -569,7 +653,7 @@ async function readSpan(
         rows.push({
           id: `${l.transactionHash}:${l.logIndex}`,
           hash: l.transactionHash ?? "",
-          from: pool,
+          from: l.address,
           to: address,
           valueWei: (amount - fee).toString(),
           timestamp: 0,
@@ -586,4 +670,59 @@ async function readSpan(
   // No block-time lookups: the feed orders rows by block and shows no times,
   // and up to 40 getBlock calls made its first load slow.
   return rows;
+}
+
+/** A vault event as the native-coin rows read it, from one query of all three or one query each. */
+type VaultLog = {
+  eventName: "Shielded" | "Unshielded" | "WithdrawFee";
+  address: Address;
+  transactionHash: Hex | null;
+  logIndex: number | null;
+  blockNumber: bigint | null;
+  args: { asset?: Address; from?: Address; to?: Address; amount?: bigint; nullifier?: Hex; fee?: bigint };
+};
+
+/**
+ * The vaults' native-coin deposits by the wallet and cash-outs to it, with one
+ * value in each position of every query (ONE_VALUE_PER_POSITION): per vault,
+ * its Shielded events from the wallet and its Unshielded events to it, each
+ * over the whole span, then each cash-out's WithdrawFee by its nullifier in its
+ * own block. A wallet has a few cash-outs at most, so the fee reads are few.
+ */
+async function vaultLogsOneValue(
+  vaults: Address[],
+  address: Address,
+  [from, to]: [bigint, bigint],
+  c: ActivityClient,
+  call: <T>(fn: () => Promise<T>) => Promise<T>
+): Promise<VaultLog[]> {
+  const per = await Promise.all(
+    vaults.map(async (vault) => {
+      const [ins, outs] = await Promise.all([
+        getLogsSafe(
+          (a, b) => call(() => c.getLogs({ address: vault, event: SHIELDED, args: { asset: zeroAddress, from: address }, fromBlock: a, toBlock: b })),
+          from,
+          to
+        ),
+        getLogsSafe(
+          (a, b) => call(() => c.getLogs({ address: vault, event: UNSHIELDED, args: { asset: zeroAddress, to: address }, fromBlock: a, toBlock: b })),
+          from,
+          to
+        ),
+      ]);
+      const fees = await Promise.all(
+        outs.map(({ args: { nullifier }, blockNumber }) =>
+          nullifier && blockNumber != null
+            ? getLogsSafe(
+                (a, b) => call(() => c.getLogs({ address: vault, event: WITHDRAW_FEE, args: { nullifier }, fromBlock: a, toBlock: b })),
+                blockNumber,
+                blockNumber
+              )
+            : Promise.resolve([])
+        )
+      );
+      return [...ins, ...outs, ...fees.flat()] as VaultLog[];
+    })
+  );
+  return per.flat();
 }

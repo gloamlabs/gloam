@@ -2,6 +2,16 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AppShell } from "@/components/app/AppShell";
 import { VaultHub } from "@/components/app/VaultHub";
+import { VaultShell } from "@/components/app/VaultShell";
+import { VaultTabSkeleton, vaultTabShape } from "@/components/app/VaultSkeletons";
+import { VAULT_OVERVIEW_LINE, vaultActionFromParams, vaultPageTitle } from "@/lib/vaultNav";
+
+/**
+ * Rendered per request (its link previews read the query), so it runs as a function:
+ * in Frankfurt, closer to most people using Gloam than the default US East. The page
+ * only renders; it reads no store, so nothing it calls is in another region.
+ */
+export const preferredRegion = "fra1";
 
 const PAID = {
   title: "You've been sent a private payment",
@@ -44,7 +54,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { mode, net } = await searchParams;
   if (mode === "pay") return REQUEST_METADATA;
-  if (mode !== "receive" || typeof net !== "string" || !net) return { title: "Vault" };
+  if (mode !== "receive" || typeof net !== "string" || !net) {
+    const { tab } = await searchParams;
+    return { title: vaultPageTitle(typeof tab === "string" ? tab : null, typeof mode === "string" ? mode : null) };
+  }
   return {
     title: { absolute: PAID.title },
     description: PAID.description,
@@ -54,25 +67,41 @@ export async function generateMetadata({
   };
 }
 
-/** The overview's shape: the balances card, then the actions. */
-function VaultSkeleton() {
+/** The tab's own form, its fields where they will be, while the page loads (components/app/VaultSkeletons). */
+function VaultSkeleton({ tab, mode }: { tab: string | null; mode: string | null }) {
+  const shape = vaultTabShape(tab, mode);
+  if (shape === "home") return <VaultTabSkeleton shape="home" />;
   return (
-    <div className="space-y-6" aria-busy="true" aria-label="Loading the vault">
-      <div className="gl-card h-[260px] motion-safe:animate-pulse" />
-      <div className="gl-card h-[380px] motion-safe:animate-pulse xl:h-[190px]" />
+    <div className="space-y-6">
+      <div id="vault-panel" className="min-w-0">
+        <VaultTabSkeleton shape={shape} />
+      </div>
     </div>
   );
 }
 
-export default function VaultPage() {
+/** The header follows the URL (VaultShell); before that is read, the same title from the request. */
+export default async function VaultPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { tab, mode } = await searchParams;
+  const t = typeof tab === "string" ? tab : null;
+  const m = typeof mode === "string" ? mode : null;
   return (
-    <AppShell
-      title="Vault"
-      subtitle="Add money privately, pay from your private balance, and cash out to any wallet."
+    <Suspense
+      fallback={
+        <AppShell title={vaultPageTitle(t, m)} subtitle={vaultActionFromParams(t, m) === null ? VAULT_OVERVIEW_LINE : undefined}>
+          <VaultSkeleton tab={t} mode={m} />
+        </AppShell>
+      }
     >
-      <Suspense fallback={<VaultSkeleton />}>
-        <VaultHub />
-      </Suspense>
-    </AppShell>
+      <VaultShell>
+        <Suspense fallback={<VaultSkeleton tab={t} mode={m} />}>
+          <VaultHub />
+        </Suspense>
+      </VaultShell>
+    </Suspense>
   );
 }

@@ -58,7 +58,8 @@ check("a request link opened in the tab pays the requester, never a claim link",
 check("cash-out copy says the destination is public too", () => {
   assert.ok(!view.includes("Cashing out makes this amount public"));
   // #325 cut it to one line that covers both the amount and the destination
-  assert.ok(view.includes("Cashing out is public."));
+  assert.ok(view.includes("{CASH_OUT_LINE}"));
+  assert.ok(readFileSync(new URL("../src/lib/cashOutPrivacy.ts", import.meta.url), "utf8").includes('CASH_OUT_LINE = "Cashing out is public.'));
 });
 
 check("/claim: a damaged unlocked code asks for the whole message instead of offering a claim", () => {
@@ -68,24 +69,30 @@ check("/claim: a damaged unlocked code asks for the whole message instead of off
 
 // ---------------------------------------------------------------- amount fields
 
-/** Every amount input in the app (inputMode="decimal"), as file and the JSX of its tag. */
+/** Every amount input in the app (inputMode="decimal"), as file and the JSX of its tag. A field styled by a
+ *  shared constant (className={BIG_AMOUNT_INPUT}) is read with that constant's classes, wherever it's declared. */
 function amountInputs(): { file: string; tag: string }[] {
   const root = fileURLToPath(new URL("../src/", import.meta.url));
-  const out: { file: string; tag: string }[] = [];
+  const files: { file: string; body: string }[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (name.endsWith(".tsx")) {
-        const body = readFileSync(p, "utf8");
-        for (let at = body.indexOf("<input"); at !== -1; at = body.indexOf("<input", at + 1)) {
-          const tag = body.slice(at, body.indexOf("/>", at));
-          if (/inputMode="decimal"/.test(tag)) out.push({ file: p.slice(root.length), tag });
-        }
-      }
+      else if (name.endsWith(".tsx")) files.push({ file: p.slice(root.length), body: readFileSync(p, "utf8") });
     }
   };
   walk(root);
+  const shared = new Map<string, string>();
+  for (const { body } of files) for (const m of body.matchAll(/^export const ([A-Z][A-Z0-9_]*) =\s*("[^"]*")/gm)) shared.set(m[1], m[2]);
+  const out: { file: string; tag: string }[] = [];
+  for (const { file, body } of files) {
+    for (let at = body.indexOf("<input"); at !== -1; at = body.indexOf("<input", at + 1)) {
+      const tag = body
+        .slice(at, body.indexOf("/>", at))
+        .replace(/className=\{([A-Z][A-Z0-9_]*)\}/, (whole, name: string) => (shared.has(name) ? `className=${shared.get(name)}` : whole));
+      if (/inputMode="decimal"/.test(tag)) out.push({ file, tag });
+    }
+  }
   return out;
 }
 

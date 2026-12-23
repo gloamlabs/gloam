@@ -127,6 +127,12 @@ const REAL = {
   eq(cctp.starknetToBytes32("0x355a41576c85e36cfdb0b4c2fad305b55c0d4c4523b21b9ac3f5a13b97d18a7"), "0x0355a41576c85e36cfdb0b4c2fad305b55c0d4c4523b21b9ac3f5a13b97d18a7", "a Starknet address padded to 32 bytes");
   assert.throws(() => cctp.starknetToBytes32("0x0"));
   assert.throws(() => cctp.starknetToBytes32(1n << 251n));
+  // 17 December sweep: an EVM address (20 bytes) went through as a Starknet mint recipient.
+  assert.throws(() => cctp.starknetToBytes32("0x8E74b2b85b40f36771f92392b42BBaeacDC75507"), /Not a Starknet address/);
+  assert.throws(() => cctp.starknetToBytes32((1n << 160n) - 1n));
+  eq(cctp.starknetToBytes32(1n << 160n), "0x" + (1n << 160n).toString(16).padStart(64, "0"), "2^160, the least that isn't 20 bytes, is taken");
+  ok(!cctp.isStarknetAccountValue(0n) && !cctp.isStarknetAccountValue((1n << 160n) - 1n) && !cctp.isStarknetAccountValue(1n << 251n), "nothing, 20 bytes or 2^251 is no account");
+  assert.throws(() => cctp.depositForBurnArgs({ source: cctp.cctpSourceByDomain(6)!, account: "0x8E74b2b85b40f36771f92392b42BBaeacDC75507", amount: 1_000_000n, bps: 1 }), /Not a Starknet address/);
   pass += 2;
   eq(cctp.evmToBytes32("0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d"), "0x00000000000000000000000028b5a0e9c621a5badaa536219b3a228c8168cf5d", "an EVM address left padded");
   assert.throws(() => cctp.evmToBytes32("0x1234"));
@@ -268,7 +274,7 @@ const refused = (d: CctpReceiveDecision, reason: string, msg: string) => eq(d.ok
   refused(check(burn({ body: { burnToken: cctp.evmToBytes32("0x" + "12".repeat(20)) } })), "not_usdc", "another token");
   refused(check(burn({ sourceDomain: 0, sender: BASE.messenger })), "not_usdc", "Base's USDC said to come from Ethereum");
   refused(check(burn({ nonce: cctp.ZERO_BYTES32 })), "not_signed", "a zero nonce");
-  refused(check(burn({ destinationCaller: cctp.starknetToBytes32("0x1234") })), "other_caller", "only someone else may deliver it");
+  refused(check(burn({ destinationCaller: cctp.starknetToBytes32("0x01234" + "0".repeat(59)) })), "other_caller", "only someone else may deliver it");
   refused(check(burn({ body: { hookData: "0xdead" } })), "hook_data", "hook data");
   refused(check(burn(), outside(), "0x" + "11".repeat(64)), "bad_attestation", "no attestation");
   refused(check(burn({ body: { feeExecuted: 100_000_000n } })), "nothing_minted", "Circle's fee took it all");
@@ -399,6 +405,36 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof server.cctpRecei
   eq(await code(fakeChain()), "sent", "and once it failed, the same message can go again");
   // a mint with no expiration (a standard transfer) never expires
   eq(await code(fakeChain({ blockNumber: async () => 99_000_000 }), { message: burn({ nonce: "0x" + "ce".repeat(32), body: { expirationBlock: 0n } }) }), "sent", "no expiration");
+}
+{
+  // Counted once, under the relay's lock. The page sends it again on relay_busy, up to three times;
+  // each try used to count against this IP's and the day's transfers brought in before the lock was
+  // tried, and a failed send kept its count (15 Dec 2026 sweep).
+  const { kv1 } = await import("../src/lib/partnersKv");
+  const lock = `gloam:starknet:v1:relay-lock:${num.toHex(BigInt(RELAY))}`;
+  const tally = { rate: 0, unrate: 0 };
+  const counting = { rate: async () => (tally.rate++, "ok" as const), unrate: async () => void tally.unrate++, lockWaitMs: 20 };
+  const m = (b: string) => burn({ nonce: "0x" + b.repeat(32) });
+  const chain = fakeChain();
+  await kv1(["SET", lock, "someone-else", "NX", "EX", 30]);
+  const tries: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = await send(chain, { message: m("d1"), ...counting });
+    tries.push(x.ok ? "sent" : x.code);
+  }
+  eq(tries, ["relay_busy", "relay_busy", "relay_busy", "relay_busy"], "four tries while the relay is busy: each says busy");
+  eq([tally.rate, chain.sent.length], [0, 0], "and none is counted, nothing sent");
+  await kv1(["DEL", lock]);
+  let x = await send(chain, { message: m("d1"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.unrate], ["sent", 1, 0], "once the relay is free: sent, counted once");
+  x = await send(chain, { message: m("d1"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate], ["already_sent", 1], "sent already: counts nothing");
+  x = await send(fakeChain({ send: async () => Promise.reject(new Error("boom")) }), { message: m("d2"), ...counting });
+  eq([x.ok ? "sent" : x.code, tally.rate, tally.unrate], ["send_failed", 2, 1], "a failed send gives its count back");
+  x = await send(fakeChain(), { message: m("d3"), ...counting, rate: async () => "limited" });
+  eq(x.ok ? "sent" : x.code, "rate_limited", "refused by the count");
+  x = await send(fakeChain(), { message: m("d3"), ...counting });
+  eq(x.ok ? "sent" : x.code, "sent", "and a refused one isn't marked sent");
 }
 
 /* ------------------------------------------------------------------ the routes */

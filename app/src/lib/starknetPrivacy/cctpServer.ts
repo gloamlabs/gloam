@@ -30,6 +30,7 @@ import "server-only";
  */
 import { RpcProvider, num, type Call } from "starknet";
 import { SharedCountUnavailable, addRateCount, clientIp } from "@/lib/mcpRemote/rateLimit";
+import { irisBurnTo, irisGet, irisReattest } from "@/lib/cctpIris";
 import { kv1 } from "@/lib/partnersKv";
 import { sameStarknetAddress, type StarknetNetwork, type StarknetNetworkConfig } from "./config";
 import {
@@ -37,7 +38,6 @@ import {
   CCTP_STARKNET_DOMAIN,
   checkCctpReceive,
   feeBpsFrom,
-  irisMessageFrom,
   nonceCalldata,
   receiveMessageCall,
   type CctpReceiveDecision,
@@ -75,29 +75,11 @@ export function cctpSettings(network: StarknetNetwork, decimals = 6, env: Env = 
 
 // ------------------------------------------------------------------ Circle's attestation service
 
-const IRIS_TIMEOUT_MS = 10_000;
-
-/** One GET to Iris (Circle allows 40 a second; Gloam's own limits sit far below). */
-export async function irisGet(cctp: Pick<StarknetCctp, "iris">, path: string, fetcher: typeof fetch = fetch): Promise<{ status: number; json: unknown }> {
-  const res = await fetcher(`${cctp.iris}${path}`, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(IRIS_TIMEOUT_MS) });
-  const json = await res.json().catch(() => null);
-  return { status: res.status, json };
-}
+export { irisGet, irisReattest };
 
 /** The burn to Starknet in source transaction `tx` on `domain`: pending, signed, or null (Iris doesn't know it, or it doesn't go to Starknet). */
-export async function irisBurn(cctp: Pick<StarknetCctp, "iris">, domain: number, tx: string, fetcher: typeof fetch = fetch): Promise<IrisMessage | null> {
-  const r = await irisGet(cctp, `/v2/messages/${domain}?transactionHash=${encodeURIComponent(tx)}`, fetcher);
-  // Iris answers 404 until it has seen the burn.
-  if (r.status === 404) return { status: "pending" };
-  if (r.status !== 200) throw new Error(`Circle answered ${r.status}.`);
-  return irisMessageFrom(r.json, CCTP_STARKNET_DOMAIN);
-}
-
-/** Ask Circle to sign a fast transfer's message again (a new expiration), by its nonce. */
-export async function irisReattest(cctp: Pick<StarknetCctp, "iris">, nonce: string, fetcher: typeof fetch = fetch): Promise<boolean> {
-  const res = await fetcher(`${cctp.iris}/v2/reattest/${encodeURIComponent(nonce)}`, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(IRIS_TIMEOUT_MS) });
-  return res.ok;
-}
+export const irisBurn = (cctp: Pick<StarknetCctp, "iris">, domain: number, tx: string, fetcher: typeof fetch = fetch): Promise<IrisMessage | null> =>
+  irisBurnTo(cctp, domain, tx, CCTP_STARKNET_DOMAIN, fetcher);
 
 /** Circle's fast transfer fee from each listed source to Starknet, in basis points; null where it didn't answer. Held 5 minutes. */
 let feeCache: { at: number; iris: string; fees: Record<number, number | null> } | null = null;
@@ -145,6 +127,12 @@ export async function cctpReceiveRate(req: Request, settings: CctpSettings, netw
   } catch (e) {
     return e instanceof SharedCountUnavailable ? "unavailable" : "limited";
   }
+}
+
+/** Gives back what an "ok" cctpReceiveRate counted at `now`, when nothing was sent after all. Only where the count was kept. */
+export async function cctpReceiveUnrate(req: Request, now: number): Promise<void> {
+  const back = (who: string, bucket: string) => addRateCount(who, bucket, -1, now, DAY, { failClosed: true }).catch(() => 0);
+  await Promise.all([back(clientIp(req), "sn-cctp-receive"), back("all", "sn-cctp-receive-all")]);
 }
 
 // ------------------------------------------------------------------ the receive
@@ -214,6 +202,8 @@ export async function cctpReceiveSend(input: {
   env?: Env;
   now?: number;
   rate: () => Promise<CctpRate>;
+  /** Gives back what an "ok" rate counted (cctpReceiveUnrate), when nothing was sent after all. */
+  unrate?: () => Promise<void>;
   lockWaitMs?: number;
 }): Promise<CctpReceiveResult> {
   const { cfg, cctp, chain } = input;
@@ -251,7 +241,7 @@ export async function cctpReceiveSend(input: {
   }
   if (used) return { ok: false, status: 409, code: "already_received", message: "That transfer already arrived on Starknet." };
   if (decision.expirationBlock > 0n && decision.expirationBlock <= BigInt(head) + CCTP_EXPIRY_MARGIN_BLOCKS) {
-    return { ok: false, status: 409, code: "cctp_expired", message: "Circle's signature for this transfer ran out. Ask Circle to sign it again, then try again." };
+    return { ok: false, status: 409, code: "cctp_expired", message: "This transfer's signature ran out. Try again and Gloam asks for a fresh one." };
   }
 
   const calls: Call[] = [receiveMessageCall(cctp, input.message, input.attestation), input.outside];
@@ -264,20 +254,24 @@ export async function cctpReceiveSend(input: {
   }
   if (cost > settings.maxStrk) return { ok: false, status: 503, code: "cost_high", message: "Bringing money in to Starknet is paused for a moment." };
 
-  const rate = await input.rate();
-  if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
-  if (rate === "limited") return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
-  if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has brought in all it does today. Try again tomorrow." };
-
   const out = await withRelayLock(
     input.relay,
     async (): Promise<CctpReceiveResult> => {
       if (!(await markSent(decision.nonce))) return { ok: false, status: 409, code: "already_sent", message: "That was already sent." };
+      // Counted here, under the lock, once per transfer brought in: a try the busy relay turned away,
+      // or one already sent, counts nothing (the page sends it again on relay_busy, up to 3 times).
+      const rate = await input.rate();
+      if (rate !== "ok") {
+        await unmarkSent(decision.nonce);
+        if (rate === "unavailable") return { ok: false, status: 503, code: "relay_unavailable", message: "Gloam's Starknet relay is paused for a moment. Try again shortly." };
+        if (rate === "day_used") return { ok: false, status: 503, code: "relay_day_used", message: "Gloam's Starknet relay has brought in all it does today. Try again tomorrow." };
+        return { ok: false, status: 429, code: "rate_limited", message: "Too many requests. Try again in a little while." };
+      }
       try {
         const txHash = await chain.send(calls);
         return { ok: true, txHash: num.toHex(BigInt(txHash)), decision };
       } catch (e) {
-        await unmarkSent(decision.nonce);
+        await Promise.all([unmarkSent(decision.nonce), input.unrate?.()]);
         return { ok: false, status: 502, code: "send_failed", message: `Starknet refused it: ${short(e)}` };
       }
     },

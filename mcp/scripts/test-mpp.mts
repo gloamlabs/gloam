@@ -33,6 +33,7 @@ import {
   sealToReceiveTag,
   GLOAM_NETWORKS,
   TEMPO_PATHUSD,
+  decodePaymentHeader,
 } from "@gloamtrade/sdk";
 import {
   createGloamChargeCredential,
@@ -1088,7 +1089,10 @@ test("a send that lands while its retry is on the way: the note's nullifier stop
   const third = await later(11 * 60_000, () => P("gloam_execute_private_pay", { requirements: priced.encoded, note: a.note.handle }));
   assert.equal(third.status, "paid", JSON.stringify(third));
   assert.equal(third.reused, true, "the first payment, not a new one");
-  assert.equal(third.paymentHeader, first.paymentHeader);
+  // the same payment, stamped afresh for this presentation (its issuedAt is the seller's window)
+  const [p1, p3] = [decodePaymentHeader(first.paymentHeader), decodePaymentHeader(third.paymentHeader)];
+  assert.equal(p3.payload.paymentNote, p1.payload.paymentNote, "the same sealed payment");
+  assert.ok(p3.payload.issuedAt! >= p1.payload.issuedAt! + 10 * 60, "stamped when presented again, not when it was first made");
   assert.equal(chain.spent.size, 1, "one note spent on chain: there is no second payment");
 });
 
@@ -1271,14 +1275,16 @@ test("an answer kept for a retry is never given for a later purchase", async () 
   const served = x402Resource(S, await price(S, 1));
   let answer = "the first answer";
   let down = false;
-  // This payee serves a payment again when it is presented again.
+  // This payee serves a payment again when it is presented again. It knows the payment by its
+  // transfer, not by the header's bytes: a payment presented again carries a fresh issuedAt.
   const seen = new Set<string>();
+  const paymentOf = (pay: string) => JSON.stringify(decodePaymentHeader(pay).payload.exec);
   const fetch = (async (url: string, init?: RequestInit) => {
     const pay = new Headers(init?.headers).get("x-payment");
     if (down && pay) throw new Error("connection reset");
-    if (pay && seen.has(pay)) return new Response(answer);
+    if (pay && seen.has(paymentOf(pay))) return new Response(answer);
     const res = await served(url, init);
-    if (res.ok && pay) seen.add(pay);
+    if (res.ok && pay) seen.add(paymentOf(pay));
     return res.ok ? new Response(answer) : res;
   }) as typeof fetch;
   const slow = heldProver();
@@ -1289,8 +1295,11 @@ test("an answer kept for a retry is never given for a later purchase", async () 
   await assert.rejects(A("gloam_fetch_paid", { url: URL_ }, { timeout: 20 }), /timed out/i);
   await slow.started;
   slow.release();
+  // A second later, as on a slow machine, so the first payment is presented again with a new issuedAt.
+  await new Promise((d) => setTimeout(d, 1100));
   const untilClosed = await untilFinished(() => B("gloam_fetch_paid", { url: URL_ }));
   assert.equal(untilClosed.reused, true, JSON.stringify(untilClosed));
+  assert.equal(untilClosed.status, "ok", `the first purchase is served and closed: ${JSON.stringify(untilClosed)}`);
 
   // The other server's next purchase is paid and not yet served. A retry on the first must present that one.
   down = true;
@@ -1314,6 +1323,21 @@ test("an attempt that moved nothing leaves nothing behind", async () => {
   const paid = await P("gloam_execute_private_pay", { requirements: priced.encoded });
   assert.equal(paid.status, "paid", JSON.stringify(paid));
   assert.equal(paid.reused, undefined);
+});
+
+test("notes that only cover a payment together: said, and nothing is sent", async () => {
+  const { chain, payeeEnv, payerEnv } = await setup();
+  const S = await connect(makeDeps(chain, payeeEnv).deps);
+  const priced = await price(S, 5);
+  const P = await connect(makeDeps(chain, payerEnv).deps);
+  await P("gloam_execute_shield", { amount: 3, network: "tempo" });
+  await P("gloam_execute_shield", { amount: 3, network: "tempo" });
+  const none = await P("gloam_execute_private_pay", { requirements: priced.encoded });
+  assert.equal(none.status, "error", JSON.stringify(none));
+  assert.match(none.error, /No single private note/);
+  assert.match(none.error, /hold 6 together, but an x402 or MPP payment is one transfer from one note/, none.error);
+  const list = await P("gloam_list_notes", {});
+  assert.equal(list.balances[0].spendable, "6", `both notes still there: ${JSON.stringify(list.balances)}`);
 });
 
 test("a challenge paid once is reused after a restart, and its credential still settles", async () => {

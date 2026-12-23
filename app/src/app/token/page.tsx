@@ -6,16 +6,17 @@ import { Footer } from "@/components/Footer";
 import { FlowField } from "@/components/ui/FlowField";
 import { SealedField } from "@/components/ui/SealedField";
 import { robinhood } from "@/lib/chain";
-import { joinNames, liveMainnetNames } from "@/lib/mainnet";
+import { liveMainnetNames } from "@/lib/mainnet";
 import { CopyAddress, TokenFilm } from "./TokenClient";
 import { VOTES } from "@/lib/vote/config";
 import { CASH_OUT_FEE_BPS, MAX_CASH_OUT_FEE_BPS, bpsPercent } from "@/lib/cashOutFee";
 import { BURN_ADDRESS, BUYBACKS, GLOAM_TOKEN, TREASURY_ADDRESS, buybackBurnedUnits, toUnits } from "@/lib/buybacks";
 import { readTokenLive, type TokenLive, type VaultFee } from "@/lib/tokenLive";
 import { ELYSIUM } from "@/lib/elysium";
-import { BNB } from "@/lib/bnb";
 import { chainLogoSrc } from "@/lib/chainLogo";
 import { displayAmount } from "@/lib/amountShort";
+import { PQ_EVERY_MAINNET, PQ_MAINNET, PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
+import { logoImg } from "@/lib/logoImage";
 
 /**
  * The fees and the burn address are read from chain on the server
@@ -33,7 +34,7 @@ const EXPLORER_URL = `${RH_EXPLORER}/token/${GLOAM_TOKEN}`;
 const DEXSCREENER_URL = "https://dexscreener.com/robinhood/0xc5f373710186d788eee3048f9ff92608d344e3360b2a35bea98068146e18dd1a";
 const BURN_URL = `${RH_EXPLORER}/token/${GLOAM_TOKEN}?a=${BURN_ADDRESS}`;
 const RH_TX = (hash: string) => `${RH_EXPLORER}/tx/${hash}`;
-const GITHUB = "https://github.com/gloamtrade/gloam";
+const GITHUB = "https://github.com/gloamlabs/gloam";
 
 /**
  * Independent review. Says only that one is requested, never that it started
@@ -307,9 +308,9 @@ function ChainMark({ chainId, size = 22 }: { chainId: number; size?: number }) {
   return (
     <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(chainId)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
+      <img {...logoImg(chainLogoSrc(chainId), size)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
       {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(chainId, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
+      <img {...logoImg(chainLogoSrc(chainId, true), size)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
     </span>
   );
 }
@@ -514,10 +515,6 @@ function BuybacksSection({ live }: { live: TokenLive }) {
 function SecuritySection({ live }: { live: TokenLive }) {
   const elysiumId = ELYSIUM?.chainId ?? null;
   const elysiumLive = elysiumId !== null && live.fees.some((f) => f.chainId === elysiumId);
-  const bnbId = BNB?.chainId ?? null;
-  const bnbLive = bnbId !== null && live.fees.some((f) => f.chainId === bnbId);
-  // Read 9 November 2026: owner() on these vaults is a wallet, on Elysium (and BNB Chain, born the same way) the guard.
-  const walletOwned = joinNames(live.fees.filter((f) => f.chainId !== elysiumId && f.chainId !== bnbId).map((f) => f.name));
   const items: { title: string; body: ReactNode }[] = [
     {
       title: "Open source",
@@ -533,7 +530,9 @@ function SecuritySection({ live }: { live: TokenLive }) {
       body: (
         <>
           Kann Audits reviewed the vault contracts (report of 1 November 2026) and found no Critical, High or Medium
-          issues. The swap routers, circuits, app and relay were not part of it. Read it on{" "}
+          issues. The swap routers, circuits, app and relay were not part of it
+          {PQ_MAINNET ? ", nor were the post-quantum verifiers, the move routers and GloamProofStage, which have had no outside review yet" : ""}
+          . Read it on{" "}
           <Link href="/security" className={LINK}>
             Security
           </Link>
@@ -541,28 +540,41 @@ function SecuritySection({ live }: { live: TokenLive }) {
         </>
       ),
     },
-    {
-      title: "Trusted setup",
-      body: (
-        <>
-          Closed on 17 October 2026 with 13 contributors, sealed with drand round 6561386. Mainnet uses its final keys:{" "}
-          <ExtLink href={`${GITHUB}/releases/tag/ceremony-final`}>the ceremony-final release</ExtLink>.
-        </>
-      ),
-    },
+    PQ_MAINNET
+      ? {
+          title: "Post-quantum proofs",
+          body: (
+            <>
+              Since 9 December 2026, {PQ_EVERY_MAINNET ? "every mainnet vault" : `the vaults on ${PQ_MAINNET_NAMES}`} checks
+              hash-based proofs, with no trusted setup and no proving keys. Notes made before then stay in the old vaults
+              until their owner moves them; those still use the final keys of the trusted setup that closed on 17 October
+              2026 with 13 contributors (<ExtLink href={`${GITHUB}/releases/tag/ceremony-final`}>ceremony-final</ExtLink>).
+            </>
+          ),
+        }
+      : {
+          title: "Trusted setup",
+          body: (
+            <>
+              Closed on 17 October 2026 with 13 contributors, sealed with drand round 6561386. Mainnet uses its final keys:{" "}
+              <ExtLink href={`${GITHUB}/releases/tag/ceremony-final`}>the ceremony-final release</ExtLink>.
+            </>
+          ),
+        },
     {
       title: "Proofs checked on chain",
-      body: "Every private payment and cash-out carries a Groth16 proof, and the vault checks it on chain before anything moves.",
+      body: PQ_MAINNET
+        ? "Every private payment and cash-out carries a zero-knowledge proof, and the vault checks it on chain before anything moves."
+        : "Every private payment and cash-out carries a Groth16 proof, and the vault checks it on chain before anything moves.",
     },
     {
       title: "Three days of notice",
       body: (
         <>
-          On every mainnet vault, a new proof checker, a higher fee or higher deposit limits wait three days in a public
-          queue on chain. Lowering a fee or a limit is instant.
-          {elysiumLive && <> The Elysium vault is owned by a guard contract (VaultOwnerGuard), so its proof checkers can never be replaced.</>}
-          {bnbLive && <> So is the BNB Chain vault, with a 2 of 3 multisig running its guard.</>}
-          {walletOwned && <> The {walletOwned} vaults are owned by a team wallet.</>} Follow it on{" "}
+          On every mainnet vault, a higher fee or higher deposit limits wait three days in a public queue on chain.
+          Lowering a fee or a limit is instant. A guard contract (VaultOwnerGuard) owns each vault, so its proof checkers
+          can never be replaced and its owner can never change. The Gloam Owner Safe, 2 of 3, runs the guards
+          {elysiumLive ? "; on Elysium the owner wallet does" : ""}. Follow it on{" "}
           <Link href="/transparency" className={LINK}>
             Transparency
           </Link>

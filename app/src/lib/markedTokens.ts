@@ -6,7 +6,8 @@ import { BASE_MAINNET_TOKENS, BNB_MAINNET_TOKENS, ELYSIUM_MAINNET_TOKENS, ETHERE
  * Chain. The list is fixed, never the viewer's holdings, so asking for
  * it says nothing about what a wallet holds. Stocks come from the markets feed,
  * WETH from ETH's price and dollar stablecoins are $1. EURC is a stablecoin
- * here, so it stays off the list and unpriced: a euro is never $1.
+ * here, so it stays off the list: a euro is never $1, and Home values it at the
+ * euro's dollar rate from the markets feed (eurUsd) instead.
  */
 const LISTED: readonly (readonly [chainId: number, tokens: readonly OnchainToken[]])[] = [
   [4663, [...RH_MAINNET_TOKENS, ...RH_MAINNET_SWAP_TOKENS]],
@@ -17,7 +18,7 @@ const LISTED: readonly (readonly [chainId: number, tokens: readonly OnchainToken
   ...(BNB_MAINNET_TOKENS.length ? ([[56, BNB_MAINNET_TOKENS]] as const) : []),
 ];
 
-const marked = (t: OnchainToken) => Boolean(t.coingecko) && t.kind === "token" && t.id !== "weth";
+const marked = (t: OnchainToken) => (Boolean(t.coingecko) || Boolean(t.dexOnly)) && t.kind === "token" && t.id !== "weth";
 
 function uniqueByAddress(tokens: readonly OnchainToken[]): OnchainToken[] {
   const seen = new Set<string>();
@@ -29,9 +30,9 @@ function uniqueByAddress(tokens: readonly OnchainToken[]): OnchainToken[] {
   });
 }
 
-export const COINGECKO_MARKED: OnchainToken[] = uniqueByAddress(LISTED.flatMap(([, tokens]) => tokens.filter(marked)));
+export const COINGECKO_MARKED: OnchainToken[] = uniqueByAddress(LISTED.flatMap(([, tokens]) => tokens.filter((t) => marked(t) && Boolean(t.coingecko))));
 
-/** The same tokens by chain, for a lookup by address. */
+/** The same tokens by chain, for a lookup by address; also those DEX Screener alone prices (dexOnly). */
 export const MARKED_BY_CHAIN: { chainId: number; tokens: OnchainToken[] }[] = LISTED.map(([chainId, tokens]) => ({
   chainId,
   tokens: uniqueByAddress(tokens.filter(marked)),

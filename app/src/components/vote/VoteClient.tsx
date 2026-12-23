@@ -1,14 +1,12 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { ConnectForResults, VoteWalletSheets } from "./VoteWalletSheets";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatGloam, shortAddress, whenPhrase, type Ballot } from "@/lib/vote/core";
 import type { VoteSummary } from "@/lib/vote/results";
 import { BallotCard, ClosingLine, HowItWorks, Recount, ResultsCard, ShareVoted, UpdatedAgo, Welcome, explorer } from "./VoteParts";
 import { useLiveVotes, useMe, useVoteWallet } from "./voteHooks";
-
-const WalletConnectSheet = dynamic(() => import("@/components/app/WalletConnectSheet").then((m) => m.WalletConnectSheet), { ssr: false });
 
 const LIST_PAGE = 25;
 
@@ -44,6 +42,7 @@ export function VoteClient({ initial, others = [] }: { initial: VoteSummary; oth
           <span aria-hidden>←</span> All holder votes
         </Link>
         <ClosingLine s={s} className="mt-3" />
+        {s.status === "closed" && <ConnectForResults wallet={wallet} />}
       </section>
 
       <section className="mx-auto max-w-[760px] px-5 pt-6 sm:px-7" aria-label="Your ballot">
@@ -64,7 +63,7 @@ export function VoteClient({ initial, others = [] }: { initial: VoteSummary; oth
           </div>
         )}
         <BallotCard
-          key={s.id}
+          key={s.id + (wallet.address ?? "")}
           s={s}
           standing={standing}
           wallet={wallet}
@@ -170,7 +169,7 @@ export function VoteClient({ initial, others = [] }: { initial: VoteSummary; oth
         </ul>
       </section>
 
-      {wallet.sheetOpen && <WalletConnectSheet open={wallet.sheetOpen} onClose={wallet.closeSheet} />}
+      <VoteWalletSheets wallet={wallet} />
     </>
   );
 }

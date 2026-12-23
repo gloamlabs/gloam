@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/docs/virtuals" },
 };
 
-const REPO = "https://github.com/gloamtrade/gloam/tree/main";
+const REPO = "https://github.com/gloamlabs/gloam/tree/main";
 const PLUGIN = `${REPO}/packages/game-plugin-gloam`;
 const PROVIDER = `${REPO}/examples/virtuals-acp-provider`;
 
@@ -36,7 +36,7 @@ const FUNCTIONS: { name: string; args: string; does: string; chain: string }[] =
   {
     name: "gloam_pay_privately",
     args: "to, amount?, asset?, note?, seal_to?",
-    does: "Pays a Gloam address (gloamr1.…), a payment request link, or \"claim link\" for someone with no Gloam address. The note is a private line only the payee can read.",
+    does: "Pays a Gloam address (gloamr2.… or gloamr1.…), a payment request link, or \"claim link\" for someone with no Gloam address. The note is a private line only the payee can read.",
     chain: "A private transfer: no amount, no parties",
   },
   {
@@ -360,10 +360,10 @@ GLOAM_LIMITS_FILE=./limits.json
       <pre>
         <code className="language-json">{`{
   "payouts": [
-    { "to": "gloamr1.…", "amount": "7", "note": "march" },
+    { "to": "gloamr2.…", "amount": "7", "note": "march" },
     { "to": "claim-link", "amount": "3" }
   ],
-  "replyTo": "gloamr1.…"
+  "replyTo": "gloamr2.…"
 }`}</code>
       </pre>
       <p>
@@ -372,7 +372,7 @@ GLOAM_LIMITS_FILE=./limits.json
         it:
       </p>
       <pre>
-        <code className="language-json">{`{ "sealedPayouts": "gloam2t.…", "replyTo": "gloamr1.…" }`}</code>
+        <code className="language-json">{`{ "sealedPayouts": "gloam2t.…", "replyTo": "gloamr2.…" }`}</code>
       </pre>
       <p>Rules the provider keeps:</p>
       <ul>
@@ -463,8 +463,8 @@ GLOAM_LIMITS_FILE=./limits.json
       <p>Until it is, either:</p>
       <ul>
         <li>
-          give the signer a custom policy that allows the Gloam vault{" "}
-          <code>0x39e28cde55cab798874746ac52cb4b5cc99a0194</code> and the
+          give the signer a custom policy that allows the vault the plugin
+          uses, <code>0x39e28cde55cab798874746ac52cb4b5cc99a0194</code>, and the
           token&apos;s approve to it (the owner approves the change in
           Virtuals&apos; dashboard); or
         </li>
@@ -476,9 +476,13 @@ GLOAM_LIMITS_FILE=./limits.json
 
       <h2 id="networks">Networks</h2>
       <p>
-        One vault address on every chain:{" "}
-        <code>0x39e28cde55cab798874746ac52cb4b5cc99a0194</code>. Virtuals agents
-        live on Base and Robinhood Chain, so those come first.
+        The plugin (0.5.0) uses Gloam&apos;s original vaults, one address on
+        each of these chains:{" "}
+        <code>0x39e28cde55cab798874746ac52cb4b5cc99a0194</code>. Their proofs
+        are Groth16, made with the final keys of the 13-contributor trusted
+        setup. The plugin does not use the post-quantum vaults yet; the Gloam
+        app and the MCP server do. Virtuals agents live on Base and Robinhood
+        Chain, so those come first.
       </p>
       <div className="overflow-x-auto">
         <table className="min-w-[600px]">
@@ -499,7 +503,7 @@ GLOAM_LIMITS_FILE=./limits.json
               </td>
               <td>Robinhood Chain mainnet</td>
               <td>Live, deposit limits</td>
-              <td>USDG, GLOAM, PONS, CASHCAT, ETH, AI and ORBIO</td>
+              <td>USDG, GLOAM and ETH</td>
             </tr>
             <tr>
               <td>
@@ -530,8 +534,9 @@ GLOAM_LIMITS_FILE=./limits.json
       </div>
       <ul>
         <li>
-          <strong>Deposit limits on mainnet:</strong> 50,000 of a stablecoin per
-          deposit and 2,500,000 in total per stablecoin.
+          <strong>Deposit limits on mainnet:</strong> set per asset by each
+          vault, and most stablecoins have none today. The plugin reads the
+          vault&apos;s own limit before each deposit.
         </li>
         <li>
           <strong>ACP and the vault take the same money.</strong> ACP pays in

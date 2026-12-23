@@ -35,8 +35,11 @@ const notes = ["agent-42", "Invoice 042 · October", "a".repeat(80), undefined];
 // The SDK still lists the LayerZero OFT named BDX on Base and Ethereum (closed to 0 / 0 in both
 // vaults on 20 Nov 2026; not Beldex's, whose BDX is only on BNB Chain). The app no longer offers it there.
 const DROPPED_FROM_APP = new Set(["0x6ad12e761b438bea3ea09f6c6266556bb24c2181"]);
+const droppedFromApp = (chainId: number, address: string) => chainId !== 56 && DROPPED_FROM_APP.has(address.toLowerCase());
+// A delisted asset (GloamAsset.delisted: AI, ORBIO, PONS, CASHCAT and GRIFT on Robinhood Chain)
+// takes no new request in either builder; packages/sdk/test/requests.selftest.mjs checks the refusal.
 for (const net of gloamNetworks().filter((x) => isNetworkKey(x.key))) {
-  for (const asset of net.assets.filter((a) => !(net.chainId !== 56 && DROPPED_FROM_APP.has(a.address.toLowerCase())))) {
+  for (const asset of net.assets.filter((a) => !a.delisted && !droppedFromApp(net.chainId, a.address))) {
     for (let i = 0; i < amounts.length; i++) {
       const amount = asset.decimals < 6 && amounts[i]?.includes(".") ? "7" : amounts[i];
       const note = notes[i];
@@ -67,7 +70,7 @@ const pack = {
   asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as const,
   amountWei: "25000000",
   secret: `0x${"12".repeat(31)}` as `0x${string}`,
-  commitment: `0x${"34".repeat(32)}` as `0x${string}`,
+  commitment: `0x${"24".repeat(32)}` as `0x${string}`, // below the field prime, as every real commitment is
 };
 const fromSdk = sdkEncode({ ...pack, note: "agent-42" });
 assert.equal((await appDecode(fromSdk)).note, "agent-42", "the app reads the note the SDK packed");

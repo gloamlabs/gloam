@@ -41,7 +41,8 @@ Settings
                             tempo-mainnet, robinhood-mainnet, base-mainnet, ethereum-mainnet,
                             elysium-mainnet (gas in HYPE) and bnb-mainnet (gas in BNB; its
                             public RPCs keep about a day of logs, so set GLOAM_RPC_URL_56 to
-                            one that keeps them all). Testnet: tempo, robinhood (the default),
+                            one that keeps them all), and arc-mainnet (gas in USDC) and
+                            arbitrum-mainnet (gas in ETH) once a release has each pool. Testnet: tempo, robinhood (the default),
                             base (Base Sepolia) and ethereum (Ethereum Sepolia); elysium
                             (Elysium testnet) once a release has its pool.
                             A mainnet here also puts the Tempo access key on Tempo mainnet.
@@ -49,6 +50,9 @@ Settings
   GLOAM_AGENT_SOLANA_KEY    The agent's Solana keypair (JSON array or base58) for the gloam_solana_* tools.
   GLOAM_STARKNET_ACCOUNT_INDEX  Which private Starknet account the agent key opens (default 0). Starknet is
                             not open on Gloam yet; the gloam_starknet_* tools say so until it opens.
+  GLOAM_STELLAR_ACCOUNT_INDEX  Which private Stellar account the agent key opens (default 0). Stellar is
+                            not open on Gloam yet; the gloam_stellar_* tools say so until it opens.
+  GLOAM_STELLAR_NETWORK     mainnet (the default) or testnet, for the gloam_stellar_* tools.
   GLOAM_TEMPO_ACCOUNT       Owner's Tempo account. With it, the key is an access key on Tempo and the
                             protocol enforces the owner's limits on it.
   GLOAM_NOTE_KEY            Key for the encrypted note store (openssl rand -hex 32). Back it up.
@@ -56,7 +60,7 @@ Settings
                             GLOAM_LIMIT_NETWORK=tempo-mainnet makes them name mainnet assets.
   GLOAM_RPC_URL_<chainId>   Use another RPC for a network, e.g. GLOAM_RPC_URL_4217 for Tempo mainnet.
 
-Docs: https://github.com/gloamtrade/gloam/tree/main/mcp#readme
+Docs: https://github.com/gloamlabs/gloam/tree/main/mcp#readme
 `;
 
 export const ACCESS_KEY_HELP = `gloam-mcp authorize-access-key: an access key for the agent on Tempo (mainnet or testnet).
@@ -198,7 +202,7 @@ function offchainLimitsFor(plan: AccessKeyPlan, net: McpNetwork) {
     { key: "GLOAM_LIMIT_MAX_PER_DAY", value: amount },
     { key: "GLOAM_LIMIT_RECIPIENTS", value: "any", comment: "Narrow this to the receive tags the agent should pay." },
     { key: "GLOAM_LIMIT_EXPIRES", value: plan.expiry.iso },
-    { key: "GLOAM_LIMIT_TOOLS", value: "pay,shield" },
+    { key: "GLOAM_LIMIT_TOOLS", value: "pay,shield,move" },
   ];
 }
 

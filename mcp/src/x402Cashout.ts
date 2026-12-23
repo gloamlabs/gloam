@@ -13,6 +13,18 @@
  * sent, and it goes out through the relay, never from the wallet. The note set aside
  * for a quote carries a key made from the quote (cashOutKey), so the same quote asked
  * again finds its payment and is never cashed out twice.
+ *
+ * On Robinhood Chain moved to its post-quantum vault, a note cashes out from the vault
+ * it sits in, as the network for that vault (networkForPool): a note still in the old
+ * vault splits and cashes out there with Groth16, a note in the new vault with the
+ * post-quantum proof. Both are Gloam's cash-out vaults (gloamCashoutVaults); a quote
+ * that names a vault is paid only from a note in that one.
+ *
+ * With GLOAM_VEYA_KEY set, VEYA checks the cash out as it checks a private payment,
+ * after the spending limits and before any note moves: the agent id, the chain, the
+ * asset, the amount (G) and the payee (payTo, a public address here). Only an allow
+ * pays. A cash out makes no private payment for a receipt to prove, so with VEYA
+ * receipts on (GLOAM_VEYA_ANCHOR_URL) it is refused before VEYA is asked.
  */
 import { createHash } from "node:crypto";
 import { formatUnits, getAddress, parseUnits, type Address, type Hex } from "viem";
@@ -21,7 +33,7 @@ import {
   GLOAM_CASHOUT_CHAIN_ID,
   GLOAM_CASHOUT_DECIMALS,
   GLOAM_CASHOUT_SCHEME,
-  GLOAM_CASHOUT_VAULT,
+  GLOAM_X402_SCHEME,
   GloamRelayError,
   RELAY_MAYBE_SENT,
   buildGloamCashoutIntent,
@@ -30,14 +42,16 @@ import {
   fieldToHex,
   gloamCashoutProblem,
   hexToField,
+  isGloamCashoutVault,
   noteCommitmentPoseidon,
   readCashOutFeeBps,
   receiptPaysEscrow,
   type GloamCashoutRequirement,
 } from "@gloamtrade/sdk";
 import { authorizeSpend, settleSpend } from "./spendGuard.js";
+import { checkVeyaBudget, veyaConfig } from "./veyaGuard.js";
 import { isHeld, noteView, type NoteStore, type StoredNote } from "./noteStore.js";
-import { networkByChainId } from "./networks.js";
+import { networkByChainId, networkForPool, type McpNetwork } from "./networks.js";
 import { sendToSelf, swapRelayUrl, type SwapToolContext } from "./swaps.js";
 import { poolTreeParams } from "./poolTree.js";
 
@@ -76,7 +90,7 @@ export async function payGloamCashoutQuote(
   const fail = (result: Record<string, unknown>): CashoutPaid => ({ ok: false, result });
   const { env, tryStore, errMsg } = ctx;
   const net = networkByChainId(GLOAM_CASHOUT_CHAIN_ID);
-  if (!net || !same(net.pool, GLOAM_CASHOUT_VAULT)) {
+  if (!net || !isGloamCashoutVault(net.pool)) {
     return fail({ status: "refused", code: "unknown_network", message: "This build has no Gloam vault on Robinhood Chain mainnet, so it cannot pay a gloam-cashout price." });
   }
   if (opts.maxAmount === undefined) {
@@ -94,6 +108,14 @@ export async function payGloamCashoutQuote(
   }
   const problem = gloamCashoutProblem(req, { maxAmount: max });
   if (problem) return fail({ status: "refused", code: problem.code, message: problem.message });
+  // A quote that names a vault: one this server holds notes in (with GLOAM_PQ_VAULTS=0, the old vault only).
+  if (req.vault !== undefined && ![net.pool, net.legacyVault?.pool].some((v) => v && same(v, req.vault!))) {
+    return fail({
+      status: "refused",
+      code: "wrong_vault",
+      message: `The quote asks for a cash out from the vault ${req.vault}, which this server does not use on Robinhood Chain mainnet. Nothing was paid.`,
+    });
+  }
   const gross = BigInt(req.amount);
   const payTo = getAddress(req.payTo);
   const key = cashOutKeyOf(req);
@@ -111,8 +133,20 @@ export async function payGloamCashoutQuote(
     const opened = ctx.openStore();
     if (!opened.ok) return fail({ status: "error", error: opened.error });
     const store = opened.store;
-    const client = ctx.client(net!);
     const url = swapRelayUrl(env);
+    // The vault a note cashes out from: the one it sits in (the old one proves with Groth16),
+    // when it is one of Gloam's cash-out vaults and, if the quote names a vault, that one.
+    const vaultOf = (n: StoredNote): McpNetwork | null => {
+      if (n.chainId !== net!.chainId) return null;
+      const v = networkForPool(net!, n.pool);
+      return same(v.pool, n.pool) && isGloamCashoutVault(v.pool) && (req.vault === undefined || same(req.vault, v.pool)) ? v : null;
+    };
+    const inVault = (n: StoredNote): McpNetwork => {
+      const v = vaultOf(n);
+      if (!v) throw new Error(`Note ${n.handle} is not in a vault this payment can come from.`);
+      return v;
+    };
+    const where = req.vault === undefined ? "on Robinhood Chain" : `in the vault the quote names (${req.vault})`;
 
     // The same quote asked again: its payment, or the note already set aside for it.
     const mine = store.list().filter((n) => n.cashOutKey === key);
@@ -133,16 +167,36 @@ export async function payGloamCashoutQuote(
       });
     }
 
-    const gate = authorizeSpend({ tool: "pay", network: net!.key, chainId: net!.chainId, asset: GLOAM_CASHOUT_ASSET, amountWei: gross, recipient: payTo }, env);
+    // the relay sends a cash out (and any split before it): an attempt, never a fee from the agent's wallet
+    const gate = authorizeSpend({ tool: "pay", network: net!.key, chainId: net!.chainId, asset: GLOAM_CASHOUT_ASSET, amountWei: gross, recipient: payTo }, env, Date.now(), { relay: true });
     if (!gate.ok) return fail(gate.refusal);
 
+    // VEYA, when the operator turned it on: the same check as a private payment, before any note moves.
+    const veyaOn = veyaConfig(env);
+    if (veyaOn && !("error" in veyaOn) && veyaOn.anchorUrl) {
+      // Receipts on means every payment VEYA allows gets one, and a cash out can't: it makes no private payment to prove.
+      settleSpend(gate, "failed", { reason: "VEYA: a cash out has no receipt, and receipts are on" });
+      return fail({
+        status: "refused",
+        code: "veya_refused",
+        message: `VEYA receipts are on (GLOAM_VEYA_ANCHOR_URL), and a ${GLOAM_CASHOUT_SCHEME} payment can't have one: it is a public cash out, not a private payment a receipt can prove. VEYA was not asked and nothing was paid. Pay with ${GLOAM_X402_SCHEME} instead, if the resource offers it.`,
+        veya: { decision: "unchecked", reason: null },
+      });
+    }
+    const veya = await checkVeyaBudget({ chainId: net!.chainId, asset: GLOAM_CASHOUT_ASSET, amountWei: gross, payee: payTo }, env);
+    if (veya && !veya.pay) {
+      settleSpend(gate, "failed", { reason: `VEYA: ${veya.decision}${veya.reason ? ` (${veya.reason})` : ""}` });
+      return fail({ status: "refused", code: "veya_refused", message: veya.message, veya: { decision: veya.decision, reason: veya.reason } });
+    }
+
     const spentOnChain = async (n: StoredNote) => {
-      const spent = await client.readContract({ address: net!.pool, abi: POOL_READS, functionName: "isSpent", args: [n.nullifier] }).catch(() => false);
+      const v = inVault(n);
+      const spent = await ctx.client(v).readContract({ address: v.pool, abi: POOL_READS, functionName: "isSpent", args: [n.nullifier] }).catch(() => false);
       if (spent) tryStore(() => void store.update(n.handle, { status: "spent", recheck: false }));
       return spent;
     };
     const fits = (n: StoredNote, need: bigint) =>
-      n.chainId === net!.chainId && same(n.pool, net!.pool) && same(n.asset, GLOAM_CASHOUT_ASSET) && BigInt(n.amountWei) >= need && n.origin !== "payment";
+      vaultOf(n) !== null && same(n.asset, GLOAM_CASHOUT_ASSET) && BigInt(n.amountWei) >= need && n.origin !== "payment";
 
     // A note of exactly G: one kept for this quote, else the smallest that covers it (split first when larger).
     let exact: StoredNote | undefined = mine.find((n) => n.status === "unspent" && !isHeld(n) && BigInt(n.amountWei) === gross);
@@ -156,7 +210,7 @@ export async function payGloamCashoutQuote(
           : chosen.status !== "unspent" || isHeld(chosen)
             ? `Note ${chosen.handle} is not spendable now.`
             : !fits(chosen, gross)
-              ? `Note ${chosen.handle} does not hold ${usdg(gross)} of USDG on Robinhood Chain.`
+              ? `Note ${chosen.handle} does not hold ${usdg(gross)} of USDG ${where}.`
               : (await spentOnChain(chosen))
                 ? `Note ${chosen.handle} is already spent on chain. It is marked spent; call gloam_list_notes with refresh.`
                 : null;
@@ -178,10 +232,11 @@ export async function payGloamCashoutQuote(
       }
       if (!chosen) {
         settleSpend(gate, "failed", { reason: "no note covers the quote" });
-        return fail({ status: "error", error: `No single private USDG note on Robinhood Chain holds ${usdg(gross)}. A cash out spends one note; notes are not combined. Shield more first.` });
+        return fail({ status: "error", error: `No single private USDG note ${where} holds ${usdg(gross)}. A cash out spends one note; notes are not combined. Shield more first.` });
       }
       if (BigInt(chosen.amountWei) > gross) {
-        const r = await sendToSelf(ctx, store, net!, chosen, gross, url, {
+        // split in the note's own vault, with its proof system
+        const r = await sendToSelf(ctx, store, inVault(chosen), chosen, gross, url, {
           what: "Setting the payment's amount aside",
           label: `set aside for a ${GLOAM_CASHOUT_SCHEME} payment of ${usdg(gross)}`,
           exact: { cashOutKey: key },
@@ -204,6 +259,9 @@ export async function payGloamCashoutQuote(
       return fail({ status: "error", error: errMsg(e) });
     }
     const note = exact;
+    // the note's vault: the cash out, its proof, its tree, its fee and its receipt are that vault's
+    const vnet = inVault(note);
+    const client = ctx.client(vnet);
     const back = (recheck: boolean) => tryStore(() => void store.update(note.handle, { status: "unspent", ...(recheck ? { recheck: true } : {}) }));
     const firstStep = splitHash ? { splitHash, split: `A larger note was split first; ${note.handle} held the amount.` } : {};
 
@@ -211,14 +269,15 @@ export async function payGloamCashoutQuote(
     let sending = false;
     try {
       const commitment = fieldToHex(await noteCommitmentPoseidon(hexToField(note.secret), gross, GLOAM_CASHOUT_ASSET)) as Hex;
-      const synced = await ctx.syncTree(client, poolTreeParams(net!));
+      const synced = await ctx.syncTree(client, poolTreeParams(vnet));
       const path = await synced.pathForCommitment(commitment);
       if (!path) throw new Error(`Note ${note.handle} is not in the vault's tree yet. Wait for it to confirm.`);
       const intent = await buildGloamCashoutIntent({
         requirement: req,
         maxAmount: max,
         note: { secretHex: note.secret, amountWei: gross, path },
-        prove: await ctx.unshieldProver(net!),
+        vault: vnet.pool,
+        prove: await ctx.unshieldProver(vnet),
       });
       sending = true;
       hash = await ctx.relay(intent, { url });
@@ -227,9 +286,9 @@ export async function payGloamCashoutQuote(
       const receipt = await client.waitForTransactionReceipt({ hash });
       const landed =
         receipt.status === "success" &&
-        receiptPaysEscrow(receipt.logs as never, GLOAM_CASHOUT_VAULT, { nullifier: note.nullifier, asset: GLOAM_CASHOUT_ASSET, escrow: payTo, amount: gross });
+        receiptPaysEscrow(receipt.logs as never, vnet.pool, { nullifier: note.nullifier, asset: GLOAM_CASHOUT_ASSET, escrow: payTo, amount: gross });
       if (!landed) {
-        const spentElsewhere = await client.readContract({ address: net!.pool, abi: POOL_READS, functionName: "isSpent", args: [note.nullifier] }).catch(() => null);
+        const spentElsewhere = await client.readContract({ address: vnet.pool, abi: POOL_READS, functionName: "isSpent", args: [note.nullifier] }).catch(() => null);
         if (spentElsewhere === false) {
           back(true);
           settleSpend(gate, "reverted", { hash });
@@ -240,7 +299,7 @@ export async function payGloamCashoutQuote(
       }
       tryStore(() => void store.update(note.handle, { status: "spent", spentTx: sentHash }));
       const logWarning = settleSpend(gate, "sent", { hash });
-      const bps = await readCashOutFeeBps(client, net!.pool).catch(() => null);
+      const bps = await readCashOutFeeBps(client, vnet.pool).catch(() => null);
       const fee = bps === null ? null : cashOutFee(gross, bps);
       return {
         ok: true,
@@ -248,6 +307,7 @@ export async function payGloamCashoutQuote(
         result: {
           status: "paid",
           scheme: GLOAM_CASHOUT_SCHEME,
+          ...(veya ? { veya: { decision: veya.decision, ...(veya.checkId ? { checkId: veya.checkId } : {}) } } : {}),
           ...(logWarning ? { logWarning } : {}),
           network: net!.key,
           realMoney: true,

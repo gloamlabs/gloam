@@ -31,6 +31,13 @@ export const PUBLIC_MEMPOOL_CHAINS: readonly number[] = [
   99801,
   // BNB Chain: a public mempool, like Ethereum's. Only relay-sent link payments count there.
   56,
+  // Arc: no public mempool seen (2 Dec 2026), but treated as public until that is checked
+  // against a pending send, like Elysium. Relay-sent link payments still count there.
+  5042,
+  // Arbitrum One: no public mempool (its sequencer orders what it is sent), but its feed
+  // and Timeboost's express lane are not checked against a pending send yet, so treated
+  // as public, like Arc. Relay-sent link payments still count there.
+  42161,
 ];
 
 export const LINK_CODE_LENGTH = 20;

@@ -396,11 +396,11 @@ export function FreshWalletView() {
               id="fresh-amount"
               inputMode="decimal"
               autoComplete="off"
-              placeholder="0"
+              placeholder="0.00"
               disabled={busy}
               value={amountInput}
               onChange={(e) => setAmountInput(amountChars(e.target.value))}
-              className="tnum mt-1 w-full min-w-0 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+              className="gl-amount-input tnum mt-1 w-full min-w-0 bg-transparent text-[34px] font-light leading-[1.15] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
             />
             <p className={`tnum mt-1 min-h-5 text-[12.5px] ${amountBad ? "text-warn" : "text-mute"}`}>
               {amountBad ?? (largest > 0n ? `Largest balance ${formatAssetLabel(largest, STATION_USDG)}` : " ")}
@@ -439,7 +439,7 @@ export function FreshWalletView() {
                   disabled={busy}
                   aria-pressed={gasInput === g}
                   onClick={() => setGasTyped(g)}
-                  className={`gl-chip tnum min-h-10 ${gasInput === g ? "border-foreground! text-foreground!" : ""}`}
+                  className="gl-chip tnum"
                 >
                   {g}
                 </button>

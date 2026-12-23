@@ -5,27 +5,70 @@ import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
-import { VAULT_SWAP_ROUTERS, VAULT_SWAP_V2_ROUTER, VAULT_SWAP_V3_ADDRESS, swapV3Live } from "@/lib/vaultSwap";
+import { VAULT_SWAP_PQ_ADDRESS, VAULT_SWAP_ROUTERS, VAULT_SWAP_V2_ROUTER, VAULT_SWAP_V3_ADDRESS, swapNewestLive, swapPqLive, swapV3Live, swapsPausedForMove } from "@/lib/vaultSwap";
+import { pqTable } from "@/lib/pqVaults";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 
-/** Private swaps v3 (lib/vaultSwap VAULT_SWAP_V3_LIVE), chain by chain: the page follows each switch. */
+/** v3 on the original vault (lib/vaultSwap VAULT_SWAP_V3_LIVE), chain by chain: for the contract list. */
 const V3_RH = swapV3Live(4663);
 const V3_TEMPO = swapV3Live(4217);
 const V3_BASE = swapV3Live(8453);
 const V3_ETHEREUM = swapV3Live(1);
-const V3 = V3_RH || V3_TEMPO || V3_BASE || V3_ETHEREUM;
+const V3_ELYSIUM = ELYSIUM_ENABLED && swapV3Live(99901);
+/**
+ * New swaps through one of the newest routers (v3, or the post-quantum router, which is v3
+ * bound to the post-quantum vault and follows NEXT_PUBLIC_PQ_SWAPS): native ETH notes, the
+ * exit, the deadline and the 0.1% refund margin. The page describes swaps by these.
+ */
+const NEW_RH = swapNewestLive(4663);
+const NEW_TEMPO = swapNewestLive(4217);
+const NEW_BASE = swapNewestLive(8453);
+const NEW_ETHEREUM = swapNewestLive(1);
+/** Elysium: HYPE, USDC and KNTQ. One dollar there, so it joins none of the stablecoin sentences. */
+const NEW_ELYSIUM = ELYSIUM_ENABLED && swapNewestLive(99901);
+/** BNB Chain: USDT, USDC and BNB, through its post-quantum router alone (it had none on its old vault). */
+const NEW_BNB = BNB_ENABLED && swapPqLive(56);
+/** The chains whose new swaps go through a router bound to their post-quantum vault. */
+const PQ_ROUTERS = (
+  [
+    [4663, "Robinhood Chain", "GloamVaultSwapV4c"],
+    [4217, "Tempo", "GloamVaultSwapTempo2"],
+    [8453, "Base", "GloamVaultSwapV4c"],
+    [1, "Ethereum", "GloamVaultSwapV4c"],
+    [99901, "Elysium", "GloamVaultSwapV4c"],
+    [56, "BNB Chain", "GloamVaultSwapV4c"],
+  ] as const
+).filter(([id]) => swapPqLive(id) && (id !== 99901 || ELYSIUM_ENABLED) && (id !== 56 || BNB_ENABLED));
+const PQ = PQ_ROUTERS.length > 0;
+const PQ_RH = swapPqLive(4663);
+const PQ_TEMPO = swapPqLive(4217);
+const V3 = NEW_RH || NEW_TEMPO || NEW_BASE || NEW_ETHEREUM || NEW_ELYSIUM || NEW_BNB;
 /** The chains that joined with v3, and every chain with swaps, for the sentences that name them. */
-const NEW_CHAINS = [...(V3_BASE ? ["Base"] : []), ...(V3_ETHEREUM ? ["Ethereum"] : [])];
+const NEW_CHAINS = [...(NEW_BASE ? ["Base"] : []), ...(NEW_ETHEREUM ? ["Ethereum"] : [])];
+/** The chains with two dollar stablecoins and the checked quotes: Base and Ethereum, and BNB Chain (USDT and USDC). */
+const DOLLAR_CHAINS = [...NEW_CHAINS, ...(NEW_BNB ? ["BNB Chain"] : [])];
 const and = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
-const WHERE = and(["Robinhood Chain", "Tempo", ...NEW_CHAINS]);
-const V4_WHERE = and(["Robinhood Chain", ...NEW_CHAINS]);
+const WHERE_LIST = ["Robinhood Chain", "Tempo", ...NEW_CHAINS, ...(NEW_ELYSIUM ? ["Elysium"] : []), ...(NEW_BNB ? ["BNB Chain"] : [])];
+const WHERE = and(WHERE_LIST);
+const V4_WHERE = and(["Robinhood Chain", ...NEW_CHAINS, ...(NEW_ELYSIUM ? ["Elysium"] : []), ...(NEW_BNB ? ["BNB Chain"] : [])]);
+/** Who owns the post-quantum routers that take new swaps: the Gloam Owner Safe, the owner wallet on Elysium. */
+const PQ_SAFE_CHAINS = and([...(PQ_RH ? ["Robinhood Chain"] : []), ...(swapPqLive(8453) ? ["Base"] : []), ...(swapPqLive(1) ? ["Ethereum"] : []), ...(NEW_BNB ? ["BNB Chain"] : [])]);
+const PQ_OWNERS = [
+  ...(PQ_SAFE_CHAINS ? [`the Gloam Owner Safe (2 of 3) on ${PQ_SAFE_CHAINS}`] : []),
+  ...(NEW_ELYSIUM && swapPqLive(99901) ? ["the owner wallet on Elysium"] : []),
+].join(", and ");
+/** Every mainnet vault moved to post-quantum proofs and the swap routers still run through the old vaults. */
+const PAUSED = swapsPausedForMove();
 
 export const metadata: Metadata = {
   title: "Private swaps",
-  description: `Swap straight from your private balance on ${WHERE} mainnet. Who swapped stays private; the tokens and the amounts are public, like any DEX trade.`,
+  description: PAUSED
+    ? "Private swaps are paused while balances move to the post-quantum vaults. Who swapped stays private; the tokens and the amounts are public, like any DEX trade."
+    : `Swap straight from your private balance on ${WHERE} mainnet. Who swapped stays private; the tokens and the amounts are public, like any DEX trade.`,
 };
 
 const VAULT = "0x39e28cde55cab798874746ac52cb4b5cc99a0194";
+const ELYSIUM_VAULT = "0x89d3042390204f57b8b4f8949d3c2203e4002164";
 const TREASURY = "0xB3900ac9350903218e4c7597bAb0f008F01B30B8";
 const RH_V1_ROUTER = "0x34AB06208586A737Bf1607fa996Bc9162271c52d";
 /** Private swaps v2 on Robinhood Chain (lib/vaultSwap VAULT_SWAP_V2_ROUTER): the page follows the switch. */
@@ -35,9 +78,13 @@ export default function DocsPrivateSwapsPage() {
   return (
     <DocsLayout
       title="Private swaps"
-      lede={`Swap one token for another straight from your private balance, on ${WHERE} mainnet. Who swapped stays private. The tokens and the amounts are public, like any trade on a DEX.`}
+      lede={
+        PAUSED
+          ? "Private swaps are paused while balances move to the post-quantum vaults. The earlier swap routers are bound to the old vaults, and the new ones are deployed and not open for new swaps yet. Here is how a swap works, for when they are back."
+          : `Swap one token for another straight from your private balance, on ${WHERE} mainnet. Who swapped stays private. The tokens and the amounts are public, like any trade on a DEX.`
+      }
       glance={[
-        { label: "Where", value: NEW_CHAINS.length ? `${2 + NEW_CHAINS.length} mainnets` : "RH + Tempo mainnet" },
+        { label: "Where", value: PAUSED ? "Paused for the move" : WHERE_LIST.length > 2 ? `${WHERE_LIST.length} mainnets` : "RH + Tempo mainnet" },
         { label: "Who swapped", value: "Private" },
         { label: "Amounts", value: "Public" },
         { label: "Sent by", value: "The Gloam relay" },
@@ -68,14 +115,24 @@ export default function DocsPrivateSwapsPage() {
         All three steps run in one transaction. If any step fails, the whole
         swap reverts and nothing moves.
       </p>
+      {PQ && (
+        <p>
+          On the post-quantum vaults a swap&apos;s proof is about 150 KB, more than one
+          transaction can carry. So the relay first writes part of the call on chain
+          through GloamProofStage, in a few transactions that move no money, and then
+          sends the one transaction that puts the call back together and runs all three
+          steps. A part on its own does nothing, and a wrong or missing part only makes a
+          call the vault refuses.
+        </p>
+      )}
       <p>
         The Gloam relay sends the transaction and pays its network fee, so your
         wallet never signs it or shows up next to it. Swaps always go through
         the relay. Sending one from your own wallet would put your wallet right
         next to the swap, so the app does not offer it.
       </p>
-      {ELYSIUM_ENABLED && <p>Private swaps are not on Elysium yet: there is no swap router there.</p>}
-      {BNB_ENABLED && <p>Private swaps are not on BNB Chain yet: there is no swap router there.</p>}
+      {ELYSIUM_ENABLED && !NEW_ELYSIUM && <p>Private swaps are not on Elysium yet: there is no swap router there.</p>}
+      {BNB_ENABLED && !NEW_BNB && <p>Private swaps are not on BNB Chain yet: there is no swap router there.</p>}
 
       <h2 id="pairs">What you can swap</h2>
       <div className="overflow-x-auto">
@@ -93,10 +150,11 @@ export default function DocsPrivateSwapsPage() {
               {V2 ? (
                 <>
                   <td>
-                    USDG, $GLOAM, {V3_RH ? "ETH, WETH" : "ETH (held as WETH)"}, USDe, U, cbBTC, VIRTUAL,
-                    PONS, CASHCAT, AI, ORBIO and 20 Robinhood stock tokens (SPY, NVDA,
-                    TSLA, AAPL and more), any one for another. AI and ORBIO swap
-                    through their USDG pools, live since 3 November 2026.
+                    USDG, $GLOAM, {NEW_RH ? "ETH, WETH" : "ETH (held as WETH)"}, USDe, U, cbBTC, VIRTUAL
+                    and 20 Robinhood stock tokens (SPY, NVDA, TSLA, AAPL and more),
+                    any one for another. Gloam no longer takes new deposits of AI,
+                    ORBIO, PONS or CASHCAT, so a swap can start from one (to USDG or
+                    ETH, say) but never land in one.
                   </td>
                   <td>
                     Uniswap v4, in up to three hops over the router&apos;s
@@ -118,24 +176,38 @@ export default function DocsPrivateSwapsPage() {
               <td>USDC.e, pathUSD, USDT0 and OUSD, any one for another</td>
               <td>Tempo&apos;s stablecoin exchange</td>
             </tr>
-            {V3_BASE && (
+            {NEW_BASE && (
               <tr>
                 <td>Base</td>
                 <td>USDC, USDT, EURC and ETH, any one for another</td>
                 <td>Uniswap v4, in up to three hops over hookless pools, whichever route pays the most</td>
               </tr>
             )}
-            {V3_ETHEREUM && (
+            {NEW_ETHEREUM && (
               <tr>
                 <td>Ethereum</td>
                 <td>USDC, USDT, USDG, EURC and ETH, any one for another</td>
                 <td>Uniswap v4, in up to three hops over hookless pools, whichever route pays the most</td>
               </tr>
             )}
+            {NEW_ELYSIUM && (
+              <tr>
+                <td>Elysium</td>
+                <td>HYPE, USDC and KNTQ, any one for another</td>
+                <td>Uniswap v4, over hookless pools, KNTQ and USDC through HYPE</td>
+              </tr>
+            )}
+            {NEW_BNB && (
+              <tr>
+                <td>BNB Chain</td>
+                <td>USDT, USDC and BNB, any one for another</td>
+                <td>Uniswap v4, over hookless pools, BNB and USDC through USDT</td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      {V3_ETHEREUM && (
+      {NEW_ETHEREUM && (
         <p>
           PYUSD can be held and sent on Ethereum, but not swapped: its plain
           Uniswap v4 pools return about $10 for $100.
@@ -229,14 +301,14 @@ export default function DocsPrivateSwapsPage() {
           every swap is planned to leave about 0.5% of its input unspent.
           Whatever the trade does not use is not returned to you: it goes to
           the Gloam treasury.
-          {NEW_CHAINS.length > 0 && ` On ${and(NEW_CHAINS)} it is 0.1% between two dollar stablecoins and 0.5% otherwise.`}
+          {DOLLAR_CHAINS.length > 0 && ` On ${and(DOLLAR_CHAINS)} it is 0.1% between two dollar stablecoins and 0.5% otherwise.`}
         </li>
         <li>
           <strong>Pool fees</strong> are already in the quoted price.
         </li>
         <li>
           <strong>Network fee:</strong> the relay pays it.
-          {V3_ETHEREUM &&
+          {NEW_ETHEREUM &&
             " On Ethereum that sets a smallest swap: a swap's vault fee has to cover its gas, and the step that sets part of a note aside when there is one. The swap tab shows the smallest one right now, and it moves with gas."}
         </li>
       </ul>
@@ -254,15 +326,15 @@ export default function DocsPrivateSwapsPage() {
       </p>
       <p>
         Deposit limits apply to what lands, because the new note is a
-        deposit. One swap brings in at most 50,000 of a stablecoin, or 2,500,000
-        $GLOAM, and only while the vault has room under its total.
+        deposit. One swap brings in no more than the vault&apos;s limit for that
+        token, and only while the vault has room under its total.
         {V2 &&
           " Every other token has its own limits, and a token the vault does not take yet can't be swapped into. A swap also spends no more than its refund could bring back in one deposit, so a larger part of your balance is split first."}
       </p>
 
-      {NEW_CHAINS.length > 0 && (
+      {DOLLAR_CHAINS.length > 0 && (
         <>
-          <h2 id="stablecoins">Stablecoin pairs on {and(NEW_CHAINS)}</h2>
+          <h2 id="stablecoins">Stablecoin pairs on {and(DOLLAR_CHAINS)}</h2>
           <p>
             Two stablecoins can be far apart for a moment, and a pool can hold
             far less than it looks like. A pool that runs out of liquidity at
@@ -275,6 +347,7 @@ export default function DocsPrivateSwapsPage() {
               its pool by more than 2% doesn&apos;t go, and the app names a size
               that would. From 1% it warns. EURC&apos;s pool on Base is thin, so
               large EURC swaps there are refused.
+              {NEW_BNB && " On BNB Chain the BNB pools are thin too: a swap between BNB and a dollar past a few hundred dollars is refused."}
             </li>
             <li>
               <strong>Two dollars stay close to a dollar.</strong> Below 98 cents
@@ -379,13 +452,13 @@ export default function DocsPrivateSwapsPage() {
             <li>
               <strong>Allowed venues, changed in public.</strong>{" "}
               On {V4_WHERE} the router only uses Uniswap v4 pools on its
-              allowlist. Its owner can add a pool only with 3 days of public
+              allowlist. Its owner{PQ_OWNERS ? ` (for the post-quantum routers, ${PQ_OWNERS})` : ""} can add a pool only with 3 days of public
               notice on chain, and can take one off at once. A swap names its
               route in advance, so a pool added later can never be slipped into
-              it. On Tempo the router only uses Tempo&apos;s stablecoin exchange.
+              it. On Tempo the router only uses Tempo&apos;s stablecoin exchange{PQ_TEMPO ? ", and has no owner" : ""}.
             </li>
             <li>
-              {V3_RH || NEW_CHAINS.length ? (
+              {NEW_RH || NEW_CHAINS.length ? (
                 <>
                   <strong>ETH and WETH.</strong> A note can be either one, and a
                   pool can hold either one. When they differ, the router converts
@@ -429,16 +502,29 @@ export default function DocsPrivateSwapsPage() {
           {V2 && " So even a pool that turns against a swap can keep at most its price buffer, the part that would go to the treasury, never your new note and never anyone else's money."}
         </li>
         <li>
-          <strong>The vault is unchanged.</strong> The mainnet vault still has
-          no swap code. The router uses only its normal calls: release a note
-          with a proof, and deposit with a proof.
+          {PQ ? (
+            <>
+              <strong>The vaults are unchanged.</strong> Neither the original
+              vault nor the post-quantum vault has swap code. A router uses only
+              the normal calls of the vault it is bound to: release a note with a
+              proof, and deposit with a proof.
+            </>
+          ) : (
+            <>
+              <strong>The vault is unchanged.</strong> The mainnet vault still has
+              no swap code. The router uses only its normal calls: release a note
+              with a proof, and deposit with a proof.
+            </>
+          )}
         </li>
         <li>
           <strong>Not part of the external review.</strong>{" "}
-          <Link href="/security">Kann Audits</Link> reviewed the vault contracts,
-          not the routers. The routers have had internal review only, most
-          recently on 7 November 2026. An outside review of them is being
-          sourced.
+          <Link href="/security">Kann Audits</Link> reviewed the original vault
+          contracts, not the routers{PQ ? " or GloamProofStage" : ""}. The routers have had internal review only
+          {PQ
+            ? ": the post-quantum routers twice, on 10 December 2026, and the earlier ones most recently on 7 November 2026."
+            : ", most recently on 7 November 2026."}{" "}
+          An outside review of them is being sourced.
         </li>
       </ul>
       <p>
@@ -448,8 +534,22 @@ export default function DocsPrivateSwapsPage() {
 
       <h2 id="contracts">Contracts</h2>
       <ul>
+        {PQ_ROUTERS.map(([id, name, contract]) => (
+          <li key={id}>
+            <strong>{name} router for the post-quantum vault</strong> ({contract}), which new swaps on{" "}
+            {name} go through, <code>{VAULT_SWAP_PQ_ADDRESS[id]}</code>
+          </li>
+        ))}
+        {PQ_ROUTERS.map(([id, name]) => (
+          <li key={`vault-${id}`}>
+            <strong>{name} post-quantum vault</strong>, the one its post-quantum router swaps in and out of,{" "}
+            <code>{pqTable()[id]?.pool}</code>
+          </li>
+        ))}
         <li>
-          <strong>Robinhood Chain router</strong> ({V3_RH ? "GloamVaultSwapV4c" : V2 ? "GloamVaultSwapV4b" : "GloamVaultSwapV4"}),{" "}
+          <strong>{PQ_RH ? "Earlier Robinhood Chain router" : "Robinhood Chain router"}</strong> (
+          {V3_RH ? "GloamVaultSwapV4c" : V2 ? "GloamVaultSwapV4b" : "GloamVaultSwapV4"})
+          {PQ_RH ? ", bound to the original vault, which still finishes the refunds of swaps made through it" : ""},{" "}
           <code>{VAULT_SWAP_ROUTERS[4663]}</code>
         </li>
         {V3_RH && V2 && (
@@ -467,7 +567,8 @@ export default function DocsPrivateSwapsPage() {
           </li>
         )}
         <li>
-          <strong>Tempo router</strong> ({V3_TEMPO ? "GloamVaultSwapTempo2" : "GloamVaultSwapTempo"}),{" "}
+          <strong>{PQ_TEMPO ? "Earlier Tempo router" : "Tempo router"}</strong> ({V3_TEMPO ? "GloamVaultSwapTempo2" : "GloamVaultSwapTempo"})
+          {PQ_TEMPO ? ", bound to the original vault, which still finishes the refunds of swaps made through it" : ""},{" "}
           <code>{VAULT_SWAP_ROUTERS[4217]}</code>
         </li>
         {V3_BASE && (
@@ -480,10 +581,21 @@ export default function DocsPrivateSwapsPage() {
             <strong>Ethereum router</strong> (GloamVaultSwapV4c), <code>{VAULT_SWAP_V3_ADDRESS[1]}</code>
           </li>
         )}
+        {V3_ELYSIUM && (
+          <li>
+            <strong>Elysium router</strong> (GloamVaultSwapV4c), <code>{VAULT_SWAP_V3_ADDRESS[99901]}</code>
+          </li>
+        )}
         <li>
-          <strong>Vault</strong>, the same address on every mainnet,{" "}
+          <strong>{PQ_ROUTERS.length ? "Vault the older routers use" : "Vault the routers use"}</strong>, the original vault, the same address on{" "}
+          {PQ_ROUTERS.length ? "Robinhood Chain and Tempo" : V3_ELYSIUM ? "the other swap chains" : "Robinhood Chain, Tempo, Base and Ethereum"},{" "}
           <code>{VAULT}</code>
         </li>
+        {V3_ELYSIUM && (
+          <li>
+            <strong>Elysium vault</strong>, its own address, <code>{ELYSIUM_VAULT}</code>
+          </li>
+        )}
         <li>
           <strong>Treasury</strong>, where unused input goes, fixed in each
           router, <code>{TREASURY}</code>
@@ -520,10 +632,10 @@ export default function DocsPrivateSwapsPage() {
       </p>
       <ul>
         <li>
-          SDK (<code>@gloamtrade/sdk</code> 0.5.0): <code>quoteSwap</code>, <code>buildSwapIntent</code>,{" "}
+          SDK (<code>@gloamtrade/sdk</code> {PQ ? "0.15.0 or later on the post-quantum vaults" : "0.5.0"}): <code>quoteSwap</code>, <code>buildSwapIntent</code>,{" "}
           <code>sendSwap</code>, and <code>readSwapOutcome</code>, <code>buildSwapRefund</code> and{" "}
           <code>buildSwapExit</code> to always get the money back. See the{" "}
-          <a href="https://github.com/gloamtrade/gloam/tree/main/packages/sdk#private-swaps">SDK README</a>.
+          <a href="https://github.com/gloamlabs/gloam/tree/main/packages/sdk#private-swaps">SDK README</a>.
         </li>
         <li>
           Partner API: action <code>&quot;swap&quot;</code> on <code>POST /api/v1/relay</code>, and a read-only quote at{" "}
@@ -531,7 +643,7 @@ export default function DocsPrivateSwapsPage() {
           <Link href="/docs/partners#swaps">the partner API</Link>.
         </li>
         <li>
-          MCP server (<code>@gloamtrade/mcp</code>): <code>gloam_swap_quote</code>,{" "}
+          MCP server (<code>@gloamtrade/mcp</code>{PQ ? " 0.16.0 or later on the post-quantum vaults" : ""}): <code>gloam_swap_quote</code>,{" "}
           <code>gloam_execute_private_swap</code> (proved on your machine, sent through the relay, under
           the agent&apos;s spending limits) and <code>gloam_finish_swap</code>. The hosted server quotes only.
         </li>

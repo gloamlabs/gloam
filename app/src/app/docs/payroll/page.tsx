@@ -4,6 +4,7 @@ import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { NAMES_PQ_ADDRESS } from "@/lib/gloamNames";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { liveMainnetNames } from "@/lib/mainnet";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
@@ -30,6 +31,8 @@ export default function DocsPayrollPage() {
       quickLinks={[
         { href: "/app/payroll", label: "Open payroll" },
         { href: "#csv", label: "List format" },
+        { href: "#import", label: "Import a pay run" },
+        { href: "#books", label: "For your books" },
         { href: "#relay", label: "The Gloam relay" },
         { href: "#headless", label: "Run from a script" },
       ]}
@@ -90,10 +93,10 @@ export default function DocsPayrollPage() {
           <strong>Add it privately.</strong> In{" "}
           <AppLink href="/app/vault?tab=shield">Vault, Shield</AppLink>, move the
           total you want to pay into your private balance. On testnet, one
-          deposit that covers the whole run is simplest. On mainnet, deposit limits
-          allow 50,000 per deposit (and 2,500,000 in total for each stablecoin), so
-          fund a bigger run with several deposits. Payments themselves are never
-          limited.
+          deposit that covers the whole run is simplest. On mainnet, the app
+          shows each asset&apos;s deposit limit before you sign; where a limit
+          is lower than the run, fund it with several deposits. Payments
+          themselves are never limited.
         </li>
         <li>
           <strong>Upload your list.</strong> In{" "}
@@ -115,21 +118,32 @@ export default function DocsPayrollPage() {
       <p>One person per line. A header row is optional.</p>
       <pre>
         <code>{`name,gloam_address,amount
-Duke,gloamr1.7fQk...x9Wd,6000
+Duke,gloamr2.BMAW...x9Wd,6000
 Yomi,,4800
-Robin,gloamr1.3mPz...c4Ta,4200`}</code>
+Robin,gloamr2.3mPz...c4Ta,4200`}</code>
       </pre>
       <ul>
         <li>
-          <strong>Gloam address</strong> (starts with <code>gloamr1.</code>):
+          <strong>Gloam address</strong> (starts with <code>gloamr2.</code>,{" "}
+          <code>gloamr3.</code> or <code>gloamr1.</code>):
           they are paid directly, and the payment lands in their private
-          balance on its own the next time their app is open.
+          balance on its own the next time their app is open. A short{" "}
+          <code>gloamr3.</code> address is read from Base before the run
+          starts, and one that does not check out stops the run before
+          anything is sent.
         </li>
         <li>
           <strong>Gloam name</strong> (like <code>@ada</code>): looked up when
           you load the list, then paid like their Gloam address. Each row shows
           the address the name points to, and a name nobody holds is flagged
           before anything is sent.
+          {NAMES_PQ_ADDRESS ? (
+            <>
+              {" "}Once its holder adds their post-quantum key to the name,
+              it pays their <code>gloamr2.</code> address, so the payment is
+              sealed twice.
+            </>
+          ) : null}
         </li>
         <li>
           <strong>Blank</strong>: they get a claim link after the run. Anyone
@@ -142,6 +156,68 @@ Robin,gloamr1.3mPz...c4Ta,4200`}</code>
           it would show the amount on the explorer.
         </li>
         <li>Amounts are in the currency you pick, up to 6 decimals for stablecoins.</li>
+      </ul>
+
+      <h2 id="import">Import a pay run</h2>
+      <p>
+        Already run payroll in Deel, Gusto, Rippling, Remote or Request Finance?
+        In <AppLink href="/app/payroll">Payroll</AppLink>, press Import from…,
+        pick the provider, then the CSV it exports.
+      </p>
+      <ul>
+        <li>
+          <strong>Net pay is the amount</strong>, never gross. The name comes
+          from the name columns.
+        </li>
+        <li>
+          <strong>Addresses</strong> come from your saved contacts and past runs,
+          by exact name. Anyone without one gets a claim link. You can add or
+          change an address, or leave someone out, before the list is used.
+        </li>
+        <li>
+          <strong>Currency is never converted.</strong> Rows in US dollars are
+          paid in the dollar stablecoin you pick, rows in euros in EURC. Rows in
+          any other currency are left out, and the import says so.
+        </li>
+        <li>
+          <strong>Totals rows</strong>, rows with no net pay and, from Request
+          Finance, invoices already paid are left out, each with the reason.
+        </li>
+        <li>
+          <strong>The file stays in your browser.</strong> It is read there and
+          never uploaded.
+        </li>
+      </ul>
+
+      <h2 id="books">For your books</h2>
+      <p>
+        Once a run is paid, press For your books on it. You get a journal entry
+        for QuickBooks Online or Xero: debit your payroll expense account,
+        credit the account that holds the stablecoin. Download it, then import
+        it there (QuickBooks: import journal entries; Xero: import a manual
+        journal).
+      </p>
+      <ul>
+        <li>
+          <strong>One total by default.</strong> One line per person is a
+          choice, and puts each name and net pay in your books.
+        </li>
+        <li>
+          <strong>Your record.</strong> The entry is your own record of what you
+          paid. QuickBooks or Xero, and anyone with access to your books, sees
+          what is in it. Gloam addresses, claim links and transactions never go
+          in.
+        </li>
+        <li>
+          <strong>Never converted.</strong> A run paid in a dollar stablecoin
+          goes in as USD, one paid in EURC as EUR. Add an account for the
+          stablecoin once: in QuickBooks as an other current asset, in Xero as a
+          current asset (Xero takes no manual journal to a bank account).
+        </li>
+        <li>
+          <strong>Made in your browser.</strong> The file is built from the run
+          your browser already holds.
+        </li>
       </ul>
 
       <h2>Who sees what</h2>

@@ -3,26 +3,32 @@
 /**
  * Portfolio on Starknet, drawn as the other networks' Portfolio is: the
  * private balance as the hero with its four moves, what sits on the Starknet
- * account in public (not private yet), and the private account's address to
- * share. Before the private account is open, the open-your-account card
- * (StarknetGate).
+ * account in public (not private yet), the account's activity
+ * (StarknetActivity), and the private account's address to share. Before the
+ * private account is open, the open-your-account card (StarknetGate). A claim
+ * link opened in this tab and not claimed yet shows the way back to it first
+ * (StarknetClaimWaiting), so signing in through Home never loses it.
  */
 import { IntentLink } from "@/components/IntentLink";
+import { BALANCE_UNREAD } from "@/lib/balanceWords";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
 import { AmountToggle } from "@/components/ui/AmountToggle";
 import { CopyButton } from "@/components/ui/CodeBlock";
 import { TokenLogo } from "./TokenLogo";
-import { AddIcon, CashOutIcon, HeroFigure, LockIcon, QuickAction, ReceiveIcon, SendIcon } from "./PortfolioView";
+import { BalanceActions, HeroFigure, LockIcon } from "./PortfolioView";
 import { useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetError, StarknetGate, StarknetPrivacyNote, starkAmount } from "./StarknetParts";
+import { FitText } from "@/components/ui/FitText";
+import { StarknetActivity } from "./StarknetActivity";
+import { StarknetClaimWaiting } from "./StarknetLinks";
 
 export function StarknetPortfolioView() {
   const sn = useStarknet();
   const [hidden] = useHideAmounts();
   if (!sn) return null;
-  if (!sn.address || !sn.token) return <StarknetGate />;
+  if (!sn.address || !sn.token) return <StarknetGate lead={<StarknetClaimWaiting />} />;
   const { token } = sn;
   const loading = sn.privateBalance === null;
   const hasPrivate = (sn.privateBalance ?? 0n) > 0n;
@@ -32,6 +38,7 @@ export function StarknetPortfolioView() {
 
   return (
     <div className="space-y-5">
+      <StarknetClaimWaiting />
       <section className="gl-card relative overflow-hidden">
         <SealedField tone="soft" />
         <div className="relative z-[1] max-sm:p-6 sm:p-8 lg:p-10">
@@ -60,7 +67,7 @@ export function StarknetPortfolioView() {
             </div>
           </div>
 
-          <p className="tnum mt-8 truncate font-light leading-none tracking-[-0.03em] text-foreground max-sm:text-[52px] sm:text-[72px] lg:mt-10">
+          <FitText min={28} className="tnum mt-8 font-light leading-none tracking-[-0.03em] text-foreground max-sm:text-[52px] sm:text-[72px] lg:mt-10">
             {loading ? (
               <span className="gl-skeleton inline-block h-[0.85em] w-[min(14rem,60%)] align-baseline" aria-label="Loading your private balance" />
             ) : hidden ? (
@@ -68,11 +75,13 @@ export function StarknetPortfolioView() {
             ) : (
               <HeroFigure text={heroText(sn.privateBalance ?? 0n)} />
             )}
-          </p>
+          </FitText>
           <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
             {hidden && hasPrivate
               ? "Amounts hidden on this screen. Tap the eye to show them."
-              : refreshing
+              : loading && !refreshing && sn.error?.kind === "refresh"
+                ? BALANCE_UNREAD
+              : refreshing || loading
                 ? `Reading your private balance on ${STARKNET_NAME}...`
                 : hasPrivate
                   ? "Read and decrypted on this device."
@@ -80,12 +89,7 @@ export function StarknetPortfolioView() {
           </p>
           <StarknetError kind="refresh" className="mt-4" />
 
-          <div className="mt-8 flex flex-wrap items-center gap-x-1 gap-y-2 max-sm:grid max-sm:grid-cols-3 lg:mt-10">
-            <QuickAction href="/app/vault?tab=shield" label="Add privately" icon={<AddIcon />} primary className="btn-lg mr-3 max-sm:col-span-3 max-sm:mr-0" />
-            <QuickAction href="/app/vault?tab=move" label="Pay privately" short="Pay" icon={<SendIcon />} className="max-sm:px-2" />
-            <QuickAction href="/app/vault?tab=move&mode=receive" label="Receive" icon={<ReceiveIcon />} className="max-sm:px-2" />
-            <QuickAction href="/app/vault?tab=move&mode=cashout" label="Cash out" icon={<CashOutIcon />} className="max-sm:px-2" />
-          </div>
+          <BalanceActions />
         </div>
       </section>
 
@@ -114,6 +118,7 @@ export function StarknetPortfolioView() {
               </li>
             </ul>
           </section>
+          <StarknetActivity />
         </div>
 
         <div className="min-w-0 space-y-4 lg:col-span-4">

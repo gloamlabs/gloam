@@ -49,6 +49,7 @@ import {
   GLOAM_PAY_MEMO,
   networkForChainId,
   mainnetNetwork,
+  networkVaults,
 } from "../dist/index.js";
 
 let checks = 0;
@@ -134,6 +135,7 @@ const SELECTORS = {
   "transfer(bytes,bytes32,bytes32,bytes32[2])": "0xd02dddd1",
   "unshield(bytes,bytes32,bytes32,address,address,uint256)": "0x67cca6c5",
   "postMemo(bytes32,bytes)": "0x82301844",
+  "migrate((bytes,bytes32,bytes32,address,uint256),(bytes,bytes32,uint256))": "0x7dd77b52",
 };
 const list = agentSigningAllowlist({
   chainId: RH_MAINNET_CHAIN_ID,
@@ -143,7 +145,7 @@ const list = agentSigningAllowlist({
   ],
 });
 const byId = Object.fromEntries(list.map((e) => [e.id, e]));
-assert(list.length === 6, `six entries: two approvals, three vault calls, one memo (got ${list.length})`);
+assert(list.length === 8, `eight entries: two approvals, three vault calls, the move and the old vault's cash out, one memo (got ${list.length})`);
 for (const e of list) {
   assert(SELECTORS[e.signature] === e.selector, `${e.id}: ${e.signature} is ${SELECTORS[e.signature]} (got ${e.selector})`);
   assert(toFunctionSelector(e.signature) === e.selector, `${e.id}: the selector is the signature's`);
@@ -154,18 +156,27 @@ for (const id of ["gloam.vault.shieldBound", "gloam.vault.transfer", "gloam.vaul
   assert(abiSelectors.has(byId[id].selector), `${id} matches the ABI the SDK signs with`);
 }
 assert(toFunctionSelector(POOL_TRANSFER_ABI[0]) === byId["gloam.vault.transfer"].selector, "the vault transfer is the sweep's transfer");
-const vault = mainnetNetwork("robinhood").pool.toLowerCase();
-assert(vault === VAULT.toLowerCase(), "the Robinhood Chain mainnet vault is 0x39E2…0194");
+const oldVault = mainnetNetwork("robinhood").pool.toLowerCase();
+assert(oldVault === VAULT.toLowerCase(), "the Robinhood Chain mainnet old vault is 0x39E2…0194");
+const rhVaults = networkVaults(mainnetNetwork("robinhood"));
+const vault = rhVaults.current.pool.toLowerCase();
+assert(rhVaults.current.proofSystem === "pq" && vault !== oldVault, "Robinhood Chain mainnet has a post-quantum vault");
 for (const id of ["gloam.vault.shieldBound", "gloam.vault.transfer", "gloam.vault.unshield"]) {
-  assert(byId[id].to.toLowerCase() === vault, `${id} goes to the vault`);
+  assert(byId[id].to.toLowerCase() === vault, `${id} goes to the new vault`);
 }
+assert(byId["gloam.move.migrate"].to.toLowerCase() === rhVaults.router.toLowerCase(), "the move goes to the move router");
+assert(byId["gloam.vault.legacy.unshield"].to.toLowerCase() === oldVault, "the old vault only gets a cash out");
+assert(!list.some((e) => e.to.toLowerCase() === oldVault && e.id !== "gloam.vault.legacy.unshield"), "no deposit or private send to the old vault");
+const sepolia = agentSigningAllowlist({ chainId: 11155111 });
+assert(!sepolia.some((e) => e.id.startsWith("gloam.move.") || e.id.startsWith("gloam.vault.legacy.")), "a chain that did not move has no move entries");
 assert(byId["erc20.usdg.approve"].to === RH_MAINNET_USDG, "the USDG approval goes to USDG");
 assert(byId["erc20.grift.approve"].to === RH_MAINNET_GRIFT, "the GRIFT approval goes to GRIFT");
 assert(byId["erc20.usdg.approve"].rules.some((r) => r.toLowerCase().includes(vault)), "an approval names the vault as the only spender");
 assert(byId["gloam.memo.postMemo"].to === "0x01B3172d9900Cb26d57E986429b9b23854c74598", "postMemo goes to the mainnet board");
 const all = agentSigningAllowlist();
-const listedTokens = mainnetNetwork("robinhood").assets.filter((a) => a.address !== NATIVE_ASSET);
-assert(all.filter((e) => e.signature.startsWith("approve")).length === listedTokens.length, "by default, an approval per listed token");
+const listedTokens = mainnetNetwork("robinhood").assets.filter((a) => a.address !== NATIVE_ASSET && !a.delisted);
+assert(all.filter((e) => e.signature.startsWith("approve")).length === listedTokens.length, "by default, an approval per token the vault takes a new deposit of");
+for (const s of ["pons", "cashcat", "ai", "orbio", "grift"]) assert(!all.some((e) => e.id === `erc20.${s}.approve`), `delisted ${s}: no approval for a new deposit`);
 assert(!all.some((e) => e.id === "erc20.eth.approve") && all.every((e) => e.value === "0"), "native ETH is listed, but the allowlist stays tokens only: no approval for it and no value");
 const testnet = agentSigningAllowlist({ chainId: RH_TESTNET_CHAIN_ID, assets: [{ symbol: "USDG", address: RH_USDG }] });
 assert(testnet.find((e) => e.id === "gloam.vault.transfer").to === SEALED_VAULT, "testnet: the testnet vault");
@@ -316,6 +327,16 @@ if (existsSync(join(circuits, "receipt_final.zkey")) && existsSync(join(circuits
   const edited = await checkPaymentReceipt({ ...record, minAmount: "1" }, { verifySnark, client: chain(), allowTestnet: true });
   // The leaf binds the signals; the plain fields are checked against them.
   assert(!edited.ok && state(edited, "fields") === "fail" && state(edited, "leaf") === "pass", "an edited plain minimum fails the fields check");
+  // Asset and commitment count only as 0x hex: BigInt would read "" as 0 and take decimal or padded text.
+  for (const [label, edit] of [
+    ["asset in decimal", { asset: BigInt(record.asset).toString() }],
+    ["asset with a space in front", { asset: ` ${record.asset}` }],
+    ["commitment in decimal", { commitment: BigInt(record.commitment).toString() }],
+    ["empty commitment", { commitment: "" }],
+  ]) {
+    const r = await checkPaymentReceipt({ ...record, ...edit }, { verifySnark, client: chain(), allowTestnet: true });
+    assert(!r.ok && state(r, "fields") === "fail", `a record with its ${label} fails the fields check`);
+  }
   const relabeled = { ...record, verifier: "someone else" };
   const relabel = await checkPaymentReceipt({ ...relabeled, leaf: paymentReceiptLeaf(relabeled) }, { verifySnark, client: chain(), allowTestnet: true });
   assert(!relabel.ok && state(relabel, "context") === "fail", "a new label fails the context check");

@@ -15,15 +15,16 @@ with options, one getter per `GameFunction`, and `getWorker()`.
 | `GLOAM_NETWORK` | Network | Assets |
 |---|---|---|
 | `base` (default) | Base Sepolia, testnet | USDC, EURC, ETH |
-| `robinhood-mainnet` | Robinhood Chain, mainnet | USDG, GLOAM, PONS, CASHCAT, ETH, AI, ORBIO |
+| `robinhood-mainnet` | Robinhood Chain, mainnet | USDG, GLOAM, ETH (AI, ORBIO, PONS and CASHCAT no longer take new deposits) |
 | `base-mainnet` | Base, mainnet | USDC, EURC, USDT, ETH |
 | `elysium-mainnet` | Elysium, mainnet, live since 9 November 2026, with SDK 0.7.0 or later (gas in HYPE) | USDC |
 | `elysium` | Elysium testnet (99801), once the SDK has its pool (gas in HYPE) | Test USDC |
 | `bnb-mainnet` | BNB Chain (56), mainnet, live since 19 November 2026, from 0.4.0 (gas in BNB; set `GLOAM_RPC_URL_56` to an RPC that keeps every log) | USDT and USDC (18 decimals each), BNB, BDX |
 
-The same vault address on each, `0x39e28cde55cab798874746ac52cb4b5cc99a0194`, except Elysium and BNB Chain mainnet (`0x89d3042390204f57b8b4F8949D3c2203E4002164`).
+This release works with Gloam's original vaults: the same address on each, `0x39e28cde55cab798874746ac52cb4b5cc99a0194`, except Elysium and BNB Chain mainnet (`0x89d3042390204f57b8b4F8949D3c2203E4002164`). Their proofs are Groth16, on the trusted setup's final keys on mainnet.
+Each mainnet moved to a new, post-quantum vault on 9 December 2026, and the Gloam app puts new deposits there. This plugin does not use the post-quantum vaults yet.
 Tempo (`tempo-mainnet`, `tempo`), Ethereum (`ethereum-mainnet`, `ethereum`) and the Robinhood Chain testnet (`robinhood`) work too.
-Mainnet has deposit limits (50,000 of a stablecoin per deposit).
+Mainnet vaults set deposit limits per asset; the plugin reads them live before it proves.
 
 ## Install
 
@@ -87,7 +88,7 @@ An ACP agent's Privy smart wallet can be the sender instead of a local key:
 |---|---|---|
 | `gloam_private_balance` | Private balance per asset, wallet balance, Gloam address, limits left today | Nothing |
 | `gloam_add_privately` | Deposit from the wallet into the private balance | The deposit: wallet, asset, amount |
-| `gloam_pay_privately` | Pay a Gloam address (`gloamr1.…`), a payment request link, or by claim link | A shielded transfer only |
+| `gloam_pay_privately` | Pay a Gloam address (`gloamr2.…` or `gloamr1.…`), a payment request link, or by claim link | A shielded transfer only |
 | `gloam_receive` | `address`, `request` (a payment request link), `check` (pick up payments sent to it), `claim` (a claim link or a code sealed to the agent) | A shielded transfer only |
 | `gloam_cash_out` | Private balance to a 0x address (0.5% fee on mainnet, 0.25% on Base Sepolia) | The exit: asset, amount, recipient |
 | `gloam_prove_funds` | A proof it holds at least an amount, for one named reader | Nothing (the proof itself carries the backing notes' nullifiers) |
@@ -117,7 +118,7 @@ quoted amount of USDG to the price's public `payTo` and returns the
 `X-PAYMENT` value (`{ scheme, txHash, quoteId }`, base64 JSON). The payee and
 the amount show on chain; the agent's wallet and private balance do not. The
 tool pack in
-[`examples/agent-kit-tools`](https://github.com/gloamtrade/gloam/tree/main/examples/agent-kit-tools)
+[`examples/agent-kit-tools`](https://github.com/gloamlabs/gloam/tree/main/examples/agent-kit-tools)
 is built on it.
 
 What the proofs show:
@@ -222,7 +223,7 @@ forgets a note once a send has started:
 - `gloam_receive` with `claim` takes `claim_link` from the planner. A plain
   claim link is a bearer secret, and it passes through Virtuals' hosted planner
   on its way in. The safe ways: have payers pay the agent's Gloam address
-  (`gloamr1.…`, nothing secret); or have them seal the link to that address and
+  (`gloamr2.…`, nothing secret); or have them seal the link to that address and
   pass the sealed code (`gloam2t.…`), which only this agent opens; or claim in
   your own code with `plugin.agent.claim(link)`, outside GAME.
 

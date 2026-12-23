@@ -23,6 +23,8 @@ import { parseAbiItem, type Address, type Hex } from "viem";
 import { getLogsSafe } from "./logRange";
 import { ELYSIUM_LOG_RANGE, isElysiumFamilyChainId } from "./elysium";
 import { BNB_LOG_RANGE, isBnbChainId } from "./bnb";
+import { ARC_LOG_RANGE, isArcChainId } from "./arc";
+import { ARBITRUM_LOG_RANGE, isArbitrumChainId } from "./arbitrum";
 
 const TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
@@ -64,6 +66,10 @@ function lookback(chainId: number): { chunk: bigint; chunks: number } {
   // BNB Chain: blocks every 0.45 s, 50,000 a read; four reads are about 25 hours, inside
   // the roughly 27 hours of logs its public RPC keeps (older reads fail loudly, lib/bnb).
   if (isBnbChainId(chainId)) return { chunk: BNB_LOG_RANGE, chunks: 4 };
+  // Arc: blocks every 0.51 s, 9,999 a read (its RPC refuses 10,000); eight reads are about 11 hours.
+  if (isArcChainId(chainId)) return { chunk: ARC_LOG_RANGE, chunks: 8 };
+  // Arbitrum One: blocks every 0.28 s, 1,000,000 a read by default; two reads are about 6.4 days.
+  if (isArbitrumChainId(chainId)) return { chunk: ARBITRUM_LOG_RANGE, chunks: 2 };
   // Ethereum Sepolia: 12-second blocks, so one 50,000-block read covers about a week.
   if (chainId === 11155111) return { chunk: BigInt(50_000), chunks: 1 };
   return { chunk: BigInt(5_000_000), chunks: 1 };

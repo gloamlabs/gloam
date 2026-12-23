@@ -3,9 +3,11 @@
 /**
  * Screening in the browser, before the wallet is asked to sign. The vendored
  * list is checked right here (instant, works offline), then /api/screen, which
- * can also run the optional Chainalysis check and, on Tempo when an asset is
- * given, the issuer's TIP-403 transfer policy. If the server cannot be reached,
- * the local list result stands (the token still enforces TIP-403 on-chain).
+ * checks the list again, reads Chainalysis's on-chain sanctions oracle, runs the
+ * optional Chainalysis API check when its key is set and, on Tempo when an asset
+ * is given, the issuer's TIP-403 transfer policy. If the server cannot be
+ * reached, the local list result stands (the token still enforces TIP-403
+ * on-chain).
  * The relay and /api/screen check again on the server; this is the early,
  * friendly stop, not the only one.
  */
@@ -14,7 +16,9 @@ import { anySanctioned, normalizeAddress, type ScreenOptions, type ScreenResult 
 
 export async function screenWallets(
   addresses: readonly (string | null | undefined)[],
-  opts?: ScreenOptions
+  opts?: ScreenOptions,
+  /** Where /api/screen is: this page's own site unless set (self-tests). */
+  origin = ""
 ): Promise<ScreenResult> {
   // Recording demo: a pretend wallet, nothing to screen.
   if (readDemo()) return { allowed: true };
@@ -29,7 +33,7 @@ export async function screenWallets(
       ? { chainId: opts.chainId, asset, ...(opts.flow ? { flow: opts.flow } : {}) }
       : {};
   try {
-    const res = await fetch("/api/screen", {
+    const res = await fetch(`${origin}/api/screen`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ addresses: list, ...context }),

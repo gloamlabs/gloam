@@ -3,11 +3,14 @@
  *
  * Shielded balances, private transfers, and private payments that any app or
  * agent can plug into. It runs on the chains Gloam deploys to: Robinhood Chain,
- * Tempo, Base, Ethereum and Elysium on mainnet (the ceremony's final keys), and
+ * Tempo, Base, Ethereum, Elysium and BNB Chain on mainnet (post-quantum vaults
+ * since 0.13.1; notes made before stay in the old vaults, on the ceremony's
+ * final keys, until moved), and
  * their testnets (dev keys on the Robinhood Chain and Tempo testnets; Base
  * Sepolia and Ethereum Sepolia run the mainnet pool and keys; Elysium's testnet
  * appears once its pool is filled in; BNB Chain mainnet appears once its
- * pool is filled in, src/bnb.ts). Each is a separate
+ * pool is filled in, src/bnb.ts; Arc mainnet once its pool is filled in, src/arc.ts; Arbitrum One
+ * once its pool is filled in, src/arbitrum.ts). Each is a separate
  * deployment of the same shielded-pool design: pick a network
  * (mainnetNetwork("tempo"), gloamNetworks(), or GLOAM_NETWORKS for the
  * testnets), pass its `chainId` and `poolAddress`, and prove with
@@ -21,7 +24,14 @@
  *   sync      rebuild the pool tree from chain -> membership paths for spends
  *   witness   unshield / transfer / sealedSwap witness builders
  *   proofs    proof-of-funds + proof-of-payment witnesses, verifier context
- *   prove     injected Groth16 prover (artifactProver) + proof packing
+ *   prove     injected Groth16 prover (artifactProver) + proof packing, for
+ *             the old vaults, the dev-key testnets and shareable proofs
+ *   pq        the post-quantum vaults: PQ_VAULTS, proofSystemOf, pqNetwork,
+ *             the hash-based prover adapter (pqProver), its wasm backend
+ *             (pqWasmBackend) and its test stub
+ *   vaultMove move a note from the old vault to the new one (buildVaultMove)
+ *   proofStage send a call too large for one transaction (a post-quantum
+ *             cash out or send): stagePlan, then stageMany and forward
  *   rates     sealed-rate math + size-privacy policy (pure)
  *   builders  shieldBound | unshield | privateSend | privateTrade intents
  *   swap      private swaps: the routers, pools, routes and quotes, the same
@@ -34,6 +44,9 @@
  *   x402Cashout scheme gloam-cashout: a private payer cashes out to a public
  *             payee (a gateway's splitter), and the gateway's verifier
  *   receive   receive tags: seal a payment so only its payee can open it
+ *   walletNotes wallet notes: note secrets, the receive key and its ML-KEM
+ *             seed derived from a wallet signature or a passkey, so the wallet
+ *             alone can rebuild the balance (walletScan finds the notes)
  *   sweep     payee side: move a received payment to a fresh note (final)
  *   requests  payment request links (pay my Gloam address, with a private note)
  *   incoming  payee side: find payments sealed to your key and read their notes
@@ -56,6 +69,9 @@
  *             the claim link format. The Starknet client is the subpath
  *             @gloamtrade/sdk/starknet (src/starknet.ts). Not open yet: Gloam's
  *             Starknet routes refuse until it opens
+ *   stellarInfo Stellar: its assets, what a payment hides there, addresses. The
+ *             Stellar client is the subpath @gloamtrade/sdk/stellar
+ *             (src/stellar.ts), with @stellar/stellar-sdk. Not open on mainnet yet
  *
  * Environment split: the crypto/math core is pure and runs anywhere. Proving
  * (snarkjs + artifacts) and storage (notes, keys) are injected, so the same core
@@ -64,7 +80,7 @@
  * sealedSwap) is retired: its on-chain path reverts on every live pool.
  */
 
-export const SDK_VERSION = "0.11.1";
+export const SDK_VERSION = "0.17.0";
 
 export * from "./intents.js";
 export * from "./rates.js";
@@ -73,6 +89,8 @@ export * from "./constants.js";
 export * from "./mainnet.js";
 export * from "./elysium.js";
 export * from "./bnb.js";
+export * from "./arc.js";
+export * from "./arbitrum.js";
 export * from "./poseidon.js";
 export * from "./note.js";
 export * from "./merkle.js";
@@ -80,6 +98,10 @@ export * from "./proof.js";
 export * from "./witness.js";
 export * from "./proofs.js";
 export * from "./prove.js";
+export * from "./pq.js";
+export { PQ_CIRCUIT_IDS, pqCircomWitness, pqWasmBackend, type PqWasmBackend } from "./pqWasm.js";
+export * from "./vaultMove.js";
+export * from "./proofStage.js";
 export * from "./builders.js";
 export * from "./limits.js";
 export * from "./fee.js";
@@ -89,7 +111,10 @@ export * from "./sync.js";
 export * from "./x402.js";
 export * from "./x402Cashout.js";
 export * from "./receiveTag.js";
+export * from "./walletNotes.js";
+export * from "./walletScan.js";
 export * from "./sweep.js";
+export * from "./multiNote.js";
 export * from "./requests.js";
 export * from "./shortLink.js";
 export * from "./incoming.js";
@@ -100,3 +125,4 @@ export * from "./api.js";
 export * from "./commerce.js";
 export * from "./solanaInfo.js";
 export * from "./starknetInfo.js";
+export * from "./stellarInfo.js";

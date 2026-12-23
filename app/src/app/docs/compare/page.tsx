@@ -3,10 +3,12 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { MAINNET_CHAINS, joinNames, liveMainnetNames, mainnetChainPool } from "@/lib/mainnet";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
+import { SWAPS_PAUSED_SENTENCE, swapsPausedForMove } from "@/lib/vaultSwap";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
-import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
 /** Gloam itself runs on Helius Privacy Rings on Solana mainnet once its Solana flag is on (lib/solanaRings/config). */
@@ -14,6 +16,12 @@ const RINGS_ON_MAINNET = SOLANA_RINGS_ENABLED && SOLANA_RINGS_NETWORK === "mainn
 
 /** The mainnets with a pool in, as words: Base and Ethereum join once theirs are (lib/mainnet.ts). */
 const MAINNETS = liveMainnetNames();
+/** Every mainnet Gloam runs on, for the glance: those, then Solana and Starknet while each is on (each on its own privacy pool). */
+const ALL_MAINNETS = joinNames([
+  ...MAINNET_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name),
+  ...(RINGS_ON_MAINNET ? [SOLANA_NAME] : []),
+  ...(STARKNET_ENABLED && STARKNET_NETWORK === "mainnet" ? [STARKNET_DOCS_NAME] : []),
+]);
 
 /** Nullmask's own pages and audit report, checked on 25 and 26 October 2026. */
 const NM = {
@@ -56,7 +64,7 @@ export default function DocsComparePage() {
           label: "Proofs made",
           value: `${SOLANA_RINGS_ENABLED ? "on your device; on Solana, by Helius's prover" : "on your device"}${STARKNET_ENABLED ? "; on Starknet, by Starkscan's prover" : ""}`,
         },
-        { label: "Networks", value: `${MAINNETS} (mainnet)` },
+        { label: "Networks", value: `${ALL_MAINNETS} (mainnet)` },
         { label: "New cryptography", value: "none, by design" },
       ]}
       quickLinks={[
@@ -90,7 +98,7 @@ export default function DocsComparePage() {
           {
             n: "B",
             title: "Owner model",
-            body: "Gloam. Your device makes the proof. Nobody else holds a key, including us.",
+            body: "Gloam's vault. Your device makes the proof. Nobody else holds a key, including us.",
           },
         ]}
       />
@@ -123,7 +131,10 @@ export default function DocsComparePage() {
       <h2 id="not-new-cryptography">Not new cryptography</h2>
       <p>
         Gloam does not invent new maths. It uses the zero-knowledge proofs of
-        the Zcash lineage: notes, nullifiers, a Merkle tree and Groth16 proofs.
+        the Zcash lineage: notes, nullifiers, a Merkle tree and{" "}
+        {PQ_MAINNET
+          ? "zero-knowledge proofs, Groth16 at launch and, since 9 December 2026, hash-based post-quantum proofs built from published designs (Spartan and a Reed-Solomon commitment) on the mainnet vaults."
+          : "Groth16 proofs."}
         Then it builds the payments product on top, the way Stripe built on
         card networks. What is new is the product layer. See{" "}
         <Link href="/docs/privacy-model#whats-new">what is new and what is not</Link>.
@@ -385,8 +396,9 @@ export default function DocsComparePage() {
               <td>
                 External review of the vault contracts (Kann Audits,{" "}
                 <Link href="/security">report, 1 November 2026</Link>), with no Critical, High or Medium
-                issues found. The swap routers and circuits were not part of it. The circuits are public in
-                the repo
+                issues found. The swap routers and circuits were not part of it
+                {PQ_MAINNET ? ", nor the post-quantum verifiers, which have no outside review yet" : ""}. The circuits are
+                public in the repo
               </td>
             </tr>
             <tr>
@@ -411,7 +423,7 @@ export default function DocsComparePage() {
                 Screened before they are credited. Most take minutes, some up to 24 hours, a few
                 longer (<Src href={NM.docsChecks}>deposit checks</Src>)
               </td>
-              <td>The depositing wallet is checked against the OFAC list before you sign. Credited when it lands</td>
+              <td>The depositing wallet is checked against the OFAC list and Chainalysis&apos;s sanctions oracle before you sign. Credited when it lands</td>
             </tr>
             <tr>
               <td>Paying someone new</td>
@@ -456,6 +468,7 @@ export default function DocsComparePage() {
         with one proof made on your device, trades on a public DEX, and puts
         the output back as a new note. Who swapped stays private. The tokens
         and the amounts are public, like any DEX trade.
+        {swapsPausedForMove() && ` ${SWAPS_PAUSED_SENTENCE}`}
       </p>
 
       <h2 id="short-version">The short version</h2>
@@ -470,11 +483,13 @@ export default function DocsComparePage() {
           <strong>New on mainnet.</strong> Gloam went live on mainnet on 21
           October 2026, on the final keys from a 13-contributor ceremony, with
           deposit limits on what the pools take.
+          {PQ_MAINNET && " Its post-quantum vaults, with no trusted setup, are newer still: 9 December 2026."}
         </li>
         <li>
           <strong>External review covers the vault only.</strong> Kann Audits reviewed the vault
           contracts (<Link href="/security">report, 1 November 2026</Link>) and found no Critical, High or Medium issues.
-          The swap routers, circuits, app and relay were not part of it. Before
+          The swap routers, circuits, app and relay were not part of it
+          {PQ_MAINNET ? ", nor were the post-quantum verifiers, the move routers and GloamProofStage, which have no outside review yet" : ""}. Before
           that came several internal rounds, with fixes deployed, and a review
           before launch that finished on 20 October with no Critical or High
           findings open.
@@ -490,8 +505,9 @@ export default function DocsComparePage() {
         </li>
         <li>
           <strong>Rule changes.</strong> There is no admin withdraw, and rule
-          changes are timelocked: the owner can swap verifiers only after a
-          3-day public delay, and not at all on a vault the owner guard holds.
+          changes are timelocked: limits and the fee change only after a 3-day
+          public delay. Each vault is held by an owner guard that cannot
+          replace a proof checker or hand the vault on.
         </li>
       </ul>
       <p>

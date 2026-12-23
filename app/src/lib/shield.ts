@@ -13,11 +13,17 @@ import { dataKeyLocked, getAllNotes, noteOwnerProblem, setAllNotes, syncFromDisk
 import { accountScopeOn, boundAccount, SIGNED_OUT_MESSAGE } from "./accountSlot";
 import { readDemo } from "./demoFlag";
 import type { VaultSwapRefundInfo } from "./vaultSwap";
+import type { VaultMoveInfo } from "./vaultMove";
 import type { NameClaimRefundInfo } from "./nameClaim";
+import { montraInfoOf, type MontraRefundInfo } from "./montra";
 import type { DelayWindow } from "./relay/scheduled";
 import { scanDeposits } from "./depositScan";
 import { isElysiumFamilyChainId } from "./elysium";
 import { BNB_GAS_PRICE_FALLBACK, isBnbChainId } from "./bnb";
+import { ARC_CHAIN_ID, ARC_GAS_PRICE_FALLBACK, isArcChainId } from "./arc";
+import { isArbitrumChainId } from "./arbitrum";
+import { PQ_VERIFY_GAS, movedToPq } from "./pqVaults";
+import { chainTxGasCap } from "./relay/txGasCap";
 import {
   activeHashScheme,
   activePoolAddress,
@@ -282,9 +288,49 @@ export const APPROVE_GAS_LIMIT = 120_000n;
  * the vault's very first deposit, the dearest one, used about 1.69M gas (limit 1.9M),
  * a private send about 1.89M (limit 2.4M). Gas is about 0.05 gwei there, so the
  * headroom costs nothing: a wallet pays for the gas used.
+ *
+ * Arc too, while it is on: blocks every 0.51 s, and a wallet pays for the gas used.
  */
 export function gasFor(chainId: number, limit: bigint): bigint | undefined {
-  return chainId === 46630 || chainId === 4663 || isElysiumFamilyChainId(chainId) || isBnbChainId(chainId) ? limit : undefined;
+  if (!fixedGasChain(chainId)) return undefined;
+  // A post-quantum vault checks a hash-based proof: millions of gas more than Groth16 (lib/pqVaults),
+  // never past what one transaction on the chain may ask for (a node refuses a limit above it).
+  if (!movedToPq(chainId)) return limit;
+  const pq = limit + PQ_VERIFY_GAS;
+  const cap = chainTxGasCap(chainId);
+  return pq > cap ? cap : pq;
+}
+
+/**
+ * A post-quantum deposit carries about 61 KB of calldata. Give Base and Ethereum
+ * a bounded limit so wallets need not estimate that large call after approval.
+ * The observed Base deposits used about 5.6M gas with an 8.5M limit. This does
+ * not bypass a wallet's separate simulation or broadcast service.
+ *
+ * Arbitrum One (42161) gets 10M: the same execution, and its gas also pays for
+ * the deposit's bytes posted to Ethereum, about 199k for 61 KB on 17 Dec 2026,
+ * which moves with Ethereum's fees. 10M leaves room for that part to grow over
+ * twenty times; a wallet pays only for the gas used, at 0.02 gwei.
+ */
+export function depositGasFor(chainId: number, bound: boolean): bigint | undefined {
+  if (bound && movedToPq(chainId) && (chainId === 8453 || chainId === 1)) return 8_500_000n;
+  if (bound && movedToPq(chainId) && isArbitrumChainId(chainId)) return 10_000_000n;
+  return gasFor(chainId, bound ? SHIELD_BOUND_GAS_LIMIT : SHIELD_GAS_LIMIT);
+}
+
+function fixedGasChain(chainId: number): boolean {
+  return chainId === 46630 || chainId === 4663 || isElysiumFamilyChainId(chainId) || isBnbChainId(chainId) || isArcChainId(chainId);
+}
+
+/**
+ * The gas limit for a token's approve(): APPROVE_GAS_LIMIT where the app fixes
+ * limits (gasFor's chains), else the wallet estimates. An approve checks no proof,
+ * so it never takes the post-quantum check's gas: a wallet only sends when it
+ * holds the limit times its highest fee, and 16M gas of headroom would ask a
+ * wallet on BNB Chain or Arc for far more gas coin than an approve costs.
+ */
+export function approveGasFor(chainId: number): bigint | undefined {
+  return fixedGasChain(chainId) ? APPROVE_GAS_LIMIT : undefined;
 }
 
 /** The least a native deposit leaves in the wallet for its gas: 0.00005, the fixed buffer every chain kept before. */
@@ -297,16 +343,37 @@ export const NATIVE_GAS_FLOOR = 50_000_000_000_000n;
 const ELYSIUM_GAS_PRICE_FALLBACK = 500_000_000n;
 
 /**
+ * Gas a whole post-quantum deposit took on a Base fork with the real verifiers
+ * (lib/pqVaults PQ_VERIFY_GAS: 5.7M), rounded up. Where the wallet estimates a
+ * deposit (Base, Ethereum), this is about what it asks for.
+ */
+export const PQ_DEPOSIT_GAS = 6_000_000n;
+
+/**
+ * The gas limit a native deposit is sent with, or (where the wallet estimates)
+ * about what it uses: gasFor's fixed limit, which on a chain that moved to its
+ * post-quantum vault carries the proof check (about 17.9M on Robinhood Chain);
+ * else PQ_DEPOSIT_GAS on a moved chain and SHIELD_BOUND_GAS_LIMIT on one that
+ * has not moved.
+ */
+export function nativeDepositGas(chainId: number): bigint {
+  const fixed = depositGasFor(chainId, true);
+  if (fixed !== undefined) return fixed;
+  return movedToPq(chainId) ? PQ_DEPOSIT_GAS : SHIELD_BOUND_GAS_LIMIT;
+}
+
+/**
  * How much of the native coin a native deposit (Max, and the form's check)
  * keeps back for the deposit's own gas. A wallet only sends when it holds the
- * value plus the gas limit times its highest fee, and the deposit goes out with
- * up to SHIELD_BOUND_GAS_LIMIT, so this is that limit at three times the
- * chain's gas price now (wallets ask about 1.5x), never below NATIVE_GAS_FLOOR.
- * Elysium pays in HYPE at about 0.5 gwei, so the old fixed 0.00005 there was a
- * twentieth of what a wallet holds back and a Max deposit would be refused; it
- * now keeps about 0.003 HYPE. Robinhood Chain (0.02 gwei on 11 Nov 2026) keeps
- * about 0.0001 ETH, Base stays at the floor. With the price unread, Elysium
- * assumes its 0.5 gwei base fee and every other chain keeps the floor, as before.
+ * value plus the gas limit times its highest fee, so this is the deposit's gas
+ * (nativeDepositGas) at three times the chain's gas price now (wallets ask
+ * about 1.5x), never below NATIVE_GAS_FLOOR. It follows the limit the deposit
+ * really goes out with: after the move to the post-quantum vaults a Robinhood
+ * Chain deposit asks for about 17.9M gas, and a reserve sized for the old 1.9M
+ * left a ninth of what the wallet holds back, so a Max deposit of ETH was
+ * refused for its network fee (15 Dec 2026). With the price unread, Elysium
+ * assumes its 0.5 gwei base fee, BNB Chain its 0.1 gwei, and every other chain
+ * keeps the floor, as before.
  */
 export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): bigint {
   const price =
@@ -317,8 +384,30 @@ export function nativeGasReserve(chainId: number, gasPrice?: bigint | null): big
         : isBnbChainId(chainId)
           ? BNB_GAS_PRICE_FALLBACK
           : 0n;
-  const need = SHIELD_BOUND_GAS_LIMIT * price * 3n;
+  const need = nativeDepositGas(chainId) * price * 3n;
   return need > NATIVE_GAS_FLOOR ? need : NATIVE_GAS_FLOOR;
+}
+
+/**
+ * Arc's gas coin is USDC itself: the ERC-20 the vault lists (6 decimals) and the
+ * native balance that pays gas (18) are the same money. Before a deposit runs,
+ * the chain takes its whole gas limit at the price paid out of that balance (the
+ * unused part comes back after), so the USDC the vault pulls must fit beside it.
+ * The vault on Arc checks post-quantum proofs, so a deposit goes out with the
+ * limit gasFor gives it (16,777,216, Arc's per-transaction cap; it uses about
+ * 5.7M). A Max deposit keeps back the approval's and the deposit's limits at
+ * twice the gas price now (Arc's 40 gwei fallback while unread; the base fee can
+ * double before it lands), in the ERC-20's 6 decimals, rounded up: about 0.85
+ * USDC at 25 gwei. Elsewhere a token keeps nothing back for gas.
+ */
+export function arcUsdcGasReserve(gasPrice?: bigint | null): bigint {
+  const price = gasPrice && gasPrice > 0n ? gasPrice : ARC_GAS_PRICE_FALLBACK;
+  const pq = SHIELD_BOUND_GAS_LIMIT + PQ_VERIFY_GAS;
+  const cap = chainTxGasCap(ARC_CHAIN_ID);
+  const deposit = pq > cap ? cap : pq;
+  const wei = (APPROVE_GAS_LIMIT + deposit) * price * 2n;
+  const step = 1_000_000_000_000n;
+  return (wei + step - 1n) / step;
 }
 
 export function isShieldDeployed(): boolean {
@@ -649,6 +738,13 @@ export type LocalNote = {
    */
   secured?: boolean;
   /**
+   * A claimed payment found spent before it was secured, by no move of this
+   * browser's: most often the sender moved it back (lib/claimSweep). It can't
+   * back a payment proof. The payee's own spend of a payment not secured yet
+   * clears it, so that payment stays provable.
+   */
+  movedBack?: boolean;
+  /**
    * A claimed payment the vault has not shown yet (its commitment is not in the
    * pool): someone may have made the code without paying it, or the payment is
    * still on its way. Kept, out of the balance until the vault shows it;
@@ -711,11 +807,25 @@ export type LocalNote = {
    */
   vaultSwap?: VaultSwapRefundInfo;
   /**
+   * On the fresh note of a move through the router with an exit (lib/vaultMove, the
+   * network's moveRouter2): that router, the old note's amount and the move's exit key
+   * (made from this note's secret), so the move can be finished, or its money taken
+   * out of its escrow, after a reload or a restore from a backup. Never on a move
+   * through the first router.
+   */
+  vaultMove?: VaultMoveInfo;
+  /**
    * On a private name claim's refund note (lib/nameClaimRun): the claim it was made
    * for, the same way: while the money waits at the claim's escrow the note stays
    * pending, and a sync sends the claim again to put it back.
    */
   nameClaim?: NameClaimRefundInfo;
+  /**
+   * On a private Montra launch's or buy's refund note (lib/montraRun): the launch or buy
+   * it was made for, the same way: while the money waits at its escrow the note stays
+   * pending, and a sync sends it again to put the money back.
+   */
+  montra?: MontraRefundInfo;
   /**
    * On a private swap's (or name claim's) refund note, once a sync has found its money at the
    * swap's escrow: "returning" while the refund is on its way, "blocked" while
@@ -1023,14 +1133,29 @@ function swapInfoOf(v: unknown): VaultSwapRefundInfo | undefined {
   );
   if (route.some((k) => k === null)) return undefined;
   const sent = o.sent && typeof o.sent.hash === "string" && HEX_32.test(o.sent.hash) && timeOrNone(o.sent.at) ? { hash: o.sent.hash, at: o.sent.at } : undefined;
+  // A v3 swap's exit key and deadline are part of its escrow's key (refundEscrowKey): both, or it names an escrow that never held the money.
+  const v3 = o.exitKey !== undefined || o.deadline !== undefined;
+  if (v3 && (!addr(o.exitKey) || typeof o.deadline !== "string" || !DIGITS.test(o.deadline))) return undefined;
   return {
     router: o.router,
     assetIn: o.assetIn,
     amountIn: o.amountIn,
     out: { commitment: out.commitment, asset: out.asset, amount: out.amount },
     route: route as VaultSwapRefundInfo["route"],
+    ...(v3 ? { exitKey: o.exitKey, deadline: o.deadline } : {}),
+    ...(typeof o.unshieldTx === "string" && HEX_32.test(o.unshieldTx) ? { unshieldTx: o.unshieldTx } : {}),
     ...(sent ? { sent } : {}),
   };
+}
+
+/** A move's exit details as a backup holds them (router, amount in, exit key), checked field by field, or undefined. */
+function moveInfoOf(v: unknown): VaultMoveInfo | undefined {
+  const o = v as Partial<VaultMoveInfo> | null;
+  if (!o || typeof o !== "object") return undefined;
+  const addr = (a: unknown): a is Address => typeof a === "string" && HEX_ADDRESS.test(a);
+  if (!addr(o.router) || !addr(o.exitKey) || typeof o.amountIn !== "string" || !DIGITS.test(o.amountIn)) return undefined;
+  const unshieldTx = typeof o.unshieldTx === "string" && HEX_32.test(o.unshieldTx) ? o.unshieldTx : undefined;
+  return { router: o.router, amountIn: o.amountIn, exitKey: o.exitKey, ...(unshieldTx ? { unshieldTx } : {}) };
 }
 
 function nameClaimInfoOf(v: unknown): NameClaimRefundInfo | undefined {
@@ -1088,7 +1213,11 @@ async function restoredNote(
     else if (!state.taken.has(from.id)) linked = { id: restoredId(from.id, state.taken), nullifier: from.nullifier };
   }
   const swap = linked ? swapInfoOf(n.vaultSwap) : undefined;
+  // a move through the router with an exit: the exit key is checked against this note's own secret
+  const moved = linked ? moveInfoOf(n.vaultMove) : undefined;
+  const move = moved && (await moveKeyHeld(n.secret, moved.exitKey)) ? moved : undefined;
   const nameClaim = linked ? nameClaimInfoOf(n.nameClaim) : undefined;
+  const montra = linked ? montraInfoOf(n.montra) : undefined;
   const memo = typeof n.note === "string" && n.note.trim() ? n.note.slice(0, 500) : undefined;
   const marks = {
     ...(timeOrNone(n.fundsProofAt) ? { fundsProofAt: n.fundsProofAt } : {}),
@@ -1115,8 +1244,18 @@ async function restoredNote(
     ...(state.waiting ? { unfunded: true } : {}),
     ...(memo ? { note: memo } : {}),
     ...marks,
-    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(nameClaim ? { nameClaim } : {}) } : {}),
+    ...(linked ? { sweptFrom: linked, ...(n.sweepPending === true ? { sweepPending: true } : {}), ...(swap ? { vaultSwap: swap } : {}), ...(move ? { vaultMove: move } : {}), ...(nameClaim ? { nameClaim } : {}), ...(montra ? { montra } : {}) } : {}),
   };
+}
+
+/** True when `secret` (a note's) makes `exitKey`, a move's exit key (SDK moveExitAccount). */
+async function moveKeyHeld(secret: string, exitKey: Address): Promise<boolean> {
+  try {
+    const { moveExitAccount } = await import("@gloamtrade/sdk");
+    return moveExitAccount(secret as Hex).address.toLowerCase() === exitKey.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 export type BackupImport =
@@ -1190,15 +1329,19 @@ export async function importNotesBackup(
   const owner = (address as Address | undefined) ?? undefined;
   const here = new Set<string>();
   const candidates: LocalNote[] = [];
+  const localByCommitment = new Map<string, LocalNote>();
+  for (const m of getAllNotes()) {
+    if (m.chainId !== scope.chainId || !m.secret || m.secret === "0x") continue;
+    const key = m.commitment.toLowerCase();
+    if (!localByCommitment.has(key)) localByCommitment.set(key, m);
+  }
   for (const n of data.notes) {
     if (!n?.secret || !n?.commitment || !n?.amountWei) continue;
     if (typeof n.secret !== "string" || typeof n.commitment !== "string" || typeof n.id !== "string") continue;
     if (n.chainId !== scope.chainId) continue;
     if (n.id.startsWith("pay-") || n.status === "recovered") continue;
     const commitment = n.commitment.toLowerCase();
-    const local = getAllNotes().find(
-      (m) => m.chainId === n.chainId && m.commitment.toLowerCase() === commitment && Boolean(m.secret) && m.secret !== "0x"
-    );
+    const local = localByCommitment.get(commitment);
     if (local) {
       // the file holds this note's secret too: the same note, shown under the wallet restoring it
       if (local.secret.toLowerCase() === n.secret.toLowerCase()) here.add(local.id);
@@ -1210,10 +1353,13 @@ export async function importNotesBackup(
   const skipped = valid.filter((v) => !v).length;
   // one note per commitment
   const added: LocalNote[] = [];
+  const accepted = new Set<string>();
   candidates.forEach((n, i) => {
     if (!valid[i]) return;
     const c = n.commitment.toLowerCase();
-    if (!added.some((a) => a.commitment.toLowerCase() === c)) added.push(n);
+    if (accepted.has(c)) return;
+    accepted.add(c);
+    added.push(n);
   });
   const [spent, seen] = await Promise.all([
     // asked by the spend marker the secret gives (a legacy keccak note can only say its own)
@@ -1246,7 +1392,7 @@ export async function importNotesBackup(
       return restoredNote(n, newIds[i]!, ids, { gone, waiting, owner, taken });
     })
   );
-  for (const note of rebuilt) writes.push(saveLocalNote(note));
+  if (rebuilt.length) writes.push(saveLocalNotes(rebuilt));
   // a restore adds what it holds to the wallet restoring it, notes already here too
   const lower = owner?.toLowerCase();
   if (lower && getAllNotes().some((m) => here.has(m.id) && m.from && m.from.toLowerCase() !== lower)) {
@@ -1334,8 +1480,22 @@ const MAX_HISTORY_NOTES = 200;
  * NoteSaveError when the browser refuses the write).
  */
 export function saveLocalNote(note: LocalNote): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
-  const next = [note, ...getAllNotes().filter((n) => n.id !== note.id)];
+  return saveLocalNotes([note]);
+}
+
+/** One encrypted write per verified batch. As with sequential prepends, the
+ * last note with a given id wins and the newest entries come first. */
+export function saveLocalNotes(notes: readonly LocalNote[]): Promise<void> {
+  if (typeof window === "undefined" || !notes.length) return Promise.resolve();
+  const ids = new Set<string>();
+  const next: LocalNote[] = [];
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const note = notes[i];
+    if (ids.has(note.id)) continue;
+    ids.add(note.id);
+    next.push(note);
+  }
+  for (const n of getAllNotes()) if (!ids.has(n.id)) next.push(n);
   // Never drop a note that can still be spent (that would lose the money);
   // only trim spent or chain-only history rows once there are too many.
   let history = 0;
@@ -1351,33 +1511,39 @@ export function saveLocalNote(note: LocalNote): Promise<void> {
   return setAllNotes(kept);
 }
 
-/** Settles once the change is on disk; await it where a later read of the store must see it. */
-export function updateLocalNote(
-  id: string,
-  patch: Partial<
-    Pick<
-      LocalNote,
-      | "leafIndex"
-      | "txHash"
-      | "status"
-      | "secured"
-      | "sweepPending"
-      | "unfunded"
-      | "cashOut"
-      | "cashOutPlan"
-      | "fundsProofAt"
-      | "swapProofAt"
-      | "proofOutAt"
-      | "handoverUntil"
-      | "vaultSwap"
-      | "nameClaim"
-      | "refundHeld"
-    >
+type NotePatch = Partial<
+  Pick<
+    LocalNote,
+    | "leafIndex"
+    | "txHash"
+    | "status"
+    | "secured"
+    | "movedBack"
+    | "sweepPending"
+    | "unfunded"
+    | "cashOut"
+    | "cashOutPlan"
+    | "fundsProofAt"
+    | "swapProofAt"
+    | "proofOutAt"
+    | "handoverUntil"
+    | "vaultSwap"
+    | "vaultMove"
+    | "nameClaim"
+    | "montra"
+    | "refundHeld"
   >
-): Promise<void> {
+>;
+
+/** Settles once the change is on disk; await it where a later read of the store must see it. */
+export function updateLocalNote(id: string, patch: NotePatch): Promise<void> {
+  return updateLocalNotes({ [id]: patch });
+}
+
+/** The same for several notes in one write, for changes that are one fact: nothing reads the first without the second. */
+export function updateLocalNotes(patches: Record<string, NotePatch>): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
-  const next = getAllNotes().map((n) => (n.id === id ? { ...n, ...patch } : n));
-  return setAllNotes(next);
+  return setAllNotes(getAllNotes().map((n) => (Object.hasOwn(patches, n.id) ? { ...n, ...patches[n.id] } : n)));
 }
 
 /**

@@ -1,4 +1,4 @@
-import { swapMainnets, swapV3Live } from "@/lib/vaultSwap";
+import { liveSwapMainnets, pqSwapsLiveAnywhere, swapMainnets, swapNewestLive, swapsPausedForMove } from "@/lib/vaultSwap";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
@@ -7,10 +7,13 @@ import { Footer } from "@/components/Footer";
 import { FlowDiagram, PoolPicture } from "@/components/docs/FlowDiagram";
 import { Columns, Note, Pull, Section, Sub, Terms, type WpSection } from "@/components/whitepaper/WhitepaperParts";
 import { WhitepaperToc } from "@/components/whitepaper/WhitepaperToc";
-import { joinNames, liveMainnetNames, liveMainnetsSinceText, mainnetPool } from "@/lib/mainnet";
+import { MAINNET_CHAINS as LIVE_CHAINS, joinNames, liveMainnetNames, liveMainnetsSinceText, mainnetChainPool, mainnetPool } from "@/lib/mainnet";
 import { ELYSIUM } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
-import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
+import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "@/app/docs/starknet/starknetDocs";
+import { PQ_EVERY_MAINNET, PQ_MAINNET, PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
 
 /** Base and Ethereum mainnet join the lists once their pools are in (lib/mainnet.ts). */
 const BASE_LIVE = mainnetPool(8453) !== null;
@@ -26,11 +29,24 @@ const MAINNET_CHAINS = [
   ...(ELYSIUM ? [`Elysium ${ELYSIUM.chainId}`] : []),
   ...(BNB ? [`BNB Chain ${BNB.chainId}`] : []),
 ].join(", ");
+/** Solana and Starknet while each is on: there Gloam runs on the network's own privacy pool, not on a Gloam vault. */
+const POOL_NETWORKS = [...(SOLANA_RINGS_ENABLED ? [SOLANA_NAME] : []), ...(STARKNET_ENABLED ? [STARKNET_DOCS_NAME] : [])];
+/** Each of them with the day it went live, for the roadmap. */
+const POOL_SINCE = [
+  ...(SOLANA_RINGS_ENABLED ? [`${SOLANA_NAME} since 23 November 2026`] : []),
+  ...(STARKNET_ENABLED ? [`${STARKNET_DOCS_NAME} since 1 December 2026`] : []),
+];
+/** Every network Gloam runs on, as words: the mainnets with a Gloam vault, then Solana and Starknet while each is on. */
+const ALL_NETWORKS = POOL_NETWORKS.length
+  ? joinNames([...LIVE_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name), ...POOL_NETWORKS])
+  : liveMainnetNames();
+/** "each network's own privacy pool" for both, "the network's" for one. */
+const POOL_WHOSE = POOL_NETWORKS.length > 1 ? "each network's" : "the network's";
 
 export const metadata: Metadata = {
   title: "Whitepaper",
   alternates: { canonical: "/whitepaper" },
-  description: `Gloam whitepaper: private stablecoin payments on ${liveMainnetNames()}. Thesis, architecture, cryptography, what is new, how it compares, threat model and roadmap.`,
+  description: `Gloam whitepaper: private stablecoin payments on ${ALL_NETWORKS}. Thesis, architecture, cryptography, what is new, how it compares, threat model and roadmap.`,
 };
 
 const S: Record<string, WpSection> = {
@@ -76,7 +92,7 @@ export default function WhitepaperPage() {
           <dl className="mt-16 grid gap-x-10 gap-y-8 sm:mt-20 sm:grid-cols-3">
             {[
               { k: "Live on mainnet", v: "Since 21 October 2026" },
-              { k: "Networks", v: liveMainnetNames() },
+              { k: "Networks", v: ALL_NETWORKS },
               { k: "Status", v: "Public draft, updated as we ship" },
             ].map((f) => (
               <div key={f.k} className="border-t border-foreground pt-5">
@@ -108,6 +124,9 @@ export default function WhitepaperPage() {
                 public. Gloam makes them private and lets the payer prove exactly what someone needs to see. It is a
                 self-custodial vault on {liveMainnetNames()}, where stablecoins, and stock tokens on Robinhood Chain, are
                 held, paid and proven without a public balance sheet.
+                {POOL_NETWORKS.length
+                  ? ` On ${joinNames(POOL_NETWORKS)}, Gloam runs on ${POOL_WHOSE} own privacy pool instead, and that pool's prover makes the proof.`
+                  : ""}
               </p>
               <Pull>Private by default, provable on demand.</Pull>
               <p>
@@ -229,11 +248,13 @@ export default function WhitepaperPage() {
                   { term: "Vault (ShieldPool)", body: "Holds deposits, keeps the tree, takes proof-bound deposits, and pays out only against a verified proof. No admin withdraw." },
                   { term: "Hash and tree", body: "Poseidon commitments in a depth-20 Merkle tree, matched to the circuits." },
                   { term: "Circuits", body: "Shield (binds a deposit to its note), transfer (private send and split) and unshield (cash out), plus three proof circuits (06)." },
-                  { term: "Verifiers", body: "Groth16 verifiers per circuit. A dual verifier routes transfer and unshield; deposits use their own." },
+                  PQ_MAINNET
+                    ? { term: "Verifiers", body: "On the new vaults, one post-quantum verifier per circuit: hash-based, with no trusted setup. The old vaults keep Groth16 verifiers: a dual verifier routes transfer and unshield; deposits use their own." }
+                    : { term: "Verifiers", body: "Groth16 verifiers per circuit. A dual verifier routes transfer and unshield; deposits use their own." },
                   { term: "Memo board", body: "An encrypted message contract that lets a recipient find payments sent to them. It holds no funds." },
                   {
                     term: "Swap routers",
-                    body: "One per mainnet. A router takes one note to a one-time escrow, buys an exact amount on a fixed venue and deposits the output as a new note, in one transaction. No upgrade; Robinhood Chain's can add a pool with 3 days' public notice.",
+                    body: `One each on Robinhood Chain and Tempo mainnet. A router takes one note to a one-time escrow, buys an exact amount on a fixed venue and deposits the output as a new note, in one transaction. No upgrade; Robinhood Chain's can add a pool with 3 days' public notice.${swapsPausedForMove() ? " Both are bound to the original vaults, so private swaps are paused while balances move to the post-quantum vaults." : ""}${pqSwapsLiveAnywhere() ? ` New swaps go through routers bound to the post-quantum vaults, on ${liveSwapMainnets()}, sent in parts because the proof is about 150 KB; the earlier routers stay for refunds.` : ""}`,
                   },
                 ]}
               />
@@ -275,11 +296,11 @@ export default function WhitepaperPage() {
                 to the contract by mistake, above what notes back.
               </p>
               <p>
-                The owner can still change rules (verifiers, rates, oracle feeds), but every change is queued onchain and
-                runs only after a public 3-day delay, so people can cash out first. On mainnet the same delay covers raising
-                limits or adding an asset; lowering limits or closing deposits is immediate. Each mainnet vault moves to an
-                owner guard that forwards only limit and fee changes and the sweep of mistaken coin, so nobody can swap a
-                verifier there.
+                On mainnet an owner guard holds each vault. It forwards only deposit limit and fee changes and the sweep of
+                mistaken coin, so nobody can swap a verifier or hand the vault on. Raising a limit, adding an asset or
+                raising the fee is queued onchain and runs only after a public 3-day delay, so people can cash out first;
+                lowering limits or closing deposits is immediate. The Gloam Owner Safe, 2 of 3, runs the guards
+                {ELYSIUM ? " (on Elysium, the owner wallet)" : ""}.
               </p>
               {SOLANA_RINGS_ENABLED && (
                 <>
@@ -289,6 +310,16 @@ export default function WhitepaperPage() {
                     the asset and the amount; the two private accounts it moves between are public, and adding money shows
                     the wallet it came from. Gloam&apos;s account layer keeps people&apos;s main wallets out of their
                     payments.
+                  </p>
+                </>
+              )}
+              {STARKNET_ENABLED && (
+                <>
+                  <Sub>{STARKNET_DOCS_NAME}</Sub>
+                  <p>
+                    Here Gloam runs on Starknet&apos;s shared privacy pool (STRK20) rather than its own vault.{" "}
+                    {STARKNET_DOCS_NOTE} Gloam&apos;s account layer keeps people&apos;s main wallets out of the pool,
+                    and its relay pays the network fee.
                   </p>
                 </>
               )}
@@ -305,11 +336,31 @@ export default function WhitepaperPage() {
             </Section>
 
             <Section s={S.cryptography}>
-              <p>
-                Circuits are written in Circom 2.1.6 with Poseidon hashing. Proofs are Groth16 on BN254, made in the browser
-                with snarkjs 0.7.5 and checked by onchain verifiers. Mainnet uses the keys from a multi-party ceremony that
-                closed on 17 October 2026 with 13 contributors, sealed with drand round 6561386.
-              </p>
+              {PQ_MAINNET ? (
+                <>
+                  <p>
+                    Circuits are written in Circom 2.1.6 with Poseidon hashing. Since 9 December 2026{" "}
+                    {PQ_EVERY_MAINNET ? "every mainnet vault checks" : `the vaults on ${PQ_MAINNET_NAMES} check`} hash-based
+                    proofs of these same circuits: Spartan sumchecks over the circuit&apos;s constraints, a hiding Reed-Solomon
+                    commitment, Keccak Merkle trees and a Keccak transcript, over the BN254 scalar field. The proofs are
+                    zero-knowledge and post-quantum, and need no trusted setup and no proving keys. They are made in the
+                    browser: about 61 KB for a deposit and 152 KB for a payment or cash out.
+                  </p>
+                  <p>
+                    On 6 December 2026 the Ethereum Foundation said BN254 should be treated as insecure, which is why the
+                    vaults moved. The old vaults, which keep the notes made before the move until their owner moves them,
+                    check Groth16 proofs on BN254, made with snarkjs 0.7.5 and the keys from a multi-party ceremony that
+                    closed on 17 October 2026 with 13 contributors, sealed with drand round 6561386. The proofs people share
+                    (funds, payment, payroll total) still use those keys and are checked off chain.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Circuits are written in Circom 2.1.6 with Poseidon hashing. Proofs are Groth16 on BN254, made in the browser
+                  with snarkjs 0.7.5 and checked by onchain verifiers. Mainnet uses the keys from a multi-party ceremony that
+                  closed on 17 October 2026 with 13 contributors, sealed with drand round 6561386.
+                </p>
+              )}
               <p>
                 Public inputs are versioned. Shield binds the commitment, amount and asset. Cash out binds the root,
                 nullifier, asset, amount and recipient. Transfer binds the root, nullifier and two new commitments.
@@ -454,7 +505,7 @@ export default function WhitepaperPage() {
 
             <Section s={S.product}>
               <p>
-                The app at <AppLink href="/app">gloam.trade/app</AppLink> runs on {liveMainnetNames()}.
+                The app at <AppLink href="/app">gloam.trade/app</AppLink> runs on {ALL_NETWORKS}.
               </p>
               <Terms
                 items={[
@@ -464,7 +515,9 @@ export default function WhitepaperPage() {
                   { term: "Prove", body: "Proofs of funds, payment and payroll totals, checked at /verify." },
                   {
                     term: "Swap",
-                    body: `Private swaps on ${swapMainnets()}${swapV3Live(8453) || swapV3Live(1) ? ", including Uniswap v4 on Base and Ethereum" : ""}: who swapped stays private, the amounts are public.`,
+                    body: swapsPausedForMove()
+                      ? "Private swaps, paused while balances move to the post-quantum vaults: who swapped stays private, the amounts are public."
+                      : `Private swaps on ${swapMainnets()}${swapNewestLive(8453) || swapNewestLive(1) ? ", including Uniswap v4 on Base and Ethereum" : ""}: who swapped stays private, the amounts are public.`,
                   },
                   { term: "Cash out", body: "To any wallet, or across chains." },
                 ]}
@@ -477,9 +530,12 @@ export default function WhitepaperPage() {
                   {
                     k: "Live",
                     on: true,
-                    v: `${liveMainnetsSinceText()}, on the same vault and the final ceremony keys: private add, pay and cash out, the relay, payroll, proofs, private agent payments, private swaps, deposit limits, no admin withdraw and timelocked rules.`,
+                    v: `${liveMainnetsSinceText()}, on the same vault ${PQ_MAINNET ? "design, with post-quantum proofs since 9 December 2026" : "and the final ceremony keys"}: private add, pay and cash out, the relay, payroll, proofs, private agent payments, ${swapsPausedForMove() ? "" : "private swaps, "}deposit limits, no admin withdraw and timelocked rules.${POOL_SINCE.length ? ` ${joinNames(POOL_SINCE)}, on ${POOL_WHOSE} own privacy pool: private add, pay, payroll and cash out.` : ""}`,
                   },
-                  { k: "Done", v: "Multi-party trusted setup (13 contributors), internal review, and Kann Audits on the vault contracts (no Critical, High or Medium findings, 1 November 2026)." },
+                  {
+                    k: "Done",
+                    v: `Multi-party trusted setup (13 contributors), internal review, and Kann Audits on the vault contracts (no Critical, High or Medium findings, 1 November 2026).${PQ_MAINNET ? " Post-quantum vaults with no trusted setup (9 December 2026): the same vault code, so none of Kann's findings is fixed there, and their verifiers, move routers and GloamProofStage were not part of the Kann review." : ""}`,
+                  },
                   { k: "Next", v: "A designated-verifier mode for proofs, a larger anonymity set, and monitoring." },
                   { k: "Later", v: "Issuer-scoped disclosure for regulated stablecoins, and a public incident process." },
                   { k: "Retired", v: "The first sealed-swap path. Private swaps replaced it." },
@@ -495,8 +551,16 @@ export default function WhitepaperPage() {
             <Section s={S.risks}>
               <ul className="wp-risks">
                 <li>Deposit limits cap what the vaults take on mainnet.</li>
-                <li>Kann Audits reviewed the vault contracts only; the routers, circuits, app and relay were not part of it, and no review rules out bugs.</li>
-                <li>A single owner wallet can change rules after a public 3-day delay, until the owner guard holds that vault.</li>
+                <li>
+                  Kann Audits reviewed the vault contracts only; the routers, circuits, app and relay were not part of it
+                  {PQ_MAINNET ? ", nor were the post-quantum verifiers, which have had internal testing only" : ""}, and no
+                  review rules out bugs.
+                </li>
+                <li>
+                  The team, through an owner guard run by a 2 of 3 Safe{ELYSIUM ? " (one wallet on Elysium)" : ""}, can
+                  raise deposit limits and the fee after a public 3-day delay and lower them at once, never touch a proof
+                  checker or a balance.
+                </li>
                 <li>Notes live in the browser; a lost device without a backup loses them.</li>
                 <li>A payer can reclaim a direct payment until the payee claims it.</li>
                 <li>The Gloam team runs the relay; it can refuse or go down, never redirect.</li>
@@ -509,8 +573,8 @@ export default function WhitepaperPage() {
 
             <Section s={S.nonClaims}>
               <p>
-                Gloam is live on mainnet. It does not claim a full external audit (Kann Audits covered the vault contracts
-                only), insurance of funds, legal immunity, or invisibility from investigation. Nothing here is investment
+                Gloam is live on mainnet. It does not claim a full external audit (Kann Audits covered the
+                {PQ_MAINNET ? " original" : ""} vault contracts only), insurance of funds, legal immunity, or invisibility from investigation. Nothing here is investment
                 advice.
               </p>
             </Section>

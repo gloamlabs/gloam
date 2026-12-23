@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
+import { MAINNET_PROOFS_SENTENCE, PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 export const metadata: Metadata = {
   title: "Proofs",
@@ -66,7 +67,8 @@ export default function DocsProofsPage() {
         of a payment can make this proof: it shows the payment happened, not
         which side of it you were on. It works for
         payments sent to your Gloam address, claim links and payroll payouts, once
-        you have claimed them.
+        you have claimed them. One spent before it was secured can&apos;t be proved,
+        since that is how a payment the sender moved back looks.
       </p>
 
       <h3 id="payroll-total">Payroll total</h3>
@@ -83,6 +85,40 @@ export default function DocsProofsPage() {
         change from a payment, or a payment someone sent you cannot be counted,
         and no payment can be counted twice.
       </p>
+
+      <h2 id="snapshot">A proof is a snapshot, not a hold</h2>
+      <p>
+        Every proof shows something true when it was made or checked. None of
+        them locks the money. The holder can spend it a moment later, and the
+        vault keeps no lien, escrow or reservation for whoever read the proof.
+      </p>
+      <ul>
+        <li>
+          An exact balance or a payment shows the note was made in the vault.
+          It does not show the note is still unspent, because the proof never
+          reveals the note&apos;s nullifier. A payment can be moved back by the
+          payer until the payee secures it.
+        </li>
+        <li>
+          A payroll total shows each payment was made. It does not show any of
+          them reached its payee for good: until each payee secures their
+          payment, the sender can still move it back.
+        </li>
+        <li>
+          A proof of funds checks that its backing notes are unspent at the
+          moment you check it. Check it right before you rely on it, and know it
+          can be spent after.
+        </li>
+        <li>
+          If you lend, ship or advance money against a proof, hold the value
+          yourself: take the payment into your own Gloam balance first, or use
+          an escrow. Don&apos;t treat a passing check as settlement.
+        </li>
+        <li>
+          To accept a payment, wait until it shows as secured in your own
+          balance.
+        </li>
+      </ul>
 
       <h2>What each one shows and hides</h2>
       <div className="overflow-x-auto">
@@ -112,7 +148,7 @@ export default function DocsProofsPage() {
             </tr>
             <tr>
               <td>Payroll total</td>
-              <td>The asset, the run&apos;s total, how many people were paid, and when the payments landed</td>
+              <td>The asset, the run&apos;s total, how many payments, and when the payments landed</td>
               <td>What each person got, their names and addresses, your balance</td>
             </tr>
           </tbody>
@@ -169,13 +205,15 @@ export default function DocsProofsPage() {
       <ul>
         <li>
           <strong>Mainnet and testnet use different keys.</strong> On mainnet,
-          proofs use the final keys from the production ceremony, which closed
+          {PQ_MAINNET ? " these proofs" : " proofs"} use the final keys from the production ceremony, which closed
           on 17 October with 13 contributors, and so do Base Sepolia and
           Ethereum Sepolia. On the Robinhood Chain and Tempo testnets they use
-          development keys and test funds. The code was
+          development keys and test funds.
+          {PQ_MAINNET && ` These are Groth16 proofs, checked off chain, and separate from the proofs the vaults check. ${MAINNET_PROOFS_SENTENCE}`}{" "}
+          The code was
           reviewed internally before launch, and Kann Audits reviewed the vault
           contracts (<Link href="/security">report, 1 November 2026</Link>) and found no Critical, High or Medium
-          issues. The circuits were not part of that review.
+          issues. The circuits were not part of that review{PQ_MAINNET ? ", nor were the post-quantum verifiers" : ""}.
           See the <Link href="/docs/production">production gate</Link>.
         </li>
         <li>

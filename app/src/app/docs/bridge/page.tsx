@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
+import { ARC_ENABLED } from "@/lib/arc";
+import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
-import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, EXPENSIVE_ROUTE_MIN_USD, EXPENSIVE_ROUTE_SHARE } from "@/lib/bridge";
+import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, ETHEREUM_PRIVATE_MIN_USD, EXPENSIVE_ROUTE_MIN_USD, EXPENSIVE_ROUTE_SHARE } from "@/lib/bridge";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 
 export const metadata: Metadata = {
@@ -17,16 +19,20 @@ const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 
 /** "a, b and c" */
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+/** "a, b or c" */
+const listedOr = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`);
 
 /** What the bridge lands as on each chain that has one. */
 const LANDS = listed([
   "USDG on Robinhood Chain",
   `USDC on Tempo, Base${ELYSIUM_ENABLED ? ", Ethereum and Elysium" : " and Ethereum"}`,
   ...(BNB_ENABLED ? ["USDT on BNB Chain"] : []),
+  ...(ARC_ENABLED ? ["USDC on Arc"] : []),
+  ...(ARBITRUM_ENABLED ? ["USDC on Arbitrum One"] : []),
 ]);
 
 /** Where a cash out can leave for another chain (lib/cashOutCrossChain CROSS_CHAIN_SOURCES). */
-const XCHAIN_FROM = BNB_ENABLED ? "Robinhood Chain, Base, Ethereum or BNB Chain" : "Robinhood Chain, Base or Ethereum";
+const XCHAIN_FROM = listedOr(["Robinhood Chain", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : []), ...(ELYSIUM_ENABLED ? ["Elysium (USDC)"] : []), ...(ARC_ENABLED ? ["Arc"] : []), ...(ARBITRUM_ENABLED ? ["Arbitrum One (USDC, USDT0)"] : [])]);
 
 export default function DocsBridgePage() {
   return (
@@ -48,6 +54,11 @@ export default function DocsBridgePage() {
         Relay makes the private deposit for you when the money arrives. If that
         can&apos;t happen, Relay sends it to your wallet on the destination chain
         instead, and you add it privately from there.
+      </p>
+      <p>
+        Landing straight in your private balance on Ethereum starts at{" "}
+        {ETHEREUM_PRIVATE_MIN_USD} of the stablecoin: the deposit costs about $2
+        in Ethereum gas. On the other networks it costs cents.
       </p>
 
       <h2 id="deposit-address">Bitcoin, Tron and exchanges</h2>
@@ -98,7 +109,7 @@ export default function DocsBridgePage() {
       <p>
         It works the other way too. On {XCHAIN_FROM}, a cash out can land as
         USDC on Base, Ethereum, Arbitrum or Solana, as USDT or USDC on BNB
-        Chain, or as USDC or USDG on X Layer, in one step, on any chain but
+        Chain{ARC_ENABLED ? ", as USDC on Arc" : ""}, or as USDC or USDG on X Layer, in one step, on any chain but
         the one it leaves. Under <strong>Lands on</strong>,
         pick the chain, then the address there. The vault pays a one-time Relay
         address for exactly the amount after the {CASH_OUT_FEE_PERCENT} cash-out

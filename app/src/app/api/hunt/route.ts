@@ -9,6 +9,8 @@ const MAX_BODY = 1_000;
 /** Answers per IP: a few a minute, and a cap per day, so the answer can't be found by trying words. */
 const ANSWERS_PER_MINUTE = 8;
 const ANSWERS_PER_DAY = 60;
+/** Visits counted per IP a minute (the hidden page reports its own, lib/hunt "page"). */
+const VISITS_PER_MINUTE = 20;
 
 const NO_STORE = { "Cache-Control": "no-store" };
 
@@ -25,7 +27,9 @@ function tooMany(retryAfterSec: number) {
 
 /**
  * The hidden page's answer check (lib/hunt): `{ answer }` is checked on the
- * server and, when it is right, the next clue comes back. 404 while the hunt is off.
+ * server and, when it is right, the next clue comes back. `{ visit: <path> }`
+ * counts a visit to the hidden page (built ahead, so it can't count its own);
+ * any other path is a 404 and counts nothing. 404 while the hunt is off.
  */
 export async function POST(req: Request) {
   if (!huntPagePath()) return notFound();
@@ -39,7 +43,13 @@ export async function POST(req: Request) {
     /* handled below */
   }
   if (!parsed || typeof parsed !== "object") return NextResponse.json({ ok: false, error: { message: "Bad request." } }, { status: 400, headers: NO_STORE });
-  const body = parsed as { answer?: unknown };
+  const body = parsed as { answer?: unknown; visit?: unknown };
+
+  if (body.visit !== undefined) {
+    if (typeof body.visit !== "string" || body.visit !== huntPagePath()) return notFound();
+    if ((await hitRateLimit(ip, "hunt-visit", VISITS_PER_MINUTE)).allowed) await countHuntStep("page", huntSubject("ip", ip));
+    return NextResponse.json({ ok: true, data: {} }, { headers: NO_STORE });
+  }
 
   if (typeof body.answer !== "string" || !body.answer.trim() || body.answer.length > HUNT_INPUT_MAX) {
     return NextResponse.json({ ok: false, error: { message: "Type an answer first." } }, { status: 400, headers: NO_STORE });

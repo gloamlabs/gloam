@@ -50,11 +50,12 @@ import {
   starknetAsset,
   starknetClaimFromLink,
   starknetClaimLinkUrl,
-  starknetClaimSeed,
+  starknetClaimAccountSeed,
   starknetEndpoints,
   starknetEvmSignatureBytes,
   starknetExplorerTx,
   starknetHkdf,
+  starknetNewClaimSeed,
   starknetSeedFromWalletSignature,
   type StarknetAsset,
   type StarknetClaim,
@@ -587,6 +588,9 @@ function checkAmount(amount: bigint, what = "amount"): bigint {
 
 function checkTarget(v: string, what: string): string {
   if (!isStarknetAddress(v)) throw new Error(`\`${what}\` is not a Starknet address.`);
+  // A Starknet address is a hash below 2^251: one that fits in 20 bytes is an EVM address, never anyone's
+  // account on Starknet, and money sent there can't be moved again.
+  if (BigInt(v) < 1n << 160n) throw new Error(`\`${what}\` is an EVM address, not a Starknet address. Nothing was sent: money sent to it on Starknet could never be moved.`);
   return num.toHex(BigInt(v));
 }
 
@@ -1123,8 +1127,9 @@ export async function makeStarknetClaimLink(
     await needOpen(account, token);
     await needPrivate(account, token, amount + 3n * fee);
     const secret = newStarknetClaimSecret();
-    const seed = await starknetClaimSeed(secret);
-    const claim: StarknetClaim = { network: account.network, token: STARKNET_ASSETS[account.network].findIndex((t) => sameStarknetAddress(t.address, token.address)), amount, secret };
+    // version 1 until STARKNET_CLAIM_WRITES_V3 is on (starknetInfo)
+    const { seed, tag } = await starknetNewClaimSeed(secret, account.network);
+    const claim: StarknetClaim = { network: account.network, token: STARKNET_ASSETS[account.network].findIndex((t) => sameStarknetAddress(t.address, token.address)), amount, secret, ...tag };
     const url = starknetClaimLinkUrl(claim, s.opts.baseUrl);
     secret.fill(0);
     let link: GloamStarknetAccount;
@@ -1155,7 +1160,7 @@ export async function makeStarknetClaimLink(
 async function linkAccount(link: string, opts: StarknetOptions): Promise<{ claim: StarknetClaim; account: GloamStarknetAccount }> {
   const claim = starknetClaimFromLink(link);
   if (!claim) throw new StarknetError("bad_link", "That isn't a Starknet claim link (it may be cut short or mistyped).");
-  const seed = await starknetClaimSeed(claim.secret);
+  const seed = await starknetClaimAccountSeed(claim);
   try {
     return { claim, account: await openStarknetAccount({ ...opts, network: claim.network, seed }) };
   } finally {

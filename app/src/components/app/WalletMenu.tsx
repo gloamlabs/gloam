@@ -13,7 +13,8 @@ import {
   useWriteContract,
 } from "wagmi";
 import { exitDemo, useAppAccount } from "@/lib/demo";
-import { ensureRhTestnetWallet, ensureWalletOnChain, shortAddress } from "@/lib/chain";
+import { shortAddress } from "@/lib/chain";
+import { ensureRhTestnetWallet, ensureWalletOnChain } from "@/lib/walletChain";
 import { allNetworks, networkName, type GloamChainId } from "@/lib/networks";
 import { ORIGIN_CHAINS } from "@/lib/originChains";
 import {
@@ -26,13 +27,20 @@ import {
   tempoStableSymbol,
 } from "@/lib/feeSponsor";
 import { isTempoWallet, preloadTempoWallet } from "@/lib/tempoWallet";
-import { WALLETCONNECT_ID, prefersWalletConnect } from "@/lib/walletConnect";
+import { WALLETCONNECT_ENABLED, WALLETCONNECT_ID, hasBrowserWallet, prefersWalletConnect } from "@/lib/walletConnect";
+import { chooseBrowserWallet, settleBrowserPick, useBrowserWallets } from "@/lib/browserWallets";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS } from "@/lib/embeddedWallet";
 import { walletDeclined } from "@/lib/walletErrors";
 import { embeddedAvailability, onEmbeddedAvailability, openEmbeddedSheet, signOutEmbedded } from "@/lib/turnkeyBridge";
 import { forgetClaim } from "@/lib/claimLinkStore";
 import { useNetwork } from "./NetworkProvider";
-import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { NetworkSelector } from "./NetworkSelector";
+import { TokenLogo } from "./TokenLogo";
+import type { ChainFamily } from "@/lib/networks";
+import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
+import { shortStark, useStarknet } from "./StarknetAccount";
+import { STELLAR_NAME } from "@/lib/stellarPrivate/deployment";
+import { shortStellar, useStellar } from "./StellarAccount";
 import { SolanaWalletMenu } from "./SolanaWalletMenu";
 import { ExitGlyph, GearGlyph, GridGlyph, SendGlyph } from "./MenuGlyphs";
 import { shortSol } from "./SolanaAccount";
@@ -42,6 +50,9 @@ import { TurnkeyHeaderSignIn } from "./TurnkeyHeaderSignIn";
 
 // The wallet-app sheet (and its animation library) loads the first time it opens, not with every app page.
 const WalletConnectSheet = dynamic(() => import("./WalletConnectSheet").then((m) => m.WalletConnectSheet), { ssr: false });
+// Several wallet extensions in this browser: the one to connect (lib/browserWallets).
+const StarknetExtensions = dynamic(() => import("./StarknetExtensions").then((m) => m.StarknetExtensions), { ssr: false });
+const BrowserWalletSheet = dynamic(() => import("./BrowserWalletSheet").then((m) => m.BrowserWalletSheet), { ssr: false });
 
 /**
  * Where the wallet control sits, which sets its shape:
@@ -81,12 +92,37 @@ function walletChainName(id: number): string {
  * The wallet control. While Solana is the network picked it is Solana's
  * (SolanaWalletMenu): the EVM wallet stays connected underneath, untouched.
  */
-export function WalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
-  const { solana } = useNetwork();
-  return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} />;
+export function WalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
+  const { solana, starknet, stellar } = useNetwork();
+  const sn = useStarknet();
+  const st = useStellar();
+  if (starknet && sn?.native) return (
+    <button type="button" onClick={sn.close} disabled={!!sn.task}
+      className="btn btn-quiet btn-sm max-w-full" title={sn.native.address}
+      aria-label={`Disconnect ${sn.native.wallet.name} · ${shortStark(sn.native.address)}`}>
+      Disconnect
+      <span className="min-w-0 truncate [.gl-mobilebar_&]:hidden">{sn.native.wallet.name}</span>
+    </button>
+  );
+  // Opened with a Stellar wallet and nothing else connected: that is the wallet to leave.
+  if (stellar && st?.wallet?.freighter) return (
+    <button type="button" onClick={st.close} disabled={!!st.task}
+      className="btn btn-quiet btn-sm max-w-full" title={st.wallet.address}
+      aria-label={`Disconnect Freighter · ${shortStellar(st.wallet.address)}`}>
+      Disconnect
+      <span className="min-w-0 truncate [.gl-mobilebar_&]:hidden">Freighter</span>
+    </button>
+  );
+  return solana ? <SolanaWalletMenu variant={variant} /> : <EvmWalletMenu variant={variant} withNetwork={withNetwork} />;
 }
 
-function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
+/**
+ * `withNetwork` (Home): the account control holds the network too. Its mark
+ * carries the network's logo and its menu the network list, as the page has
+ * no network switch of its own. On its own it is for the wallet a payment
+ * comes from while another one is open (StellarBringIn).
+ */
+export function EvmWalletMenu({ variant, withNetwork = false }: { variant?: WalletMenuVariant; withNetwork?: boolean } = {}) {
   const { address, isConnected, isConnecting, chainId, demo, connector } =
     useAppAccount();
   const { connect, connectors, isPending, error, variables, reset } = useConnect();
@@ -102,7 +138,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
     forgetClaim();
     disconnect();
   };
-  const { network, starknet } = useNetwork();
+  const { network, starknet, stellar } = useNetwork();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
   // Gloam wallets: offered while the Turnkey kit can work on this page.
   const embeddedState = useSyncExternalStore(onEmbeddedAvailability, embeddedAvailability, () => "starting" as const);
@@ -115,6 +151,10 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
   // mounted from its first opening on, so it can animate out when it closes
   const [wcShown, setWcShown] = useState(false);
   const closeWc = useCallback(() => setWcOpen(false), []);
+  // EVM wallet extensions in this browser (EIP-6963); a choice when there are several
+  const browserWallets = useBrowserWallets();
+  const [pickOpen, setPickOpen] = useState(false);
+  const closePick = useCallback(() => setPickOpen(false), []);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
@@ -151,16 +191,57 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
       (c) => c.id !== EMBEDDED_CONNECTOR_ID && c.id !== WALLETCONNECT_ID && !isTempoWallet(c)
     ) ?? connectors[0];
   const wc = env.wc;
-  const canUseWallet = wc || Boolean(walletConnector);
-  // A browser wallet connects in place; with none here, a wallet app does.
-  function openWallet() {
-    if (wc) {
-      setWcShown(true);
-      setWcOpen(true);
-    }
-    else if (walletConnector) connect({ connector: walletConnector });
+  const offerStarknet = starknet && STARKNET_ENABLED && STARKNET_NETWORK !== "devnet";
+  const canUseWallet = offerStarknet || wc || Boolean(walletConnector);
+  function openWalletApp() {
+    setWcShown(true);
+    setWcOpen(true);
   }
-  const sheet = wc && wcShown ? <WalletConnectSheet open={wcOpen} onClose={closeWc} /> : null;
+  // A browser wallet connects in place; with several, the person picks one
+  // first; with none here, a wallet app does.
+  function openWallet() {
+    if (offerStarknet) setPickOpen(true);
+    else if (wc) openWalletApp();
+    else if (browserWallets.length > 1) setPickOpen(true);
+    else if (walletConnector) {
+      // one wallet announced: that one; none: window.ethereum, as before
+      settleBrowserPick();
+      connect({ connector: walletConnector });
+    }
+  }
+  function pickWallet(id: string) {
+    setPickOpen(false);
+    chooseBrowserWallet(id);
+    if (walletConnector) connect({ connector: walletConnector });
+  }
+  const sheet = (
+    <>
+      {wcShown && <WalletConnectSheet open={wcOpen} onClose={closeWc} />}
+      {pickOpen && (
+        <BrowserWalletSheet
+          starknet={offerStarknet ? <StarknetExtensions /> : undefined}
+          onInjected={offerStarknet && !browserWallets.length && walletConnector && hasBrowserWallet()
+            ? () => {
+                setPickOpen(false);
+                settleBrowserPick();
+                connect({ connector: walletConnector });
+              }
+            : undefined}
+          wallets={browserWallets}
+          onPick={pickWallet}
+          onUseApp={
+            WALLETCONNECT_ENABLED
+              ? () => {
+                  setPickOpen(false);
+                  openWalletApp();
+                }
+              : undefined
+          }
+          onClose={closePick}
+        />
+      )}
+    </>
+  );
   // Passkey sign-in (Tempo Wallet) is offered on Tempo testnet, where it lives,
   // unless Gloam wallets are on: they sign in with a passkey on every network.
   const passkeyConnector =
@@ -210,11 +291,12 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
   const compact = v === "compact";
   const sidebar = v === "sidebar";
   // Primary pill sizing per placement. Inline stands in for a form's submit
-  // button, so it matches that height.
+  // button, so it matches that height. The sidebar's sits under 40px nav rows,
+  // so it stays small instead of being the loudest thing on the page.
   const primary = compact
     ? "btn btn-ink btn-sm"
     : sidebar
-      ? "btn btn-ink btn-block"
+      ? "btn btn-ink btn-sm btn-block"
       : "btn btn-ink btn-lg btn-block";
 
   if (!mounted) {
@@ -229,9 +311,9 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
               ? "h-9 w-[92px]"
               : variant
                 ? sidebar
-                  ? "h-11 w-full"
+                  ? "h-9 w-full"
                   : "h-12 w-full"
-                : "h-12 w-full [.gl-sidebar_&]:h-11 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]"
+                : "h-12 w-full [.gl-sidebar_&]:h-9 [.gl-mobilebar_&]:h-9 [.gl-mobilebar_&]:w-[92px]"
           }`}
         />
       </div>
@@ -241,12 +323,14 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
   if (!isConnected || !address) {
     const connecting = isPending || isConnecting;
 
-    // Gloam wallets: email or passkey on every network, a browser wallet beside it.
+    // Gloam wallets: one Sign in. Its sheet offers email, Google, Apple or a
+    // passkey, and a browser wallet under them, so there is no second button
+    // beside it (a review, 7 Dec 2026: "isn't the sign in bringing both flows").
     if (offerEmbedded) {
       const plainConnect = (
         <button type="button" onClick={openWallet} disabled={!canUseWallet || connecting} className={primary}>
           {!compact && <WalletGlyph />}
-          {connecting ? "Connecting…" : compact ? "Connect" : "Connect wallet"}
+          {connecting ? "Connecting…" : "Connect wallet"}
         </button>
       );
       return (
@@ -265,18 +349,8 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
             }`}
             fallback={plainConnect}
             onUseWallet={canUseWallet ? openWallet : undefined}
-            walletLabel={wc ? "Use a wallet app" : "Use a browser wallet"}
+            walletLabel={offerStarknet ? "Use a Starknet or browser wallet" : wc ? "Use a wallet app" : "Use a browser wallet"}
           />
-          <button
-            type="button"
-            onClick={openWallet}
-            disabled={!canUseWallet || connecting}
-            className={`text-[13px] text-mute transition-colors hover:text-foreground disabled:opacity-60 ${
-              compact ? "h-9 px-1" : "h-9 w-full rounded-full hover:bg-surface"
-            }`}
-          >
-            {connecting ? "Connecting…" : compact ? "Use a wallet" : wc ? "Use a wallet app" : "Use a browser wallet"}
-          </button>
           {v === "inline" && (
             <p className="mt-1 text-center text-[12px] leading-snug text-mute">
               Sign in with your email or a passkey. No seed phrase.
@@ -353,7 +427,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
     }
 
     return (
-      <div ref={root} className={compact ? "relative inline-flex" : undefined}>
+      <div ref={root} className={compact ? "relative inline-flex min-w-0" : undefined}>
         <button
           type="button"
           onClick={openWallet}
@@ -361,7 +435,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           className={primary}
         >
           {!compact && <WalletGlyph />}
-          {connecting ? "Connecting…" : compact ? "Connect" : "Connect wallet"}
+          {connecting ? "Connecting…" : "Connect wallet"}
         </button>
         {error && !compact && (
           <p className="mt-2 text-[12px] leading-snug text-danger">
@@ -372,7 +446,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
         {error && compact && (
           <div
             role="alert"
-            className="absolute right-0 top-full z-50 mt-2 flex w-[min(300px,calc(100vw-2rem))] items-start gap-1 rounded-[14px] border border-line bg-panel py-2 pl-3.5 pr-1 shadow-pop"
+            className="gl-wallet-popover absolute right-0 top-full z-50 mt-2 flex w-[min(300px,calc(100vw-2rem))] items-start gap-1 rounded-[14px] border border-line bg-panel py-2 pl-3.5 pr-1 shadow-pop"
           >
             <p className="min-w-0 flex-1 py-1 text-[12.5px] leading-snug text-danger">{connectErrorText(error)}</p>
             <button
@@ -392,10 +466,10 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
     );
   }
 
-  // On Starknet the wallet's own chain doesn't matter: it only opens the private account there.
-  const wrong = !starknet && chainId !== network.chainId;
-  const shownOn = starknet ? STARKNET_LABEL : network.label;
-  const shownOnFull = starknet ? STARKNET_LABEL_FULL : `${network.label}${network.testnet ? " testnet" : " mainnet"}`;
+  // On Starknet and Stellar the wallet's own chain doesn't matter: it only opens the private account there.
+  const wrong = !starknet && !stellar && chainId !== network.chainId;
+  const shownOn = starknet ? STARKNET_LABEL : stellar ? STELLAR_NAME : network.label;
+  const shownOnFull = starknet ? STARKNET_LABEL_FULL : stellar ? STELLAR_NAME : `${network.label}${network.testnet ? " testnet" : " mainnet"}`;
 
   // A passkey (Tempo Wallet) account cannot move to Robinhood Chain: offer a
   // browser wallet there instead of a network switch that cannot succeed.
@@ -422,9 +496,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           {!compact && <WalletGlyph />}
           {busy || isPending
             ? "Connecting…"
-            : compact
-              ? "Connect"
-              : "Connect a wallet"}
+            : "Connect wallet"}
         </button>
         {!compact && (
           <p className="mt-1 text-[12px] leading-snug text-mute">
@@ -478,18 +550,21 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
   }
 
   return (
-    <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex"}`}>
+    <div ref={root} className={`relative ${sidebar ? "w-full" : "inline-flex min-w-0"}`}>
       {sidebar ? (
         <button
           type="button"
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`flex min-h-[52px] w-full items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors hover:bg-surface ${
+          aria-label={withNetwork ? `Account: ${shortAddress(address)} on ${shownOnFull}` : undefined}
+          className={`flex min-h-[52px] w-full cursor-pointer items-center gap-3 rounded-[14px] px-2 py-2 text-left transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
             open ? "bg-surface" : ""
           }`}
         >
-          <AddressSeal address={address} size={34} />
+          <NetworkBadge show={withNetwork && !starknet && !stellar} family={network.family} label={network.label}>
+            <AddressSeal address={address} size={34} />
+          </NetworkBadge>
           <span className="min-w-0 flex-1">
             <span className="tnum block truncate text-[14px] font-medium leading-tight text-foreground">
               {shortAddress(address)}
@@ -506,12 +581,15 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           onClick={() => setOpen((x) => !x)}
           aria-expanded={open}
           aria-haspopup="menu"
-          className={`inline-flex h-10 items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong ${
+          aria-label={withNetwork ? `Account: ${shortAddress(address)} on ${shownOnFull}` : undefined}
+          className={`gl-wallet-trigger inline-flex h-10 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-full border bg-panel pl-1 pr-3 text-foreground transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/50 ${
             open ? "border-line-strong" : "border-line"
           }`}
         >
-          <AddressSeal address={address} size={32} />
-          <span className="tnum whitespace-nowrap text-[13px] font-medium">
+          <NetworkBadge show={withNetwork && !starknet && !stellar} family={network.family} label={network.label}>
+            <AddressSeal address={address} size={32} />
+          </NetworkBadge>
+          <span className="gl-wallet-address tnum min-w-0 truncate text-[13px] font-medium">
             {shortAddress(address)}
           </span>
           <ChevronGlyph
@@ -524,10 +602,10 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
         <div
           role="menu"
           aria-label="Wallet"
-          className={`absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${
+          className={`gl-wallet-popover absolute z-50 rounded-[18px] border border-line bg-panel p-1.5 shadow-pop ${
             sidebar
-              ? "bottom-0 left-full ml-5 w-[288px]"
-              : "right-0 top-full mt-2 w-[288px] max-w-[calc(100vw-32px)]"
+              ? "bottom-0 left-full ml-5 max-h-[calc(100dvh-24px)] w-[288px] overflow-y-auto"
+              : "right-0 top-full mt-2 max-h-[calc(100dvh-5rem)] w-[288px] max-w-[calc(100vw-32px)] overflow-y-auto"
           }`}
         >
           <div className="flex items-center gap-3 px-2.5 pb-3 pt-2.5">
@@ -550,8 +628,13 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
               {copied ? <CheckGlyph /> : <CopyGlyph />}
             </button>
           </div>
+          {withNetwork && !starknet && !stellar && (
+            <div className="px-1 pb-2">
+              <NetworkSelector inline />
+            </div>
+          )}
           {embedded && <GloamSolanaRow />}
-          {!starknet && isTempoFeeChain(network.chainId) && !demo && (
+          {!starknet && !stellar && isTempoFeeChain(network.chainId) && !demo && (
             <TempoFeeRow
               address={address as Address}
               passkey={isTempoWallet(connector)}
@@ -561,7 +644,7 @@ function EvmWalletMenu({ variant }: { variant?: WalletMenuVariant } = {}) {
           <div className="mx-1 h-px bg-line" />
           <div className="py-1">
             <MenuLink href="/app" onClick={() => setOpen(false)} icon={<GridGlyph />}>
-              Portfolio
+              Home
             </MenuLink>
             {embedded && (
               <button
@@ -782,6 +865,19 @@ function MenuLink({
       <span className="text-mute">{icon}</span>
       {children}
     </Link>
+  );
+}
+
+/** The account mark with the network's logo at its corner, when the account control holds the network. */
+function NetworkBadge({ show, family, label, children }: { show: boolean; family: ChainFamily; label: string; children: ReactNode }) {
+  if (!show) return <>{children}</>;
+  return (
+    <span className="relative inline-flex shrink-0">
+      {children}
+      <span className="absolute -bottom-0.5 -right-0.5 rounded-full ring-2 ring-panel">
+        <TokenLogo id={family} symbol={label} size={14} network />
+      </span>
+    </span>
   );
 }
 

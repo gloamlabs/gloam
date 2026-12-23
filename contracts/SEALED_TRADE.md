@@ -2,7 +2,7 @@
 
 > **Do not re-enable sealed swap (ZK-1, 2026-10-11).** H1 is not the only blocker. The rate check `amountOut * rateOut === amountSwap * rateIn` wraps the BN254 field, and the 128-bit rate caps do NOT stop it: on an oracle-bound pair the caller picks the absolute rates, so 1 wei of assetIn mints about 2.57e38 units of assetOut and drains real deposits. Proven end to end in `test/auditzk/SealedSwapRateWrap.t.sol`. Before any re-enable:
 >
-> - amount bits + rate bits must be <= 252, for example 96-bit rates, checked in both the circuit and the contract;
+> - amount bits + rate bits must be <= 252, for example 96-bit rates, checked in both the circuit and the contract (the circuit source holds rates to 96 bits since 17 December 2026; the contract still accepts uint128 rates);
 > - one side of an oracle-bound rate must be a fixed scale (for example `rateOut == 1e18`).
 >
 > The shipped `sealed_swap` zkey and `src/verifiers/SealedSwapVerifier.sol` are stale vs the circuit source (ZK review I-1), so they carry none of the hardening below. The verifier that matches them is deployed on Robinhood Chain testnet, unwired: `SealedSwapIVerifier` `0x9D866ca3b981585D5E6B138E4411C804c4d6C198` (Groth16 `0xa06461Ec…2B89`). It accepts the ZK-1 proof. Do not wire it to any pool.
@@ -19,7 +19,7 @@ Swap without broadcasting **full size** as free public signal. Settlement still 
 
 ## v0 circuit (fixed rate)
 
-File: `circuits/sealedSwap/sealedSwap.circom` (6,649 constraints in the shipped build; the current source compiles to 7,036)
+File: `circuits/sealedSwap/sealedSwap.circom` (6,649 constraints in the shipped build; the current source compiles to 6,976)
 
 **Public (9):**  
 `root, nullifier, newCommitmentOut, newCommitmentChange, assetIn, assetOut, amountOutMin, rateIn, rateOut`
@@ -35,7 +35,7 @@ spend note secrets, `amountIn`, `amountSwap`, `amountOut`, change, Merkle path
 - `amountOut >= amountOutMin`
 - Poseidon commitments for out + change notes
 
-The source also carries audit fixes (`secret != 0` on all three notes, 128-bit range checks on amounts, rates and `amountOutMin`). They take effect only after a recompile, a new ceremony and a verifier deploy. The 128-bit rate checks do not close the product wrap (ZK-1, see the note at the top), and the circuit comment that says they do is wrong.
+The source also carries audit fixes (`secret != 0` on all three notes, 128-bit range checks on amounts and `amountOutMin`). Since 17 December 2026 it also holds `rateIn` and `rateOut` to 96 bits, so each rate product stays below 2^224 and cannot wrap the field (the circuit side of ZK-1), and it refuses a zero rate, a zero `amountSwap` and `assetIn == assetOut`. Before that, a zero `rateOut` with nothing swapped let any `amountOut` through (reported by GodwinXbt with the wrap witness). The earlier circuit comment that said 128-bit rates closed the wrap was wrong and is corrected. None of this takes effect until a recompile, a new ceremony and a verifier deploy. `circuits/scripts/test-sealed-swap.mjs` compiles the source and checks an honest witness passes and both reported witnesses, and the other cheats, are refused.
 
 **App witness builder:** `app/src/lib/proverSealedSwap.ts` (`buildSealedSwapWitness`)  
 **Browser prove:** `proveSealedSwapInBrowser` in `app/src/lib/proveClient.ts`  
@@ -64,7 +64,7 @@ forge script script/archive/SeedVaultInventory.s.sol \
 ## Next engineering steps
 
 1. Pick and build the H1 solvency design (see `audit/H1-SWAP-SOLVENCY.md`), then get it audited
-2. Fix ZK-1 in the circuit and the contract (rate bits so amount + rate <= 252, fixed scale on one oracle side), recompile `sealedSwap`, run a new ceremony, regenerate and deploy the verifier, and flip `test/auditzk/SealedSwapRateWrap.t.sol` to expect a revert
+2. Fix ZK-1 in the contract (hold rates to the circuit's 96 bits and refuse a zero rate or `assetIn == assetOut`, fixed scale on one oracle side; the circuit source has its side), recompile `sealedSwap`, run a new ceremony, regenerate and deploy the verifier, flip `test/auditzk/SealedSwapRateWrap.t.sol` to expect a revert, and have the circuit and contract reviewed from outside
 3. Oracle-bound pricing is built and tested (`OracleRates`, including the F-1 decimals fix); enable per pair through the timelock
 4. Production multi-party ceremony keys (see `PRODUCTION.md`)
 5. Run / automate inventory seed if the chosen design needs it

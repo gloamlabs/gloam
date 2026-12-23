@@ -3,7 +3,7 @@ import { num, type Call } from "starknet";
 import { readCappedBody } from "@/lib/cspReport";
 import { STARKNET_ENABLED, sameStarknetAddress, starknetCashOutSolana } from "@/lib/starknetPrivacy/config";
 import { CCTP_SOURCES, starknetCctp, validAttestation } from "@/lib/starknetPrivacy/cctp";
-import { cctpFastFees, cctpReceiveRate, cctpReceiveSend, cctpSettings, starknetCctpChains } from "@/lib/starknetPrivacy/cctpServer";
+import { cctpFastFees, cctpReceiveRate, cctpReceiveSend, cctpReceiveUnrate, cctpSettings, starknetCctpChains } from "@/lib/starknetPrivacy/cctpServer";
 import { CCTP_DESTINATIONS } from "@/lib/starknetPrivacy/cctpOut";
 import { cctpOutFees } from "@/lib/starknetPrivacy/cctpOutServer";
 import { relayKeys, relayMoves, serverConfig, starknetRelayAttempt, starknetUpstream } from "@/lib/starknetPrivacy/server";
@@ -98,6 +98,8 @@ export async function POST(req: Request) {
   if (attempt === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
 
   const token = cfg.tokens.find((t) => sameStarknetAddress(t.address, cctp.usdc));
+  // Counted under the relay's lock, once per transfer brought in; given back if the send fails (cctpReceiveSend).
+  let countedAt = 0;
   const out = await cctpReceiveSend({
     message,
     attestation,
@@ -106,7 +108,8 @@ export async function POST(req: Request) {
     cctp,
     relay: keys.address,
     chain: starknetCctpChains.make(starknetUpstream(cfg), keys),
-    rate: () => cctpReceiveRate(req, cctpSettings(cfg.network, token?.decimals ?? 6), cfg.network),
+    rate: () => cctpReceiveRate(req, cctpSettings(cfg.network, token?.decimals ?? 6), cfg.network, (countedAt = Date.now())),
+    unrate: () => cctpReceiveUnrate(req, countedAt),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
   return NextResponse.json(

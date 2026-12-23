@@ -11,7 +11,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="November 23, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 23, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -73,7 +73,9 @@ export default function PrivacyPage() {
       <p>
         Your browser talks to each network&apos;s RPC nodes and explorers
         directly. They see your IP address and the addresses you look up, under
-        their own policies. On the {rpcProxyNetworkNames()} mainnets, if the
+        their own policies. If your wallet has nothing to add on the network
+        you picked, or is on another one, the app also looks up its balance on
+        the other networks Gloam runs on, to show you money you have there. On the {rpcProxyNetworkNames()} mainnets, if the
         network&apos;s RPC does not answer your browser, the app sends those
         reads (balances, your wallet&apos;s history) through our server
         instead, which passes them on to that network&apos;s RPC. Our server
@@ -101,16 +103,23 @@ export default function PrivacyPage() {
         may also post the events to a private team chat.
       </p>
       <p>
-        <strong>Claim-link counts.</strong>{" "}To see whether payment links
-        reach people, the app adds 1 to one of four daily totals: a claim link
-        was made (once its payment lands), a claim link was opened in Gloam, a
-        claim link was claimed, and someone who claimed a link made their own
-        first payment. The request carries only which of the four it is, and
+        <strong>Claim-link and Add funds counts.</strong>{" "}To see whether
+        payment links reach people, and where people stop when they add money,
+        the app adds 1 to one of eight daily totals. Four are about claim
+        links: a claim link was made (once its payment lands), a claim link was
+        opened in Gloam, a claim link was claimed, and someone who claimed a
+        link made their own first payment. Four are about Add funds: it was
+        opened with a wallet connected, that wallet had nothing to add, Add was
+        pressed, and the money landed in the private balance. Each of those
+        four counts at most once a day in your browser. The request carries
+        only which of the eight it is, and
         whether it happened on mainnet or a testnet. It has
         no cookie or ID, and nothing about the link, the amount, the people
-        involved or your wallet, and our server keeps no IP address or browser
-        details with it. Your browser remembers on its own which links it
-        already counted, so the same one is not counted twice. Because these
+        involved or which wallet it was, and our server keeps
+        no IP address or browser
+        details with it. Your browser remembers on its own which links, and
+        which Add funds steps today, it already counted, so the same one is not
+        counted twice. Because these
         totals cannot say who did what, they run whether or not you accept the
         cookie banner. We keep the daily totals for about 13 months.
       </p>
@@ -135,6 +144,23 @@ export default function PrivacyPage() {
         the cookie banner. Your browser remembers what it already sent today.
         We keep the daily counters for 35 days and the others while the
         Services run.
+      </p>
+      <p>
+        <strong>What a payment was for (optional).</strong>{" "}After some
+        private payments the app asks what it was for. If you pick an answer,
+        it is sent a few minutes later and adds 1 to that answer&apos;s running
+        total, on mainnet or a testnet. The request carries only the answer and
+        which of the two it was: no wallet, amount, recipient or transaction. We keep no date, IP
+        address or browser details with it. Closing the question sends nothing.
+        Your browser or phone remembers when it last asked.
+      </p>
+      <p>
+        <strong>App and agent counts.</strong>{" "}When a private payment, cash
+        out or swap goes out through a Gloam relay, our server adds 1 to a
+        monthly total for where it came from: the Gloam app, a partner&apos;s
+        app, or an agent or script. Only the kind of move is
+        kept with it: no wallet, amount, transaction or day.
+        We keep the monthly totals for about 25 months.
       </p>
       <p>
         <strong>Vercel Web Analytics.</strong>{" "}Our hosting provider, Vercel,
@@ -217,9 +243,12 @@ export default function PrivacyPage() {
         Before a deposit, a trade or a cash out, we check the public wallet
         address involved against a copy of the US Treasury&apos;s OFAC list of
         sanctioned digital currency addresses. The check runs in your browser,
-        then again on our server and in the relay. We may also ask
-        Chainalysis&apos;s free sanctions API about the address. When that is
-        on, Chainalysis receives the address. On Tempo we also read the
+        then again on our server and in the relay. Our server also checks the
+        address with Chainalysis&apos;s public sanctions oracle on Ethereum. That
+        is a read-only call to an Ethereum RPC node, which sees the address;
+        nothing is written on chain, and the request doesn&apos;t go to
+        Chainalysis. We may also ask Chainalysis&apos;s sanctions API about the
+        address. When that is on, Chainalysis receives the address. On Tempo we also read the
         stablecoin issuer&apos;s transfer policy from the chain. We do not log
         the addresses we screen, and the answer is only allowed or blocked.
       </p>
@@ -346,7 +375,8 @@ export default function PrivacyPage() {
         few messages of each topic (first name and text) for about six hours,
         so follow-ups make sense. It keeps bug reports for the team: your
         Telegram user ID, username, first name, the topic, the text and a link
-        to the message (the latest 500 are kept). It keeps the text of the
+        to the message (the latest 500 are kept), and emails each one to the
+        team&apos;s inbox. It keeps the text of the
         questions it answered, without names, for about two days, and Anthropic
         turns them into a daily summary for the team. It keeps questions it
         handed to an admin (first name, topic, text and link) for about three
@@ -445,7 +475,59 @@ export default function PrivacyPage() {
         (npx @gloamtrade/mcp) runs on your own machine. Its keys, spending limits
         and encrypted notes stay there, and we never receive them.
       </p>
-      <h2>13. Messages you send us and email updates</h2>
+      <h2>13. The Gloam phone app</h2>
+      <p>
+        The Gloam app for iPhone and Android works like the website, with these
+        differences.
+      </p>
+      <p>
+        <strong>Signing in.</strong>{" "}You sign in with Apple, Google or your
+        email. Turnkey, the service Gloam wallets run on, makes your
+        wallet&apos;s key and keeps it in its secure hardware; it never reaches
+        the app or our servers. With Apple or Google, Turnkey receives the sign-in token
+        they issue, which holds your email address and an account ID from them.
+        Apple may also offer the app your name; the app does not keep it or send
+        it anywhere. With email, Turnkey sends the sign-in code to that address.
+      </p>
+      <p>
+        <strong>What stays on your phone.</strong>{" "}Your private balance&apos;s
+        notes and their secrets are made on the phone and kept there, locked
+        with a key held in the phone&apos;s Keychain (iPhone) or Keystore
+        (Android) that never leaves that phone. Proofs are made on the phone
+        too. Face ID, Touch ID and fingerprint checks are done by the phone:
+        the app only learns whether the check passed. The camera is used only
+        to scan QR codes; no picture is saved or sent. Payment notifications
+        are made on the phone when it sees money arrive, so no push service is
+        used and no notification token is sent to us.
+      </p>
+      <p>
+        <strong>What reaches our servers.</strong>{" "}Private sends and cash
+        outs go through the relay (section 6). Adding money and cashing out are
+        checked by sanctions screening (section 7). Bringing money in from another chain or cashing out to
+        another chain asks our server for a route, as described for Relay in
+        section 16. If you turned on a recovery backup on gloam.trade, the
+        phone adds the notes it makes to that same encrypted backup (section
+        8); the phone never turns a backup on by itself. The app also loads
+        token logos and the files it uses to make proofs from gloam.trade, and
+        none of these requests carry your address. The phone app sends none of
+        the usage counts in section 4.
+      </p>
+      <p>
+        <strong>App updates.</strong>{" "}When it opens, the app asks Expo, the
+        service that delivers its updates, whether a newer version is ready.
+        Expo sees your IP address, the app&apos;s version and your phone&apos;s
+        platform.
+      </p>
+      <p>
+        <strong>Deleting your account.</strong>{" "}In the app, open Settings and
+        tap Delete account. The app first checks that the account holds no
+        money, then deletes your account and wallet at Turnkey, deletes your
+        recovery backup from our servers, and clears the app&apos;s data on
+        that phone. Money already sent and anything recorded on a blockchain
+        cannot be deleted. You can also write to us from the email you signed
+        in with and we will delete it for you.
+      </p>
+      <h2>14. Messages you send us and email updates</h2>
       <p>
         If you write to us by email, on X or on Telegram, we keep your message
         and your contact details so we can reply.
@@ -463,14 +545,14 @@ export default function PrivacyPage() {
         <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>. The updates
         themselves are public at <Link href="/updates">gloam.trade/updates</Link>.
       </p>
-      <h2>14. How we use information</h2>
+      <h2>15. How we use information</h2>
       <p>
         To operate and improve the Services, secure systems, debug issues,
         understand aggregate usage, run the testers program, communicate about
         the product, and comply with law. We do not sell your personal
         information.
       </p>
-      <h2>15. Sharing and service providers</h2>
+      <h2>16. Sharing and service providers</h2>
       <p>
         These providers process data for us, each as described above:
       </p>
@@ -489,7 +571,7 @@ export default function PrivacyPage() {
         <li>Anthropic: writing Glim&apos;s answers and daily summary.</li>
         <li>Raeto: choosing which model writes Glim&apos;s answers in the group.</li>
         <li>Telegram: runs the group and delivers its messages to Glim.</li>
-        <li>Chainalysis: sanctions checks, when we turn them on.</li>
+        <li>Chainalysis: sanctions checks through its API, when we turn that on.</li>
         <li>
           The RPC nodes and explorers of each network Gloam runs on, on{" "}
           {liveMainnetNames()}, and Tempo&apos;s fee
@@ -506,8 +588,9 @@ export default function PrivacyPage() {
         {EMBEDDED_WALLETS && (
           <li>
             Turnkey, only when you sign in with your email or a passkey to use
-            a Gloam wallet. Turnkey receives your email address (it sends you
-            the sign-in code), your passkey&apos;s public key and name, the
+            a Gloam wallet, or with Apple, Google or your email in the phone
+            app (section 13). Turnkey receives your email address (it sends you
+            the sign-in code, or reads it from the Apple or Google sign-in), your passkey&apos;s public key and name, the
             account and wallet it makes for you and their addresses, every
             request your wallet signs (messages and transactions, with their
             chain) and the signatures it makes, which Gloam&apos;s Turnkey
@@ -522,48 +605,53 @@ export default function PrivacyPage() {
           relay passes encrypted messages between the page and your wallet app
           and sees your IP address. It does not start otherwise.
         </li>
+        <li>
+          Expo: delivers updates to the phone app (section 13). It sees your IP
+          address, the app&apos;s version and your phone&apos;s platform.
+        </li>
       </ul>
       <p>
         The wallet you connect is run by its maker under its own terms. We may
         also share data with professional advisors, or with authorities when
         the law requires it.
       </p>
-      <h2>16. Retention</h2>
+      <h2>17. Retention</h2>
       <p>
         We keep each kind of data for the time stated above. Where no time is
         stated, such as partner accounts and running totals, we keep it while
         the Services run. On-chain data persists for the life of the network.
       </p>
-      <h2>17. Security</h2>
+      <h2>18. Security</h2>
       <p>
         We use reasonable technical and organizational measures, but no method
         of transmission or storage is fully secure. You are responsible for
         securing your own devices and wallets.
       </p>
-      <h2>18. International transfers</h2>
+      <h2>19. International transfers</h2>
       <p>
         Services may be hosted in multiple regions. By using them, you
         understand information may be processed outside your country.
       </p>
-      <h2>19. Your choices</h2>
+      <h2>20. Your choices</h2>
       <p>
         You can disconnect your wallet, choose &ldquo;Essential only&rdquo; in
         the Cookie Policy, turn the relay off, turn recovery off (which deletes
-        your backup), and clear this site&apos;s data in your browser.
+        your backup), clear this site&apos;s data in your browser, and delete
+        your account in the phone app&apos;s Settings (section 13).
         Depending on your jurisdiction, you may have rights to access, correct,
         or delete personal data we hold off-chain. Contact us to exercise those
         rights. We cannot change or delete data on a blockchain.
       </p>
-      <h2>20. Children</h2>
+      <h2>21. Children</h2>
       <p>
         The Services are not directed to children under 18 (or the age of
         majority where you live). We do not knowingly collect their data.
       </p>
-      <h2>21. Changes</h2>
+      <h2>22. Changes</h2>
       <p>
         We may update this Policy by posting a new version with a revised date.
       </p>
-      <h2>22. Contact</h2>
+      <h2>23. Contact</h2>
       <p>
         Privacy questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>{" "}
         or{" "}

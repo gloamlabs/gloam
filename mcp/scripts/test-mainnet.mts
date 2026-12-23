@@ -81,7 +81,7 @@ test("networks: older testnets always; a mainnet or Base Sepolia only once the S
     assert.equal(n.ceremony, n.testnet && older ? "dev" : "production", `${n.key} proves with the right keys`);
     if (!n.testnet) {
       // Elysium opened with USDC only; HYPE joins once its deposit limit lands through the guard.
-      assert.equal(n.nativeShield, n.family !== "tempo" && n.family !== "elysium", `${n.key}: native deposits everywhere but Tempo and Elysium`);
+      assert.equal(n.nativeShield, n.family !== "tempo" && !(n.family === "elysium" && n.testnet), `${n.key}: native deposits everywhere but Tempo and Elysium testnet`);
       assert.notEqual(n.defaultAsset, "0x0000000000000000000000000000000000000000");
     }
   }
@@ -157,6 +157,27 @@ test("Robinhood Chain mainnet's newer assets: their symbols name them, and ETH s
   ]);
   const bare = resolveAgent("bot", { recipients: [PAYEE], assets: { ETH: { maxPerPayment: "1", maxPerDay: "2" } } }, "test");
   assert.equal(bare.assets[0]!.chainId, GLOAM_NETWORKS.robinhood.chainId, "a bare ETH stays the testnet's");
+});
+
+test("AI, ORBIO, PONS, CASHCAT and GRIFT delisted: a new deposit is refused, a held note still spends, moves and swaps out, never in", async () => {
+  const { RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO, RH_MAINNET_GRIFT, assertNotDelisted, assertDepositAllowed, isSwapSellOnly, isSwapTarget } = await import("@gloamtrade/sdk");
+  const { PRIVACY_STATUS } = await import("../src/data.js");
+  for (const asset of [RH_MAINNET_PONS, RH_MAINNET_CASHCAT, RH_MAINNET_AI, RH_MAINNET_ORBIO]) {
+    // gloam_execute_shield checks this first
+    assert.throws(() => assertNotDelisted(4663, asset), /no longer takes new deposits/);
+    // gloam_move_to_new_vault checks this one: a held note still moves, the new vault's live limit decides
+    assert.doesNotThrow(() => assertDepositAllowed(4663, asset, 1n));
+    // a held note still pays and cashes out under the limits (the symbols above still resolve)
+    assert.equal(checkSpend(resolveAgent("bot", { recipients: "any", assets: { [asset]: { maxPerPayment: "5", maxPerDay: "10", decimals: 18 } } }, "test"), spend({ asset, amountWei: 10n ** 18n }), [], NOW), null);
+    assert.equal(isSwapSellOnly(4663, asset) && !isSwapTarget(4663, asset), true, "gloam_swap_quote: out of it, never into it");
+  }
+  assert.doesNotThrow(() => assertNotDelisted(4663, RH_MAINNET_USDG));
+  // GRIFT never opened (nothing deposited, no router lists it): no deposit, no swap into it, and nothing offers it
+  assert.throws(() => assertNotDelisted(4663, RH_MAINNET_GRIFT), /no longer takes new deposits of GRIFT/);
+  assert.equal(isSwapSellOnly(4663, RH_MAINNET_GRIFT) && !isSwapTarget(4663, RH_MAINNET_GRIFT), true, "gloam_swap_quote: never into GRIFT");
+  assert.doesNotMatch(PRIVACY_STATUS.mainnetLimits, /GRIFT/);
+  assert.match(PRIVACY_STATUS.mainnetLimits, /no longer takes new deposits of AI, ORBIO, PONS or CASHCAT/);
+  assert.doesNotMatch(PRIVACY_STATUS.mainnetLimits, /USDG, GLOAM, PONS/);
 });
 
 test("naming a mainnet network in limits allows exactly that asset there", () => {

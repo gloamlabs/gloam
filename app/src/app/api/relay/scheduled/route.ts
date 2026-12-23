@@ -25,7 +25,7 @@ import {
 } from "@/lib/relay/scheduled";
 import { webhookUrlProblem } from "@/lib/relay/webhookUrl";
 import { scheduledStore, scheduledStoreReady } from "@/lib/relay/scheduledStore";
-import { RelayError, checkRateLimit, checkUnshieldForLater, networkForChain } from "@/lib/relay/server";
+import { RelayError, checkRateLimit, checkUnshieldForLater, networkForChain, vaultNetwork } from "@/lib/relay/server";
 import { bindScheduledJob } from "@/lib/partnerAttribution";
 
 export const runtime = "nodejs";
@@ -138,7 +138,8 @@ export async function POST(req: Request) {
     } else if (typeof window !== "string" || !Object.hasOwn(DELAY_WINDOWS, window)) {
       throw new RelayError("Pick within an hour, 6 hours or a day.");
     }
-    const net = networkForChain(body.chainId);
+    // `pool` names the old vault for a note left there after a move (lib/pqVaults)
+    const net = vaultNetwork(networkForChain(body.chainId), body.pool);
     // Before any count or dry run: this is the chain's rule, whatever the app says.
     if (dated && datedOff(net.chainId)) throw new RelayError(DATED_OFF_MESSAGE, 400, "dated_off");
     if (dated && !jobKeyReady()) throw new RelayError(DATED_KEY_OFF_MESSAGE, 503, "dated_no_key");
@@ -173,6 +174,7 @@ export async function POST(req: Request) {
       asset,
       to,
       amount: amount.toString(),
+      ...(net.pool ? { pool: net.pool } : {}),
       createdAt: now,
       sendAfter: dated ? drawSendOn(now, body.day as number) : drawSendAfter(now, window),
       status: "scheduled",
@@ -225,6 +227,8 @@ function refused(code: ReplaceRefusal) {
  * one while it is open. Taken only for the same spend, recipient, amount and
  * asset, while the job is still waiting untouched and more than a minute from
  * its send time, and only after the same checks and dry run as scheduling.
+ * A body without the job's nullifier is refused (mismatch) before the job's
+ * own budget is counted, so only the owner spends it.
  * The job keeps its id and send time; nothing new is created. Returns the job
  * as { id, sendAfter, to }; a refusal leaves the old proof in place.
  */
@@ -247,6 +251,11 @@ export async function PATCH(req: Request) {
     if (!before) return refused("not_found");
     if (before.status !== "scheduled" || before.attempts > 0 || before.maybeSent) return refused("not_live");
     if (before.sendAfter - Date.now() < REPROVE_MIN_LEAD_MS) return refused("too_late");
+    // The job's own budget is spent only by whoever holds its note: the spend's nullifier (never shown
+    // by any reply, and what DELETE takes as proof of owning the job) on the job's chain. Someone who
+    // knows only the id used to spend it with junk bodies and lock the owner out (17 December sweep).
+    const spend = typeof body.nullifier === "string" && NULLIFIER.test(body.nullifier) ? body.nullifier : null;
+    if (!spend || spend.toLowerCase() !== before.nullifier.toLowerCase() || net.chainId !== before.chainId) return refused("mismatch");
     if (!(await hitRateLimit(id, "cashout-later-reprove-job", REPROVE_PER_JOB, Date.now(), 3600)).allowed) {
       throw new RelayError("This cash out's proof was updated too many times. Wait a while.", 429, "rate_limit");
     }

@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
+import { countSentMove, relayClientOf } from "@/lib/relayClients";
 import { num, type Call } from "starknet";
 import { readCappedBody } from "@/lib/cspReport";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import {
   STARKNET_RELAY_LOW_STRK,
+  firstAddFreeFor,
+  firstAddRule,
   relayAmounts,
   relayKeys,
   relayMoves,
@@ -13,7 +16,9 @@ import {
   starknetRelayAttempt,
   starknetRelayChains,
   starknetRelayInfoRate,
+  starknetRelayClock,
   starknetRelayRate,
+  starknetRelayUnrate,
   starknetUpstream,
 } from "@/lib/starknetPrivacy/server";
 
@@ -36,7 +41,11 @@ const refuse = (status: number, code: string, message: string) => NextResponse.j
  * payment, a cash out: "off" on mainnet with no fee and no sponsored budget),
  * names its address (proven transactions pay it its fee inside the proof) and
  * the fee; its STRK is read at most every 20 seconds per instance, and each IP
- * may ask 60 times a minute. POST takes one call, checks it
+ * may ask 60 times a minute. `firstAddFree` says whether the free first add is
+ * on at all; with an x-gloam-account header naming a private account it also
+ * answers `firstAdd`: whether that account's next add is free (never a count of
+ * who had one). The account rides in the header, never the URL, so it stays
+ * out of request logs; ?account= is not read. POST takes one call, checks it
  * against lib/starknetPrivacy/relayPolicy and the chain (lib/starknetPrivacy/server
  * relaySend), counts it, and sends it; it answers with the transaction hash,
  * which the page then follows through /api/starknet/rpc.
@@ -54,6 +63,9 @@ export async function GET(req: Request) {
   const upstream = starknetUpstream(cfg);
   const strk = keys && STARKNET_ENABLED ? await relayStrkCached(upstream, keys.address) : null;
   const { fee, maxApprove } = relayAmounts(cfg);
+  const rule = firstAddRule(cfg);
+  const asked = req.headers.get("x-gloam-account");
+  const forAccount = asked && /^0x[0-9a-fA-F]{1,64}$/.test(asked) && rule.perDay > 0 ? await firstAddFreeFor(cfg, asked) : null;
   return NextResponse.json(
     {
       ok: true,
@@ -65,6 +77,8 @@ export async function GET(req: Request) {
       pool: cfg.pool,
       fee: Object.fromEntries(Object.entries(fee).map(([k, v]) => [k, v.toString()])),
       maxApprove: Object.fromEntries(Object.entries(maxApprove).map(([k, v]) => [k, v.toString()])),
+      firstAddFree: rule.perDay > 0,
+      ...(asked ? { firstAdd: { free: forAccount === true, min: Object.fromEntries(Object.entries(rule.min).map(([k, v]) => [k, v.toString()])) } } : {}),
     },
     { headers: NO_STORE }
   );
@@ -119,14 +133,19 @@ export async function POST(req: Request) {
   if (attempt === "unavailable") return refuse(503, "relay_unavailable", "Gloam's Starknet relay is paused for a moment. Try again shortly.");
   if (attempt === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
 
+  // the moment it was counted, so a send that doesn't go out gives back the same windows
+  let countedAt = 0;
   const out = await relaySend({
     calls,
     proof,
     cfg,
     relay: keys.address,
     chain: starknetRelayChains.make(starknetUpstream(cfg), keys),
-    rate: (kind) => starknetRelayRate(req, kind),
+    rate: (kind) => starknetRelayRate(req, kind, (countedAt = starknetRelayClock.now())),
+    unrate: (kind) => starknetRelayUnrate(req, kind, countedAt),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
+  // a payment or a cash out, not an account opening or an add (lib/relayClients)
+  if (out.decision.kind === "apply" && out.decision.deposits === 0) countSentMove(relayClientOf(req), "starknet", cfg.network !== "mainnet");
   return NextResponse.json({ ok: true, txHash: out.txHash, kind: out.decision.kind }, { headers: NO_STORE });
 }

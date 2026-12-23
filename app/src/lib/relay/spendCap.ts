@@ -48,6 +48,8 @@
 import { parseEther } from "viem";
 import { ELYSIUM } from "../elysium";
 import { BNB } from "../bnb";
+import { ARC } from "../arc";
+import { ARBITRUM } from "../arbitrum";
 
 type Env = Record<string, string | undefined>;
 
@@ -65,6 +67,23 @@ export const DEFAULT_HOURLY_SPEND: Readonly<Record<number, string>> = {
   // 0.05 gwei BNB Chain charged then, 0.05 BNB an hour is about 500 sends, and at the
   // 1 gwei ceiling (lib/relay/gasCeiling) about 25. GLOAM_RELAY_HOURLY_SPEND_56 changes it.
   ...(BNB ? { [BNB.chainId]: "0.05" } : {}),
+  // Arc, in USDC (its gas coin), only while it is on (lib/arc). Arc's vault checks
+  // post-quantum proofs: a relayed private send is about 10.2M gas and a cash out about
+  // 8.9M, plus about 10.6M to write the proof's parts when it is too large for one
+  // transaction (lib/relay/server stagePlan). Gas was 25 gwei on 10 Dec 2026 (base fee
+  // 20), so a send in parts costs about 0.52 USDC and 25 USDC an hour is about 48 of
+  // them; at the 100 gwei ceiling (lib/relay/gasCeiling) about 12.
+  // GLOAM_RELAY_HOURLY_SPEND_5042 changes it.
+  ...(ARC ? { [ARC.chainId]: "25" } : {}),
+  // Arbitrum One, in ETH, only while it is on (lib/arbitrum), like Robinhood Chain. Its vault
+  // checks post-quantum proofs, and a cash out or private send goes in parts (95,000 bytes a
+  // transaction): about 12.8M gas to write the parts and 8.5M (cash out) to 9.9M (send) to
+  // forward them, on an Arbitrum One fork on 17 Dec 2026, plus about 0.5M for posting the
+  // bytes to Ethereum, which the receipt's gas already counts (no L1_FEE_MARGIN_PCT). At the
+  // 0.02 gwei floor a send in parts costs about 0.00047 ETH, so 0.02 ETH an hour is about 43
+  // of them; at the 0.2 gwei ceiling (lib/relay/gasCeiling) about 4.
+  // GLOAM_RELAY_HOURLY_SPEND_42161 changes it.
+  ...(ARBITRUM ? { [ARBITRUM.chainId]: "0.02" } : {}),
 };
 export const NEW_SEND_SHARE_PCT = 80n;
 /** Cash outs stop here. What is left above it is for refunds and exits only. */

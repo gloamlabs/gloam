@@ -1,10 +1,12 @@
 "use client";
 
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { useState, type ReactNode } from "react";
 import { SealDots } from "@/components/ui/SealDots";
+
+/* eslint-disable @next/next/no-img-element -- small static logos with their WebP copies (lib/logoImage), not the image service */
 
 /**
  * The three product cards on the landing, as small working demos. Each card has
@@ -18,7 +20,7 @@ type View = "you" | "public";
 const fmt = (n: number) => n.toLocaleString("en-US");
 
 function Token({ src }: { src: string }) {
-  return <Image src={src} alt="" width={20} height={20} className="h-5 w-5 shrink-0 rounded-full" />;
+  return <img {...logoImg(src, 20)} alt="" width={20} height={20} loading="lazy" decoding="async" className="h-5 w-5 shrink-0 rounded-full" />;
 }
 
 function Hidden() {
@@ -123,8 +125,8 @@ function AddCard({ view }: { view: View }) {
 }
 
 const RECIPIENTS = [
-  { name: "Ada", to: "gloamr1.7fQk…x9Wd" },
-  { name: "Tunde", to: "gloamr1.3mBv…q2Lc" },
+  { name: "Ada", to: "gloamr2.7fQk…x9Wd" },
+  { name: "Tunde", to: "gloamr2.3mBv…q2Lc" },
   { name: "Claim link", to: "A link anyone can claim" },
 ] as const;
 const SEND_AMOUNTS: readonly number[] = [50, 250, 1200];
@@ -286,7 +288,7 @@ export function LiveProduct() {
               type="button"
               aria-pressed={view === v.key}
               onClick={() => setView(v.key)}
-              className={`h-10 rounded-full px-4 text-[14px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sealed ${
+              className={`gl-tap h-8 rounded-full px-3.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sealed ${
                 view === v.key ? "bg-foreground text-panel" : "text-mute hover:text-foreground"
               }`}
             >

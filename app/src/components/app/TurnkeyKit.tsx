@@ -66,10 +66,10 @@ const serverDark = () => false;
 
 /**
  * The Turnkey embedded wallet provider itself, with the sign-in sheet and the
- * wallet sync on it. Loaded only when it is needed: in the app beside the pages,
- * for someone signed in or asking to sign in (TurnkeyKitGate, TurnkeyAppKit); on
- * the partner portal around the page (TurnkeyEmbeddedProvider). Never while Gloam
- * wallets are switched off.
+ * wallet sync on it. Loaded only when it is needed, beside the pages, for someone
+ * signed in or asking to sign in: in the app (TurnkeyKitGate, TurnkeyAppKit) and
+ * on the partner portal (PartnerKitGate, PartnerKit). Never while Gloam wallets
+ * are switched off.
  */
 export default function TurnkeyKitProvider({ children }: { children: ReactNode }) {
   const dark = useSyncExternalStore(subscribeTheme, readDark, serverDark);

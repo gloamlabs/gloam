@@ -25,10 +25,12 @@ import {
   PEG_WARN_BPS,
   QUOTE_TTL_MS,
   SWAP_OFF_PEG,
+  SWAP_SELL_ONLY_MESSAGE,
   SWAP_TOO_THIN,
   SwapQuoteRefused,
   depositRoom,
   isSwapAsset,
+  isSwapSellOnly,
   maxSwapInForRefund,
   pegGapBps,
   planVaultSwap,
@@ -215,7 +217,7 @@ function noteUsd(chainId: number, asset: Address, amount: bigint, ethUsd: number
 }
 
 /** The relay's floor for this swap, as the swap tab shows it (a little above the relay's, per hop). Null when unread. */
-async function floorFor(client: PublicClient, chainId: number, feeBps: number, hops: number, nowMs: number): Promise<{ usd: number; ethUsd: number } | null> {
+async function floorFor(client: PublicClient, chainId: number, feeBps: number, hops: number, nowMs: number, pq = false): Promise<{ usd: number; ethUsd: number } | null> {
   try {
     const [gasPriceWei, round] = await Promise.all([
       client.getGasPrice(),
@@ -225,7 +227,7 @@ async function floorFor(client: PublicClient, chainId: number, feeBps: number, h
     if (round[1] <= 0n || age > FEED_MAX_AGE_SEC) return null;
     const ethUsd = Number(round[1]) / 1e8;
     const oneHop = smallestSwapUsd({ gasPriceWei, ethUsd, feeBps, hops: 1 });
-    const usd = (swapFloorShown(oneHop) * Number(swapFloorGas(hops, false))) / Number(swapGasUnits(1));
+    const usd = (swapFloorShown(oneHop) * Number(swapFloorGas(hops, false, pq))) / Number(swapGasUnits(1));
     return { usd, ethUsd };
   } catch {
     return null;
@@ -248,6 +250,7 @@ export async function quoteSwapServer(net: GloamNetwork, ask: SwapQuoteAsk, deps
   const via = ask.via == null ? "relay" : ask.via;
   if (via !== "relay" && via !== "wallet") throw new SwapQuoteError(400, "bad_request", 'via must be "relay" or "wallet".');
   if (assetIn === assetOut) throw new SwapQuoteError(400, "same_asset", "Pick two different assets.");
+  if (isSwapSellOnly(net.chainId, assetOut)) throw new SwapQuoteError(400, "sell_only", SWAP_SELL_ONLY_MESSAGE);
   const maxImpactBps = ask.maxImpactBps == null ? IMPACT_STOP_BPS : Number(ask.maxImpactBps);
   if (!Number.isInteger(maxImpactBps) || maxImpactBps < 0 || maxImpactBps > 10_000) {
     throw new SwapQuoteError(400, "bad_request", "maxImpactBps must be a whole number of basis points from 0 to 10000.");
@@ -355,7 +358,7 @@ export async function quoteSwapServer(net: GloamNetwork, ask: SwapQuoteAsk, deps
       else if (relay?.gasHigh) stop = { code: "gas_high", message: `${net.label} gas is high right now; try again shortly.` };
     }
     if (hasSwapFloor(net.chainId) && plan) {
-      const floor = await floorFor(client, net.chainId, feeBps, plan.route.length || 1, nowMs);
+      const floor = await floorFor(client, net.chainId, feeBps, plan.route.length || 1, nowMs, router.pq === true);
       if (!floor) {
         if (!stop) stop = { code: "floor_unread", message: "Could not read the network fee. Try again shortly." };
       } else {
@@ -403,7 +406,15 @@ export async function quoteSwapServer(net: GloamNetwork, ask: SwapQuoteAsk, deps
 }
 
 /** One asset a router swaps, named. */
-export type SwapAssetView = { address: Address; symbol: string | null; decimals: number | null; native: boolean; opensLater: boolean };
+export type SwapAssetView = {
+  address: Address;
+  symbol: string | null;
+  decimals: number | null;
+  native: boolean;
+  opensLater: boolean;
+  /** Gloam no longer takes new deposits of it: a swap can pay with it, never get it (lib/vaultSwap isSwapSellOnly). */
+  sellOnly: boolean;
+};
 
 /** What swaps look like on one network: off, or the router new swaps use, its assets, and the older routers kept for refunds. */
 export type SwapNetworkView = {
@@ -432,6 +443,7 @@ function assetView(chainId: number, a: Address, gated: readonly Address[] | unde
     native,
     // offered once its pool is live on the router and the vault takes it (lib/vaultSwap offeredSwapAssets)
     opensLater: Boolean(gated?.some((g) => g.toLowerCase() === a.toLowerCase())),
+    sellOnly: isSwapSellOnly(chainId, a),
   };
 }
 

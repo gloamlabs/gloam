@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import Image from "next/image";
+import { logoImg } from "@/lib/logoImage";
 import { motion, useReducedMotion } from "framer-motion";
 import { useModalFocus } from "@/hooks/useModalFocus";
 import { useConfig, useConnect } from "wagmi";
@@ -222,11 +222,14 @@ export function WalletConnectSheet({ open, onClose }: { open: boolean; onClose: 
                     className="flex h-[56px] items-center gap-3 rounded-2xl border border-line pl-3 pr-4 text-[15px] text-foreground transition-colors hover:bg-surface"
                   >
                     <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-[9px] bg-white ring-1 ring-line">
-                      <Image
-                        src={w.logo}
+                      {/* eslint-disable-next-line @next/next/no-img-element -- a small static logo with its WebP copies (lib/logoImage) */}
+                      <img
+                        {...logoImg(w.logo, 32)}
                         alt=""
                         width={32}
                         height={32}
+                        loading="lazy"
+                        decoding="async"
                         className={w.id === "metamask" ? "h-6 w-6 object-contain" : "h-8 w-8 object-cover"}
                       />
                     </span>

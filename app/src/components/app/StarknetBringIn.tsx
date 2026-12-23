@@ -15,7 +15,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeFunctionData, erc20Abi, parseAbi, type Address } from "viem";
 import { useConfig, useReadContract } from "wagmi";
 import { useAppAccount } from "@/lib/demo";
-import { chainLogoSrc } from "@/lib/chainLogo";
 import type { GloamChainId } from "@/lib/networks";
 import { payRelayTxs, wagmiPayActions, walletPaysAcrossChains } from "@/lib/relayWalletPay";
 import { displayAmount, displayAmountText } from "@/lib/amountShort";
@@ -23,6 +22,8 @@ import { CCTP_SOURCES, EVM_CCTP_ABI, EVM_TOKEN_MESSENGER_V2, bringInCosts, circl
 import { RELAY_HOP, RELAY_SOURCES, type RelayBringInQuote, type RelaySource } from "@/lib/starknetPrivacy/cctpRelay";
 import type { StarknetToken } from "@/lib/starknetPrivacy/config";
 import { Select, type SelectOption } from "@/components/ui/Select";
+import { ConnectToPay } from "./ConnectToPay";
+import { BringInQuickPick, ChainMark } from "./NetPickerParts";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
 
@@ -33,17 +34,6 @@ const CCTP_ABI = parseAbi(EVM_CCTP_ABI);
 
 /** The least a bring-in may be: a dollar, and more than the fees it pays. */
 const MIN_BRING_IN = 1_000_000n;
-
-function ChainMark({ id, size = 22 }: { id: number; size?: number }) {
-  return (
-    <span className="relative inline-block shrink-0 overflow-hidden rounded-full" style={{ width: size, height: size }}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(id)} alt="" width={size} height={size} className="h-full w-full object-cover dark:hidden" />
-      {/* eslint-disable-next-line @next/next/no-img-element -- small local logos */}
-      <img src={chainLogoSrc(id, true)} alt="" width={size} height={size} className="hidden h-full w-full object-cover dark:block" />
-    </span>
-  );
-}
 
 /**
  * The networks money can come from with Circle's CCTP: its EVM chains and
@@ -85,12 +75,12 @@ export function StarknetAddFromPicker({
   const options = useMemo<SelectOption<string>[]>(
     () => [
       { value: "account", label: `Your ${STARKNET_NAME} account`, description: "USDC already on Starknet" },
-      ...sources.map((s) => ({ value: String(s.chainId), label: s.name, icon: <ChainMark id={s.chainId} />, description: `USDC on ${s.name}, through Circle` })),
+      ...sources.map((s) => ({ value: String(s.chainId), label: s.name, icon: <ChainMark id={s.chainId} />, description: `USDC on ${s.name}` })),
       ...relaySources.map((s) => ({
         value: String(s.chainId),
         label: s.name,
         icon: <ChainMark id={s.chainId} />,
-        description: `${s.tokens.map((t) => t.symbol).join(" or ")} on ${s.name}, through Relay and Circle`,
+        description: `${s.tokens.map((t) => t.symbol).join(" or ")} on ${s.name}`,
       })),
     ],
     [sources, relaySources]
@@ -106,6 +96,7 @@ export function StarknetAddFromPicker({
         disabled={disabled}
         className="mt-2 w-full"
       />
+      {value === "account" && <BringInQuickPick sources={[...sources, ...relaySources]} onPick={onChange} disabled={disabled} />}
     </div>
   );
 }
@@ -169,20 +160,18 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
   const cap = sn.maxAdd > 0n ? sn.maxAdd + receiveFee : 0n;
   const stop = !sn.relay?.funded || sn.relay.moves === "off"
     ? "Paused for a moment"
-    : !canPay
-      ? "Connect a browser wallet"
-      : bps === null && source.fast
-        ? "Circle's fee isn't available right now"
-        : !amount.trim() || !value
-          ? "Enter an amount"
-          : (problem ??
-            (value < MIN_BRING_IN
-              ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
-              : !costs
-                ? "That is less than the fees"
-                : cap > 0n && value > cap
-                  ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
-                  : null));
+    : bps === null && source.fast
+      ? "The transfer fee isn't available right now"
+      : !amount.trim() || !value
+        ? "Enter an amount"
+        : (problem ??
+          (value < MIN_BRING_IN
+            ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
+            : !costs
+              ? "That is less than the fees"
+              : cap > 0n && value > cap
+                ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
+                : null));
 
   const start = () => {
     if (!value || !owner || !sn.address) return;
@@ -191,6 +180,7 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
     const act = wagmiPayActions(config);
     void sn
       .bringIn({
+        from: source.chainId,
         sourceSteps: [`Approving on ${source.name}`, `Sending from ${source.name}`],
         burn: async (step) => {
           step(0, "Confirm in your wallet");
@@ -224,48 +214,54 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
 
   return (
     <>
-      <StarknetAmountCard
-        id={`sn-bring-${source.chainId}`}
-        label="Bring in"
-        balanceLabel={`In your wallet on ${source.name}`}
-        balance={canPay ? balance : null}
-        token={token}
-        amount={amount}
-        onAmount={setAmount}
-        problem={problem}
-        disabled={working}
-      />
-      <dl className="mt-3 divide-y divide-line text-[13.5px]">
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You add privately</dt>
-          <dd className="tnum text-right text-foreground">{landsText}</dd>
-        </div>
-        {source.fast && (
-          <div className="flex min-h-11 items-center justify-between gap-3">
-            <dt className="text-mute">Circle&apos;s fee</dt>
-            <dd className="tnum text-right text-foreground">{circleText}</dd>
-          </div>
-        )}
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Gloam&apos;s fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Network fee</dt>
-          <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Arrives</dt>
-          <dd className="text-right text-foreground">In a few minutes</dd>
-        </div>
-      </dl>
-      <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={start} />
+      {!canPay ? (
+        <ConnectToPay symbol={token.symbol} network={source.name} />
+      ) : (
+        <>
+          <StarknetAmountCard
+            id={`sn-bring-${source.chainId}`}
+            label="Bring in"
+            balanceLabel={`In your wallet on ${source.name}`}
+            balance={balance}
+            token={token}
+            amount={amount}
+            onAmount={setAmount}
+            problem={problem}
+            disabled={working}
+          />
+          <dl className="mt-3 divide-y divide-line text-[13.5px]">
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You add privately</dt>
+              <dd className="tnum text-right text-foreground">{landsText}</dd>
+            </div>
+            {source.fast && (
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <dt className="text-mute">Transfer fee</dt>
+                <dd className="tnum text-right text-foreground">{circleText}</dd>
+              </div>
+            )}
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Gloam&apos;s fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Network fee</dt>
+              <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Arrives</dt>
+              <dd className="text-right text-foreground">In a few minutes</dd>
+            </div>
+          </dl>
+          <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={start} />
+        </>
+      )}
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
-        Your wallet sends USDC on {source.name} to your {STARKNET_NAME} account through Circle. That transfer is public. It becomes private once it is added.
+        Your wallet sends USDC on {source.name} to your {STARKNET_NAME} account. That transfer is public. It becomes private once it is added.
       </p>
     </>
   );
@@ -352,25 +348,23 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
   const stop =
     !sn.relay?.funded || sn.relay.moves === "off"
       ? "Paused for a moment"
-      : !canPay
-        ? "Connect a browser wallet"
-        : bps === null
-          ? "Circle's fee isn't available right now"
-          : !amount.trim() || !value
-            ? "Enter an amount"
-            : value < MIN_BRING_IN
-              ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
-              : !costs
-                ? "That is less than the fees"
-                : cap > 0n && value > cap
-                  ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
-                  : quote.status === "error"
-                    ? "Try another amount"
-                    : !ready
-                      ? "Getting a route"
-                      : tooMuch
-                        ? `Not enough ${pay.symbol} on ${source.name}`
-                        : null;
+      : bps === null
+        ? "The transfer fee isn't available right now"
+        : !amount.trim() || !value
+          ? "Enter an amount"
+          : value < MIN_BRING_IN
+            ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
+            : !costs
+              ? "That is less than the fees"
+              : cap > 0n && value > cap
+                ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
+                : quote.status === "error"
+                  ? "Try another amount"
+                  : !ready
+                    ? "Getting a route"
+                    : tooMuch
+                      ? `Not enough ${pay.symbol} on ${source.name}`
+                      : null;
 
   const start = async () => {
     if (!value || !owner || !sn.address) return;
@@ -381,6 +375,7 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
     const lands = costs?.lands ?? 0n;
     const act = wagmiPayActions(config);
     const hash = await sn.bringIn({
+      from: source.chainId,
       sourceSteps: [`Approving on ${source.name}`, `Sending from ${source.name}`],
       burn: async (step, keep) => {
         step(q.txs.length > 1 ? 0 : 1, "Confirm in your wallet");
@@ -411,60 +406,66 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
           <Select label="Pay with" value={symbol} onChange={setSymbol} options={symbols} disabled={working} className="mt-2 w-full" />
         </div>
       )}
-      <StarknetAmountCard
-        id={`sn-bring-${source.chainId}`}
-        label="Bring in"
-        balanceLabel=""
-        balanceText={canPay ? `${pay.symbol} in your wallet on ${source.name}: ${balance === null ? "..." : displayAmount(balance, pay.decimals)}` : ""}
-        balance={null}
-        token={token}
-        amount={amount}
-        onAmount={setAmount}
-        problem={null}
-        disabled={working}
-      />
-      <dl className="mt-3 divide-y divide-line text-[13.5px]">
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You pay</dt>
-          <dd className="tnum text-right text-foreground">{payText}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You add privately</dt>
-          <dd className="tnum text-right text-foreground">
-            {costs ? `${starkAmount(costs.lands, token)} ${token.symbol} or a little more` : value !== null && bps !== null ? "Less than the fees" : `0.00 ${token.symbol}`}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Bridge fee</dt>
-          <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}, Relay to Base` : "..."}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Circle&apos;s fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {bps === null ? "Not available right now" : value !== null ? `${starkAmount(circleFee(value, bps), token)} ${token.symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Gloam&apos;s fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Network fee</dt>
-          <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Arrives</dt>
-          <dd className="text-right text-foreground">In a few minutes</dd>
-        </div>
-      </dl>
-      <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={() => void start()} />
+      {!canPay ? (
+        <ConnectToPay symbol={pay.symbol} network={source.name} />
+      ) : (
+        <>
+          <StarknetAmountCard
+            id={`sn-bring-${source.chainId}`}
+            label="Bring in"
+            balanceLabel=""
+            balanceText={`${pay.symbol} in your wallet on ${source.name}: ${balance === null ? "..." : displayAmount(balance, pay.decimals)}`}
+            balance={null}
+            token={token}
+            amount={amount}
+            onAmount={setAmount}
+            problem={null}
+            disabled={working}
+          />
+          <dl className="mt-3 divide-y divide-line text-[13.5px]">
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You pay</dt>
+              <dd className="tnum text-right text-foreground">{payText}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You add privately</dt>
+              <dd className="tnum text-right text-foreground">
+                {costs ? `${starkAmount(costs.lands, token)} ${token.symbol} or a little more` : value !== null && bps !== null ? "Less than the fees" : `0.00 ${token.symbol}`}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Bridge fee</dt>
+              <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}` : "..."}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Transfer fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {bps === null ? "Not available right now" : value !== null ? `${starkAmount(circleFee(value, bps), token)} ${token.symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Gloam&apos;s fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Network fee</dt>
+              <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Arrives</dt>
+              <dd className="text-right text-foreground">In a few minutes</dd>
+            </div>
+          </dl>
+          <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={() => void start()} />
+        </>
+      )}
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
-        Your wallet pays {pay.symbol} on {source.name}. Relay delivers USDC on Base and sends it to your {STARKNET_NAME} account through Circle. Those transfers are public. It becomes
-        private once it is added.
+        Your wallet pays {pay.symbol} on {source.name}, and it arrives as USDC on your {STARKNET_NAME} account. Those transfers are public. It becomes private once it is
+        added.
       </p>
     </>
   );

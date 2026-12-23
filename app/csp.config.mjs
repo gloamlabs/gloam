@@ -205,6 +205,74 @@ export function bnbConnectSources(env = process.env) {
 }
 
 /**
+ * Arc's public RPC, only while NEXT_PUBLIC_ARC_ENABLED is on (opt-in: "1", "true",
+ * "on" or "yes", lib/arc.ts arcFlagFrom) and its pool is in (NEXT_PUBLIC_ARC_POOL,
+ * or the SDK file's), as the app reads it: the rpcUrls written in the SDK's config
+ * (packages/sdk/src/arc.ts). Off, Arc adds nothing to the policy.
+ */
+export function arcConnectSources(env = process.env) {
+  if (!/^(1|true|on|yes)$/i.test((env.NEXT_PUBLIC_ARC_ENABLED ?? "").trim())) return [];
+  let urls = [];
+  let pool = /^0x[0-9a-fA-F]{40}$/.test((env.NEXT_PUBLIC_ARC_POOL ?? "").trim());
+  try {
+    const src = readFileSync(new URL("../packages/sdk/src/arc.ts", import.meta.url), "utf8");
+    const block = /export const ARC_MAINNET\b[^{]*\{([\s\S]*?)\n\};/.exec(src)?.[1] ?? "";
+    const list = /^\s*rpcUrls:\s*\[([^\]]*)\]/m.exec(block)?.[1] ?? "";
+    urls = [...list.matchAll(/"(https:\/\/[^"]+)"/g)].map((m) => m[1]);
+    pool ||= /^\s*pool:\s*"0x[0-9a-fA-F]{40}",\s*$/m.test(block);
+  } catch {
+    urls = [];
+  }
+  // Like the app (lib/arc.ts): no pool, no network, so nothing to allow.
+  if (!pool) return [];
+  const out = [];
+  for (const url of urls) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === "https:" && !out.includes(u.origin)) out.push(u.origin);
+    } catch {
+      // not a URL: the SDK's own check refuses it
+    }
+  }
+  return out;
+}
+
+/**
+ * Arbitrum One's public RPC, only while NEXT_PUBLIC_ARBITRUM_ENABLED is on (opt-in:
+ * "1", "true", "on" or "yes", lib/arbitrum.ts arbitrumFlagFrom) and its pool is in
+ * (NEXT_PUBLIC_ARBITRUM_POOL, or the SDK file's), as the app reads it: the rpcUrls
+ * written in the SDK's config (packages/sdk/src/arbitrum.ts). Off, it adds nothing.
+ * The app's own policy already allows arb1.arbitrum.io as a bridge origin
+ * (ORIGIN_RPCS); the claim pages' policy has no origins, so it needs this.
+ */
+export function arbitrumConnectSources(env = process.env) {
+  if (!/^(1|true|on|yes)$/i.test((env.NEXT_PUBLIC_ARBITRUM_ENABLED ?? "").trim())) return [];
+  let urls = [];
+  let pool = /^0x[0-9a-fA-F]{40}$/.test((env.NEXT_PUBLIC_ARBITRUM_POOL ?? "").trim());
+  try {
+    const src = readFileSync(new URL("../packages/sdk/src/arbitrum.ts", import.meta.url), "utf8");
+    const block = /export const ARBITRUM_MAINNET\b[^{]*\{([\s\S]*?)\n\};/.exec(src)?.[1] ?? "";
+    const list = /^\s*rpcUrls:\s*\[([^\]]*)\]/m.exec(block)?.[1] ?? "";
+    urls = [...list.matchAll(/"(https:\/\/[^"]+)"/g)].map((m) => m[1]);
+    pool ||= /^\s*pool:\s*"0x[0-9a-fA-F]{40}",\s*$/m.test(block);
+  } catch {
+    urls = [];
+  }
+  // Like the app (lib/arbitrum.ts): no pool, no network, so nothing to allow.
+  if (!pool) return [];
+  const out = [];
+  for (const url of urls) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === "https:" && !out.includes(u.origin)) out.push(u.origin);
+    } catch {
+      // not a URL: the SDK's own check refuses it
+    }
+  }
+  return out;
+}
+
+/**
  * The origin of every NEXT_PUBLIC_*_RPC_URL set for this build: an RPC an
  * environment variable points the browser at (NEXT_PUBLIC_ELYSIUM_RPC_URL with
  * a keyed provider, say), so an override set on Vercel cannot break a page
@@ -229,11 +297,14 @@ export function rpcOverrideSources(env = process.env) {
 const unique = (list) => [...new Set(list)];
 
 export const CSP_CONNECT_SOURCES = unique([
+  ...(process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1" ? ["https://horizon-testnet.stellar.org", "https://friendbot.stellar.org", "https://soroban-testnet.stellar.org"] : []),
   "'self'",
   ...GLOAM_RPCS,
   ...elysiumConnectSources(),
   ...elysiumTestnetConnectSources(),
   ...bnbConnectSources(),
+  ...arcConnectSources(),
+  ...arbitrumConnectSources(),
   ...rpcOverrideSources(),
   ...ORIGIN_RPCS,
   ...SOLANA_RPCS,
@@ -321,6 +392,8 @@ export function claimPagesCsp(env = process.env) {
     ...elysiumConnectSources(env),
     ...elysiumTestnetConnectSources(env),
     ...bnbConnectSources(env),
+    ...arcConnectSources(env),
+    ...arbitrumConnectSources(env),
     ...rpcOverrideSources(env),
   ]);
   return [

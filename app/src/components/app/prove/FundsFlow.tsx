@@ -46,6 +46,8 @@ import {
   type FriendlyError,
 } from "./proofUtils";
 
+const raspelEnabled = process.env.NEXT_PUBLIC_RASPEL_FUNDS === "1";
+
 type Done = { token: string; threshold: bigint; asset: string; verifier: string; expiresAt: number; chainId: number };
 
 function noteKind(n: LocalNote): string {
@@ -174,6 +176,20 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
         verifier: forLabel!,
         expiresAt,
       });
+      // Charge only a completed proof. Never encode, show or track it as
+      // created until the browser has committed every marker together.
+      if (raspelEnabled) {
+        try {
+          const { admitFunds } = await import("@/lib/raspel/funds");
+          if ((await admitFunds(p)) !== true) {
+            setErr({ tone: "warn", text: "These balances overlap an earlier proof. Use the same balances and minimum as before, or pick separate balances." });
+            return;
+          }
+        } catch {
+          setErr({ tone: "danger", text: "Raspel could not check and save your proof history in this browser. The proof is unavailable to share." });
+          return;
+        }
+      }
       setDone({
         token: encodeProof(p),
         threshold,
@@ -281,9 +297,9 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
                 setAmountText(amountChars(e.target.value));
                 setManual(null);
               }}
-              placeholder="0"
+              placeholder="0.00"
               aria-describedby={`${ids}-amt-hint`}
-              className="tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
+              className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
             />
             <span className="shrink-0 text-[15px] text-mute">{sym}</span>
             <button
@@ -372,7 +388,7 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
                     }`}
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="tnum block truncate text-[15px] text-foreground">
+                      <span className="tnum block break-words text-[15px] text-foreground">
                         {formatAssetAmount(n.amountWei, n.asset)} <span className="text-mute">{sym}</span>
                       </span>
                       <span className="block truncate text-[12px] text-mute">
@@ -408,6 +424,13 @@ export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNo
         </div>
 
         <div className="mt-7 space-y-4">
+          {raspelEnabled && (
+            <p className="text-[13px] leading-relaxed text-mute">
+              Raspel remembers each proof you create in this browser, even if you never share it.
+              To reuse a balance, keep the same minimum and the same set of balances, even for a different reader.
+              Clearing site data erases this history.
+            </p>
+          )}
           {err && <Notice tone={err.tone}>{err.text}</Notice>}
           {busy ? (
             <ProofProgress kind="funds" />

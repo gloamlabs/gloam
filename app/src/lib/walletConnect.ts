@@ -2,6 +2,7 @@
 
 import type { CreateConnectorFn } from "wagmi";
 import { walletConnect } from "wagmi/connectors";
+import { browserWallets } from "./browserWallets";
 
 /**
  * WalletConnect, for phones and desktops with no wallet in the browser: the
@@ -40,9 +41,16 @@ function setSessionMark(on: boolean) {
   }
 }
 
-/** A wallet lives in this browser: an extension, or a wallet app's own browser. */
+/**
+ * A wallet lives in this browser: an extension, or a wallet app's own browser.
+ * Some extensions only announce themselves (EIP-6963, lib/browserWallets)
+ * when another one holds window.ethereum, so either counts.
+ */
 export function hasBrowserWallet(): boolean {
-  return typeof window !== "undefined" && Boolean((window as { ethereum?: unknown }).ethereum);
+  return (
+    typeof window !== "undefined" &&
+    (Boolean((window as { ethereum?: unknown }).ethereum) || browserWallets().length > 0)
+  );
 }
 
 /** No wallet here, so "use a wallet" means WalletConnect. Call after mount. */

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAddress } from "viem";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
-import { starknetCctp } from "@/lib/starknetPrivacy/cctp";
+import { isStarknetAccountValue, starknetCctp } from "@/lib/starknetPrivacy/cctp";
 import { RELAY_HOP, relaySource } from "@/lib/starknetPrivacy/cctpRelay";
 import { relayOrder } from "@/lib/starknetPrivacy/cctpRelayServer";
 import { cctpFastFees } from "@/lib/starknetPrivacy/cctpServer";
@@ -51,13 +51,13 @@ export async function POST(req: Request) {
   if (!token) return refuse(400, `Pick a stablecoin on ${source.name}.`);
   const amount = typeof body.amount === "string" ? wholeToBase(body.amount, 6) : null;
   if (amount === null || amount < MIN || amount > MAX) return refuse(400, "Enter between 1 and 10,000 USDC.");
-  const account = typeof body.account === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(body.account) && BigInt(body.account) > 0n && BigInt(body.account) < 1n << 251n ? body.account : null;
+  const account = typeof body.account === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(body.account) && isStarknetAccountValue(BigInt(body.account)) ? body.account : null;
   if (!account) return refuse(400, "Open your private account on Starknet first.");
   const sender = typeof body.sender === "string" && isAddress(body.sender) ? body.sender : null;
   if (!sender) return refuse(400, "Connect a wallet to pay from.");
 
   const bps = (await cctpFastFees(cctp).catch(() => ({}) as Record<number, number | null>))[RELAY_HOP.domain] ?? null;
-  if (bps === null) return refuse(503, "Circle's fee isn't available right now. Try again in a minute.");
+  if (bps === null) return refuse(503, "The bridge fee isn't available right now. Try again in a minute.");
   const out = await relayOrder({ source, token, amount, account, sender, bps });
   if (!out.ok) return refuse(out.status, out.message);
   return NextResponse.json({ ok: true, quote: out.quote, bps }, { headers: NO_STORE });

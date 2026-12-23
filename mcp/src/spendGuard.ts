@@ -2,28 +2,39 @@
  * The spend gate every money-moving tool goes through: load this agent's
  * limits (fresh on every call, so the owner can tighten them without a
  * restart), check the spend, reserve it in the log, and settle it afterwards.
- * Also builds the get_limits and get_spending_report answers.
+ * A gate carries a GasMeter: the receipts of what the agent's wallet sent for the
+ * spend go into it, and settling writes that fee to the log, where the owner's
+ * maxGasPerDay is checked against it next time. Also builds the get_limits and
+ * get_spending_report answers.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { formatUnits, type Address } from "viem";
-import { networkForChainId } from "@gloamtrade/sdk";
+import { networkForChainId, pqVaultFor } from "@gloamtrade/sdk";
 import {
   DAY_MS,
+  GAS_TOKENS,
   KNOWN_ASSETS,
   assetLabel,
   checkSpend,
+  checkStanding,
+  checkUsage,
   findAssetLimit,
+  gasTokenFor,
   loadPolicy,
   networkName,
   refusalFor,
+  usageWindow,
   windowFor,
   type LoadedPolicy,
   type Refusal,
   type Spend,
+  type SpendTool,
 } from "./policy.js";
-import { COUNTED_STATUSES, SpendLog, counted, type SpendEntry, type SpendStatus } from "./spendLog.js";
+import { COUNTED_STATUSES, SpendLog, attempts, counted, type SpendEntry, type SpendStatus } from "./spendLog.js";
+import { pqVaultsOn } from "./networks.js";
+import { GasMeter } from "./gasMeter.js";
 
 type Env = Record<string, string | undefined>;
 
@@ -60,11 +71,17 @@ export function assetDecimals(chainId: number, asset: Address, env: Env = proces
   return knownDecimals(currentPolicy(env), chainId, asset);
 }
 
-/** Payments only ever go through Gloam's own pool on that network. */
-function poolRefusal(spend: Spend & { pool?: Address }): Refusal | null {
+/**
+ * Payments only ever go through Gloam's own pool on that network: its vault, or,
+ * on a network moved to its post-quantum vault (and GLOAM_PQ_VAULTS not off), that new vault.
+ */
+function poolRefusal(spend: Spend & { pool?: Address }, env: Env = process.env): Refusal | null {
   if (!spend.pool) return null;
+  const named = spend.pool.toLowerCase();
   const net = networkForChainId(spend.chainId);
-  if (net && net.pool.toLowerCase() === spend.pool.toLowerCase()) return null;
+  if (net && net.pool.toLowerCase() === named) return null;
+  const pq = pqVaultsOn(env) ? pqVaultFor(spend.chainId) : null;
+  if (pq && pq.pool.toLowerCase() === named) return null;
   return {
     code: "unknown_pool",
     message: `This payment names pool ${spend.pool}, which is not Gloam's pool on ${networkName(spend.chainId)}. Not paying through it.`,
@@ -72,28 +89,32 @@ function poolRefusal(spend: Spend & { pool?: Address }): Refusal | null {
 }
 
 export type Gate =
-  | { ok: true; entryId: string; logPath: string; mode: "enforced" | "off" }
+  | {
+      ok: true;
+      entryId: string;
+      logPath: string;
+      mode: "enforced" | "off";
+      /** The relay sends it: the agent's wallet pays no fee, so none is metered. */
+      relay: boolean;
+      /** Add the receipt of every transaction the agent's wallet sends for this spend; settleSpend logs the total. */
+      gas: GasMeter;
+    }
   | { ok: false; refusal: { status: "refused"; code: string; message: string; agent: string; enforcedBy: string } };
 
-/**
- * Check a spend and, when it is allowed, reserve it in the log as pending.
- * Call right before signing; settle the result with settleSpend.
- */
-export function authorizeSpend(
-  spend: Spend & { pool?: Address },
-  env: Env = process.env,
-  now: number = Date.now(),
-  /** counts: false checks everything but the caps and never counts against them (a swap's exit). */
-  opts: { counts?: boolean } = {}
-): Gate {
-  const loaded = currentPolicy(env);
-  const agent = agentOf(loaded);
-  const logPath = spendLogPath(agent, env);
-  const log = new SpendLog(logPath);
+type GateOpts = {
+  /** false checks everything but the amount caps and never counts against them (a swap's exit). It still counts as an attempt. */
+  counts?: boolean;
+  /** What the amount is, for the log and the report, when it is not plainly a payment. */
+  detail?: string;
+  /** The Gloam relay sends it, so the agent's wallet pays no fee: the fee cap does not apply, the attempt cap does. */
+  relay?: boolean;
+};
+
+function entryFor(loaded: LoadedPolicy, spend: Spend, now: number, opts: GateOpts): Omit<SpendEntry, "status"> {
   const decimals = decimalsOf(loaded, spend.chainId, spend.asset);
-  const entry: Omit<SpendEntry, "status"> = {
+  return {
     id: `sp-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    agent,
+    agent: agentOf(loaded),
     tool: spend.tool,
     network: spend.network,
     chainId: spend.chainId,
@@ -102,13 +123,53 @@ export function authorizeSpend(
     amountWei: spend.amountWei.toString(),
     amount: formatUnits(spend.amountWei, decimals),
     recipient: spend.recipient,
+    ...(opts.detail ? { detail: opts.detail } : {}),
     ...(opts.counts === false ? { counts: false } : {}),
+    ...(opts.relay ? { relay: true as const } : {}),
     at: new Date(now).toISOString(),
   };
-  const refuse = (r: Refusal): Gate => ({
-    ok: false,
-    refusal: { status: "refused", code: r.code, message: r.message, agent, enforcedBy: ENFORCED_BY },
-  });
+}
+
+function refusalGate(agent: string, r: Refusal): Extract<Gate, { ok: false }> {
+  return { ok: false, refusal: { status: "refused", code: r.code, message: r.message, agent, enforcedBy: ENFORCED_BY } };
+}
+
+/**
+ * Whether this agent may use `tool` at all right now, before any spend is sized: limits
+ * set and valid, not expired, and the tool allowed. null when it may. Logs nothing: a
+ * caller that stops here records what it would have spent with logRefusal.
+ */
+export function standingRefusal(tool: SpendTool, env: Env = process.env, now: number = Date.now()): Extract<Gate, { ok: false }> | null {
+  const loaded = currentPolicy(env);
+  const agent = agentOf(loaded);
+  if (loaded.mode === "unset" || loaded.mode === "invalid") return refusalGate(agent, refusalFor(loaded));
+  if (loaded.mode === "off") return null;
+  const r = checkStanding(loaded.policy, tool, now);
+  return r ? refusalGate(agent, r) : null;
+}
+
+/** Record a spend that was refused before it could be checked on its own, as authorizeSpend records its refusals. */
+export function logRefusal(spend: Spend, reason: string, env: Env = process.env, now: number = Date.now(), opts: GateOpts = {}): string | undefined {
+  const loaded = currentPolicy(env);
+  try {
+    new SpendLog(spendLogPath(agentOf(loaded), env)).note({ ...entryFor(loaded, spend, now, opts), status: "refused", reason }, now);
+    return undefined;
+  } catch (e) {
+    return `Could not update the spending log: ${(e as Error).message}`;
+  }
+}
+
+/**
+ * Check a spend and, when it is allowed, reserve it in the log as pending.
+ * Call right before signing; settle the result with settleSpend.
+ */
+export function authorizeSpend(spend: Spend & { pool?: Address }, env: Env = process.env, now: number = Date.now(), opts: GateOpts = {}): Gate {
+  const loaded = currentPolicy(env);
+  const agent = agentOf(loaded);
+  const logPath = spendLogPath(agent, env);
+  const log = new SpendLog(logPath);
+  const entry = entryFor(loaded, spend, now, opts);
+  const refuse = (r: Refusal): Gate => refusalGate(agent, r);
   try {
     if (loaded.mode === "unset" || loaded.mode === "invalid") {
       const r = refusalFor(loaded);
@@ -118,29 +179,37 @@ export function authorizeSpend(
     const out: { refusal: Refusal | null } = { refusal: null };
     const res = log.reserve(
       entry,
-      (c) => {
+      (c, tries) => {
         out.refusal =
-          poolRefusal(spend) ?? (loaded.mode === "enforced" ? checkSpend(loaded.policy, spend, c, now, { capped: opts.counts !== false }) : null);
+          poolRefusal(spend, env) ??
+          (loaded.mode === "enforced"
+            ? (checkSpend(loaded.policy, spend, c, now, { capped: opts.counts !== false }) ??
+              checkUsage(loaded.policy, spend.chainId, tries, now, { relay: opts.relay }))
+            : null);
         return out.refusal?.message ?? null;
       },
       now
     );
     if (!res.ok) return refuse(out.refusal ?? { code: "refused", message: res.reason });
-    return { ok: true, entryId: entry.id, logPath, mode: loaded.mode };
+    return { ok: true, entryId: entry.id, logPath, mode: loaded.mode, relay: Boolean(opts.relay), gas: new GasMeter() };
   } catch (e) {
     // No readable, writable log means no record, so nothing is spent.
     return refuse({ code: "log_unavailable", message: (e as Error).message });
   }
 }
 
-/** Record how a reserved spend ended. Never throws: the money question is already settled on-chain. */
+/**
+ * Record how a reserved spend ended, with the fee the agent's wallet paid for it (gate.gas, from
+ * the receipts added to it; none for a relay spend). Never throws: the money question is already
+ * settled on-chain.
+ */
 export function settleSpend(
   gate: Extract<Gate, { ok: true }>,
   status: Exclude<SpendStatus, "pending" | "refused">,
   extra: { hash?: string; reason?: string } = {}
 ): string | undefined {
   try {
-    new SpendLog(gate.logPath).settle(gate.entryId, status, extra);
+    new SpendLog(gate.logPath).settle(gate.entryId, status, { ...extra, ...(gate.relay ? {} : { gasWei: gate.gas.wei }) });
     return undefined;
   } catch (e) {
     return `Could not update the spending log: ${(e as Error).message}`;
@@ -148,10 +217,10 @@ export function settleSpend(
 }
 
 /** For plans (no signer): would this spend be allowed right now? Reserves nothing. */
-export function previewSpend(spend: Spend & { pool?: Address }, env: Env = process.env, now: number = Date.now()) {
+export function previewSpend(spend: Spend & { pool?: Address }, env: Env = process.env, now: number = Date.now(), opts: { relay?: boolean } = {}) {
   const loaded = currentPolicy(env);
   if (loaded.mode === "unset" || loaded.mode === "invalid") return { allowed: false, reason: refusalFor(loaded).message };
-  const pool = poolRefusal(spend);
+  const pool = poolRefusal(spend, env);
   if (pool) return { allowed: false, reason: pool.message };
   if (loaded.mode === "off") return { allowed: true, reason: "Limits are off (GLOAM_LIMITS=off)." };
   let entries: SpendEntry[] = [];
@@ -160,7 +229,9 @@ export function previewSpend(spend: Spend & { pool?: Address }, env: Env = proce
   } catch (e) {
     return { allowed: false, reason: (e as Error).message };
   }
-  const r = checkSpend(loaded.policy, spend, counted(entries, loaded.policy.agent), now);
+  const r =
+    checkSpend(loaded.policy, spend, counted(entries, loaded.policy.agent), now) ??
+    checkUsage(loaded.policy, spend.chainId, attempts(entries, loaded.policy.agent), now, opts);
   return r ? { allowed: false, reason: r.message } : { allowed: true };
 }
 
@@ -192,6 +263,10 @@ export function limitsReport(env: Env = process.env, now: number = Date.now()) {
           maxPerDay: formatUnits(a.maxPerDay, a.decimals),
           dayWindow: "rolling 24 hours",
         })),
+        maxAttemptsPerDay: p.maxAttemptsPerDay,
+        maxGasPerDay: Object.fromEntries(GAS_TOKENS.map((t) => [t, formatUnits(p.maxGasPerDay[t], 18)])),
+        usageNote:
+          "maxAttemptsPerDay counts every spend attempt in a rolling 24 hours, failed and reverted ones too. maxGasPerDay caps the network fee this agent's own wallet pays on each network in that time, in the network's gas token (ETH, USD on Tempo, USDC on Arc, BNB, HYPE on Elysium); a spend through the relay pays none.",
       };
     }
     case "off":
@@ -257,13 +332,36 @@ export function spendingReport(recent = 10, env: Env = process.env, now: number 
     amount: e.amount,
     symbol: e.symbol,
     recipient: e.recipient,
+    ...(e.detail ? { detail: e.detail } : {}),
     status: e.status,
     ...(e.counts === false ? { countedAgainstLimits: false } : {}),
     ...(e.hash ? { hash: e.hash } : {}),
+    ...(e.gasWei && /^\d{1,78}$/.test(e.gasWei) && e.gasWei !== "0" ? { networkFee: `${formatUnits(BigInt(e.gasWei), 18)} ${gasTokenFor(e.chainId) ?? ""}`.trim() } : {}),
+    ...(e.relay ? { via: "relay" } : {}),
     ...(e.reason ? { reason: e.reason } : {}),
   });
   const refused = entries.filter((e) => e.status === "refused");
   const n = Math.max(1, Math.min(50, Math.floor(recent)));
+
+  // Every attempt, whatever became of it, and the fee the wallet paid on each network.
+  const tries = attempts(entries, agent);
+  const recentTries = tries.filter((a) => a.at > dayAgo);
+  const policy = loaded.mode === "enforced" ? loaded.policy : null;
+  const feeChains = [...new Set(recentTries.filter((a) => a.gasWei > 0n).map((a) => a.chainId))];
+  const networkFees = feeChains.flatMap((chainId) => {
+    const token = gasTokenFor(chainId);
+    if (!token) return [];
+    const w = usageWindow(tries, chainId, now);
+    return [
+      {
+        network: networkName(chainId),
+        token,
+        paidToday: formatUnits(w.gasWei, 18),
+        ...(policy ? { maxPerDay: formatUnits(policy.maxGasPerDay[token], 18) } : {}),
+        nextReleaseAt: iso(w.nextFeeAt),
+      },
+    ];
+  });
 
   return {
     agent,
@@ -279,7 +377,13 @@ export function spendingReport(recent = 10, env: Env = process.env, now: number 
       last24h: refused.filter((e) => Date.parse(e.at) > dayAgo).length,
       recent: refused.slice(-5).reverse().map(view),
     },
-    counts: "pending, sent and unconfirmed spends count against the limit; failed, reverted and refused ones do not.",
+    attempts: {
+      last24h: recentTries.length,
+      ...(policy ? { maxPerDay: policy.maxAttemptsPerDay, remainingToday: Math.max(0, policy.maxAttemptsPerDay - recentTries.length) } : {}),
+    },
+    networkFees,
+    counts:
+      "pending, sent and unconfirmed spends count against the amount limits; failed, reverted and refused ones do not. Every attempt but a refusal counts against maxAttemptsPerDay, and the network fee the agent's wallet paid for it, success or revert, against maxGasPerDay.",
     spendLog: logPath,
     enforcedBy: ENFORCED_BY,
   };

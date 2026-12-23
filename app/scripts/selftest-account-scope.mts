@@ -597,6 +597,7 @@ await test("the keys the rule reads are the keys the stores write", () => {
   assert.ok(src("noteVault.ts").includes(`UNREADABLE_KEY = "${k.notesUnreadable}"`));
   assert.ok(src("payrollStore.ts").includes(`UNREADABLE_KEY = "${k.payrollUnreadable}"`));
   assert.ok(src("sentLinksStore.ts").includes(`UNREADABLE_KEY = "${k.sentLinksUnreadable}"`));
+  assert.ok(src("accounting/client.ts").includes(`KEY_BASE = "${k.books}"`));
 });
 
 await test("the app binds the account on every app page, and Receive shows only the signed-in account's address", () => {

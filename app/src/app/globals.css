@@ -264,6 +264,24 @@ body {
     outline: 2px solid var(--navy-500);
     outline-offset: 3px;
   }
+  /* Everything that can be pressed shows the hand: Tailwind 4's reset leaves buttons on the arrow. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([aria-disabled="true"]),
+  [role="menuitemradio"]:not([aria-disabled="true"]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  summary,
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  label:has(> input[type="checkbox"]:not(:disabled), > input[type="radio"]:not(:disabled)) {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
 }
 
 ::selection {
@@ -446,14 +464,14 @@ body {
     .gl-arrowlink::after,
     .btn-sm::after,
     .gloam-app footer a::after {
+      /* centred on the link, so a short one ("X") grows to both sides and never past the screen's edge */
       content: "";
       position: absolute;
-      left: 0;
-      right: 0;
+      left: 50%;
       top: 50%;
+      width: max(100%, 40px);
       height: 40px;
-      min-width: 40px;
-      transform: translateY(-50%);
+      transform: translate(-50%, -50%);
     }
   }
 }
@@ -692,19 +710,23 @@ html.gl-lite .gl-field.gl-drift {
   outline: none;
 }
 
-/* The big amount cards (Add, Pay, Swap, Prove): a soft surface that rises to
-   the panel colour with a gentle edge while you type in it. */
+/* The big amount cards (Add, Pay, Swap, Prove): a soft surface with a fine
+   edge, so it reads as a field before anyone touches it, that rises to the
+   panel colour while you type in it. A click anywhere on it that lands on no
+   control of its own goes to its field (AmountCardFocus), so the whole card
+   says "type here". */
 .gl-inputcard {
   border-radius: 20px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   background: var(--surface);
+  cursor: text;
   transition:
     background-color 0.22s var(--ease-out),
     border-color 0.22s var(--ease-out),
     box-shadow 0.28s var(--ease-out);
 }
 .gl-inputcard:hover:not(:focus-within) {
-  border-color: var(--line);
+  border-color: var(--line-strong);
 }
 .gl-inputcard:focus-within {
   background: var(--panel);
@@ -725,32 +747,118 @@ html.gl-lite .gl-field.gl-drift {
   transition: font-size 0.2s var(--ease-out);
 }
 
-/* Small pill choices (25%, 50%, Max), and anything pressable. */
+/* The big amount itself (Add, Pay, Cash out, Swap, Top-ups): light and large,
+   on a fine underline that darkens on hover and lights up while you type, with
+   the caret in the foreground colour and a muted 0.00 while it is empty. It
+   must never read as a figure printed on the page (founder review, 22 Dec 2026). */
+.gl-amount-input {
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-strong);
+  caret-color: var(--foreground);
+  cursor: text;
+  transition:
+    border-color 0.2s var(--ease-out),
+    font-size 0.2s var(--ease-out);
+}
+.gl-amount-input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+.gl-inputcard:hover .gl-amount-input:not(:focus):not(:disabled),
+.gl-amount-input:hover:not(:focus):not(:disabled) {
+  border-bottom-color: color-mix(in srgb, var(--line-strong) 45%, var(--foreground));
+}
+.gl-amount-input:focus {
+  outline: none;
+  border-bottom-color: var(--foreground);
+}
+.gl-amount-input:focus::placeholder {
+  color: color-mix(in srgb, var(--faint) 60%, transparent);
+}
+.gl-amount-input:disabled {
+  border-bottom-style: dashed;
+  cursor: default;
+}
+/* Cash out only: its card is already the box you type in, and it opens on your
+   whole balance, so the line under the number goes (founder review, 22 Dec 2026).
+   The card's own border and ring still show the focus. */
+.gl-amount-input.gl-amount-plain {
+  border-bottom-width: 0;
+}
+
+/* Small pill choices: 25%, 50%, Max, a contact, a day of the month, a filter.
+   One look everywhere: 28px tall, filled, no outline, and the picked one
+   inverts (aria-pressed, aria-checked or aria-current). On a touch screen the
+   tap box grows to 40px around it, so it stays easy to hit while it looks
+   small and nothing beside it moves. On a grey surface (an input card) the
+   fill turns white, or the chip would vanish into it. */
 .gl-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 2.25rem;
-  padding: 0 0.85rem;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--panel);
+  border: 0;
+  background: var(--surface);
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   color: var(--soft);
   transition:
     background-color 0.18s var(--ease-out),
-    border-color 0.18s var(--ease-out),
     color 0.18s var(--ease-out),
     transform 0.18s var(--ease-out);
 }
+.gl-chip-raised,
+:where(.bg-surface, .gl-inputcard) .gl-chip {
+  background: var(--panel);
+}
+/* a panel inside a grey surface: back to the grey fill */
+:where(.bg-surface, .gl-inputcard) :where(.bg-panel, .gl-card) .gl-chip {
+  background: var(--surface);
+}
+/* A chip led by a token or network mark. */
+.gl-chip-icon {
+  height: 2rem;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0 0.25rem;
+  font-size: 13px;
+}
 .gl-chip:hover:not(:disabled) {
-  border-color: var(--line-strong);
+  background: var(--surface-2);
   color: var(--foreground);
+}
+.gl-chip[aria-pressed="true"],
+.gl-chip[aria-checked="true"],
+.gl-chip[aria-current]:not([aria-current="false"]),
+.gl-chip[aria-pressed="true"]:hover:not(:disabled),
+.gl-chip[aria-checked="true"]:hover:not(:disabled),
+.gl-chip[aria-current]:not([aria-current="false"]):hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.gl-chip:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
 }
 .gl-chip:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .gl-chip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 40px);
+    height: 40px;
+    transform: translate(-50%, -50%);
+  }
 }
 .gl-press {
   transition:
@@ -1504,29 +1612,10 @@ html.gl-lite .gl-field.gl-drift {
   }
 }
 
-/* Post thumbnails on /research: the post's cover artifact, drawn at its stage
-   size (--sw x --sh, set by PostCover) and scaled to fit the card. tan(atan2())
-   turns the two lengths into a plain ratio; browsers without it keep the
-   fixed fallback scale. */
+/* Post thumbnails on /research: the post's cover in the shape of a card. */
 .post-thumb {
   aspect-ratio: 16 / 10;
   border-radius: 20px;
-  container-type: size;
-}
-.post-thumb-stage {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: calc(var(--sw) * 1px);
-  transform: translate(-50%, -50%) scale(0.4);
-  transform: translate(-50%, -50%)
-    scale(
-      min(
-        tan(atan2(calc(100cqw * 0.88), calc(var(--sw) * 1px))),
-        tan(atan2(calc(100cqh * 0.8), calc(var(--sh) * 1px)))
-      )
-    );
-  transition: transform 0.5s var(--ease-out);
 }
 /* The latest post on /research: the cover at full size, in a fixed shape. */
 .post-feature {
@@ -1542,21 +1631,150 @@ html.gl-lite .gl-field.gl-drift {
     display: none;
   }
   .post-feature-small {
+    display: flex;
+  }
+}
+/* Post covers (components/blog/PostCover): a figure drawn in characters on a
+   plain surface. The type scales with the cover, so the figure keeps the same
+   share of the box at any size: 61 columns of a 0.6em-wide monospace across
+   half the width. :where() keeps these weaker than the show/hide rules for
+   the latest post above. */
+:where(.ascii-cover) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  container-type: inline-size;
+}
+.ascii-art {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: calc(100cqw * 0.5 / (61 * 0.6));
+  line-height: 1.2;
+  letter-spacing: 0;
+  white-space: pre;
+  color: var(--mute);
+  user-select: none;
+}
+/* In the small rows the figure takes more of the box, so it still reads. */
+.post-thumb .ascii-art {
+  font-size: calc(100cqw * 0.64 / (61 * 0.6));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ascii-art {
+    transition: transform 0.6s var(--ease-out);
+  }
+  :is(.post-card, .post-row):hover .ascii-art {
+    transform: scale(1.04);
+  }
+}
+
+/* /research and the posts: a faint wash of the surface tone at the top. */
+.post-ground {
+  background:
+    radial-gradient(1100px 420px at 50% -160px, var(--surface), transparent 72%),
+    var(--background);
+}
+/* Covers in the post lists: the shape of a link preview. */
+.post-thumb-wide {
+  aspect-ratio: 1.91 / 1;
+}
+
+/* The kind filter on /research. The rows stay in the page; the filter hides
+   the ones of the other kind. */
+.post-filter {
+  min-height: 40px;
+  padding: 0 15px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: var(--soft);
+  background: var(--surface);
+  transition:
+    background-color 0.2s var(--ease-out),
+    color 0.2s var(--ease-out);
+}
+.post-filter:hover {
+  color: var(--foreground);
+  background: var(--surface-2);
+}
+.post-filter-on,
+.post-filter-on:hover {
+  color: var(--background);
+  background: var(--foreground);
+}
+.post-filter:focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+.post-list[data-filter="Announcement"] > li:not([data-kind="Announcement"]),
+.post-list[data-filter="Research"] > li:not([data-kind="Research"]) {
+  display: none;
+}
+
+/* A post: contents on the left from 1024px, the reading column beside it. */
+.post-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.post-aside {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .post-columns {
+    grid-template-columns: 180px minmax(0, 1fr);
+    column-gap: 64px;
+  }
+  .post-aside {
     display: block;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .post-card:hover :is(.post-thumb, .post-feature) .gl-field {
-    transform: scale(1.05);
+.post-toc {
+  position: sticky;
+  top: 104px;
+}
+.post-toc-link {
+  display: block;
+  padding: 5px 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--mute);
+  transition: color 0.2s var(--ease-out);
+}
+.post-toc-link:hover,
+.post-toc-link[aria-current="true"] {
+  color: var(--foreground);
+}
+#post-body > h2 {
+  scroll-margin-top: 104px;
+}
+
+/* Opening a post: its cover moves from the list into place (React
+   ViewTransition, share="post-morph"), and the rest of the page crossfades. */
+::view-transition-group(.post-morph) {
+  border-radius: 24px;
+  overflow: clip;
+  animation-duration: 440ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-old(.post-morph),
+::view-transition-new(.post-morph) {
+  height: 100%;
+  object-fit: cover;
+}
+::view-transition-image-pair(.post-morph) {
+  animation-name: post-morph-soften;
+}
+@keyframes post-morph-soften {
+  30% {
+    filter: blur(3px);
   }
-  .post-feature .gl-field {
-    transition: transform 0.8s var(--ease-out);
-  }
-  .post-card:hover .post-thumb .gl-field {
-    transform: scale(1.05);
-  }
-  .post-thumb .gl-field {
-    transition: transform 0.8s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }
 
@@ -1570,6 +1788,38 @@ html.gl-lite .gl-field.gl-drift {
 .gl-mobilebar {
   display: block;
 }
+/* Keep the network and mainnet/testnet readable alongside a connected wallet. */
+.gl-network-chip {
+  container-type: inline-size;
+}
+@container (width < 162px) {
+  .gl-network-chip .gl-network-suffix { display: none; }
+}
+@container (width < 132px) {
+  .gl-network-chip > button { gap: 4px; padding-inline: 4px; }
+  .gl-network-chip > button > svg { display: none; }
+}
+@container (width < 98px) {
+  .gl-network-chip > button > :first-child { display: none; }
+}
+@media (360px <= width < 460px) {
+  .gl-mobilebar .gl-wallet-trigger { gap: 4px; padding-inline: 8px; }
+  .gl-mobilebar .gl-wallet-trigger > :first-child { display: none; }
+}
+@media (width < 360px) {
+  /* Keep the address as the accessible button name. */
+  .gl-mobilebar .gl-wallet-address {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (width < 380px) {
+  /* The menu button and the gap take 46px to the right of the wallet. */
+  .gl-mobilebar .gl-wallet-popover { right: -46px; }
+}
 @media (min-width: 1024px) {
   .gl-sidebar {
     display: flex;
@@ -1579,16 +1829,6 @@ html.gl-lite .gl-field.gl-drift {
   }
 }
 
-/* The Vault's action row on an action page (components/app/VaultHub): below
-   1024px only. From there the sidebar lists the same actions. */
-.vault-tabstrip {
-  display: flex;
-}
-@media (min-width: 1024px) {
-  .vault-tabstrip {
-    display: none;
-  }
-}
 
 /* The Vault overview's row of actions: phones only (components/app/VaultHome). */
 .vault-quickrow {
@@ -1610,10 +1850,27 @@ html.gl-lite .gl-field.gl-drift {
 .gl-tabbar-space {
   padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
 }
-/* In the app the cookie banner sits above the tab bar, not over it. */
+/* In the app the cookie banner sits above the tab bar, not over it. Focus,
+   Tab and a phone keyboard's Next scroll a field or button into view: the
+   scroll stops clear of the sticky top bar and the tab bar, not under them. */
 @media (max-width: 1023.98px) {
   html.gloam-app-ctx .gl-cookie {
     bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
+  }
+  html.gloam-app-ctx {
+    scroll-padding-top: 4rem;
+    scroll-padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+  }
+  /* The standalone Stellar screen has no tab bar. Leave room to scroll past consent. */
+  html.gloam-app-ctx:has(.stellar-wallet) .gl-cookie {
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+  body:has(.gl-cookie:not([hidden])) .stellar-wallet {
+    padding-bottom: calc(15rem + env(safe-area-inset-bottom, 0px));
+  }
+  /* The phone menu fills the screen; the notice comes back when it closes. */
+  html.gl-menu-open .gl-cookie {
+    display: none;
   }
 }
 @media (min-width: 1024px) {
@@ -1638,11 +1895,18 @@ html.gl-lite .gl-field.gl-drift {
     justify-content: space-between;
   }
 }
+/* A page head with no subtitle and one small control (Home's help): one line at every width. */
+.gl-pagehead.gl-pagehead-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
 /* A quiet action in the page head has no edge of its own, so its words, not
    its padding, line up with the title on a phone and with the cards' right
-   edge from a tablet up. */
+   edge from a tablet up. On a phone the whole group steps left, so a second
+   line (large text) lines up with the first. */
 @media (max-width: 639.98px) {
-  .gl-pagehead > :last-child > .btn-quiet.btn-sm:first-child {
+  .gl-pagehead > :last-child:has(> .btn-quiet.btn-sm:first-child) {
     margin-left: -1rem;
   }
 }
@@ -1846,29 +2110,6 @@ html[data-theme="dark"],
     column-gap: 16px;
   }
 }
-/* The section list: a column on the left from 1024px, a row of tabs above. */
-.adm-side {
-  display: none;
-}
-.adm-tabs {
-  display: block;
-}
-.adm-shell {
-  display: block;
-}
-@media (min-width: 1024px) {
-  .adm-shell {
-    display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
-    column-gap: 40px;
-  }
-  .adm-side {
-    display: block;
-  }
-  .adm-tabs {
-    display: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .adm-t {
     transition: none !important;
@@ -1937,7 +2178,7 @@ html[data-theme="dark"],
     padding-top: 1.25rem;
     padding-bottom: 1.25rem;
   }
-  .gl-sheet-compact .gl-sheet-qr {
+  .gl-sheet-compact .gl-sheet-qr:not(.gl-qr-dense) {
     width: 112px;
     height: 112px;
   }
@@ -2242,4 +2483,15 @@ html.gl-lite .brand-card-float {
   background: color-mix(in srgb, var(--panel) 82%, transparent);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+}
+
+/* An action page of the Vault is titled by the page header (VaultShell), so a
+   card's own title for the same action steps aside, and whatever comes next
+   leads the card: its one line where it has one (Swap, Starknet), else the
+   form itself (Pay, Cash out, Add funds). */
+.gl-titled .gl-action-title {
+  display: none;
+}
+.gl-titled .gl-action-title + * {
+  margin-top: 0;
 }

@@ -1,314 +1,102 @@
 "use client";
 
-import type { ReactNode } from "react";
+/**
+ * The overview, top to bottom: money moved, cash in and cash out (shielded
+ * volume), then held now, people and revenue; money moved in against out; one row per network;
+ * on mainnet the fees waiting in the vaults for collectFees (read on its own);
+ * and the latest vault activity, 25 at a time. Everything else sits in the other tabs, and
+ * the rest of the detail under "More figures", closed.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { FEED_PAGE, feedCursor, mergeFeed } from "@/lib/adminFeed";
 import { getNetwork, solanaSlot } from "@/lib/networks";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { solAccountUrl, solDeposited, type SolanaMetrics } from "@/lib/solanaRings/metrics";
+import { snAccountUrl, snDeposited, STARKNET_ADMIN_ON, type AdminFeedRow, type StarknetMetrics } from "@/lib/starknetPrivacy/metrics";
 import { shortAddress } from "@/lib/chain";
 import { HowItWorks } from "@/components/ui/HowItWorks";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
-import { ActivityFeed, ChainCards, VolumeChart, type VolumeDay } from "../AdminCharts";
-import { MetricCard } from "../cards";
-import { DayBars, StemChart, TickDonut, topSegments } from "../charts";
-import { MAINNET_DAY, adminName, flowPricing, useAdminResource, weekChange, type Env, type Tab } from "../data";
-import { fmtAmount, fmtDay, fmtUsd, fmtUsdBig, fmtUsdShort, fmtWhen, n } from "../format";
-import { countPoints, dayPoints } from "../series";
-import { sideRevenueDays, type Side } from "../side";
-import { BridgeStream, ProductStream, VaultStream } from "../streams";
-import { BarChart, DataTable, Note, Notice, Panel, SectionHead } from "../ui";
+import { MovedChart, NetworkTable, RecentActivity, byHeld, movedBuckets, movedTotal, type MovedRange, type NetworkFigures, type NetworkRow } from "../AdminCharts";
+import { MAINNET_DAY, adminName, flowPricing, useAdminResource, type Tab } from "../data";
+import { fmtAmount, fmtDay, fmtUsd, fmtUsdBig, fmtWhen, n } from "../format";
+import { sideMoneyDays, type Side } from "../side";
+import { BarChart, DataTable, Note, Notice, Panel } from "../ui";
+import type { FeesOwed } from "@/lib/feesOwed";
 import { PeopleOff } from "./Wallets";
-import { partnerActivity, partnersUrl, type PartnersPayload } from "./Partners";
-import type { TestersData } from "./Testers";
-import { contestFlags, type ContestData } from "./Contest";
-import type { BugsData } from "./Bugs";
 
 type Go = (t: Tab) => void;
 
-/** The money cards: deposits, cash-outs, fees and what the vaults hold. */
-function MoneyCards({ side, go }: { side: Side; go: Go }) {
-  const { agg, rev, revenue, nets, nameOf, isMain } = side;
-  const loading = !agg || !rev;
-  const days = sideRevenueDays(side);
-  const window = isMain && days.length < 30 ? "Since launch" : "Last 30 days";
-  const since = isMain ? "Since launch" : "All time";
-  const held = topSegments(
-    nets.map((m) => ({ key: m.key, label: nameOf(m), short: nameOf(m).split(" ")[0], value: m.heldUsd, display: fmtUsd(m.heldUsd) })),
-    fmtUsd
-  );
-  // The headline: everything that moved in and out, added up. Deposits and cash-outs are public on
-  // chain, so their dollar amounts can be summed; private payments never are.
-  const moved = rev ? rev.depositVolume.all + rev.cashoutVolume.all : null;
-  const moved7 = rev ? rev.depositVolume.d7 + rev.cashoutVolume.d7 : null;
-  const moved1 = rev ? rev.depositVolume.d1 + rev.cashoutVolume.d1 : null;
-  const movedFoot: { label: string; value: number | null }[] = [
-    { label: `Total, ${since.toLowerCase()}`, value: moved },
-    { label: "Last 24 hours", value: moved1 },
-    { label: "In", value: rev ? rev.depositVolume.all : null },
-    { label: "Out", value: rev ? rev.cashoutVolume.all : null },
-    { label: "Last 7 days", value: moved7 },
-  ];
+type Figure = {
+  label: string;
+  value: string | null;
+  title?: string;
+  /** A small line under the numeral, such as the last 30 days. */
+  sub?: string | null;
+};
+
+/**
+ * The headline figures: a small label, a big light numeral, and at most one
+ * small line under it. Six of them: one a row on a phone, two a row from sm,
+ * and from xl two even rows of three (money moved, cash in, cash out; held
+ * now, people, revenue).
+ */
+function Figures({ items }: { items: Figure[] }) {
   return (
-    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        className="sm:col-span-2 xl:col-span-4"
-        title="Money moved"
-        sub={`In and out, ${window.toLowerCase()}`}
-        delta={weekChange(days.map((d) => d.depositUsd + d.cashoutUsd))}
-        onOpen={() => go("revenue")}
-        openLabel="Revenue"
-        loading={loading}
-        chart={
-          <StemChart
-            label="Money moved in and out a day, in dollars"
-            points={dayPoints(days, (d) => d.depositUsd + d.cashoutUsd, fmtUsdShort)}
-            empty="Nothing moved yet"
-          />
-        }
-        foot={
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-6">
-            {movedFoot.map((f, i) => (
-              <div key={f.label} className={`min-w-0 ${i === 0 ? "col-span-2 sm:col-span-4 xl:col-span-2" : ""}`}>
-                <dt className="truncate text-[10px] font-medium uppercase tracking-[0.09em] text-faint">{f.label}</dt>
-                {f.value == null ? (
-                  <dd className="gl-skeleton mt-2 h-[26px] w-20" />
-                ) : (
-                  <dd
-                    title={fmtUsd(f.value)}
-                    className={`tnum mt-1.5 truncate font-light leading-none tracking-[-0.03em] text-foreground ${i === 0 ? "text-[40px]" : "text-[26px]"}`}
-                  >
-                    {i === 0 ? fmtUsd(f.value) : fmtUsdBig(f.value)}
-                  </dd>
-                )}
-              </div>
+    <section
+      aria-label="Headline figures"
+      className="grid grid-cols-1 gap-px overflow-hidden rounded-[18px] border border-line bg-line shadow-card sm:grid-cols-2 xl:grid-cols-3"
+    >
+      {items.map((f) => (
+        <div key={f.label} className="min-w-0 bg-panel px-5 py-6 sm:px-6 sm:py-7">
+          <p className="text-[13px] leading-snug text-mute">{f.label}</p>
+          {f.value == null ? (
+            <span role="status" aria-label={`${f.label}: loading`} className="gl-skeleton mt-4 block h-[40px] w-36" />
+          ) : (
+            <p title={f.title} className="tnum mt-3 truncate text-[38px] font-light leading-none tracking-[-0.035em] text-foreground sm:text-[40px] xl:text-[44px]">
+              {f.value}
+            </p>
+          )}
+          {f.sub !== undefined &&
+            (f.sub == null ? (
+              <span aria-hidden className="gl-skeleton mt-3 block h-[14px] w-48" />
+            ) : (
+              <p className="tnum mt-3 text-[13px] leading-snug text-mute">{f.sub}</p>
             ))}
-          </dl>
-        }
-      />
-      <MetricCard
-        title="Deposits"
-        sub={window}
-        delta={weekChange(days.map((d) => d.depositUsd))}
-        onOpen={() => go("revenue")}
-        openLabel="Revenue"
-        loading={loading}
-        chart={<StemChart label="Deposits a day, in dollars" points={dayPoints(days, (d) => d.depositUsd, fmtUsdShort)} empty="No deposits yet" />}
-        foot={[
-          { label: since, value: rev ? fmtUsdBig(rev.depositVolume.all) : null, title: rev ? fmtUsd(rev.depositVolume.all) : undefined },
-          { label: "Deposits", value: agg ? n(agg.deposits) : null },
-        ]}
-      />
-      <MetricCard
-        title="Cash-outs"
-        sub={window}
-        delta={weekChange(days.map((d) => d.cashoutUsd))}
-        onOpen={() => go("revenue")}
-        openLabel="Revenue"
-        loading={loading}
-        chart={<StemChart label="Cash-outs a day, in dollars" points={dayPoints(days, (d) => d.cashoutUsd, fmtUsdShort)} empty="No cash-outs yet" />}
-        foot={[
-          { label: since, value: rev ? fmtUsdBig(rev.cashoutVolume.all) : null, title: rev ? fmtUsd(rev.cashoutVolume.all) : undefined },
-          { label: "Cash-outs", value: agg ? n(agg.cashouts) : null },
-        ]}
-      />
-      <MetricCard
-        title={isMain ? "Revenue" : "Testnet fees"}
-        sub="Cash-out fees"
-        delta={weekChange(days.map((d) => d.feesUsd))}
-        onOpen={() => go("revenue")}
-        openLabel={isMain ? "Revenue" : "Fees"}
-        loading={loading}
-        chart={<DayBars label="Cash-out fees a day" points={dayPoints(days, (d) => d.feesUsd, fmtUsdShort)} empty="No fees yet" />}
-        foot={[
-          { label: since, value: revenue ? fmtUsdBig(revenue.total.all) : null, title: revenue ? fmtUsd(revenue.total.all) : undefined },
-          { label: "To collect", value: rev ? fmtUsdBig(rev.owedUsd) : null, title: rev ? fmtUsd(rev.owedUsd) : undefined },
-        ]}
-      />
-      <MetricCard
-        title="In the vault"
-        sub={agg?.unpriced.length ? `By network, ${agg.unpriced.length} unpriced left out` : "By network, now"}
-        loading={!agg}
-        chart={
-          <TickDonut
-            label="Held in the vaults by network"
-            centerLabel="Held now"
-            total={agg ? fmtUsdBig(agg.heldUsd) : ""}
-            segments={held}
-          />
-        }
-      />
+        </div>
+      ))}
     </section>
   );
 }
 
-/** The use cards: private payments, people, what they do, claim links. */
-function UseCards({ side, go }: { side: Side; go: Go }) {
-  const { agg, isMain, claim, data } = side;
-  const chainDays = (isMain && agg?.sinceLaunch?.length ? agg.sinceLaunch : (agg?.daily ?? [])).filter((d) => !isMain || d.day >= MAINNET_DAY).slice(-30);
-  const today = agg?.daily.at(-1)?.transfers ?? 0;
-  const people = data?.people?.[side.env];
-  const peopleDays = (people?.daily ?? []).filter((d) => !isMain || d.day >= MAINNET_DAY);
-  const kinds = agg
-    ? [
-        { key: "transfers", label: "Private payments", short: "Payments", value: agg.transfers, display: n(agg.transfers), tone: "sealed" as const },
-        { key: "deposits", label: "Deposits", value: agg.deposits, display: n(agg.deposits) },
-        { key: "cashouts", label: "Cash-outs", value: agg.cashouts, display: n(agg.cashouts) },
-        { key: "trades", label: "Private swaps", short: "Swaps", value: agg.trades, display: n(agg.trades) },
-      ].filter((s) => s.value > 0)
-    : [];
-  const txTotal = agg ? agg.transfers + agg.deposits + agg.cashouts + agg.trades : 0;
-  return (
-    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        title="Private payments"
-        sub="Counted, never summed"
-        delta={weekChange(chainDays.map((d) => d.transfers))}
-        loading={!agg}
-        chart={
-          <StemChart
-            label="Private payments a day"
-            tone="sealed"
-            points={dayPoints(chainDays, (d) => d.transfers, (v) => `${n(v)} sent`)}
-            empty="No private payments yet"
-          />
-        }
-        foot={[
-          { label: isMain ? "Since launch" : "All time", value: agg ? n(agg.transfers) : null },
-          { label: "Today, UTC", value: agg ? n(today) : null },
-        ]}
-      />
-      <MetricCard
-        title="People"
-        sub="Different wallets"
-        onOpen={() => go("users")}
-        openLabel="Wallets"
-        loading={!people}
-        chart={<StemChart label="People a day" points={dayPoints(peopleDays, (d) => d.people, (v) => `${n(v)} people`)} empty="No people counted yet" />}
-        foot={[
-          { label: isMain ? "Since launch" : "All time", value: people ? n(people.all) : null },
-          { label: "Last 7 days", value: people ? n(people.d7) : null },
-        ]}
-      />
-      <MetricCard
-        title="Transactions"
-        sub="By kind, on chain"
-        loading={!agg}
-        chart={<TickDonut label="Vault transactions by kind" centerLabel="Landed" total={n(txTotal)} segments={kinds} />}
-      />
-      <MetricCard
-        title="Claim links"
-        sub="Last 14 days"
-        delta={weekChange(claim.byDay.map((d) => d.link_claimed))}
-        loading={!data}
-        chart={<DayBars label="Claim links claimed a day" points={dayPoints(claim.byDay, (d) => d.link_claimed, (v) => `${n(v)} claimed`)} empty="No claims yet" />}
-        foot={[
-          { label: "Made", value: n(claim.totals.link_created) },
-          { label: "Claimed", value: n(claim.totals.link_claimed) },
-        ]}
-      />
-    </section>
-  );
+/** "Last 30 days $1,204.50 · last 24 hours $80.00": the recent part of a volume, at a glance. */
+function recentLine(w: { d30: number; d1: number } | null): string | null {
+  return w ? `Last 30 days ${fmtUsd(w.d30)} · last 24 hours ${fmtUsd(w.d1)}` : null;
 }
 
-/** The programs: partners, testers, contest, bug reports. Each reads its own list once, then with the page. */
-function ProgramCards({ env, go }: { env: Env; go: Go }) {
-  const partners = useAdminResource<PartnersPayload>(partnersUrl(env), "Partners");
-  const testers = useAdminResource<TestersData>("/api/testers", "Testers");
-  const contest = useAdminResource<ContestData>("/api/contest/entries", "Contest entries");
-  const bugs = useAdminResource<BugsData>("/api/admin/bugs", "Bug reports");
-
-  const p = partners.data;
-  const byVolume = env === "mainnet" && (p?.totals?.publicVolumeUsd ?? 0) > 0;
-  const partnerSegs = topSegments(
-    (p?.partners ?? []).map((x) =>
-      byVolume
-        ? { key: x.id, label: x.name, value: x.totals?.publicVolumeUsd ?? 0, display: fmtUsd(x.totals?.publicVolumeUsd ?? 0) }
-        : { key: x.id, label: x.name, value: partnerActivity(x.totals), display: n(partnerActivity(x.totals)) }
-    ),
-    byVolume ? fmtUsd : n
-  );
-  const partnerTotal = byVolume ? fmtUsdBig(p?.totals?.publicVolumeUsd ?? 0) : n((p?.partners ?? []).reduce((a, x) => a + partnerActivity(x.totals), 0));
-
-  const tNow = testers.loadedAt;
-  const apps = testers.data?.applications ?? [];
-  const paid = apps.filter((a) => a.paid !== false).length;
-
-  const cNow = contest.loadedAt;
-  const entries = contest.data?.entries ?? [];
-  const flagged = entries.filter(contestFlags(entries).flagged).length;
-
-  const bNow = bugs.loadedAt;
-  const reports = bugs.data?.reports ?? [];
-
-  const failed = (err: string | null, has: boolean) => (err && !has ? err : null);
-  const errChart = (msg: string) => <div className="grid h-[132px] place-items-center rounded-[12px] bg-danger-soft px-4 text-center text-[13px] text-danger">{msg}</div>;
-
+/** 30 days or all: the chart's range. */
+function RangeSwitch({ value, onChange }: { value: MovedRange; onChange: (r: MovedRange) => void }) {
   return (
-    <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <MetricCard
-        title="Partners"
-        sub={byVolume ? "Public volume they brought" : "What they brought in"}
-        onOpen={() => go("partners")}
-        loading={!p && !partners.err}
-        chart={
-          failed(partners.err, !!p) ? (
-            errChart(partners.err!)
-          ) : (
-            <TickDonut label="Partner activity by partner" centerLabel={byVolume ? "Volume" : "Brought in"} total={partnerTotal} segments={partnerSegs} />
-          )
-        }
-      />
-      <MetricCard
-        title="Testers"
-        sub="Applications a day"
-        onOpen={() => go("testers")}
-        loading={!testers.data && !testers.err}
-        chart={
-          failed(testers.err, !!testers.data) ? (
-            errChart(testers.err!)
-          ) : (
-            <StemChart label="Tester applications a day" points={countPoints(apps.map((a) => a.createdAt), 30, tNow, ["application", "applications"])} empty="No applications in 30 days" />
-          )
-        }
-        foot={[
-          { label: "Applications", value: testers.data ? n(apps.length) : testers.err ? "Unknown" : null },
-          { label: "Paid spots", value: testers.data ? `${n(paid)}/${n(testers.data.cap)}` : testers.err ? "Unknown" : null },
-        ]}
-      />
-      <MetricCard
-        title="Contest"
-        sub="Entries a day"
-        onOpen={() => go("contest")}
-        loading={!contest.data && !contest.err}
-        chart={
-          failed(contest.err, !!contest.data) ? (
-            errChart(contest.err!)
-          ) : (
-            <StemChart label="Contest entries a day" points={countPoints(entries.map((e) => e.submittedAt), 30, cNow, ["entry", "entries"])} empty="No entries in 30 days" />
-          )
-        }
-        foot={[
-          { label: "Entries", value: contest.data ? n(entries.length) : contest.err ? "Unknown" : null },
-          { label: "Flagged", value: contest.data ? n(flagged) : contest.err ? "Unknown" : null },
-        ]}
-      />
-      <MetricCard
-        title="Bug reports"
-        sub="Reports a day"
-        onOpen={() => go("bugs")}
-        loading={!bugs.data && !bugs.err}
-        chart={
-          failed(bugs.err, !!bugs.data) ? (
-            errChart(bugs.err!)
-          ) : (
-            <DayBars label="Bug reports a day" points={countPoints(reports.map((r) => r.createdAt), 30, bNow, ["report", "reports"])} empty="No reports in 30 days" />
-          )
-        }
-        foot={[
-          { label: "Reports", value: bugs.data ? n(reports.length) : bugs.err ? "Unknown" : null },
-          { label: "Last 24h", value: bugs.data ? n(reports.filter((r) => r.createdAt > bNow - 86_400_000).length) : bugs.err ? "Unknown" : null },
-        ]}
-      />
-    </section>
+    <div role="radiogroup" aria-label="Range" className="inline-flex rounded-full bg-surface-2 p-1 text-[12.5px]">
+      {(
+        [
+          ["30d", "30 days"],
+          ["all", "All"],
+        ] as const
+      ).map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          onClick={() => onChange(id)}
+          className={`inline-flex h-8 items-center justify-center whitespace-nowrap rounded-full px-3.5 transition-colors ${
+            value === id ? "bg-panel font-medium text-foreground shadow-card" : "text-mute hover:text-foreground"
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -320,104 +108,291 @@ function sinceDay(ts: number | null): string | null {
 /** What the notes say about Solana's figures, once, in plain words. */
 function solanaNote(sol: SolanaMetrics): string {
   const since = sinceDay(sol.addsSince);
-  return ` ${sol.label}: deposits are money added from a wallet plus money brought in from another chain by a Gloam private account. Adds Gloam's relay paid the fee for are read from its history; adds a wallet paid for itself are counted ${since ? `since ${since}` : "from the day this shipped"}, nothing before, since the chain can't tell them from another app's. Private payments are counted per transaction. Net in is added and brought in, less cashed out: what Gloam's users hold there sits in a pool shared with other apps, so it can't be read, and it is not in the held totals. Gloam charges no fee on ${sol.label} yet.`;
+  return ` ${sol.label}: deposits are money added from a wallet plus money brought in from another chain by a Gloam private account. Adds Gloam's relay paid the fee for are read from its history; adds a wallet paid for itself are counted ${since ? `since ${since}` : "from the day this shipped"}, nothing before, since the chain can't tell them from another app's. Private payments are counted per transaction. Net in is everything put in, less everything taken out, fees included: what Gloam's users hold there sits in a pool shared with other apps, so it can't be read, and it is not in the held totals. ${sol.revenue.feeBps ? `Revenue is the ${sol.revenue.feeBps / 100}% fee each cash out sends Gloam's treasury right after it. Gloam's own money (what the treasury adds, and a cash out to the treasury, which pays no fee) is in net in only.` : `Gloam charges no fee on ${sol.label}.`}`;
 }
 
-export function OverviewTab({ side, go }: { side: Side; go: Go }) {
-  const { agg, rev, oc, nets, nameOf, isMain, money, claim, funnel, days, peopleByDay, noPrice, heldNoPrice, data, liveRelay } = side;
+/** What the notes say about Starknet's figures, once, in plain words. */
+function starknetNote(sn: StarknetMetrics): string {
+  return ` ${sn.label}: read from the history of Gloam's relay, which sends every pool transaction there, from its first. Deposits are money a private account put into the pool, a bring-in when Circle minted it there from another chain first. Private payments are counted per transaction. A cash-out to another chain through Circle counts the amount burned for it, with no wallet. Fees are what the relay was paid, as charged. Net in is put in, less taken out (cash-outs and the fees inside the proofs): what Gloam's users hold there sits in a pool every Starknet app shares, so it can't be read, and it is not in the held totals.`;
+}
+
+export function OverviewTab({ side }: { side: Side; go: Go }) {
+  // cash-out fees still in the mainnet vaults for collectFees: one line under Revenue
+  const owed = useAdminResource<FeesOwed>("/api/admin/fees-owed", "Fees waiting").data;
+  const { agg, rev, revenue, oc, nets, nameOf, isMain, money, noPrice, heldNoPrice, data } = side;
   const sol = SOLANA_RINGS_ENABLED ? side.solana : null;
-  const volumeDays: VolumeDay[] = sideRevenueDays(side).map((d) => ({ day: d.day, inUsd: d.depositUsd, outUsd: d.cashoutUsd, txs: d.txs }));
-  const movedIn = rev?.depositVolume.all ?? 0;
-  const movedOut = rev?.cashoutVolume.all ?? 0;
-  // Solana's column sits right after Base, as in the network menu.
-  const solAt = sol ? solanaSlot(nets.map((m) => m.key)) : nets.length;
-  const byNetwork = (
-    f: (m: (typeof nets)[number]) => ReactNode,
-    total: (c: NonNullable<typeof agg>) => ReactNode,
-    solCell: (s: SolanaMetrics) => ReactNode = () => ""
-  ): ReactNode[] => [
-    ...nets.slice(0, solAt).map((m) => f(m)),
-    ...(sol ? [solCell(sol)] : []),
-    ...nets.slice(solAt).map((m) => f(m)),
-    agg ? total(agg) : "",
-  ];
-  const columns = [...nets.slice(0, solAt).map(nameOf), ...(sol ? [sol.label] : []), ...nets.slice(solAt).map(nameOf)];
+  const sn = STARKNET_ADMIN_ON ? side.starknet : null;
+  const [range, setRange] = useState<MovedRange>("30d");
+
+  // moves from an old vault to its network's new one: left out of every figure (lib/onchainMetrics mergedView)
+  const moves = nets.reduce((a, m) => a + (m.moves ?? 0), 0);
+  const since = isMain ? "since launch" : "all time";
+  const people = data?.people?.[side.env];
+  // Shielded volume: deposits in and cash-outs out, both vaults of a network together, moves left out.
+  // The same numbers as the network table's Total row.
+  const cashIn = rev ? rev.depositVolume : null;
+  const cashOut = rev ? rev.cashoutVolume : null;
+  // Money moved is the two added to the cent, so it is always exactly what Cash in and Cash out show.
+  const moved = cashIn && cashOut ? movedTotal(cashIn, cashOut) : null;
+
+  const moneyDays = sideMoneyDays(side).map((d) => ({ day: d.day, inUsd: d.depositUsd, outUsd: d.cashoutUsd }));
+  const buckets = movedBuckets(moneyDays, range);
+  const firstDay = moneyDays[0]?.day;
+  const rangeSub =
+    range === "30d"
+      ? "Cash in and cash out by day, last 30 days, UTC"
+      : isMain && firstDay === MAINNET_DAY
+        ? `Cash in and cash out by week, since launch on ${fmtDay(MAINNET_DAY)}, UTC weeks from Monday`
+        : `Cash in and cash out by week${firstDay ? ` from ${fmtDay(firstDay)}` : ""}, UTC weeks from Monday`;
+
+  // One row per network, both vaults of a network that moved counted together; Solana and Starknet where they are read.
+  const evmRows: NetworkRow[] = nets.map((m) => ({
+    key: m.key,
+    mark: getNetwork(m.key),
+    name: nameOf(m),
+    held: m.heldUsd,
+    inUsd: m.revenue ? m.revenue.depositVolume.all : null,
+    outUsd: m.revenue ? m.revenue.cashoutVolume.all : null,
+    deposits: m.deposits,
+    cashouts: m.cashouts,
+    payments: m.transfers,
+    revenue: m.revenue ? m.revenue.fees.all : null,
+  }));
+  const sideRows: NetworkRow[] = [...(sol ? [sol] : []), ...(sn ? [sn] : [])].map((x) => ({
+    key: x.key,
+    mark: x.key,
+    name: x.label,
+    held: null,
+    inUsd: x.revenue.depositVolume.all,
+    outUsd: x.revenue.cashoutVolume.all,
+    deposits: x.deposits,
+    cashouts: x.cashouts,
+    payments: x.transfers,
+    revenue: x.revenue.fees.all,
+  }));
+  const rows = [...evmRows, ...sideRows].sort(byHeld);
+  const total: NetworkFigures | null = agg
+    ? {
+        held: agg.heldUsd,
+        inUsd: rev ? rev.depositVolume.all : null,
+        outUsd: rev ? rev.cashoutVolume.all : null,
+        deposits: agg.deposits,
+        cashouts: agg.cashouts,
+        payments: agg.transfers,
+        revenue: rev ? rev.fees.all : null,
+      }
+    : null;
 
   return (
     <>
       {data?.people && !data.people.configured && <PeopleOff />}
       {data?.people?.error && <Notice tone="danger">{data.people.error}</Notice>}
 
-      <MoneyCards side={side} go={go} />
-      <UseCards side={side} go={go} />
+      <Figures
+        items={[
+          { label: `Money moved, ${since}`, value: moved ? fmtUsd(moved.all) : null, sub: recentLine(moved) },
+          { label: `Cash in, ${since}`, value: cashIn ? fmtUsd(cashIn.all) : null, sub: recentLine(cashIn) },
+          { label: `Cash out, ${since}`, value: cashOut ? fmtUsd(cashOut.all) : null, sub: recentLine(cashOut) },
+          { label: "Held now", value: agg ? fmtUsdBig(agg.heldUsd) : null, title: agg ? fmtUsd(agg.heldUsd) : undefined },
+          { label: "People", value: !data ? null : people ? n(people.all) : "Not counted" },
+          {
+            label: isMain ? "Revenue, since launch" : "Testnet fees, all time",
+            value: revenue ? fmtUsdBig(revenue.total.all) : null,
+            title: revenue ? fmtUsd(revenue.total.all) : undefined,
+            sub: isMain && owed ? `Waiting to collect ${fmtUsd(owed.totalUsd)}${owed.unavailableVaults || owed.unavailableAssets ? ", some not read" : ""}` : undefined,
+          },
+        ]}
+      />
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2 xl:[&>*:last-child:nth-child(odd)]:col-span-2">
-        <VaultStream side={side} />
-        {isMain && <BridgeStream side={side} />}
-        <ProductStream side={side} />
-      </div>
-
-      <SectionHead title="Programs" sub="Partners, testers, the contest and bug reports" />
-      <ProgramCards env={side.env} go={go} />
-
-      <SectionHead title="Money in and out" sub={money === "mainnet" ? "Mainnet, by day" : "Testnets, by day"} />
-      <Panel
-        title={isMain ? (volumeDays.length < 30 ? "Money in and out by day, since launch" : "Money in and out by day, last 30 days") : "Money in and out by day, last 30 days"}
-        sub={
-          rev ? (
-            <span className="tnum">
-              Moved {fmtUsd(movedIn + movedOut)} {isMain ? "since launch" : "all time"}: {fmtUsd(movedIn)} in, {fmtUsd(movedOut)} out. Last 24 hours{" "}
-              {fmtUsd(rev.depositVolume.d1 + rev.cashoutVolume.d1)}, last 7 days {fmtUsd(rev.depositVolume.d7 + rev.cashoutVolume.d7)}.
-            </span>
-          ) : (
-            "After the next chain read"
-          )
-        }
-      >
-        <VolumeChart days={volumeDays} caption={`Daily deposits and cash-outs in dollars, ${money}`} />
+      <Panel title="Money moved" sub={rangeSub} action={<RangeSwitch value={range} onChange={setRange} />}>
+        {rev ? (
+          <MovedChart
+            buckets={buckets}
+            caption={`Cash in and cash out by ${range === "30d" ? "day, last 30 days" : "week"}, in dollars, ${money}`}
+            empty={range === "30d" ? "Nothing moved in the last 30 days" : "Nothing moved yet"}
+          />
+        ) : (
+          <div role="status" aria-label="Reading the chains" className="gl-skeleton h-[300px] rounded-[12px]" />
+        )}
         <Note>
-          UTC days, {money}. Deposits rise above the line, cash-outs drop below it. The scale stretches to fit the biggest day, so quiet days stay readable.{" "}
-          {oc ? flowPricing(oc, isMain, rev?.atToday) : "Priced once the chains are read"}
-          {noPrice ? `. Not in dollars: ${noPrice}` : ""}. Deposits and cash-outs are public on chain, so their amounts are added up; private payment amounts stay
-          hidden and a private swap stays inside the vault, so neither is in these figures.
-          {isMain && liveRelay
-            ? ` Bridged and swapped through Gloam in 30 days: ${fmtUsd(liveRelay.last30.bridge.inUsd + liveRelay.last30.swap.inUsd)}, not added here: bridged money counts once it is deposited.`
-            : ""}
-          {sol ? ` ${sol.label}: adds a wallet paid for itself are counted ${sinceDay(sol.addsSince) ? `since ${sinceDay(sol.addsSince)}` : "from the day this shipped"}, nothing before.` : ""}
+          Cash in is deposits into the vaults, cash out is cash-outs from them. {oc ? flowPricing(oc, isMain, rev?.atToday) : "Priced once the chains are read"}
+          {noPrice ? `. Not in dollars: ${noPrice}` : ""}. Private payment amounts stay hidden and a private swap stays inside the vault, so neither is in it.
         </Note>
       </Panel>
 
-      <ChainCards nets={nets} solana={sol} totalMoved={movedIn + movedOut} name={nameOf} />
+      <Panel title="By network" sub="Old and new vaults together, most held first">
+        {agg ? (
+          <NetworkTable rows={rows} total={total} empty={isMain ? "No mainnet vault read yet" : "No testnet vault read yet"} />
+        ) : (
+          <div role="status" aria-label="Reading the chains" className="gl-skeleton h-[240px] rounded-[14px]" />
+        )}
+        <Note>
+          Held now is at today&apos;s prices{heldNoPrice ? `; ${heldNoPrice} have no dollar price and are left out` : ""}. Money moved, cash in, cash out and revenue are{" "}
+          {since}, priced as in the chart. Money moved is cash in plus cash out; revenue is the vaults&apos; cash-out fees
+          {sn ? ` and what ${sn.label}'s relay was paid` : ""}. A network that moved to its post-quantum vault counts its old vault with it
+          {moves ? `; the ${n(moves)} ${moves === 1 ? "move" : "moves"} from old to new are not deposits or cash-outs` : ""}.
+          {sol || sn ? ` ${[sol?.label, sn?.label].filter(Boolean).join(" and ")} keep money in a pool shared with other apps, so what Gloam's users hold there can't be read.` : ""}
+        </Note>
+      </Panel>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <Panel title="Latest activity" sub="Deposits and cash-outs show their amount; private payments never do">
-          <ActivityFeed rows={side.recentTx} name={adminName} solanaName={sol?.label} />
+      {oc ? (
+        <ActivityPanel key={side.env} side={side} solanaName={sol?.label} starknetName={sn?.label} />
+      ) : (
+        <Panel title="Recent activity" sub={ACTIVITY_SUB}>
+          <div role="status" aria-label="Reading the chains" className="gl-skeleton h-[200px] rounded-[14px]" />
         </Panel>
-        <Panel title="Claim links, last 14 days" sub={claim.mixed ? "Launch day before counting by network is listed apart" : "Totals only, counted without cookies or ids"}>
-          <BarChart rows={claim.steps} />
-          <Note>
-            {claim.mixed
-              ? `Launch day before counting by network: ${n(claim.mixed.link_created)} made, ${n(claim.mixed.link_claimed)} claimed, either network, not added here.`
-              : ""}
-          </Note>
-          <HowItWorks
-            title="How claim links are counted"
-            items={[
-              "Totals only, counted without cookies or ids.",
-              "Claimed can run ahead of made: claims count every claim link or code, while made counts only links made in this app whose payment landed (payroll links since 21 Oct; codes from the SDK, agents or before 13 Oct are not counted).",
-              "Opened counts each link once per browser, so a link opened in a chat app and again in a wallet counts twice.",
-              "Counting by network started on launch day at 17:43 UTC; launch-day counts from before that could be either network, so they are listed apart and not added to either total.",
-              "Everything before launch day is Testnet.",
-            ]}
-          />
-        </Panel>
-      </div>
+      )}
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <Panel title="Funnel" sub="Event counts, not unique people, except first deposits">
-          <BarChart rows={funnel} />
-          <Note>First deposits are unique wallets read from the chain. Recording demo sessions are not counted.</Note>
-        </Panel>
+      <MoreFigures side={side} sol={sol} sn={sn} moves={moves} />
+    </>
+  );
+}
+
+const ACTIVITY_SUB = "The newest vault transactions. Private payments carry no public amount.";
+
+type ActivityPage = { rows: AdminFeedRow[]; more: boolean; kept: number; cap: number };
+
+/**
+ * The newest vault transactions: the 25 newest from the metrics read, and Show
+ * more for 25 at a time further back (api/admin/activity, from the feed kept
+ * with the same read). What was shown stays shown when the next read brings
+ * newer rows in at the top, so no row is skipped between pages. A private
+ * payment or swap shows its asset and amount as Hidden, as before.
+ */
+function ActivityPanel({ side, solanaName, starknetName }: { side: Side; solanaName?: string; starknetName?: string }) {
+  const base = side.recentTx;
+  const [older, setOlder] = useState<AdminFeedRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [end, setEnd] = useState<{ kept: number; cap: number } | null>(null);
+  const rows = useMemo(() => (older.length ? mergeFeed(base, older) : base), [base, older]);
+  // fewer than a page from the read is every row there is
+  const canMore = !end && rows.length >= FEED_PAGE;
+
+  const showMore = async () => {
+    const last = rows.at(-1);
+    if (!last || busy) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const q = new URLSearchParams({ env: side.env, limit: String(FEED_PAGE), after: feedCursor(last) });
+      const res = await fetch(`/api/admin/activity?${q}`, { credentials: "include", cache: "no-store" });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: ActivityPage; error?: { message?: string } } | null;
+      if (!res.ok || !json?.ok || !json.data) {
+        setErr(json?.error?.message ?? `Could not read more activity (${res.status})`);
+        return;
+      }
+      const page = json.data;
+      setOlder(mergeFeed(rows, page.rows));
+      if (!page.more) setEnd({ kept: page.kept, cap: page.cap });
+    } catch {
+      setErr("Network error reading more activity");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Panel title="Recent activity" sub={ACTIVITY_SUB}>
+      <RecentActivity rows={rows} limit={rows.length} name={adminName} solanaName={solanaName} starknetName={starknetName} />
+      {err && (
+        <div className="mt-4">
+          <Notice tone="danger">{err}</Notice>
+        </div>
+      )}
+      {(canMore || end) && rows.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <p className="tnum text-[13px] text-mute">
+            {end
+              ? end.kept >= end.cap
+                ? `Showing ${n(rows.length)}. The newest ${n(end.cap)} are kept here; older ones are on each network's explorer.`
+                : `Showing all ${n(rows.length)}.`
+              : `Showing the newest ${n(rows.length)}`}
+          </p>
+          {canMore && (
+            <button type="button" onClick={() => void showMore()} disabled={busy} aria-busy={busy} className="btn btn-ghost btn-sm">
+              {busy ? "Reading…" : `Show ${FEED_PAGE} more`}
+            </button>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+/**
+ * The detail behind the figures, closed until asked for: claim links, the
+ * funnel, the last 14 days, what each vault holds by asset and every network
+ * figure with its vault addresses.
+ */
+function MoreFigures({ side, sol, sn, moves }: { side: Side; sol: SolanaMetrics | null; sn: StarknetMetrics | null; moves: number }) {
+  const { agg, oc, nets, nameOf, isMain, money, claim, adds, funnel, days, peopleByDay, heldNoPrice } = side;
+  // Solana's column sits right after Base and Starknet's right after it, as in the network menu.
+  const solAt = sol ? solanaSlot(nets.map((m) => m.key)) : nets.length;
+  const sides: (SolanaMetrics | StarknetMetrics)[] = [...(sol ? [sol] : []), ...(sn ? [sn] : [])];
+  const byNetwork = (
+    f: (m: (typeof nets)[number]) => ReactNode,
+    total: (c: NonNullable<typeof agg>) => ReactNode,
+    solCell: (s: SolanaMetrics | StarknetMetrics) => ReactNode = () => ""
+  ): ReactNode[] => [
+    ...nets.slice(0, solAt).map((m) => f(m)),
+    ...sides.map((x) => solCell(x)),
+    ...nets.slice(solAt).map((m) => f(m)),
+    agg ? total(agg) : "",
+  ];
+  const columns = [...nets.slice(0, solAt).map(nameOf), ...sides.map((x) => x.label), ...nets.slice(solAt).map(nameOf)];
+  const link = (href: string, text: ReactNode, key: string) => (
+    <a key={key} href={href} target="_blank" rel="noreferrer" className="text-mute transition-colors hover:text-foreground">
+      {text} <ArrowUpRight />
+    </a>
+  );
+
+  return (
+    <details className="group pt-4">
+      <summary className="flex w-fit cursor-pointer list-none items-baseline gap-3 [&::-webkit-details-marker]:hidden">
+        <span className="text-[15px] font-medium tracking-[-0.005em] text-foreground">More figures</span>
+        <span className="text-[13px] text-mute group-open:hidden">Claim links, Add funds, the funnel, the last 14 days, held by asset and every network figure</span>
+        <span className="hidden text-[13px] text-mute group-open:inline">Hide</span>
+      </summary>
+      <div className="mt-4 space-y-4">
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
+          <Panel title="Claim links, last 14 days" sub={claim.mixed ? "Launch day before counting by network is listed apart" : "Totals only, counted without cookies or ids"}>
+            <BarChart rows={claim.steps} />
+            {claim.mixed && (
+              <Note>
+                Launch day before counting by network: {n(claim.mixed.link_created)} made, {n(claim.mixed.link_claimed)} claimed, either network, not added here.
+              </Note>
+            )}
+            <HowItWorks
+              title="How claim links are counted"
+              items={[
+                "Totals only, counted without cookies or ids.",
+                "Claimed can run ahead of made: claims count every claim link or code, while made counts only links made in this app whose payment landed (payroll links since 21 Oct; codes from the SDK, agents or before 13 Oct are not counted).",
+                "Opened counts each link once per browser, so a link opened in a chat app and again in a wallet counts twice.",
+                "Counting by network started on launch day at 17:43 UTC; launch-day counts from before that could be either network, so they are listed apart and not added to either total.",
+                "Everything before launch day is Testnet.",
+              ]}
+            />
+          </Panel>
+          <Panel title="Add funds, last 14 days" sub="Totals only, counted without cookies or ids">
+            <BarChart rows={adds.steps} />
+            <HowItWorks
+              title="How Add funds is counted"
+              items={[
+                "Each step counts at most once a day per browser, so a person who comes back on another day or another device counts again.",
+                "Nothing to add: every balance Add takes on the network picked was read, and there was nothing over the network fee.",
+                "Pressed Add: a valid amount, before the wallet is asked. Added privately: the deposit landed.",
+                "Money brought from another chain straight into the private balance never goes through these steps, so it is not in them.",
+                "Counting started on 23 Dec 2026, on the EVM networks, Solana and Starknet. On Solana and Starknet it starts once the private account is open.",
+              ]}
+            />
+          </Panel>
+          <Panel title="Funnel" sub="Event counts, not unique people, except first deposits">
+            <BarChart rows={funnel} />
+            <Note>First deposits are unique wallets read from the chain. Recording demo sessions are not counted.</Note>
+          </Panel>
+        </div>
+
         <Panel title="Claim links by day" sub="UTC days, newest first">
           <DataTable
             headers={["Day", "Made", "Opened", "Claimed", "Claimer paid"]}
@@ -439,137 +414,110 @@ export function OverviewTab({ side, go }: { side: Side; go: Go }) {
             dense
           />
         </Panel>
-      </div>
 
-      <SectionHead title="Details" sub={`Every figure behind the cards, ${money}`} />
-      <Panel title="Last 14 days" sub="UTC days, newest first">
-        <DataTable
-          headers={["Day", "People", "Active wallets", "Deposits", "Transfers", "Cash-outs", "App views", "Connects", "Proofs"]}
-          rows={days.map((d) => [
-            fmtDay(d.day),
-            peopleByDay.has(d.day) ? n(peopleByDay.get(d.day)) : "",
-            n(d.chain?.activeWallets),
-            n(d.chain?.deposits),
-            n(d.chain?.transfers),
-            n(d.chain?.cashouts),
-            n(d.ev.app_view),
-            n(d.ev.wallet_connect),
-            n(d.ev.proof_created),
-          ])}
-          empty="No days yet"
-          minWidth={680}
-          dense
-        />
-        <Note>
-          People are different wallets that connected, claimed, deposited or used the app that day. Active wallets deposited or received a cash-out that day.
-        </Note>
-      </Panel>
+        <Panel title="Add funds by day" sub="UTC days, newest first">
+          <DataTable
+            headers={["Day", "Opened", "Nothing to add", "Pressed Add", "Added"]}
+            rows={adds.rows.map((d) => [fmtDay(d.day), n(d.add_opened), n(d.add_empty), n(d.add_started), n(d.add_done)])}
+            empty="Nothing counted yet"
+            minWidth={460}
+            dense
+          />
+        </Panel>
 
-      <Panel title="Held by asset" sub="What each vault holds now, and what moved through it">
-        <DataTable
-          headers={["Network", "Asset", "Held now", "USD", "Deposited", "Cashed out"]}
-          rows={[
-            ...nets.flatMap((m) =>
-              m.assets.map((a) => [nameOf(m), a.symbol, a.held == null ? "Unknown" : fmtAmount(a.held), fmtUsd(a.heldUsd), `${fmtAmount(a.deposited)} (${a.depositCount})`, `${fmtAmount(a.cashedOut)} (${a.cashoutCount})`])
-            ),
-            ...(sol?.assets ?? []).map((a) => [
-              sol!.label,
-              a.symbol,
-              "Shared pool",
-              "",
-              `${fmtAmount(solDeposited(a))} (${a.addCount + a.bringCount})`,
-              `${fmtAmount(a.cashedOut)} (${a.cashoutCount})`,
-            ]),
-          ]}
-          empty="Nothing held or moved yet"
-          dense
-        />
-        <Note>
-          Held now is at today&apos;s prices. Dollar stablecoins count as $1
-          {heldNoPrice ? `; ${heldNoPrice} have no dollar price and are left out of dollar totals` : ""}. ETH{" "}
-          {oc?.prices.ethUsd ? `at ${fmtUsd(oc.prices.ethUsd)}` : "is not priced right now"}; stock tokens at live equity marks
-          {oc?.prices.stocks === "live" ? "" : ", not available right now"}. Deposited and cashed out are token amounts, counts in brackets; private swaps are not
-          in them.
-          {sol ? ` ${sol.label}'s money sits in a pool shared with other apps, so what Gloam's users hold there can't be read; its rows show what moved, added from a wallet and brought in from another chain together.` : ""}
-        </Note>
-      </Panel>
+        <Panel title="Last 14 days" sub="UTC days, newest first">
+          <DataTable
+            headers={["Day", "People", "Active wallets", "Deposits", "Transfers", "Cash-outs", "App views", "Connects", "Proofs"]}
+            rows={days.map((d) => [
+              fmtDay(d.day),
+              peopleByDay.has(d.day) ? n(peopleByDay.get(d.day)) : "",
+              n(d.chain?.activeWallets),
+              n(d.chain?.deposits),
+              n(d.chain?.transfers),
+              n(d.chain?.cashouts),
+              n(d.ev.app_view),
+              n(d.ev.wallet_connect),
+              n(d.ev.proof_created),
+            ])}
+            empty="No days yet"
+            minWidth={680}
+            dense
+          />
+          <Note>People are different wallets that connected, claimed, deposited or used the app that day. Active wallets deposited or received a cash-out that day.</Note>
+        </Panel>
 
-      <Panel title="By network, in detail" sub="Current vaults only">
-        <DataTable
-          headers={["", ...columns, "Total"]}
-          rows={[
-            ["Deposits", ...byNetwork((m) => n(m.deposits), (c) => n(c.deposits), (x) => n(x.deposits))],
-            ["Private transfers", ...byNetwork((m) => n(m.transfers), (c) => n(c.transfers), (x) => n(x.transfers))],
-            ["Cash-outs", ...byNetwork((m) => n(m.cashouts), (c) => n(c.cashouts), (x) => n(x.cashouts))],
-            ["Private swaps and trades", ...byNetwork((m) => n(m.trades), (c) => n(c.trades))],
-            ["Payment messages", ...byNetwork((m) => n(m.memos), (c) => n(c.memos))],
-            ...(sol ? [["Accounts opened", ...byNetwork(() => "", () => n(sol.accountsOpened), (x) => n(x.accountsOpened))]] : []),
-            ["Depositor wallets", ...byNetwork((m) => n(m.depositors), (c) => n(c.depositors), (x) => n(x.depositors))],
-            ["Active wallets", ...byNetwork((m) => n(m.activeWallets), (c) => n(c.activeWallets), (x) => n(x.activeWallets))],
-            ["Held (priced)", ...byNetwork((m) => fmtUsd(m.heldUsd), (c) => fmtUsd(c.heldUsd), (x) => `Net in ${fmtUsd(x.netInUsd)}`)],
-            [
-              "Deposit volume",
-              ...byNetwork(
-                (m) => (m.revenue ? fmtUsd(m.revenue.depositVolume.all) : ""),
-                (c) => (c.revenue ? fmtUsd(c.revenue.depositVolume.all) : ""),
-                (x) => fmtUsd(x.revenue.depositVolume.all)
+        <Panel title="Held by asset" sub="What each network's vaults hold now, and what moved through them">
+          <DataTable
+            headers={["Network", "Asset", "Held now", "USD", "Deposited", "Cashed out"]}
+            rows={[
+              ...nets.flatMap((m) =>
+                m.assets.map((a) => [nameOf(m), a.symbol, a.held == null ? "Unknown" : fmtAmount(a.held), fmtUsd(a.heldUsd), `${fmtAmount(a.deposited)} (${a.depositCount})`, `${fmtAmount(a.cashedOut)} (${a.cashoutCount})`])
               ),
-            ],
-            [
-              "Cash-out volume",
-              ...byNetwork(
-                (m) => (m.revenue ? fmtUsd(m.revenue.cashoutVolume.all) : ""),
-                (c) => (c.revenue ? fmtUsd(c.revenue.cashoutVolume.all) : ""),
-                (x) => fmtUsd(x.revenue.cashoutVolume.all)
-              ),
-            ],
-            [
-              "Cash-out fees",
-              ...byNetwork(
-                (m) => (m.revenue ? fmtUsd(m.revenue.fees.all) : ""),
-                (c) => (c.revenue ? fmtUsd(c.revenue.fees.all) : ""),
-                () => fmtUsd(0)
-              ),
-            ],
-            ["First activity", ...byNetwork((m) => fmtWhen(m.firstActivity), (c) => fmtWhen(c.firstActivity), (x) => fmtWhen(x.firstActivity))],
-            ["Last activity", ...byNetwork((m) => fmtWhen(m.lastActivity), (c) => fmtWhen(c.lastActivity), (x) => fmtWhen(x.lastActivity))],
-            ["Vault since", ...byNetwork((m) => fmtWhen(m.vaultSince), () => "")],
-            [
-              "Vault",
-              ...byNetwork(
-                (m) => (
-                  <a
-                    key="v"
-                    href={getNetwork(m.key).explorerAddress(m.pool)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-mute transition-colors hover:text-foreground"
-                  >
-                    {shortAddress(m.pool, 4)} <ArrowUpRight />
-                  </a>
+              ...(sol?.assets ?? []).map((a) => [sol!.label, a.symbol, "Shared pool", "", `${fmtAmount(solDeposited(a))} (${a.addCount + a.bringCount})`, `${fmtAmount(a.cashedOut)} (${a.cashoutCount})`]),
+              ...(sn?.assets ?? [])
+                .filter((a) => a.addCount + a.bringCount + a.cashoutCount > 0)
+                .map((a) => [sn!.label, a.symbol, "Shared pool", "", `${fmtAmount(snDeposited(a))} (${a.addCount + a.bringCount})`, `${fmtAmount(a.cashedOut)} (${a.cashoutCount})`]),
+            ]}
+            empty="Nothing held or moved yet"
+            dense
+          />
+          <Note>
+            Held now is at today&apos;s prices. Dollar stablecoins count as $1
+            {heldNoPrice ? `; ${heldNoPrice} have no dollar price and are left out of dollar totals` : ""}. ETH{" "}
+            {oc?.prices.ethUsd ? `at ${fmtUsd(oc.prices.ethUsd)}` : "is not priced right now"}; stock tokens at live equity marks
+            {oc?.prices.stocks === "live" ? "" : ", not available right now"}. Deposited and cashed out are token amounts, counts in brackets; private swaps are not in
+            them.
+          </Note>
+        </Panel>
+
+        <Panel title="By network, in detail" sub="Vaults in use, old and new together">
+          <DataTable
+            headers={["", ...columns, "Total"]}
+            rows={[
+              ["Deposits", ...byNetwork((m) => n(m.deposits), (c) => n(c.deposits), (x) => n(x.deposits))],
+              ["Private transfers", ...byNetwork((m) => n(m.transfers), (c) => n(c.transfers), (x) => n(x.transfers))],
+              ["Cash-outs", ...byNetwork((m) => n(m.cashouts), (c) => n(c.cashouts), (x) => n(x.cashouts))],
+              ["Private swaps and trades", ...byNetwork((m) => n(m.trades), (c) => n(c.trades))],
+              ["Payment messages", ...byNetwork((m) => n(m.memos), (c) => n(c.memos))],
+              ...(sides.length ? [["Accounts opened", ...byNetwork(() => "", () => n(sides.reduce((a, x) => a + x.accountsOpened, 0)), (x) => n(x.accountsOpened))]] : []),
+              ["Depositor wallets", ...byNetwork((m) => n(m.depositors), (c) => n(c.depositors), (x) => n(x.depositors))],
+              ["Active wallets", ...byNetwork((m) => n(m.activeWallets), (c) => n(c.activeWallets), (x) => n(x.activeWallets))],
+              ["Held (priced)", ...byNetwork((m) => fmtUsd(m.heldUsd), (c) => fmtUsd(c.heldUsd), (x) => `Net in ${fmtUsd(x.netInUsd)}`)],
+              ["First activity", ...byNetwork((m) => fmtWhen(m.firstActivity), (c) => fmtWhen(c.firstActivity), (x) => fmtWhen(x.firstActivity))],
+              ["Last activity", ...byNetwork((m) => fmtWhen(m.lastActivity), (c) => fmtWhen(c.lastActivity), (x) => fmtWhen(x.lastActivity))],
+              ["Vault since", ...byNetwork((m) => fmtWhen(m.vaultSince), () => "")],
+              [
+                "Vault",
+                ...byNetwork(
+                  (m) => link(getNetwork(m.key).explorerAddress(m.pool), shortAddress(m.pool, 4), "v"),
+                  () => "",
+                  (x) => (x.relays[0] ? link(x.key === "solana" ? solAccountUrl(x.relays[0]) : snAccountUrl(x.relays[0]), `Relay ${shortAddress(x.relays[0], 4)}`, "v") : "")
                 ),
-                () => "",
-                (x) =>
-                  x.relays[0] ? (
-                    <a key="v" href={solAccountUrl(x.relays[0])} target="_blank" rel="noreferrer" className="text-mute transition-colors hover:text-foreground">
-                      Relay {shortAddress(x.relays[0], 4)} <ArrowUpRight />
-                    </a>
-                  ) : (
-                    ""
-                  )
-              ),
-            ],
-            ["Read to block", ...byNetwork((m) => `#${m.scannedTo}`, () => "", (x) => (x.lastSlot ? `Slot #${x.lastSlot}` : ""))],
-          ]}
-          empty={isMain ? "No mainnet vault read yet" : "No testnet vault read yet"}
-          dense
-        />
-        <Note>
-          Current vaults only, {money}. Active wallets deposited or received a cash-out; transfers and trades carry no wallet. The total counts a wallet used on both
-          networks once.
-          {sol ? solanaNote(sol) : ""}
-        </Note>
-      </Panel>
-    </>
+              ],
+              ...(nets.some((m) => m.legacyPool)
+                ? [["Old vault", ...byNetwork((m) => (m.legacyPool ? link(getNetwork(m.key).explorerAddress(m.legacyPool), shortAddress(m.legacyPool, 4), "o") : ""), () => "")]]
+                : []),
+              [
+                "Read to block",
+                ...byNetwork(
+                  (m) => `#${m.scannedTo}`,
+                  () => "",
+                  (x) => (x.key === "solana" ? (x.lastSlot ? `Slot #${x.lastSlot}` : "") : x.lastBlock ? `Latest move #${x.lastBlock}` : "")
+                ),
+              ],
+            ]}
+            empty={isMain ? "No mainnet vault read yet" : "No testnet vault read yet"}
+            dense
+          />
+          <Note>
+            Vaults in use, {money}. A network that moved to its post-quantum vault counts its old vault with it
+            {moves ? `; the ${n(moves)} ${moves === 1 ? "move" : "moves"} from old to new are not deposits or cash-outs and are left out` : ""}. Active wallets
+            deposited or received a cash-out; transfers and trades carry no wallet. The total counts a wallet used on both networks once.
+            {sol ? solanaNote(sol) : ""}
+            {sn ? starknetNote(sn) : ""}
+          </Note>
+        </Panel>
+      </div>
+    </details>
   );
 }

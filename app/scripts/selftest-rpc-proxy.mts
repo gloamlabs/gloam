@@ -10,7 +10,7 @@
  *
  *  - the route serves only the mainnets with one public RPC, POST and JSON,
  *    only the read methods it lists (never a send), a log read only with an
- *    address, at most 20 calls a batch and 64 KB a body, not for another site;
+ *    address, at most 20 calls a batch and 512 KB a body, not for another site;
  *  - each call gets the node's own answer (a range error keeps its code and
  *    message, a revert its data), refusals keep their place in a batch, and a
  *    request whose calls all failed at the node answers 502;
@@ -211,7 +211,24 @@ await ok("batches: up to 20 calls, answered in order with refusals in place; big
   proxyLib.setUpstreamForTest(RH, null);
 });
 
-await ok("a body over 64 KB, a body that is not JSON, and a call from another site are refused", async () => {
+await ok("post-quantum calldata reaches the upstream intact", async () => {
+  const received: unknown[] = [];
+  proxyLib.setUpstreamForTest(RH, (async (request: unknown) => {
+    received.push(request);
+    return "0x1";
+  }) as EIP1193RequestFn);
+  for (const method of ["eth_call", "eth_estimateGas"]) {
+    const data = "0x" + "ab".repeat(153_000);
+    const body = call(1, method, [{ to: TOKEN, data }, "latest"]);
+    assert.ok(JSON.stringify(body).length > 64 * 1024);
+    const response = await post(RH, body);
+    assert.equal(response.status, 200);
+    assert.ok(received.some((request) => JSON.stringify(request).includes(data)), "no proof truncation");
+  }
+  proxyLib.setUpstreamForTest(RH, null);
+});
+
+await ok("a body over 512 KB, a body that is not JSON, and a call from another site are refused", async () => {
   proxyLib.setUpstreamForTest(RH, fakeUpstream);
   const big = JSON.stringify(call(1, "eth_call", [{ to: TOKEN, data: "0x" + "ab".repeat(RPC_PROXY_MAX_BODY / 2) }, "latest"]));
   assert.ok(big.length > RPC_PROXY_MAX_BODY);

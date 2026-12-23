@@ -4,6 +4,7 @@ import {
   createPublicClient,
   decodeFunctionData,
   encodeFunctionData,
+  formatUnits,
   http,
   isAddress,
   parseAbi,
@@ -19,33 +20,41 @@ import { getNetwork, isNetworkKey } from "@/lib/networks";
 import {
   BRIDGE_DESTINATIONS,
   BRIDGE_MIN_USD,
+  PRIVATE_BRIDGE_STALE_MESSAGE,
   RELAY_REFERRER,
   SWAP_SLIPPAGE_BPS,
   bridgeChain,
   bridgeFeeSetting,
   bridgeToken,
+  privateBridgeMinNote,
+  privateBridgeMinUsd,
   privateBridgeable,
+  privateQuoteTimeoutMs,
   quotedAppFee,
+  shieldProofShape,
   relayAppFees,
   swapLeftover,
   swapSource,
   validRefundAddress,
+  type PrivateBridgeError,
   type PrivateBridgeQuote,
   type PrivateBridgeTx,
 } from "@/lib/bridge";
 import { displayAmount } from "@/lib/amountShort";
 import { originChain } from "@/lib/originChains";
 import { noteRelayQuote } from "@/lib/relayLedger";
+import { fetchRelayQuote, relayAmountRefusal, relayError, relayFees, relayRequestId, relayStepTx } from "@/lib/relayQuote";
 import { serverTransport } from "@/lib/serverRpc";
 import { buildSolanaTx, type RelaySolanaInstruction } from "@/lib/solanaTx";
 import { screenAddresses, screenOtherChainAddresses } from "@/lib/screeningServer";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
+import { DEPOSITS_PAUSED_MESSAGE, depositsPaused } from "@/lib/depositsPause";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// A post-quantum deposit's order can take Relay half a minute to price (privateQuoteTimeoutMs).
+export const maxDuration = 120;
 
-const RELAY_API = "https://api.relay.link";
 /** Orders per IP per minute. Each one is a fresh Relay order and a simulation. */
 const RATE_LIMIT = 12;
 
@@ -65,8 +74,9 @@ const ERC20_ABI = parseAbi([
 
 const ROUTE_BUSY = "The bridge couldn't make a route right now. Try again.";
 
-function fail(status: number, message: string) {
-  return NextResponse.json({ ok: false, error: { message } }, { status, headers: { "Cache-Control": "no-store" } });
+function fail(status: number, message: string, extra?: Omit<PrivateBridgeError, "message">) {
+  const error: PrivateBridgeError = { message, ...extra };
+  return NextResponse.json({ ok: false, error }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 /** An amount in a message: two places, cut down (lib/amountShort), so a limit never reads higher than it is. */
@@ -74,11 +84,14 @@ const units = (v: bigint, decimals: number) => displayAmount(v, decimals);
 
 const isHex = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v);
 
-/** The EVM transactions of a Relay order, or null when any step isn't one plain transaction on `chainId`. */
+/**
+ * The EVM transactions of a Relay order, or null when any step isn't one plain
+ * transaction on `chainId` (v3: one per step, the step's own `data`).
+ */
 function evmSteps(steps: any[], chainId: number, sender: string): PrivateBridgeTx[] | null {
   const txs: PrivateBridgeTx[] = [];
   for (const s of steps) {
-    const x = s?.kind === "transaction" && s?.items?.length === 1 ? s.items[0]?.data : null;
+    const x = relayStepTx(s) as Record<string, any> | null;
     if (!x || Number(x.chainId) !== chainId || !isAddress(String(x.to)) || !isHex(x.data)) return null;
     if (x.from !== undefined && String(x.from).toLowerCase() !== sender.toLowerCase()) return null;
     txs.push({ to: String(x.to), data: String(x.data), value: BigInt(x.value ?? 0).toString(), chainId });
@@ -93,7 +106,11 @@ function evmSteps(steps: any[], chainId: number, sender: string): PrivateBridgeT
  * `amount` is what lands privately, in the network's stablecoin. The browser
  * made the note and its shield proof for exactly that amount; the order is
  * EXACT_OUTPUT, so Relay delivers it to its router, which approves the vault
- * and calls shieldBound with the proof. Three kinds of payer:
+ * and calls shieldBound with the proof. The proof is the vault's kind: 256
+ * bytes of Groth16 on an old vault, about 60 KB on a post-quantum one, which
+ * Relay carries whole in the call (about 61 KB; it prices the 5.7M gas the
+ * deposit takes there). The proof binds the note to its amount and asset only,
+ * never to who calls, so Relay's router can make the deposit. Three kinds of payer:
  *   - a Solana wallet: one transaction, built and simulated here;
  *   - an EVM wallet on another chain: an approve (for a token) and a deposit,
  *     which the wallet signs on that chain;
@@ -120,6 +137,8 @@ export async function POST(req: Request) {
   if (typeof body.network !== "string" || !isNetworkKey(body.network)) return fail(400, "Pick a Gloam network.");
   const network = getNetwork(body.network);
   if (network.chain.testnet || !network.pool) return fail(400, "Bringing money in privately works on mainnet.");
+  // Deposits paused from the app (lib/depositsPause): nothing is quoted or paid.
+  if (depositsPaused(network)) return fail(409, DEPOSITS_PAUSED_MESSAGE);
   const dest = BRIDGE_DESTINATIONS[network.family];
   if (!dest) return fail(400, `Bringing money over isn't on ${network.label} yet.`);
   const asset = dest.token.address as Address;
@@ -146,11 +165,21 @@ export async function POST(req: Request) {
   if (!/^\d+(\.\d{1,2})?$/.test(amountText) || Number(amountText) < BRIDGE_MIN_USD) {
     return fail(400, `Enter an amount of at least ${BRIDGE_MIN_USD} ${dest.token.symbol}, in whole cents.`);
   }
+  // Ethereum's post-quantum deposit costs dollars of gas: below its floor, say so before any order.
+  if (Number(amountText) < privateBridgeMinUsd(network)) {
+    return fail(400, privateBridgeMinNote(network, dest.token.symbol)!);
+  }
   const amount = parseUnits(amountText, dest.token.decimals);
 
+  // The proof is for this network's vault: 256 bytes of Groth16 on an old vault,
+  // about 60 KB post-quantum on a new one (lib/pqVaults). A Groth16 proof for a
+  // vault that moved comes from a page made before the move.
+  const system = network.proofSystem;
   const commitment = typeof body.commitment === "string" ? body.commitment : "";
   const proof = typeof body.proof === "string" ? body.proof : "";
-  if (!/^0x[0-9a-fA-F]{64}$/.test(commitment) || /^0x0+$/.test(commitment) || !/^0x[0-9a-fA-F]{512}$/.test(proof)) {
+  const shape = shieldProofShape(proof, system);
+  if (shape === "old") return fail(400, PRIVATE_BRIDGE_STALE_MESSAGE);
+  if (!/^0x[0-9a-fA-F]{64}$/.test(commitment) || /^0x0+$/.test(commitment) || shape !== "ok") {
     return fail(400, "The private deposit wasn't prepared right. Try again.");
   }
 
@@ -161,6 +190,10 @@ export async function POST(req: Request) {
   ]);
   if (!screen.allowed) return fail(403, screen.message ?? SCREEN_BLOCKED_MESSAGE);
   if (!payerOk) return fail(403, SCREEN_BLOCKED_MESSAGE);
+
+  // Relay's /quote/v3 takes no call without Gloam's key (lib/relayQuote): refused before the vault is read.
+  const apiKey = process.env.RELAY_API_KEY?.trim();
+  if (!apiKey) return fail(503, "Bringing money over isn't switched on right now.");
 
   // The vault's own checks, read before anyone pays: room under the deposit
   // limits, a commitment it hasn't seen, and a proof its verifier accepts.
@@ -206,13 +239,10 @@ export async function POST(req: Request) {
     args: [asset, amount, commitment as Hex, proof as Hex],
   });
 
-  const apiKey = process.env.RELAY_API_KEY;
   let data: Record<string, any> | null = null;
   try {
-    const res = await fetch(`${RELAY_API}/quote`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(apiKey ? { "x-api-key": apiKey } : {}) },
-      body: JSON.stringify({
+    const answer = await fetchRelayQuote(
+      {
         user: sender,
         recipient,
         refundTo: sender,
@@ -229,15 +259,15 @@ export async function POST(req: Request) {
           { to: pool, value: "0", data: shieldData },
         ],
         appFees: relayAppFees(bridgeFeeSetting(process.env)),
-        ...(apiKey ? { referrer: RELAY_REFERRER } : {}),
-      }),
-      signal: AbortSignal.timeout(20_000),
-      cache: "no-store",
-    });
-    data = (await res.json().catch(() => null)) as Record<string, any> | null;
-    if (!res.ok) {
-      const msg = typeof data?.message === "string" ? data.message : "";
-      return fail(502, /amount|too (low|small)|insufficient/i.test(msg) ? "That amount is too small to bridge. Try a little more." : ROUTE_BUSY);
+        referrer: RELAY_REFERRER,
+      },
+      apiKey,
+      { timeoutMs: privateQuoteTimeoutMs(system) },
+    );
+    data = answer.data;
+    if (!answer.ok) {
+      console.warn("[bridge/private] Relay refused the order", { status: answer.status, code: relayError(data).code, from: chain.id });
+      return fail(502, relayAmountRefusal(data) ? "That amount is too small to bridge. Try a little more." : ROUTE_BUSY);
     }
   } catch {
     return fail(502, "Couldn't reach the bridge. Try again.");
@@ -247,17 +277,17 @@ export async function POST(req: Request) {
   // vault's stablecoin on this chain and run these two calls. Anything else is
   // refused rather than signed.
   const steps: any[] = Array.isArray(data?.steps) ? data.steps : [];
-  const requestId = steps.find((s) => typeof s?.requestId === "string")?.requestId;
+  // v3: top-level, and no step may name another (lib/relayQuote relayRequestId).
+  const requestId = relayRequestId(data);
   const out = data?.details?.currencyOut;
   const inAmount = BigInt(data?.details?.currencyIn?.amount ?? -1);
   const outAmount = BigInt(out?.amount ?? -1);
   const outOk =
-    typeof requestId === "string" &&
     inAmount > BigInt(0) &&
     Number(out?.currency?.chainId) === dest.chainId &&
     String(out?.currency?.address ?? "").toLowerCase() === asset.toLowerCase() &&
     (sameChain ? outAmount >= amount : outAmount === amount);
-  if (!outOk) return fail(502, ROUTE_BUSY);
+  if (!requestId || !outOk) return fail(502, ROUTE_BUSY);
   const approveHex = approveData.slice(2).toLowerCase();
   const shieldHex = shieldData.slice(2).toLowerCase();
   if (!sameChain) {
@@ -281,17 +311,24 @@ export async function POST(req: Request) {
     return fail(502, "Bridge fees are unusually high right now. Try again in a minute.");
   }
   const notEnough = `That wallet doesn't hold enough for this. It needs ${sendAmount} ${token.symbol} on ${chain.name}, plus a little for the network fee.`;
+  // The words, and beside them what the order needs in the coin paid (and what the
+  // wallet holds, when read here), so the panel can offer the amount it does cover
+  // (lib/bridge privateLandingFit) instead of leaving the person to guess.
+  const short = (held?: bigint | null) =>
+    fail(400, notEnough, {
+      need: formatUnits(inAmount, token.decimals),
+      ...(held != null ? { have: formatUnits(held, token.decimals) } : {}),
+    });
 
   let solanaTx: string | null = null;
   let evmTxs: PrivateBridgeTx[] | null = null;
 
   if (chain.kind === "svm") {
-    const step = steps[0];
-    const item = step?.items?.[0]?.data;
+    // One "transaction" step, its Solana instructions on the step's own `data` (v3).
+    const item = relayStepTx(steps[0]) as Record<string, any> | null;
     const shapeOk =
       steps.length === 1 &&
-      step?.kind === "transaction" &&
-      step?.items?.length === 1 &&
+      item !== null &&
       Array.isArray(item?.instructions) &&
       item.instructions.length > 0 &&
       Array.isArray(item?.addressLookupTableAddresses);
@@ -302,10 +339,8 @@ export async function POST(req: Request) {
       (item.addressLookupTableAddresses as unknown[]).map(String)
     );
     if (!built.ok) {
-      return fail(
-        built.reason === "funds" ? 400 : 502,
-        built.reason === "funds" ? notEnough : built.reason === "rpc" ? "Couldn't reach Solana. Try again." : ROUTE_BUSY
-      );
+      if (built.reason === "funds") return short();
+      return fail(502, built.reason === "rpc" ? "Couldn't reach Solana. Try again." : ROUTE_BUSY);
     }
     solanaTx = built.tx;
   } else {
@@ -348,20 +383,22 @@ export async function POST(req: Request) {
         await origin.call({ account: sender as Address, to: deposit.to as Address, data: deposit.data as Hex, value: BigInt(deposit.value) });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "";
-        return fail(400, /insufficient funds|exceeds balance|not enough/i.test(msg) ? notEnough : ROUTE_BUSY);
+        return /insufficient funds|exceeds balance|not enough/i.test(msg) ? short() : fail(400, ROUTE_BUSY);
       }
     } else {
       const held = await (native
         ? origin.getBalance({ address: sender as Address })
         : origin.readContract({ address: token.address as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [sender as Address] })
       ).catch(() => null);
-      if (held !== null && held < inAmount) return fail(400, notEnough);
+      if (held !== null && held < inAmount) return short(held);
     }
     evmTxs = txs;
   }
 
-  const feeUsd = ["relayer", "app"].reduce((sum, k) => sum + Number(data?.fees?.[k]?.amountUsd ?? 0), 0);
-  const gasUsd = Number(data?.fees?.gas?.amountUsd ?? NaN);
+  // Relay's side (execution, swap, platform), Gloam's own cut, and the paying chain's gas (originGas).
+  const fees = relayFees(data);
+  const feeUsd = fees.relayUsd + (Number.isFinite(fees.appUsd) ? fees.appUsd : 0);
+  const gasUsd = fees.gasUsd ?? NaN;
   const paidUsd = Number.isFinite(usdIn) ? Math.round(usdIn * 100) / 100 : null;
   const quote: PrivateBridgeQuote = {
     requestId,
@@ -379,10 +416,10 @@ export async function POST(req: Request) {
     receive: { amount: amountText, symbol: dest.token.symbol, chain: dest.chain, logo: dest.token.logo },
     extra: sameChain ? swapLeftover({ out: outAmount, amount, decimals: dest.token.decimals, paidUsd, feeUsd }) : null,
     feeUsd: Math.round(feeUsd * 100) / 100,
-    appFee: quotedAppFee(bridgeFeeSetting(process.env), data?.fees?.app?.amountUsd, usdIn),
+    appFee: quotedAppFee(bridgeFeeSetting(process.env), fees.appUsd, usdIn),
     gasUsd: Number.isFinite(gasUsd) ? Math.round(gasUsd * 100) / 100 : null,
     timeSec: Number(data?.details?.timeEstimate ?? 0),
   };
-  if (apiKey) await noteRelayQuote(requestId);
+  await noteRelayQuote(requestId);
   return NextResponse.json({ ok: true, data: quote }, { headers: { "Cache-Control": "no-store" } });
 }

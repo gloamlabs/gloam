@@ -10,10 +10,14 @@ import { useEffect, useState } from "react";
 import { MAINNET_ENABLED, NETWORK_KEYS, getNetwork, isNetworkKey, networkName, solanaSlot, type GloamNetwork } from "@/lib/networks";
 import { SOLANA_NAME } from "@/lib/solanaRings/config";
 import { SOLANA_ADMIN_ON } from "@/lib/solanaRings/metrics";
+import { STARKNET_ADMIN_NAME, STARKNET_ADMIN_ON } from "@/lib/starknetPrivacy/metrics";
 import type { CombinedRevenue, NetworkMetrics, OnchainMetrics, Windowed } from "@/lib/onchainMetrics";
 import type { DailyCounters, StoredEvent } from "@/lib/tractionStore";
+import type { AddEvent } from "@/lib/funnel";
 import type { FunnelDay } from "@/lib/funnelStore";
+import type { PayReasonSummary } from "@/lib/payReasonStore";
 import type { PeopleSummary } from "@/lib/peopleStore";
+import type { RelayClientSummary } from "@/lib/relayClients";
 import type { RelayVolume } from "@/lib/relayVolume";
 import { fmtUsd } from "./format";
 
@@ -33,12 +37,16 @@ export type MetricsPayload = {
     daily?: DailyCounters[];
     recent: StoredEvent[];
   };
-  /** Claim-link totals per UTC day, oldest first (lib/funnel). */
+  /** Claim-link and Add funds totals per UTC day, oldest first (lib/funnel). */
   claimLinks?: FunnelDay[];
   /** Bridges and swaps through Gloam's Relay panel (lib/relayVolume). */
   relay?: RelayVolume | { error: string };
   /** Different wallets using Gloam, counted one way (lib/peopleStore). */
   people?: PeopleSummary;
+  /** Answers to "What was this for?" (lib/payReason); null when they couldn't be read. */
+  payReasons?: PayReasonSummary | null;
+  /** Private moves through Gloam's relays by who sent them (lib/relayClients); null when they couldn't be read. */
+  relayClients?: RelayClientSummary | null;
   /** Revenue switches read from env (bridge app fee). */
   revenueConfig?: { bridgeFeeBps: number | null };
   error?: string;
@@ -52,11 +60,7 @@ export type Tab =
   | "events"
   | "partners"
   | "testers"
-  | "contest"
   | "updates"
-  | "bugs"
-  | "votes"
-  | "hunt"
   | "names";
 
 /** The two views: mainnet or the testnets. Never mixed. */
@@ -187,16 +191,29 @@ export function claimSide(r: FunnelDay, env: Env): ClaimCounts {
     : zero;
 }
 
+export type AddCounts = Record<AddEvent, number>;
+
+/** One day of Add funds counts for a side: always sent with it, so there is nothing to guess, and a day from before them is zero. */
+export function addSide(r: FunnelDay, env: Env): AddCounts {
+  const side = r.mainnet && r.testnet ? r[env] : null;
+  return { add_opened: side?.add_opened ?? 0, add_empty: side?.add_empty ?? 0, add_started: side?.add_started ?? 0, add_done: side?.add_done ?? 0 };
+}
+
 /** A network's name as the admin shows it. */
 export function adminName(net: GloamNetwork): string {
   return MAINNET_ENABLED ? networkName(net) : net.label;
 }
 
-/** The chains Gloam runs on, one side, as words: "Robinhood Chain, Base, Solana, BNB Chain and Tempo" on mainnet (Solana while it is on). */
+/** The chains Gloam runs on, one side, as words: "Robinhood Chain, Base, Solana, Starknet, BNB Chain and Tempo" on mainnet (Solana and Starknet while each is on). */
 export function chainsOn(side: Env): string {
   const nets = NETWORK_KEYS.map(getNetwork).filter((x) => x.testnet === (side === "testnet"));
   const labels = [...new Set(nets.map((x) => x.label))];
   if (side === "mainnet" && SOLANA_ADMIN_ON && labels.length) labels.splice(Math.min(solanaSlot(nets.map((x) => x.key)), labels.length), 0, SOLANA_NAME);
+  // Starknet right after Solana, as in the network menu; last while Solana is off.
+  if (side === "mainnet" && STARKNET_ADMIN_ON && labels.length) {
+    const sol = SOLANA_ADMIN_ON ? labels.indexOf(SOLANA_NAME) : -1;
+    labels.splice(sol >= 0 ? sol + 1 : labels.length, 0, STARKNET_ADMIN_NAME);
+  }
   if (!labels.length) return "Robinhood Chain and Tempo";
   return labels.length > 1 ? `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}` : labels[0]!;
 }
@@ -250,6 +267,15 @@ export function revenueTotals(rev: CombinedRevenue) {
 }
 
 export type RevenueTotals = ReturnType<typeof revenueTotals>;
+
+/**
+ * A partner waits for an admin (Admin > Partners, the row's Approve): its name is
+ * not yet approved to show in links, or its keys don't have the relay's larger
+ * message budget yet.
+ */
+export function waitsForApproval(p: { nameAwaitingApproval?: boolean; relayApproved: boolean }): boolean {
+  return p.nameAwaitingApproval === true || !p.relayApproved;
+}
 
 /**
  * Last 7 full UTC days against the 7 before them, from a daily series ending
