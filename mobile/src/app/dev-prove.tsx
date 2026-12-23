@@ -9,6 +9,7 @@ import { chains } from '@/money/chains';
 import { backupCodeFor, secretFromBackupCode, seedFromRoot } from '@/money/chains/keys';
 import { MONEY_NETWORKS, oldVaultNetwork } from '@/money/config';
 import { engine } from '@/money/engine';
+import { poolOf } from '@/money/spend';
 import { prove } from '@/money/prover';
 import { UNSHIELD_EXPECTED, UNSHIELD_FIXTURE } from '@/money/prover/fixture';
 import { usePalette } from '@/theme';
@@ -56,8 +57,14 @@ export default function DevProve() {
       const note = await engine.makeNote(1_000_000n, usdc);
       const again = await engine.openNote(note.secret, 1_000_000n, usdc);
       const proof = await engine.proveShield(note, 1_000_000n, usdc, 'pq');
+      const base = poolOf(MONEY_NETWORKS.find((n) => n.chainId === 8453)!);
+      const t0 = Date.now();
+      const { leaves } = await engine.readTree(base);
+      const t1 = Date.now();
+      await engine.readTree(base);
+      const tree = `Base tree, ${leaves} notes: ${t1 - t0} ms, again ${Date.now() - t1} ms. `;
       const fits = again.commitment === note.commitment && proof.publicSignals[0] === BigInt(note.commitment).toString();
-      setEngineLine(`SDK ${pong.sdk}: post-quantum note ${fits ? 'opens and proves' : 'does not match'}. Files ${Math.round(proof.loadMs)} ms, proof ${Math.round(proof.proveMs)} ms. Proof ${proof.pq?.proofBytes ?? '?'} bytes, WASM allocation ${proof.pq ? (proof.pq.wasmBytes / 1048576).toFixed(1) : '?'} MiB. This checks output binding, not on-chain acceptance or total app memory.`);
+      setEngineLine(`${tree}SDK ${pong.sdk}: post-quantum note ${fits ? 'opens and proves' : 'does not match'}. Files ${Math.round(proof.loadMs)} ms, proof ${Math.round(proof.proveMs)} ms. Proof ${proof.pq?.proofBytes ?? '?'} bytes, WASM allocation ${proof.pq ? (proof.pq.wasmBytes / 1048576).toFixed(1) : '?'} MiB. This checks output binding, not on-chain acceptance or total app memory.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

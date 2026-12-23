@@ -677,9 +677,11 @@ export async function planCashOut(p: {
     const fee = { bps: unshield.fee.bps, fee: BigInt(unshield.fee.fee), receives: BigInt(unshield.fee.receives) };
     return { net: p.net, token: p.token, amountWei: p.amountWei, to, spends, fee, mode: 'whole', unshield, split: null, dryRun: await dryRun(client, p.net.pool, unshield.relay) };
   }
-  const bps = await readFeeBps(client, p.net.pool);
+  const [bps, proof] = await Promise.all([
+    readFeeBps(client, p.net.pool),
+    p.engine.proveSend(poolOf(p.net), 'self', spendNoteOf(spends), { amountPayWei: p.amountWei }),
+  ]);
   const fee = cashOutFeeOf(p.amountWei, bps);
-  const proof = await p.engine.proveSend(poolOf(p.net), 'self', spendNoteOf(spends), { amountPayWei: p.amountWei });
   const piece = keepNote(proof.payment, p.net, `cut-${now}`, p.owner, now);
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
   return {

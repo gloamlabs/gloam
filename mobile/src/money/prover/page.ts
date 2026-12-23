@@ -19,14 +19,56 @@ export const RUNNER = `
   function hex(buf) {
     return Array.from(new Uint8Array(buf), function (b) { return b.toString(16).padStart(2, '0'); }).join('');
   }
+  // One file. A download that stops moving is given up: a proof waiting for it says so, and the next one starts it afresh.
+  function get(url) {
+    var ctl = new AbortController();
+    var timer;
+    var stalled = false;
+    function moving() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        stalled = true;
+        ctl.abort();
+      }, 20000);
+    }
+    moving();
+    return fetch(url, { cache: 'force-cache', signal: ctl.signal }).then(function (res) {
+      if (!res.ok) throw new Error('Could not load ' + url + ' (' + res.status + ')');
+      if (!res.body || !res.body.getReader) return res.arrayBuffer();
+      var reader = res.body.getReader();
+      var parts = [];
+      var size = 0;
+      function next() {
+        moving();
+        return reader.read().then(function (r) {
+          if (!r.done) {
+            parts.push(r.value);
+            size += r.value.length;
+            return next();
+          }
+          var all = new Uint8Array(size);
+          var at = 0;
+          parts.forEach(function (part) {
+            all.set(part, at);
+            at += part.length;
+          });
+          return all.buffer;
+        });
+      }
+      return next();
+    }).then(function (buf) {
+      clearTimeout(timer);
+      return buf;
+    }, function (e) {
+      clearTimeout(timer);
+      throw stalled ? new Error('Loading the prover stalled. Check your connection and try again.') : e;
+    });
+  }
   // Kept by address and fingerprint together: a request expecting another fingerprint is checked afresh.
   function load(f) {
     var key = f.url + '#' + f.sha256;
     if (files.has(key)) return files.get(key);
-    var p = fetch(f.url, { cache: 'force-cache' }).then(function (res) {
-      if (!res.ok) throw new Error('Could not load ' + f.url + ' (' + res.status + ')');
-      return res.arrayBuffer();
-    }).then(function (buf) {
+    var p = get(f.url).then(function (buf) {
       return crypto.subtle.digest('SHA-256', buf).then(function (d) {
         if (hex(d) !== f.sha256) throw new Error('Fingerprint mismatch for ' + f.url);
         return new Uint8Array(buf);

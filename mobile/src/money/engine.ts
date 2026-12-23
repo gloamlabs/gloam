@@ -118,6 +118,8 @@ export const engine = {
   readRequest: (text: string, tokens: { chainId: number; asset: string; decimals: number }[]) => ask({ op: 'readRequest', text, tokens }),
   /** Whether a commitment is in the vault's tree yet. */
   leafOf: (pool: PoolRef, commitment: string) => ask({ op: 'leafOf', ...pool, commitment }),
+  /** Reads a vault's tree ahead of a proof from it. The reads name the vault, the same for anyone. */
+  readTree: (pool: PoolRef) => ask({ op: 'readTree', ...pool }),
 };
 
 export type Engine = typeof engine;

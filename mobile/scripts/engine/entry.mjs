@@ -1189,6 +1189,8 @@ const OPS = {
     return { found: Boolean(path) };
   },
   rootOf,
+  /** The vault's tree read now, so the next path reads only what came after. It names the vault, never a note. */
+  readTree: async (req) => ({ leaves: (await treeOf(req).sync()).leafCount }),
 };
 
 window.gloamEngine = {

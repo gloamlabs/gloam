@@ -66,6 +66,14 @@ export function detach(reason: string) {
   lost.forEach((l) => l());
 }
 
+/** Asks the page only whether it is there (../pageLife). Its answer has no request waiting for it. */
+export function ping() {
+  send(0, { op: 'ping' });
+}
+
+/** The page has been asked something it has not answered. */
+export const busy = () => inject !== null && waiting.size > 0;
+
 export function answer(raw: string): 'ready' | void {
   let msg: { ready?: boolean; id?: number; ok?: boolean; result?: unknown; error?: string };
   try {

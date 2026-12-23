@@ -4,9 +4,11 @@
  * says whether it goes through. A private send starts sealing as soon as who
  * and how much are settled, before Next. Review opens at once, for a send or
  * a cash out, with the slider locked until the proof is back (a cash out is
- * not sealed early: a cross-chain one opens a Relay order). Sending happens only with
- * MONEY_SEND_LIVE on; otherwise the flow ends saying it checked out and nothing
- * moved.
+ * not sealed early: its dry run shows a node the address, and a cross-chain one
+ * opens a Relay order). The vault's tree is read as the flow opens, so the proof
+ * waits for less, and one that doesn't come back in a minute is given up.
+ * Sending happens only with MONEY_SEND_LIVE on; otherwise the flow ends saying it
+ * checked out and nothing moved.
  *
  * Send: to an @name or a Gloam address, privately, no Gloam fee.
  * Cash out: to a wallet address, with the vault's fee read live. A stablecoin
@@ -48,9 +50,10 @@ import { networkNamed } from '@/data/networks';
 import { useActivity } from '@/activity';
 import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@/money/crossChain';
 import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
+import { engine } from '@/money/engine';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
-import { classifyRecipient, feePercent, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
+import { classifyRecipient, feePercent, poolOf, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
 import { readScanned } from '@/money/scanned';
@@ -91,6 +94,10 @@ function draftWho(raw: string): string {
 
 /** How long a proof sealed early stays good to use; past this, Next makes it again. */
 const EARLY_FRESH_MS = 45_000;
+/** Past this the slider says it is taking longer; past the next, the proof is given up and the person can try again. */
+const SLOW_MS = 10_000;
+const TOO_LONG_MS = 60_000;
+const TOO_LONG = 'This took too long, so it was stopped. Nothing was sent. Try again.';
 type Early = { key: string; job: Promise<PrivateSendPlan | CashOutPlan>; done: number | null; failed: boolean };
 /** An early proof still usable for this payment: same inputs, didn't fail, still sealing or sealed recently. */
 const usable = (e: Early | null, key: string): e is Early => e !== null && e.key === key && !e.failed && (e.done === null || Date.now() - e.done < EARLY_FRESH_MS);
@@ -184,6 +191,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     return () => { live = false; };
   }, [canReadPayments, money.depositAddress, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const [denied, setDenied] = useState(0);
+  // The proof is taking longer than it should.
+  const [slow, setSlow] = useState(false);
   // Bumped when a send fails, so the slider comes back to the start for another try.
   const [sendFails, setSendFails] = useState(0);
   // A payment from several balances: how many of its parts have landed so far.
@@ -236,6 +245,11 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       live = false;
     };
   }, [feePool]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The tree of the vault the money is in, read while the amount is typed.
+  const treePool = pot?.net.pool;
+  useEffect(() => {
+    if (pot) engine.readTree(poolOf(pot.net)).catch(() => {});
+  }, [treePool]); // eslint-disable-line react-hooks/exhaustive-deps
   const dests = mode === 'cashout' && pot ? crossChainDestinations(pot.net.chainId, pot.token.address) : [];
   const dest = dests.find((d) => d.id === land) ?? null;
   const amount = (() => {
@@ -299,6 +313,13 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     const e = early.current;
     const made = mode === 'send' && usable(e, keyOf(q)) ? e.job : makePlan(q);
     if (!made) return;
+    const late = setTimeout(() => setSlow(true), SLOW_MS);
+    const stop = setTimeout(() => {
+      live = false;
+      early.current = null;
+      setProblem(TOO_LONG);
+      setStep('to');
+    }, TOO_LONG_MS);
     made.then(
       (pl) => {
         if (!live) return;
@@ -316,6 +337,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     );
     return () => {
       live = false;
+      clearTimeout(late);
+      clearTimeout(stop);
+      setSlow(false);
     };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -910,7 +934,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
           <SlideToConfirm
             key={`${denied}-${sendFails}`}
             label={c.slide}
-            sealing={!view}
+            sealing={view ? false : slow ? 'Still sealing. Nothing sent yet' : true}
             working={step === 'sending' ? (parts ? `Sending ${Math.min(partsLanded + 1, parts.parts.length)} of ${parts.parts.length}` : c.sending) : undefined}
             onDone={async () => {
               if (!plan) return;

@@ -35,6 +35,7 @@ export type EngineRequest =
   | { op: 'proveMoveFinish'; chainId: number; router: string; nullifier: string; asset: string; amountIn: string; fresh: { secret: string; commitment: string; amountWei: string }; pq: PqFileSet }
   | ({ op: 'cashOutCheck'; to: string; tokens?: string[]; payMemo?: string | null } & PoolRef)
   | ({ op: 'leafOf'; commitment: string } & PoolRef)
+  | ({ op: 'readTree' } & PoolRef)
   /** The root of the tree these notes make, in order (./vaultState holds it against the vault's own). */
   | { op: 'rootOf'; commitments: string[] }
   /** A pasted claim link, read back: the payment it holds, with its commitment and nullifier. */
@@ -179,6 +180,7 @@ export type EngineAnswer = {
   proveMoveFinish: { relay: MoveRelayBody } & ProofCost;
   cashOutCheck: { problem: string | null };
   leafOf: { found: boolean };
+  readTree: { leaves: number };
   warm: { loaded: number };
   requestLink: { body: string };
   swapAssets: { assets: string[]; router?: Hex; routerVersion?: 1 | 2 | 3 };
