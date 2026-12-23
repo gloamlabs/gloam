@@ -37,6 +37,7 @@ globalThis.fetch = async (u) => { throw new Error("a request left the process: "
 const shared = await import("../src/lib/cctp");
 const c = await import("../src/lib/stellarPrivate/cctp");
 const out = await import("../src/lib/stellarPrivate/cctpOut");
+const balance = await import("../src/lib/stellarPrivate/tokenBalance");
 const cin = await import("../src/lib/stellarPrivate/cctpIn");
 const solana = await import("../src/lib/starknetPrivacy/cctpSolanaServer");
 const server = await import("../src/lib/stellarPrivate/cctpServer");
@@ -143,12 +144,12 @@ await step("an account with only its keys finds its exit again, and another acco
 });
 
 await step("what an exit holds is read from USDC's own entry", () => {
-  const key = out.balanceKey(test.usdc, LIVE.exit);
+  const key = balance.balanceKey(test.usdc, LIVE.exit);
   assert.equal(key.type, "contractData");
   const entry = (sym: string, amount: bigint) => ({ type: "contractData", value: { key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(sym), Address.fromString(LIVE.exit).toScVal()]), val: xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("amount"), val: xdr.ScVal.scvI128(new xdr.Int128Parts({ hi: 0n, lo: amount })) })]) } }) as unknown as xdr.LedgerEntryData;
-  assert.deepEqual(out.readBalance(entry("Balance", 7n)), { holder: LIVE.exit, amount: 7n });
-  assert.equal(out.readBalance(entry("Allowance", 7n)), null);
-  assert.equal(out.readBalance({ type: "account" } as unknown as xdr.LedgerEntryData), null);
+  assert.deepEqual(balance.readBalance(entry("Balance", 7n)), { holder: LIVE.exit, amount: 7n });
+  assert.equal(balance.readBalance(entry("Allowance", 7n)), null);
+  assert.equal(balance.readBalance({ type: "account" } as unknown as xdr.LedgerEntryData), null);
 });
 
 // ------------------------------------------------------------------ in

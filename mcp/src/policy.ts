@@ -83,7 +83,10 @@ import {
   SOLANA_RINGS_SOL_MINT,
   STARKNET_ASSETS,
   STARKNET_MAINNET_LIST_ID,
+  STELLAR_ASSETS,
+  STELLAR_LIST_IDS,
   isStarknetAddress,
+  isStellarContract,
   starknetAddressHex,
 } from "@gloamtrade/sdk";
 import type { NetworkKey } from "./networks.js";
@@ -94,8 +97,10 @@ import type { NetworkKey } from "./networks.js";
  * (src/starknet.ts), keyed by STARKNET_MAINNET_LIST_ID. Solana's assets are
  * named by their mint (base58, matched exactly); SOL by the Rings SDK's SOL
  * mint. Starknet's by their address (0x and 64 hex digits, any case or padding).
+ * "stellar-mainnet" and "stellar-testnet" (src/stellar.ts), keyed by STELLAR_LIST_IDS,
+ * name their assets by contract (C...).
  */
-export type LimitNetworkKey = NetworkKey | "solana-mainnet" | "starknet-mainnet";
+export type LimitNetworkKey = NetworkKey | "solana-mainnet" | "starknet-mainnet" | "stellar-mainnet" | "stellar-testnet";
 
 export type SpendTool = "pay" | "send" | "shield" | "swap" | "move";
 /**
@@ -109,7 +114,7 @@ export const SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "move"];
 export const ALL_SPEND_TOOLS: SpendTool[] = ["pay", "send", "shield", "swap", "move"];
 
 const TOOL_WORDS: Record<SpendTool, string> = {
-  pay: "pay privately (gloam_execute_private_pay, on Solana gloam_solana_pay and gloam_solana_cash_out, on Starknet gloam_starknet_pay and gloam_starknet_cash_out)",
+  pay: "pay privately (gloam_execute_private_pay, on Solana gloam_solana_pay and gloam_solana_cash_out, on Starknet gloam_starknet_pay and gloam_starknet_cash_out, on Stellar gloam_stellar_pay, gloam_stellar_pay_team and gloam_stellar_cash_out)",
   send: "send publicly (gloam_execute_transfer)",
   shield: "shield into a private balance (gloam_execute_shield, on Solana gloam_solana_add, on Starknet gloam_starknet_add)",
   swap: 'swap privately (gloam_execute_private_swap; the owner lists "swap" in tools to allow it)',
@@ -210,6 +215,8 @@ export const NETWORK_CHAIN_IDS: Record<NetworkKey, number> = {
 function networkChainId(key: LimitNetworkKey): number {
   if (key === "solana-mainnet") return SOLANA_MAINNET_CHAIN_ID;
   if (key === "starknet-mainnet") return STARKNET_MAINNET_LIST_ID;
+  if (key === "stellar-mainnet") return STELLAR_LIST_IDS.mainnet;
+  if (key === "stellar-testnet") return STELLAR_LIST_IDS.testnet;
   const id = NETWORK_CHAIN_IDS[key];
   if (!id) throw new Error(`${key} is not available in this version of @gloamtrade/mcp yet. Update the package.`);
   return id;
@@ -242,7 +249,7 @@ export const DEFAULT_MAX_ATTEMPTS_PER_DAY = 200;
  */
 export const DEFAULT_MAX_GAS_PER_DAY: Readonly<Record<GasToken, string>> = { ETH: "0.05", USD: "50", USDC: "50", BNB: "0.1", HYPE: "2" };
 
-/** The gas token of a Gloam EVM network, or null (Solana, Starknet, or a chain this build does not know). */
+/** The gas token of a Gloam EVM network, or null (Solana, Starknet, Stellar, or a chain this build does not know). */
 export function gasTokenFor(chainId: number): GasToken | null {
   if (!chainId) return null;
   const key = (Object.keys(NETWORK_CHAIN_IDS) as NetworkKey[]).find((k) => NETWORK_CHAIN_IDS[k] === chainId);
@@ -371,6 +378,11 @@ export const KNOWN_ASSETS: KnownAsset[] = [
     decimals: a.decimals,
     stable: a.stable,
   })),
+  // Stellar (gloam_stellar_* tools), by contract. Last, so a bare "USDC" keeps naming the one it named
+  // before; name the network (stellar-mainnet or stellar-testnet) for Stellar's.
+  ...(["mainnet", "testnet"] as const).flatMap((n) =>
+    STELLAR_ASSETS[n].map((a) => ({ symbol: a.symbol, chainId: STELLAR_LIST_IDS[n], address: a.address as Address, decimals: a.decimals, stable: a.stable }))
+  ),
 ];
 
 /** BNB Chain's listed assets as KnownAsset rows, or none while the SDK has no pool for it. */
@@ -394,7 +406,7 @@ export function assetLabel(chainId: number, asset: Address): string {
 // ------------------------------------------------------------------ config shape
 
 const amount = z.union([z.string(), z.number()]).transform((v) => String(v).trim());
-const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "arc-mainnet", "arbitrum-mainnet", "solana-mainnet", "starknet-mainnet"]);
+const network = z.enum(["robinhood", "tempo", "base", "ethereum", "robinhood-mainnet", "tempo-mainnet", "base-mainnet", "ethereum-mainnet", "elysium-mainnet", "elysium", "bnb-mainnet", "arc-mainnet", "arbitrum-mainnet", "solana-mainnet", "starknet-mainnet", "stellar-mainnet", "stellar-testnet"]);
 
 const assetEntry = z
   .object({
@@ -513,6 +525,11 @@ export function resolveAgent(agent: string, raw: AgentConfig, source: string): A
       if (!known || (wantChain != null && wantChain !== STARKNET_MAINNET_LIST_ID)) {
         throw new Error(`Asset ${k} is not one Gloam lists on Starknet (${STARKNET_ASSETS.mainnet.map((a) => a.symbol).join(", ")}).`);
       }
+      ({ address, chainId, decimals, symbol } = known);
+    } else if (k.startsWith("C") && isStellarContract(k)) {
+      // a Stellar asset's contract: only one Gloam lists on Stellar
+      known = KNOWN_ASSETS.find((a) => a.address === k && (wantChain == null || a.chainId === wantChain));
+      if (!known) throw new Error(`Asset ${k} is not one Gloam lists on Stellar.`);
       ({ address, chainId, decimals, symbol } = known);
     } else if (isSolanaAddress(k)) {
       // a Solana mint: only one Gloam lists on Solana (exact match, base58 is case-sensitive)
@@ -682,7 +699,7 @@ export function loadPolicy(env: Record<string, string | undefined>, readFile: (p
         mode: "invalid",
         agent,
         source,
-        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}${mainnetNetwork("arc") ? "arc-mainnet, " : ""}${mainnetNetwork("arbitrum") ? "arbitrum-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
+        error: `GLOAM_LIMIT_NETWORK "${limitNetwork}" is not a Gloam network. Use robinhood-mainnet, tempo-mainnet, base-mainnet, ethereum-mainnet, solana-mainnet, starknet-mainnet, stellar-mainnet, stellar-testnet, ${mainnetNetwork("elysium") ? "elysium-mainnet, " : ""}${mainnetNetwork("bnb") ? "bnb-mainnet, " : ""}${mainnetNetwork("arc") ? "arc-mainnet, " : ""}${mainnetNetwork("arbitrum") ? "arbitrum-mainnet, " : ""}robinhood, tempo, base${testnetNetwork("elysium") ? ", ethereum or elysium" : " or ethereum"}.`,
       };
     }
     const assetKeys = list(env.GLOAM_LIMIT_ASSETS ?? "");

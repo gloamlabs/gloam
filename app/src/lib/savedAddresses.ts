@@ -5,10 +5,12 @@
  * account is never offered for a cash out, nor an Ethereum address on
  * Starknet, where the money would be lost.
  *
- * Kept for the signed-in account in this browser only, sealed under its data
- * key (lib/noteVault) as its notes are: who someone pays is as private as what
- * they hold. With no account bound there is no store, and nothing is offered
- * to save.
+ * Kept for the signed-in account in this browser, sealed under its data key
+ * (lib/noteVault) as its notes are: who someone pays is as private as what
+ * they hold. The recovery backup carries them, sealed too, when it is on
+ * (lib/recovery): a restore adds the ones this browser lacks, never one it
+ * removed. With no account bound there is no store, and nothing is offered to
+ * save.
  */
 import { isAddress } from "viem";
 import { accountShown, scopedKey } from "./accountSlot";
@@ -16,16 +18,23 @@ import { normalizedRecipient, type RecipientFamily } from "./cashOutRecipients";
 import { openJsonStrict, sealJson } from "./noteVault";
 import { sealedList, type RunCipher, type RunStorage } from "./starknetPrivacy/payrollStore";
 
-/** A public address to cash out to, or a private account to pay on Solana or Starknet. */
+/** A public address to cash out to, or a private account to pay on Solana, Starknet or Stellar. */
 export type AddressKind = RecipientFamily | "solana-private" | "starknet-private";
-const KINDS: readonly AddressKind[] = ["evm", "solana", "starknet", "solana-private", "starknet-private"];
+const KINDS: readonly AddressKind[] = ["evm", "solana", "starknet", "stellar", "solana-private", "starknet-private", "stellar-private"];
 
 export type SavedAddress = { id: string; kind: AddressKind; to: string; name: string; createdAt: number };
 
 export const MAX_SAVED = 50;
 export const MAX_NAME = 24;
 
-export const familyOf = (kind: AddressKind) => kind.replace("-private", "") as RecipientFamily;
+export const familyOf = (kind: AddressKind) => (kind === "stellar-private" ? kind : kind.replace("-private", "")) as RecipientFamily;
+
+/** Where what tells an address from another begins: they all start "0x" on Ethereum and Starknet, "G" on Stellar, and "gst1.B" or "gs1.B" for a private one there. */
+const startOf = (kind: AddressKind, to: string) =>
+  kind === "stellar-private" ? to.indexOf(".") + 2 : ({ evm: 2, starknet: 2, solana: 0, stellar: 1, "stellar-private": 0 } as const)[familyOf(kind)];
+
+/** The address by its ends, as a chip shows it: always the characters `lookAlike` compares. */
+export const shortAddress = (kind: AddressKind, to: string) => `${to.slice(0, kind === "stellar-private" ? startOf(kind, to) + 4 : 6)}…${to.slice(-4)}`;
 
 /** The address written one way, so the same one is the same text; null when it isn't an address of that kind. */
 export function savedAddressText(kind: AddressKind, text: string): string | null {
@@ -76,10 +85,55 @@ export function savedAddressStore(key: string, cipher: RunCipher, storage?: RunS
   };
 }
 
+/** Fired after the list changes, so a recovery backup takes it in. */
+export const ADDRESSES_SAVED_EVENT = "gloam:addresses-saved";
+const CIPHER: RunCipher = { seal: sealJson, open: openJsonStrict<string> };
+const KEY = "gloam.saved-addresses.v1";
+
+/** What was removed here, and when: a backup that still has it doesn't bring it back. */
+type Removed = { id: string; createdAt: number };
+const isRemoved = (v: unknown): v is Removed => typeof (v as Removed | null)?.id === "string" && Number.isSafeInteger((v as Removed).createdAt);
+const removedList = (key: string) =>
+  sealedList<Removed>({ key: `${key}.removed`, cipher: CIPHER, domain: `${key}.removed\n`, isItem: isRemoved, keep: () => false, keepOthers: 100 });
+
 /** The signed-in account's saved addresses, or null while there is no account. */
 export function savedAddresses() {
-  const key = accountShown() ? scopedKey("gloam.saved-addresses.v1") : null;
-  return key ? savedAddressStore(key, { seal: sealJson, open: openJsonStrict<string> }) : null;
+  const key = accountShown() ? scopedKey(KEY) : null;
+  if (!key) return null;
+  const store = savedAddressStore(key, CIPHER);
+  const changed = () => void window.dispatchEvent(new Event(ADDRESSES_SAVED_EVENT));
+  return {
+    load: store.load,
+    save: (...what: Parameters<typeof store.save>) => store.save(...what).then(changed),
+    remove: async (saved: SavedAddress) => {
+      await removedList(key).save({ id: saved.id, createdAt: Date.now() }).catch(() => {});
+      await store.remove(saved);
+      changed();
+    },
+  };
+}
+
+/** What the recovery backup carries. */
+export async function addressesForBackup(): Promise<SavedAddress[]> {
+  const key = typeof window === "undefined" ? null : scopedKey(KEY);
+  return key ? savedAddressStore(key, CIPHER).load() : [];
+}
+
+/** Take in the addresses a backup carried: never over one here, one removed here since, or past the most kept. */
+export async function restoreAddresses(entries: readonly unknown[] | undefined): Promise<void> {
+  const key = typeof window === "undefined" ? null : scopedKey(KEY);
+  if (!key || !Array.isArray(entries) || !entries.length) return;
+  const store = savedAddressStore(key, CIPHER);
+  const removed = new Map((await removedList(key).load()).map((r) => [r.id, r.createdAt]));
+  for (const e of [...entries].reverse()) {
+    if (!isSaved(e) || (removed.get(e.id) ?? 0) >= e.createdAt) continue;
+    const here = await store.load();
+    if (here.some((s) => s.id === e.id)) continue;
+    // The same name on another address here: this one gets a number, so the two can't be mixed up.
+    let name = e.name;
+    for (let i = 2; nameProblem(name, here, e.kind, e.to) && i < 99; i++) name = `${e.name.slice(0, MAX_NAME - 3)} ${i}`;
+    await store.save(e.kind, e.to, name, e.createdAt).catch(() => {});
+  }
 }
 
 /**
@@ -89,7 +143,7 @@ export function savedAddresses() {
 export function lookAlike(kind: AddressKind, text: string, known: readonly string[]): string | null {
   const to = savedAddressText(kind, text);
   if (!to) return null;
-  const at = familyOf(kind) === "solana" ? 0 : 2;
+  const at = startOf(kind, to);
   const ends = (a: string) => `${a.slice(at, at + 4)}${a.slice(-4)}`.toLowerCase();
   const near = known.map((k) => savedAddressText(kind, k));
   if (near.includes(to)) return null;

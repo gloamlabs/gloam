@@ -114,9 +114,10 @@ const seedFromRoot = (root: Uint8Array, kind: "passkey" | "code", index: number)
  * Until the private account is open: connect a wallet, then open it. A browser
  * wallet signs, a Gloam wallet uses its passkey or a backup code, and someone
  * with only a Stellar wallet signs in Freighter. A device that opened it
- * before reopens it with no prompt. The same card on every Stellar screen.
+ * before reopens it with no prompt. The same card on every Stellar screen, under
+ * `lead` when a link brought someone here.
  */
-export function StellarGate() {
+export function StellarGate({ lead }: { lead?: ReactNode }) {
   const st = useStellar();
   const passkeys = useSyncExternalStore(onGloamPasskeys, gloamPasskeys, noGloamPasskeys);
   if (!st) return null;
@@ -194,13 +195,21 @@ export function StellarGate() {
     );
   }
 
-  return (
+  const card = (
     <section className="gl-card p-5 sm:p-7">
       {body}
       <div className="mt-6 border-t border-line pt-5">
         <StellarPrivacyNote />
       </div>
     </section>
+  );
+  return lead ? (
+    <div className="space-y-6">
+      {lead}
+      {card}
+    </div>
+  ) : (
+    card
   );
 }
 
@@ -210,7 +219,7 @@ export function StellarNotHere() {
     <div className="gl-card max-w-[620px] p-6 sm:p-8">
       <p className="t-title text-foreground">Not on Stellar yet</p>
       <p className="mt-2 max-w-[52ch] text-[14px] leading-relaxed text-mute">
-        On Stellar, Gloam adds, pays privately, runs payroll, receives and cashes out. Pick another network from the menu for the rest.
+        On Stellar, Gloam adds, pays privately, runs payroll, receives, cashes out and makes proofs. Pick another network from the menu for the rest.
       </p>
       <Link href="/app/vault" className="btn btn-ghost mt-5">
         Open the Vault

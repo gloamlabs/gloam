@@ -17,7 +17,10 @@
  *   While Gloam on Starknet is on (lib/starknetPrivacy/config), its relay as
  *   /api/starknet/relay reports it (on, funded, moves) and the relay account's STRK,
  *   read through /api/starknet/rpc, and its prover route (/api/starknet/prove
- *   answering starknet_specVersion: reached, never a proof spent).
+ *   answering starknet_specVersion: reached, never a proof spent). While
+ *   Stellar is in the app's network list (lib/stellarPrivate/deployment
+ *   STELLAR_APP), its relay as /api/stellar/relay reports it (on, funded, low,
+ *   and its XLM).
  * Networks: for every network people can see (lib/networks shownNetworks: no
  *   hidden testnet, nothing behind an off flag), the RPC the server reads
  *   through (lib/serverRpc): the latest block and its age; then the vault (one
@@ -25,6 +28,8 @@
  *   which must say false). Solana, while it is on: getHealth through the
  *   site's own Solana RPC (/api/solana/rpc), the one the app reads. Starknet,
  *   while it is on: the latest block and its age through /api/starknet/rpc.
+ *   Stellar, while it is listed: the latest ledger and its age, through the
+ *   node the app reads (/api/stellar/rpc on mainnet).
  * Bridge and integrations: Relay (relay.link) per chain, the hosted MCP server
  *   (a ping), the Glim bot's Telegram webhook, Turnkey's own status page, and,
  *   as information only, the SDK's and MCP's latest versions on npm.
@@ -54,6 +59,7 @@ import { serverTransport } from "@/lib/serverRpc";
 import { RINGS_PROXY_PATHS, RINGS_RELAY_LOW_LAMPORTS, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED, STARKNET_NETWORK, STARKNET_PROXY_PATHS, STARKNET_STRK } from "@/lib/starknetPrivacy/config";
 import { STARKNET_RELAY_LOW_STRK } from "@/lib/starknetPrivacy/server";
+import { STELLAR_APP, STELLAR_NAME } from "@/lib/stellarPrivate/deployment";
 import {
   formatLatency,
   joinNames,
@@ -136,6 +142,9 @@ export const SOLANA_NETWORK_PART = "network:solana";
 export const STARKNET_RELAY_PART = "relay:starknet";
 export const STARKNET_NETWORK_PART = "network:starknet";
 export const STARKNET_PROVER_PART = "prover:starknet";
+/** Stellar's parts: its relay and its network. */
+export const STELLAR_RELAY_PART = "relay:stellar";
+export const STELLAR_NETWORK_PART = "network:stellar";
 const STARKNET_NAME = STARKNET_NETWORK === "mainnet" ? "Starknet" : STARKNET_NETWORK === "sepolia" ? "Starknet Sepolia" : "Starknet devnet";
 
 /**
@@ -160,11 +169,13 @@ export function statusParts(): StatusPart[] {
           { id: STARKNET_PROVER_PART, name: `Prover on ${STARKNET_NAME}`, group: "payments" as const, note: "Proves each private move" },
         ]
       : []),
+    ...(STELLAR_APP ? [{ id: STELLAR_RELAY_PART, name: `Relay on ${STELLAR_NAME}`, group: "payments" as const, note: "Pays the fees of private accounts" }] : []),
     ...withSolana<StatusPart>(
       nets.map((n) => ({ id: networkPartId(n.chainId), name: networkName(n), group: "networks" as const, chainId: n.chainId })),
       { id: SOLANA_NETWORK_PART, name: SOLANA_NAME, group: "networks", note: "Helius Privacy Rings" }
     ),
     ...(STARKNET_ENABLED ? [{ id: STARKNET_NETWORK_PART, name: STARKNET_NAME, group: "networks" as const, note: "Starknet privacy pool" }] : []),
+    ...(STELLAR_APP ? [{ id: STELLAR_NETWORK_PART, name: STELLAR_NAME, group: "networks" as const }] : []),
     { id: "bridge", name: "Relay bridge", group: "api", note: "relay.link" },
     { id: "leaves", name: "Vault leaves", group: "api", note: "What claims, payments and balances read" },
     ...(proxied.length
@@ -382,15 +393,51 @@ export function judgeStarknetRelay(r: StarknetRelayRead, low: bigint = STARKNET_
  * reads): the latest block and its age. No answer: down. A block older than a
  * minute: degraded; older than five: down.
  */
-export function judgeStarknetNetwork(r: { ms: number; httpStatus: number; ageSec: number | null; block: number | null } | null): Verdict {
+export function judgeStarknetNetwork(r: { ms: number; httpStatus: number; ageSec: number | null; block: number | null } | null, what = "block"): Verdict {
   if (!r) return { status: "down", latencyMs: null, reason: "The RPC did not answer.", detail: null };
   if (r.httpStatus === 429) return { status: "degraded", latencyMs: r.ms, reason: "Busy: it asked us to slow down.", detail: null };
   if (r.httpStatus < 200 || r.httpStatus >= 300 || r.ageSec === null || r.block === null) return { status: "down", latencyMs: r.ms, reason: "The RPC did not answer.", detail: null };
-  const detail = `Latest block ${ageText(Math.max(0, r.ageSec))} ago`;
-  if (r.ageSec > 300) return { status: "down", latencyMs: r.ms, reason: "No new block for over five minutes.", detail };
-  if (r.ageSec > 60) return { status: "degraded", latencyMs: r.ms, reason: "Blocks are slow.", detail };
+  const detail = `Latest ${what} ${ageText(Math.max(0, r.ageSec))} ago`;
+  if (r.ageSec > 300) return { status: "down", latencyMs: r.ms, reason: `No new ${what} for over five minutes.`, detail };
+  if (r.ageSec > 60) return { status: "degraded", latencyMs: r.ms, reason: `${what === "block" ? "Blocks" : "Ledgers"} are slow.`, detail };
   if (r.ms > SLOW_MS) return slow(r.ms, detail);
   return ok(r.ms, detail);
+}
+
+/** What /api/stellar/relay says of the app's Stellar network: null when it doesn't list it or didn't answer. */
+export interface StellarRelayRead {
+  ms: number;
+  on: boolean;
+  funded: boolean;
+  /** Still sending, but near the line where it pauses. */
+  low: boolean;
+  /** The relay account's XLM, in stroops, or null when it couldn't be read. */
+  xlm: bigint | null;
+}
+
+export function stellarRelayApi(ms: number, body: unknown, network: string | null): StellarRelayRead | null {
+  const v = body as { ok?: unknown; networks?: unknown } | null | undefined;
+  const mine = v?.ok === true && Array.isArray(v.networks) ? (v.networks as { network?: unknown; on?: unknown; funded?: unknown; low?: unknown; balance?: unknown }[]).find((x) => x?.network === network) : undefined;
+  return mine ? { ms, on: mine.on === true, funded: mine.funded === true, low: mine.low === true, xlm: typeof mine.balance === "string" && /^\d{1,20}$/.test(mine.balance) ? BigInt(mine.balance) : null } : null;
+}
+
+/** Gloam's relay on Stellar. Off, or out of XLM (the app pauses payments and cash outs then): down. Low: degraded, so it is topped up first. */
+export function judgeStellarRelay(r: StellarRelayRead | null): Verdict {
+  if (!r) return { status: "down", latencyMs: null, reason: "The relay did not answer.", detail: null };
+  const detail = r.xlm !== null ? `Gas ${amountText(r.xlm, 7)} XLM` : null;
+  if (!r.on) return { status: "down", latencyMs: r.ms, reason: "Paused.", detail };
+  if (!r.funded) return { status: "down", latencyMs: r.ms, reason: r.xlm === null ? "Paused: it could not read its own balance." : "Out of XLM for fees: paused until it is topped up.", detail };
+  if (r.low) return { status: "degraded", latencyMs: r.ms, reason: "Low on XLM for fees.", detail };
+  if (r.ms > SLOW_MS) return slow(r.ms, detail);
+  return ok(r.ms, detail);
+}
+
+/** getHealth's answer from a Stellar node, as judgeStarknetNetwork reads one. */
+export function stellarHealth(ms: number, httpStatus: number, body: unknown, now = Date.now()) {
+  const h = (body as { result?: { status?: unknown; latestLedger?: unknown; latestLedgerCloseTime?: unknown } } | null | undefined)?.result;
+  const closed = Number(h?.latestLedgerCloseTime);
+  const good = h?.status === "healthy" && typeof h.latestLedger === "number" && Number.isFinite(closed) && closed > 0;
+  return { ms, httpStatus, block: good ? (h.latestLedger as number) : null, ageSec: good ? now / 1000 - closed : null };
 }
 
 /** The prover route reached (it answers starknet_specVersion without proving): up; anything else: down. */
@@ -684,6 +731,21 @@ async function checkStarknetProver(): Promise<Verdict> {
   return judgeStarknetProver(got ? { ms: got.ms, httpStatus: got.status, version: (got.body as { result?: unknown } | null | undefined)?.result } : null);
 }
 
+async function checkStellarRelay(): Promise<Verdict> {
+  const got = await timed(() => getJson(`${STATUS_SITE}/api/stellar/relay`));
+  return judgeStellarRelay(got ? stellarRelayApi(got.ms, got.value, STELLAR_APP) : null);
+}
+
+async function checkStellarNetwork(): Promise<Verdict> {
+  // The node the app reads: the site's own on mainnet, the public one on testnet.
+  const url = STELLAR_APP === "testnet" ? (await import("@/lib/stellarNet")).STELLAR_NETS.testnet.rpc : `${STATUS_SITE}/api/stellar/rpc`;
+  const got = await timed(async () => {
+    const res = await request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" }) });
+    return { status: res.status, body: (await res.json().catch(() => null)) as unknown };
+  });
+  return judgeStarknetNetwork(got ? stellarHealth(got.ms, got.value.status, got.value.body) : null, "ledger");
+}
+
 async function checkPage(path: string): Promise<Verdict> {
   const got = await reach(`${STATUS_SITE}${path}`);
   if (!got) return { status: "down", latencyMs: null, reason: "The page did not load." };
@@ -849,6 +911,12 @@ export async function runStatusChecks(): Promise<StatusSnapshot> {
           [STARKNET_RELAY_PART, checkStarknetRelay()],
           [STARKNET_PROVER_PART, checkStarknetProver()],
           [STARKNET_NETWORK_PART, checkStarknetNetwork()],
+        ] as [string, Promise<Verdict>][])
+      : []),
+    ...(STELLAR_APP
+      ? ([
+          [STELLAR_RELAY_PART, checkStellarRelay()],
+          [STELLAR_NETWORK_PART, checkStellarNetwork()],
         ] as [string, Promise<Verdict>][])
       : []),
     ["bridge", checkBridge(nets)],

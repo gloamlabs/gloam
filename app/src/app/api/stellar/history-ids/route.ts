@@ -1,7 +1,8 @@
 import { Server } from "@stellar/stellar-sdk/rpc";
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { cacheGetJson, cacheSetJson } from "@/lib/tractionStore";
+import { answerSoon } from "@/lib/stellarPrivate/answerSoon";
 import { advanceIndex, type State } from "@/lib/stellarPrivate/indexServer";
 import { currentVault, stellarOn, type StellarVault } from "@/lib/stellarPrivate/deployment";
 import { stellarUpstream } from "@/lib/stellarPrivate/relayServer";
@@ -34,7 +35,10 @@ export async function GET(req: NextRequest) {
     index.last = Date.now();
     index.pending = update(vault, index).finally(() => { index.pending = undefined; });
   }
-  try { await index.pending; } catch { /* A previous complete prefix can still be useful. */ }
+  // A slow node must not hold up a caller who could use the list from before.
+  const refresh = index.pending;
+  if (refresh) after(() => refresh.catch(() => {}));
+  await answerSoon(refresh, () => Boolean(index.state.complete));
   if (!index.state.complete) return new Response(null, { status: 503, headers: { ...headers, "Retry-After": "5" } });
   return Response.json(index.state.complete, { headers: { "Cache-Control": "public, max-age=0, s-maxage=5" } });
 }

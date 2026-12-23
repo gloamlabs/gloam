@@ -34,6 +34,12 @@ export type Activity = {
   payroll?: number;
   /** Received payments only. `open`: its payer can still take it back. `taken back`: it did. */
   status?: "open" | "final" | "taken back";
+  /** The vault's own record of it (recordBatch.ts recordId): a deposit's or a payment's new note, the note a cash out spent, or a payroll's first payment (everyone it paid shares it). */
+  record?: readonly [tag: 0 | 1 | 2 | 3, word: bigint];
+  /** The public side, as the vault's record says it: who a deposit came from, or where a cash out went. */
+  party?: string;
+  /** Received payments only: the payment's own note, by its commitment (holderProof.ts). */
+  note?: bigint;
 };
 
 const domain = (vault: StellarVault) => "gloam/stellar/" + vault.network + "/v1/" + vault.contract + "/";
@@ -56,6 +62,11 @@ export function recipient(tag: string, vault: StellarVault = TEST_VAULT) {
     if (data.length !== 1249 || point[0] !== 4 || !p256.utils.isValidPublicKey(point)) throw invalid;
     return { point, kem: data.slice(65) };
   } catch { throw invalid; }
+}
+
+/** The receive code of a P-256 point (uncompressed) and an ML-KEM key: what `recipient` reads back (requestLink.ts). */
+export function receiveTag(point: Uint8Array, kem: Uint8Array, vault: StellarVault = TEST_VAULT) {
+  return wrap("receive", stellarNet(vault.network).receivePrefix + b64.encode(join(point, kem)), vault);
 }
 
 function hybrid(kem: Uint8Array, shared: Uint8Array, ephem: Uint8Array, point: Uint8Array, ciphertext: Uint8Array) {
@@ -176,7 +187,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
       // counted, so an account also tries the few places before.
       for (let i = ordinal; i >= 0 && i >= ordinal - (address === null ? 3 : 0); i--) {
         if (!add(deposit(d.asset, d.amount, i, d.from), index)) continue;
-        activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger });
+        activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger, record: [0, history.tree.leaf(index)!], party: d.from });
         break;
       }
     }
@@ -205,7 +216,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
           const note = assets.map(asset => makeNote(line.amount, asset, secret)).find(n => n.commitment === payments[line.line]);
           if (!note || !add(note, index + line.line, mine ? "own" : "open")) continue;
           if (mine) { toSelf += note.amount; continue; }
-          const row: Activity = { label: "Received", ledger: event.ledger, asset: note.asset, amount: note.amount, status: "open" };
+          const row: Activity = { label: "Received", ledger: event.ledger, asset: note.asset, amount: note.amount, status: "open", record: [3, commitment], note: note.commitment };
           activity.push(row);
           received.push({ nullifier: note.nullifier, row });
         }
@@ -213,7 +224,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
         if (left > 0n) add(makeNote(left, spent.asset, key!), index + payments.length);
         ours.add(spent.nullifier);
         const amount = spent.amount - left - toSelf;
-        if (amount > 0n) activity.push({ label: "Sent", ledger: event.ledger, asset: spent.asset, amount, inputs: 1, payroll: payments.length });
+        if (amount > 0n) activity.push({ label: "Sent", ledger: event.ledger, asset: spent.asset, amount, inputs: 1, payroll: payments.length, record: [3, commitment] });
         continue;
       }
       let raw: Uint8Array;
@@ -234,6 +245,8 @@ function keysFor({ vault, seed, who, address, legacy }: {
           && event.nullifiers[0] === s && opened.note.secret === securedSecret(s)) {
         add(opened.note, index);
         ours.add(s);
+        // A payment made to a claim link's own account (claim.ts): this is where it reached this one.
+        if (!owned.has(s)) activity.push({ label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "final", record: [1, commitment], note: commitment });
         continue;
       }
       // A sender can recognize the change commitment even for exact payments.
@@ -254,12 +267,12 @@ function keysFor({ vault, seed, who, address, legacy }: {
               add(opened.note, index);
               continue;
             }
-            activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length });
+            activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length, record: [1, commitment] });
           }
         }
       }
       if (opened && add(opened.note, index, "open")) {
-        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open" };
+        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open", record: [1, commitment], note: commitment };
         activity.push(row);
         received.push({ nullifier: opened.note.nullifier, row });
       }
@@ -271,7 +284,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
       if (input && input.asset === row.asset && input.amount === row.amount
           && (kinds.get(row.nullifier) === "own" || (address !== null && row.to === address))) {
         ours.add(row.nullifier);
-        activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee });
+        activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee, record: [2, row.nullifier], party: row.to });
       }
     }
     for (const { nullifier, row } of received)
@@ -280,7 +293,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
     // Balance counts only notes no one else can spend. A received payment stays incoming until secured.
     const notes = live.filter(n => kinds.get(n.nullifier) === "own");
     const incoming = live.filter(n => kinds.get(n.nullifier) === "open");
-    return { notes, incoming, activity: activity.sort((a, b) => b.ledger - a.ledger) };
+    return { notes, incoming, all: [...owned.values()], activity: activity.sort((a, b) => b.ledger - a.ledger) };
   }
   function replay(history: History) {
     const steps = replaySteps(history);

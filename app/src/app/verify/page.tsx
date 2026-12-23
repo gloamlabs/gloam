@@ -40,7 +40,7 @@ type Result =
   /** An older balance disclosure: never verified, whatever its math (lib/disclosure). */
   | { kind: "legacy"; d: Disclosure }
   | { kind: "proof"; p: AnyProof; r: VerifyResult; at: number }
-  /** A proof of payment on Solana or a payment disclosure on Starknet (lib/proofs/chainProofs). */
+  /** A proof on Solana or Stellar, or a payment disclosure on Starknet (lib/proofs/chainProofs). */
   | { kind: "chain"; p: ChainProof; r: ChainProofResult; at: number }
   | { kind: "bad"; reason: string; title?: string };
 
@@ -267,7 +267,7 @@ export default function VerifyPage() {
     }
   }
 
-  /** Solana and Starknet: decode, then their own checks against that chain. */
+  /** Solana, Starknet and Stellar: decode, then their own checks against that chain. */
   async function onVerifyChain(text: string) {
     setResult({ kind: "checking", step: "Reading the proof" });
     let p: ChainProof;
@@ -282,7 +282,7 @@ export default function VerifyPage() {
       return;
     }
     try {
-      setResult({ kind: "checking", step: p.kind === "solana-payment" ? "Checking it against Solana" : "Checking it against Starknet" });
+      setResult({ kind: "checking", step: `Checking it against ${p.kind === "solana-payment" ? "Solana" : p.kind === "starknet-channel" ? "Starknet" : "the vault"}` });
       const r = await verifyChainProof(p);
       setResult({ kind: "chain", p, r, at: Math.floor(Date.now() / 1000) });
       track("proof_verified", { kind: p.kind, ok: r.ok });
@@ -358,7 +358,7 @@ export default function VerifyPage() {
               A Gloam proof, checked here
             </h1>
             <p className="mt-3 max-w-[52ch] text-[15px] leading-relaxed text-soft">
-              {result.kind === "chain"
+              {result.kind === "chain" && (result.p.kind === "solana-payment" || result.p.kind === "starknet-channel")
                 ? `Your browser checks it against ${result.p.kind === "solana-payment" ? "Solana" : "Starknet's privacy pool"}, and you need no wallet or account. It stays in your browser. The chain is read through Gloam's read-only relay, which sees the ${result.p.kind === "solana-payment" ? "transaction" : "accounts"} looked up.`
                 : "Your browser checks it against Gloam's vault on chain. Nothing is sent to Gloam, and you need no wallet or account."}
             </p>

@@ -139,6 +139,8 @@ export type SavedExit = {
 };
 
 const DOMAIN = "gloam/stellar-exits/v1\n";
+/** Delivered ones kept, for the activity list and the addresses used before. */
+const KEEP_DONE = 60;
 const isSaved = (v: unknown): v is SavedExit => {
   const s = v as SavedExit | null;
   return Boolean(s) && typeof s!.id === "string" && Number.isFinite(s!.createdAt) && parseExit(s!.exit) !== null && /^\d+$/.test(s!.net) && typeof s!.to === "string"
@@ -154,11 +156,20 @@ export async function exitStore(keys: Account, storage?: RunStorage) {
   secret.fill(0);
   return sealedList<SavedExit>({
     key: `gloam:stellar-exits:v1:${keys.vault.network}:${id.slice(2)}`,
-    cipher, domain: DOMAIN, isItem: isSaved, keep: (s) => !s.done, keepOthers: 4,
+    cipher, domain: DOMAIN, isItem: isSaved, keep: (s) => !s.done, keepOthers: KEEP_DONE,
     ...(storage ? { storage } : {}),
   });
 }
 export type ExitStore = Awaited<ReturnType<typeof exitStore>>;
+
+/** Where each cash out made in this browser went, by its exit: what the activity list says instead of that contract. */
+export async function sentOut(keys: Account, storage?: RunStorage): Promise<(readonly [string, { to: string; network: string }])[]> {
+  const cctp = stellarCctp(keys.vault.network);
+  return (await (await exitStore(keys, storage)).load()).flatMap((s) => {
+    const dest = chainByDomain(cctp, s.exit.domain);
+    return dest ? [[s.id, { to: s.to, network: dest.name }] as const] : [];
+  });
+}
 
 /** This account's salt for the cash out that spends `nullifier`. */
 function saltFor(keys: Account, nullifier: bigint): string {

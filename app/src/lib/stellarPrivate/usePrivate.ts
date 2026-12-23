@@ -41,8 +41,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const [symbol, setSymbol] = useState<SymbolName>("XLM");
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
-  // This page pays one person at a time (payroll is the app's: components/app/StellarPayrollView).
-  const [review, setReview] = useState<Exclude<Intent, { kind: "payroll" }> | null>(null);
+  // This page pays one person at a time and makes no claim links (both are the app's: components/app/StellarPayrollView, StellarLinks).
+  const [review, setReview] = useState<Exclude<Intent, { kind: "claim" | "payroll" }> | null>(null);
   const lock = useRef<AbortController | null>(null);
   const pendingKey = (vault: StellarVault) => "stellar.testnet.pending/" + vault.contract + "/" + address;
   const key = pendingKey(keys?.vault ?? TEST_VAULT);

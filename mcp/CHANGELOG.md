@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Stellar**, through Gloam's own vault there. **Not open yet:** until Stellar opens on Gloam the Stellar tools answer `"status": "not_open"` without sending, reserving or logging anything.
+
+- New tools: `gloam_stellar_info`, `gloam_stellar_balance`, `gloam_stellar_accept`, `gloam_stellar_pay`, `gloam_stellar_pay_team` (up to 25 people in one transaction, all or none) and `gloam_stellar_cash_out`. The agent's private Stellar account comes from `GLOAM_AGENT_PRIVATE_KEY`, the one the Gloam app opens for that wallet (`GLOAM_STELLAR_ACCOUNT_INDEX`).
+- Every answer says it: a payment can be taken back by its payer until the payee accepts it.
+- Spending limits cover Stellar: the networks are `stellar-mainnet` and `stellar-testnet`. A team is checked person by person, and one refusal means nobody is paid.
+- New dependencies: `@stellar/stellar-sdk` 17.5.0, and `@noble/ciphers`, `@noble/curves`, `@noble/hashes` and `@scure/base`.
+
 **`gloam_move_exit`: a way out for a move that can't land.** Only on a network with a move router with an exit (GloamVaultMigrate2, the SDK's `router2`), which none has yet; until then nothing changes.
 
 - New moves go through that router with a one-time exit key made from the new note's secret, kept on the note (`movedFrom.router`, `movedFrom.exitKey`, and the block the move was built at).

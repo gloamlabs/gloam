@@ -28,7 +28,7 @@ type NavItem = {
   icon: ReactNode;
   exact?: boolean;
   robinhoodOnly?: boolean;
-  /** Not on Solana yet: left out while Solana is the network picked. */
+  /** Left out while Solana, Starknet or Stellar is the network picked. */
   evmOnly?: boolean;
   /** A Vault action as a place of its own, shown where the network has it (VaultTopLink). */
   vaultAction?: VaultTopId;
@@ -202,7 +202,6 @@ const nav: NavItem[] = [
     href: "/app/disclose",
     label: "Prove",
     section: "work",
-    evmOnly: true,
     icon: (
       <svg className={ic} viewBox="0 0 24 24" fill="none" aria-hidden>
         <path d="M12 3.5l7 3v5.25c0 4.1-2.9 7.6-7 8.75-4.1-1.15-7-4.65-7-8.75V6.5l7-3z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />

@@ -3,6 +3,7 @@
 import { Address, hash, scValToNative, xdr } from "@stellar/stellar-sdk/base";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import { stellarSite } from "../stellarNet";
 import { TEST_VAULT, type StellarVault } from "./deployment";
 import { rpcRead } from "./rpcRead";
 import { ensureActive, scanBudget } from "./scanBudget";
@@ -47,7 +48,7 @@ async function directory(vault: StellarVault, signal?: AbortSignal): Promise<Dir
   signal?.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, 6000);
   try {
-    const r = await fetch("/api/stellar/history-ids" + (vault.network === "mainnet" ? "?network=mainnet" : ""), {
+    const r = await fetch((stellarSite() ?? "") + "/api/stellar/history-ids" + (vault.network === "mainnet" ? "?network=mainnet" : ""), {
       signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer",
     });
     const max = MAX_RECORDS * 68 + 256;

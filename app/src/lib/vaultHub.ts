@@ -109,7 +109,8 @@ export const ADD_FIRST = "Add something privately first";
  * The action a Vault URL opens, or null for the overview: the nav's reading of
  * ?tab= and ?mode= (lib/vaultNav), plus a claim link's fragment, which opens
  * Receive (older claim links name no mode; Pay reads the code and clears it).
- * A Starknet claim link (#sn=...) opens Receive the same way, where it is claimed.
+ * A Starknet claim link (#sn=...) and a Stellar one (#xlm=...) open Receive the
+ * same way, where they are claimed.
  */
 export function vaultActionFromUrl(
   tab: string | null,
@@ -117,7 +118,7 @@ export function vaultActionFromUrl(
   hash: string,
   available: readonly VaultActionInfo[]
 ): VaultActionId | null {
-  const claim = hash.startsWith("#claim=") || hash.startsWith("#sn=");
+  const claim = hash.startsWith("#claim=") || hash.startsWith("#sn=") || hash.startsWith("#xlm=");
   if ((tab === "move" || tab === null) && claim && available.some((a) => a.id === "receive")) {
     return "receive";
   }
