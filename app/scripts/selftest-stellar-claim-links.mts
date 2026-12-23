@@ -297,13 +297,14 @@ await step("a closed tab comes back to the truth", async () => {
 await step("the list is sealed, never loses one that may hold money, and opens only for its account", async () => {
   const me = account(), disk = memory();
   const store = await S.sentLinksStore(me, disk);
-  const one = await C.newLink(vault, { amount, name: "Ada", phrase: "coffee-tuesday" });
+  const one = await C.newLink(vault, { amount, name: "Ada Lovelace", phrase: "coffee-tuesday" });
   await store.save({ ...one, state: "paid" });
   for (let i = 0; i < 60; i++) await store.save({ ...(await C.newLink(vault, { amount, name: "n" + i })), createdAt: Date.now() + i + 1, state: "used" });
   const all = await store.load();
   assert.ok(all.some((x) => x.id === one.id) && all.length <= 51);
   const raw = [...disk.m.values()].join();
-  for (const s of [one.secret, one.locked!, "Ada", "coffee"]) assert.ok(!raw.includes(s), "sealed at rest");
+  // Long enough that sealed bytes, written as text, never spell one by chance.
+  for (const s of [one.secret, one.locked!, "Ada Lovelace", "coffee-tuesday"]) assert.ok(!raw.includes(s), "sealed at rest");
   assert.equal((await (await S.sentLinksStore(account(), disk)).load()).length, 0);
   // Locked: shared as it was locked, taken back without the phrase, which is kept nowhere.
   assert.ok(S.isLocked(one) && S.sentLinkUrl(one, vault).endsWith(one.locked!));
