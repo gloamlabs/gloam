@@ -105,8 +105,8 @@ export async function screenOtherChainAddresses(addresses: readonly string[]): P
 
 /**
  * Screen a Stellar address: the Chainalysis sanctions API when it is set up. OFAC's list has no
- * Stellar addresses (checked against its source on 23 December 2026), so there is no snapshot to
- * read. True when it isn't flagged.
+ * Stellar addresses (every list of its source read on 23 December 2026), so there is no snapshot to
+ * read; scripts/refresh-ofac-list.mjs stops the day it has one. True when it isn't flagged.
  */
 export async function screenStellarAddress(address: string): Promise<boolean> {
   return /^G[A-Z2-7]{55}$/.test(address) && !(await chainalysisHit(address));

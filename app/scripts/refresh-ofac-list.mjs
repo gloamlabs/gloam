@@ -6,6 +6,9 @@
  * address (0x + 40 hex) from the lists that can hold one, lowercase, dedupe,
  * sort, and record which commit of the source they came from.
  *
+ * The source has no Stellar addresses, so lib/screeningServer screenStellarAddress has no list to
+ * read. This stops, and says so, the day one appears: then vendor them as solanaRings/ofacSolana.json is.
+ *
  * Run from app/:  node scripts/refresh-ofac-list.mjs
  * Then review the diff of src/lib/screeningList.json and commit it.
  */
@@ -18,6 +21,7 @@ const BRANCH = "lists";
 const LISTS = ["ETH", "USDT", "USDC", "ARB", "BSC", "ETC"];
 const OUT = fileURLToPath(new URL("../src/lib/screeningList.json", import.meta.url));
 const EVM = /^0x[0-9a-fA-F]{40}$/;
+const STELLAR = /^[GCM][A-Z2-7]{55,68}$/;
 
 async function getJson(url) {
   const res = await fetch(url, { headers: { "User-Agent": "gloam-ofac-refresh" } });
@@ -28,6 +32,13 @@ async function getJson(url) {
 const commit = (await getJson(`https://api.github.com/repos/${REPO}/commits/${BRANCH}`)) ?? {};
 const sha = commit.sha;
 if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("Could not read the source commit.");
+
+// Every list there is, so an address of a kind no one expected isn't passed over.
+const { tree } = await getJson(`https://api.github.com/repos/${REPO}/git/trees/${sha}`);
+const stellar = [];
+for (const { path } of tree.filter((f) => /^sanctioned_addresses_\w+\.json$/.test(f.path)))
+  if ((await getJson(`https://raw.githubusercontent.com/${REPO}/${sha}/${path}`)).some((a) => STELLAR.test(a))) stellar.push(path);
+if (stellar.length) throw new Error(`${stellar.join(", ")}: OFAC lists Stellar addresses now. Add them to screenStellarAddress first.`);
 
 const counts = {};
 const all = new Set();
