@@ -416,7 +416,7 @@ function CashOutRoute({ quote, fromChain, fromChainId, stage, followHref }: Stat
       <div className="rounded-[18px] bg-surface px-5 py-4 text-left">
         {/* What arrives: the token's own mark and the amount, its status at the right */}
         <div className="flex items-center gap-3">
-          <TokenLogo id={d.symbol.toLowerCase()} symbol={d.symbol} size={36} />
+          {near ? <ChainLogo id={d.chainId} src={d.logo} size={36} /> : <TokenLogo id={d.symbol.toLowerCase()} symbol={d.symbol} size={36} />}
           <FitText min={16} className="tnum min-w-0 flex-1 text-[22px] font-light leading-none tracking-[-0.02em] text-foreground">
             {landing(quote, "amount")} <span className="text-[14px] tracking-normal text-mute">{d.symbol}</span>
           </FitText>
