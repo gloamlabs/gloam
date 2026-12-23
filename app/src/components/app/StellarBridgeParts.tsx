@@ -49,10 +49,13 @@ export function useBringInSources(): CctpSource[] {
   const info = useStellar()?.bridge.info;
   const { chains } = useConfig();
   return useMemo(() => {
-    if (!info?.on) return [];
-    return CCTP.chains.filter((c) => {
+    const ours = CCTP.chains.filter((c) => c.kind === "svm" || chains.some((x) => (x.id as number) === c.chainId));
+    // Shown while Gloam's answer is on its way, so nothing on the page moves when it comes.
+    if (!info) return ours;
+    if (!info.on) return [];
+    return ours.filter((c) => {
       const s = info.sources.find((x) => x.domain === c.domain);
-      return s && (c.kind === "svm" ? s.fastBps !== null : chains.some((x) => (x.id as number) === c.chainId));
+      return s && (c.kind !== "svm" || s.fastBps !== null);
     });
   }, [info, chains]);
 }
@@ -61,7 +64,9 @@ export function useBringInSources(): CctpSource[] {
 export function useCashOutNets(): CctpSource[] {
   const info = useStellar()?.bridge.info;
   return useMemo(() => {
-    if (!info?.on || !CCTP.exitFactory) return [];
+    if (!CCTP.exitFactory) return [];
+    if (!info) return CCTP.chains;
+    if (!info.on) return [];
     return CCTP.chains.filter((c) => info.destinations.some((d) => d.domain === c.domain && d.forward && (c.kind !== "svm" || d.forwardSetup)));
   }, [info]);
 }
@@ -196,7 +201,7 @@ function FindIt({ w }: { w: WaitingExit }) {
           spellCheck={false}
           onChange={(e) => setTo(e.target.value.trim())}
           placeholder={dest.kind === "svm" ? "Solana address" : "0x..."}
-          className="tnum h-11 min-w-0 flex-1 rounded-[12px] border border-line bg-panel px-3 text-[14px] text-foreground outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-foreground/40"
+          className="tnum h-11 w-full min-w-0 sm:flex-1 rounded-[12px] border border-line bg-panel px-3 text-[14px] text-foreground outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-foreground/40"
         />
         <button type="button" className="btn btn-ink h-11 shrink-0" disabled={!to || Boolean(st.task)} onClick={() => void st.bridge.find(w, dest, to)}>
           Find it

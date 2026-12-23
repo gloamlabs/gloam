@@ -411,20 +411,30 @@ export function dropPendingIn(network: string, tx: string, storage: Store | null
 /** How long the page waits for Circle before it says it is still on its way: well past Circle's own times. */
 export const circleWaitMs = (source: Pick<CctpSource, "attestSeconds">) => Math.max(10 * 60_000, source.attestSeconds * 30_000);
 const DELIVER_MS = 4 * 60_000;
+/** How long a transaction someone typed in may stay unknown to Circle before the page says so. */
+const UNSEEN_MS = 90_000;
 
 /**
  * Carry a burn to the Stellar wallet it names. Steps: 0 waiting for Circle, 1 arriving on Stellar.
  * What landed, in Stellar's units. Asking again after it landed answers the same.
+ * `pasted`: a transaction someone typed in, so nothing says it was sent (`seen`) until Circle has it.
  */
-export async function deliverIn(network: string, p: Pick<PendingIn, "domain" | "tx">, source: CctpSource, step: (at: 0 | 1) => void, r: Reach = {}): Promise<{ amount: bigint; to: string; hash: string | null }> {
+export async function deliverIn(network: string, p: Pick<PendingIn, "domain" | "tx"> & { pasted?: boolean }, source: CctpSource, step: (at: 0 | 1, seen: boolean) => void, r: Reach = {}): Promise<{ amount: bigint; to: string; hash: string | null }> {
   const io = reach(r);
-  step(0);
+  const look = () => ask(io.fetcher, `${CCTP_PATHS.message}?network=${network}&domain=${p.domain}&tx=${encodeURIComponent(p.tx)}`);
+  if (p.pasted) {
+    step(0, false);
+    await until(io, UNSEEN_MS, 3_000, async () => {
+      if ((await look()).unseen) throw new CctpRefused(`No USDC transfer to Stellar has shown up in that transaction on ${source.name}. Check it, and the network. If it was just sent, try again in a few minutes.`, "pending");
+    });
+  }
+  step(0, true);
   try {
     await until(io, circleWaitMs(source), 3_000, async () => {
-      const b = await ask(io.fetcher, `${CCTP_PATHS.message}?network=${network}&domain=${p.domain}&tx=${encodeURIComponent(p.tx)}`);
+      const b = await look();
       if (b.status !== "signed") throw new CctpRefused("Circle hasn’t signed this transfer yet. It is still on its way: come back here and it carries on.", "pending");
     });
-    step(1);
+    step(1, true);
     const b = await until(io, DELIVER_MS, 4_000, () => ask(io.fetcher, CCTP_PATHS.receive, { network, domain: p.domain, tx: p.tx }));
     if (typeof b.amount !== "string" || !/^[1-9]\d{0,18}$/.test(b.amount) || typeof b.to !== "string") throw new CctpRefused("Gloam didn’t answer. Your money is safe. Try again in a minute.", "no_answer");
     return { amount: BigInt(b.amount), to: b.to, hash: typeof b.hash === "string" ? b.hash : null };

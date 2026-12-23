@@ -13,7 +13,8 @@ const TX = { stellar: /^[0-9a-f]{64}$/, evm: /^0x[0-9a-fA-F]{64}$/, svm: /^[1-9A
  * Where a transfer stands with Circle, which the page never asks itself.
  * GET ?network=&domain=27&tx=<the burn on Stellar>: a cash out, pending, signed,
  * or delivered. GET ?network=&domain=<another network>&tx=<the burn there>: a
- * bring-in, pending or signed, and what lands in which wallet.
+ * bring-in, pending (`unseen` while Circle has nothing from that transaction)
+ * or signed, and what lands in which wallet.
  */
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams;
@@ -36,7 +37,7 @@ export async function GET(req: Request) {
     }
     const m = await irisBurnTo(on.cctp, domain, tx, CCTP_STELLAR_DOMAIN);
     if (!m) return none;
-    if (m.status === "pending") return answer({ status: "pending" });
+    if (m.status === "pending") return answer({ status: "pending", ...(m.unseen && { unseen: true }) });
     const check = checkReceive(m.decoded, on.cctp);
     return check.ok ? answer({ status: "signed", to: check.to, amount: String(check.amount) }) : none;
   } catch {

@@ -295,4 +295,20 @@ await step("a wait that ends says it is still on its way, and a no is said as it
   for (const bad of [{}, { amount: "0", to: wallet }, { amount: 5, to: wallet }, { amount: "-5", to: wallet }]) await assert.rejects(run((a) => (a.path === CCTP_PATHS.message ? { status: "signed" } : bad)));
 });
 
+await step("a transaction someone typed in is never called sent before Circle has it", async () => {
+  const pasted = { ...pending, pasted: true }, said: [number, boolean][] = [];
+  const looks: Said[] = [{ status: "pending", unseen: true }, "lost", { status: "pending" }, { status: "signed" }];
+  const net = routes((a) => (a.path === CCTP_PATHS.message ? looks.shift()! : { hash: null, amount: "20000000", to: wallet }));
+  assert.equal((await client.deliverIn("testnet", pasted, base, (n, seen) => said.push([n, seen]), { ...clock(), ...net })).amount, 20_000_000n);
+  assert.deepEqual(said, [[0, false], [0, true], [1, true]]);
+  // One that never turns up, or can't be looked up: said within two minutes, and never as on its way.
+  for (const say of [{ status: "pending", unseen: true }, "lost"] as Said[]) {
+    const c = clock(), at = c.now(), steps: boolean[] = [];
+    await assert.rejects(client.deliverIn("testnet", pasted, base, (_n, seen) => steps.push(seen), { ...c, ...routes(() => say) }),
+      (e) => e instanceof client.CctpRefused && !/on its way/.test(e.message) && (say === "lost" || /No USDC transfer to Stellar/.test(e.message)));
+    assert.ok(c.now() - at < 120_000 && !steps.includes(true));
+  }
+  await assert.rejects(client.deliverIn("testnet", pasted, base, () => {}, { ...clock(), ...routes(() => ({ code: "no_transfer", status: 404 })) }), /said no_transfer/);
+});
+
 console.log(`\n${pass} passed`);

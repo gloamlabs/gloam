@@ -38,13 +38,14 @@ export function useBringInAmount(source: CctpSource, balance: bigint | null) {
   const st = useStellar()!;
   const [amount, setAmount] = useState("");
   const value = parseStarkAmount(amount, CIRCLE_USDC.decimals);
-  const bps = st.bridge.info?.sources.find((s) => s.domain === source.domain)?.fastBps ?? null;
+  const { info } = st.bridge;
+  const bps = info?.sources.find((s) => s.domain === source.domain)?.fastBps ?? null;
   const problem = starkAmountProblem(amount, CIRCLE_USDC, balance);
   const cap = st.maxAdd === null ? null : st.maxAdd / 10n;
   const xlm = Number(st.funding?.funds?.xlm ?? "0");
   let stop = relayStop(st.relay);
   if (!stop) {
-    if (bps === null) stop = "The transfer fee isn't available right now";
+    if (bps === null) stop = info ? "The transfer fee isn't available right now" : "One moment";
     else if (cap === 0n) stop = "Deposits are paused for a moment";
     else if (xlm < XLM_NEEDED) stop = "Your Stellar wallet needs about 2 XLM";
     else if (!amount.trim() || !value) stop = "Enter an amount";
@@ -52,7 +53,7 @@ export function useBringInAmount(source: CctpSource, balance: bigint | null) {
     else if (value < MIN_BRING_IN) stop = `At least 1 ${symbol}`;
     else if (cap !== null && value > cap) stop = `At most ${stellarAmount(cap * 10n)} ${symbol} at once`;
   }
-  const fee = bps === null ? null : value !== null ? `${stellarAmount(circleFee(value, bps) * 10n)} ${symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`;
+  const fee = bps === null ? (info ? null : "...") : value !== null ? `${stellarAmount(circleFee(value, bps) * 10n)} ${symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`;
   const lands = value !== null && bps !== null ? bringInLands(source, value, bps) : null;
   return { amount, setAmount, value, bps, problem, stop, fee, lands };
 }
@@ -128,7 +129,7 @@ function Already({ source, disabled, onCarryOn }: { source: CctpSource; disabled
           spellCheck={false}
           onChange={(e) => setTx(e.target.value.trim())}
           placeholder={source.kind === "svm" ? "Signature" : "0x..."}
-          className="tnum h-11 min-w-0 flex-1 rounded-[12px] border border-line bg-panel px-3 text-[14px] text-foreground outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-foreground/40"
+          className="tnum h-11 w-full min-w-0 sm:flex-1 rounded-[12px] border border-line bg-panel px-3 text-[14px] text-foreground outline-none placeholder:text-faint focus-visible:ring-2 focus-visible:ring-foreground/40"
         />
         <button type="button" className="btn btn-ghost h-11 shrink-0" disabled={!good || disabled} onClick={() => onCarryOn(tx)}>
           Carry on

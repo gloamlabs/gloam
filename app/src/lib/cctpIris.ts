@@ -34,10 +34,10 @@ const messages = async (at: Iris, domain: number, tx: string, fetcher: typeof fe
   return r.json;
 };
 
-/** The burn to `toDomain` in transaction `tx` on `domain`: pending, signed, or null (the transaction has none). */
-export async function irisBurnTo(at: Iris, domain: number, tx: string, toDomain: number, fetcher: typeof fetch = fetch): Promise<IrisMessage | null> {
+/** The burn to `toDomain` in transaction `tx` on `domain`: pending (`unseen`: Circle has nothing from that transaction yet), signed, or null (it has none to there). */
+export async function irisBurnTo(at: Iris, domain: number, tx: string, toDomain: number, fetcher: typeof fetch = fetch): Promise<(IrisMessage & { unseen?: true }) | null> {
   const json = await messages(at, domain, tx, fetcher);
-  return json === null ? { status: "pending" } : irisMessageFrom(json, toDomain);
+  return json === null ? { status: "pending", unseen: true } : irisMessageFrom(json, toDomain);
 }
 
 /** How the burn in transaction `tx` on `fromDomain` stands, up to its delivery. */

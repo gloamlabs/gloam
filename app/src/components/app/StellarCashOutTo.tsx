@@ -81,7 +81,7 @@ export function StellarCashOutTo({ dest, min, onEnd }: { dest: CctpSource; min: 
   const problem = starkAmountProblem(amount, STELLAR_TOKEN, st.privateBalance) ?? (value !== null && value < min ? `Cash out at least 0.1 ${symbol}` : null);
   let stop = relayStop(st.relay);
   if (!stop) {
-    if (!forward || st.feeBps === null) stop = "The transfer fee isn't available right now";
+    if (!forward || st.feeBps === null) stop = info ? "The transfer fee isn't available right now" : "One moment";
     else if (!to) stop = `Enter an address on ${dest.name}`;
     else if (recipient.checking) stop = "Checking the address";
     else if (!recipient.ok) stop = "Check the address";
@@ -129,7 +129,7 @@ export function StellarCashOutTo({ dest, min, onEnd }: { dest: CctpSource; min: 
       <dl className="mt-3 divide-y divide-line text-[13.5px]">
         <Row name={`They get on ${dest.name}`}>{costs ? `${stellarAmount(costs.arrives)} ${symbol}` : value !== null && forward ? "Less than the transfer fee" : `0.00 ${symbol}`}</Row>
         <Row name="Transfer fee">
-          {costs ? `${stellarAmount(costs.maxFee)} ${symbol}${recipient.setup ? ", with a new USDC account there" : ""}` : forward ? `About ${stellarAmount(forward.high * 10n)} ${symbol}` : "Not available right now"}
+          {costs ? `${stellarAmount(costs.maxFee)} ${symbol}${recipient.setup ? ", with a new USDC account there" : ""}` : forward ? `About ${stellarAmount(forward.high * 10n)} ${symbol}` : info ? "Not available right now" : "..."}
         </Row>
         {st.feeBps !== null && <Row name={`Gloam's fee (${st.feeBps / 100}%)`}>{`${costs ? (costs.vaultFee > 0n && costs.vaultFee < 100_000n ? "Under 0.01" : stellarAmount(costs.vaultFee)) : "0.00"} ${symbol}`}</Row>}
         <Row name="Arrives">In a few minutes</Row>

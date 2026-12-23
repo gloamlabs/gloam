@@ -207,7 +207,7 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
           return () => c.dropPendingIn(network, p.tx);
         });
       } else tx = plan.tx;
-      const landed = await c.deliverIn(network, { domain: plan.source.domain, tx }, plan.source, (at) => step(lead.length + at, undefined, true));
+      const landed = await c.deliverIn(network, { domain: plan.source.domain, tx, pasted: "tx" in plan && plan.pasted }, plan.source, (at, seen) => step(lead.length + at, seen ? undefined : "Checking that transaction", seen));
       c.dropPendingIn(network, tx);
       setArriving(waitingIns(c, network));
       const f = source.current;
