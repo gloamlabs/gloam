@@ -1,7 +1,8 @@
 /**
  * Server-side screening for /api/screen, the relay, and the bridge and
  * cash-out routes. Every server path that screens a public address goes
- * through screenAddresses (0x addresses) or screenOtherChainAddresses (Solana).
+ * through screenAddresses (0x addresses), screenOtherChainAddresses (Solana) or
+ * screenStellarAddress (Stellar).
  *
  * 0x addresses, always: the vendored OFAC snapshot (lib/screening.ts), then
  * Chainalysis's on-chain sanctions oracle on Ethereum (lib/sanctionsOracle.ts),
@@ -100,4 +101,13 @@ export async function screenOtherChainAddresses(addresses: readonly string[]): P
   if (!chainalysisEnabled()) return true;
   const hits = await Promise.all(list.slice(0, 16).map(chainalysisHit));
   return !hits.some(Boolean);
+}
+
+/**
+ * Screen a Stellar address: the Chainalysis sanctions API when it is set up. OFAC's list has no
+ * Stellar addresses (checked against its source on 23 December 2026), so there is no snapshot to
+ * read. True when it isn't flagged.
+ */
+export async function screenStellarAddress(address: string): Promise<boolean> {
+  return /^G[A-Z2-7]{55}$/.test(address) && !(await chainalysisHit(address));
 }

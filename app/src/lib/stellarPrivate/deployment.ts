@@ -1,3 +1,5 @@
+import type { StellarNetwork } from "../stellarNet";
+
 export const LEGACY_VAULT = {
   "network": "testnet",
   "contract": "CCWABGPSFMBHPMX2NM6IYGHMCNETJF6DCBNXLNGECCMCF5JMP3Y4QCPX",
@@ -59,10 +61,51 @@ export const TEST_VAULT = {
   "owner": "GCV4YYLLWXBL4KT5HHQQE5CST2TJ7NA5KYO7CPLGDBX4NX2MRLHPJ63O"
 } as const;
 
-export type StellarVault = typeof TEST_VAULT | typeof PREVIOUS_VAULT | typeof LEGACY_VAULT;
+/**
+ * The mainnet vault, once it is deployed: gloam-stellar's deploy/mainnet/deployment.json, copied
+ * here by hand after its check-deployment passes. While this is null nothing in the app can
+ * reach Stellar mainnet, whatever the environment says.
+ */
+export const MAIN_VAULT: StellarVault | null = null;
+
+export type StellarSymbol = "XLM" | "USDC";
+export type StellarVault = {
+  readonly network: StellarNetwork;
+  readonly contract: string;
+  /** The ledger it was deployed in: history starts here. */
+  readonly ledger: number;
+  readonly tx: string;
+  /** What it lists. Mainnet lists USDC only. */
+  readonly assets: Readonly<Partial<Record<StellarSymbol, string>>>;
+  readonly verifiers: { readonly shield: string; readonly transfer: string; readonly unshield: string };
+  readonly combine: string;
+  readonly code_hash: string;
+  readonly verifier_code_hash?: string;
+  readonly owner: string;
+};
 /**
  * Every pinned testnet vault, the current one first. Only TEST_VAULT takes deposits and payments;
  * a backup for an earlier one opens withdrawal only. Backup checksums select one of these
  * contracts. Never take a contract address from the backup, a URL or a signing request.
  */
 export const VAULTS: readonly StellarVault[] = [TEST_VAULT, PREVIOUS_VAULT, LEGACY_VAULT];
+
+/** The vault that takes deposits and payments on `network`, or null while there is none. */
+export function currentVault(network: StellarNetwork): StellarVault | null {
+  return network === "mainnet" ? MAIN_VAULT : TEST_VAULT;
+}
+
+/** The pinned vault at `contract`, whichever network it is on. */
+export function pinnedVault(contract: string): StellarVault | null {
+  return [...VAULTS, ...(MAIN_VAULT ? [MAIN_VAULT] : [])].find(v => v.contract === contract) ?? null;
+}
+
+/**
+ * Whether Stellar is on here. Testnet has its own switch and its own screen, apart from the
+ * app's real balances. Mainnet needs both its switch and a pinned vault.
+ */
+export function stellarOn(network: StellarNetwork): boolean {
+  return network === "mainnet"
+    ? process.env.NEXT_PUBLIC_STELLAR_ENABLED === "1" && MAIN_VAULT !== null
+    : process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1";
+}

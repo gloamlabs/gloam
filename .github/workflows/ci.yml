@@ -565,8 +565,9 @@ jobs:
       - name: Stellar wallets, private history and pinned proofs
         working-directory: app
         run: |
-          node --experimental-strip-types --test scripts/stellar-wallet.test.mjs
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json --test scripts/stellar-wallet.test.mjs
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json --test scripts/stellar-private.test.mts scripts/stellar-proofs.test.mts scripts/stellar-history.test.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-stellar-relay.mts
 
       # Every other app self-test (app/scripts/selftest-*.mts) that needs no network: bringing
       # money over privately to a post-quantum vault (selftest-bridge-private-pq), deposits,

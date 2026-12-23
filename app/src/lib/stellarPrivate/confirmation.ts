@@ -3,6 +3,9 @@ import { WalletError } from "../stellarWallet";
 type Submission = { hash: string; status: string };
 type Receipt = { txHash: string; status: string };
 
+/** The network ran the transaction and it failed: it moved nothing and never will. */
+export class ChainRejected extends WalletError {}
+
 // A lost network response does not mean the signed transaction was rejected.
 // Submit once, and only poll the hash we verified locally. Never re-sign here.
 export async function confirmOnce(
@@ -26,7 +29,7 @@ export async function confirmOnce(
     if (tx) {
       if (tx.txHash !== hash) throw new WalletError("Unexpected Stellar receipt. Refresh before retrying.");
       if (tx.status === "SUCCESS") return hash;
-      if (tx.status === "FAILED") throw new WalletError("Stellar rejected " + method + ". Refresh before trying again.");
+      if (tx.status === "FAILED") throw new ChainRejected("Stellar rejected " + method + ". Refresh before trying again.");
     }
     await wait();
   }

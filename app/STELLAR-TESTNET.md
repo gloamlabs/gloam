@@ -10,7 +10,7 @@ The public Stellar account is separate from the shielded vault. XLM and USDC her
 
 ## Checks
 
-From either app directory, run `node --experimental-strip-types --test scripts/stellar-wallet.test.mjs` with Node 24. These checks use ephemeral keys and offline responses. They never contact Turnkey or submit transactions.
+From the web app directory, run `npx tsx --test scripts/stellar-wallet.test.mjs` with Node 24. These checks use ephemeral keys and offline responses. They never contact Turnkey or submit transactions.
 
 Before enabling a release build, verify the following with a dedicated test account.
 
@@ -42,6 +42,16 @@ The one-note and two-note proofs use circuits 5 and 6. Seal first. The final pub
 - Public accounts sign the transactions. Deposits, withdrawals, fees, timing and signing accounts are visible. Transfers conceal the payment amount and recipient in the proof and encrypted memo. Timing and later cash-outs can reveal links.
 - The vault persists every successful balance change, including encrypted memos. The client reads eight rows per page, checks root and count, verifies each intermediate tree root and reconstructs activity locally. It does not need the rolling event feed. A changing snapshot gets one read-only retry. An incomplete snapshot blocks payments. Archived entries can require restoration. Testnet resets can erase everything. The [vault runbook](https://github.com/gloamlabs/gloam-stellar/tree/e2651232b4707d5dd1c7254a22043a735d615ba7/experiments/two-input) covers the read-only lifetime inventory. A live restoration drill remains outstanding.
 - Proofs use a web worker in the browser and a packaged Expo DOM component on the phone. Each verifies downloaded artifacts against the hashes in `pins.ts` before proving locally. Client code adapts [Gloam's Stellar client](https://github.com/gloamlabs/gloam-stellar/tree/8e93b72/tools/client), the Gloam PQ prover and the SDK's v2 encrypted payment format.
+
+## Private accounts and the relay
+
+The screen above uses the older kind of account: a random backup, bound to one public account that signs and pays for everything. The library also has the kind the main app will use.
+
+- **The account** (`account.ts`, `openAccount` in `keys.ts`) comes back on sign-in. Its seed is made from the person's own wallet's signature, or from a Gloam wallet's passkey or backup code, as on Solana and Starknet. Any public Stellar wallet can add to it, and it finds its deposits from all of them.
+- **The relay** (`relayServer.ts`, `/api/stellar/relay`) sends its payments and cash outs and pays the fee, so the person's public wallet never appears in them. The proof fixes the notes, the amounts, the message and the recipient, so the relay can send a move as it was made or not at all. It checks the proof, the notes and its caps before it pays for anything.
+- **Networks** (`stellarNet.ts`): each vault names its own, and codes for one are refused on the other. Mainnet is off until `MAIN_VAULT` in `deployment.ts` is filled in, whatever the environment says.
+
+`selftest-stellar-relay.mts` checks all of this offline. `stellar-relay-testnet.mts testnet` runs it for real on testnet with throwaway keys, in a little over two minutes: two deposits, a two-note payment, securing it, splitting a note, the same cash out twice at once, and three altered moves that must be refused.
 
 ## Storage renewal
 

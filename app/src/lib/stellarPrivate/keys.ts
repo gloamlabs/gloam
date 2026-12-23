@@ -1,4 +1,7 @@
-// The Stellar testnet account uses its own random backup, never a signature or a wallet secret.
+// Two ways in, one set of keys. `openAccount` opens the private account a person gets back by
+// signing in: its seed comes from their wallet or their Gloam account (account.ts), any public
+// Stellar wallet can add to it, and the relay sends for it. `openKeys` opens the testnet page's
+// older kind: a random backup, bound to one public account that signs everything itself.
 // HMAC domains separate deposits, spending change, receiving and securing.
 //
 // A received payment is not final: its payer made the note and knows its secret, so the payer
@@ -6,7 +9,6 @@
 // (`secured`). replay() reports such payments as `incoming`, never as balance, and reports a
 // payment its payer took back as taken back, not received. The ticket wire format is
 // packages/sdk/src/receiveTag.ts v2, using portable primitives for Hermes without crypto.subtle.
-import { Networks } from "@stellar/stellar-sdk/base";
 import { gcm } from "@noble/ciphers/aes.js";
 import { p256 } from "@noble/curves/nist.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
@@ -20,6 +22,7 @@ import { poseidon3 } from "./poseidon";
 import { makeNote, type Note } from "./note";
 import { ensureActive, scanBudget } from "./scanBudget";
 import type { History } from "./history";
+import { stellarNet } from "../stellarNet";
 import { WalletError, validateAddress } from "../stellarWallet";
 
 export type Activity = {
@@ -29,7 +32,7 @@ export type Activity = {
   status?: "open" | "final" | "taken back";
 };
 
-const domain = (vault: StellarVault) => "gloam/stellar/testnet/v1/" + vault.contract + "/";
+const domain = (vault: StellarVault) => "gloam/stellar/" + vault.network + "/v1/" + vault.contract + "/";
 const check = (scope: string, body: string, vault: StellarVault) => bytesToHex(sha256(utf8(domain(vault) + scope + "/" + body))).slice(0, 12);
 function wrap(scope: string, body: string, vault: StellarVault = TEST_VAULT) {
   return body + "." + check(scope, body, vault);
@@ -38,10 +41,11 @@ export function newBackup(address: string) {
   const entropy = crypto.getRandomValues(new Uint8Array(32));
   return wrap(validateAddress(address), "gst-key1." + b64.encode(entropy));
 }
-export function recipient(tag: string) {
+export function recipient(tag: string, vault: StellarVault = TEST_VAULT) {
+  const net = stellarNet(vault.network);
   const body = tag.trim().split(".")[1];
-  const invalid = new WalletError("Paste the full Stellar testnet receive code from the recipient.");
-  if (!body || body.length !== 1666 || tag.trim() !== wrap("receive", "gst1." + body)) throw invalid;
+  const invalid = new WalletError("Paste the full " + net.label + " receive code from the recipient.");
+  if (!body || body.length !== 1666 || tag.trim() !== wrap("receive", net.receivePrefix + body, vault)) throw invalid;
   try {
     const data = b64.decode(body);
     const point = data.slice(0, 65);
@@ -61,18 +65,33 @@ export function openKeys(address: string, backup: string) {
   // The vault whose checksum the backup carries; any vault but the current one is withdrawal only.
   const found = body && /^[\w-]{43}$/.test(body) ? VAULTS.find(v => backup.trim() === wrap(account, "gst-key1." + body, v)) : undefined;
   if (!found) throw new WalletError("Use the testnet backup for this Stellar account and vault.");
-  const vault: StellarVault = found;
-  const legacy = vault !== TEST_VAULT;
+  return keysFor({ vault: found, seed: b64.decode(body!), who: address, address, legacy: found !== TEST_VAULT });
+}
+
+/**
+ * The private account `seed` opens on `vault` (account.ts makes the seed). It belongs to no public
+ * Stellar account: every deposit in the history that this seed's notes match is its own, whichever
+ * wallet paid it in.
+ */
+export function openAccount(seed: Uint8Array, vault: StellarVault = TEST_VAULT) {
+  if (seed.length !== 32) throw new WalletError("An account seed is 32 bytes.");
+  return keysFor({ vault, seed: seed.slice(), who: "account", address: null, legacy: false });
+}
+
+function keysFor({ vault, seed, who, address, legacy }: {
+  vault: StellarVault; seed: Uint8Array; who: string; address: string | null; legacy: boolean;
+}) {
+  const net = stellarNet(vault.network);
   const context = domain(vault);
-  const seed = b64.decode(body);
-  const derive = (purpose: string, size = 32) => hkdf(sha256, seed, undefined, utf8(context + address + "/" + purpose), size);
+  const derive = (purpose: string, size = 32) => hkdf(sha256, seed, undefined, utf8(context + who + "/" + purpose), size);
   const secret = (purpose: string) => fromWord(join(Uint8Array.of(0), derive(purpose, 31)));
   const sk = derive("p256");
   const point = p256.getPublicKey(sk, false);
   const kem = ml_kem768.keygen(derive("mlkem", 64));
-  const tag = wrap("receive", "gst1." + b64.encode(join(point, kem.publicKey)), vault);
-  const deposit = (asset: string, amount: bigint, ordinal: number) =>
-    makeNote(amount, asset, secret("shield/" + asset + "/" + amount + "/" + ordinal));
+  const tag = wrap("receive", net.receivePrefix + b64.encode(join(point, kem.publicKey)), vault);
+  // `from` is the public wallet paying in. The older kind has only one, its own, so leaves it out.
+  const deposit = (asset: string, amount: bigint, ordinal: number, from?: string) =>
+    makeNote(amount, asset, secret("shield/" + (address === null ? validateAddress(from ?? "") + "/" : "") + asset + "/" + amount + "/" + ordinal));
   const changeKey = (nullifier: bigint, payment: bigint) => secret("change/" + nullifier + "/" + payment);
   // The note a received payment is secured into: the same note every time, and only this backup can make it.
   const securedSecret = (payment: bigint) => secret("secured/" + payment);
@@ -85,8 +104,8 @@ export function openKeys(address: string, backup: string) {
   /** `secures`: the nullifier of the received payment this note secures (a move to this backup's own code). */
   function seal(note: Note, dest: string, change: bigint, remainder: bigint, secures?: bigint) {
     if (legacy) throw new WalletError("Previous vault is withdrawal only.");
-    if (remainder < 0n || remainder >= 1n << 96n) throw new WalletError("Change exceeds the testnet limit.");
-    const to = recipient(dest);
+    if (remainder < 0n || remainder >= 1n << 96n) throw new WalletError("Change exceeds the limit.");
+    const to = recipient(dest, vault);
     const ephemeral = p256.utils.randomSecretKey();
     const pub = p256.getPublicKey(ephemeral, false);
     const { cipherText, sharedSecret } = ml_kem768.encapsulate(to.kem);
@@ -101,7 +120,7 @@ export function openKeys(address: string, backup: string) {
   }
 
   function* replaySteps(history: History) {
-    if (history.vault !== vault.contract || history.passphrase !== Networks.TESTNET) throw new WalletError("Wrong testnet vault.");
+    if (history.vault !== vault.contract || history.passphrase !== net.passphrase) throw new WalletError("Wrong Stellar vault.");
     const owned = new Map<bigint, Note>();
     // "own": made from this backup (deposit, change, secured). "open": made by a payer.
     const kinds = new Map<bigint, "own" | "open">();
@@ -136,12 +155,17 @@ export function openKeys(address: string, backup: string) {
     const events = new Map(history.events.map(e => [e.index, e]));
     for (const { deposit: d, index, ledger } of history.events) {
       yield;
-      if (!d || d.from !== address || !assets.includes(d.asset)) continue;
-      const id = d.asset + "/" + d.amount;
+      if (!d || (address !== null && d.from !== address) || !assets.includes(d.asset)) continue;
+      const id = d.from + "/" + d.asset + "/" + d.amount;
       const ordinal = counts.get(id) ?? 0;
       counts.set(id, ordinal + 1);
-      if (add(deposit(d.asset, d.amount, ordinal), index))
+      // One wallet paying into two private accounts at once can land out of the order they
+      // counted, so an account also tries the few places before.
+      for (let i = ordinal; i >= 0 && i >= ordinal - (address === null ? 3 : 0); i--) {
+        if (!add(deposit(d.asset, d.amount, i, d.from), index)) continue;
         activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger });
+        break;
+      }
     }
     const processed = new Set<number>();
     for (const { memo, commitment, index } of history.memos) {
@@ -171,7 +195,7 @@ export function openKeys(address: string, backup: string) {
       // A sender can recognize the change commitment even for exact payments.
       // Only report a sent amount when every input belongs to this backup.
       const first = owned.get(event.nullifiers[0]!);
-      if (first && value <= 1000000000n) {
+      if (first) {
         const key = changeKey(first.nullifier, commitment);
         const inputs = event.nullifiers.map(n => owned.get(n));
         if (inputs.every(n => n && n.asset === first.asset) &&
@@ -180,6 +204,12 @@ export function openKeys(address: string, backup: string) {
           if (amount > 0n) {
             if (value > 0n) add(makeNote(value, first.asset, key), index + 1);
             for (const n of event.nullifiers) ours.add(n);
+            // Paid to itself: this backup arranging its own notes (flow.ts "arrange"). Nobody else
+            // knows the new note's secret, so it is balance, and nothing was sent or received.
+            if (opened) {
+              add(opened.note, index);
+              continue;
+            }
             activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length });
           }
         }
@@ -195,7 +225,7 @@ export function openKeys(address: string, backup: string) {
       const input = owned.get(row.nullifier);
       // A payer can cash out a payment it made, to any account: that is a take-back, not ours.
       if (input && input.asset === row.asset && input.amount === row.amount
-          && (kinds.get(row.nullifier) === "own" || row.to === address)) {
+          && (kinds.get(row.nullifier) === "own" || (address !== null && row.to === address))) {
         ours.add(row.nullifier);
         activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee });
       }
