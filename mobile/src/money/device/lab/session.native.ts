@@ -103,7 +103,15 @@ export async function openLab(active: () => boolean) {
     MONEY_NETWORKS.splice(0, MONEY_NETWORKS.length, net);
     const client = createPublicClient({
       transport: custom(
-        { request: async ({ method, params }) => transport.call('rpc', { method, params: params ?? [] }) },
+        {
+          request: async ({ method, params }) => {
+            // Yield before sealing a large simulation so starting the Face ID
+            // prompt doesn't wait on the JS encoding of the entire proof.
+            if (method === 'eth_call' && Array.isArray(params) && params[0]?.data?.length > 100_000)
+              await new Promise<void>(resolve => setTimeout(resolve, 0));
+            return transport.call('rpc', { method, params: params ?? [] });
+          },
+        },
         { retryCount: 0 },
       ),
       cacheTime: 0,

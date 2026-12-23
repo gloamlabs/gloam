@@ -86,7 +86,16 @@ const report: Record<string, unknown> = { scope: 'local Base Sepolia fork, deskt
 const transactions: { label: string; hash: Hex; block: string; gas: string; bytes: number }[] = [];
 async function tx(label: string, from: Address, data: Hex, to?: Address) {
   assert.equal(await client.getChainId(), 84532);
+  // Automining runs asynchronously. Asking for a local receipt before
+  // the first new block makes Anvil query the remote archive for our local
+  // hash. Wait briefly on the loopback node's head, then verify the actual
+  // receipt as usual even if a different transaction advanced the head.
+  const before = await client.getBlockNumber({ cacheTime: 0 });
   const hash = await raw('eth_sendTransaction', [{ from, ...(to ? { to } : {}), data, gas: toHex(16_000_000) }]) as Hex;
+  for (let i = 0; i < 30; i++) {
+    if (await client.getBlockNumber({ cacheTime: 0 }) > before) break;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
   const receipt = await client.waitForTransactionReceipt({ hash });
   assert.equal(receipt.status, 'success', `${label} reverted`);
   transactions.push({ label, hash, block: String(receipt.blockNumber), gas: String(receipt.gasUsed), bytes: size(data) });
@@ -105,6 +114,32 @@ function memoryStore() {
   return { blobs, keys };
 }
 
+// A fresh Anvil fork otherwise loads each public verifier contract serially
+// inside the first gas estimate. Touch only public code during wallet setup.
+// No proof, nullifier, payment data or simulation result is cached here.
+async function warmTransferCode() {
+  const abi = parseAbi([
+    'function verifier() view returns (address)',
+    'function transferVerifier() view returns (address)',
+    'function inner() view returns (address)',
+    'function circuitIndex() view returns (address)',
+  ]);
+  let address = VAULT;
+  for (const functionName of ['verifier', 'transferVerifier', 'inner', 'circuitIndex'] as const) {
+    address = await client.readContract({ address, abi, functionName });
+  }
+  // PQVerifier._writeIndex stores a STOP byte followed by 20-byte addresses.
+  const index = await client.getCode({ address });
+  if (!index?.startsWith('0x00') || index.length <= 4 || (index.length - 4) % 40 || index.length > 4 + 40 * 32)
+    throw Error('Unexpected transfer data index');
+  const chunks = index.slice(4).match(/.{40}/g)!;
+  await Promise.all(chunks.map(async chunk => {
+    const code = await client.getCode({ address: ('0x' + chunk) as Address });
+    if (!code || code === '0x') throw Error('Transfer data unavailable');
+  }));
+  return chunks.length;
+}
+
 try {
   let ready = false;
   for (let i = 0; i < 120; i++) {
@@ -121,6 +156,11 @@ try {
   assert.equal(await client.readContract({ address: VAULT, abi: vaultAbi, functionName: 'nextIndex' }), 0n, 'Pinned fixture must start with an empty tree');
   const publicStage = await client.getCode({ address: PROOF_STAGE_ADDRESS });
   report.publicStagePresentAtFork = !!publicStage && publicStage !== '0x';
+  const warming = Date.now();
+  const transferCode = warmTransferCode().then(
+    count => console.log('Loaded transfer code', count, 'chunks in', Date.now() - warming, 'ms during setup'),
+    () => console.warn('Transfer code preload unavailable. The first simulation will fetch it.'),
+  );
   await impersonate(owner);
   const master = await client.readContract({ address: USDC, abi: tokenAbi, functionName: 'masterMinter' });
   await impersonate(master);
@@ -203,6 +243,7 @@ try {
       timings.push({ kind: 'unshield', ms: Date.now() - started, proofBytes: size(out.relay.proof) }); return out;
     },
   };
+  await transferCode;
   const recipient = await generateReceiveKey({ postQuantum: true });
   const spent = async (_net: MoneyNetwork, notes: PhoneNote[]) => new Set((await Promise.all(notes.map(async n =>
     await client.readContract({ address: VAULT, abi: vaultAbi, functionName: 'spent', args: [n.nullifier as Hex] }) ? n.id : null))).filter((x): x is string => !!x));
@@ -234,6 +275,22 @@ try {
       transfers++; for (const c of body.commitments) await insert(c); await rootMatches();
     } else unshields++;
     return { hash: receipt.transactionHash };
+  }
+  // The device simulates the same calldata before submission. Let the local
+  // fork load public code for the proof parts during that read, without
+  // writing anything. writeStagedParts still rechecks every part on send.
+  function deviceRpc(method: string, params: unknown[] = []) {
+    const q = params?.[0] as { to?: string; data?: Hex } | undefined;
+    if (method === 'eth_call' && q?.to?.toLowerCase() === VAULT.toLowerCase()
+      && typeof q.data === 'string' && q.data.length > 100_000 && q.data.length < 600_000) {
+      const data = q.data;
+      void Promise.resolve().then(async () => {
+        const plan = stagePlan(84532, VAULT, data, { stage });
+        if (plan && plan.addresses.length <= 8)
+          await Promise.all(plan.addresses.map(address => client.getCode({ address })));
+      }).catch(() => undefined);
+    }
+    return raw(method, params);
   }
   const deps: SpendDeps = { store: notes, keys: recovery, backup, client: client as PublicClient, engine,
     relay: { post: async body => {
@@ -299,7 +356,7 @@ try {
     loseMemoReply = false;
     const {serveDevice} = await import('./device-host.mts');
     await serveDevice({devices,webRoot:process.argv.includes('--browser-device')?root:undefined,reader:{net,client:client as PublicClient,openNote:appEngine.openNote},
-      inputs,deposits,recipient:recipient.tag,relay:deps.relay!,path:pathOf,raw,
+      inputs,deposits,recipient:recipient.tag,relay:deps.relay!,path:pathOf,raw:deviceRpc,
       unlock:async()=>passkeyFixture.slice(),fetchBackup:async id=>id===recovery.id?remote:null});
   } else if (process.argv.includes('--native')) {
     const { channel, linkMessage } = await import('../src/money/device/channel');

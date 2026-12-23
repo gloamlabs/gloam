@@ -129,15 +129,34 @@ function inForeground(start: () => () => void) {
 }
 
 export async function waitForForeground() {
-  for (let i = 0; i < 30 && AppState.currentState === 'inactive'; i++)
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  // iOS can suspend JS timers during the Face ID sheet. Resume on the
+  // foreground event itself, and fail closed on background or timeout.
+  if (AppState.currentState === 'inactive') {
+    await new Promise<void>((resolve, reject) => {
+      const finish = (active: boolean) => {
+        sub.remove();
+        clearTimeout(timer);
+        if (active) resolve();
+        else reject(Error('Wallet locked'));
+      };
+      const sub = AppState.addEventListener('change', state => {
+        if (state !== 'inactive') finish(state === 'active');
+      });
+      const timer = setTimeout(() => finish(false), 5000);
+      // An event may have landed between the first check and subscription.
+      if (AppState.currentState !== 'inactive') finish(AppState.currentState === 'active');
+    });
+  }
   if (AppState.currentState !== 'active') throw Error('Wallet locked');
 }
 
 async function biometric(c: Channel, details: Readonly<Request>) {
   c.check();
-  if (!(await LocalAuthentication.hasHardwareAsync()) || !(await LocalAuthentication.isEnrolledAsync()))
-    return false;
+  const [hardware, enrolled] = await Promise.all([
+    LocalAuthentication.hasHardwareAsync(),
+    LocalAuthentication.isEnrolledAsync(),
+  ]);
+  if (!hardware || !enrolled) return false;
   c.check();
   const result = await whilePrompting(() =>
     LocalAuthentication.authenticateAsync({
