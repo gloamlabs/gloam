@@ -73,6 +73,8 @@ export async function connectEmbedded(session: StellarSession, signal: AbortSign
   return address;
 }
 
+/** What this file reads of Horizon's answers. */
+type Reply = { account_id?: unknown; sequence?: unknown; balances?: unknown; successful?: unknown; hash?: unknown };
 async function request(url: string, signal: AbortSignal, net: StellarNet, init?: RequestInit) {
   live(signal);
   const controller = new AbortController();
@@ -80,8 +82,8 @@ async function request(url: string, signal: AbortSignal, net: StellarNet, init?:
   signal.addEventListener("abort", stop);
   const timer = setTimeout(stop, 30000);
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
-    return { status: response.status, ok: response.ok, data: response.ok ? await response.json() : null };
+    const response = await fetch(url, { ...init, signal: controller.signal, cache: "no-store" } as RequestInit);
+    return { status: response.status, ok: response.ok, data: response.ok ? await response.json() as Reply | null : null };
   } catch {
     throw new WalletError(net.label + " didn’t respond. Refresh the account before trying again.");
   } finally {

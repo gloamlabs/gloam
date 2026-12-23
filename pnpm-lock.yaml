@@ -398,12 +398,27 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
+      '@noble/ciphers':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@noble/curves':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@noble/post-quantum':
         specifier: 0.7.1
         version: 0.7.1
+      '@scure/base':
+        specifier: 1.2.6
+        version: 1.2.6
       '@solana/kit':
         specifier: ^8.3.0
         version: 8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      '@stellar/stellar-sdk':
+        specifier: 17.5.0
+        version: 17.5.0
       circomlibjs:
         specifier: 0.1.7
         version: 0.1.7(bufferutil@4.1.0)(utf-8-validate@6.0.6)
@@ -496,9 +511,21 @@ importers:
 
   packages/sdk:
     dependencies:
+      '@noble/ciphers':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@noble/curves':
+        specifier: 2.4.0
+        version: 2.4.0
+      '@noble/hashes':
+        specifier: 2.4.0
+        version: 2.4.0
       '@noble/post-quantum':
         specifier: 0.7.1
         version: 0.7.1
+      '@scure/base':
+        specifier: 1.2.6
+        version: 1.2.6
       circomlibjs:
         specifier: 0.1.7
         version: 0.1.7(bufferutil@4.1.0)(utf-8-validate@6.0.6)
@@ -515,6 +542,9 @@ importers:
       '@starkware-libs/starknet-privacy-sdk':
         specifier: file:../../app/vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz
         version: file:app/vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz(typescript@5.9.3)
+      '@stellar/stellar-sdk':
+        specifier: 17.5.0
+        version: 17.5.0
       '@types/node':
         specifier: ^20
         version: 20.19.43
