@@ -231,7 +231,7 @@ export default function Home() {
               haptic="select"
               scaleTo={0.97}
               onPress={() => (inflight.length === 1 ? openReceipt(inflight[0]) : goTab('/history'))}
-              accessibilityLabel={inflight.length === 1 ? spokenMove(inflight[0], sealed, inflight[0].eta ? `arriving, ${inflight[0].eta.toLowerCase()}` : 'arriving') : `${inflight.length} payments on their way`}
+              accessibilityLabel={inflight.length === 1 ? spokenMove(inflight[0], sealed, inflight[0].kind === 'out' ? (inflight[0].eta ?? 'on its way').toLowerCase() : inflight[0].eta ? `arriving, ${inflight[0].eta.toLowerCase()}` : 'arriving') : `${inflight.length} payments on their way`}
               accessibilityHint={inflight.length === 1 ? 'Opens the receipt' : 'Opens your activity'}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingLeft: 8, paddingRight: 14, borderRadius: 18, backgroundColor: p.surface }}>
               <Orbit size={20} />

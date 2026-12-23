@@ -43,6 +43,7 @@ import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
@@ -53,6 +54,7 @@ import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { engine } from '@/money/engine';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
+import { notConfirmed } from '@/money/landing';
 import { classifyRecipient, feePercent, poolOf, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
@@ -66,7 +68,7 @@ import { font, usePalette } from '@/theme';
 import { Face, NothingToSpend } from './SendFlow';
 
 type Mode = 'send' | 'cashout';
-type Step = 'amount' | 'to' | 'scan' | 'lands' | 'checking' | 'review' | 'sending' | 'checked' | 'done';
+type Step = 'amount' | 'to' | 'scan' | 'lands' | 'checking' | 'review' | 'sending' | 'checked' | 'unsure' | 'done';
 
 const COPY = {
   send: { title: 'Send', placeholder: '@name or address', slide: 'Slide to send', confirm: 'Confirm this payment', sending: 'Sending privately', done: 'Sent' },
@@ -360,8 +362,9 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
         setSendFails((n) => n + 1);
-        if (mode === 'send' && isMultiSend(plan as PrivateSendPlan)) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
-        setStep('review');
+        const inParts = mode === 'send' && isMultiSend(plan as PrivateSendPlan);
+        if (inParts) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
+        setStep(!inParts && notConfirmed(e) ? 'unsure' : 'review');
       },
     );
     return () => {
@@ -981,6 +984,8 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
       </Tray>
     );
   }
+
+  if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   const canSave = mode === 'send' && who.startsWith('@') && (savedNow || !people.has(who));
   return (

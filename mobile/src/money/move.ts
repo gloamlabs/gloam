@@ -25,8 +25,9 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 import { spendable } from './balance';
 import { oldVaultNetwork, type MoneyNetwork } from './config';
 import { clientFor, vaultAbi } from './deposit';
+import { receiptOf } from './landing';
 import type { EngineAnswer, MoveRelayBody, PoolRef, SpendNote } from './prover/types';
-import { RelayError, keepNote, maybeSent, mustSend, poolOf, relayServer, saveFirst, spendNoteOf, type RelayServer, type SpendDeps } from './spend';
+import { RelayError, keepNote, maybeSent, mustSend, poolOf, postAndFind, relayServer, saveFirst, spendNoteOf, type RelayServer, type SpendDeps } from './spend';
 import type { PhoneNote } from './vault/seal';
 
 /** Ids of the fresh notes moves make (web MOVED_NOTE_PREFIX). */
@@ -161,10 +162,10 @@ async function escrowHolds(client: PublicClient, router: Address, k: { nullifier
   }
 }
 
-/** Posts a move to the relay; when it refuses outright nothing went out, so the fresh note this try saved goes again. */
-async function postMove(relay: RelayServer, body: MoveRelayBody, deps: MoveDeps, saved: PhoneNote[]): Promise<Hex> {
+/** Posts a move to the relay, and looks for it in the old vault when the answer is lost; when the relay refuses outright nothing went out, so the fresh note this try saved goes again. */
+async function postMove(relay: RelayServer, body: MoveRelayBody, deps: MoveDeps, saved: PhoneNote[], client: PublicClient, old: MoneyNetwork): Promise<Hex> {
   try {
-    return (await relay.post(body as unknown as Record<string, unknown>)).hash;
+    return (await postAndFind(relay, body as unknown as Record<string, unknown>, { client, net: old, mark: { nullifier: body.nullifier }, sleep: deps.sleep })).hash;
   } catch (e) {
     if (!maybeSent(e)) for (const n of saved) await deps.store.remove(n.id).catch(() => undefined);
     throw e;
@@ -174,7 +175,7 @@ async function postMove(relay: RelayServer, body: MoveRelayBody, deps: MoveDeps,
 type Landing = 'success' | 'reverted' | null;
 async function landed(client: PublicClient, hash: Hex): Promise<Landing> {
   try {
-    const r = await client.waitForTransactionReceipt({ hash, timeout: 180_000 });
+    const r = await receiptOf(client, hash);
     return r.status === 'success' ? 'success' : 'reverted';
   } catch {
     return null;
@@ -252,7 +253,7 @@ export async function moveOne(net: MoneyNetwork, note: PhoneNote, feeBps: number
         if (!MONEY_SEND_LIVE) return end('checked', { reason: CHECKED });
         mustSend();
         onStatus('sending');
-        const hash = await postMove(relay, fin.relay, deps, []);
+        const hash = await postMove(relay, fin.relay, deps, [], client, old);
         await deps.store.update(fresh.id, { txHash: hash });
         onStatus('landing');
         const r = await landed(client, hash);
@@ -297,7 +298,7 @@ export async function moveOne(net: MoneyNetwork, note: PhoneNote, feeBps: number
     onStatus('sending');
     let hash: Hex;
     try {
-      hash = await postMove(relay, move.relay, deps, added);
+      hash = await postMove(relay, move.relay, deps, added, client, old);
     } catch (e) {
       return end('failed', { reason: e instanceof Error && e.message ? e.message : 'Could not send this move. Try again.' });
     }

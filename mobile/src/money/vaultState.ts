@@ -389,6 +389,29 @@ export async function vaultHolds(c: PublicClient, net: MoneyNetwork, commitment:
   return bn !== undefined && (at === undefined || bn <= at);
 }
 
+/** A spend as the vault logged it: its transaction, every note that transaction made, and the address it paid out to (a cash out). */
+export type VaultSpend = { hash: Hex; notes: string[]; to: string | null };
+
+/**
+ * The transaction that spent `nullifier`, looked for from a little before block
+ * `from` (or the head, when that isn't known), or null when none did. The reads
+ * name the vault and the blocks, the same for anyone; which spend is meant stays
+ * on the phone.
+ */
+export async function spendIn(c: PublicClient, net: MoneyNetwork, nullifier: string, from: bigint | null): Promise<VaultSpend | null> {
+  const want = norm(nullifier);
+  const head = await c.getBlockNumber({ cacheTime: 0 });
+  const back = (from !== null && from < head ? from : head) - overlapOf(net);
+  const start = back > net.deployBlock ? back : net.deployBlock;
+  const logs: Log[] = [];
+  await readLogs(net, c, net.pool, start, head, (part) => void logs.push(...part));
+  const events = parseEventLogs({ abi: POOL_ABI, logs }).filter((l) => !l.removed && l.transactionHash);
+  const spent = events.find((l) => l.eventName !== 'Shielded' && norm(l.args.nullifier) === want);
+  if (!spent) return null;
+  const hash = spent.transactionHash as Hex;
+  return { hash, notes: rowsOfLogs(logs.filter((l) => l.transactionHash === hash)).flatMap((r) => r.notes), to: spent.eventName === 'Unshielded' ? spent.args.to : null };
+}
+
 /** Reads a vault on, to block `at` when named, so that a question about it asks no node anything. */
 export async function readVault(c: PublicClient, net: MoneyNetwork, at?: bigint): Promise<void> {
   await sync(c, net, at);

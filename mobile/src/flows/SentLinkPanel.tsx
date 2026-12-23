@@ -19,13 +19,14 @@ import { T } from '@/components/T';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { provesOnPhone } from '@/money/config';
+import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import type { SecurePlan, SentLink } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-type Step = 'idle' | 'checking' | 'confirm' | 'taking' | 'checked' | 'done';
+type Step = 'idle' | 'checking' | 'confirm' | 'taking' | 'checked' | 'unsure' | 'done';
 
 const STATE_TEXT: Record<SentLink['state'], string> = {
   open: 'Not used yet',
@@ -92,7 +93,8 @@ export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onB
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
         setFails((n) => n + 1);
-        setStep('confirm');
+        // It may be on its way back already: nothing here to slide or press again.
+        setStep(notConfirmed(e) ? 'unsure' : 'confirm');
       },
     );
     return () => {
@@ -142,7 +144,7 @@ export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onB
         </View>
       ) : null}
       {problem ? (
-        <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+        <T size={14} tone={step === 'unsure' ? 'soft' : 'danger'} announce style={{ textAlign: 'center' }}>
           {problem}
         </T>
       ) : denied > 0 ? (
@@ -176,7 +178,7 @@ export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onB
       ) : link.state === 'open' && !provesOnPhone(link.net) ? (
         // A vault whose proofs the phone can't make (none today): taken back on gloam.trade.
         <OnTheWebNotice title="Take it back on gloam.trade" sub="Open gloam.trade to take this link back." />
-      ) : link.state === 'open' ? (
+      ) : link.state === 'open' && step !== 'unsure' ? (
         <Button
           label="Take back"
           kind="secondary"

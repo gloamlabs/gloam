@@ -6,7 +6,6 @@ import { generateReceiveKey, encodeNotePackage } from '@gloamtrade/sdk';
 import { MONEY_NETWORKS } from '../src/money/config';
 import type { MultiSendPlan } from '../src/money/multiSend';
 import { createPaymentRunStore } from '../src/money/paymentRuns';
-import { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } from '../src/money/spendReservations';
 import { createNoteStore, type BlobStore } from '../src/money/vault/notes';
 import type { KeyStore } from '../src/money/vault/keyStore';
 import { keysFromSecret } from '../src/money/recovery';
@@ -21,6 +20,7 @@ import type { SpendEngine, SpendDeps } from '../src/money/spend';
 (Module as unknown as { _extensions: Record<string, (m: { exports: unknown }) => void> })._extensions['.png'] = m => { m.exports = 1; };
 const { planPrivateSend, isMultiSend, savePayment, resumeSavedPayment, observePayment, openPayments, endSavedPayment } = await import('../src/money/multiSend');
 const { RelayError } = await import('../src/money/spend');
+const { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } = await import('../src/money/spendReservations');
 assert.equal(process.env.EXPO_PUBLIC_MONEY_SEND_LIVE, '1', 'Run with the synthetic-test send flags');
 globalThis.fetch = async () => { throw new Error('A selftest tried to use the network'); };
 const w = (n: number) => `0x${n.toString(16).padStart(64, '0')}` as Hex;
@@ -121,7 +121,10 @@ await test('memo failure stays visible and retry sends no additional payment', a
 });
 await test('saved memo hash is awaited after restart without reposting', async () => {
   const x = world(); await savePayment(plan, x.store, x.deps);
-  x.deps.client = { ...x.client, waitForTransactionReceipt: async () => { throw Error('timeout'); } } as unknown as PublicClient;
+  // The network has neither message's receipt yet: the wait runs out, and asking again finds nothing.
+  const isMemo = (hash: Hex) => x.posted[Number(BigInt(hash)) - 501]?.action === 'memo';
+  x.deps.client = { ...x.client, waitForTransactionReceipt: async () => { throw Error('timeout'); },
+    getTransactionReceipt: async (q: { hash: Hex }) => { if (isMemo(q.hash)) throw Error('not found'); return x.client.getTransactionReceipt(q); } } as unknown as PublicClient;
   const first = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current); assert.equal(first.memosPending, 2);
   const posted = x.posted.length; x.deps.client = x.client;
   await resumeSavedPayment(x.store, plan.runId, x.deps, x.current); assert.equal(x.posted.length, posted);

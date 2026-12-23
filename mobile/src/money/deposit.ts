@@ -39,7 +39,9 @@ import { addNotesToBackup, type BackupServer } from './backupWrite';
 import { GLOAM_ORIGIN, MONEY_NETWORKS, type MoneyNetwork } from './config';
 import { GasNotSent, sponsorableCall } from './gasStation';
 import { FEE_MANAGER, planFeeToken, setFeeTokenData } from './tempoFee';
+import { MaybeSent, receiptOf } from './landing';
 import type { RecoveryKeys } from './recovery';
+import { timedFetch } from './timedFetch';
 import type { NoteStore } from './vault/notes';
 import { vaultClient } from './vaultState';
 import type { PhoneNote } from './vault/seal';
@@ -449,12 +451,14 @@ export async function executeDeposit(
     }
   }
 
-  const screen = await fetch(`${GLOAM_ORIGIN}/api/screen`, {
+  const screen = await timedFetch(`${GLOAM_ORIGIN}/api/screen`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ addresses: [plan.wallet], chainId: plan.net.chainId, asset: plan.token.address, flow: 'deposit' }),
+  }).catch(() => {
+    throw new DepositRefused("Couldn't check this wallet, so nothing was sent. Check your connection and try again.");
   });
-  const verdict = (await screen.json().catch(() => null)) as { allowed?: boolean; message?: string } | null;
+  const verdict = screen.json as { allowed?: boolean; message?: string } | null;
   if (!screen.ok || !verdict?.allowed) throw new DepositRefused(verdict?.message ?? "This wallet can't add money right now.");
 
   // The note is the money: kept before anything is sent, out of the balance until the vault shows it.
@@ -480,7 +484,7 @@ export async function executeDeposit(
         if (e instanceof GasNotSent) await deps.store.remove(pending.id).catch(() => undefined);
         throw e;
       }
-      const receipt = await client.waitForTransactionReceipt({ hash: last, timeout: 120_000 });
+      const receipt = await receiptOf(client, last, { timeout: 120_000 });
       if (receipt.status !== 'success') {
         await deps.store.remove(pending.id).catch(() => undefined);
         throw new DepositRefused(c.kind === 'deposit' ? 'The deposit reverted. Nothing was taken from your wallet.' : 'The approval reverted, so nothing was deposited.');
@@ -513,7 +517,7 @@ export async function executeDeposit(
     const unsignedTransaction = serializeTransaction({
       type: 'eip1559',
       chainId: plan.net.chainId,
-      nonce: nonce++,
+      nonce: nonce,
       to: c.to,
       data: c.data,
       value: c.value,
@@ -521,8 +525,16 @@ export async function executeDeposit(
       maxFeePerGas: fees.maxFeePerGas!,
       maxPriorityFeePerGas: fees.maxPriorityFeePerGas!,
     });
-    last = await deps.sendTx({ unsignedTransaction, rpcUrl: plan.net.rpc[0] });
-    const receipt = await client.waitForTransactionReceipt({ hash: last, timeout: 120_000 });
+    try {
+      last = await deps.sendTx({ unsignedTransaction, rpcUrl: plan.net.rpc[0] });
+    } catch (e) {
+      // The answer can be lost after the network took it: the wallet's next number has then moved on.
+      const next = await client.getTransactionCount({ address: plan.wallet, blockTag: 'pending' }).catch(() => null);
+      if (next !== null && next > nonce) throw new MaybeSent('It was sent, but its answer got lost. Check your balance in a few minutes before you add again.');
+      throw e;
+    }
+    nonce++;
+    const receipt = await receiptOf(client, last, { timeout: 120_000 });
     if (receipt.status !== 'success') {
       // The deposit didn't happen, so its note goes.
       await deps.store.remove(pending.id).catch(() => undefined);

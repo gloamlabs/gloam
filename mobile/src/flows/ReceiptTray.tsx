@@ -40,8 +40,12 @@ export function canProve(m: Move) {
 /** Who paid is never known for a payment the backup holds (the payer is private too). */
 const UNKNOWN_PAYER = 'Private payment';
 
+/** A payment this phone is sending, not seen in the vault yet. */
+const leaving = (m: Move) => m.state === 'arriving' && m.kind === 'out' && !m.parts;
+
 function headline(m: Move) {
   if (m.parts && !m.parts.complete) return 'Partial private payment';
+  if (leaving(m)) return m.who === UNKNOWN_PAYER ? 'Sending privately' : `Sending to ${m.who}`;
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
   if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
   if (m.claimed) return `Claimed @${m.claimed}`;
@@ -62,6 +66,7 @@ const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add
 
 function whoSees(m: Move) {
   if (m.account) return m.account.sees;
+  if (leaving(m)) return 'It counts as sent once the network shows it. If it never went out, the money is still in your balance.';
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Only you and whoever paid you can see it.';
   if (m.state === 'arriving' && m.kind === 'swap') return "It didn't go through, so your money comes back privately. It counts once it lands.";
   if (m.claimed) return 'Nobody can see which wallet paid for it. The name and who holds it are public, like any name.';
@@ -257,7 +262,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
         </View>
       ) : null}
 
-      {MONEY_SEND_LIVE && move.state === 'arriving' && move.who === UNKNOWN_PAYER ? <SecureNow /> : null}
+      {MONEY_SEND_LIVE && move.state === 'arriving' && move.kind === 'in' && move.who === UNKNOWN_PAYER ? <SecureNow /> : null}
 
       {move.account?.link ? <ChainLinkPanel link={move.account.link} onBusy={setLinkBusy} /> : null}
       {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}

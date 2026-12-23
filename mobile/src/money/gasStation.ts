@@ -15,6 +15,8 @@
  */
 import { decodeFunctionData, isAddress, isAddressEqual, parseAbi, toFunctionSelector, type Address, type Hex } from 'viem';
 
+import { READ_MS, SAVE_MS, withLimit } from './timedFetch';
+
 export class GasNotSent extends Error {
   constructor(message: string) {
     super(message);
@@ -125,7 +127,7 @@ export async function waitForSponsoredHash(
 ): Promise<Hex> {
   const end = now() + timeoutMs;
   for (;;) {
-    const s = await getStatus().catch(() => null);
+    const s = await withLimit(READ_MS, getStatus).catch(() => null);
     const hash = s?.eth?.txHash;
     if (hash && /^0x[0-9a-fA-F]{64}$/.test(hash)) return hash as Hex;
     if (s?.txStatus === 'FAILED' || s?.txStatus === 'CANCELLED') throw new GasMaybeSent(SPONSOR_FAILED_TEXT, new Error(s.error?.message || s.txError || 'failed'));
@@ -183,16 +185,20 @@ export async function sendSponsored(
   if (!stamped) throw refused();
 
   let res: Response;
+  let answer: unknown;
   try {
-    res = await doFetch(stamped.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', [stamped.stamp.stampHeaderName]: stamped.stamp.stampHeaderValue },
-      body: stamped.body,
+    [res, answer] = await withLimit(SAVE_MS, async (signal) => {
+      const r = await doFetch(stamped.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [stamped.stamp.stampHeaderName]: stamped.stamp.stampHeaderValue },
+        body: stamped.body,
+        signal,
+      });
+      return [r, (await r.json().catch(() => null)) as unknown] as const;
     });
   } catch (e) {
     throw unsure(e);
   }
-  const answer: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     if (submitRefused(res.status, answer)) throw refused();
     throw unsure(new Error(`${res.status} ${(answer as { message?: string } | null)?.message ?? res.statusText}`));
@@ -207,7 +213,7 @@ export async function sendSponsored(
     if (now() >= until) throw unsure(new Error('activity still running'));
     await sleep(intervalMs);
     try {
-      const polled = await client.getActivity({ activityId: first.id, organizationId: req.organizationId });
+      const polled = await withLimit(READ_MS, () => client.getActivity({ activityId: first.id!, organizationId: req.organizationId }));
       if (polled.activity) activity = { ...polled.activity, id: first.id };
     } catch (e) {
       if (now() >= until) throw unsure(e);

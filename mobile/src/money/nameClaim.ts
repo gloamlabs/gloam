@@ -21,6 +21,7 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
 import { PQ_COPY } from './pq';
+import { MaybeSent, receiptOf } from './landing';
 import { clientFor, vaultAbi } from './deposit';
 import { NAMES_ADDRESS, isBlockedName, tagPoint } from './names';
 import type { EngineAnswer, NameClaimFields, PoolRef, SpendNote } from './prover/types';
@@ -28,8 +29,10 @@ import {
   SpendRefused,
   cashOutFeeOf,
   dryRun as dryRunRelay,
+  maybeSent,
   pickNote,
   poolOf,
+  postOrUndo,
   readFeeBps,
   relayServer,
   retireNote,
@@ -265,10 +268,6 @@ async function seenOrUnknown(client: PublicClient, pool: Address, commitment: st
   return null;
 }
 
-async function waitLanded(client: PublicClient, hash: Hex) {
-  return client.waitForTransactionReceipt({ hash, timeout: 180_000 });
-}
-
 export async function executeNameClaim(plan: NamePlan, deps: SpendDeps & { engine: NameEngine }): Promise<NameResult> {
   if (!MONEY_SEND_LIVE) throw new SpendRefused('Sending is switched off in this build. Everything up to the send was checked.');
   if (!NAME_CLAIMS_OPEN) throw new SpendRefused(PQ_COPY.name);
@@ -282,8 +281,8 @@ export async function executeNameClaim(plan: NamePlan, deps: SpendDeps & { engin
     const { proof: split, piece, change } = plan.split;
     const pending = [{ ...piece, sweepPending: true }, ...(change ? [{ ...change, sweepPending: true }] : [])];
     const added = await saveFirst(deps, pending);
-    const reply = await relay.post(split.relay);
-    const r = await waitLanded(client, reply.hash);
+    const reply = await postOrUndo(relay, split.relay, deps, added, { client, net: plan.net });
+    const r = await receiptOf(client, reply.hash, { sleep });
     if (r.status !== 'success') {
       for (const n of added) await deps.store.remove(n.id).catch(() => undefined);
       throw new SpendRefused('Setting the amount aside reverted on the network. Nothing moved.');
@@ -314,10 +313,13 @@ export async function executeNameClaim(plan: NamePlan, deps: SpendDeps & { engin
   };
   const refundNote = kept(proof.refund, plan.net, `nmr-${now}`, plan.owner, now, { sweptFrom: { id: spent.id, nullifier: proof.nullifier }, sweepPending: true, nameClaim: info });
   await saveFirst(deps, [refundNote]);
-  const reply = await relay.post(proof.relay);
+  // An answer lost here is settled by a later pass (finishNameRefunds): the refund note says which claim it was.
+  const reply = await relay.post(proof.relay).catch((e: unknown) => {
+    throw maybeSent(e) ? new MaybeSent("The answer didn't come back, so the claim may still go through. Check your balance in a few minutes before you claim again.") : e;
+  });
   // The claim's hash on its refund note: whatever happens next, a later pass knows which claim it was.
   await deps.store.update(refundNote.id, { txHash: reply.hash }).catch(() => undefined);
-  const receipt = await waitLanded(client, reply.hash);
+  const receipt = await receiptOf(client, reply.hash, { sleep });
   if (receipt.status !== 'success') {
     if ((await spentOnChain(plan.net, [spent]).catch(() => new Set<string>())).has(spent.id)) {
       await markNote(deps.store, spent, { status: 'recovered' });
@@ -418,7 +420,7 @@ export async function finishNameRefunds(notes: PhoneNote[], deps: SpendDeps & { 
       }
       await markNote(deps.store, refund, { refundHeld: 'returning' });
       const reply = await relay.post(call.relay);
-      const r = await waitLanded(client, reply.hash);
+      const r = await receiptOf(client, reply.hash, { sleep: deps.sleep });
       if (r.status !== 'success') continue;
       await markNote(deps.store, refund, { sweepPending: false, refundHeld: undefined, txHash: reply.hash });
       back++;

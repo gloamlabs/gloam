@@ -36,6 +36,7 @@ import {
 import { GLOAM_ORIGIN } from './config';
 import { isMoved } from './backupWrite';
 import { fetchBackup, openBackup, receiveTagOf } from './recovery';
+import { timedFetch } from './timedFetch';
 import type { KeyStore } from './vault/keyStore';
 import { randomBytes } from './vault/random';
 import { fromB64 } from './vault/seal';
@@ -79,7 +80,7 @@ export function addLink(p: PendingAdd, origin = GLOAM_ORIGIN): string {
 export type Mailbox = (body: { op: 'read' | 'done' | 'refuse'; slot: string }) => Promise<{ status: number; envelope?: unknown }>;
 
 export const mailbox: Mailbox = async (body) => {
-  const res = await fetch(`${GLOAM_ORIGIN}/api/phone-add`, {
+  const res = await timedFetch(`${GLOAM_ORIGIN}/api/phone-add`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
@@ -88,8 +89,10 @@ export const mailbox: Mailbox = async (body) => {
     redirect: 'error',
   });
   if (res.status !== 200) return { status: res.status };
-  const json = (await res.json()) as { envelope?: unknown };
-  return { status: 200, envelope: json?.envelope };
+  const json = res.json as { envelope?: unknown } | null;
+  // Cut short: asked again on the next look, never read as an empty mailbox.
+  if (!json) throw new Error('Incomplete answer from gloam.trade');
+  return { status: 200, envelope: json.envelope };
 };
 
 type Lookup = typeof fetchBackup;

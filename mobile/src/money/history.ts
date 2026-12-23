@@ -180,10 +180,24 @@ export function nameMoves(notes: (BackupNote & { claimedName?: string })[], pric
 
 const shortAddress = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
-/** Payments sent and cash outs made from this phone (its own sealed records), newest first. */
-export function sentMoves(notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string } })[], prices: Record<string, number>): Move[] {
+/** A payment sent a moment ago is only on its way; past this it says it isn't confirmed, and past the next it leaves history unless it lands. */
+const SENDING_MS = 2 * 60_000;
+const UNCONFIRMED_MS = 60 * 60_000;
+
+/**
+ * Payments sent and cash outs made from this phone (its own sealed records),
+ * newest first. A record is kept from before its payment goes, so one the vault
+ * hasn't shown yet says so, and one that never went isn't listed for long.
+ */
+export function sentMoves(
+  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string }; sweepPending?: boolean; sendFailed?: boolean })[],
+  prices: Record<string, number>,
+  now = Date.now(),
+): Move[] {
   const out: Move[] = [];
   for (const n of notes) {
+    const age = now - n?.createdAt;
+    if (n?.sweepPending && (n.sendFailed || age > UNCONFIRMED_MS)) continue;
     if (!n?.sent || !/^(?:(pay|out)-\d+|pay-[0-9a-f]{32}-[0-4])$/.test(n.id)) continue;
     const net = networkOfNote({ chainId: n.chainId, pool: n.pool ?? '' });
     if (!net) continue;
@@ -206,6 +220,7 @@ export function sentMoves(notes: (BackupNote & { sent?: { kind: 'out' | 'cashout
       symbol: value.symbol,
       network: net.name,
       to: n.sent.to,
+      ...(n.sweepPending ? { state: 'arriving' as const, eta: age > SENDING_MS ? 'Not confirmed yet' : 'Sending' } : {}),
     });
   }
   return groupPaymentMoves(out, notes);

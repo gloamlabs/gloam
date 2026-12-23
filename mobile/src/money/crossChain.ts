@@ -22,6 +22,7 @@
 import { isAddress, parseUnits, zeroAddress } from 'viem';
 
 import { GLOAM_ORIGIN } from './config';
+import { timedFetch, type TimedReply } from './timedFetch';
 
 /** Relay's id for Solana. */
 export const SOLANA_RELAY_ID = 792703809;
@@ -191,9 +192,9 @@ export function crossChainProblem(
 
 /** Ask gloam.trade for a price and a deposit address. It screens the recipient and the refund wallet, and checks Relay's answer. */
 export async function requestCrossChainQuote(p: { networkKey: string; asset: string; amount: bigint; destination: string; recipient: string; refundTo: string }): Promise<CrossChainQuote> {
-  let res: Response;
+  let res: TimedReply;
   try {
-    res = await fetch(`${GLOAM_ORIGIN}/api/cashout/cross-chain`, {
+    res = await timedFetch(`${GLOAM_ORIGIN}/api/cashout/cross-chain`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ network: p.networkKey, asset: p.asset, amount: p.amount.toString(), destination: p.destination, recipient: p.recipient, refundTo: p.refundTo }),
@@ -201,7 +202,7 @@ export async function requestCrossChainQuote(p: { networkKey: string; asset: str
   } catch {
     throw new Error("Couldn't get a price for the other chain. Check your connection and try again.");
   }
-  const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: CrossChainQuote; error?: { message?: string } } | null;
+  const json = res.json as { ok?: boolean; data?: CrossChainQuote; error?: { message?: string } } | null;
   if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "Couldn't price the move to the other chain right now. Try again.");
   return json.data;
 }

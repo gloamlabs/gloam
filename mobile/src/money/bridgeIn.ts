@@ -18,6 +18,7 @@ import { isAddress } from 'viem';
 import { STABLES_ONLY } from '@/data/flags';
 
 import { GLOAM_ORIGIN } from './config';
+import { timedFetch, type TimedReply } from './timedFetch';
 
 export type BridgeKind = 'evm' | 'svm' | 'tvm' | 'bvm';
 export type BridgeCoin = { symbol: string; decimals: number; stable: boolean };
@@ -142,9 +143,9 @@ export function quoteProblem(q: BridgeQuote, a: BridgeAsk): string | null {
 
 /** Ask gloam.trade for a deposit address. It checks the amount, the bounds and Relay's answer. */
 export async function requestBridgeQuote(a: BridgeAsk): Promise<BridgeQuote> {
-  let res: Response;
+  let res: TimedReply;
   try {
-    res = await fetch(`${GLOAM_ORIGIN}/api/bridge/quote`, {
+    res = await timedFetch(`${GLOAM_ORIGIN}/api/bridge/quote`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -159,7 +160,7 @@ export async function requestBridgeQuote(a: BridgeAsk): Promise<BridgeQuote> {
   } catch {
     throw new Error("Couldn't reach the bridge. Check your connection and try again.");
   }
-  const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: BridgeQuote; error?: { message?: string } } | null;
+  const json = res.json as { ok?: boolean; data?: BridgeQuote; error?: { message?: string } } | null;
   if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "The bridge couldn't make a route right now. Try again.");
   const problem = quoteProblem(json.data, a);
   if (problem) throw new Error(problem);
@@ -172,8 +173,8 @@ export type BridgeStage = 'waiting' | 'moving' | 'done' | 'failed' | 'refunded';
 export async function bridgeStatus(requestId: string, depositAddress: string): Promise<{ stage: BridgeStage; outTx: string | null } | null> {
   try {
     const q = `requestId=${encodeURIComponent(requestId)}&depositAddress=${encodeURIComponent(depositAddress)}`;
-    const res = await fetch(`${GLOAM_ORIGIN}/api/bridge/status?${q}`);
-    const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: { stage?: unknown; outTx?: unknown } } | null;
+    const res = await timedFetch(`${GLOAM_ORIGIN}/api/bridge/status?${q}`);
+    const json = res.json as { ok?: boolean; data?: { stage?: unknown; outTx?: unknown } } | null;
     const stage = json?.data?.stage;
     if (!res.ok || !json?.ok || !['waiting', 'moving', 'done', 'failed', 'refunded'].includes(String(stage))) return null;
     return { stage: stage as BridgeStage, outTx: typeof json.data?.outTx === 'string' ? json.data.outTx : null };

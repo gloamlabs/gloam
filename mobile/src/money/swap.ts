@@ -13,6 +13,7 @@ import { MONEY_SEND_LIVE, PQ_SWAPS } from '@/data/flags';
 import { spentOnChain } from './balance';
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
 import { PQ_COPY } from './pq';
+import { receiptOf } from './landing';
 import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, SwapStop } from './prover/types';
 import {
@@ -22,6 +23,7 @@ import {
   mustSend,
   pickNote,
   poolOf,
+  postAndFind,
   postOrUndo,
   relayServer,
   retireNote,
@@ -205,8 +207,8 @@ export async function executeSwap(plan: SwapPlan, deps: SpendDeps): Promise<Swap
     const { proof, piece, change } = plan.split;
     const pending = [{ ...piece, sweepPending: true }, ...(change ? [{ ...change, sweepPending: true }] : [])];
     const added = await saveFirst(deps, pending);
-    const reply = await postOrUndo(relay, proof.relay, deps, added);
-    await waitLanded(client, reply.hash, 'split');
+    const reply = await postOrUndo(relay, proof.relay, deps, added, { client, net: plan.net });
+    await waitLanded(client, reply.hash, 'split', sleep);
     await markNote(deps.store, plan.spends, { status: 'recovered' });
     if (change) await deps.store.update(change.id, { sweepPending: false, txHash: reply.hash });
     await deps.store.update(piece.id, { sweepPending: false, txHash: reply.hash });
@@ -223,10 +225,10 @@ export async function executeSwap(plan: SwapPlan, deps: SpendDeps): Promise<Swap
   const refundNote = keepNote(swap.refund, plan.net, `swr-${now}`, plan.owner, now, { sweptFrom: from, sweepPending: true, vaultSwap: swap.info, swapRecovery: swap.recovery });
   await saveFirst(deps, [outNote, refundNote]);
   // However this ends, both notes stay pending until one lands; a swap that shows nothing for an hour has its note moved (finishHeldRefunds).
-  const reply = await relay.post(swap.relay);
+  const reply = await postAndFind(relay, swap.relay, { client, net: plan.net, mark: { nullifier: swap.nullifier, notes: [outNote.commitment, refundNote.commitment] }, sleep });
   // The record carries the swap's hash (SDK recordSent), so a later pass reads a revert as one, not as a swap still waiting.
   if (swap.recovery != null) await deps.store.update(refundNote.id, { swapRecovery: withSent(swap.recovery, reply.hash, Date.now()) }).catch(() => undefined);
-  const receipt = await client.waitForTransactionReceipt({ hash: reply.hash, timeout: 180_000 });
+  const receipt = await receiptOf(client, reply.hash, { sleep });
   if (receipt.status !== 'success') {
     // Someone sent the note's unshield alone and the vault won't take the refund yet: the money waits at the escrow.
     if ((await spentOnChain(plan.net, [spent]).catch(() => new Set<string>())).has(spent.id)) {

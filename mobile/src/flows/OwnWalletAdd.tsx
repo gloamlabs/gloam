@@ -24,18 +24,20 @@ import { Press } from '@/components/Press';
 import { Seal, SuccessMark } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
 import { readWalletHoldings, units, type DepositPlan, type WalletHolding } from '@/money/deposit';
+import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-type Step = 'pick' | 'amount' | 'checking' | 'review' | 'sending' | 'done' | 'checked';
+type Step = 'pick' | 'amount' | 'checking' | 'review' | 'sending' | 'done' | 'checked' | 'unsure';
 
 /** Decimals a holding can be typed to: cents for the network's stablecoins, more for a coin like ETH. */
 function placesOf(h: WalletHolding): number {
@@ -122,13 +124,15 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
       (e) => {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
-        setStep('review');
+        setStep(notConfirmed(e) ? 'unsure' : 'review');
       },
     );
     return () => {
       live = false;
     };
   }, [step, canSend]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   if (step === 'pick') {
     return (

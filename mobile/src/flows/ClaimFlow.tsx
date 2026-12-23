@@ -28,11 +28,13 @@ import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import type { ClaimShown } from '@/data/claimCopy';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { claimLinkIn } from '@/money/chains/claimLinks';
+import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { readScanned } from '@/money/scanned';
 import type { ClaimState, OpenedLink, SecurePlan } from '@/money/spend';
@@ -42,7 +44,7 @@ import { font, usePalette } from '@/theme';
 
 import { ChainClaimFlow } from './ChainClaimFlow';
 
-type Step = 'paste' | 'scan' | 'show' | 'claiming' | 'checked' | 'done';
+type Step = 'paste' | 'scan' | 'show' | 'claiming' | 'checked' | 'unsure' | 'done';
 
 const FRESH_MS = 45_000;
 // Clock reads kept out of the component body.
@@ -189,13 +191,15 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
         setProblem(message(e));
         setPlan(null);
         setFails((n) => n + 1);
-        setStep('show');
+        setStep(notConfirmed(e) ? 'unsure' : 'show');
       },
     );
     return () => {
       live = false;
     };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   if (step === 'scan') {
     // A claim link read by the camera goes straight to its payment.

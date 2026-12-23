@@ -25,11 +25,13 @@ import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { BIO_NAME } from '@/data/platform';
 import type { MoneyToken } from '@/money/config';
+import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import type { SwapStop } from '@/money/prover/types';
 import { feePercent, type Pot } from '@/money/spend';
@@ -39,7 +41,7 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-type Step = 'amount' | 'checking' | 'review' | 'swapping' | 'checked' | 'done';
+type Step = 'amount' | 'checking' | 'review' | 'swapping' | 'checked' | 'unsure' | 'done';
 
 /** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. */
 type From = { pot: Pot; to: MoneyToken[] };
@@ -175,7 +177,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
         setFails((n) => n + 1);
-        setStep('review');
+        setStep(notConfirmed(e) ? 'unsure' : 'review');
       },
     );
     return () => {
@@ -420,6 +422,8 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
       </Tray>
     );
   }
+
+  if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   const refunded = Boolean(result?.refunded);
   return (

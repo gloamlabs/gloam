@@ -50,7 +50,7 @@ export function spokenMove(m: Move, sealed: boolean, when: string): string {
       : m.kind === 'in'
         ? `Received from ${who}`
         : m.kind === 'out'
-          ? `Sent to ${who}`
+          ? `${m.state === 'arriving' && !m.parts ? 'Sending' : 'Sent'} to ${who}`
           : m.kind === 'add'
             ? `Added from ${who}`
             : m.kind === 'cashout'
@@ -90,7 +90,7 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   // A link taken back left and came back: no minus, the amount crossed out. One not seen paid has no minus either.
   const back = state === 'taken';
   const sign = back || unpaid ? undefined : k.sign;
-  const when = move.state === 'arriving' ? 'Arriving' : clock ? time(move.at) : whenLabel(move.at);
+  const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
   const sub = usage ? usage + ' · ' + when :
     move.kind === 'cashout'
       ? `${move.who.replace(/^To /, '')} · ${when}`

@@ -26,6 +26,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { getAddress, hexToBytes, keccak256, type Hex } from 'viem';
 
 import { GLOAM_ORIGIN } from './config';
+import { timedFetch } from './timedFetch';
 
 const RECOVERY_DOMAIN = 'www.gloam.trade';
 const RECOVERY_STATEMENT =
@@ -177,10 +178,10 @@ export function openBackup(keys: RecoveryKeys, blob: string): BackupPayload {
 
 /** The sealed backup filed under `id`, or null when there is none. */
 export async function fetchBackup(id: string): Promise<{ c: string; n: number; t: number } | null> {
-  const res = await fetch(`${GLOAM_ORIGIN}/api/recovery?id=${id}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' } });
+  const res = await timedFetch(`${GLOAM_ORIGIN}/api/recovery?id=${id}`, { cache: 'no-store', credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' } });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`Backup service answered ${res.status}`);
-  const json = (await res.json()) as { data: { c: string; n: number; t: number } };
+  const json = res.json as { data: { c: string; n: number; t: number } } | null;
   if (!json?.data?.c || typeof json.data.c !== 'string' || !Number.isSafeInteger(json.data.n) || !Number.isSafeInteger(json.data.t)) {
     throw new Error('Incomplete backup response');
   }

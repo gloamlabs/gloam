@@ -22,9 +22,11 @@ import { Seal } from '@/components/Sealing';
 import { Segmented } from '@/components/Segmented';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
+import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
+import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { NAME_CLAIM_CHAIN_ID, cleanName, type NamePlan, type NameQuote, type NameResult } from '@/money/nameClaim';
 import { feePercent } from '@/money/spend';
@@ -32,7 +34,7 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
-type Step = 'pick' | 'checking' | 'review' | 'claiming' | 'checked' | 'done';
+type Step = 'pick' | 'checking' | 'review' | 'claiming' | 'checked' | 'unsure' | 'done';
 type Years = '1' | '2' | '5';
 
 /** A token amount, two decimals, cut down; dust shows as <0.01. */
@@ -133,7 +135,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
         if (!live) return;
         setProblem(e instanceof Error ? e.message : String(e));
         setFails((n) => n + 1);
-        setStep('review');
+        setStep(notConfirmed(e) ? 'unsure' : 'review');
       },
     );
     return () => {
@@ -303,6 +305,8 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
       </Tray>
     );
   }
+
+  if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   const claimed = plan?.quote.name ?? name;
   return (

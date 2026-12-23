@@ -30,7 +30,7 @@ type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 const bringInOpen = (wallet: string) => async () => openFor(await load<OpenBridge>(OPEN_BRIDGE_KEY), wallet);
 
 function line(l: Left): string {
-  if (l.kind === 'arriving') return 'A payment on its way to you';
+  if (l.kind === 'arriving') return 'A payment on its way';
   if (l.kind === 'bring-in') return "A bring-in from another chain that hasn't finished";
   const what = l.symbol && l.amount ? `${l.amount} ${l.symbol}` : l.symbol ? `Some ${l.symbol}` : "A balance the app can't read";
   return l.kind === 'private' ? `${what}, private on ${l.network}` : `${what} in your Gloam wallet on ${l.network}`;

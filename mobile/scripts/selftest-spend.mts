@@ -613,12 +613,15 @@ ok(verifyLinkFor('x'.repeat(5000)) === null && verifyLinkFor('gloampay1:abc')!.e
   const fresh = await addFresh(store, [mk('again', '0xaa'), mk('new', '0xbb')]);
   ok(fresh.length === 1 && fresh[0].id === 'new' && kept.length === 2, 'a note already held (any case) is not added twice, and not returned');
   const refuse = (code: string) => ({ post: async () => { throw new RE('No', code); } });
-  const deps = { store, keys: null as never };
+  const deps = { store, keys: null as never, sleep: async () => {} };
+  // A vault that shows nothing: an answer that may have sent ends as "not confirmed", never as a refusal.
+  const at = { client: { getBlockNumber: async () => net.deployBlock + 1n, getLogs: async () => [] } as never, net };
+  const body = { action: 'transfer', nullifier: `0x${'1'.padStart(64, '0')}`, commitments: [] } as never;
   for (const code of ['maybe_sent', 'rpc', 'network', 'error', 'internal', 'in_flight']) {
-    await throwsWith(() => postOrUndo(refuse(code), {} as never, deps, fresh), /No/, `relay ${code}`);
+    await throwsWith(() => postOrUndo(refuse(code), body, deps, fresh, at), /may still go through/, `relay ${code}`);
     ok(kept.length === 2, `${code}: may have sent, the notes stay`);
   }
-  await throwsWith(() => postOrUndo(refuse('bad_proof'), {} as never, deps, fresh), /No/, 'relay bad_proof');
+  await throwsWith(() => postOrUndo(refuse('bad_proof'), body, deps, fresh, at), /No/, 'relay bad_proof');
   ok(kept.length === 1 && kept[0].id === 'earlier', 'a refusal takes back only the note this try added, never the earlier one');
   ok(maybeSent(new Error('boom')) && !maybeSent(new RE('No', 'relay_off')), 'an unknown failure counts as maybe sent; a named refusal does not');
 }

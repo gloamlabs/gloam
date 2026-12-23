@@ -52,8 +52,10 @@ import { checkUsage, type Usage } from './linkUsage';
 import { clientFor } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
 import { isPqTag, lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
+import { MaybeSent, blockNow, findLanded, receiptOf, type SpendMark } from './landing';
 import { OnTheWeb, PQ_COPY, SpendRefused } from './pq';
 import type { RecoveryKeys } from './recovery';
+import { RELAY_MS, timedFetch, type TimedReply } from './timedFetch';
 import { markNote, noteKey, type NoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 
@@ -319,7 +321,8 @@ export function sentRecord(
   token: MoneyToken,
   amountWei: bigint,
   to: string,
-  hash: Hex,
+  /** Null while it hasn't gone: the record is kept ahead of the send. */
+  hash: Hex | null,
   commitment: string,
   now = Date.now(),
   /** A payment's own note: kept (sealed) so this phone can prove the payment later, as either side can on the web. */
@@ -337,7 +340,7 @@ export function sentRecord(
     createdAt: now,
     status: 'recovered',
     source: 'local',
-    txHash: hash,
+    ...(hash ? { txHash: hash } : {}),
     sent: { kind: kind === 'pay' ? 'out' : 'cashout', to },
   };
 }
@@ -453,6 +456,8 @@ export function linkRecord(plan: SendPlan, now = Date.now()): PhoneNote {
 
 // ---------------------------------------------------------------- the relay
 
+const seenAbi = [{ type: 'function', name: 'commitmentSeen', stateMutability: 'view', inputs: [{ name: 'commitment', type: 'bytes32' }], outputs: [{ type: 'bool' }] }] as const;
+
 export type RelayReply = { hash: Hex; memoTicket?: string | null };
 
 /** gloam.trade's relay. Posting moves money, so it only happens with sending on. */
@@ -471,19 +476,27 @@ export class RelayError extends Error {
 export const relayServer: RelayServer = {
   post: async (body) => {
     if (!MONEY_SEND_LIVE) throw new RelayError('Sending is switched off in this build', 'off');
-    let res: Response;
+    let res: TimedReply;
     try {
-      res = await fetch(`${GLOAM_ORIGIN}/api/relay`, {
-        method: 'POST',
-        // says it is the phone app, so the relay's monthly totals count it with people, not agents
-        headers: { 'Content-Type': 'application/json', 'x-gloam-client': 'phone' },
-        body: JSON.stringify(body),
-      });
+      res = await timedFetch(
+        `${GLOAM_ORIGIN}/api/relay`,
+        {
+          method: 'POST',
+          // says it is the phone app, so the relay's monthly totals count it with people, not agents
+          headers: { 'Content-Type': 'application/json', 'x-gloam-client': 'phone' },
+          body: JSON.stringify(body),
+        },
+        RELAY_MS,
+      );
     } catch {
       throw new RelayError('Could not reach the relay. Check your connection.', 'network');
     }
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; hash?: Hex; memoTicket?: string | null; error?: string; code?: string };
-    if (!res.ok || !json.ok || !json.hash) throw new RelayError(json.error ?? 'The relay could not submit this payment.', json.code ?? 'error');
+    const json = (res.json ?? {}) as { ok?: boolean; hash?: Hex; memoTicket?: string | null; error?: string; code?: string };
+    if (!res.ok || !json.ok || !json.hash) {
+      // Turned away before the relay saw it (its own answers always carry a code): nothing went out.
+      const turnedAway = !json.code && res.status >= 400 && res.status < 500;
+      throw new RelayError(json.error ?? 'The relay could not submit this payment.', json.code ?? (turnedAway ? 'refused' : 'error'));
+    }
     return { hash: json.hash, memoTicket: json.memoTicket };
   },
 };
@@ -522,15 +535,44 @@ export function maybeSent(e: unknown): boolean {
   return !(e instanceof RelayError) || MAYBE_SENT.has(e.code);
 }
 
+/** The relay's words for a balance already taken, or a note already made: by an earlier try of this same payment, or by another one. */
+const TAKEN = new Set(['AlreadySpent', 'DuplicateCommitment']);
+
+/** What the vault's logs show once this very spend lands. */
+export const markOf = (body: RelayBody): SpendMark =>
+  body.action === 'transfer' ? { nullifier: body.nullifier, notes: body.commitments } : { nullifier: body.nullifier, to: body.to };
+
 /**
- * Posts to the relay. When it refuses outright, nothing was sent, so the notes
- * this try saved leave the phone again; when it may have sent, they stay.
- * Pass only what this try added (saveFirst and addFresh return it), so a retry
- * never takes away a note an earlier try that landed is counting on.
+ * Posts a spend, and finds out what became of it when the answer is lost: the
+ * vault's logs are watched for a while, and a spend that landed carries on as if
+ * the relay had answered. MaybeSent when nothing shows it yet; a plain refusal
+ * only when nothing went out.
  */
-export async function postOrUndo(relay: RelayServer, body: RelayBody, deps: SpendDeps, saved: PhoneNote[]): Promise<RelayReply> {
+export async function postAndFind(relay: RelayServer, body: Record<string, unknown>, p: { client: PublicClient; net: MoneyNetwork; mark: SpendMark; sleep?: SpendDeps['sleep'] }): Promise<RelayReply> {
+  // Asked beside the post, never before it: where to look if the answer doesn't come.
+  const tip = blockNow(p.client);
   try {
     return await relay.post(body);
+  } catch (e) {
+    const taken = e instanceof RelayError && TAKEN.has(e.code);
+    if (!taken && !maybeSent(e)) throw e;
+    const got = await findLanded(p.client, p.net, p.mark, await tip, { sleep: p.sleep, ...(taken ? { looks: 2 } : {}) });
+    if (got === 'elsewhere') throw new RelayError('This balance was already spent, so nothing was sent.', 'AlreadySpent');
+    if (got) return { hash: got.hash };
+    throw taken ? e : new MaybeSent();
+  }
+}
+
+/**
+ * Posts a spend of the vault (postAndFind). When the relay refuses outright,
+ * nothing was sent, so the notes this try saved leave the phone again; when it
+ * may have sent, they stay. Pass only what this try added (saveFirst and
+ * addFresh return it), so a retry never takes away a note an earlier try that
+ * landed is counting on.
+ */
+export async function postOrUndo(relay: RelayServer, body: RelayBody, deps: SpendDeps, saved: PhoneNote[], at: { client: PublicClient; net: MoneyNetwork }): Promise<RelayReply> {
+  try {
+    return await postAndFind(relay, body, { ...at, mark: markOf(body), sleep: deps.sleep });
   } catch (e) {
     if (!maybeSent(e)) for (const n of saved) await deps.store.remove(n.id).catch(() => undefined);
     throw e;
@@ -563,8 +605,8 @@ export async function saveFirst(deps: SpendDeps, notes: PhoneNote[]): Promise<Ph
   return fresh;
 }
 
-export async function waitLanded(client: PublicClient, hash: Hex, what: string) {
-  const receipt = await client.waitForTransactionReceipt({ hash, timeout: 180_000 });
+export async function waitLanded(client: PublicClient, hash: Hex, what: string, sleep?: SpendDeps['sleep']) {
+  const receipt = await receiptOf(client, hash, { sleep });
   if (receipt.status !== 'success') throw new SpendRefused(`The ${what} reverted on the network. Nothing moved.`);
 }
 
@@ -573,34 +615,113 @@ export function mustSend() {
 }
 
 /**
- * Sends a planned payment: save the change first, the relay sends the
- * transfer, then the sealed message goes on the memo board so the payee finds
- * it with their Gloam address.
+ * Sends a planned payment: save the change and the payment's own record first,
+ * the relay sends the transfer, then the sealed message goes on the memo board
+ * so the payee finds it with their Gloam address.
+ *
+ * That message is the payee's only way to the money. It is kept with the record
+ * before anything is sent and leaves it only once the board took it, so a lost
+ * answer, or the app closing between the two, never strands a payment that
+ * landed: finishSends posts it later.
  */
 export async function executeSend(plan: SendPlan, deps: SpendDeps): Promise<{ hash: Hex }> {
   mustSend();
   if (!plan.dryRun.ok) throw new SpendRefused(plan.dryRun.detail ?? 'The payment would fail.');
   const relay = deps.relay ?? relayServer;
   const client = deps.client ?? clientFor(plan.net);
+  const memo = plan.proof.memo;
   const pending = plan.change ? [{ ...plan.change, sweepPending: true }] : [];
   const added = await saveFirst(deps, pending);
-  // A link's payment is kept on the phone before anything is sent, so the link is never lost.
-  const link = plan.link ? linkRecord(plan) : null;
-  if (link) added.push(...(await addFresh(deps.store, [link])));
-  const reply = await postOrUndo(relay, plan.proof.relay, deps, added);
-  await waitLanded(client, reply.hash, 'payment');
-  if (plan.change) await deps.store.update(plan.change.id, { sweepPending: false, txHash: reply.hash });
-  await markNote(deps.store, plan.spends, { status: 'recovered' });
-  if (link) await deps.store.update(link.id, { txHash: reply.hash });
-  else
-    await deps.store
-      .add([sentRecord('pay', plan.net, plan.token, plan.amountWei, plan.payee.label.startsWith('@') ? plan.payee.label : plan.payee.tag, reply.hash, plan.proof.paymentCommitment, Date.now(), plan.proof.payment)])
-      .catch(() => 0);
-  if (plan.proof.memo) {
-    // The payment already landed; a failed heads-up leaves it findable from the payee's side later.
-    await postMemo(relay, { chainId: plan.net.chainId, paymentCommitment: plan.proof.paymentCommitment, memo: plan.proof.memo, ...(reply.memoTicket ? { ticket: reply.memoTicket } : {}) }, deps.sleep).catch(() => undefined);
+  // The payment is kept on the phone before anything is sent, so neither a link nor the payee's message is ever lost.
+  const record: PhoneNote = plan.link
+    ? linkRecord(plan)
+    : {
+        ...sentRecord('pay', plan.net, plan.token, plan.amountWei, plan.payee.label.startsWith('@') ? plan.payee.label : plan.payee.tag, null, plan.proof.paymentCommitment, Date.now(), plan.proof.payment),
+        sweepPending: true,
+        ...(memo ? { memoOwed: { memo } } : {}),
+      };
+  try {
+    added.push(...(await addFresh(deps.store, [record])));
+  } catch (e) {
+    for (const n of added) await deps.store.remove(n.id).catch(() => undefined);
+    throw e;
+  }
+  const reply = await postOrUndo(relay, plan.proof.relay, deps, added, { client, net: plan.net });
+  const owed = memo ? { memoOwed: { memo, ...(reply.memoTicket ? { ticket: reply.memoTicket } : {}) } } : {};
+  // From here it is sent: a mark this phone can't write is written by the next refresh, and never makes the payment look failed.
+  const mark = (n: PhoneNote, patch: Partial<PhoneNote>) => markNote(deps.store, n, patch).catch(() => undefined);
+  await mark(record, { txHash: reply.hash, ...(plan.link ? {} : owed) });
+  try {
+    await waitLanded(client, reply.hash, 'payment', deps.sleep);
+  } catch (e) {
+    if (e instanceof SpendRefused && !plan.link) await mark(record, { sendFailed: true });
+    throw e;
+  }
+  if (plan.change) await mark(plan.change, { sweepPending: false, txHash: reply.hash });
+  await mark(plan.spends, { status: 'recovered' });
+  if (!plan.link) await mark(record, { sweepPending: false, sendFailed: undefined });
+  if (memo) {
+    // The payment already landed. A message that doesn't get through stays with the record, and finishSends tries again.
+    const told = await postMemo(relay, { chainId: plan.net.chainId, paymentCommitment: plan.proof.paymentCommitment, memo, ...(reply.memoTicket ? { ticket: reply.memoTicket } : {}) }, deps.sleep).then(
+      () => true,
+      (e) => memoThere(e),
+    );
+    if (told) await mark(record, { memoOwed: undefined });
   }
   return { hash: reply.hash };
+}
+
+/** The relay says the board already has this payment's message. */
+const memoThere = (e: unknown) => e instanceof RelayError && e.code === 'memo_sent';
+
+/** How long a payment that never showed in the vault is still looked for. Its proof doesn't expire, but no one is sending it any more. */
+const OWED_FOR_MS = 14 * 24 * 60 * 60_000;
+/** A message is tried again after 1, 2, 4… minutes, never more than hours apart. */
+const owedAgainMs = (tries: number) => Math.min(6 * 60, 2 ** Math.max(0, tries - 1)) * 60_000;
+
+/**
+ * Finishes payments this phone sent whose answer was lost, or whose message to
+ * the payee didn't get through: one the vault shows is marked sent and its
+ * message posted; one it never showed in two weeks is let go. It never sends
+ * money: the payment's own proof is not kept. Returns how many it finished.
+ */
+export async function finishSends(deps: Pick<SpendDeps, 'store' | 'relay' | 'client' | 'sleep'> & { networks?: MoneyNetwork[]; now?: () => number }): Promise<number> {
+  if (!MONEY_SEND_LIVE) return 0;
+  const relay = deps.relay ?? relayServer;
+  const now = deps.now ?? Date.now;
+  let done = 0;
+  for (const n of (await deps.store.list()).filter((x) => x.sent && !x.link && (x.memoOwed || x.sweepPending))) {
+    const net = networkOfNote(n, deps.networks);
+    if (!net) continue;
+    try {
+      if (n.sweepPending) {
+        const client = deps.client ?? clientFor(net);
+        const seen = await client.readContract({ address: net.pool, abi: seenAbi, functionName: 'commitmentSeen', args: [n.commitment as Hex] });
+        if (!seen) {
+          if (now() - n.createdAt > OWED_FOR_MS) await deps.store.remove(n.id);
+          continue;
+        }
+        await deps.store.update(n.id, { sweepPending: false, sendFailed: undefined });
+        if (!n.memoOwed) done++;
+      }
+      const owed = n.memoOwed;
+      if (!owed) continue;
+      const tries = owed.tries ?? 0;
+      if (tries > 0 && now() - (owed.at ?? 0) < owedAgainMs(tries)) continue;
+      // Counted before it goes: if this answer is lost too, the next try still waits its turn.
+      await deps.store.update(n.id, { memoOwed: { ...owed, tries: tries + 1, at: now() } });
+      const told = await postMemo(relay, { chainId: n.chainId, paymentCommitment: n.commitment as Hex, memo: owed.memo, ...(owed.ticket ? { ticket: owed.ticket } : {}) }, deps.sleep).then(
+        () => true,
+        (e) => memoThere(e),
+      );
+      if (!told) continue;
+      await deps.store.update(n.id, { memoOwed: undefined });
+      done++;
+    } catch {
+      // Left for the next pass.
+    }
+  }
+  return done;
 }
 
 // ---------------------------------------------------------------- cash out
@@ -741,12 +862,14 @@ export async function planCrossChainCashOut(p: {
 
 /** gloam.trade's screening for a cash out (lib/screeningClient): the address it goes to, and the wallet. */
 async function screenCashOut(plan: CashOutPlan, owner: Address) {
-  const res = await fetch(`${GLOAM_ORIGIN}/api/screen`, {
+  const res = await timedFetch(`${GLOAM_ORIGIN}/api/screen`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ addresses: [plan.to, owner], chainId: plan.net.chainId, asset: plan.token.address, flow: 'cashout' }),
+  }).catch(() => {
+    throw new SpendRefused("Couldn't check the address, so nothing was sent. Check your connection and try again.");
   });
-  const verdict = (await res.json().catch(() => null)) as { allowed?: boolean; message?: string } | null;
+  const verdict = res.json as { allowed?: boolean; message?: string } | null;
   if (verdict?.allowed === false) throw new SpendRefused(verdict.message ?? "This cash out can't go to that address.");
 }
 
@@ -771,8 +894,8 @@ export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: Sp
     // Both new notes are this account's: saved before the relay gets the split.
     const pending = [{ ...piece, sweepPending: true }, ...(change ? [{ ...change, sweepPending: true }] : [])];
     const added = await saveFirst(deps, pending);
-    const reply = await postOrUndo(relay, proof.relay, deps, added);
-    await waitLanded(client, reply.hash, 'split');
+    const reply = await postOrUndo(relay, proof.relay, deps, added, { client, net: plan.net });
+    await waitLanded(client, reply.hash, 'split', sleep);
     await markNote(deps.store, plan.spends, { status: 'recovered' });
     if (change) await deps.store.update(change.id, { sweepPending: false, txHash: reply.hash });
     await deps.store.update(piece.id, { sweepPending: false, txHash: reply.hash });
@@ -786,9 +909,9 @@ export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: Sp
     if (orderProblem()) throw new SpendRefused("The amount is set aside privately, but the price for the other chain ran out. Cash it out again from your balance.");
   }
   if (!unshield) throw new SpendRefused('The cash out has no proof.');
-  const reply = await relay.post(unshield.relay);
-  await waitLanded(client, reply.hash, 'cash out');
-  await markNote(deps.store, spent, { status: 'recovered' });
+  const reply = await postAndFind(relay, unshield.relay, { client, net: plan.net, mark: markOf(unshield.relay), sleep });
+  await waitLanded(client, reply.hash, 'cash out', sleep);
+  await markNote(deps.store, spent, { status: 'recovered' }).catch(() => undefined);
   await deps.store.add([sentRecord('out', plan.net, plan.token, plan.amountWei, plan.to, reply.hash, reply.hash)]).catch(() => 0);
   return { hash: reply.hash };
 }
@@ -818,8 +941,8 @@ export async function executeSecure(plan: SecurePlan, deps: SpendDeps): Promise<
   const client = deps.client ?? clientFor(plan.net);
   const pending = [{ ...plan.fresh, sweepPending: true }];
   const added = await saveFirst(deps, pending);
-  const reply = await postOrUndo(relay, plan.proof.relay, deps, added);
-  await waitLanded(client, reply.hash, 'move');
+  const reply = await postOrUndo(relay, plan.proof.relay, deps, added, { client, net: plan.net });
+  await waitLanded(client, reply.hash, 'move', deps.sleep);
   await deps.store.update(plan.fresh.id, { sweepPending: false, txHash: reply.hash });
   await markNote(deps.store, plan.received, { status: 'recovered', secured: true });
   return { hash: reply.hash };

@@ -46,6 +46,14 @@ export type PhoneNote = BackupNote & {
    * (the web doesn't record them there either).
    */
   sent?: { kind: 'out' | 'cashout'; to: string };
+  /**
+   * On a payment sent (pay- ids): the sealed message its payee finds it by, kept
+   * from before the send until the memo board has it (spend.ts finishSends). With
+   * the relay's ticket for it once there is one, and how often it was tried.
+   */
+  memoOwed?: { memo: `0x${string}`; ticket?: string; tries?: number; at?: number };
+  /** On a payment sent: the network reverted it, so history leaves it out unless the vault shows it after all. */
+  sendFailed?: boolean;
   /** A claim link sent from this phone (gloam.trade/c#...): the payment's own note, kept so it can be taken back while unclaimed. */
   link?: string;
   /** A swap's new note or refund note (sw-, swr-): the note it came from, as the web keeps it (settled together). */

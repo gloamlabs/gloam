@@ -21,6 +21,7 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 import { GLOAM_ORIGIN } from './config';
 import { fetchBackup, openBackup, type BackupNote, type BackupPayload, type RecoveryKeys } from './recovery';
 import type { SentLinkRecord } from './sentLinks';
+import { SAVE_MS, timedFetch } from './timedFetch';
 import { randomBytes, toB64 } from './vault/seal';
 
 const enc = new TextEncoder();
@@ -73,8 +74,10 @@ export const recoveryServer: BackupServer = {
   get: fetchBackup,
   put: async (body) => {
     if (!MONEY_SEND_LIVE) throw new Error('Saving the backup is switched off in this build');
-    const res = await fetch(`${GLOAM_ORIGIN}/api/recovery`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const json = res.ok ? ((await res.json()) as { data: { n: number; t: number } }) : null;
+    const res = await timedFetch(`${GLOAM_ORIGIN}/api/recovery`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, SAVE_MS);
+    // Cut short after it was saved: which version is unknown, so it isn't called saved.
+    if (res.ok && !res.json) throw new Error('Incomplete backup response');
+    const json = res.ok ? (res.json as { data: { n: number; t: number } }) : null;
     return { status: res.status, data: json?.data };
   },
 };

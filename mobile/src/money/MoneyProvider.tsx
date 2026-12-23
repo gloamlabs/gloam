@@ -15,7 +15,7 @@
  */
 import { paymentStore, planPrivateSend, savePayment, resumeSavedPayment, endSavedPayment, openPayments, isMultiSend, type PrivateSendPlan, type PaymentRunView } from './multiSend';
 import { unfinished } from './paymentRuns';
-import { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } from './spendReservations';
+import { availableNotes, reservedRelay, scopedPaymentStore, spendRunning, withSpendLock } from './spendReservations';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
@@ -64,6 +64,7 @@ import {
   planTakeBack,
   planSend,
   potsOf,
+  finishSends,
   claimStateOf,
   openClaimLink,
   linkNoteFromCode,
@@ -360,6 +361,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   /** The backup's claim links this phone didn't send, for their receipts. */
   const otherLinks = useRef<SentLinkRecord[]>([]);
   const securing = useRef(false);
+  const finishing = useRef(false);
   // A balance refresh alone cannot authorize an on-chain sweep. This choice
   // belongs to the active wallet and expires on sign-out or process exit.
   const [receiveFor, setReceiveFor] = useState<string | null>(null);
@@ -535,6 +537,17 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
         setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupSolana: solanaCodesIn(payload) });
+        // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.
+        // It moves no money, so it holds no lock; one being sent this moment is left to its own sheet.
+        if (MONEY_SEND_LIVE && !phoneProblem && !finishing.current && !spendRunning(address) && AppState.currentState === 'active') {
+          finishing.current = true;
+          finishSends({ store: phoneNotes })
+            .then((done) => done > 0 && live() && refresh())
+            .catch(() => undefined)
+            .finally(() => {
+              finishing.current = false;
+            });
+        }
         // Payments received here move to a note only this account knows, as on the web (sending on only).
         if (autoReceive && !phoneProblem && !securing.current && AppState.currentState === 'active') {
           securing.current = true;
