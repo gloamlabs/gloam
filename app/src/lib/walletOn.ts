@@ -14,9 +14,9 @@ import { addableTokensFor, isNativeAddable, limitGatedAssetsFor, openGatedFromRe
 const ETH_BALANCE_ABI = parseAbi(["function getEthBalance(address) view returns (uint256)"]);
 
 export type WalletOnNetwork = {
-  /** Every token Add takes there, with its balance; one whose own read failed is left out. */
+  /** Every token Add takes there, with its balance. */
   tokens: { address: Address; raw: bigint }[];
-  /** The gas coin, where a wallet holds one (Tempo and Arc pay fees in a stablecoin); null when that read failed. */
+  /** The gas coin; null on Tempo and Arc, where the fee is paid in a stablecoin and there is no coin to read. */
   native: bigint | null;
   /** What Add would take of the gas coin: the balance over what a deposit keeps back, 0 where Add doesn't take it. */
   nativeAddable: bigint;
@@ -54,17 +54,27 @@ export async function readWalletOn(net: GloamNetwork, wallet: Address): Promise<
     res = all.slice(0, calls.length);
     coin = readsCoin ? (all[calls.length] ?? null) : null;
   } else {
-    // Elysium has no Multicall3: a handful of small reads, one each
-    const read = (p: Promise<unknown>): Promise<Read> => p.then((result) => ({ status: "success", result }), () => ({ status: "failure" }));
-    const [each, bal] = await Promise.all([
-      Promise.all(calls.map((c) => read(client.readContract(c as Parameters<typeof client.readContract>[0])))),
-      readsCoin ? read(client.getBalance({ address: wallet })) : null,
-    ]);
-    res = each;
-    coin = bal;
+    // Elysium has no Multicall3, and its RPC refuses part of a burst (seven at once lost one to three): three at a time, each tried twice
+    const read = async (ask: () => Promise<unknown>): Promise<Read> => {
+      for (let tries = 0; ; tries++) {
+        try {
+          return { status: "success", result: await ask() };
+        } catch {
+          if (tries === 1) return { status: "failure" };
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    };
+    const asks: (() => Promise<unknown>)[] = calls.map((c) => () => client.readContract(c as Parameters<typeof client.readContract>[0]));
+    if (readsCoin) asks.push(() => client.getBalance({ address: wallet }));
+    const all: Read[] = [];
+    for (let i = 0; i < asks.length; i += 3) all.push(...(await Promise.all(asks.slice(i, i + 3).map(read))));
+    res = all.slice(0, calls.length);
+    coin = readsCoin ? (all[calls.length] ?? null) : null;
   }
-  // allowFailure also swallows an RPC that never answered: that is a failed read, not an empty wallet
-  if (res.length === 0 || res.every((r) => r.status === "failure")) throw new Error(`no answer from ${net.key}`);
+  // Part of an answer is not an answer: a balance or a limit that didn't come back would read as money that isn't
+  // there, so the whole network counts as failed (never as empty, and never as only what did come back).
+  if (res.length < calls.length || res.some((r) => r.status === "failure") || (readsCoin && coin?.status !== "success")) throw new Error(`no full answer from ${net.key}`);
   const value = <T,>(i: number): T | undefined => {
     const r = res[i];
     return r?.status === "success" ? (r.result as T) : undefined;

@@ -24,11 +24,14 @@ import {
   type HeldOn,
   type NetworkRead,
 } from "../src/lib/firstDeposit";
+import { getNetwork } from "../src/lib/networks";
+import { publicClientFor } from "../src/lib/rhClient";
 import { moveModeFromParam } from "../src/lib/vaultNav";
+import { readWalletOn } from "../src/lib/walletOn";
 
 let passed = 0;
-function test(name: string, fn: () => void) {
-  fn();
+async function test(name: string, fn: () => void | Promise<void>) {
+  await fn();
   passed++;
   console.log(`ok  ${name}`);
 }
@@ -38,7 +41,7 @@ const on = (key: string, held: HeldOn[], more: Partial<NetworkRead> = {}): Netwo
   ({ key, name: key.replace("-mainnet", ""), chainId: key.length, testnet: false, state: "read", held, feeCoin: "ETH", fee: 1n, ...more }) as NetworkRead;
 const RH = "robinhood-mainnet" as const;
 
-test("the largest holding on another mainnet is the one offered", () => {
+await test("the largest holding on another mainnet is the one offered", () => {
   const o = pickOffer(RH, [on(RH, [usdc(900)]), on("base-mainnet", [usdc(50.75), usdc(3, "eurc", "EURC")]), on("bnb-mainnet", [usdc(20, "usdt", "USDT")])]);
   assert.equal(o?.key, "base-mainnet");
   assert.equal(o?.id, "usdc");
@@ -46,11 +49,11 @@ test("the largest holding on another mainnet is the one offered", () => {
   assert.equal(offerHref(o!), "/app/vault?tab=shield&asset=usdc");
 });
 
-test("amounts hidden: the offer names the asset and the network, never how much", () => {
+await test("amounts hidden: the offer names the asset and the network, never how much", () => {
   assert.equal(offerLine({ symbol: "USDC", name: "Base" }, "50.75", true), "You have USDC on Base");
 });
 
-test("never offered: this network, a testnet, dust, an asset with no price", () => {
+await test("never offered: this network, a testnet, dust, an asset with no price", () => {
   assert.equal(pickOffer(RH, [on(RH, [usdc(900)])]), null);
   assert.equal(pickOffer(RH, [on("base", [usdc(900)], { testnet: true })]), null);
   assert.equal(pickOffer(RH, [on("base-mainnet", [usdc(0.99)])]), null);
@@ -59,13 +62,13 @@ test("never offered: this network, a testnet, dust, an asset with no price", () 
   assert.equal(pickOffer(RH, [on("base-mainnet", [usdc(1)])])?.usd, 1);
 });
 
-test("a network that failed is left out, and the ones that answered still count", () => {
+await test("a network that failed is left out, and the ones that answered still count", () => {
   const reads = [on("arc-mainnet", [], { state: "failed" }), on("bnb-mainnet", [usdc(12)])];
   assert.equal(pickOffer(RH, reads)?.key, "bnb-mainnet");
   assert.equal(pickOffer(RH, reads.slice(0, 1)), null);
 });
 
-test("nothing is offered until every network answered and every price is in, so the offer never changes under a thumb", () => {
+await test("nothing is offered until every network answered and every price is in, so the offer never changes under a thumb", () => {
   const bnb = on("bnb-mainnet", [usdc(12)]);
   assert.equal(pickOffer(RH, [bnb, on("ethereum-mainnet", [], { state: "reading" })]), null);
   const hype: HeldOn = { id: "eth", symbol: "HYPE", decimals: 18, raw: 4n * 10n ** 18n, usd: null };
@@ -74,7 +77,7 @@ test("nothing is offered until every network answered and every price is in, so 
   assert.equal(pickOffer(RH, [bnb, on(RH, [], { state: "reading" })])?.key, "bnb-mainnet", "the picked one has its own rule");
 });
 
-test("the fee coin is asked for only when it is read and the wallet has none", () => {
+await test("the fee coin is asked for only when it is read and the wallet has none", () => {
   const need = (more: Partial<NetworkRead>, held = [usdc(50)]) => pickOffer(RH, [on("base-mainnet", held, more)])?.needsFee;
   assert.equal(need({ fee: 0n }), "ETH");
   assert.equal(need({ fee: 1n }), null);
@@ -83,7 +86,7 @@ test("the fee coin is asked for only when it is read and the wallet has none", (
   assert.equal(need({ fee: 0n }, [{ id: "eth", symbol: "ETH", decimals: 18, raw: 10n ** 17n, usd: 300 }]), null, "the coin itself pays its own way");
 });
 
-test("a wallet on another network: the picked one has to have answered before it is called empty", () => {
+await test("a wallet on another network: the picked one has to have answered before it is called empty", () => {
   assert.equal(nothingOnSelected(RH, []), false);
   assert.equal(nothingOnSelected(RH, [on(RH, [], { state: "reading" })]), false);
   assert.equal(nothingOnSelected(RH, [on(RH, [], { state: "failed" })]), false);
@@ -93,7 +96,7 @@ test("a wallet on another network: the picked one has to have answered before it
   assert.equal(nothingOnSelected(RH, [on(RH, [usdc(0.2)])]), true);
 });
 
-test("nothing to add: every balance read and zero, the gas coin no more than its fee", () => {
+await test("nothing to add: every balance read and zero, the gas coin no more than its fee", () => {
   const w = { listRead: true, tokens: [0n, 0n], native: { value: 0n, reserve: 100n } };
   assert.equal(nothingToAdd(w), true);
   assert.equal(nothingToAdd({ ...w, native: null }), true);
@@ -105,7 +108,7 @@ test("nothing to add: every balance read and zero, the gas coin no more than its
   assert.equal(nothingToAdd({ ...w, listRead: false }), false, "what Add takes isn't known yet");
 });
 
-test("Add funds shows the address only to a real, empty mainnet wallet", () => {
+await test("Add funds shows the address only to a real, empty mainnet wallet", () => {
   const s = { ready: true, nothing: true, testnet: false, paused: false, demo: false };
   assert.equal(addScreen(s), "address");
   assert.equal(addScreen({ ...s, nothing: false }), "form");
@@ -115,7 +118,7 @@ test("Add funds shows the address only to a real, empty mainnet wallet", () => {
   assert.equal(addScreen({ ...s, paused: true }), "form", "no one is asked to send money that can't be added");
 });
 
-test("Home under $0: the wallet's money here, then money elsewhere, then a way in", () => {
+await test("Home under $0: the wallet's money here, then money elsewhere, then a way in", () => {
   const s = { live: true, hasPrivate: false, privateKnown: true, walletHas: false, walletNothing: false, offer: false };
   assert.equal(homeNudge(s), "none", "the wallet is still being read, or a read failed");
   assert.equal(homeNudge({ ...s, walletHas: true, offer: true }), "wallet");
@@ -127,20 +130,20 @@ test("Home under $0: the wallet's money here, then money elsewhere, then a way i
   }
 });
 
-test("the public money line: the amount, or none of it while amounts are hidden", () => {
+await test("the public money line: the amount, or none of it while amounts are hidden", () => {
   assert.equal(publicMoneyLine({ main: "$50.75", rest: null }, false), "Your $50.75 is in your public wallet below. Add it to make it private.");
   assert.equal(publicMoneyLine({ main: "$50.75", rest: "+ 20.00 EURC" }, false), "Your $50.75 + 20.00 EURC is in your public wallet below. Add it to make it private.");
   assert.equal(publicMoneyLine({ main: "$50.75", rest: null }, true), "Your money is in your public wallet below. Add it to make it private.");
   assert.equal(publicMoneyLine({ main: "$0.00", rest: null }, false), null);
 });
 
-test("Ask someone to pay you opens Receive", () => {
+await test("Ask someone to pay you opens Receive", () => {
   const q = new URL(ASK_HREF, "https://www.gloam.trade").searchParams;
   assert.equal(q.get("tab"), "move");
   assert.equal(moveModeFromParam(q.get("mode")), "receive");
 });
 
-test("the pages: the wallet's address in full, no one named as a provider, no em dashes", () => {
+await test("the pages: the wallet's address in full, no one named as a provider, no em dashes", () => {
   const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
   const view = read("components/app/FirstDeposit.tsx");
   assert.match(view, /break-all[^>]*>\{address\}</, "the whole address, never cut");
@@ -149,6 +152,36 @@ test("the pages: the wallet's address in full, no one named as a provider, no em
   assert.ok(!/\u2014|\u2013/.test(shown));
   assert.match(read("components/app/ShieldView.tsx"), /screen === "address" \? \(\s*<WalletAddressToFund/);
   assert.match(read("components/app/SolanaVault.tsx"), /screen === "address" \? \(\s*<WalletAddressToFund/);
+});
+
+await test("part of an answer from a network is a failed read, never a smaller balance (no network is asked here)", async () => {
+  const wallet = "0x00000000000000000000000000000000000000aa";
+  // Base: one multicall
+  const base = getNetwork("base-mainnet");
+  const bc = publicClientFor(base) as unknown as { multicall: (a: { contracts: unknown[] }) => Promise<unknown[]> };
+  const good = (cs: unknown[]) => cs.map((c) => ({ status: "success", result: (c as { functionName: string }).functionName === "depositLimit" ? [0n, 0n] : 0n }));
+  bc.multicall = async ({ contracts }) => good(contracts);
+  assert.ok((await readWalletOn(base, wallet)).tokens.every((t) => t.raw === 0n));
+  bc.multicall = async ({ contracts }) => [{ status: "failure" }, ...good(contracts).slice(1)];
+  await assert.rejects(readWalletOn(base, wallet), /no full answer/);
+  // Elysium: single reads, no more than three at once, each tried twice
+  const ely = getNetwork("elysium-mainnet");
+  const ec = publicClientFor(ely) as unknown as { readContract: (a: { functionName: string }) => Promise<unknown>; getBalance: () => Promise<bigint> };
+  let now = 0;
+  let most = 0;
+  let refuse = 1;
+  ec.getBalance = async () => 0n;
+  ec.readContract = async ({ functionName }) => {
+    most = Math.max(most, ++now);
+    await new Promise((r) => setTimeout(r, 1));
+    now--;
+    if (functionName === "balanceOf" && refuse-- > 0) throw new Error("429");
+    return functionName === "depositLimit" ? [0n, 0n] : functionName === "depositLimitsOn" ? true : 0n;
+  };
+  await readWalletOn(ely, wallet); // one refusal is asked again
+  assert.ok(most <= 3, `${most} at once`);
+  refuse = 1_000;
+  await assert.rejects(readWalletOn(ely, wallet), /no full answer/);
 });
 
 console.log(`\n${passed} passed`);

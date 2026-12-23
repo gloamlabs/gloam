@@ -21,7 +21,7 @@ const NATIVE = "0x0000000000000000000000000000000000000000";
 const MARKED = new Set(COINGECKO_MARKED.map((t) => t.address.toLowerCase()));
 const FRESH_MS = 60_000;
 /** A network that hasn't answered by then counts as failed, so one slow network doesn't hold the offer back. */
-const GIVE_UP_MS = 6_000;
+const GIVE_UP_MS = 8_000;
 
 function within<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
