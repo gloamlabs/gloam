@@ -17,7 +17,7 @@ g.self = worker;
 globalThis.fetch = async url => {
   const path = String(url);
   workerFiles.push(path);
-  assert.match(path, /^\/circuits\/(pq\/)?[a-z_.]+$/);
+  assert.match(path, /^\/circuits\/(pq\/)?[a-z0-9_.]+$/);
   return new Response(new Uint8Array(readFileSync(new URL(`../public${path}`, import.meta.url))));
 };
 await import("../src/lib/pq/worker");

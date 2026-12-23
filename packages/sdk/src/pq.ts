@@ -154,8 +154,9 @@ export const PQ_ARTIFACTS: {
    */
   blob: Record<PqCircuit, { file: string; sha256: string }>;
 } = {
-  source: "pq/core 242c9133",
-  prover: { file: "pq/pq_prover.wasm", sha256: "cb367438fb8c088440e6b19b9341edf16f36634bbb3de9b1168e9a46b5606ddb" },
+  source: "gloam 4d61a94e8",
+  // Keep the original URL available to installed clients pinned to its bytes.
+  prover: { file: "pq/pq_prover_3f9b92b9.wasm", sha256: "3f9b92b9e53e2394d88d5be11d783bc699b0d5f6458439577a72db7dbd066f20" },
   blob: {
     shield: { file: "pq/shield.pqc", sha256: "65f5a3c55fe865f412f05a0eddd418906b7b59c790dc913b6f3548d6b75a9518" },
     transfer: { file: "pq/transfer.pqc", sha256: "55d5dd5e22b1891351e53c79525e9c8e70420cdd2dc65eee4d65e6c07e36eca8" },

@@ -23,6 +23,7 @@ import {
   fieldToHex,
   noteCommitmentPoseidon,
   pqProver,
+  pqWasmBackend,
   type PqCircuit,
 } from "@gloamtrade/sdk";
 import { fetchPinned, pqFilesFor } from "../src/lib/pq/artifacts";
@@ -69,7 +70,7 @@ await test("each circuit's files: its .pqc blob, the circom witness generator an
     const f = pqFilesFor(c, BASE);
     assert.equal(f.blob.url, `${BASE}/pq/${c}.pqc`, "the blob, never the .r1cs");
     assert.equal(f.blob.sha256, PQ_ARTIFACTS.blob[c].sha256);
-    assert.equal(f.prover.url, `${BASE}/pq/pq_prover.wasm`);
+    assert.equal(f.prover.url, `${BASE}/pq/pq_prover_${f.prover.sha256.slice(0, 8)}.wasm`);
     assert.equal(f.wasm.url, `${BASE}/${c}.wasm`);
     const got = await filesFor(c);
     assert.ok(got.blob.length > 10_000 && got.prover.length > 100_000 && got.wasm.length > 10_000);
@@ -137,6 +138,12 @@ const inputs: Record<PqCircuit, Record<string, string | string[]>> = {
 };
 
 // ---------------------------------------------------------------- prove
+// Installed clients still fetch this exact URL and enforce the original pin.
+const previous = await pqWasmBackend(await fetchPinned(
+  `${BASE}/pq/pq_prover.wasm`,
+  "cb367438fb8c088440e6b19b9341edf16f36634bbb3de9b1168e9a46b5606ddb",
+  localFetch
+));
 const timings: string[] = [];
 await test("the worker's backend is made once and kept", async () => {
   const { prover } = await filesFor("shield");
@@ -161,6 +168,10 @@ for (const c of CIRCUITS) {
     assert.deepEqual(a.publicSignals, b.publicSignals);
     assert.equal(await backend.verify(c, a.proofBytes, a.publicSignals), true);
     assert.equal(await backend.verify(c, b.proofBytes, b.publicSignals), true);
+    await previous.loadCircuit(c, files.blob);
+    assert.ok(await previous.verify(c, a.proofBytes, a.publicSignals), "previous verifier accepts new proof");
+    const prior = await previous.prove({ circuit: c, blob: files.blob, wasm: files.wasm, input: inputs[c] });
+    assert.ok(await backend.verify(c, prior.proof, prior.publicInputs), "new verifier accepts previous proof");
     const i = 2 + 2 * Math.floor(size / 3);
     const flipped = `${a.proofBytes.slice(0, i)}${(parseInt(a.proofBytes.slice(i, i + 2), 16) ^ 0x80).toString(16).padStart(2, "0")}${a.proofBytes.slice(i + 2)}`;
     assert.equal(await backend.verify(c, flipped as `0x${string}`, a.publicSignals), false, "a flipped byte fails");
