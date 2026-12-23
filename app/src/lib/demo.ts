@@ -92,7 +92,8 @@ export function useAppAccount() {
 
 // ------------------------------------------------------------------ balances
 
-type Query = { address?: Address; chainId: GloamChainId; enabled?: boolean };
+/** `refetchInterval`: read again this often, ms, while the page is on screen (Add funds waiting for money to land). */
+type Query = { address?: Address; chainId: GloamChainId; enabled?: boolean; refetchInterval?: number | false };
 
 /** wagmi's useBalance (native coin), reading the pretend wallet during a demo. */
 export function useAppBalance(q: Query): {
@@ -105,7 +106,7 @@ export function useAppBalance(q: Query): {
   const real = useBalance({
     address: q.address,
     chainId: q.chainId,
-    query: { enabled: (q.enabled ?? true) && !demo },
+    query: { enabled: (q.enabled ?? true) && !demo, refetchInterval: q.refetchInterval ?? false },
   });
   if (!demo) return { data: real.data, isLoading: real.isLoading, refetch: real.refetch };
   return { data: { value: demoWalletBalance(q.chainId, zeroAddress) }, isLoading: false, refetch: resolved };
@@ -132,9 +133,14 @@ export function useAppTokenBalance(q: Query & { token?: Address }): {
 
 /** balanceOf for several tokens at once (undefined until read), from the pretend wallet during a demo. */
 export function useAppTokenBalances(q: Query & { tokens: Address[] }): (bigint | undefined)[] {
+  return useAppTokenBalancesRead(q).balances;
+}
+
+/** useAppTokenBalances, with a way to read them again now. */
+export function useAppTokenBalancesRead(q: Query & { tokens: Address[] }): { balances: (bigint | undefined)[]; refetch: () => Promise<unknown> } {
   const demo = useDemo();
   const version = useDemoStore();
-  const { data } = useReadContracts({
+  const { data, refetch } = useReadContracts({
     contracts: q.tokens.map((token) => ({
       address: token,
       abi: erc20Abi,
@@ -142,10 +148,10 @@ export function useAppTokenBalances(q: Query & { tokens: Address[] }): (bigint |
       args: [q.address ?? zeroAddress] as const,
       chainId: q.chainId,
     })),
-    query: { enabled: Boolean(q.address) && (q.enabled ?? true) && !demo },
+    query: { enabled: Boolean(q.address) && (q.enabled ?? true) && !demo, refetchInterval: q.refetchInterval ?? false },
   });
   const { tokens, chainId } = q;
-  return useMemo(() => {
+  const balances = useMemo(() => {
     if (demo) return tokens.map((token) => demoWalletBalance(chainId, token));
     return tokens.map((_, i) => {
       const r = data?.[i];
@@ -153,6 +159,7 @@ export function useAppTokenBalances(q: Query & { tokens: Address[] }): (bigint |
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version: the pretend wallet changed
   }, [demo, data, tokens, chainId, version]);
+  return { balances, refetch: demo ? resolved : refetch };
 }
 
 // ------------------------------------------------------------------ transactions

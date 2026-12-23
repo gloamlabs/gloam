@@ -19,6 +19,11 @@ const NONE: ReadonlySet<string> = new Set();
  * offeredSwapAssets), since its refund note lands in the vault.
  */
 export function useOpenGatedTokens(): ReadonlySet<string> {
+  return useOpenGated().open;
+}
+
+/** The same, and whether every gated asset's limit is read: until it is, "Add takes nothing this wallet holds" isn't known. */
+export function useOpenGated(): { open: ReadonlySet<string>; read: boolean } {
   const { network } = useNetwork();
   const gated = useMemo(() => limitGatedAssetsFor(network.chainId), [network.chainId]);
   const pool = network.pool;
@@ -44,11 +49,12 @@ export function useOpenGatedTokens(): ReadonlySet<string> {
     query,
   });
   return useMemo(() => {
-    if (!enabled || limitsOn === undefined || !limits) return NONE;
+    if (!enabled) return { open: NONE, read: true };
+    if (limitsOn === undefined || !limits) return { open: NONE, read: false };
     const read = gated.map((_, i) => {
       const r = limits[i];
       return r?.status === "success" ? (r.result as readonly [bigint, bigint]) : undefined;
     });
-    return openGatedFromReads(gated, Boolean(limitsOn), read);
+    return { open: openGatedFromReads(gated, Boolean(limitsOn), read), read: !read.includes(undefined) };
   }, [enabled, limitsOn, limits, gated]);
 }

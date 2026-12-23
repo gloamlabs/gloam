@@ -17,10 +17,12 @@ import {
   NEW_EVENTS,
   PAYROLL_KEYS,
   adminName,
+  addSide,
   claimSide,
   notInDollars,
   revenueTotals,
   splitProduct,
+  type AddCounts,
   type ClaimCounts,
   type Env,
   type MetricsPayload,
@@ -60,6 +62,12 @@ export type Side = {
     rows: (ClaimCounts & { day: string; label: string | null })[];
     /** Per day for this side, oldest first. */
     byDay: (ClaimCounts & { day: string })[];
+  };
+  /** Add funds: where a connected wallet stops (lib/funnel). */
+  adds: {
+    steps: FunnelRow[];
+    /** Days with a count, newest first. */
+    rows: (AddCounts & { day: string })[];
   };
   funnel: FunnelRow[];
   /** The last 14 days, newest first: chain counts and product events. */
@@ -158,6 +166,24 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
     };
   }, [claimLinks, env]);
 
+  const adds = useMemo(() => {
+    const byDay = (claimLinks ?? []).map((r) => ({ day: r.day, ...addSide(r, env) }));
+    const sum = (k: keyof AddCounts) => byDay.reduce((a, r) => a + r[k], 0);
+    const opened = sum("add_opened");
+    const of = (v: number) => (opened > 0 ? `${Math.round((v / opened) * 100)}% of opened` : "");
+    const steps = [
+      { k: "Opened Add funds", v: opened, sub: "with a wallet connected" },
+      { k: "Nothing to add", v: sum("add_empty"), sub: of(sum("add_empty")) },
+      { k: "Pressed Add", v: sum("add_started"), sub: of(sum("add_started")) },
+      { k: "Added privately", v: sum("add_done"), sub: of(sum("add_done")) },
+    ];
+    const max = Math.max(1, ...steps.map((s) => s.v));
+    return {
+      steps: steps.map((s) => ({ ...s, pct: (s.v / max) * 100 })),
+      rows: byDay.filter((r) => r.add_opened + r.add_empty + r.add_started + r.add_done > 0).reverse(),
+    };
+  }, [claimLinks, env]);
+
   const days = useMemo(() => {
     const eventsByDay = new Map(prod.daily.map((d) => [d.day, d.counters]));
     const chain = agg?.daily ?? [];
@@ -219,6 +245,7 @@ export function useSide(data: MetricsPayload | null, env: Env): Side {
     nameOf,
     prod,
     claim,
+    adds,
     funnel,
     days,
     peopleByDay,

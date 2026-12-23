@@ -1,5 +1,5 @@
 /**
- * Claim-link counts (lib/funnel, lib/funnelStore, /api/funnel).
+ * Claim-link and Add funds counts (lib/funnel, lib/funnelStore, /api/funnel).
  * Run from app/: ../mcp/node_modules/.bin/tsx scripts/selftest-funnel.mts
  */
 import assert from "node:assert/strict";
@@ -47,7 +47,7 @@ await test("the endpoint takes one known event and nothing else", async () => {
   assert.equal((await post("not json")).status, 400);
   assert.equal((await post(JSON.stringify({ e: "link_opened", pad: "x".repeat(300) }))).status, 413);
   const t = sumFunnel(await readFunnel(1));
-  assert.deepEqual(t, { link_created: 1, link_opened: 0, link_claimed: 1, claimer_sent: 0 });
+  assert.deepEqual(t, { link_created: 1, link_opened: 0, link_claimed: 1, claimer_sent: 0, add_opened: 0, add_empty: 0, add_started: 0, add_done: 0 });
 });
 
 await test("only plain claim links count, and opening the same one twice counts once", async () => {
@@ -72,6 +72,67 @@ await test("a claimer's first own payment counts once, and only after a claim", 
   f.countSendAfterClaim();
   await flush();
   assert.deepEqual(beacons, ["link_claimed", "claimer_sent"]);
+});
+
+await test("an Add funds step counts once a day in this browser, mainnet and testnets apart", async () => {
+  beacons.length = 0;
+  const noon = Date.UTC(2026, 11, 23, 12);
+  f.countAdd("add_opened", false, noon);
+  f.countAdd("add_opened", false, noon + 60_000);
+  f.countAdd("add_empty", false, noon);
+  f.countAdd("add_opened", true, noon);
+  await flush();
+  assert.deepEqual(beacons, ["add_opened", "add_empty", "add_opened"]);
+  // the next UTC day, as the server counts days
+  f.countAdd("add_opened", false, Date.UTC(2026, 11, 24, 0, 1));
+  await flush();
+  assert.equal(beacons.length, 4);
+  // what this browser keeps: the day and the steps, nothing about the wallet
+  const kept = JSON.parse(store.get("gloam.funnel.v1")!) as { adds: unknown; claimed?: 1 };
+  assert.deepEqual(kept.adds, { day: "2026-12-24", did: ["mainnet:add_opened"] });
+  assert.equal(kept.claimed, 1, "the claim-link memory stays");
+});
+
+await test("another tab's count is seen, and a browser with no storage still counts once per page", async () => {
+  beacons.length = 0;
+  const day = Date.UTC(2026, 11, 25, 9);
+  store.set("gloam.funnel.v1", JSON.stringify({ opened: [], adds: { day: "2026-12-25", did: ["mainnet:add_done"] } }));
+  f.countAdd("add_done", false, day);
+  await flush();
+  assert.deepEqual(beacons, [], "counted in another tab already");
+  const ls = (g.window as { localStorage: { setItem: unknown } }).localStorage;
+  const keep = ls.setItem;
+  ls.setItem = () => {
+    throw new Error("no storage");
+  };
+  f.countAdd("add_started", false, day);
+  f.countAdd("add_started", false, day);
+  ls.setItem = keep;
+  await flush();
+  assert.deepEqual(beacons, ["add_started"]);
+});
+
+await test("the demo sends nothing", async () => {
+  beacons.length = 0;
+  const w = g.window as { location: { hostname: string }; sessionStorage: { getItem: (k: string) => string | null } };
+  const [host, get] = [w.location.hostname, w.sessionStorage.getItem];
+  w.location.hostname = "localhost";
+  w.sessionStorage.getItem = (k) => (k === "gloam_demo" ? "1" : null);
+  f.countAdd("add_opened", false, Date.UTC(2026, 11, 26, 9));
+  f.countLinkCreated();
+  await flush();
+  assert.deepEqual(beacons, []);
+  w.location.hostname = host;
+  w.sessionStorage.getItem = get;
+});
+
+await test("the Add funds steps go to the store by side and never into the unsplit counts", async () => {
+  assert.equal((await post(JSON.stringify({ e: "add_empty", env: "mainnet" }))).status, 204);
+  assert.equal((await post(JSON.stringify({ e: "add_empty", env: "testnet" }))).status, 204);
+  const [today] = await readFunnel(1);
+  assert.equal(today!.mainnet.add_empty, 1);
+  assert.equal(today!.testnet.add_empty, 1);
+  assert.equal(today!.mixed.add_empty, 0);
 });
 
 console.log(`\nfunnel: ${passed} passed`);

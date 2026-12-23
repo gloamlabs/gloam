@@ -19,9 +19,10 @@
 import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
 import { ExtensionFunding } from "./StarknetExtensions";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
+import { countAdd } from "@/lib/funnel";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
 import { SuccessModal } from "./SuccessModal";
@@ -94,7 +95,14 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
             </Link>
           ),
         }
-      : { text: `Nothing to add yet. Send ${symbol} on ${STARKNET_NAME} to your Starknet account first.`, action: null };
+      : {
+          text: `Nothing to add yet. Send ${symbol} on ${STARKNET_NAME} to your Starknet account first.`,
+          action: (
+            <Link href="/app/vault?tab=shield" className="btn btn-ink">
+              Show my address
+            </Link>
+          ),
+        };
 
   return (
     <div className="space-y-6">
@@ -270,6 +278,14 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
   const tooBig = value !== null && sn.maxAdd > 0n && value > sn.maxAdd ? `One add moves at most ${starkAmount(sn.maxAdd, token)} ${token.symbol}` : null;
   const working = sn.task?.kind === "add";
   const busy = working || sn.task?.kind === "bringin";
+  // Add funds' daily totals (lib/funnel), as on every other network
+  const testnet = STARKNET_NETWORK !== "mainnet";
+  const cameEmpty = balance === 0n && !working;
+  const [added, setAdded] = useState(false);
+  useEffect(() => countAdd("add_opened", testnet), [testnet]);
+  useEffect(() => {
+    if (cameEmpty && !added) countAdd("add_empty", testnet);
+  }, [cameEmpty, added, testnet]);
   const stop = !sn.relay?.funded ? "Paused for a moment" : !amount.trim() || !value ? "Enter an amount" : (problem ?? tooSmall ?? tooBig);
 
   return (
@@ -353,8 +369,11 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
               onClick={() => {
                 // The fee comes out of what is added (inside the proof): the private balance grows by the rest.
                 const fee = addFee;
+                countAdd("add_started", testnet);
                 void sn.add(value!, { free: isFree }).then((hash) => {
                   if (!hash) return;
+                  countAdd("add_done", testnet);
+                  setAdded(true);
                   setAmount("");
                   show({ title: "Added privately", body: "It's in your private balance now.", amount: value! - fee, hash });
                 });

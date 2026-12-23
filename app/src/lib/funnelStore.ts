@@ -1,6 +1,6 @@
 /**
- * Daily claim-link totals (see lib/funnel). One small hash per UTC day, kept a
- * year. Nothing but four counters lives here, each also kept per side
+ * Daily claim-link and Add funds totals (see lib/funnel). One small hash per UTC
+ * day, kept about 13 months. Nothing but eight counters lives here, each also kept per side
  * ("mainnet:link_claimed"). Counts sent before the side was (21 Oct 2026,
  * evening) have none and are read as testnet.
  */
@@ -23,7 +23,7 @@ export type FunnelDay = { day: string } & FunnelCounts & { mainnet: FunnelCounts
 /** The UTC day mainnet opened (21 Oct 2026, 13:00 UTC). */
 const LAUNCH_DAY = "2026-10-21";
 
-const zero = (): FunnelCounts => ({ link_created: 0, link_opened: 0, link_claimed: 0, claimer_sent: 0 });
+const zero = (): FunnelCounts => Object.fromEntries(FUNNEL_EVENTS.map((e) => [e, 0])) as FunnelCounts;
 
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -73,7 +73,7 @@ export async function readFunnel(days = 14, now = Date.now()): Promise<FunnelDay
 
 /** Totals over the rows. */
 export function sumFunnel(rows: FunnelDay[]): Record<FunnelEvent, number> {
-  const out = { link_created: 0, link_opened: 0, link_claimed: 0, claimer_sent: 0 };
+  const out = zero();
   for (const r of rows) for (const e of FUNNEL_EVENTS) out[e] += r[e];
   return out;
 }
