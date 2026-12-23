@@ -19,7 +19,7 @@ import type { SpendEngine, SpendDeps } from '../src/money/spend';
 
 (Module as unknown as { _extensions: Record<string, (m: { exports: unknown }) => void> })._extensions['.png'] = m => { m.exports = 1; };
 const { planPrivateSend, isMultiSend, savePayment, resumeSavedPayment, observePayment, openPayments, endSavedPayment } = await import('../src/money/multiSend');
-const { RelayError } = await import('../src/money/spend');
+const { RelayError, postMemo } = await import('../src/money/spend');
 const { availableNotes, reservedRelay, scopedPaymentStore, withSpendLock } = await import('../src/money/spendReservations');
 assert.equal(process.env.EXPO_PUBLIC_MONEY_SEND_LIVE, '1', 'Run with the synthetic-test send flags');
 globalThis.fetch = async () => { throw new Error('A selftest tried to use the network'); };
@@ -188,6 +188,25 @@ await test('adapter completes 4+3 → 6+1, finalizes once and records real outgo
   const notes = await x.notes.list(); assert.equal(notes.filter(n => n.sent).length, 2);
   assert.equal(sentMoves(notes, {}).length, 1); assert.equal(sentMoves(notes, {})[0].parts?.complete, true);
 });
+await test('interrupted settlement retries one encrypted write per part without repaying', async () => {
+  const x = world(); await savePayment(plan, x.store, x.deps);
+  const set = x.blobs.set;
+  let writes = 0;
+  x.blobs.set = async (key, value) => {
+    if (key.startsWith('gloam.phone-notes.') && x.posted.at(-1)?.action === 'transfer') {
+      if (++writes === 1) throw Error('storage full');
+    }
+    await set(key, value);
+  };
+  await assert.rejects(resumeSavedPayment(x.store, plan.runId, x.deps, x.current), /storage full/);
+  assert.equal((await x.notes.list()).filter(n => n.sent).length, 0);
+  const reopened = createPaymentRunStore(owner, x.keys, x.blobs);
+  const result = await resumeSavedPayment(reopened, plan.runId, x.deps, x.current);
+  assert.equal(result.landed, 2);
+  assert.equal(writes, 3); // one interrupted attempt plus one write per landed part
+  assert.equal(x.posted.filter(p => p.action === 'transfer').length, 2);
+  assert.equal((await x.notes.list()).filter(n => n.sent).length, 2);
+});
 await test('lost transfer reply recovers exact outputs without another transfer', async () => {
   const x = world(); await savePayment(plan, x.store, x.deps); x.lose();
   await assert.rejects(resumeSavedPayment(x.store, plan.runId, x.deps, x.current), /lost reply/);
@@ -353,6 +372,23 @@ await test('a balance paid out whole saves no empty change', async () => {
   const x = world(); await savePayment(plan, x.store, x.deps); await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
   const change = (await x.notes.list()).filter(n => n.id.startsWith('chg-'));
   assert.deepEqual(change.map(n => [n.amountWei, n.sweepPending]), [['1', false]]);
+});
+await test('fresh posts skip history and an explicit lag retries early', async () => {
+  const x = world();
+  let scans = 0;
+  x.deps.client = { ...x.client, getLogs: async () => { scans++; return []; } } as unknown as PublicClient;
+  await savePayment(plan, x.store, x.deps);
+  const view = await resumeSavedPayment(x.store, plan.runId, x.deps, x.current);
+  assert.equal(view.memosPending, 0);
+  assert.equal(scans, 0);
+  const waits: number[] = [];
+  let attempts = 0;
+  await postMemo({ post: async () => {
+    if (++attempts < 5) throw new RelayError('not seen', 'not_seen');
+    return { hash: w(123) };
+  } }, { chainId: net.chainId, paymentCommitment: w(123), memo: '0xaa' }, async ms => { waits.push(ms); });
+  assert.equal(waits[0], 250);
+  assert.equal(waits.reduce((a,b) => a+b, 0), 12000);
 });
 await test('a node behind the receipt is asked again, not taken as an unsettled part', async () => {
   const x = world(); await savePayment(plan, x.store, x.deps); let behind = 0, slept = 0;

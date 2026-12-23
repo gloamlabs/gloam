@@ -107,7 +107,7 @@ export async function openLab(active: () => boolean) {
         { retryCount: 0 },
       ),
       cacheTime: 0,
-      pollingInterval: 750,
+      pollingInterval: 250,
     });
     const reader = { net, client, openNote: engine.openNote };
     const prover: SpendEngine = {
@@ -133,6 +133,11 @@ export async function openLab(active: () => boolean) {
       engine: prover,
       relay: { post: (body) => transport.call('relay', body) },
     });
+    let preview: { order: Review; draft: ReturnType<typeof wallet.prepare> } | undefined;
+    function discard() {
+      preview?.draft.cancel();
+      preview = undefined;
+    }
     const feed = portfolio(c);
     const status = (event: string) => transport.call('status', event).catch(() => undefined);
     const refresh = async (): Promise<Summary> => {
@@ -157,7 +162,12 @@ export async function openLab(active: () => boolean) {
       initial,
       refresh,
       restoring,
-      close: () => c.close(),
+      prepare: (order: Review) => {
+        discard();
+        if (!order.runId) preview = { order, draft: wallet.prepare(order.recipient, order.units) };
+      },
+      discard,
+      close: () => { discard(); c.close(); },
       pay: async ({ units, recipient, runId }: Review) => {
         c.check();
         if (runId) {
@@ -166,7 +176,13 @@ export async function openLab(active: () => boolean) {
             throw Error('Review saved payment');
         }
         void status('review');
-        const paid = runId ? await wallet.resume(runId) : await wallet.send(recipient, units);
+        const ready = preview;
+        preview = undefined;
+        if (!runId && (!ready || ready.order.recipient !== recipient || ready.order.units !== units)) {
+          ready?.draft.cancel();
+          throw Error('Review the payment again');
+        }
+        const paid = runId ? await wallet.resume(runId) : await ready!.draft.confirm();
         if (paid.landed !== paid.count) throw Error('Review saved payment');
         void status(runId ? 'restored' : 'confirmed');
         return paid;

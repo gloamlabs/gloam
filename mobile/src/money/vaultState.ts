@@ -464,7 +464,7 @@ function guarded(net: MoneyNetwork, transport: Transport): Transport {
 // confirmation requirements intact. Keep a caller's explicit override.
 const fastReceipts = new Set([4663, 46630, 99901, 99801, 8453, 84532, 4217, 42431, 56]);
 function receiptInterval(chainId: number) {
-  if (fastReceipts.has(chainId)) return 500;
+  if (fastReceipts.has(chainId)) return 250;
   if (chainId === 1 || chainId === 11155111) return 2_000;
   return undefined;
 }

@@ -374,8 +374,16 @@ export async function resumePaymentRun(store: PaymentRunStore, id: string, deps:
           // A part never sent, or one whose outcome was lost and that surely hasn't landed. Either way only its
           // own saved proof goes: if the first copy is still on its way the relay holds this one, and the vault takes one.
           const first = part.state === 'ready';
-          if (first) { await deps.backUp(run, part); accountCheck(); }
-          const proof = await store.proofOf(run, i); accountCheck();
+          // Reading the sealed proof is independent of saving change. Wait
+          // for both even on failure so recovery cannot race a late backup.
+          const [backup, opened] = await Promise.allSettled([
+            first ? deps.backUp(run, part) : Promise.resolve(),
+            store.proofOf(run, i),
+          ]);
+          accountCheck();
+          if (backup.status === 'rejected') throw backup.reason;
+          if (opened.status === 'rejected') throw opened.reason;
+          const proof = opened.value;
           if (first) run = await change(run.revision, { kind: 'submit', part: i });
           // A crash or lost response from this point leaves durable uncertainty.
           accountCheck();
