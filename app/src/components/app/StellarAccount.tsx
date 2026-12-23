@@ -763,13 +763,13 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     if (!o || !vault) return null;
     const load = () => Promise.all([import("@/lib/stellarPrivate/claim"), Promise.all([import("@/lib/stellarPrivate/sentLinks"), import("@/lib/stellarPrivate/linkBackup")]).then(async ([s, b]) => ({ ...s, store: await b.linksStore(o.keys) })), parts().then(([flow]) => flow)]);
     /** One payer at a time across tabs, as payroll is. */
-    const paying = async (l: () => Promise<SentLink>) => {
+    const paying = async (l: () => Promise<SentLink>, again?: (l: SentLink) => Promise<SentLink>) => {
       const done = await run("link", [PROOF, "Sending privately", WAIT], async (step, name) => {
         const [c, { store }] = await load();
         const [{ oneTab }, { WalletError }] = await Promise.all([import("@/lib/stellarPrivate/payrollStore"), import("@/lib/stellarWallet")]);
         let made: SentLink | null = null;
         const ran = await oneTab(o.keys, async () => {
-          made = await c.payLink(store, await l(), vault, (tag, amount, proved) => moving(o, () => ({ kind: "pay", tag, amount }), step, name, proved));
+          made = await c.payLink(store, await l(), vault, (tag, amount, proved) => moving(o, () => ({ kind: "pay", tag, amount }), step, name, proved), Date.now, again);
         });
         if (!ran) throw new WalletError("Payroll or another link is paying in another tab. Finish it there first.");
         return made as SentLink | null;
@@ -786,7 +786,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
         const at = c.standing(now, vault, history, Date.now()).at;
         if (at === "not paid") return now;
         const { WalletError } = await import("@/lib/stellarWallet");
-        throw new WalletError(at === "checking" ? "The last payment may still land. Look again in a few minutes." : "This link was paid after all. Nothing was sent now.");
+        throw new WalletError(at === "checking" ? "The last payment may still land. Look again in a few minutes." : c.LINK_PAID);
+      }, async (now) => {
+        const [c, , flow] = await load();
+        return c.withFound(now, vault, await flow.vaultHistory(o.keys, o.stop.signal), o.stop.signal);
       }),
       list: async () => {
         const [c, { store }, flow] = await load();

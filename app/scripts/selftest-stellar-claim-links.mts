@@ -248,6 +248,31 @@ await step("a payment that failed: forgotten, kept or tried again, by what is kn
   assert.deepEqual([C.standing(twice, vault, b.history, at0).at, C.standing(twice, vault, b.history, at0).notes.length], ["waiting", 1]);
 });
 
+await step("finished on another device while this one was proving: not paid twice", async () => {
+  const { payer, b, note, l, link } = await setup();
+  const store = await S.sentLinksStore(payer, memory());
+  // This device knows of one try, which never landed.
+  await store.save({ ...l, tries: [{ payment: "77", nullifiers: [], at: at0 - 9e9 }] });
+  const kept = (await store.load())[0]!;
+  const again = (now: typeof l) => C.withFound(now, vault, b.history);
+  assert.equal((await again(kept)).tries.length, 1);
+  let went = false;
+  let theirs = "";
+  await assert.rejects(C.payLink(store, kept, vault, async (_tag, value, proved) => {
+    theirs = String(b.pay(payer, note, value, link.tag).payment.commitment);
+    await proved({ payment: 88n, nullifiers: [note.nullifier] });
+    went = true;
+  }, () => at0, again), (e: Error) => e.message === C.LINK_PAID);
+  assert.equal(went, false, "nothing goes out");
+  const after = (await store.load())[0]!;
+  assert.deepEqual(after.tries.map((t) => t.payment), ["77", theirs], "and this device knows that payment now");
+  assert.deepEqual([C.standing(after, vault, b.history, at0).at, C.standing(after, vault, b.history, at0).notes.length], ["waiting", 1]);
+  // A vault that can't be read then sends nothing either.
+  const other = await setup();
+  await assert.rejects(C.payLink(store, other.l, vault, async (_t, _a, proved) => { await proved({ payment: 5n, nullifiers: [] }); went = true; }, () => at0, async () => { throw new Error("offline"); }));
+  assert.equal(went, false);
+});
+
 await step("a closed tab comes back to the truth", async () => {
   const { payer, b, note, l, link } = await setup();
   const store = await S.sentLinksStore(payer, memory());

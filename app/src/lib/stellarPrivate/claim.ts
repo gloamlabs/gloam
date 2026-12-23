@@ -28,6 +28,8 @@ import { NAME_MAX, secretOf, type LinkPayment, type SentLink, type SentLinksStor
 import { WalletError } from "../stellarWallet";
 
 export const LINK_GONE = "This link is empty now. It was claimed, or taken back by the person who sent it. If you just claimed it, it's in your private balance.";
+/** Said when Finish finds the link already paid. */
+export const LINK_PAID = "This link was paid after all. Nothing was sent now.";
 export const LINK_NOT_READY = "Nothing has arrived in this link yet. If it was just sent, check again in a minute.";
 
 /**
@@ -121,13 +123,19 @@ export async function newLink(vault: StellarVault, o: { amount: bigint; name: st
  * chain. `pay` makes one private payment and calls `proved` before it is sent (if that throws,
  * nothing is sent). A link nothing was ever sent for is forgotten when it fails; any other stays,
  * and the vault says later whether it was paid.
+ *
+ * `again`, for a link that is being finished: the link with every payment the vault has for it by
+ * then (withFound), read when the proof is ready. The same person's other device may have paid it
+ * since they pressed Finish, and two payments would both be the claimer's. One sent at the same
+ * moment spends the same money, so the vault takes only one of them.
  */
 export async function payLink(
   store: Pick<SentLinksStore, "save" | "edit" | "remove">,
   l: SentLink,
   vault: StellarVault,
   pay: (tag: string, amount: bigint, proved: (move: Proven) => Promise<void>) => Promise<unknown>,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  again?: (l: SentLink) => Promise<SentLink>
 ): Promise<SentLink> {
   const kept = async (write: () => Promise<void>) => {
     await write().catch(() => {
@@ -152,6 +160,12 @@ export async function payLink(
   try {
     await pay(linkAccount(secretOf(l), vault).tag, BigInt(l.amount), async (move) => {
       const payment = String(move.payment);
+      const there = again && (await again({ ...l, tries }));
+      if (there && there.tries.length > tries.length) {
+        const found = there.tries.slice(tries.length);
+        await write((was) => [...was, ...found.filter((f) => !was.some((t) => t.payment === f.payment))]).catch(() => {});
+        throw new WalletError(LINK_PAID);
+      }
       await kept(() => write((was) => [...was, { payment, nullifiers: move.nullifiers.map(String), at: now() }]));
       last = payment;
     });
