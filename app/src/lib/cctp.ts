@@ -27,6 +27,9 @@ export const CCTP_MAX_SIGNATURES = 4;
 /** TokenMessengerV2 and MessageTransmitterV2 on every EVM chain below (Circle's contract addresses page, 2026-11-27). */
 export const EVM_TOKEN_MESSENGER_V2 = "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d";
 export const EVM_MESSAGE_TRANSMITTER_V2 = "0x81D40F21F12A8F0E3252Bccb954D722d4c464B64";
+/** The same two on every EVM testnet (Circle's contract addresses page; read on Base Sepolia, Ethereum Sepolia and Arc testnet on 2026-12-23). */
+export const EVM_TESTNET_TOKEN_MESSENGER_V2 = "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA";
+export const EVM_TESTNET_MESSAGE_TRANSMITTER_V2 = "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275";
 /** Solana's TokenMessengerMinterV2 program as bytes32 (what Starknet's minter has for domain 5, read 2026-11-27). */
 const SOLANA_TOKEN_MESSENGER = "0xa65fc81d0fefa8860cb3b83f089b0224be8a6687b7ae49f594c0b9b4d7e93893";
 
@@ -50,13 +53,13 @@ export type CctpSource = {
   attestSeconds: number;
 };
 
-const evm = (chainId: number, name: string, domain: number, usdc: string, fast: boolean, attestSeconds: number): CctpSource => ({
+const evm = (chainId: number, name: string, domain: number, usdc: string, fast: boolean, attestSeconds: number, messenger = EVM_TOKEN_MESSENGER_V2): CctpSource => ({
   chainId,
   name,
   kind: "evm",
   domain,
   usdc: usdc.toLowerCase(),
-  messenger: evmToBytes32(EVM_TOKEN_MESSENGER_V2),
+  messenger: evmToBytes32(messenger),
   fast,
   attestSeconds,
 });
@@ -83,6 +86,19 @@ export const CCTP_SOURCES: readonly CctpSource[] = [
   evm(146, "Sonic", 13, "0x29219dd400f2bf60e5a23d13be72b486d4038894", false, 8),
   evm(196, "X Layer", 37, "0xb6ceceab302e2e4948951ee7843fc24e92933061", true, 8),
 ];
+
+/** The testnets Gloam moves test USDC between and Stellar testnet (Circle's sandbox attests them). */
+export const CCTP_TESTNETS: readonly CctpSource[] = [
+  evm(84532, "Base Sepolia", 6, "0x036cbd53842c5426634e7929541ec2318f3dcf7e", true, 8, EVM_TESTNET_TOKEN_MESSENGER_V2),
+  evm(11155111, "Ethereum Sepolia", 0, "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", true, 20, EVM_TESTNET_TOKEN_MESSENGER_V2),
+  evm(5042002, "Arc testnet", 26, "0x3600000000000000000000000000000000000000", false, 8, EVM_TESTNET_TOKEN_MESSENGER_V2),
+];
+
+/** The TokenMessengerV2 a burn on an EVM `source` calls. */
+export function evmMessenger(source: Pick<CctpSource, "kind" | "messenger">): `0x${string}` {
+  if (source.kind !== "evm") throw new Error("Not an EVM network.");
+  return `0x${source.messenger.slice(-40)}`;
+}
 
 export function cctpSourceByDomain(domain: number): CctpSource | null {
   return CCTP_SOURCES.find((s) => s.domain === domain) ?? null;
@@ -122,7 +138,7 @@ export function cctpRecipientProblem(dest: Pick<CctpSource, "kind" | "usdc" | "m
   } catch {
     return `That isn't an address on ${dest.name}.`;
   }
-  const contracts = dest.kind === "evm" ? [dest.usdc, EVM_TOKEN_MESSENGER_V2, EVM_MESSAGE_TRANSMITTER_V2] : [dest.usdc, dest.messenger, SOLANA_MESSAGE_TRANSMITTER];
+  const contracts = dest.kind === "evm" ? [dest.usdc, EVM_TOKEN_MESSENGER_V2, EVM_MESSAGE_TRANSMITTER_V2, EVM_TESTNET_TOKEN_MESSENGER_V2, EVM_TESTNET_MESSAGE_TRANSMITTER_V2] : [dest.usdc, dest.messenger, SOLANA_MESSAGE_TRANSMITTER];
   if (v === 0n || contracts.some((c) => BigInt(c) === v)) return cctpContractMessage(dest.name);
   if (dest.kind === "evm" && v < 1n << 160n) return cashOutTargetProblemOn(dest.chainId, `0x${v.toString(16).padStart(40, "0")}`, dest.name);
   return null;
