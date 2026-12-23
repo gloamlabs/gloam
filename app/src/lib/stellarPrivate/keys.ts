@@ -30,6 +30,10 @@ export type Activity = {
   ledger: number; asset: string; amount: bigint; inputs?: number;
   /** Received payments only. `open`: its payer can still take it back. `taken back`: it did. */
   status?: "open" | "final" | "taken back";
+  /** The vault's own record of it (recordBatch.ts recordId): a deposit's or a payment's new note, or the note a cash out spent. */
+  record?: readonly [tag: 0 | 1 | 2, word: bigint];
+  /** The public side, as the vault's record says it: who a deposit came from, or where a cash out went. */
+  party?: string;
 };
 
 const domain = (vault: StellarVault) => "gloam/stellar/" + vault.network + "/v1/" + vault.contract + "/";
@@ -163,7 +167,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
       // counted, so an account also tries the few places before.
       for (let i = ordinal; i >= 0 && i >= ordinal - (address === null ? 3 : 0); i--) {
         if (!add(deposit(d.asset, d.amount, i, d.from), index)) continue;
-        activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger });
+        activity.push({ label: "Shielded", amount: d.amount, asset: d.asset, ledger, record: [0, history.tree.leaf(index)!], party: d.from });
         break;
       }
     }
@@ -210,12 +214,12 @@ function keysFor({ vault, seed, who, address, legacy }: {
               add(opened.note, index);
               continue;
             }
-            activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length });
+            activity.push({ label: "Sent", ledger: event.ledger, asset: first.asset, amount, inputs: inputs.length, record: [1, commitment] });
           }
         }
       }
       if (opened && add(opened.note, index, "open")) {
-        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open" };
+        const row: Activity = { label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "open", record: [1, commitment] };
         activity.push(row);
         received.push({ nullifier: opened.note.nullifier, row });
       }
@@ -227,7 +231,7 @@ function keysFor({ vault, seed, who, address, legacy }: {
       if (input && input.asset === row.asset && input.amount === row.amount
           && (kinds.get(row.nullifier) === "own" || (address !== null && row.to === address))) {
         ours.add(row.nullifier);
-        activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee });
+        activity.push({ label: "Cashed out", ledger: row.ledger, asset: row.asset, amount: row.amount - row.fee, record: [2, row.nullifier], party: row.to });
       }
     }
     for (const { nullifier, row } of received)

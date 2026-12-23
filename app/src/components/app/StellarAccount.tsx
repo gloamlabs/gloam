@@ -29,6 +29,7 @@ import { onForgetClaim } from "@/lib/claimLinkStore";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { STELLAR_APP, currentVault, type StellarSymbol } from "@/lib/stellarPrivate/deployment";
 import { forgetStellarAccount, keepStellarAccount, keptStellarAccount, stellarKeepDb } from "@/lib/stellarPrivate/keep";
+import type { Known } from "@/lib/stellarPrivate/activity";
 import type { Request } from "@/lib/stellarPrivate/flow";
 import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
 import type { MoveEngine } from "@/lib/stellarPrivate/moves";
@@ -107,6 +108,8 @@ type StellarCtx = {
   pay(tag: string, amount: bigint): Promise<StellarDone | null>;
   cashOut(to: string, amount: bigint): Promise<StellarDone | null>;
   accept(note: Note): Promise<StellarDone | null>;
+  /** What the activity list adds to its rows: hours, links and who was paid (lib/stellarPrivate/activityRead). */
+  known: ((rows: readonly Activity[]) => Promise<Known>) | null;
   /** Payroll, once the account is open. */
   payroll: StellarPayrollEngine | null;
   close(): void;
@@ -522,6 +525,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
           const last = intent.kind !== "arrange";
           let sent = false;
           const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last; });
+          // Only this browser can ever say who was paid. A full or blocked store never stops the payment.
+          if (intent.kind === "send") req.proved = async ({ payment }) => {
+            await import("@/lib/stellarPrivate/activityRead").then((a) => a.keepPaid(o.keys, payment!, intent.tag.trim())).catch(() => {});
+          };
           return flow.execute(req, null);
         },
       };
@@ -548,6 +555,11 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     void read(o).catch(() => {});
     return done;
   }, [open, run, request, read]);
+
+  const known = useMemo<StellarCtx["known"]>(() => {
+    const o = open;
+    return o && (async (rows) => (await import("@/lib/stellarPrivate/activityRead")).readKnown(o.keys, rows, o.stop.signal));
+  }, [open]);
 
   const payroll = useMemo<StellarPayrollEngine | null>(() => {
     const o = open;
@@ -604,21 +616,22 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     dropFunding();
   }, [owner, opener, vault, dropFunding]);
 
-  const value = useMemo<StellarCtx>(() => {
+  // Apart from the rest of the value, so a wait's steps don't make the lists look new.
+  const lists = useMemo(() => {
     const mine = (n: { asset: string }) => n.asset === asset;
-    const notes = view?.notes.filter(mine) ?? [];
+    return { notes: view?.notes.filter(mine) ?? [], incoming: view?.incoming.filter(mine) ?? [], activity: view ? view.activity.filter(mine) : null };
+  }, [view, asset]);
+  const value = useMemo<StellarCtx>(() => {
     return {
-      on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, notes,
+      on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, ...lists,
       wallet: owner ? { address: owner, gloam, freighter: !main } : null,
       tag: open?.keys.tag ?? null,
-      privateBalance: view ? total(notes) : null,
-      incoming: view?.incoming.filter(mine) ?? [],
-      activity: view ? view.activity.filter(mine) : null,
+      privateBalance: view ? total(lists.notes) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, known, payroll, close,
     };
-  }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, payroll, close]);
+  }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, lists, owner, gloam, main, open, session,
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, known, payroll, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
