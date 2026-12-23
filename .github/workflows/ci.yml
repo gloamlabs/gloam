@@ -297,6 +297,14 @@ jobs:
         working-directory: app
         run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-multi-note-pay.mts
 
+      # A payment or cash out whose answer from the relay was lost (lib/relay/landed): found in
+      # the vault's own logs it carries on with its real hash, never as a failure to send again;
+      # another spend of the same balance is never taken for it, and a clear refusal is not
+      # looked up at all. No network.
+      - name: App lost relay answer self-tests
+        working-directory: app
+        run: ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-landed.mts
+
       # BNB Chain (off by default): off, no pool, on, and bad values; the pruned-logs check
       # end to end through the app's own transports; a payment to a Gloam address landing
       # in a fresh browser through the vault client. Fake RPCs only, nothing reaches a host.
