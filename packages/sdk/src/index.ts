@@ -24,6 +24,9 @@
  *   sync      rebuild the pool tree from chain -> membership paths for spends
  *   witness   unshield / transfer / sealedSwap witness builders
  *   proofs    proof-of-funds + proof-of-payment witnesses, verifier context
+ *   proofEnvelope the text form of a proof (gloamfunds1, gloampay1, gloamroll1,
+ *             gloambal1): encodeProof and decodeProof, the same code the Gloam
+ *             app makes tokens with and gloam.trade/verify reads them with
  *   prove     injected Groth16 prover (artifactProver) + proof packing, for
  *             the old vaults, the dev-key testnets and shareable proofs
  *   pq        the post-quantum vaults: PQ_VAULTS, proofSystemOf, pqNetwork,
@@ -97,6 +100,7 @@ export * from "./merkle.js";
 export * from "./proof.js";
 export * from "./witness.js";
 export * from "./proofs.js";
+export * from "./proofEnvelope.js";
 export * from "./prove.js";
 export * from "./pq.js";
 export { PQ_CIRCUIT_IDS, pqCircomWitness, pqWasmBackend, type PqWasmBackend } from "./pqWasm.js";

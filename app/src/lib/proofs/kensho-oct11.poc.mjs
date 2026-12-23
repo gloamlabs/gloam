@@ -151,7 +151,7 @@ writeFileSync(join(tmp, "artifacts-stub.mjs"),
   `  const f = { funds: "funds", receipt: "receipt", payroll: "payroll_total" }[kind];\n` +
   `  return JSON.parse(readFileSync(${JSON.stringify(circuits)} + "/" + f + "_vkey.json", "utf8"));\n}\n`);
 load("label.ts", []);
-load("types.ts", []);
+load("types.ts", [["@gloamtrade/sdk", sdkDist]]);
 load("payrollCheck.ts", [["@gloamtrade/sdk", sdkDist]]);
 load("chain.ts", [["viem", url("viem-shim.mjs")], ["@/lib/networks", url("networks-stub.mjs")], ["@/lib/serverRpc", url("server-rpc-stub.mjs")], ["./payrollCheck", url("payrollCheck.mjs")]]);
 load("verify.ts", [["@gloamtrade/sdk", sdkDist], ["@/lib/networks", url("networks-stub.mjs")], ["@/lib/demo/proof", url("demo-stub.mjs")], ["./artifacts", url("artifacts-stub.mjs")], ["./chain", url("chain.mjs")], ["./payrollCheck", url("payrollCheck.mjs")]]);

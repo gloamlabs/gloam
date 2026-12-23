@@ -1026,6 +1026,19 @@ agentSigningAllowlist({ chainId?, assets? }): AgentSigningEntry[]
 GLOAM_VAULT_AGENT_ABI, PAY_MEMO_ABI, RECEIPT_LEAF_DOMAIN, cleanReceiptLabel
 ```
 
+### Proof text for gloam.trade/verify
+
+```ts
+encodeProof(proof): string                                     // gloamfunds1: / gloampay1: / gloamroll1: / gloambal1: + base64 JSON
+decodeProof(text): AnyProof                                    // throws if it isn't one or is damaged; shape only, not a check
+isGloamProof(text): boolean
+FUNDS_PROOF_PREFIX, PAYMENT_PROOF_PREFIX, PAYROLL_PROOF_PREFIX, BALANCE_PROOF_PREFIX
+PAYROLL_MAX_PAYMENTS_TOTAL (256), PAYROLL_MAX_PARTS (8)
+AnyProof = FundsProof | PaymentProof | PayrollProof | BalanceProof
+```
+
+The app makes and reads its tokens with this code. Build the witness (`buildFundsWitness`, `buildReceiptWitness`, `buildPayrollWitness`) with the `context` from `proofContext`, prove it with `proveGroth16`, then put the raw `proof` and `publicSignals` in the object next to the same `kind`, `chainId`, `pool`, `verifier` and `expiresAt`: the page works the context out from those fields again.
+
 ### Merkle, rates, privacy, constants
 
 ```ts

@@ -16,6 +16,11 @@
 - `buildVaultMoveExit` signs `moveExitDigest(chainId, router, escrow, recipient)` with the exit key and builds the router's `exit` call; `relayVaultMoveExit` sends it through the relay. It refuses, before signing, every address the router refuses (`moveExitRecipientProblem`: the escrow, the router, either vault, the asset, GloamProofStage) and any a cash out would lose. The money arrives at the address in the clear.
 - `VAULT_MOVE_ROUTER2_ABI`; `relayVaultMove` names the router and exit key for a move through the new router.
 
+**Proof text for gloam.trade/verify (`src/proofEnvelope.ts`).** `encodeProof(proof)` writes a proof of funds, payment, payroll total or exact balance as the `gloamfunds1:`, `gloampay1:`, `gloamroll1:` or `gloambal1:` text that gloam.trade/verify, the partner API and the hosted MCP read, and `decodeProof(text)` reads one back. It is the app's own code, moved here: the app now imports it, so a tool built on the SDK no longer keeps a copy of the schema, and tokens already shared decode as before, byte for byte.
+
+- `decodeProof` checks the shape only. It says nothing about whether a proof holds: check it at gloam.trade/verify or with `GloamApiClient.verifyProof`.
+- New exports: `encodeProof`, `decodeProof`, `isGloamProof`, `FUNDS_PROOF_PREFIX`, `PAYROLL_PROOF_PREFIX`, `BALANCE_PROOF_PREFIX`, `PAYROLL_MAX_PAYMENTS_TOTAL` (256), `PAYROLL_MAX_PARTS` (8), and the types `AnyProof`, `ProofKind`, `FundsProof`, `PaymentProof`, `PayrollProof`, `PayrollPayment`, `PayrollProofPart` and `BalanceProof`. `PAYMENT_PROOF_PREFIX` and `paymentProofText` are unchanged; `paymentProofText` now goes through `encodeProof` and writes the same bytes.
+
 ## 0.17.0 (21 December 2026)
 
 **Never approve `GloamProofStage` or send it funds.** Its `forward()` makes any call for anyone, so whatever it holds or may pull is anyone's. Every builder now refuses `PROOF_STAGE_ADDRESS` as `poolAddress` before it proves (`PROOF_STAGE_NOT_A_VAULT_MESSAGE`), `isProofStage(address)` is exported, and a new self-test checks that no SDK flow sends tokens to the stage or approves it. The README says so where the stage is described.
