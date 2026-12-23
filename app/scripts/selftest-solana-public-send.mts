@@ -433,6 +433,9 @@ eq(wp.shortStep(wait(["Paying privately", "Updating your private balance"], 0)),
 eq(wp.shortStep(wait(["Paying privately", "Updating"], 0, "Sending to Solana")), "Sending", "handing it over reads Sending");
 eq(wp.shortStep(wait(["Paying privately", "Updating"], 0, "Waiting for Solana to confirm", true)), "Sent", "Sent once it was taken");
 eq(wp.shortStep(wait(["Paying privately", "Updating"], 0, "Waiting for Solana to confirm")), "Preparing", "never Sent before it was taken");
+eq(wp.shortStep(wait(["Claiming it privately"], 0, undefined, true)), "Claiming", "a claim is never Sent");
+eq(wp.shortStep(wait(["Taking it back on Stellar"], 0, undefined, true)), "Taking it back", "nor is a take back");
+eq(wp.shortStep(wait(["Making the proof", "Confirm in Freighter", "Waiting for Stellar"], 2)), "Confirming", "a signed add never goes back to Preparing");
 eq(wp.shortStep(wait(["Adding"], 0, "It didn't reach Solana. Confirm it again in Phantom")), "Confirm again", "a second ask is short too");
 eq(wp.shortStep(wait(["Setting up"], 0, "Sign once more, so Gloam knows your wallet signs the same way each time")), "Confirm in your wallet", "a long ask is cut to a short one");
 ok(["Preparing", "Sending", "Sent", "Checking", "Confirm again", "Confirm in your wallet"].every((w) => w.split(" ").length <= 4), "every word on a button is short");

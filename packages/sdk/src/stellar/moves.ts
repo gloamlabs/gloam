@@ -7,6 +7,8 @@
  * first. A payroll spends exactly one note, so a balance in pieces is joined into one that covers
  * it. Each of those is a private move of the account to itself (flow.ts "arrange"): nobody is
  * paid, nothing leaves the balance, and if the last move then fails the money is where it was.
+ * A cash out also never spends a note a proof of funds has shown: the record of a cash out has the
+ * note's marker beside the address and the amount, so such a note is moved on first.
  *
  * Pure but for the engine passed in. Checked by scripts/selftest-stellar-moves.mts.
  */
@@ -26,6 +28,8 @@ export type MoveEngine = {
   /** The spendable notes as the vault has them now. */
   read(): Promise<readonly Note[]>;
   wait?(): Promise<void>;
+  /** Spend markers this browser put in proofs of funds (holderProof.ts). */
+  shown?: ReadonlySet<bigint>;
 };
 
 /** Reads after a move, 2 seconds apart, before giving up on seeing it. */
@@ -33,11 +37,13 @@ const LOOKS = 8;
 
 const largest = (notes: readonly Note[]) => [...notes].sort((a, b) => (a.amount < b.amount ? 1 : a.amount > b.amount ? -1 : 0));
 
+const NONE: ReadonlySet<bigint> = new Set();
+
 /** How many moves come before the one that pays, or null when the balance doesn't cover `amount`. */
-export function movesBefore(notes: readonly Note[], asset: string, amount: bigint, kind: Move["kind"]): number | null {
+export function movesBefore(notes: readonly Note[], asset: string, amount: bigint, kind: Move["kind"], shown = NONE): number | null {
   if (amount < 1n) return null;
   const own = largest(notes.filter((n) => n.asset === asset));
-  if (kind === "cash" && own.some((n) => n.amount === amount)) return 0;
+  if (kind === "cash" && own.some((n) => n.amount === amount && !shown.has(n.nullifier))) return 0;
   let sum = 0n, count = 0;
   for (const n of own) {
     if (sum >= amount) break;
@@ -51,10 +57,10 @@ export function movesBefore(notes: readonly Note[], asset: string, amount: bigin
 
 /** Make `move`, with what it needs first. `on` says how many of those are done. */
 export async function makeMove(e: MoveEngine, move: Move, on: (done: number) => void = () => {}): Promise<string | null> {
-  const { asset, symbol } = e;
+  const { asset, symbol, shown = NONE } = e;
   const { amount, kind } = move;
   let own = (await e.read()).filter((n) => n.asset === asset);
-  const most = movesBefore(own, asset, amount, kind);
+  const most = movesBefore(own, asset, amount, kind, shown);
   if (most === null) throw new WalletError("That’s more than your private balance.");
 
   // The notes after an arranging move: read until as many as it spent are gone. Which ones isn't
@@ -71,7 +77,7 @@ export async function makeMove(e: MoveEngine, move: Move, on: (done: number) => 
 
   for (let done = 0; ; done++) {
     on(done);
-    const left = movesBefore(own, asset, amount, kind);
+    const left = movesBefore(own, asset, amount, kind, shown);
     if (left === null) throw new WalletError("Your balance changed. Nothing was sent. Refresh and try again.");
     if (left === 0) break;
     // Every arranging move brings the last one nearer; anything else is another device spending too.
@@ -85,6 +91,6 @@ export async function makeMove(e: MoveEngine, move: Move, on: (done: number) => 
   }
   if (move.kind === "pay") return e.run({ kind: "send", symbol, amount, tag: move.tag, inputs: selectNotes(own, asset, amount).length as 1 | 2 });
   if (move.kind === "payroll") return e.run({ kind: "payroll", symbol, amount, people: move.people });
-  const note = own.find((n) => n.amount === amount)!;
+  const note = own.find((n) => n.amount === amount && !shown.has(n.nullifier))!;
   return e.run({ kind: "cash", symbol, amount, commitment: note.commitment, to: move.to, feeBps: move.feeBps });
 }

@@ -33,6 +33,7 @@ const MOVE_ROWS: [RelayMove, string][] = [
   ["swap", "Private swaps"],
   ["solana", "Solana, payments and cash outs"],
   ["starknet", "Starknet, payments and cash outs"],
+  ["stellar", "Stellar, payments and cash outs"],
 ];
 
 /** The setup line when people aren't being counted yet. */

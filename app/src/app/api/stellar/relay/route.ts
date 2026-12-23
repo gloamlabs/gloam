@@ -22,15 +22,20 @@ const vaults = (): StellarVault[] => (["mainnet", "testnet"] as const).flatMap((
 let seen: { at: number; body: unknown } | undefined;
 
 /**
- * Whether the relay is on for each network and has the XLM to send. Read at most every 20 seconds
- * per instance, and the same answer for everyone.
+ * Whether the relay is on for each network and has the XLM to send, and for the status page how much
+ * and whether it is near the line where it pauses. Read at most every 20 seconds per instance, and
+ * the same answer for everyone.
  */
 export async function GET() {
   if (!seen || Date.now() - seen.at > 20_000) {
     const main = relayMain();
     const networks = await Promise.all(vaults().map(async (vault) => {
       const balance = main ? await relayChain(vault, main).balance().catch(() => null) : null;
-      return { network: vault.network, vault: vault.contract, on: main !== null, funded: balance !== null && balance >= LOW_XLM[vault.network], relayer: main?.publicKey() ?? null };
+      const line = LOW_XLM[vault.network];
+      return {
+        network: vault.network, vault: vault.contract, on: main !== null, funded: balance !== null && balance >= line, relayer: main?.publicKey() ?? null,
+        low: balance !== null && balance < 3n * line, balance: balance === null ? null : String(balance),
+      };
     }));
     seen = { at: Date.now(), body: { ok: true, networks } };
   }

@@ -1,8 +1,10 @@
 import { getAddress, isAddress, zeroAddress } from "viem";
 import { starknetAddressText } from "./starknetPrivacy/payroll";
+import { privateAddress, publicAddress } from "./stellarPrivate/address";
 import { sealedList, type RunCipher, type RunStorage } from "./starknetPrivacy/payrollStore";
 
-export type RecipientFamily = "evm" | "solana" | "starknet";
+/** How an address is written. A private Stellar address looks nothing like a public one, so it is a family of its own. */
+export type RecipientFamily = "evm" | "solana" | "starknet" | "stellar" | "stellar-private";
 export type CashOutReceipt = { id: string; createdAt: number; to: string };
 
 /** The address written one way, so the same one is the same text; null when it isn't one of that family's. */
@@ -10,6 +12,8 @@ export function normalizedRecipient(family: RecipientFamily, to: string) {
   if (typeof to !== "string") return null;
   if (family === "evm") return isAddress(to) && to !== zeroAddress ? getAddress(to) : null;
   if (family === "solana") return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(to) && to !== "1".repeat(32) ? to : null;
+  if (family === "stellar") return publicAddress(to);
+  if (family === "stellar-private") return privateAddress(to);
   const addr = starknetAddressText(to);
   return addr && "0x" + addr.slice(2).padStart(64, "0");
 }

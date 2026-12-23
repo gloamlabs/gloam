@@ -23,6 +23,8 @@ import { STARKNET_VAULT_ACTIONS, missingOnStarknet } from "@/lib/starknetPrivacy
 import { starknetLinkKind } from "@/lib/starknetPrivacy/requestLink";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { STELLAR_VAULT_ACTIONS, missingOnStellar } from "@/lib/stellarPrivate/vaultActions";
+import { stellarLinkKind } from "@/lib/stellarPrivate/links";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
 import { VAULT_PATH, softVaultGo } from "@/lib/vaultSoftNav";
 import { prefetchVaultTab, vaultTabOf } from "./vaultTabChunks";
 import { VaultTabSkeleton, vaultTabShape } from "./VaultSkeletons";
@@ -118,7 +120,7 @@ const StellarVaultPanel = dynamic(() => import("./StellarVault").then((m) => m.S
 
 export function VaultHub() {
   const sp = useSearchParams();
-  const { network, networkKey, setNetworkKey, settled, solana, starknet, stellar, selectSolana, selectStarknet } = useNetwork();
+  const { network, networkKey, setNetworkKey, settled, solana, starknet, stellar, selectSolana, selectStarknet, selectStellar } = useNetwork();
   const { address } = useAppAccount();
   // The views read the saved network and wallet, which only exist in the
   // browser: render them once hydrated (this suspends apart from the network
@@ -202,10 +204,21 @@ export function VaultHub() {
   }, [settled, snLink, snSwitchedFor, hash, starknet, selectStarknet]);
   const toStarknet = Boolean(snLink && !starknet && snSwitchedFor !== hash);
 
+  // A Stellar claim link (#xlm=...) or request (#xlmreq=...) opens on Stellar the same way.
+  const xlmLink = STELLAR_APP ? stellarLinkKind(hash) : null;
+  const [xlmSwitchedFor, setXlmSwitchedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!settled || !xlmLink || xlmSwitchedFor === hash) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fragment is read after mount; this marks the link as moved for
+    setXlmSwitchedFor(hash);
+    if (!stellar) selectStellar();
+  }, [settled, xlmLink, xlmSwitchedFor, hash, stellar, selectStellar]);
+  const toStellar = Boolean(xlmLink && !stellar && xlmSwitchedFor !== hash);
+
   // A claim link, a payment request or a link that names its network is for an
   // EVM network: on Solana it moves back there (the network it names, or the
-  // last one), so the link opens as it always did. Solana's and Starknet's own links stay.
-  const evmLink = (solana || starknet || stellar) && !solLink && !snLink && (hash.startsWith("#claim=") || mode === "pay" || Boolean(sp.get("net")));
+  // last one), so the link opens as it always did. Solana's, Starknet's and Stellar's own links stay.
+  const evmLink = (solana || starknet || stellar) && !solLink && !snLink && !xlmLink && (hash.startsWith("#claim=") || mode === "pay" || Boolean(sp.get("net")));
   useEffect(() => {
     if (evmLink) setNetworkKey(networkKey);
   }, [evmLink, networkKey, setNetworkKey]);
@@ -218,12 +231,12 @@ export function VaultHub() {
   }
 
   // The network and wallet only exist in the browser; until they are read (or
-  // while a Solana or Starknet link moves the app there), a calm placeholder the shape of what comes.
-  if (!hydrated || !settled || toSolana || toStarknet) {
+  // while a Solana, Starknet or Stellar link moves the app there), a calm placeholder the shape of what comes.
+  if (!hydrated || !settled || toSolana || toStarknet || toStellar) {
     return (
       <div className="space-y-6">
         <div id="vault-panel" className="min-w-0">
-          <VaultTabSkeleton shape={toSolana || toStarknet ? (tab ? "other" : "home") : vaultTabShape(tab, mode)} />
+          <VaultTabSkeleton shape={toSolana || toStarknet || toStellar ? (tab ? "other" : "home") : vaultTabShape(tab, mode)} />
         </div>
       </div>
     );

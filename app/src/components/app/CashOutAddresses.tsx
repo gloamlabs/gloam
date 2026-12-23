@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useId, useState } from "react";
 import { frequentRecipients, type CashOutReceipt } from "@/lib/cashOutRecipients";
-import { MAX_NAME, familyOf, lookAlike, savedAddresses, savedAddressText, type AddressKind, type SavedAddress } from "@/lib/savedAddresses";
+import { MAX_NAME, familyOf, lookAlike, savedAddresses, savedAddressText, shortAddress, type AddressKind, type SavedAddress } from "@/lib/savedAddresses";
 
 type Props = {
   kind: AddressKind;
@@ -22,7 +22,6 @@ type Props = {
   onSelect: (to: string) => void;
 };
 
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const noNames: SavedAddress[] = [];
 
 export function CashOutAddresses({ kind, own, value, load, disabled, onSelect }: Props) {
@@ -99,8 +98,8 @@ export function CashOutAddresses({ kind, own, value, load, disabled, onSelect }:
     return a !== null && !taken.has(a);
   });
   const items = [
-    ...names.map((s) => ({ to: s.to, top: s.name, under: short(s.to) })),
-    ...often.map((r) => ({ to: r.to, top: short(r.to), under: r.count === 1 ? "Used once" : `Used ${r.count} times` })),
+    ...names.map((s) => ({ to: s.to, top: s.name, under: shortAddress(kind, s.to) })),
+    ...often.map((r) => ({ to: r.to, top: shortAddress(kind, r.to), under: r.count === 1 ? "Used once" : `Used ${r.count} times` })),
   ];
   if (!items.length) return null;
   return (
@@ -153,7 +152,7 @@ function SaveAddress({ kind, to, disabled, onSaved }: { kind: AddressKind; to: s
     <div className="mt-2">
       <div className="flex items-center gap-2">
         <label htmlFor={id} className="sr-only">
-          Name for {short(to)}
+          Name for {shortAddress(kind, to)}
         </label>
         <input
           id={id}
@@ -163,7 +162,7 @@ function SaveAddress({ kind, to, disabled, onSaved }: { kind: AddressKind; to: s
           autoComplete="off"
           disabled={disabled}
           aria-invalid={Boolean(problem) || undefined}
-          placeholder={`Name for ${short(to)}`}
+          placeholder={`Name for ${shortAddress(kind, to)}`}
           onChange={(e) => {
             setName(e.target.value);
             setProblem(null);

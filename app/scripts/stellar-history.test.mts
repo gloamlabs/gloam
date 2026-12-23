@@ -10,6 +10,7 @@ import { Networks } from "@stellar/stellar-sdk/base";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
 import { advanceIndex, type State } from "../src/lib/stellarPrivate/indexServer";
+import { answerSoon } from "../src/lib/stellarPrivate/answerSoon";
 
 test("encrypted history scales to 1,000 records and bounds refresh page counts", async () => {
   await benchmark([100, 1000]);
@@ -94,4 +95,22 @@ test("the public directory resumes after event expiry, including appends during 
   state = await advanceIndex(server, state, page);
   assert.equal(calls, 1);
   assert.deepEqual(state.complete?.ids, ids);
+});
+
+test("a slow refresh gives the caller the older list, and with none yet they wait for the read", async () => {
+  const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+  const took = async (run: () => Promise<void>) => { const at = Date.now(); await run(); return Date.now() - at; };
+  // a list from before: answered after the short wait, not the refresh's
+  assert.ok(await took(() => answerSoon(wait(400), () => true, 40)) < 250);
+  // a quick refresh is not made to wait
+  assert.ok(await took(() => answerSoon(wait(5), () => true, 400)) < 250);
+  // nothing yet: the read itself, however long
+  let have = false;
+  await answerSoon(wait(120).then(() => { have = true; }), () => have, 20);
+  assert.equal(have, true);
+  // a failed refresh is never thrown at the caller
+  await answerSoon(Promise.reject(Error("node down")), () => false, 20);
+  await answerSoon(wait(30).then(() => { throw Error("node down"); }), () => true, 5);
+  await answerSoon(undefined, () => false);
+  await wait(60);
 });
