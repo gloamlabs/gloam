@@ -100,6 +100,44 @@ await test('the next proof overlaps simulation but never another proof, and a fa
   assert.equal(result.dryRun.ok, false);
 });
 
+await test('a reviewed payment needs both confirmation and simulation, including the final split part', async () => {
+  for (const amountWei of [2n, 6n]) {
+    const expected = amountWei === 2n ? 1 : 2;
+    for (const outcome of ['ok', 'refused', 'cancelled']) {
+      let calls = 0, approvals = 0;
+      let answer!: () => void;
+      const prompt = new Promise<void>(resolve => { answer = resolve; });
+      const deadline = setTimeout(() => assert.fail('confirmation waited on the simulation'), 5000);
+      const client = { call: async () => {
+        if (++calls === expected) {
+          await prompt;
+          if (outcome === 'refused') throw Error('simulation refused');
+        }
+        return { data: '0x' };
+      } } as unknown as PublicClient;
+      const result = planPrivateSend({
+        notes: [input(1), input(2, 3)], net, token, amountWei, to: recipient.tag,
+        owner, engine: fakeEngine, client, spent: async () => new Set(),
+        confirmPrepared: async prepared => {
+          approvals++;
+          assert.equal(calls, expected);
+          assert.equal(prepared.length, expected);
+          assert.equal(prepared.reduce((n, p) => n + p.amountWei, 0n), amountWei);
+          answer();
+          if (outcome === 'cancelled') throw Error('cancelled');
+        },
+      });
+      try {
+        if (outcome === 'cancelled') await assert.rejects(result, /cancelled/);
+        else assert.equal((await result).dryRun.ok, outcome === 'ok');
+        assert.equal(approvals, 1);
+      } finally {
+        clearTimeout(deadline);
+      }
+    }
+  }
+});
+
 await test('a single covering note uses the ordinary send path', async () => {
   const p = await planPrivateSend({ notes: [input(1)], net, token, amountWei: 2n, to: recipient.tag, owner, engine: fakeEngine, client: fakeClient, spent: async () => new Set() });
   assert.equal(isMultiSend(p), false);

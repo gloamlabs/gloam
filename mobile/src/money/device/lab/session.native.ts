@@ -150,6 +150,7 @@ export async function openLab(active: () => boolean) {
     void request<EngineAnswer['warm']>({
       op: 'warm',
       files: Object.values(PQ_CIRCUITS.transfer),
+      transfer: PQ_CIRCUITS.transfer,
     }).catch(() => undefined);
     void status(restoring ? 'reopened' : 'opened');
     return {

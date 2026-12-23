@@ -318,6 +318,20 @@ await test('a block the chain takes back takes its spend with it', async () => {
   assert.equal(await isSpent(net.pool, mine[2].nullifier!), false);
 });
 
+await test('a fast-chain payment notices the next block without waiting four seconds', async () => {
+  start();
+  const c = clientFor(net);
+  const next = HEAD + 1n;
+  const timer = setTimeout(() => { HEAD = next; broken.receipt = next; }, 150);
+  try {
+    const receipt = await c.waitForTransactionReceipt({ hash: word(), timeout: 2500, checkReplacement: false });
+    assert.equal(receipt.blockNumber, next);
+    assert.equal(receipt.status, 'success');
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 await test('a receipt moves the next answer up to its block, however recent the last read', async () => {
   start();
   const c = clientFor(net);

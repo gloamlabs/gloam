@@ -459,6 +459,16 @@ function guarded(net: MoneyNetwork, transport: Transport): Transport {
   }) as Transport;
 }
 
+// The phone defines these chains without block times. Use a shorter
+// interval only while a receipt is outstanding, leaving read caches and
+// confirmation requirements intact. Keep a caller's explicit override.
+const fastReceipts = new Set([4663, 46630, 99901, 99801, 8453, 84532, 4217, 42431, 56]);
+function receiptInterval(chainId: number) {
+  if (fastReceipts.has(chainId)) return 500;
+  if (chainId === 1 || chainId === 11155111) return 2_000;
+  return undefined;
+}
+
 /**
  * The client the app reads a network with: the vault views that name one note are
  * answered from the phone's own sets, every other read goes to the network's nodes.
@@ -481,7 +491,8 @@ export function vaultClient(net: MoneyNetwork, opts: { timeout?: number; retryCo
       }
       return (base.readContract as (x: unknown) => Promise<unknown>)(params);
     }) as PublicClient['readContract'],
-    waitForTransactionReceipt: (async (a: Parameters<PublicClient['waitForTransactionReceipt']>[0]) => landed(await base.waitForTransactionReceipt(a))) as PublicClient['waitForTransactionReceipt'],
+    waitForTransactionReceipt: (async (a: Parameters<PublicClient['waitForTransactionReceipt']>[0]) =>
+      landed(await base.waitForTransactionReceipt({ ...a, pollingInterval: a.pollingInterval ?? receiptInterval(net.chainId) }))) as PublicClient['waitForTransactionReceipt'],
     getTransactionReceipt: (async (a: Parameters<PublicClient['getTransactionReceipt']>[0]) => landed(await base.getTransactionReceipt(a))) as PublicClient['getTransactionReceipt'],
   })) as unknown as PublicClient;
 }
