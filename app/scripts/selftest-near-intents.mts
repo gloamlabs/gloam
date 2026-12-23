@@ -727,6 +727,13 @@ await test("the copy says two steps and what is public, with no em dashes or big
   assert.match(files[2]!, /Two steps: it lands as/);
   assert.match(near.NEAR_PUBLIC_NOTE, /Anyone with the deposit address can look up the amount, your wallet and your refund address/);
   assert.match(near.NEAR_CASH_OUT_PUBLIC_NOTE, /anyone can look up where it went/);
+  // The usual promises about the wallet and the deposit are too strong here: the refund wallet can be looked up.
+  const pay = readFileSync(`${APP}/src/components/app/MoveView.tsx`, "utf8");
+  assert.match(near.NEAR_HIDE_WALLET_LINE, /still shows it as the refund wallet/);
+  assert.match(near.NEAR_CASH_OUT_LINE, /someone could link the two/);
+  assert.ok(pay.includes('line: xDestination?.via === "near" ? NEAR_HIDE_WALLET_LINE : undefined'));
+  assert.ok(pay.includes('!privateOn && xDestination?.via !== "near" && ('));
+  assert.ok(pay.includes("{NEAR_CASH_OUT_LINE}"));
   for (const f of files.slice(2)) assert.equal(/anonymous|untraceable|trustless/i.test(f), false);
 });
 

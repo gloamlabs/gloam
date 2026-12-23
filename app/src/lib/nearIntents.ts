@@ -588,6 +588,12 @@ export const NEAR_PUBLIC_NOTE =
 export const NEAR_CASH_OUT_PUBLIC_NOTE =
   "This route is public. The vault's payment shows a one-time address, and anyone can look up where it went and your refund wallet from it.";
 
+/** Beside "Hide my wallet" on this route: the relay hides the sender, not the refund wallet. */
+export const NEAR_HIDE_WALLET_LINE = "Gloam sends it for you, so your wallet isn't the sender. This route still shows it as the refund wallet.";
+
+/** In place of CASH_OUT_LINE: a refund wallet that also made the deposit can be matched to it. */
+export const NEAR_CASH_OUT_LINE = "Cashing out is public. If your refund wallet made the deposit, someone could link the two.";
+
 /**
  * A caution for a payout on Bitcoin or Zcash, else null. NEAR Intents pays
  * those out of many people's deposits at once, and its own docs say an

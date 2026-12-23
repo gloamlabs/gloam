@@ -375,7 +375,8 @@ export function PrivateCashOutToggle({
   onWindow: (w: CashOutWindow) => void;
   /** Pieces when it splits; null when it goes once, later. */
   pieceCount: number | null;
-  hideWallet?: { on: boolean; available: boolean; onChange: (v: boolean) => void };
+  /** `line` replaces the usual promise on a route that shows the wallet some other way. */
+  hideWallet?: { on: boolean; available: boolean; onChange: (v: boolean) => void; line?: string };
   disabled?: boolean;
   children?: ReactNode;
 }) {
@@ -468,7 +469,7 @@ export function PrivateCashOutToggle({
         >
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] text-foreground">Hide my wallet</span>
-            <span className="mt-0.5 block text-[12.5px] leading-relaxed text-mute">Gloam sends it for you, so your wallet never shows up next to it.</span>
+            <span className="mt-0.5 block text-[12.5px] leading-relaxed text-mute">{hideWallet.line ?? "Gloam sends it for you, so your wallet never shows up next to it."}</span>
           </span>
           <span aria-hidden className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${hideWallet.on ? "bg-sealed" : "bg-line-strong"}`}>
             <span className={`absolute top-[3px] h-4 w-4 rounded-full bg-panel shadow transition-[left] duration-200 ${hideWallet.on ? "left-[19px]" : "left-[3px]"}`} />

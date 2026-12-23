@@ -197,6 +197,7 @@ import {
   requoteStillFine,
   type CrossChainQuote,
 } from "@/lib/cashOutCrossChain";
+import { NEAR_CASH_OUT_LINE, NEAR_HIDE_WALLET_LINE } from "@/lib/nearIntents";
 import { checkSweep, sweepVerdict, type SweepCheck, type SweepReader } from "@/lib/sweepCheck";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS, SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { embeddedAvailability, onEmbeddedAvailability } from "@/lib/turnkeyBridge";
@@ -4321,6 +4322,7 @@ export function MoveView() {
                           setRelayOn(v);
                           setRelayPreferred(v);
                         },
+                        line: xDestination?.via === "near" ? NEAR_HIDE_WALLET_LINE : undefined,
                       }}
                       disabled={working}
                     >
@@ -4456,8 +4458,11 @@ export function MoveView() {
                       />
                     </div>
                   )}
-                  {connectedOk && !privateOn && (
+                  {connectedOk && !privateOn && xDestination?.via !== "near" && (
                     <p className="-mt-1 text-center text-[12.5px] text-mute">{CASH_OUT_LINE}</p>
+                  )}
+                  {connectedOk && xDestination?.via === "near" && (
+                    <p className="-mt-1 text-center text-[12.5px] text-mute">{NEAR_CASH_OUT_LINE}</p>
                   )}
                   {planActive && connectedOk && (
                     <div className="-mt-1 text-center">
