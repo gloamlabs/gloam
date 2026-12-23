@@ -612,6 +612,9 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-reason.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-bridge-wallet.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-cross-chain.mts
+          # NEAR Intents (1Click) next to Relay: quotes bound to the request, addresses with
+          # their checksums, screening, the fee, and off by default
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-near-intents.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-later.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-privacy.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-cashout-recipients.mts
