@@ -34,6 +34,7 @@ const T = await import("../src/lib/stellarPrivate/recordTimes");
 const { stellarLinkKind } = await import("../src/lib/stellarPrivate/links");
 const { openAccount } = await import("../src/lib/stellarPrivate/keys");
 const { RelayRefused } = await import("../src/lib/stellarPrivate/relayClient");
+const F = await import("../src/lib/stellarPrivate/flow");
 const { TEST_VAULT: vault } = await import("../src/lib/stellarPrivate/deployment");
 const { base58, isStarknetClaimHash, unbase58 } = await import("../src/lib/starknetPrivacy/claimLink");
 const { solanaLinkKind } = await import("../src/lib/solanaRings/claimLink");
@@ -229,6 +230,21 @@ await step("a payment that failed: forgotten, kept or tried again, by what is kn
   // The relay refused it: never sent either.
   await assert.rejects(C.payLink(store, l, vault, async (_t, _a, proved) => { await proved(move); throw new RelayRefused("no"); }));
   assert.equal((await store.load()).length, 0);
+  // The relay had it and says it couldn't send it. If that was wrong, the link holds the money and
+  // its secret is the only key: it stays, and whoever finishes it finds the payment in it.
+  {
+    const w = await setup();
+    const mine = await S.sentLinksStore(w.payer, memory());
+    await assert.rejects(C.payLink(mine, w.l, vault, async (tag, value, proved) => {
+      const paid = w.b.pay(w.payer, w.note, value, tag);
+      await proved({ payment: paid.payment.commitment, nullifiers: [w.note.nullifier] });
+      throw new RelayRefused("couldn't send", "relay_failed");
+    }));
+    const left = (await mine.load())[0]!;
+    assert.deepEqual([left.id, left.tries.length], [w.l.id, 0]);
+    const found = await C.withFound(left, vault, w.b.history);
+    assert.equal(C.standing(found, vault, w.b.history, at0).at, "waiting", "the money is still there to give out or take back");
+  }
   // Its answer was lost: it stays, and may still land for a while.
   await assert.rejects(C.payLink(store, l, vault, async (_t, _a, proved) => { await proved(move); throw new Error("lost"); }, () => at0));
   const kept = (await store.load())[0]!;
@@ -246,6 +262,35 @@ await step("a payment that failed: forgotten, kept or tried again, by what is kn
   const twice = (await store.load())[0]!;
   assert.equal(twice.tries.length, 2);
   assert.deepEqual([C.standing(twice, vault, b.history, at0).at, C.standing(twice, vault, b.history, at0).notes.length], ["waiting", 1]);
+});
+
+await step("the relay's word that nothing was sent is checked in the vault first", async () => {
+  const { payer, b, note, link } = await setup();
+  const op = (payment: bigint, change: bigint) => ({ kind: "transfer" as const, proof: new Uint8Array(1), root: 1n, nullifiers: [note.nullifier] as [bigint], payment, change, memo: new Uint8Array(1) });
+  let looks = 0;
+  const go = (move: ReturnType<typeof op>, err: unknown, o: { own?: boolean; securing?: { gone: string } } = {}) => { looks = 0; return F.landing(move, {
+    own: true, signal: new AbortController().signal, progress: () => {}, wait: async () => {}, ...o,
+    send: async () => { throw err; }, history: async () => { looks++; return b.history; } }); };
+  const failed = new RelayRefused("couldn't send", "relay_failed"), spent = new RelayRefused("moved", "already_spent");
+  // Not in the vault: it is as the relay says, after one look.
+  await assert.rejects(go(op(5n, 6n), failed), (e) => e === failed);
+  assert.equal(looks, 1);
+  const paid = b.pay(payer, note, amount, link.tag);
+  const event = b.history.events.find((e) => e.leaves[0] === paid.payment.commitment)!;
+  const landed = op(event.leaves[0]!, event.leaves.at(-1)!);
+  // In the vault: it was sent, whatever the relay said.
+  for (const err of [failed, spent, new Error("no answer")]) assert.equal(await go(landed, err), null);
+  // The same money moved by something else: never sent, and never will be.
+  for (const err of [failed, spent]) await assert.rejects(go(op(5n, 6n), err), /already moved, on another device/);
+  await assert.rejects(go(op(5n, 6n), failed, { securing: { gone: "gone" } }), /^WalletError: gone$|gone/);
+  // Its first note put in by someone else's own deposit, copied from a payment that failed: not this payment.
+  const copied = { events: [{ ...event, kind: "shield" as const, nullifiers: [] }], spent: new Set<bigint>() } as unknown as typeof b.history;
+  const asked = { payment: landed.payment, nullifiers: landed.nullifiers };
+  assert.deepEqual([F.fateIn(b.history, asked), F.fateIn(copied, asked), F.fateIn(b.history, { ...asked, payment: 5n })], ["landed", "open", "never"]);
+  // Refused before anything was tried: said at once.
+  const busy = new RelayRefused("busy", "busy");
+  await assert.rejects(go(landed, busy), (e) => e === busy);
+  assert.equal(looks, 0);
 });
 
 await step("finished on another device while this one was proving: not paid twice", async () => {

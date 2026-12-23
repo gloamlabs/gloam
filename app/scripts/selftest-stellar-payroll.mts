@@ -65,7 +65,7 @@ await step("a bad row is skipped and says why", () => {
 
 /** A vault, a relay and a browser that fail where `script` says. The truth is `landed`. */
 class Refused extends Error { constructor(readonly code: string) { super("refused: " + code); } }
-type Fault = "refuse:stale" | "refuse:rate_limited" | "refuse:relay_day_used" | "refuse:already_spent" | "refuse:relay_failed" | "lost-landed" | "lost-never" | "close-before" | "close-after" | "close-unsent" | "unproven";
+type Fault = "refuse:stale" | "refuse:rate_limited" | "refuse:relay_day_used" | "refuse:already_spent" | "refuse:relay_failed" | "refused-landed" | "lost-landed" | "lost-never" | "close-before" | "close-after" | "close-unsent" | "unproven";
 class Closed extends Error {}
 function world(script: Partial<Record<number, Fault>> = {}, most = 1) {
   let clock = 1_800_000_000_000, call = 0, next = 1;
@@ -92,6 +92,8 @@ function world(script: Partial<Record<number, Fault>> = {}, most = 1) {
         if (fault === "close-unsent") throw new Closed();
         if (fault === "close-after") { land(); throw new Closed(); }
         if (fault === "lost-landed") { land(); throw new Error("no answer"); }
+        // The relay's answer was wrong: it says it couldn't send what the vault took.
+        if (fault === "refused-landed") { land(); throw new Refused("relay_failed"); }
         if (fault === "lost-never") throw new Error("no answer");
         if (fault === "refuse:already_spent") { spent.add(p.nullifiers[0]!); next++; throw new Refused("already_spent"); }
         if (fault?.startsWith("refuse:")) throw new Refused(fault.slice(7));
@@ -165,7 +167,7 @@ await step("up to 25 are paid together, and one or two left over one by one", as
     assert.equal((await P.runPayroll(c.stored(), c.deps)).state, "done");
     paidOnce(c);
   }
-  for (const fault of ["lost-landed", "lost-never", "refuse:stale", "refuse:already_spent", "refuse:relay_failed"] as const) {
+  for (const fault of ["lost-landed", "refused-landed", "lost-never", "refuse:stale", "refuse:already_spent", "refuse:relay_failed"] as const) {
     const c = world({ 0: fault }, 25);
     assert.equal((await P.runPayroll(run(), c.deps)).state, "done", fault);
     paidOnce(c);
@@ -195,7 +197,7 @@ await step("a payment that may still land is waited for, not made again", async 
 });
 
 await step("lost answers and passing refusals settle by themselves", async () => {
-  for (const fault of ["lost-landed", "lost-never", "refuse:stale", "refuse:rate_limited", "refuse:already_spent"] as const) for (const at of [0, 2, 4]) {
+  for (const fault of ["lost-landed", "refused-landed", "lost-never", "refuse:stale", "refuse:rate_limited", "refuse:already_spent"] as const) for (const at of [0, 2, 4]) {
     const w = world({ [at]: fault });
     const done = await P.runPayroll(run(), w.deps);
     assert.equal(done.state, "done", `${fault}: ${done.error}`);

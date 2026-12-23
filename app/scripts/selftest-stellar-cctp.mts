@@ -256,7 +256,7 @@ function rig(t = terms({ maxFee: c.exitMaxFee({ low: 0n, med: 0n, high })! }), o
   const hash = () => (++n).toString(16).padStart(64, "0");
   const chain: Chain = {
     balance: async () => 1_000_000_000n,
-    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true }),
+    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true, needsMemo: false }),
     open: async () => {},
     ledger: async () => w.ledger,
     wait: async () => w.land,

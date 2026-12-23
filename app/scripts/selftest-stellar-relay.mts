@@ -46,6 +46,7 @@ const { poseidon3 } = await import("../src/lib/stellarPrivate/poseidon");
 const flow = await import("../src/lib/stellarPrivate/flow");
 const policy = await import("../src/lib/stellarPrivate/relayPolicy");
 const server = await import("../src/lib/stellarPrivate/relayServer");
+const { addRateCount } = await import("../src/lib/mcpRemote/rateLimit");
 const { httpRelay, RelayRefused } = await import("../src/lib/stellarPrivate/relayClient");
 const { rpcAllowed } = await import("../src/lib/stellarPrivate/rpcPolicy");
 const { WalletError } = await import("../src/lib/stellarWallet");
@@ -213,13 +214,19 @@ await step("the vault's fee rounds down, and amounts keep to each network's limi
   assert.deepEqual([600n, 1n, 199n, 200n, 19_999n].map(x => flow.cashOutFee(x, 50)), [3n, 0n, 0n, 1n, 99n]);
   assert.equal(flow.parseAmount("2500.5", false, "mainnet"), 25_005_000_000n);
   assert.throws(() => flow.parseAmount("2500.5"), /10 test units/);
-  assert.throws(() => flow.parseAmount("100000.0000001", false, "mainnet"), WalletError);
+  // No limit on mainnet, for a deposit, a payment or a payroll's line: any amount that can be typed.
+  const all = 9_999_999_999_999_999_999n;
+  for (const send of [false, true]) assert.equal(flow.parseAmount("999999999999.9999999", send, "mainnet"), all);
+  assert.ok(all <= (1n << 64n) - 1n, "a payroll's circuit holds it");
+  assert.throws(() => flow.parseAmount("1000000000000", false, "mainnet"), WalletError);
 });
 
 // ------------------------------------------------------------------ the wire and the relay
 const proof = new Uint8Array(randomBytes(190_000));
 const word = () => BigInt("0x" + randomBytes(31).toString("hex")) + 1n;
-const pay = (): VaultOp => ({ kind: "transfer", proof, root: word(), nullifiers: [word()], payment: word(), change: word(), memo: new Uint8Array(randomBytes(1700)) });
+/** As long as every message Gloam makes, and starting the same way. */
+const message = () => { const m = new Uint8Array(randomBytes(ops.PAYMENT_MEMO.length)); m.set(Buffer.from(ops.PAYMENT_MEMO.start)); return m; };
+const pay = (): VaultOp => ({ kind: "transfer", proof, root: word(), nullifiers: [word()], payment: word(), change: word(), memo: message() });
 const pay2 = (): VaultOp => ({ ...pay(), kind: "transfer2", nullifiers: [word(), word()] } as VaultOp);
 const payroll = (people = 25): VaultOp => ({ kind: "payroll", proof: new Uint8Array(234_176), root: word(), nullifiers: [word()], payments: Array.from({ length: people }, word), change: word(), memo: Uint8Array.of(255, 3, people, ...new Uint8Array(77 + 1144 * people)) });
 const cash = (to = G(), amount = 5_000_000n): VaultOp => ({ kind: "unshield", proof, root: word(), nullifiers: [word()], asset, to, amount });
@@ -268,7 +275,7 @@ function rig(over: Over = {}) {
   const sent: string[] = [], opened: string[] = [];
   const chain: import("../src/lib/stellarPrivate/relayServer").RelayChain = {
     balance: async () => over.xlm === undefined ? 1_000_000_000n : over.xlm,
-    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true, ...over.state }),
+    state: async () => ({ knownRoot: true, spent: false, seen: false, canReceive: true, needsMemo: false, ...over.state }),
     open: async c => { opened.push(c.publicKey()); },
     send: async (c, call) => { over.send?.(call.method); sent.push(call.method); return { hash: call.method + sent.length, fee: 100n }; },
     wait: async h => over.land?.(h) ?? "success",
@@ -298,6 +305,7 @@ await step("everything is checked before the relay pays for anything", async () 
   assert.deepEqual(await code({ state: { seen: true } }), ["already_spent", 0]);
   assert.deepEqual(await code({ state: { knownRoot: false } }), ["stale", 0]);
   assert.deepEqual(await code({ state: { canReceive: false } }, cash()), ["no_trustline", 0]);
+  assert.deepEqual(await code({ state: { needsMemo: true } }, cash()), ["needs_memo", 0], "an exchange couldn't tell whose it was");
   assert.deepEqual(await code({ xlm: 1n }), ["relay_low", 0]);
   assert.deepEqual(await code({ xlm: null }), ["relay_low", 0]);
   assert.deepEqual(await code({ screen: async () => false }, cash()), ["screened", 0]);
@@ -309,6 +317,14 @@ await step("everything is checked before the relay pays for anything", async () 
   const team = payroll(3);
   assert.deepEqual(await code({}, { ...team, payments: team.kind === "payroll" ? team.payments.slice(1) : [] } as VaultOp), ["not_relayable", 0], "messages for other payments");
   assert.deepEqual(await code({ vault: d.DECEMBER_VAULT }, team), ["not_relayable", 0], "a vault without payrolls");
+  // The vault keeps a message for months at the relay's cost, so only Gloam's own go.
+  for (const memo of [new Uint8Array(8_192), message().slice(1), Uint8Array.of(...message(), 0), new Uint8Array(ops.PAYMENT_MEMO.length)])
+    for (const op of [pay(), pay2()]) assert.deepEqual(await code({}, { ...op, memo } as VaultOp), ["not_relayable", 0], "a message Gloam didn't make");
+  const me = k.openAccount(new Uint8Array(randomBytes(32))), you = k.openAccount(new Uint8Array(randomBytes(32)));
+  for (const [note, to, left, secures] of [[makeNote(1n, asset), you.tag, 0n], [makeNote((1n << 96n) - 1n, asset), you.tag, (1n << 96n) - 1n], [makeNote((1n << 96n) - 1n, asset), me.tag, 0n, word()]] as const) {
+    const memo = me.seal(note, to, word(), left, secures);
+    assert.equal(policy.checkOp({ ...pay(), memo } as VaultOp, { vault, minCashOut: 1n, relays: [] }), null, "every message the app seals is taken");
+  }
   assert.deepEqual([payroll(25), payroll(5), payroll(1), pay(), cash()].map(policy.moveWeight), [15, 3, 1, 1, 1]);
   assert.equal(policy.checkOp(cash(G(), 999_999n), { vault: main, minCashOut: policy.MIN_CASH_OUT.mainnet, relays: [] })?.code, "too_small");
 });
@@ -329,6 +345,58 @@ await step("an answer lost at the last step says it may have been sent, and hold
   const op = pay();
   assert.equal((await code({ send: m => { if (m === "transfer") throw new Error("socket hang up"); } }, op))[0], "maybe_sent");
   assert.equal((await code({}, op))[0], "in_flight");
+});
+
+await step("a lost answer is followed, whatever the node says to the next copy", async () => {
+  // The copy the relay itself loaded, so what is faked here is what it calls.
+  const load = Module.createRequire(import.meta.url);
+  const { Server } = load("@stellar/stellar-sdk/rpc") as typeof import("@stellar/stellar-sdk/rpc");
+  const { SorobanDataBuilder } = load("@stellar/stellar-sdk/base") as typeof import("@stellar/stellar-sdk/base");
+  const was = { ...Object.fromEntries((["getAccount", "getFeeStats", "simulateTransaction", "getTransaction", "sendTransaction"] as const).map(m => [m, Server.prototype[m]])) };
+  const proto = Server.prototype as unknown as Record<string, unknown>;
+  const fees: number[] = [];
+  let last: { innerTransaction: { toEnvelope(): unknown } } | null = null;
+  type Reply = "lost" | "PENDING" | "DUPLICATE" | "TRY_AGAIN_LATER" | "ERROR";
+  let replies: Reply[] = [], ledger = false, asked = 0;
+  proto.getAccount = async (address: string) => new Account(address, "1");
+  proto.getFeeStats = async () => ({ sorobanInclusionFee: { p90: "100" } });
+  proto.simulateTransaction = async () => ({ _parsed: true, id: "1", latestLedger: 1, events: [], minResourceFee: "1000", transactionData: new SorobanDataBuilder().setResources(1000, 10, 10).setResourceFee(1000), result: { auth: [], retval: xdr.ScVal.scvVoid() } });
+  proto.getTransaction = async () => ({ status: ledger ? "SUCCESS" : "NOT_FOUND" });
+  proto.sendTransaction = async (tx: { fee: string; innerTransaction: { toEnvelope(): unknown } }) => { fees.push(Number(tx.fee)); last = tx; const r = replies[Math.min(asked++, replies.length - 1)]!; if (r === "lost") throw new Error("socket hang up"); return { status: r, hash: "", latestLedger: 1, latestLedgerCloseTime: 1 }; };
+  const later = globalThis.setTimeout;
+  globalThis.setTimeout = ((f: () => void) => later(f, 0)) as typeof setTimeout;
+  try {
+    const chain = server.relayChain(vault, relayKey);
+    const call = ops.vaultCalls(cash(), channels[0]!.publicKey())[0]!;
+    const go = async (r: Reply[], inLedger = false) => { replies = r; ledger = inLedger; asked = 0; return chain.send(channels[0]!, call).then(s => s.hash.length, e => (e instanceof server.NotSent ? "not sent" : e)); };
+    assert.equal(await go(["PENDING"]), 64);
+    for (const next of ["TRY_AGAIN_LATER", "ERROR", "DUPLICATE", "lost"] as const) {
+      assert.equal(await go(["lost", next]), 64, `lost, then ${next}`);
+      assert.equal(await go(["TRY_AGAIN_LATER", "lost", next]), 64);
+    }
+    assert.equal(await go(["ERROR"]), "not sent");
+    assert.equal(asked, 1);
+    assert.equal(await go(["TRY_AGAIN_LATER"]), "not sent", "a queue that stays full took nothing");
+    assert.equal(await go(["TRY_AGAIN_LATER", "ERROR"], true), 64, "found in a ledger after all");
+    // The last call of a two-note payment or a payroll has room for the place its notes get in the tree.
+    const declared = async (op: VaultOp) => {
+      await chain.send(channels[0]!, ops.vaultCalls(op, channels[0]!.publicKey()).at(-1)!);
+      const data = (last!.innerTransaction.toEnvelope() as { value: { tx: { ext: { value: { resources: { instructions: number }; resourceFee: unknown } } } } }).value.tx.ext.value;
+      return [data.resources.instructions, Number(data.resourceFee)];
+    };
+    replies = ["PENDING"];
+    assert.deepEqual([await declared(cash()), await declared(pay2()), await declared(payroll())], [[1000, 1000], [25_001_000, 11_000], [25_001_000, 11_000]]);
+    // One that ran out of time was held out of the ledgers: the next ones bid more, up to a limit,
+    // and what a call itself may cost doesn't count the bid.
+    const bid = async () => { await go(["PENDING"]); return fees.at(-1)!; };
+    const [first, second] = [await bid(), (ledger = false, assert.equal(await chain.wait("ab".repeat(32), 1), "unknown"), await bid())];
+    assert.equal(second - first, 2 * (server.INCLUSION_BIDS[1] - server.INCLUSION_BIDS[0]));
+    for (let i = 0; i < 4; i++) await chain.wait("ab".repeat(32), 1);
+    assert.equal((await bid()) - first, 2 * (server.INCLUSION_BIDS[2] - server.INCLUSION_BIDS[0]));
+  } finally {
+    globalThis.setTimeout = later;
+    Object.assign(Server.prototype, was);
+  }
 });
 
 await step("the same notes twice go out once, whichever payment they are in", async () => {
@@ -353,6 +421,15 @@ await step("caps hold per IP and for everyone, and the day's XLM", async () => {
   for (let i = 0; i < 2; i++) assert.equal(await server.relayCount(from("2.2.2." + i), vault, e, at), null);
   assert.equal((await server.relayCount(from("3.3.3.3"), vault, e, at))?.code, "relay_day_used");
   assert.equal((await server.relayCount(from("4.4.4.4"), vault, { STELLAR_RELAY_XLM_PER_DAY: "0" }, at + 9e8))?.code, "relay_day_used");
+  // Payments, which cost whoever makes them nothing, can't use up the way out: cash outs have their own count,
+  assert.equal(await server.relayCount(from("3.3.3.4"), vault, e, at, 1, true), null);
+  // and the last of the day's XLM.
+  const xlm = { STELLAR_RELAY_XLM_PER_DAY: "10" }, day = at + 5 * 864e5;
+  await addRateCount("all", "stellar-relay-spend", 70_000_000, day, 86_400);
+  assert.equal((await server.relayCount(from("5.5.5.5"), vault, xlm, day))?.code, "relay_day_used");
+  assert.equal(await server.relayCount(from("5.5.5.5"), vault, xlm, day, 1, true), null);
+  await addRateCount("all", "stellar-relay-spend", 30_000_000, day, 86_400);
+  assert.equal((await server.relayCount(from("5.5.5.6"), vault, xlm, day, 1, true))?.code, "relay_day_used");
   assert.deepEqual([policy.relayCaps(true, {}).spendPerDay, policy.relayCaps(true, { STELLAR_RELAY_XLM_PER_DAY: "lots" }).spendPerDay], [1_500_000_000n, 1_500_000_000n]);
 });
 
