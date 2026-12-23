@@ -162,7 +162,7 @@ await step("who was paid is sealed to the account that paid", async () => {
 
 const ids = new Map(rows.map((r) => [A.rowKey(r), T.activityId(r.record!)]));
 const times = new Map(ordered.map((r, i) => [T.activityId(r.record!), { tx: events[i]!.tx, at: t0 + i * 3_600_000 }]));
-const base = { ids, time: (id: string) => times.get(id) ?? null, day: () => t0, paid: [], payroll: [] };
+const base = { ids, time: (id: string) => times.get(id) ?? null, day: () => t0, paid: [], payroll: [], links: new Map<string, string>() };
 
 await step("a payment's payee comes from this browser or a payroll run, or is unknown", async () => {
   const find = (known: Parameters<typeof A.buildActivity>[1]) => A.buildActivity(rows, known).find((i) => i.kind === "paid")!;
@@ -222,7 +222,7 @@ await step("nothing asks about one row, and nothing is sent about who was paid",
   assert.match(src("lib/stellarPrivate/recordTimes.ts"), /credentials: "omit", referrerPolicy: "no-referrer"/);
   for (const f of ["components/app/StellarActivity.tsx", "lib/stellarPrivate/activity.ts", "lib/stellarPrivate/activityRead.ts"])
     assert.doesNotMatch(src(f), /getTransaction|getEvents|getLedgerEntries|fetch\(/, f);
-  assert.match(src("components/app/StellarAccount.tsx"), /req\.proved = async \(\{ payment \}\)/);
+  assert.match(src("components/app/StellarAccount.tsx"), /req\.proved = proved \?\? \(async \(\{ payment \}\)/);
 });
 
 console.log(`${pass} checks passed`);

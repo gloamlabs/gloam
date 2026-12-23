@@ -31,11 +31,14 @@ import { STELLAR_APP, currentVault, type StellarSymbol } from "@/lib/stellarPriv
 import { forgetStellarAccount, keepStellarAccount, keptStellarAccount, stellarKeepDb } from "@/lib/stellarPrivate/keep";
 import type { CashOutReceipt } from "@/lib/cashOutRecipients";
 import type { Known } from "@/lib/stellarPrivate/activity";
-import type { Request } from "@/lib/stellarPrivate/flow";
+import type { Proven, Request } from "@/lib/stellarPrivate/flow";
 import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
 import type { MoveEngine } from "@/lib/stellarPrivate/moves";
 import type { Note } from "@/lib/stellarPrivate/note";
 import type { PendingAdd } from "@/lib/stellarPrivate/pendingAdd";
+import type { Holding, Standing } from "@/lib/stellarPrivate/claim";
+import type { SentLink } from "@/lib/stellarPrivate/sentLinks";
+import { claimBodyFromHash } from "@/lib/stellarPrivate/links";
 import type { ScheduleStore } from "@/lib/starknetPrivacy/payrollSchedule";
 import type { PayrollDeps } from "@/lib/stellarPrivate/payroll";
 import type { StellarPayrollStore } from "@/lib/stellarPrivate/payrollStore";
@@ -44,7 +47,7 @@ import type { Balances } from "@/lib/stellarWallet";
 import type { WaitShape } from "@/lib/waitProgress";
 
 export type StellarOpener = { first: string; seed: (index: number) => Promise<Uint8Array> };
-export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh" | "payroll";
+export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh" | "payroll" | "link" | "claim";
 export type StellarTask = WaitShape & { kind: StellarTaskKind };
 
 /** USDC, the one asset the app moves on Stellar (mainnet's vault lists nothing else). */
@@ -72,6 +75,22 @@ export type StellarPayrollEngine = {
   /** Run `fn` while nothing else spends from this account here: false when another tab or action is. */
   alone(fn: () => Promise<void>): Promise<boolean>;
 };
+
+/** Claim links (StellarLinks): the ones this account sent. Each move says its own steps and error, as kind "link". */
+export type StellarLinksEngine = {
+  /** Make a link and pay it: the link once its payment is on chain, null when it isn't. */
+  make(o: { amount: bigint; name: string; phrase?: string }): Promise<SentLink | null>;
+  /** Pay a link that was written down and never paid. */
+  finish(link: SentLink): Promise<SentLink | null>;
+  /** The links, and where each stands by the vault's own history ("unknown" when that can't be read now). */
+  list(): Promise<StellarLinkRow[]>;
+  /** Move what a link holds back into this account. */
+  takeBack(link: SentLink): Promise<StellarClaimed | null>;
+  /** Forget a link nothing was ever paid into. */
+  remove(link: SentLink): Promise<void>;
+};
+export type StellarLinkRow = { link: SentLink; at: Standing["at"] | "unknown" };
+export type StellarClaimed = { amount: bigint; hash: string | null };
 
 type StellarCtx = {
   /** Stellar is the network picked (and on). */
@@ -117,6 +136,13 @@ type StellarCtx = {
   accept(note: Note): Promise<StellarDone | null>;
   /** What the activity list adds to its rows: hours, links and who was paid (lib/stellarPrivate/activityRead). */
   known: ((rows: readonly Activity[]) => Promise<Known>) | null;
+  /** The claim links this account sent, null until it is open. */
+  links: StellarLinksEngine | null;
+  /** What a claim link holds now. Needs no account of one's own. */
+  readClaim(secret: Uint8Array): Promise<Holding>;
+  /** Move what a link holds into this private account, or straight out to a public address, which needs no account here. */
+  claim(secret: Uint8Array): Promise<StellarClaimed | null>;
+  claimOut(secret: Uint8Array, to: string): Promise<StellarClaimed | null>;
   /** Who was paid, or cashed out to, and how often (lib/stellarPrivate/activityRead sentTo). */
   sentTo: ((rows: readonly Activity[], kind: "pay" | "cashout") => Promise<CashOutReceipt[]>) | null;
   /** Payroll, once the account is open. */
@@ -177,6 +203,9 @@ function words(e: unknown, WalletError: typeof import("@/lib/stellarWallet").Wal
   return "Couldn’t reach Stellar. Check your connection and try again.";
 }
 
+/** Says which step a move is on, and whether it has been sent. */
+type Step = (at: number, detail?: string, sent?: boolean) => void;
+
 const PROOF = "Making the proof on this device";
 const WAIT = "Waiting for Stellar";
 /** Which of a move's own three steps the engine's words are about (lib/stellarPrivate/flow progress). */
@@ -196,7 +225,16 @@ function sameStatement(a: Statement, b: Statement): boolean {
 const total = (notes: readonly Note[]) => notes.reduce((sum, n) => sum + n.amount, 0n);
 
 export function StellarAccountProvider({ children }: { children: ReactNode }) {
-  const { stellar } = useNetwork();
+  const { stellar, selectStellar } = useNetwork();
+  // A claim link opens on Stellar whatever network was picked here, and is kept for the tab at once
+  // (lib/stellarPrivate/claimKeep): signing in or opening the account may lose the address bar.
+  useEffect(() => {
+    const body = STELLAR_APP ? claimBodyFromHash(window.location.hash) : null;
+    if (!body) return;
+    void import("@/lib/stellarPrivate/claimKeep").then((k) => k.keepClaim(body));
+    if (!stellar) selectStellar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per arrival, by the link in the address bar
+  }, []);
   const vault = STELLAR_APP ? currentVault(STELLAR_APP) : null;
   const on = Boolean(vault) && stellar;
   const asset = vault?.assets[SYMBOL] ?? "";
@@ -281,7 +319,11 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     const db = stellarKeepDb();
     if (db) void forgetStellarAccount(db).catch(() => {});
   }, [dropFunding]);
-  useEffect(() => onForgetClaim(forgetAll), [forgetAll]);
+  useEffect(() => onForgetClaim(() => {
+    forgetAll();
+    // A claim link this tab kept goes too, so the next person here never sees it.
+    void import("@/lib/stellarPrivate/claimKeep").then((k) => k.dropClaim());
+  }), [forgetAll]);
 
   // Opened on this device before: reopen it from its sealed seed, with no prompt.
   useEffect(() => {
@@ -396,7 +438,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     setFunding((f) => (f?.address === address ? { ...f, funds } : f));
   }, [vault]);
 
-  const run = useCallback(async <T,>(kind: StellarTaskKind, steps: string[], work: (step: (at: number, detail?: string, sent?: boolean) => void, name: (steps: string[]) => void) => Promise<T>): Promise<T | null> => {
+  const run = useCallback(async <T,>(kind: StellarTaskKind, steps: string[], work: (step: Step, name: (steps: string[]) => void) => Promise<T>): Promise<T | null> => {
     if (busy.current) return null;
     busy.current = true;
     setError(null);
@@ -604,38 +646,44 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   }, [open, funding, vault, asset, session, run, request, read, readFunds, settleAdds]);
   const dismissAdd = useCallback(() => setLastAdd(null), []);
 
-  const move = useCallback(async (kind: "pay" | "cashout", make: (feeBps: number) => import("@/lib/stellarPrivate/moves").Move): Promise<StellarDone | null> => {
+  /**
+   * One payment or cash out of `o`, with the moves it needs first. `proved` hears each payment before
+   * it is sent, and stops it by throwing; without one, who was paid is written down for this browser.
+   */
+  const moving = useCallback(async (o: Open, make: (feeBps: number) => import("@/lib/stellarPrivate/moves").Move, step: Step, name: (steps: string[]) => void, proved?: (move: Proven) => Promise<void>): Promise<StellarDone> => {
+    const [[flow], moves] = await Promise.all([parts(), import("@/lib/stellarPrivate/moves")]);
+    const what = make(feeBps ?? (await flow.cashOutFeeBps(o.keys.vault)));
+    const notes = (await flow.statement(o.keys, o.stop.signal)).notes;
+    // Each move before the one that pays is proved, sent and waited for too: three steps of the bar.
+    const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind) ?? 0);
+    name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT]);
+    let ready = 0;
+    const engine: MoveEngine = {
+      symbol: SYMBOL,
+      asset,
+      read: async () => (await flow.statement(o.keys, o.stop.signal)).notes,
+      run: async (intent) => {
+        const last = intent.kind !== "arrange";
+        let sent = false;
+        const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last; });
+        // Only this browser can ever say who was paid. A full or blocked store never stops the payment.
+        if (intent.kind === "send") req.proved = proved ?? (async ({ payment }) => {
+          await import("@/lib/stellarPrivate/activityRead").then((a) => a.keepPaid(o.keys, payment!, intent.tag.trim())).catch(() => {});
+        });
+        return flow.execute(req, null);
+      },
+    };
+    const hash = await moves.makeMove(engine, what, (n) => { ready = 3 * n; step(ready); });
+    return { hash };
+  }, [asset, feeBps, request]);
+
+  const move = useCallback(async (kind: "pay" | "cashout", make: Parameters<typeof moving>[1]): Promise<StellarDone | null> => {
     const o = open;
-    if (!o || !vault) return null;
-    const done = await run<StellarDone>(kind, [PROOF, "Sending privately", WAIT], async (step, name) => {
-      const [[flow], moves] = await Promise.all([parts(), import("@/lib/stellarPrivate/moves")]);
-      const what = make(feeBps ?? (await flow.cashOutFeeBps(vault)));
-      const notes = (await flow.statement(o.keys, o.stop.signal)).notes;
-      // Each move before the one that pays is proved, sent and waited for too: three steps of the bar.
-      const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind) ?? 0);
-      name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT]);
-      let ready = 0;
-      const engine: MoveEngine = {
-        symbol: SYMBOL,
-        asset,
-        read: async () => (await flow.statement(o.keys, o.stop.signal)).notes,
-        run: async (intent) => {
-          const last = intent.kind !== "arrange";
-          let sent = false;
-          const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last; });
-          // Only this browser can ever say who was paid. A full or blocked store never stops the payment.
-          if (intent.kind === "send") req.proved = async ({ payment }) => {
-            await import("@/lib/stellarPrivate/activityRead").then((a) => a.keepPaid(o.keys, payment!, intent.tag.trim())).catch(() => {});
-          };
-          return flow.execute(req, null);
-        },
-      };
-      const hash = await moves.makeMove(engine, what, (n) => { ready = 3 * n; step(ready); });
-      return { hash };
-    });
+    if (!o) return null;
+    const done = await run<StellarDone>(kind, [PROOF, "Sending privately", WAIT], (step, name) => moving(o, make, step, name));
     void read(o).catch(() => {});
     return done;
-  }, [open, vault, asset, feeBps, run, request, read]);
+  }, [open, moving, run, read]);
 
   const pay = useCallback((tag: string, amount: bigint) => move("pay", () => ({ kind: "pay", tag, amount })), [move]);
   const cashOut = useCallback((to: string, amount: bigint) => move("cashout", (bps) => ({ kind: "cash", to, amount, feeBps: bps })), [move]);
@@ -653,6 +701,116 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     void read(o).catch(() => {});
     return done;
   }, [open, run, request, read]);
+
+  const readClaim = useCallback(async (secret: Uint8Array) => {
+    const [[flow], c] = await Promise.all([parts(), import("@/lib/stellarPrivate/claim")]);
+    const link = c.linkAccount(secret, vault!);
+    // With no account open, the link can only go out, so what that costs is read with it.
+    if (!open) setFeeBps(await flow.cashOutFeeBps(vault!));
+    // Read with the open account's own copy of the vault's history when there is one.
+    return c.readHolding(link, await flow.vaultHistory(open?.keys ?? link), asset);
+  }, [open, vault, asset]);
+
+  /** Empty a link: into `o`, or out to `to`. One move for each payment in it, almost always one. */
+  const empty = useCallback(async (secret: Uint8Array, o: Open | null, to: string | null, step: Step, name: (steps: string[]) => void, proved?: (move: Proven) => Promise<void>): Promise<StellarClaimed> => {
+    const [[flow], c, { WalletError }] = await Promise.all([parts(), import("@/lib/stellarPrivate/claim"), import("@/lib/stellarWallet")]);
+    const link = c.linkAccount(secret, vault!);
+    const by = o ?? { keys: link, stop: new AbortController() };
+    const h = await c.readHolding(link, await flow.vaultHistory(by.keys, by.stop.signal), asset, by.stop.signal);
+    const said = c.holdingMessage(h);
+    if (said) throw new WalletError(said);
+    const words = [PROOF, to ? "Cashing out" : "Claiming privately", WAIT];
+    name(h.notes.flatMap(() => words));
+    let hash: string | null = null, amount = 0n;
+    for (const [i, note] of h.notes.entries()) {
+      let sent = false;
+      const what = { symbol: SYMBOL, amount: note.amount, commitment: note.commitment };
+      const fee = to ? (feeBps ?? (await flow.cashOutFeeBps(vault!))) : 0;
+      const req = await request(by, to ? { kind: "cash", ...what, to, feeBps: fee, fromLink: true } : { kind: "claim", ...what, link }, (label) => step(3 * i + phaseOf(label), undefined, sent), () => { sent = true; });
+      req.proved = proved;
+      hash = await flow.execute(req, null);
+      amount += note.amount - flow.cashOutFee(note.amount, fee);
+    }
+    return { amount, hash };
+  }, [vault, asset, feeBps, request]);
+
+  const claim = useCallback(async (secret: Uint8Array) => {
+    const o = open;
+    if (!o) return null;
+    const done = await run("claim", [PROOF, "Claiming privately", WAIT], (step, name) => empty(secret, o, null, step, name));
+    void read(o).catch(() => {});
+    return done;
+  }, [open, run, empty, read]);
+  const claimOut = useCallback((secret: Uint8Array, to: string) => run("claim", [PROOF, "Cashing out", WAIT], (step, name) => empty(secret, null, to, step, name)), [run, empty]);
+
+  const links = useMemo<StellarLinksEngine | null>(() => {
+    const o = open;
+    if (!o || !vault) return null;
+    const load = () => Promise.all([import("@/lib/stellarPrivate/claim"), import("@/lib/stellarPrivate/sentLinks").then(async (s) => ({ ...s, store: await s.sentLinksStore(o.keys) })), parts().then(([flow]) => flow)]);
+    /** One payer at a time across tabs, as payroll is. */
+    const paying = async (l: () => Promise<SentLink>) => {
+      const done = await run("link", [PROOF, "Sending privately", WAIT], async (step, name) => {
+        const [c, { store }] = await load();
+        const [{ oneTab }, { WalletError }] = await Promise.all([import("@/lib/stellarPrivate/payrollStore"), import("@/lib/stellarWallet")]);
+        let made: SentLink | null = null;
+        const ran = await oneTab(o.keys, async () => {
+          made = await c.payLink(store, await l(), vault, (tag, amount, proved) => moving(o, () => ({ kind: "pay", tag, amount }), step, name, proved));
+        });
+        if (!ran) throw new WalletError("Payroll or another link is paying in another tab. Finish it there first.");
+        return made as SentLink | null;
+      });
+      void read(o).catch(() => {});
+      return done;
+    };
+    return {
+      make: (what) => paying(async () => (await load())[0].newLink(vault, what)),
+      finish: (l) => paying(async () => {
+        const [c, { store }, flow] = await load();
+        const now = (await store.load()).find((x) => x.id === l.id) ?? l;
+        const at = c.standing(now, vault, await flow.vaultHistory(o.keys, o.stop.signal), Date.now()).at;
+        if (at === "not paid") return now;
+        const { WalletError } = await import("@/lib/stellarWallet");
+        throw new WalletError(at === "checking" ? "The last payment may still land. Look again in a few minutes." : "This link was paid after all. Nothing was sent now.");
+      }),
+      list: async () => {
+        const [c, { store }, flow] = await load();
+        const all = await store.load();
+        // A used link stays used, so a list of only those reads nothing.
+        const history = all.some((l) => l.state !== "used") ? await flow.vaultHistory(o.keys, o.stop.signal).catch(() => null) : null;
+        const out: StellarLinkRow[] = [];
+        for (const l of all) {
+          if (l.state === "used" || !history) {
+            out.push({ link: l, at: l.state === "used" ? "used" : "unknown" });
+            continue;
+          }
+          const { at } = c.standing(l, vault, history, Date.now());
+          const link = c.settledLink(l, at, history);
+          if (link !== l) await store.edit(l.id, (x) => c.settledLink(x, at, history)).catch(() => {});
+          out.push({ link, at });
+        }
+        return out;
+      },
+      takeBack: async (l) => {
+        const done = await run("link", [PROOF, "Taking it back", WAIT], async (step, name) => {
+          const [, s] = await load();
+          const back = await empty(s.secretOf(l), o, null, step, (steps) => name(steps.map((x) => (x === "Claiming privately" ? "Taking it back" : x))),
+            ({ payment }) => s.store.edit(l.id, (x) => ({ ...x, back: String(payment) })).catch(() => {}));
+          await s.store.edit(l.id, (x) => ({ ...x, state: "used", takenBack: true })).catch(() => {});
+          return back;
+        });
+        void read(o).catch(() => {});
+        return done;
+      },
+      remove: async (l) => {
+        const [[c, { store }, flow], { oneTab }] = await Promise.all([load(), import("@/lib/stellarPrivate/payrollStore")]);
+        // Never while another tab may be paying it, and never one that was paid.
+        await oneTab(o.keys, async () => {
+          const now = (await store.load()).find((x) => x.id === l.id);
+          if (now && c.standing(now, vault, await flow.vaultHistory(o.keys, o.stop.signal), Date.now()).at === "not paid") await store.remove(l.id);
+        });
+      },
+    };
+  }, [open, vault, run, read, moving, empty]);
 
   const known = useMemo<StellarCtx["known"]>(() => {
     const o = open;
@@ -732,10 +890,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
       tag: open?.keys.tag ?? null,
       privateBalance: view ? total(lists.notes) : null,
       gloamFunding: Boolean(session),
-      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, sentTo, payroll, close,
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, close,
     };
   }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, lists, owner, gloam, main, open, session,
-    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, known, sentTo, payroll, close]);
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, adds, lastAdd, dismissAdd, pay, cashOut, accept, readClaim, claim, claimOut, links, known, sentTo, payroll, close]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

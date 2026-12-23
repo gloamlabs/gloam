@@ -12,7 +12,7 @@ import { ensureActive } from "./scanBudget";
 import { selectNotes } from "./selection";
 import { HistoryChanged, historyReader, type History } from "./history";
 import { recipient, type Keys } from "./keys";
-import { makeNote, type Note } from "./note";
+import { makeNote } from "./note";
 import { vaultCalls, type VaultMethod, type VaultOp } from "./ops";
 import { poseidon3 } from "./poseidon";
 import { ChainRejected, confirmOnce } from "./confirmation";
@@ -38,8 +38,12 @@ export type SymbolName = StellarSymbol;
 export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "send"; symbol: SymbolName; amount: bigint; tag: string; inputs: 1 | 2 } |
   /** `to`: who is paid (the backup's own account when left out). `feeBps`: the vault fee the person was shown. */
-  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint; to?: string; feeBps?: number } |
+  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint; to?: string; feeBps?: number;
+    /** The account is a claim link's (claim.ts), whose payment goes straight out: it has nothing else to spend. */
+    fromLink?: boolean } |
   { kind: "secure"; symbol: SymbolName; commitment: bigint; amount: bigint } |
+  /** A payment `link` holds, a claim link's one-time account (claim.ts), into a note only this account can make. */
+  { kind: "claim"; symbol: SymbolName; commitment: bigint; amount: bigint; link: Keys } |
   /** Two of this account's notes into one of its own, or one into `amount` and the rest: what a payment or a
    *  cash out needs first when no note fits. Nobody is paid. */
   { kind: "arrange"; symbol: SymbolName; amount: bigint; inputs: 1 | 2 };
@@ -251,17 +255,19 @@ export async function execute(request: Request, sign: SignTrust | null) {
     return submit(request, sign, from, "shield", [addr(from), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
   progress("Creating and checking a proof on this device…");
-  const view = await viewFor(keys, history, signal);
+  const claiming = intent.kind === "claim";
+  const view = await viewFor(claiming ? intent.link : keys, history, signal);
   const available = view.notes.filter(n => n.asset === asset);
   // A received payment that is not yet secured can be secured, or cashed out whole to the
   // backup's own account (which also makes it final). It is never used to pay someone else, and
   // a private account always secures it first: a cash out to any address can't show whose it was.
   const incoming = view.incoming.filter(n => n.asset === asset);
-  const selected = intent.kind === "cash" || intent.kind === "secure"
-    ? (intent.kind === "secure" ? incoming : own ? available : [...available, ...incoming]).filter(n => n.commitment === intent.commitment && n.amount === amount)
+  const selected = intent.kind === "cash" || intent.kind === "secure" || claiming
+    ? (intent.kind === "secure" ? incoming : own && !claiming && !(intent.kind === "cash" && intent.fromLink) ? available : [...available, ...incoming]).filter(n => n.commitment === intent.commitment && n.amount === amount)
     : selectNotes(available, asset, amount);
   if (!selected.length || selected.length !== (intent.kind === "send" || intent.kind === "arrange" ? intent.inputs : 1))
     throw new WalletError(intent.kind === "secure" ? "This payment changed. Refresh to see whether it is still open."
+      : claiming ? LINK_USED
       : "Available notes changed. Refresh and review the payment again.");
   const inputs = selected.map(note => ({ note, path: history.tree.path(note.index!) }));
   const { note, path } = inputs[0]!;
@@ -274,7 +280,8 @@ export async function execute(request: Request, sign: SignTrust | null) {
   }
   // A received payment moves into the note only this backup can spend (keys.secured), with zero
   // change, sealed back to this backup. Its payer can take it back until this lands.
-  const securing = intent.kind === "secure";
+  // A claim is the same move, for a payment made to a link's account instead of this one.
+  const securing = intent.kind === "secure" || claiming;
   const tag = intent.kind === "send" ? intent.tag.trim() : keys.tag;
   if (intent.kind === "send") {
     recipient(tag, vault);
@@ -292,8 +299,11 @@ export async function execute(request: Request, sign: SignTrust | null) {
     return settled(request, sign, { ...two, proof });
   }
   const { proof } = await prover.transfer({ root, input: note, path, payment, change, memo });
-  return settled(request, sign, { kind: "transfer", ...rest, nullifiers: [note.nullifier], proof }, securing ? { fresh: payment, received: note } : undefined);
+  return settled(request, sign, { kind: "transfer", ...rest, nullifiers: [note.nullifier], proof }, securing ? { gone: claiming ? LINK_USED : TAKEN_BACK } : undefined);
 }
+
+/** The vault's whole history, as `keys` reads it: what a claim link's account is read from (claim.ts). */
+export const vaultHistory = (keys: Keys, signal?: AbortSignal): Promise<History> => snapshot(keys, signal);
 
 /**
  * What became of a payment proven earlier, by the vault's own history: it landed, it never can
@@ -305,13 +315,16 @@ export async function fate(keys: Keys, move: { payment: bigint; nullifiers: read
   return move.nullifiers.some(n => history.spent.has(n)) ? "never" : "open";
 }
 
+const TAKEN_BACK = "The sender took this payment back before it was secured. Nothing was received.";
+const LINK_USED = "This link was used before yours got there. Nothing was moved.";
+
 /** How long a move whose answer was lost is looked for in the vault's history. */
 const LOOK_MS = 90_000;
 
 // A move whose answer was lost, or that failed, may still have landed: the vault's history says.
 // Its notes are spent and its own outputs are there: it landed (null when its transaction isn't
 // known). Spent by something else: it can never land. Still unspent at the end: say what happened.
-async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { fresh: Note; received: Note }): Promise<string | null> {
+async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { gone: string }): Promise<string | null> {
   const { keys, signal, progress } = request;
   if (keys.address === null) await request.proved?.({ payment: op.kind === "unshield" ? null : op.payment, nullifiers: op.nullifiers });
   try {
@@ -328,7 +341,7 @@ async function settled(request: Request, sign: SignTrust | null, op: VaultOp, se
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
           : history.events.some(e => e.leaves[0] === op.payment && e.leaves[1] === op.change);
         if (ours) return null;
-        if (securing) throw new WalletError("The sender took this payment back before it was secured. Nothing was received.");
+        if (securing) throw new WalletError(securing.gone);
         throw new WalletError("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
       }
       if (Date.now() >= until || signal.aborted) throw err;

@@ -41,7 +41,8 @@ export function usePrivate({ address, funds, session, sign, refresh }: PrivatePr
   const [symbol, setSymbol] = useState<SymbolName>("XLM");
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
-  const [review, setReview] = useState<Intent | null>(null);
+  // This older kind of account makes no claim links.
+  const [review, setReview] = useState<Exclude<Intent, { kind: "claim" }> | null>(null);
   const lock = useRef<AbortController | null>(null);
   const pendingKey = (vault: StellarVault) => "stellar.testnet.pending/" + vault.contract + "/" + address;
   const key = pendingKey(keys?.vault ?? TEST_VAULT);

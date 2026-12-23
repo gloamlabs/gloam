@@ -35,6 +35,8 @@ export function book(vault: StellarVault, asset: string) {
     pay: (keys: Keys, input: Note, amount: bigint, tag: string) => settle(keys, input, makeNote(amount, asset), tag, input.amount - amount),
     /** `keys` accepts a payment it was sent. */
     accept: (keys: Keys, note: Note) => settle(keys, note, keys.secured(note), keys.tag, 0n, note.nullifier).payment,
+    /** `keys` claims what a claim link's account holds (flow.ts "claim"): the same move as accepting it. */
+    claim: (keys: Keys, note: Note) => settle(keys, note, keys.secured(note), keys.tag, 0n, note.nullifier).payment,
     /** Someone who holds the note's secret spends it: a payer taking a payment back. */
     takeBack: (note: Note) => void spent.add(note.nullifier),
     cashOut(note: Note, to: string, fee = 0n) {

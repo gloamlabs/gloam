@@ -43,7 +43,7 @@ async function linksFor(r: StellarRequest): Promise<Links> {
 }
 
 /** Copy the link, or share it where the phone can. */
-function LinkButtons({ url, text }: { url: string; text: string }) {
+export function LinkButtons({ url, text, quiet = false }: { url: string; text: string; /** One of several in a list. */ quiet?: boolean }) {
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const onCopy = async () => {
@@ -58,7 +58,7 @@ function LinkButtons({ url, text }: { url: string; text: string }) {
   return (
     <>
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={() => void onCopy()} className="btn btn-ink btn-sm h-10" aria-live="polite">
+        <button type="button" onClick={() => void onCopy()} className={`btn ${quiet ? "btn-ghost" : "btn-ink"} btn-sm h-10`} aria-live="polite">
           {copy === "copied" ? "Copied" : "Copy link"}
         </button>
         {canShare && (

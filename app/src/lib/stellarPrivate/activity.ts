@@ -52,8 +52,10 @@ export type ActivityItem = {
   tx: string | null;
   /** The other side, or null when nothing on this device says. */
   party: string | null;
-  /** The name a payroll list gave them. */
+  /** The name a payroll list gave them, or a claim link's. */
   name: string | null;
+  /** Paid as a claim link (who claimed it isn't known, even here), or one of this account's own taken back. */
+  link: boolean;
 };
 
 type Row = Pick<Activity, "label" | "ledger" | "amount" | "status" | "record" | "party">;
@@ -66,6 +68,8 @@ export type Known = {
   paid: readonly PaidRecord[];
   /** Payroll's rows that were paid: who, how much, and the transaction. */
   payroll: readonly { name: string; address: string; amount: string; hash?: string }[];
+  /** Claim links sent from here: the names they were given, by the vault record of the payment into them, and of the move that took one back. */
+  links: ReadonlyMap<string, string>;
 };
 
 const KIND: Record<Activity["label"], ActivityKind> = { Shielded: "added", Received: "received", Sent: "paid", "Cashed out": "cashedOut" };
@@ -81,7 +85,9 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
     const kind = KIND[r.label];
     let party = r.party ?? null;
     let name: string | null = null;
-    if (kind === "paid" && id) {
+    const link = (kind === "paid" || kind === "received") && id !== null && known!.links.has(id);
+    if (link) name = known!.links.get(id!) || null;
+    else if (kind === "paid" && id) {
       party = paid.get(id) ?? null;
       // One transaction may pay several people: the amount has to match too, and only one of them.
       const team = time ? known!.payroll.filter((p) => p.hash === time.tx && p.amount === r.amount.toString()) : [];
@@ -100,6 +106,7 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
       tx: time?.tx ?? null,
       party,
       name,
+      link,
     };
   });
 }

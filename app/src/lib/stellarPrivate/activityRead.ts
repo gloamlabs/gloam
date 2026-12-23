@@ -4,17 +4,20 @@ import { paidStore, rowKey, type Known } from "./activity";
 import type { Activity, Keys } from "./keys";
 import { ledgerClock } from "./ledgerTime";
 import { stellarPayrollStore } from "./payrollStore";
+import { sentLinksStore } from "./sentLinks";
 import { activityId, recordTimes, timeOf } from "./recordTimes";
 
 export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: AbortSignal): Promise<Known> {
   const ids = new Map(rows.filter((r) => r.record).map((r) => [rowKey(r), activityId(r.record!)]));
-  const [times, day, paid, runs] = await Promise.all([
+  const [times, day, paid, runs, links] = await Promise.all([
     recordTimes(keys.vault, signal).catch(() => null),
     ledgerClock(keys.vault).catch(() => null),
     paidStore(keys).then((s) => s.load()).catch(() => []),
     stellarPayrollStore(keys).then((s) => s.load()).catch(() => []),
+    sentLinksStore(keys).then((s) => s.load()).catch(() => []),
   ]);
-  return { ids, time: times && ((id) => timeOf(times, id)), day, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")) };
+  return { ids, time: times && ((id) => timeOf(times, id)), day, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")),
+    links: new Map(links.flatMap((l) => [...l.tries.map((t) => t.payment), ...(l.back ? [l.back] : [])].map((p) => [activityId([1, BigInt(p)]), l.name] as const))) };
 }
 
 /**

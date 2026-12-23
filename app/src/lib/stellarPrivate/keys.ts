@@ -199,6 +199,8 @@ function keysFor({ vault, seed, who, address, legacy }: {
           && event.nullifiers[0] === s && opened.note.secret === securedSecret(s)) {
         add(opened.note, index);
         ours.add(s);
+        // A payment made to a claim link's own account (claim.ts): this is where it reached this one.
+        if (!owned.has(s)) activity.push({ label: "Received", ledger: event.ledger, asset: opened.note.asset, amount: opened.note.amount, status: "final", record: [1, commitment] });
         continue;
       }
       // A sender can recognize the change commitment even for exact payments.

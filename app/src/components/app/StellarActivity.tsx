@@ -37,10 +37,13 @@ const STATUS = { open: "Waiting for you to accept", final: "Accepted", "taken ba
 const who = (a: string) => (a.startsWith("G") ? shortStellar(a) : `...${a.slice(-8)}`);
 export const activityWhen = (i: Pick<ActivityItem, "at" | "exact">) => (i.at === null ? null : i.exact ? activityTime(i.at) : activityDay(i.at));
 
+/** A claim link this account paid, or took back. */
+const linkWords = (i: Pick<ActivityItem, "kind" | "name">) => `${i.name ? `Claim link for ${i.name}` : "Claim link"}${i.kind === "received" ? ", taken back" : ""}`;
+
 /** The line under a row's title. */
 export function activityLine(i: ActivityItem): string {
   const other = i.name ?? (i.party ? who(i.party) : null);
-  const side = i.kind === "received" ? (i.status === "final" ? null : STATUS[i.status ?? "open"]) : other && `${i.kind === "added" ? "From" : "To"} ${other}`;
+  const side = i.link ? linkWords(i) : i.kind === "received" ? (i.status === "final" ? null : STATUS[i.status ?? "open"]) : other && `${i.kind === "added" ? "From" : "To"} ${other}`;
   return [side, activityWhen(i)].filter(Boolean).join(" · ");
 }
 
@@ -191,7 +194,9 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
       <dl className="mt-5 divide-y divide-line border-y border-line">
         {item.status && <Part name="Status">{STATUS[item.status]}</Part>}
         {when && <Part name="When">{when}</Part>}
-        {item.kind === "received" ? (
+        {item.link ? (
+          <Part name={item.kind === "received" ? "From" : "To"}>{linkWords(item)}</Part>
+        ) : item.kind === "received" ? (
           <Part name="From">
             <span className="text-mute">Private, even to you</span>
           </Part>
@@ -226,7 +231,9 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
       </dl>
       {item.kind === "paid" && read && (
         <p className="mt-4 text-[13px] leading-relaxed text-mute">
-          {party
+          {item.link
+            ? "Whoever has the link can claim it. Your links are in Pay, under As a claim link."
+            : party
             ? "Who you paid is kept in this browser only. Stellar doesn't show it."
             : "Stellar doesn't show who was paid. Only the browser that sent it keeps that."}
         </p>

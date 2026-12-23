@@ -15,6 +15,7 @@ import { BalanceActions, HeroFigure, LockIcon } from "./PortfolioView";
 import { useStellar } from "./StellarAccount";
 import { StellarActivity } from "./StellarActivity";
 import { StellarLastAdd } from "./StellarLastAdd";
+import { StellarClaimWaiting } from "./StellarLinks";
 import { StellarError, StellarGate, StellarPrivacyNote, stellarAmount } from "./StellarParts";
 import { StellarIncoming, StellarTag } from "./StellarVault";
 
@@ -22,7 +23,7 @@ export function StellarPortfolioView() {
   const st = useStellar();
   const [hidden] = useHideAmounts();
   if (!st) return null;
-  if (!st.tag) return <StellarGate />;
+  if (!st.tag) return <StellarGate lead={<StellarClaimWaiting />} />;
   const { privateBalance } = st;
   const hasPrivate = (privateBalance ?? 0n) > 0n;
   const refreshing = st.task?.kind === "refresh";
@@ -40,6 +41,7 @@ export function StellarPortfolioView() {
 
   return (
     <div className="space-y-5">
+      <StellarClaimWaiting />
       <StellarLastAdd />
       <StellarIncoming />
       <section className="gl-card relative overflow-hidden">

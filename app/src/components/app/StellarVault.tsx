@@ -29,6 +29,7 @@ import { StellarActionButton, StellarError, StellarGate, StellarPaused, StellarP
 import { StellarLastAdd } from "./StellarLastAdd";
 import { StellarQr } from "./StellarQr";
 import { StellarAddressQr, StellarRequestBanner, StellarRequestCard, StellarRequestLead, useStellarRequestInHash } from "./StellarRequests";
+import { StellarClaimCard, StellarClaimLead, StellarClaimWaiting, StellarPayOrLink, useStellarClaimInTab, useStellarClaimWaiting } from "./StellarLinks";
 import { SuccessModal } from "./SuccessModal";
 import { PayReasonAsk } from "./PayReasonAsk";
 import { TokenLogo } from "./TokenLogo";
@@ -75,6 +76,7 @@ export function StellarVaultHome({ missing }: { missing?: string | null }) {
         </p>
       )}
       <QuickRow actions={STELLAR_VAULT_ACTIONS} blockedFor={blockedFor} />
+      <StellarClaimWaiting />
 
       {!tag ? (
         <StellarGate />
@@ -145,12 +147,32 @@ export function StellarVaultHome({ missing }: { missing?: string | null }) {
 export function StellarVaultPanel({ id, onReceive }: { id: VaultActionId; onReceive: () => void }) {
   const st = useStellar();
   const request = useStellarRequestInHash();
+  // A claim link in the address bar (#xlm=...), or the one this tab kept when the bar lost it.
+  const link = useStellarClaimInTab();
+  // It opened Receive: only that payment, until the rest is asked for.
+  const [rest, setRest] = useState(false);
+  useStellarClaimWaiting(id === "receive" && Boolean(link) && Boolean(st?.relay?.on && st.relay.funded));
   if (!st) return null;
-  if (!st.tag) return <StellarGate lead={id === "pay" && request?.request ? <StellarRequestLead request={request.request} /> : undefined} />;
+  if (!st.tag) {
+    const lead = id === "receive" && link ? <StellarClaimLead key={link.body} link={link} /> : id === "pay" && request?.request ? <StellarRequestLead request={request.request} /> : undefined;
+    return <StellarGate lead={lead} />;
+  }
   if (id === "shield") return <AddView />;
-  if (id === "pay") return <SpendView kind="pay" onReceive={onReceive} fromUrl={request} />;
+  if (id === "pay") return <StellarPayOrLink spend={<SpendView kind="pay" onReceive={onReceive} fromUrl={request} />} />;
   if (id === "cashout") return <SpendView kind="cashout" onReceive={onReceive} />;
-  if (id === "receive") return <ReceiveView />;
+  if (id === "receive")
+    return link && !rest ? (
+      <div className="max-w-[720px] space-y-6">
+        <StellarClaimCard key={link.body} link={link} />
+        <div className="text-center">
+          <button type="button" onClick={() => setRest(true)} className="btn btn-quiet btn-sm text-mute">
+            More options
+          </button>
+        </div>
+      </div>
+    ) : (
+      <ReceiveView />
+    );
   return null;
 }
 
@@ -376,7 +398,7 @@ async function outProblem(to: string): Promise<string | null> {
 }
 
 /** Where it goes, checked a moment after typing stops. */
-function useDestination(kind: "pay" | "cashout", to: string, own: string | null) {
+export function useDestination(kind: "pay" | "cashout", to: string, own: string | null) {
   const [read, setRead] = useState<{ to: string; problem: string | null }>({ to: "", problem: null });
   useEffect(() => {
     if (!to) return;
@@ -395,7 +417,7 @@ function useDestination(kind: "pay" | "cashout", to: string, own: string | null)
   return { ok: Boolean(to) && known && !read.problem, problem: to && known ? read.problem : null, checking: Boolean(to) && !known };
 }
 
-function AddressField({ kind, value, onChange, problem, disabled }: { kind: "pay" | "cashout"; value: string; onChange: (v: string) => void; problem: string | null; disabled: boolean }) {
+export function AddressField({ kind, value, onChange, problem, disabled }: { kind: "pay" | "cashout"; value: string; onChange: (v: string) => void; problem: string | null; disabled: boolean }) {
   const id = useId();
   const pay = kind === "pay";
   return (
