@@ -1,7 +1,8 @@
 import { Server } from "@stellar/stellar-sdk/rpc";
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { cacheGetJson, cacheSetJson } from "@/lib/tractionStore";
+import { answerSoon } from "@/lib/stellarPrivate/answerSoon";
 import { currentVault, stellarOn, type StellarVault } from "@/lib/stellarPrivate/deployment";
 import { stellarUpstream } from "@/lib/stellarPrivate/relayServer";
 import { advanceTimes, emptyTimes, mergeTimes, timesValid, type TimesState } from "@/lib/stellarPrivate/timesServer";
@@ -39,7 +40,9 @@ export async function GET(req: NextRequest) {
     kept.last = Date.now();
     kept.pending = update(vault, kept).finally(() => { kept.pending = undefined; });
   }
-  try { await kept.pending; } catch { /* what was read before still helps */ }
+  const refresh = kept.pending;
+  if (refresh) after(() => refresh.catch(() => {}));
+  await answerSoon(refresh, () => Boolean(kept.state?.rows.length));
   if (!kept.state?.rows.length) return new Response(null, { status: 503, headers: { ...headers, "Retry-After": "10" } });
   return Response.json({ vault: vault.contract, rows: kept.state.rows }, { headers: { "Cache-Control": "public, max-age=0, s-maxage=5" } });
 }

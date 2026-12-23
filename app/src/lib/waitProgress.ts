@@ -16,8 +16,11 @@ export type WaitShape = { steps: string[]; at: number; detail?: string; sent?: b
 export function shortStep(task: WaitShape): string {
   const step = task.steps[task.at] ?? "";
   // Taking a payment in is never "Sent", though the relay sends it.
-  if (/^Accepting/.test(step)) return "Accepting";
+  const taking = /^(Accepting|Claiming|Taking it back)/.exec(step);
+  if (taking) return taking[1]!;
   if (task.sent) return "Sent";
+  // Handed to Stellar by the person's own wallet: past getting ready.
+  if (/^Waiting for Stellar/.test(step)) return "Confirming";
   const detail = task.detail ?? "";
   if (/^It didn't reach/.test(detail)) return "Confirm again";
   if (/^(Confirm|Sign)\b/.test(step)) return step.length <= 32 ? step : "Confirm in your wallet";

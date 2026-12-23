@@ -219,6 +219,9 @@ type Step = (at: number, detail?: string, sent?: boolean) => void;
 
 const PROOF = "Making the proof on this device";
 const WAIT = "Waiting for Stellar";
+const CLAIMING = [PROOF, "Claiming privately", "Claiming on Stellar"];
+/** The same steps when a sender takes a link back. */
+const asBack = (step: string) => step.replace(/^Claiming/, "Taking it back");
 /** Which of a move's own three steps the engine's words are about (lib/stellarPrivate/flow progress). */
 function phaseOf(label: string): 0 | 1 | 2 {
   if (/^Waiting|went through/.test(label)) return 2;
@@ -734,7 +737,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
     const h = await c.readHolding(link, await flow.vaultHistory(by.keys, by.stop.signal), asset, by.stop.signal);
     const said = c.holdingMessage(h);
     if (said) throw new WalletError(said);
-    const words = [PROOF, to ? "Cashing out" : "Claiming privately", WAIT];
+    const words = to ? [PROOF, "Cashing out", WAIT] : CLAIMING;
     name(h.notes.flatMap(() => words));
     let hash: string | null = null, amount = 0n;
     for (const [i, note] of h.notes.entries()) {
@@ -752,7 +755,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const claim = useCallback(async (secret: Uint8Array) => {
     const o = open;
     if (!o) return null;
-    const done = await run("claim", [PROOF, "Claiming privately", WAIT], (step, name) => empty(secret, o, null, step, name));
+    const done = await run("claim", CLAIMING, (step, name) => empty(secret, o, null, step, name));
     void read(o).catch(() => {});
     return done;
   }, [open, run, empty, read]);
@@ -812,9 +815,9 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
         return out;
       },
       takeBack: async (l) => {
-        const done = await run("link", [PROOF, "Taking it back", WAIT], async (step, name) => {
+        const done = await run("link", CLAIMING.map(asBack), async (step, name) => {
           const [, s] = await load();
-          const back = await empty(s.secretOf(l), o, null, step, (steps) => name(steps.map((x) => (x === "Claiming privately" ? "Taking it back" : x))),
+          const back = await empty(s.secretOf(l), o, null, step, (steps) => name(steps.map(asBack)),
             ({ payment }) => s.store.edit(l.id, (x) => ({ ...x, back: String(payment) })).catch(() => {}));
           await s.store.edit(l.id, (x) => ({ ...x, state: "used", takenBack: true })).catch(() => {});
           return back;

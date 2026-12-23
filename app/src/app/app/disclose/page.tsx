@@ -27,6 +27,9 @@ export default function DisclosePage() {
     <AppShell
       title="Prove"
       subtitle="Show the original amount of one note, a minimum you hold or a private transfer. Creating a proof does not post it onchain."
+      subtitleSolana="Show a private payment you received. Creating a proof does not post it onchain."
+      subtitleStarknet="Show the private payments between you and one account. Creating a proof does not post it onchain."
+      subtitleStellar="Show a minimum you hold, or a private payment you received. Creating a proof does not post it onchain."
       actions={
         <Link href="/verify" className="btn btn-ghost btn-sm">
           Check a proof
