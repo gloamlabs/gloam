@@ -7,7 +7,8 @@
  *  - the verdicts: a stale or stopped chain, a slow RPC, a vault or verifier
  *    with no answer, a verifier that takes an empty proof; the relay per
  *    network paused, out of gas, low on gas, waiting for gas, at its cap;
- *    Starknet's relay sending no moves (no fee set) as degraded; a
+ *    Starknet's relay sending no moves (no fee set) as degraded; Stellar's
+ *    relay and ledgers, listed only while the app lists Stellar; a
  *    check made per network failing on some or all; Glim's webhook; Turnkey
  *  - the parts: the networks people can see only (no hidden testnet), every
  *    group filled
@@ -228,6 +229,25 @@ assert.equal(checks.judgeStarknetProver({ ms: 80, httpStatus: 404, version: unde
 assert.equal(checks.judgeStarknetProver(null).status, "down");
 assert.ok(!checks.statusParts().some((p) => p.id.endsWith(":starknet")), "no Starknet rows while its flag is off");
 ok("Starknet");
+
+// Stellar (listed only while the app lists it): its relay as /api/stellar/relay says, and its latest ledger.
+const xlmRelay = (o: object) => ({ ok: true, networks: [{ network: "testnet", on: true, funded: true, low: false, balance: "9000000000", ...o }] });
+const xlm = (o: object, ms = 120) => checks.judgeStellarRelay(checks.stellarRelayApi(ms, xlmRelay(o), "testnet"));
+assert.deepEqual([xlm({}).status, xlm({}).detail], ["operational", "Gas 900 XLM"]);
+assert.equal(xlm({ on: false }).reason, "Paused.");
+assert.equal(xlm({ funded: false, low: true, balance: "20000000" }).reason, "Out of XLM for fees: paused until it is topped up.");
+assert.equal(xlm({ funded: false, balance: null }).reason, "Paused: it could not read its own balance.");
+assert.deepEqual([xlm({ low: true }).status, xlm({ low: true }).reason], ["degraded", "Low on XLM for fees."]);
+assert.equal(checks.judgeStellarRelay(checks.stellarRelayApi(9, xlmRelay({}), "mainnet")).status, "down", "a network the relay doesn't list is not up");
+assert.equal(checks.judgeStellarRelay(checks.stellarRelayApi(9, { ok: false }, "testnet")).status, "down");
+const health = (o: object, at = 1_798_054_580_000) => checks.judgeStarknetNetwork(checks.stellarHealth(80, 200, { result: { status: "healthy", latestLedger: 6406184, latestLedgerCloseTime: "1798054578", ...o } }, at), "ledger");
+assert.deepEqual([health({}).status, health({}).detail], ["operational", "Latest ledger 2 s ago"]);
+assert.equal(health({}, 1_798_054_678_000).reason, "Ledgers are slow.");
+assert.equal(health({}, 1_798_055_578_000).reason, "No new ledger for over five minutes.");
+assert.equal(health({ status: "unhealthy" }).status, "down");
+assert.equal(checks.judgeStarknetNetwork(checks.stellarHealth(80, 200, { error: { code: -32601 } }), "ledger").status, "down");
+assert.ok(!checks.statusParts().some((p) => p.id.endsWith(":stellar")), "no Stellar rows while the app doesn't list it");
+ok("Stellar");
 
 // ---------------------------------------------------------------- parts
 

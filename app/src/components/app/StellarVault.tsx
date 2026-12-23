@@ -217,7 +217,13 @@ function AddView() {
         : `One deposit is at most ${stellarAmount(maxAdd)} ${symbol}`;
   const problem = short ?? over;
   const stop = st.adds.length && !working ? "Checking your last add" : !amount.trim() || !value ? "Enter an amount" : problem;
+  // Add funds' daily totals (lib/funnel), as on every other network.
+  const cameEmpty = wallet === 0n && !working;
+  const [added, setAdded] = useState(false);
   useEffect(() => countAdd("add_opened", TESTNET), []);
+  useEffect(() => {
+    if (cameEmpty && !added) countAdd("add_empty", TESTNET);
+  }, [cameEmpty, added]);
 
   return (
     <div className="max-w-[720px]">
@@ -256,6 +262,7 @@ function AddView() {
                   void st.add(value!).then((hash) => {
                     if (!hash) return;
                     countAdd("add_done", TESTNET);
+                    setAdded(true);
                     setAmount("");
                     show({ title: "Added privately", body: "It's in your private balance now.", amount: value!, hash });
                   });
