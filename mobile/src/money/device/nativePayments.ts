@@ -132,6 +132,10 @@ export function nativePayments(c: Channel, ports: NativePorts) {
       const details = review(recipient, units);
       const { notes } = await readMirror(c, ports);
       const { net, client, engine } = ports;
+      // readMirror already checked commitment and spent state at a pinned
+      // block. Only that snapshot may supply inputs for this one plan.
+      const available = new Set(notes.map(n => n.id));
+      let approved = false;
       const prepared = await planPrivateSend({
         notes,
         net,
@@ -141,17 +145,22 @@ export function nativePayments(c: Channel, ports: NativePorts) {
         owner: owner as Address,
         client,
         engine,
-        spent: async (_, candidates) => {
-          const current = new Set((await readMirror(c, ports)).notes.map((n) => n.id));
-          return new Set(candidates.filter((n) => !current.has(n.id)).map((n) => n.id));
+        spent: async (_, candidates) => new Set(candidates.filter(n => !available.has(n.id)).map(n => n.id)),
+        confirmPrepared: async parts => {
+          if (!parts.length || parts.some(p => p.payee.tag !== recipient || !available.has(p.spends.id)) ||
+              parts.reduce((sum, p) => sum + p.amountWei, 0n) !== BigInt(units))
+            throw Error('Review the payment again');
+          await approve(details);
+          approved = true;
         },
       });
-      if (!prepared.dryRun.ok || prepared.payee.tag !== recipient || prepared.amountWei !== BigInt(units))
+      if (!approved || !prepared.dryRun.ok || prepared.payee.tag !== recipient || prepared.amountWei !== BigInt(units))
         throw Error('Review the payment again');
       const plan: MultiSendPlan = isMultiSend(prepared)
         ? prepared
         : { ...prepared, runId: hex(randomBytes(16)), parts: [prepared] };
-      await approve(details);
+      c.check();
+      requestId(details);
       const current = await readMirror(c, ports);
       if (!plan.parts.every((p) => current.notes.some((n) => n.id === p.spends.id)))
         throw Error('Balance changed');

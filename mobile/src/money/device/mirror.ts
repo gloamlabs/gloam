@@ -60,7 +60,7 @@ export async function inspectTestNotes(c: VaultSession, reader: VaultReader, raw
   const ids = new Set<string>();
   const nullifiers = new Set<string>();
   const notes: PhoneNote[] = [];
-  for (const n of raw) {
+  async function inspect(n: BackupNote) {
     c.check();
     const id = n.commitment.toLowerCase();
     if (
@@ -91,23 +91,28 @@ export async function inspectTestNotes(c: VaultSession, reader: VaultReader, raw
       throw Error('Shared note does not match');
     if (nullifiers.has(made.nullifier.toLowerCase())) throw Error('Repeated shared input');
     nullifiers.add(made.nullifier.toLowerCase());
-    if (n.amountWei === '0') continue;
+    if (n.amountWei === '0') return;
+    c.check();
     const read = { address: pool, abi: observeAbi, blockNumber: block.number } as const;
     const [seen, spent] = await Promise.all([
       client.readContract({ ...read, functionName: 'commitmentSeen', args: [made.commitment] }),
       client.readContract({ ...read, functionName: 'spent', args: [made.nullifier] }),
     ]);
     if (!seen && !n.sweepPending) throw Error('Unconfirmed shared note');
-    if (!seen || spent) continue;
-    notes.push(
-      keepNote(
-        { ...made, secret: n.secret as Hex, asset: usdc, amountWei: n.amountWei },
-        net,
-        'device-' + id,
-        c.pair.owner as Address,
-        n.createdAt,
-      ),
+    if (!seen || spent) return;
+    return keepNote(
+      { ...made, secret: n.secret as Hex, asset: usdc, amountWei: n.amountWei },
+      net,
+      'device-' + id,
+      c.pair.owner as Address,
+      n.createdAt,
     );
+  }
+  // Up to eight calls in flight. Retain input order and reject the whole
+  // snapshot on any bad note or reorg, even across batches.
+  for (let i = 0; i < raw.length; i += 4) {
+    const batch = await Promise.all(raw.slice(i, i + 4).map(inspect));
+    for (const note of batch) if (note) notes.push(note);
   }
   if ((await client.getBlock({ blockNumber: block.number })).hash !== block.hash)
     throw Error('Vault head changed');

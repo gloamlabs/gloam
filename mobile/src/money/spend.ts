@@ -371,7 +371,10 @@ export type SendPlan = {
   dryRun: DryRun;
 };
 
+type PreparedSend = Omit<SendPlan, 'dryRun'>;
 type SendInput = {
+  /** Only for an already reviewed native payment. Called once with every part. */
+  confirmPrepared?: (parts: readonly PreparedSend[]) => Promise<void>;
   notes: PhoneNote[];
   net: MoneyNetwork;
   token: MoneyToken;
@@ -404,9 +407,20 @@ async function prepareSend(p: SendInput) {
   return { plan, check: dryRun(client, p.net.pool, proof.relay) };
 }
 
+// The last read-only simulation is already running. Join it with the
+// user's local confirmation, never with a write, backup or broadcast.
+// A cancelled prompt must not leave an outstanding simulation on retry.
+async function finishCheck(check: Promise<DryRun>, parts: PreparedSend[], confirm?: SendInput['confirmPrepared']) {
+  if (!confirm) return check;
+  const [simulation, approval] = await Promise.allSettled([check, confirm(parts)]);
+  if (approval.status === 'rejected') throw approval.reason;
+  if (simulation.status === 'rejected') throw simulation.reason;
+  return simulation.value;
+}
+
 export async function planSend(p: SendInput): Promise<SendPlan> {
   const { plan, check } = await prepareSend(p);
-  return { ...plan, dryRun: await check };
+  return { ...plan, dryRun: await finishCheck(check, [plan], p.confirmPrepared) };
 }
 
 /** One proof at a time on the phone. While the RPC simulates it, prepare
@@ -419,7 +433,11 @@ export async function planSendParts(inputs: SendInput[]): Promise<SendPlan[]> {
     if (previous) parts.push({ ...previous.plan, dryRun: await previous.check });
     previous = current;
   }
-  if (previous) parts.push({ ...previous.plan, dryRun: await previous.check });
+  if (previous) {
+    const confirm = parts.every(part => part.dryRun.ok) ? inputs[0].confirmPrepared : undefined;
+    const dryRun = await finishCheck(previous.check, [...parts, previous.plan], confirm);
+    parts.push({ ...previous.plan, dryRun });
+  }
   return parts;
 }
 
