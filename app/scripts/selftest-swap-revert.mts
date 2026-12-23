@@ -33,7 +33,7 @@ import {
 } from "@gloamtrade/sdk";
 
 const { getActiveNetwork, getNetwork } = await import("../src/lib/networks");
-const { getAllNotes, setAllNotes } = await import("../src/lib/noteVault");
+const { getAllNotes, setAllNotes, onNotesSaved } = await import("../src/lib/noteVault");
 const {
   RELAY_SPEND_LOCK_MS,
   activeSpendableNotes,
@@ -324,13 +324,17 @@ await test("a refused swap's unshield landing alone later comes back as its refu
   const pool = mockVault();
   const { source, refund } = await swap(pool, 20_000_000n, refused);
   assert.ok(pool.replay(source), "its proof stayed valid");
+  const seen: bigint[] = [];
+  const stop = onNotesSaved(() => seen.push(total(source)));
   await reconcileClaims(pool.env());
   await new Promise((r) => setTimeout(r, 5));
   await reconcileClaims(pool.env());
+  stop();
   assert.equal(note(refund.id).sweepPending, false, "the refund note landed");
   assert.equal(note(refund.id).status, "open");
   assert.equal(note(source.id).status, "recovered");
   assert.equal(total(source), BigInt(refund.amountWei), "counted once");
+  assert.ok(seen.includes(BigInt(refund.amountWei)) && seen.every((t) => t <= BigInt(source.amountWei)), `and never both notes at once: ${seen.join(", ")}`);
 });
 
 await test("a refused swap tried again: the first try's refund note and exit key stay until the note is spent, and come back if its escrow was paid", async () => {

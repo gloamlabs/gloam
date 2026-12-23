@@ -139,8 +139,7 @@ test("the app's logo images use them (TokenLogo, the bridge and cash-out marks, 
   for (const f of [
     "components/app/BridgeIn.tsx",
     "components/app/CrossChainCashOut.tsx",
-    "components/app/StarknetBringIn.tsx",
-    "components/app/StarknetCashOutTo.tsx",
+    "components/app/NetPickerParts.tsx",
     "components/app/RouteStream.tsx",
     "components/app/WalletConnectSheet.tsx",
     "components/xray/XrayReceipt.tsx",
@@ -158,6 +157,12 @@ test("the app's logo images use them (TokenLogo, the bridge and cash-out marks, 
     assert.doesNotMatch(s, /<img src=\{(chainLogo|chainLogoSrc)\(/, `${f}: a chain logo without its copies`);
     // token and network logos are plain static files, never the image service
     assert.doesNotMatch(s, /from "next\/image"/, f);
+  }
+  // the pickers of another network, Starknet's and Stellar's, take their marks from there and draw none of their own
+  for (const f of ["StarknetBringIn", "StarknetCashOutTo", "StellarBridgeParts"]) {
+    const s = read(`components/app/${f}.tsx`);
+    assert.match(s, /import \{[^}]*\bChainMark\b[^}]*\} from "\.\/NetPickerParts";/, f);
+    assert.doesNotMatch(s, /<img\b/, f);
   }
   assert.match(read("components/app/BridgeIn.tsx"), /<img \{\.\.\.logoImg\(src, size\)\}/, "TokenMark");
 });

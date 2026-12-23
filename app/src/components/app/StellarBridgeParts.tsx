@@ -7,7 +7,8 @@
  */
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useConfig } from "wagmi";
-import type { CctpSource } from "@/lib/cctp";
+import { ARC_ENABLED } from "@/lib/arc";
+import { ARC_TESTNET_DOMAIN, type CctpSource } from "@/lib/cctp";
 import { chainByDomain, stellarCctp } from "@/lib/stellarPrivate/cctp";
 import type { WaitingExit } from "@/lib/stellarPrivate/cctpClient";
 import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
@@ -44,12 +45,15 @@ export function broughtInEnd(r: BroughtIn, source: CctpSource): Ended {
   };
 }
 
+/** Every list here: Arc's testnet moves test USDC, and is named to nobody before Arc is on. */
+const SHOWN: CctpSource[] = CCTP.chains.filter((c) => ARC_ENABLED || c.domain !== ARC_TESTNET_DOMAIN);
+
 /** The networks USDC can come in from: the ones Circle prices whose wallets this app can ask. */
 export function useBringInSources(): CctpSource[] {
   const info = useStellar()?.bridge.info;
   const { chains } = useConfig();
   return useMemo(() => {
-    const ours = CCTP.chains.filter((c) => c.kind === "svm" || chains.some((x) => (x.id as number) === c.chainId));
+    const ours = SHOWN.filter((c) => c.kind === "svm" || chains.some((x) => (x.id as number) === c.chainId));
     // Shown while Gloam's answer is on its way, so nothing on the page moves when it comes.
     if (!info) return ours;
     if (!info.on) return [];
@@ -65,9 +69,9 @@ export function useCashOutNets(): CctpSource[] {
   const info = useStellar()?.bridge.info;
   return useMemo(() => {
     if (!CCTP.exitFactory) return [];
-    if (!info) return [...CCTP.chains];
+    if (!info) return SHOWN;
     if (!info.on) return [];
-    return CCTP.chains.filter((c) => info.destinations.some((d) => d.domain === c.domain && d.forward && (c.kind !== "svm" || d.forwardSetup)));
+    return SHOWN.filter((c) => info.destinations.some((d) => d.domain === c.domain && d.forward && (c.kind !== "svm" || d.forwardSetup)));
   }, [info]);
 }
 
@@ -180,10 +184,10 @@ export function StellarOnTheWay({ onEnd, className = "" }: { onEnd: (e: Ended) =
 function FindIt({ w }: { w: WaitingExit }) {
   const st = useStellar()!;
   const id = useId();
-  const [net, setNet] = useState(String(CCTP.chains[0]!.chainId));
+  const [net, setNet] = useState(String(SHOWN[0]!.chainId));
   const [to, setTo] = useState("");
-  const options = CCTP.chains.map((n) => ({ value: String(n.chainId), label: n.name, icon: <ChainMark id={n.chainId} /> }));
-  const dest = CCTP.chains.find((n) => String(n.chainId) === net)!;
+  const options = SHOWN.map((n) => ({ value: String(n.chainId), label: n.name, icon: <ChainMark id={n.chainId} /> }));
+  const dest = SHOWN.find((n) => String(n.chainId) === net)!;
   return (
     <div role="status" className="rounded-[16px] bg-surface px-4 py-3.5">
       <p className={SAID}>

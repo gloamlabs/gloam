@@ -79,6 +79,7 @@ import {
   saveLocalNote,
   shieldPoolAbi,
   updateLocalNote,
+  updateLocalNotes,
   type BackupSeenCheck,
   type BackupSpentCheck,
   type LocalNote,
@@ -337,14 +338,13 @@ async function nullifierOf(n: LocalNote): Promise<Hex> {
 
 /** The move landed: count the fresh note and retire the claimed one. */
 async function finalize(env: ClaimEnv, fresh: LocalNote, txHash: Hex | null) {
-  // on disk before this returns: a restore or another tab that reads the store next must see the move
-  await updateLocalNote(fresh.id, {
+  // on disk before this returns: a restore or another tab that reads the store next must see the move.
+  // Both notes in one write, or the balance counts the money twice until the second one.
+  await updateLocalNotes({
+    ...(fresh.sweptFrom ? { [fresh.sweptFrom.id]: { status: "recovered", secured: true } } : {}),
     // counted again even if an earlier sync gave it up (a refund that landed late)
-    status: "open",
-    sweepPending: false,
-    ...(txHash ? { txHash } : {}),
+    [fresh.id]: { status: "open", sweepPending: false, ...(txHash ? { txHash } : {}) },
   });
-  if (fresh.sweptFrom) await updateLocalNote(fresh.sweptFrom.id, { status: "recovered", secured: true });
   // where it sits in the tree: only needed to spend it, which reads the tree while it is missing
   const leaf = env
     .leafIndexOf(fresh.commitment)

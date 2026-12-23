@@ -87,11 +87,14 @@ export const CCTP_SOURCES: readonly CctpSource[] = [
   evm(196, "X Layer", 37, "0xb6ceceab302e2e4948951ee7843fc24e92933061", true, 8),
 ];
 
+/** Arc testnet's, which the pickers leave out until Arc is on (components/app/StellarBridgeParts). */
+export const ARC_TESTNET_DOMAIN = 26;
+
 /** The testnets Gloam moves test USDC between and Stellar testnet (Circle's sandbox attests them). */
 export const CCTP_TESTNETS: readonly CctpSource[] = [
   evm(84532, "Base Sepolia", 6, "0x036cbd53842c5426634e7929541ec2318f3dcf7e", true, 8, EVM_TESTNET_TOKEN_MESSENGER_V2),
   evm(11155111, "Ethereum Sepolia", 0, "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238", true, 20, EVM_TESTNET_TOKEN_MESSENGER_V2),
-  evm(5042002, "Arc testnet", 26, "0x3600000000000000000000000000000000000000", false, 8, EVM_TESTNET_TOKEN_MESSENGER_V2),
+  evm(5042002, "Arc testnet", ARC_TESTNET_DOMAIN, "0x3600000000000000000000000000000000000000", false, 8, EVM_TESTNET_TOKEN_MESSENGER_V2),
 ];
 
 /** The TokenMessengerV2 a burn on an EVM `source` calls. */
