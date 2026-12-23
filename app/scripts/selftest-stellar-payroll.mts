@@ -3,6 +3,10 @@
  * proof is made.
  *
  *  - the list: private addresses only, each row checked on its own, one reader for every network.
+ *  - paying together: up to 25 people a transaction, all or none; one or two left over, or a proof
+ *    the network won't take, are paid one by one.
+ *  - on the vault: each person opens their own line from the journal, the payer keeps the change,
+ *    and the count says less than the list does.
  *  - the run: everyone is paid once, whatever is cut off and wherever: a closed tab, a lost answer,
  *    a refusal, a full browser, a payment that never lands.
  *  - storage: a run is sealed to its account, and one from another vault is never resumed.
@@ -61,25 +65,28 @@ await step("a bad row is skipped and says why", () => {
 
 /** A vault, a relay and a browser that fail where `script` says. The truth is `landed`. */
 class Refused extends Error { constructor(readonly code: string) { super("refused: " + code); } }
-type Fault = "refuse:stale" | "refuse:rate_limited" | "refuse:relay_day_used" | "refuse:already_spent" | "lost-landed" | "lost-never" | "close-before" | "close-after" | "close-unsent" | "unproven";
+type Fault = "refuse:stale" | "refuse:rate_limited" | "refuse:relay_day_used" | "refuse:already_spent" | "refuse:relay_failed" | "lost-landed" | "lost-never" | "close-before" | "close-after" | "close-unsent" | "unproven";
 class Closed extends Error {}
-function world(script: Partial<Record<number, Fault>> = {}) {
+function world(script: Partial<Record<number, Fault>> = {}, most = 1) {
   let clock = 1_800_000_000_000, call = 0, next = 1;
   const landed: { to: string; amount: bigint; payment: string }[] = [], spent = new Set<string>();
   let stored: Run | null = null, full = false, waits = 0;
-  const w: { landed: typeof landed; stored(): Run; fill(v: boolean): void; waits(): number; stop: boolean; deps: Deps } = {
+  const w: { landed: typeof landed; groups: number[]; stored(): Run; fill(v: boolean): void; waits(): number; stop: boolean; deps: Deps } = {
     landed,
+    groups: [],
     stored: () => JSON.parse(JSON.stringify(stored)) as Run,
     fill: (v) => { full = v; },
     waits: () => waits,
     stop: false,
     deps: {
+      most,
       save: async (r) => { if (full) throw new Error("quota"); stored = JSON.parse(JSON.stringify(r)); },
-      pay: async ({ address, amount }, proved) => {
+      pay: async (to, proved) => {
         const fault = script[call++];
+        w.groups.push(to.length);
         if (fault === "unproven") throw new Error("no network");
         const p = { payment: String(1000 + next), nullifiers: [String(next)] };
-        const land = () => { landed.push({ to: address, amount, payment: p.payment }); spent.add(p.nullifiers[0]!); next++; };
+        const land = () => { for (const { address, amount } of to) landed.push({ to: address, amount, payment: p.payment }); spent.add(p.nullifiers[0]!); next++; };
         if (fault === "close-before") throw new Closed();
         await proved(p);
         if (fault === "close-unsent") throw new Closed();
@@ -139,6 +146,35 @@ await step("cut off anywhere, a resume pays the rest and nobody twice", async ()
     assert.equal(done.state, "done", `${fault} at ${at}: ${done.error}`);
     paidOnce(w);
   }
+});
+
+await step("up to 25 are paid together, and one or two left over one by one", async () => {
+  const group = (n: number) => { const g: number[] = []; for (let left = n; left > 0; left -= g.at(-1)!) g.push(P.nextGroup(left)); return g; };
+  assert.deepEqual([1, 2, 3, 25, 26, 28, 100].map(group), [[1], [1, 1], [3], [25], [25, 1], [25, 3], [25, 25, 25, 25]]);
+  const w = world({}, 25), seen: string[] = [];
+  const done = await P.runPayroll(run(), { ...w.deps, onChange: (r) => { seen.push(r.rows.map((x) => x.status[0]).join("")); } });
+  assert.deepEqual([done.state, w.groups], ["done", [5]]);
+  paidOnce(w);
+  assert.equal(new Set(done.rows.map((r) => r.hash)).size, 1, "one transaction");
+  assert.ok(seen.every((s) => new Set(s).size === 1), "nobody is shown paid before the others");
+  // Cut off, refused or lost: everyone is paid once, and never only some of them.
+  for (const fault of ["close-before", "close-after", "close-unsent"] as const) {
+    const c = world({ 0: fault }, 25);
+    await assert.rejects(P.runPayroll(run(), c.deps), Closed);
+    assert.deepEqual(c.stored().inflight?.rows ?? null, fault === "close-before" ? null : [0, 1, 2, 3, 4]);
+    assert.equal((await P.runPayroll(c.stored(), c.deps)).state, "done");
+    paidOnce(c);
+  }
+  for (const fault of ["lost-landed", "lost-never", "refuse:stale", "refuse:already_spent", "refuse:relay_failed"] as const) {
+    const c = world({ 0: fault }, 25);
+    assert.equal((await P.runPayroll(run(), c.deps)).state, "done", fault);
+    paidOnce(c);
+    assert.ok(c.groups.every((n) => n === 5), "a passing failure tries the same again");
+  }
+  const heavy = world({ 0: "refuse:relay_failed", 1: "refuse:relay_failed" }, 25);
+  assert.equal((await P.runPayroll(run(), heavy.deps)).state, "done");
+  assert.deepEqual(heavy.groups, [5, 5, 1, 1, 1, 1, 1], "a proof the network won't take: one by one");
+  paidOnce(heavy);
 });
 
 await step("a payment that may still land is waited for, not made again", async () => {
@@ -213,7 +249,81 @@ await step("the results, and the same team again", async () => {
   assert.ok(lines[3]!.includes(",skipped,,Not a full private address"));
   const again = parse(P.runAsList(done, 7));
   assert.deepEqual(again.rows.map((x) => [x.address, x.amount, x.error]), [[ada.tag, 15_000_000n, null], [tunde.tag, 20_000_000n, null]]);
-  assert.deepEqual([P.aboutTime(1), P.aboutTime(2), P.aboutTime(100)], ["about a minute", "about a minute", "about 42 minutes"]);
+  assert.deepEqual([P.aboutTime(1), P.aboutTime(2), P.aboutTime(100)], ["about a minute", "about a minute", "about 2 minutes"]);
+});
+
+await step("on the vault: each opens their own pay, the payer keeps the change, and it can be made theirs", async () => {
+  const { NoteTree } = await import("../src/lib/stellarPrivate/tree");
+  const { historyReader } = await import("../src/lib/stellarPrivate/history");
+  const { toWord } = await import("../src/lib/stellarPrivate/field");
+  const { poseidon3 } = await import("../src/lib/stellarPrivate/poseidon");
+  const { makeNote } = await import("../src/lib/stellarPrivate/note");
+  const { payrollSize } = await import("../src/lib/stellarPrivate/flow");
+  const { recordId, rowId } = await import("../src/lib/stellarPrivate/recordBatch");
+  const { Keypair } = await import("@stellar/stellar-sdk/base");
+  const asset = TEST_VAULT.assets.USDC, wallet = Keypair.random().publicKey();
+  assert.deepEqual([1, 4, 5, 6, 21, 25].map(payrollSize), [5, 5, 5, 10, 25, 25]);
+  const tree = new NoteTree(), rows: unknown[][] = [];
+  let ledger: number = TEST_VAULT.ledger;
+  const pages = async (cursor: Uint8Array) => {
+    // As the vault answers: newest first, a payroll weighing 4 of a page's 8.
+    const end = cursor.every((b) => b === 0) ? rows.length : cursor[31]!;
+    const page: unknown[] = [];
+    let at = end;
+    for (let w = 0; at > 0 && w < 8; at--) { page.push(rows[at - 1]); w += rows[at - 1]![0] === "Payroll" ? 4 : 1; }
+    return [rows.length, toWord(tree.root()), page, toWord(BigInt(at))];
+  };
+  const deposit = (amount: bigint, n: number) => {
+    const note = me.deposit(asset, amount, n, wallet), index = tree.insert(note.commitment);
+    rows.push(["Deposit", ++ledger, index, toWord(tree.root()), toWord(note.commitment), wallet, asset, amount]);
+    return note;
+  };
+  const payroll = (from: { nullifier: bigint; amount: bigint; assetInput: bigint }, to: { tag: string; amount: bigint }[]) => {
+    const payments = to.map(({ tag, amount }, i) => { const secret = 1000n + BigInt(i) + from.nullifier % 1000n; return { to: tag, note: { asset, amount, secret, commitment: poseidon3(secret, amount, from.assetInput) } }; });
+    const left = from.amount - to.reduce((sum, p) => sum + p.amount, 0n), secret = me.changeKey(from.nullifier, payments[0]!.note.commitment);
+    const change = poseidon3(secret, left, from.assetInput), memo = me.sealMany(payments, change, left);
+    const index = tree.size;
+    for (const p of payments) tree.insert(p.note.commitment);
+    tree.insert(change);
+    rows.push(["Payroll", ++ledger, index, toWord(tree.root()), payments.map((p) => toWord(p.note.commitment)), toWord(change), toWord(from.nullifier), memo]);
+    return makeNote(left || 1n, asset, secret);
+  };
+  let note = deposit(1000n, 0);
+  const read = historyReader();
+  await read(pages);
+  // Ada twice, Tunde once, and two payments of nothing back to the payer.
+  note = payroll(note, [{ tag: ada.tag, amount: 100n }, { tag: me.tag, amount: 0n }, { tag: tunde.tag, amount: 50n }, { tag: ada.tag, amount: 7n }, { tag: me.tag, amount: 0n }]);
+  assert.equal(rowId(rows[1]), recordId(3, (rows[1]![4] as Uint8Array[])[0]!), "found by the vault's own key for it");
+  const grown = await read(pages);
+  for (let i = 1; i < 12; i++) deposit(BigInt(i), 0);
+  for (let i = 0; i < 3; i++) note = payroll(note, [{ tag: tunde.tag, amount: 1n }]);
+  const history = await read(pages);
+  assert.deepEqual(await historyReader()(pages), history, "read whole or as it grew, the same");
+  assert.equal(grown.events.length, 2);
+  const mine = me.replay(history), adas = ada.replay(history), tundes = tunde.replay(history), other = account().replay(history);
+  assert.deepEqual(mine.activity.filter((x) => x.label !== "Shielded").map((x) => [x.label, x.amount, x.payroll]), [["Sent", 1n, 1], ["Sent", 1n, 1], ["Sent", 1n, 1], ["Sent", 157n, 5]]);
+  assert.equal(mine.notes.reduce((sum, n) => sum + n.amount, 0n), 1000n + 66n - 160n, "the change is the payer's");
+  assert.equal(mine.incoming.length, 0, "payments of nothing show nowhere");
+  assert.deepEqual([adas.notes.length, adas.incoming.map((n) => n.amount).sort()], [0, [100n, 7n]]);
+  assert.ok(adas.incoming.every((n) => history.tree.leaf(n.index!) === n.commitment));
+  assert.equal(tundes.incoming.reduce((sum, n) => sum + n.amount, 0n), 53n);
+  assert.deepEqual([other.notes.length, other.incoming.length, other.activity.length], [0, 0, 0]);
+  // Made hers: moved into a note only she can spend.
+  const first = adas.incoming.find((n) => n.amount === 100n)!, own = ada.secured(first);
+  const zero = ada.changeKey(first.nullifier, own.commitment), rest = poseidon3(zero, 0n, first.assetInput), memo = ada.seal(own, ada.tag, rest, 0n, first.nullifier);
+  const index = tree.insert(own.commitment);
+  tree.insert(rest);
+  rows.push(["Payment", ++ledger, index, toWord(tree.root()), toWord(own.commitment), toWord(rest), [toWord(first.nullifier)], memo]);
+  const after = ada.replay(await read(pages));
+  assert.deepEqual([after.notes.map((n) => n.amount), after.incoming.map((n) => n.amount)], [[100n], [7n]]);
+  // A page cut short, or one that says more than the vault would, is refused.
+  await assert.rejects(historyReader()(async (c) => { const p = await pages(c); (p[2] as unknown[]).pop(); return p; }), /Incomplete or changing/);
+  const swapped = rows[1]!.slice();
+  swapped[4] = [...(swapped[4] as unknown[])].reverse();
+  const good = rows[1]!;
+  rows[1] = swapped;
+  await assert.rejects(historyReader()(pages), /Incomplete or changing/, "payments in another order make another tree");
+  rows[1] = good;
 });
 
 await step("a run is sealed to its account and vault", async () => {
@@ -233,7 +343,7 @@ await step("a run is sealed to its account and vault", async () => {
   box.clear();
   await mine.save({ ...run(), id: "old", vault: "CDIFFERENT" });
   assert.deepEqual(await mine.load(), [], "a run from another vault is never resumed");
-  for (const bad of [null, {}, { ...run(), v: 2 }, { ...run(), rows: [{}] }, { ...run(), inflight: { row: 99, payment: "1", nullifiers: ["1"], at: 1 } }, { ...run(), inflight: { row: 0, payment: "x", nullifiers: ["1"], at: 1 } }]) assert.equal(P.isRun(bad), false);
+  for (const bad of [null, {}, { ...run(), v: 2 }, { ...run(), rows: [{}] }, { ...run(), inflight: { rows: [99], payment: "1", nullifiers: ["1"], at: 1 } }, { ...run(), inflight: { rows: [0, 0], payment: "1", nullifiers: ["1"], at: 1 } }, { ...run(), inflight: { rows: [0], payment: "x", nullifiers: ["1"], at: 1 } }]) assert.equal(P.isRun(bad), false);
 });
 await step("paydays: a saved team is due on its day, once, and only for its account", async () => {
   const S = await import("../src/lib/starknetPrivacy/payrollSchedule");

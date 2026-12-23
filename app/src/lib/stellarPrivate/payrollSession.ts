@@ -1,16 +1,16 @@
 /**
- * Payroll's engine (payroll.ts) wired to one open private account, each payment made the way Pay
- * privately makes one: any joins its amount needs first (moves.ts), proven on this device, sent by
- * Gloam's relay.
+ * Payroll's engine (payroll.ts) wired to one open private account, each transaction made the way
+ * Pay privately makes one: any joins its amount needs first (moves.ts), proven on this device, sent
+ * by Gloam's relay.
  */
 import type { StellarSymbol } from "./deployment";
 import { execute, fate, statement, type Request } from "./flow";
 import type { Keys } from "./keys";
 import { makeMove, type MoveEngine } from "./moves";
-import type { PayrollDeps } from "./payroll";
+import { PEOPLE_TOGETHER, type PayrollDeps } from "./payroll";
 import { RelayRefused } from "./relayClient";
 
-type Wired = Pick<PayrollDeps, "pay" | "fate" | "refusal">;
+type Wired = Pick<PayrollDeps, "most" | "pay" | "fate" | "refusal">;
 
 /** Reads after a payment, 2 seconds apart, for a node that hasn't caught up with it. */
 const LOOKS = 8;
@@ -34,7 +34,8 @@ export function stellarPayrollDeps(a: {
     }
   };
   return {
-    pay: ({ address, amount }, proved) =>
+    most: keys.vault.payroll ? PEOPLE_TOGETHER : 1,
+    pay: (to, proved) =>
       makeMove(
         {
           symbol,
@@ -46,7 +47,7 @@ export function stellarPayrollDeps(a: {
                 ...(await a.request(intent)),
                 // Only the payment is kept: a join before it pays nobody.
                 proved:
-                  intent.kind !== "send"
+                  intent.kind !== "send" && intent.kind !== "payroll"
                     ? undefined
                     : async ({ payment, nullifiers }) => {
                         spent = nullifiers.map(String);
@@ -56,7 +57,9 @@ export function stellarPayrollDeps(a: {
               null
             ),
         },
-        { kind: "pay", tag: address, amount }
+        to.length === 1
+          ? { kind: "pay", tag: to[0]!.address, amount: to[0]!.amount }
+          : { kind: "payroll", amount: to.reduce((sum, p) => sum + p.amount, 0n), people: to.map((p) => ({ tag: p.address, amount: p.amount })) }
       ),
     fate: (f) => fate(keys, { payment: BigInt(f.payment), nullifiers: f.nullifiers.map(BigInt) }, signal),
     refusal: (e) => (e instanceof RelayRefused ? { code: e.code, message: e.message } : null),

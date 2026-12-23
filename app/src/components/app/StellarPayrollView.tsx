@@ -3,8 +3,8 @@
 /**
  * Payroll on Stellar, laid out as on the other networks: the team on the left, this run's total,
  * the private balance and the one action on the right. Paste or upload a list, check every row,
- * then each person gets one private payment, in order (lib/stellarPrivate/payroll). A run is saved
- * in this browser before each payment is sent, so a closed tab resumes where it stopped without
+ * then up to 25 people are paid by each transaction (lib/stellarPrivate/payroll). A run is saved
+ * in this browser before each one is sent, so a closed tab resumes where it stopped without
  * paying anyone twice. A list can be saved with its paydays: when one comes, the page says so and
  * loads it, and paying is one click (nobody but this browser holds the keys, so nothing pays alone).
  */
@@ -405,7 +405,7 @@ function StellarPayrollView({ engine }: { engine: StellarPayrollEngine }) {
             </p>
           )}
         </div>
-        <p className="mt-4 text-[12.5px] leading-relaxed text-mute">Each person gets a private payment of their own. The explorer shows nobody and no amount. Gloam&apos;s fee: Free.</p>
+        <p className="mt-4 text-[12.5px] leading-relaxed text-mute">Everyone is paid together, each in private. The explorer shows about how many, never who or how much. Gloam&apos;s fee: Free.</p>
         <StellarPaused />
         <button type="button" className="btn btn-ink btn-lg btn-block mt-5" aria-busy={starting || undefined} disabled={!can && !starting} onClick={() => can && void start()}>
           {starting && <Spinner />}

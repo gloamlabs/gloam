@@ -24,6 +24,7 @@ export function rowId(row: unknown) {
   if (!Array.isArray(row)) throw Error("Invalid row");
   if (row[0] === "Withdrawal") return recordId(2, row[2]);
   if (row[0] === "Deposit" || row[0] === "Payment") return recordId(row[0] === "Deposit" ? 0 : 1, row[4]);
+  if (row[0] === "Payroll" && Array.isArray(row[4])) return recordId(3, row[4][0]);
   throw Error("Unknown record");
 }
 

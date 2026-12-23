@@ -39,6 +39,7 @@ async function discover(server: Server, count: number, head: string[], vault: St
       if (name === "shielded" || name === "unshielded")
         ids.push(recordId(name === "shielded" ? 0 : 2, scValToNative(e.topic[1]!)));
       if (name === "combined" || name === "transferred") ids.push(recordId(1, scValToNative(e.value).payment));
+      if (name === "paid_many") ids.push(recordId(3, scValToNative(e.value).payments[0]));
     }
     if (!page.cursor || page.cursor === cursor || !page.events.length) break;
     cursor = page.cursor;

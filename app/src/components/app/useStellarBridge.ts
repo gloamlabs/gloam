@@ -154,7 +154,7 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
         },
       };
     });
-  }, [move, network]);
+  }, [move]);
 
   const sendOn = useCallback(async (w: WaitingExit) => {
     const o = open, { terms, dest, to } = w;

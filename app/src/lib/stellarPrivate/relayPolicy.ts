@@ -1,11 +1,12 @@
 // What Gloam's Stellar relay agrees to send, as plain rules (scripts/selftest-stellar-relay.mts).
 // The relay pays the network fee for a stranger's transaction, so it sends only the vault's own
-// private moves: a payment, a two-note payment or a cash out of a listed asset, with a proof that
-// is checked before anything is paid for. It never sends a deposit, an owner's call or a transfer
+// private moves: a payment, a two-note payment, a payroll or a cash out of a listed asset, with a
+// proof that is checked before anything is paid for. It never sends a deposit, an owner's call or a transfer
 // of its own.
 import { StrKey } from "@stellar/stellar-sdk/base";
 import type { StellarVault } from "./deployment";
 import type { VaultOp } from "./ops";
+import { readPayroll } from "./payrollMessage";
 
 export type RelayRefusal = { status: number; code: string; message: string };
 const no = (code: string, message: string, status = 422): RelayRefusal => ({ status, code, message });
@@ -25,6 +26,11 @@ export const MIN_CASH_OUT = { mainnet: 1_000_000n, testnet: 1n } as const;
 
 /** Null when the relay may send `op`, before anything is read from the network. */
 export function checkOp(op: VaultOp, ctx: PolicyContext): RelayRefusal | null {
+  if (op.kind === "payroll") {
+    if (!ctx.vault.payroll) return no("not_relayable", "This vault doesn’t take payrolls.");
+    // The vault keeps these bytes for months at the relay's cost: one line a payment, and nothing more.
+    return readPayroll(op.memo, op.payments.length) ? null : no("not_relayable", "That payroll’s messages don’t match its payments.");
+  }
   if (op.kind !== "unshield") return null; // which note, how much and to whom are private: the proof is all there is to check
   const { vault } = ctx;
   if (!(Object.values(vault.assets) as string[]).includes(op.asset)) return no("not_relayable", "Gloam’s relay doesn’t send that asset.");
@@ -76,6 +82,12 @@ export function relayCaps(mainnet: boolean, env: Env): RelayCaps {
     spendPerDay: BigInt(whole(env.STELLAR_RELAY_XLM_PER_DAY) ?? (mainnet ? 150 : 5_000)) * XLM,
   };
 }
+
+/**
+ * How many moves of a day's cap `op` counts as, by what it costs: a payroll's rent is a little over
+ * half a payment's for each person.
+ */
+export const moveWeight = (op: VaultOp): number => (op.kind === "payroll" ? Math.max(1, Math.ceil(op.payments.length * 0.6)) : 1);
 
 /** Below this much XLM the relay says it is paused rather than fail a payment halfway. */
 export const LOW_XLM = { mainnet: 25n * XLM, testnet: 25n * XLM } as const;

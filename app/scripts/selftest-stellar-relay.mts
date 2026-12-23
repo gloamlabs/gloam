@@ -54,7 +54,7 @@ type History = import("../src/lib/stellarPrivate/history").History;
 type StellarVault = import("../src/lib/stellarPrivate/deployment").StellarVault;
 
 let pass = 0;
-const PIN = { wallet: "0fe86c24162df395b4a2059c1d5da2e47ab4cd0170aa9c972d2a2069747d5a01", passkey: "e5add8fade53ed758a1f722e1c35b334e218e00cb567a94113cac5ec03a9c13f", code: "d8d28ad0803e4c41d324c6044a0ba9c85d849e95040ca163a51bfab49c9957b1", tag: "f718a5fb4bc5" };
+const PIN = { wallet: "0fe86c24162df395b4a2059c1d5da2e47ab4cd0170aa9c972d2a2069747d5a01", passkey: "e5add8fade53ed758a1f722e1c35b334e218e00cb567a94113cac5ec03a9c13f", code: "d8d28ad0803e4c41d324c6044a0ba9c85d849e95040ca163a51bfab49c9957b1", tag: "07ab6a4e5c8f" };
 const step = async (name: string, f: () => unknown) => { await f(); pass++; console.log("ok", name); };
 const G = () => Keypair.random().publicKey();
 const vault: StellarVault = d.TEST_VAULT;
@@ -221,16 +221,21 @@ const proof = new Uint8Array(randomBytes(190_000));
 const word = () => BigInt("0x" + randomBytes(31).toString("hex")) + 1n;
 const pay = (): VaultOp => ({ kind: "transfer", proof, root: word(), nullifiers: [word()], payment: word(), change: word(), memo: new Uint8Array(randomBytes(1700)) });
 const pay2 = (): VaultOp => ({ ...pay(), kind: "transfer2", nullifiers: [word(), word()] } as VaultOp);
+const payroll = (people = 25): VaultOp => ({ kind: "payroll", proof: new Uint8Array(234_176), root: word(), nullifiers: [word()], payments: Array.from({ length: people }, word), change: word(), memo: Uint8Array.of(255, 3, people, ...new Uint8Array(77 + 1144 * people)) });
 const cash = (to = G(), amount = 5_000_000n): VaultOp => ({ kind: "unshield", proof, root: word(), nullifiers: [word()], asset, to, amount });
 
 await step("an op reads back exactly, and a malformed one doesn't read", () => {
-  for (const op of [pay(), pay2(), cash()]) assert.deepEqual(ops.parseOp(JSON.parse(JSON.stringify(ops.encodeOp(op)))), op);
+  for (const op of [pay(), pay2(), cash(), payroll(), payroll(1)]) assert.deepEqual(ops.parseOp(JSON.parse(JSON.stringify(ops.encodeOp(op)))), op);
   const good = ops.encodeOp(pay2()), out = ops.encodeOp(cash());
   const n = (good.nullifiers as string[])[0];
   for (const bad of [null, [], "x", { ...good, kind: "shield" }, { ...good, root: "0" }, { ...good, root: "1e3" }, { ...good, root: "9".repeat(78) }, { ...good, nullifiers: [n, n] },
     { ...good, nullifiers: [n] }, { ...good, change: good.payment }, { ...good, memo: "" }, { ...good, proof: "%%%" }, { ...good, proof: Buffer.alloc(300_001).toString("base64") },
     { ...good, memo: Buffer.alloc(8_193).toString("base64") }, { ...out, amount: "-5" }, { ...out, amount: "0" }, { ...out, to: "nobody" }, { ...out, amount: String(1n << 127n) }])
     assert.equal(ops.parseOp(bad), null);
+  const team = ops.encodeOp(payroll(3)), [p] = team.payments as string[];
+  for (const bad of [{ ...team, payments: [] }, { ...team, payments: [p, p] }, { ...team, payments: Array.from({ length: 26 }, (_, i) => String(i + 1)) }, { ...team, change: p }, { ...team, payments: [p, "0"] }, { ...team, nullifiers: [n, p] },
+    { ...team, memo: Buffer.alloc(32_769).toString("base64") }]) assert.equal(ops.parseOp(bad), null);
+  assert.ok(JSON.stringify({ vault: vault.contract, op: ops.encodeOp({ ...payroll(), proof: new Uint8Array(300_000) } as VaultOp) }).length < 460_000, "the largest one fits the relay's limit");
 });
 
 await step("the proof goes in parts, and only the last call moves money", () => {
@@ -238,6 +243,10 @@ await step("the proof goes in parts, and only the last call moves money", () => 
   const names = (op: VaultOp) => ops.vaultCalls(op, who).map(c => c.method + (c.final ? "!" : ""));
   assert.deepEqual(names(pay()), ["stage", "stage", "transfer!"]);
   assert.deepEqual(names(pay2()), ["stage", "stage", "prepare2", "settle2!"]);
+  assert.deepEqual(names(payroll()), ["stage", "stage", "prepare_many", "settle_many!"]);
+  const team = payroll(3), { circuit, publicInputs } = ops.opStatement(team);
+  assert.deepEqual([circuit, publicInputs.length, publicInputs.slice(5, 27).every(x => x === 0n), publicInputs[27]], ["payroll", 29, true, team.kind === "payroll" && team.change]);
+  assert.deepEqual(ops.outputs(team).length, 4);
   assert.deepEqual(names({ ...cash(), proof: proof.slice(0, 100_000) }), ["unshield!"]);
   const calls = ops.vaultCalls(pay(), who);
   const sent = Buffer.concat(calls.map(c => Buffer.from(scValToNative(c.args[3]!) as Uint8Array)));
@@ -274,7 +283,7 @@ const code = async (over: Over, op = pay()) => {
 };
 
 await step("a payment, a two-note payment and a cash out are sent in order", async () => {
-  for (const [op, want] of [[pay(), ["stage", "stage", "transfer"]], [pay2(), ["stage", "stage", "prepare2", "settle2"]], [cash(), ["stage", "stage", "unshield"]]] as const) {
+  for (const [op, want] of [[pay(), ["stage", "stage", "transfer"]], [pay2(), ["stage", "stage", "prepare2", "settle2"]], [cash(), ["stage", "stage", "unshield"]], [payroll(), ["stage", "stage", "prepare_many", "settle_many"]]] as const) {
     const r = rig(), out = await r.run(op);
     assert.ok(out.ok); assert.deepEqual(r.sent, want); assert.equal(out.hash, want.at(-1)! + want.length);
     assert.ok(channels.some(c => c.publicKey() === r.opened[0]));
@@ -297,6 +306,10 @@ await step("everything is checked before the relay pays for anything", async () 
   assert.deepEqual(await code({}, cash(vault.contract)), ["bad_recipient", 0], "a cash out to a contract");
   assert.deepEqual(await code({}, cash(relayKey.publicKey())), ["bad_recipient", 0]);
   assert.deepEqual(await code({}, cash(channels[1]!.publicKey())), ["bad_recipient", 0]);
+  const team = payroll(3);
+  assert.deepEqual(await code({}, { ...team, payments: team.kind === "payroll" ? team.payments.slice(1) : [] } as VaultOp), ["not_relayable", 0], "messages for other payments");
+  assert.deepEqual(await code({ vault: d.DECEMBER_VAULT }, team), ["not_relayable", 0], "a vault without payrolls");
+  assert.deepEqual([payroll(25), payroll(5), payroll(1), pay(), cash()].map(policy.moveWeight), [15, 3, 1, 1, 1]);
   assert.equal(policy.checkOp(cash(G(), 999_999n), { vault: main, minCashOut: policy.MIN_CASH_OUT.mainnet, relays: [] })?.code, "too_small");
 });
 
@@ -336,6 +349,7 @@ await step("caps hold per IP and for everyone, and the day's XLM", async () => {
   const e = { STELLAR_RELAY_MOVES_PER_IP_PER_DAY: "3", STELLAR_RELAY_MOVES_PER_DAY: "5" };
   for (let i = 0; i < 3; i++) assert.equal(await server.relayCount(from("1.1.1.1"), vault, e, at + i * 61_000), null);
   assert.equal((await server.relayCount(from("1.1.1.1"), vault, e, at + 300_000))?.code, "rate_limited");
+  assert.equal((await server.relayCount(from("9.9.9.9"), vault, { STELLAR_RELAY_MOVES_PER_IP_PER_DAY: "14" }, at + 2 * 864e5, 15))?.code, "rate_limited", "a payroll of 25 counts as 15");
   for (let i = 0; i < 2; i++) assert.equal(await server.relayCount(from("2.2.2." + i), vault, e, at), null);
   assert.equal((await server.relayCount(from("3.3.3.3"), vault, e, at))?.code, "relay_day_used");
   assert.equal((await server.relayCount(from("4.4.4.4"), vault, { STELLAR_RELAY_XLM_PER_DAY: "0" }, at + 9e8))?.code, "relay_day_used");
