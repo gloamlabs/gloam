@@ -1,3 +1,4 @@
+import type { StellarNetwork } from "./stellarNet";
 import type { StellarSession } from "./stellarWallet";
 
 // Keep the raw Turnkey client inside the auth provider. UI callers can only
@@ -5,6 +6,11 @@ import type { StellarSession } from "./stellarWallet";
 export function stellarAccess(session: StellarSession) {
   return {
     id: session.id,
+    /** The wallet's Stellar account if it already has one. Never makes one. */
+    async existing() {
+      const { embeddedAccount } = await import("./stellarWallet");
+      return embeddedAccount(session);
+    },
     async connect(signal: AbortSignal) {
       const { connectEmbedded } = await import("./stellarWallet");
       return connectEmbedded(session, signal);
@@ -13,9 +19,9 @@ export function stellarAccess(session: StellarSession) {
       const { privateEmbedded } = await import("./stellarWallet");
       return privateEmbedded(session, request);
     },
-    async enable(address: string, signal: AbortSignal) {
-      const { enableEmbedded } = await import("./stellarWallet");
-      return enableEmbedded(session, address, signal);
+    async enable(address: string, signal: AbortSignal, network: StellarNetwork = "testnet") {
+      const [{ enableEmbedded }, { stellarNet }] = await Promise.all([import("./stellarWallet"), import("./stellarNet")]);
+      return enableEmbedded(session, address, signal, stellarNet(network));
     },
   };
 }

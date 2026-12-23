@@ -234,7 +234,7 @@ const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/${f}`, imp
   const hub = src("components/app/VaultHub.tsx");
   ok(/const snLink = STARKNET_ENABLED \? starknetLinkKind\(hash\) : null;/.test(hub), "the Vault reads Starknet links, only while Starknet is on");
   ok(/if \(!starknet\) selectStarknet\(\);/.test(hub), "and moves to Starknet for one");
-  ok(/const evmLink = \(solana \|\| starknet\) && !solLink && !snLink && /.test(hub), "a Starknet request (mode=pay) is never sent back to an EVM network");
+  ok(/const evmLink = \(solana \|\| starknet \|\| stellar\) && !solLink && !snLink && /.test(hub), "a Starknet request (mode=pay) is never sent back to an EVM network");
   ok(/toSolana \|\| toStarknet\)/.test(hub), "the placeholder shows while it moves");
 
   const vault = src("components/app/StarknetVault.tsx");

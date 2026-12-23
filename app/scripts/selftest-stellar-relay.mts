@@ -5,6 +5,7 @@
  *  - networks: mainnet is off until its vault is pinned; one network's codes never read on the other.
  *  - accounts: the seed comes back from the same wallet or root, never matches another chain's,
  *    and a wallet that signs differently each time is refused.
+ *  - staying open: a kept account opens for its own wallet only, and signing out removes it.
  *  - deposits: an account finds its own from any public wallet, and never someone else's.
  *  - the wire: an op reads back exactly, and anything malformed is refused.
  *  - the relay: rules, screening, proof, state, funds and caps before anything is sent; a failure
@@ -36,6 +37,7 @@ const d = await import("../src/lib/stellarPrivate/deployment");
 const a = await import("../src/lib/stellarPrivate/account");
 const starknet = await import("../src/lib/starknetPrivacy/account");
 const k = await import("../src/lib/stellarPrivate/keys");
+const keep = await import("../src/lib/stellarPrivate/keep");
 const { STELLAR_NETS } = await import("../src/lib/stellarNet");
 const ops = await import("../src/lib/stellarPrivate/ops");
 const { NoteTree } = await import("../src/lib/stellarPrivate/tree");
@@ -102,6 +104,30 @@ await step("a wallet that signs differently each time can't make a new account",
   assert.equal(asked, 3);
   const unsteady = async () => "0x" + randomBytes(64).toString("hex") + "1b";
   await assert.rejects(a.seedFromWallet(unsteady, 0, async () => true), /signs differently/);
+});
+
+await step("a kept account reopens for its own wallet only, for 30 days, until signing out", async () => {
+  const box = new Map<string, unknown>();
+  const db = { get: async (id: string) => box.get(id), put: async (id: string, v: unknown) => { box.set(id, v); }, del: async (id: string) => { box.delete(id); } };
+  const seed = new Uint8Array(randomBytes(32)), now = 1_800_000_000_000, day = 86_400_000;
+  const mine = { network: "mainnet" as const, owner: "0x" + "aB".repeat(20), index: 0 }, stellar = { ...mine, owner: G() };
+  await keep.keepStellarAccount(db, { ...mine, seed, now });
+  await keep.keepStellarAccount(db, { ...stellar, seed: new Uint8Array(32).fill(1), now });
+  assert.deepEqual(await keep.keptStellarAccount(db, { ...mine, owner: mine.owner.toLowerCase(), now: now + 29 * day }), seed);
+  for (const other of [{ ...mine, network: "testnet" as const }, { ...mine, index: 1 }, { ...mine, owner: "0x" + "ac".repeat(20) }]) assert.equal(await keep.keptStellarAccount(db, { ...other, now }), null);
+  // Another wallet's record put in this wallet's place doesn't open.
+  const slot = (x: typeof mine) => "account:" + x.network + ":" + (x.owner.startsWith("0x") ? x.owner.toLowerCase() : x.owner) + ":0";
+  box.set(slot(mine), { ...(box.get(slot(stellar)) as object), slot: slot(mine).slice(8) });
+  assert.equal(await keep.keptStellarAccount(db, { ...mine, now }), null);
+  await keep.keepStellarAccount(db, { ...mine, seed, now });
+  assert.equal(await keep.keptStellarAccount(db, { ...mine, now: now + 30 * day }), null, "ended");
+  await keep.keepStellarAccount(db, { ...mine, seed, now });
+  await keep.forgetStellarAccount(db, mine);
+  assert.equal(await keep.keptStellarAccount(db, { ...mine, now }), null);
+  assert.ok(await keep.keptStellarAccount(db, { ...stellar, now }), "the other wallet's stays");
+  await keep.forgetStellarAccount(db);
+  assert.equal(box.size, 0, "signing out leaves nothing");
+  await assert.rejects(keep.keepStellarAccount(db, { ...mine, owner: "someone", seed, now }));
 });
 
 await step("one network's receive code is refused on the other", () => {

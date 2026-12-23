@@ -19,6 +19,8 @@ import { GloamSolanaAutoConnect } from "./GloamSolanaAutoConnect";
 import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { StarknetAccountProvider } from "./StarknetAccount";
+import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
+import { StellarAccountProvider } from "./StellarAccount";
 
 // Brings the private balance back on a new device after sign-in. Loaded apart from the page.
 const AutoRestore = dynamic(() => import("./AutoRestore"), { ssr: false });
@@ -74,5 +76,11 @@ export function Web3Provider({ children }: { children: ReactNode }) {
 
 /** Gloam on Starknet: one account for every page while Starknet is the network picked (only while it is on). */
 function StarknetSide({ children }: { children: ReactNode }) {
-  return STARKNET_ENABLED ? <StarknetAccountProvider>{children}</StarknetAccountProvider> : <>{children}</>;
+  const inner = <StellarSide>{children}</StellarSide>;
+  return STARKNET_ENABLED ? <StarknetAccountProvider>{inner}</StarknetAccountProvider> : inner;
+}
+
+/** Gloam on Stellar, the same way. */
+function StellarSide({ children }: { children: ReactNode }) {
+  return STELLAR_APP ? <StellarAccountProvider>{children}</StellarAccountProvider> : <>{children}</>;
 }

@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { readCappedBody } from "@/lib/cspReport";
 import { clientIp, hitBatchedCount } from "@/lib/mcpRemote/rateLimit";
 import { currentVault, stellarOn } from "@/lib/stellarPrivate/deployment";
-import { RPC_MAX_BODY, rpcAllowed, type RpcCall } from "@/lib/stellarPrivate/rpcPolicy";
+import { RPC_MAX_BODY, depositFrom, rpcAllowed, type RpcCall } from "@/lib/stellarPrivate/rpcPolicy";
+import { screenStellarAddress } from "@/lib/screeningServer";
 import { stellarUpstream } from "@/lib/stellarPrivate/relayServer";
 
 export const runtime = "nodejs";
@@ -37,6 +38,11 @@ export async function POST(req: Request) {
   const rate = await hitBatchedCount(clientIp(req), "stellar-rpc", 1, PER_IP_PER_MIN, { slack: 15, syncMs: 60_000 });
   if (!rate.allowed) return fail(429, call?.id, -32005, "Too many requests");
   if (!call || !rpcAllowed(call, vault)) return fail(200, call?.id, -32601, "Method not allowed");
+  // The app asks /api/screen before the wallet signs; this holds for anything that didn't.
+  if (call.method === "sendTransaction") {
+    const from = depositFrom((call.params as { transaction?: unknown }).transaction, vault);
+    if (!from || !(await screenStellarAddress(from))) return fail(200, call.id, -32600, "Not allowed");
+  }
   try {
     const res = await fetch(stellarUpstream(vault), {
       method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(30_000),

@@ -22,13 +22,14 @@ import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_VAULT_ACTIONS, missingOnStarknet } from "@/lib/starknetPrivacy/vaultActions";
 import { starknetLinkKind } from "@/lib/starknetPrivacy/requestLink";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_VAULT_ACTIONS, missingOnStellar } from "@/lib/stellarPrivate/vaultActions";
 import { VAULT_PATH, softVaultGo } from "@/lib/vaultSoftNav";
 import { prefetchVaultTab, vaultTabOf } from "./vaultTabChunks";
 import { VaultTabSkeleton, vaultTabShape } from "./VaultSkeletons";
 
 // Read as this module runs, before the page hydrates: the tab in the address bar
 // starts downloading beside the page's own scripts instead of after hydration
-// (vaultTabChunks). Solana's and Starknet's tabs load through their own views.
+// (vaultTabChunks). Solana's, Starknet's and Stellar's tabs load through their own views.
 if (typeof window !== "undefined" && !readDestination()) {
   const first = vaultTabOf(window.location.search);
   if (first) void prefetchVaultTab(first);
@@ -88,7 +89,7 @@ const AgentTopUpsView = dynamic(() => import("./AgentTopUpsView").then((m) => m.
   ssr: false,
   loading: PanelSkeleton,
 });
-// Solana's and Starknet's vaults the same way: fetched once that network is
+// Solana's, Starknet's and Stellar's vaults the same way: fetched once that network is
 // picked, so a visitor on an EVM network never downloads them (or @solana/kit).
 const SolanaVaultHome = dynamic(() => import("./SolanaVault").then((m) => m.SolanaVaultHome), {
   ssr: false,
@@ -106,10 +107,18 @@ const StarknetVaultPanel = dynamic(() => import("./StarknetVault").then((m) => m
   ssr: false,
   loading: PanelSkeleton,
 });
+const StellarVaultHome = dynamic(() => import("./StellarVault").then((m) => m.StellarVaultHome), {
+  ssr: false,
+  loading: HomeSkeleton,
+});
+const StellarVaultPanel = dynamic(() => import("./StellarVault").then((m) => m.StellarVaultPanel), {
+  ssr: false,
+  loading: PanelSkeleton,
+});
 
 export function VaultHub() {
   const sp = useSearchParams();
-  const { network, networkKey, setNetworkKey, settled, solana, starknet, selectSolana, selectStarknet } = useNetwork();
+  const { network, networkKey, setNetworkKey, settled, solana, starknet, stellar, selectSolana, selectStarknet } = useNetwork();
   const { address } = useAppAccount();
   // The views read the saved network and wallet, which only exist in the
   // browser: render them once hydrated (this suspends apart from the network
@@ -123,6 +132,8 @@ export function VaultHub() {
     ? SOLANA_VAULT_ACTIONS
     : starknet
       ? STARKNET_VAULT_ACTIONS
+      : stellar
+      ? STELLAR_VAULT_ACTIONS
       : vaultActionsFor({
         swap: vaultSwapRouter(network.chainId) !== null && swapOpenTo(address),
         stocks: Boolean(network.stocks),
@@ -161,10 +172,10 @@ export function VaultHub() {
     if (!settled || !swapLinkTo || switchedFor === hash) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the fragment is read after mount; this marks the link as moved for
     setSwitchedFor(hash);
-    // with Solana or Starknet picked it moves even to the last EVM network, which leaves them
-    const to = swapLinkMove(swapLinkTo, networkKey, solana || starknet);
+    // with Solana, Starknet or Stellar picked it moves even to the last EVM network, which leaves them
+    const to = swapLinkMove(swapLinkTo, networkKey, solana || starknet || stellar);
     if (to) setNetworkKey(to);
-  }, [settled, swapLinkTo, switchedFor, hash, networkKey, setNetworkKey, solana, starknet]);
+  }, [settled, swapLinkTo, switchedFor, hash, networkKey, setNetworkKey, solana, starknet, stellar]);
   const switching = Boolean(swapLinkTo && swapLinkTo !== networkKey && switchedFor !== hash);
 
   // A Solana claim link (#sol=...) or request (#solreq=...) opens on Solana,
@@ -194,7 +205,7 @@ export function VaultHub() {
   // A claim link, a payment request or a link that names its network is for an
   // EVM network: on Solana it moves back there (the network it names, or the
   // last one), so the link opens as it always did. Solana's and Starknet's own links stay.
-  const evmLink = (solana || starknet) && !solLink && !snLink && (hash.startsWith("#claim=") || mode === "pay" || Boolean(sp.get("net")));
+  const evmLink = (solana || starknet || stellar) && !solLink && !snLink && (hash.startsWith("#claim=") || mode === "pay" || Boolean(sp.get("net")));
   useEffect(() => {
     if (evmLink) setNetworkKey(networkKey);
   }, [evmLink, networkKey, setNetworkKey]);
@@ -213,6 +224,17 @@ export function VaultHub() {
       <div className="space-y-6">
         <div id="vault-panel" className="min-w-0">
           <VaultTabSkeleton shape={toSolana || toStarknet ? (tab ? "other" : "home") : vaultTabShape(tab, mode)} />
+        </div>
+      </div>
+    );
+  }
+
+  if (stellar && !evmLink) {
+    if (!current) return <StellarVaultHome missing={missingOnStellar(tab)} />;
+    return (
+      <div className="space-y-6">
+        <div id="vault-panel" className="min-w-0">
+          <StellarVaultPanel key={current.id} id={current.id} onReceive={() => select("receive")} />
         </div>
       </div>
     );

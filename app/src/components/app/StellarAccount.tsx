@@ -1,0 +1,560 @@
+"use client";
+
+/**
+ * Gloam on Stellar as one account the whole app shares while Stellar is the network picked
+ * (NetworkProvider `stellar`), as StarknetAccount is for Starknet: the wallet that opens it, the
+ * private account it opens (lib/stellarPrivate), its balance and history, the public Stellar
+ * wallet money is added from, and every move with the step it is on.
+ *
+ * Where the private account comes from (lib/stellarPrivate/account):
+ *  - a browser wallet signs one message: the same account on any device, nothing to back up.
+ *  - a Gloam wallet never signs for it (Turnkey keeps its signatures): it opens from its passkey
+ *    or a backup code.
+ *  - someone with only a Stellar wallet signs the same message in Freighter.
+ * The open account's seed is sealed on this device (lib/stellarPrivate/keep), so a reload reopens
+ * it with no prompt. Signing out forgets it.
+ *
+ * The wallet that adds money is apart from all that: any public Stellar account can pay in, and it
+ * never opens the private one. Payments and cash outs go through Gloam's relay, so no public
+ * account signs them. Proofs are made on this device.
+ *
+ * Nothing here loads the Stellar SDK until Stellar is picked.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSignMessage } from "wagmi";
+import { useNetwork } from "./NetworkProvider";
+import { useAppAccount } from "@/lib/demo";
+import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
+import { onForgetClaim } from "@/lib/claimLinkStore";
+import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
+import { STELLAR_APP, currentVault, type StellarSymbol } from "@/lib/stellarPrivate/deployment";
+import { forgetStellarAccount, keepStellarAccount, keptStellarAccount, stellarKeepDb } from "@/lib/stellarPrivate/keep";
+import type { Request } from "@/lib/stellarPrivate/flow";
+import type { Activity, Keys } from "@/lib/stellarPrivate/keys";
+import type { MoveEngine } from "@/lib/stellarPrivate/moves";
+import type { Note } from "@/lib/stellarPrivate/note";
+import { useStellarSession } from "@/lib/stellarSession";
+import type { Balances } from "@/lib/stellarWallet";
+import type { WaitShape } from "@/lib/waitProgress";
+
+export type StellarOpener = { first: string; seed: (index: number) => Promise<Uint8Array> };
+export type StellarTaskKind = "setup" | "wallet" | "trust" | "add" | "pay" | "cashout" | "accept" | "refresh";
+export type StellarTask = WaitShape & { kind: StellarTaskKind };
+
+/** USDC, the one asset the app moves on Stellar (mainnet's vault lists nothing else). */
+export const STELLAR_TOKEN = { symbol: "USDC", name: "USD Coin", decimals: 7 } as const;
+const SYMBOL: StellarSymbol = STELLAR_TOKEN.symbol;
+
+/** The public Stellar account money is added from. `funds`: null when Stellar has no such account yet. */
+export type StellarFunding = { kind: "Gloam" | "Freighter"; address: string; funds: Balances | null | undefined };
+type Freighter = Awaited<ReturnType<typeof import("@/app/app/stellar/freighter").connectFreighter>>;
+
+type Statement = { notes: readonly Note[]; incoming: readonly Note[]; activity: readonly Activity[] };
+
+type StellarCtx = {
+  /** Stellar is the network picked (and on). */
+  on: boolean;
+  relay: { on: boolean; funded: boolean } | null;
+  /** The wallet that opens the private account, once connected. */
+  wallet: { address: string; gloam: boolean; freighter: boolean } | null;
+  /** The private address to be paid at, once the account is open. */
+  tag: string | null;
+  /** What this account can spend, base units, once read. */
+  privateBalance: bigint | null;
+  /** Payments received and not accepted yet: their sender can still take them back. */
+  incoming: readonly Note[];
+  activity: readonly Activity[] | null;
+  notes: readonly Note[];
+  /** The asset's contract on this network. */
+  asset: string;
+  /** The vault's cash-out fee, in basis points, once read. */
+  feeBps: number | null;
+  /** The most one deposit may be right now, base units, once read. */
+  maxAdd: bigint | null;
+  funding: StellarFunding | null;
+  /** Signed in with a Gloam wallet, which can hold a public Stellar account too. */
+  gloamFunding: boolean;
+  restoring: boolean;
+  task: StellarTask | null;
+  error: { kind: StellarTaskKind; message: string } | null;
+  setUp(open?: StellarOpener): Promise<boolean>;
+  /** Open with Freighter's signature, for someone with no other wallet here. */
+  openWithFreighter(): Promise<boolean>;
+  connectFunding(kind: StellarFunding["kind"]): Promise<boolean>;
+  dropFunding(): void;
+  addUsdc(): Promise<boolean>;
+  refresh(): Promise<boolean>;
+  add(amount: bigint): Promise<string | null>;
+  pay(tag: string, amount: bigint): Promise<StellarDone | null>;
+  cashOut(to: string, amount: bigint): Promise<StellarDone | null>;
+  accept(note: Note): Promise<StellarDone | null>;
+  close(): void;
+};
+/** A move that landed. No hash when the vault shows it and its transaction isn't known. */
+export type StellarDone = { hash: string | null };
+
+const Ctx = createContext<StellarCtx | null>(null);
+
+/** The Stellar account, or null outside the app (or while Stellar is off). */
+export function useStellar(): StellarCtx | null {
+  return useContext(Ctx);
+}
+
+/** Short form of a Stellar address or a private address: "GABC...WXYZ". */
+export const shortStellar = (a: string) => (a.length > 14 ? `${a.slice(0, 5)}...${a.slice(-4)}` : a);
+
+type Open = { keys: Keys; stop: AbortController };
+/** Open accounts for this visit, by the wallet that opened them. In memory only. */
+const kept = new Map<string, Open>();
+
+/** The Freighter account that opened the private one here, so a reload knows whose it is. A public address. */
+const OPENER_KEY = "gloam.stellar-opener";
+function storedOpener(): string | null {
+  try {
+    const v = window.localStorage.getItem(OPENER_KEY);
+    return v && /^G[A-Z2-7]{55}$/.test(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+function storeOpener(address: string | null) {
+  try {
+    if (address) window.localStorage.setItem(OPENER_KEY, address);
+    else window.localStorage.removeItem(OPENER_KEY);
+  } catch {
+    /* storage off: it holds for this visit */
+  }
+}
+
+const parts = () => Promise.all([import("@/lib/stellarPrivate/flow"), import("@/lib/stellarPrivate/keys"), import("@/lib/stellarPrivate/account")]);
+
+/** What a failure says, plainly; never a stack. */
+async function say(e: unknown): Promise<string> {
+  const { WalletError } = await import("@/lib/stellarWallet");
+  if (e instanceof WalletError) return e.message;
+  const m = e instanceof Error ? e.message : String(e);
+  if (/user rejected|denied|rejected the request/i.test(m)) return "The wallet did not sign. Try again when you’re ready.";
+  if (e instanceof Error && e.name === "GloamRootError") return m;
+  if (/passkey|NotAllowed/i.test(m)) return "Your passkey didn’t open it. Try again, or use your backup code.";
+  return "Couldn’t reach Stellar. Check your connection and try again.";
+}
+
+const PROOF = "Making the proof on this device";
+const WAIT = "Waiting for Stellar";
+/** Which of a move's own three steps the engine's words are about (lib/stellarPrivate/flow progress). */
+function phaseOf(label: string): 0 | 1 | 2 {
+  if (/^Waiting|went through/.test(label)) return 2;
+  if (/^(Sending|Signing|Checking shield)/.test(label)) return 1;
+  return 0;
+}
+
+const total = (notes: readonly Note[]) => notes.reduce((sum, n) => sum + n.amount, 0n);
+
+export function StellarAccountProvider({ children }: { children: ReactNode }) {
+  const { stellar } = useNetwork();
+  const vault = STELLAR_APP ? currentVault(STELLAR_APP) : null;
+  const on = Boolean(vault) && stellar;
+  const asset = vault?.assets[SYMBOL] ?? "";
+  const account = useAppAccount();
+  const { signMessageAsync } = useSignMessage();
+  const session = useStellarSession();
+
+  const main = account.isConnected && account.address ? account.address.toLowerCase() : null;
+  const [opener, setOpener] = useState<string | null>(null);
+  // A wallet connected here opens its own account; Freighter opens one only while there is none.
+  const owner = main ?? opener;
+  const gloam = Boolean(main) && account.connector?.id === EMBEDDED_CONNECTOR_ID;
+
+  const [relay, setRelay] = useState<StellarCtx["relay"]>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [view, setView] = useState<Statement | null>(null);
+  const [feeBps, setFeeBps] = useState<number | null>(null);
+  const [maxAdd, setMaxAdd] = useState<bigint | null>(null);
+  const [source, setFunding] = useState<StellarFunding | null>(null);
+  // A Gloam wallet signed out: its public account goes with it.
+  const funding = source?.kind === "Gloam" && !session ? null : source;
+  const [restoring, setRestoring] = useState(false);
+  const [task, setTask] = useState<StellarTask | null>(null);
+  const [error, setError] = useState<StellarCtx["error"]>(null);
+  const freighter = useRef<Freighter | null>(null);
+  const busy = useRef(false);
+  const active = useRef<Open | null>(null);
+  useEffect(() => {
+    active.current = open;
+    return () => { active.current = null; };
+  }, [open]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- only this browser knows it: read once after mount
+    if (on) setOpener(storedOpener());
+  }, [on]);
+
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    void fetch("/api/stellar/relay", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((b: { networks?: { network: string; vault: string; on: boolean; funded: boolean }[] }) => {
+        const mine = b.networks?.find((n) => n.network === STELLAR_APP && n.vault === vault?.contract);
+        if (live) setRelay({ on: mine?.on === true, funded: mine?.funded === true });
+      })
+      .catch(() => live && setRelay({ on: true, funded: false }));
+    return () => { live = false; };
+  }, [on, vault]);
+
+  // Another wallet (or none) shows its own account, or none.
+  useEffect(() => {
+    const next = owner ? (kept.get(owner) ?? null) : null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- follow the connected wallet
+    setOpen(next);
+    if (next !== active.current) setView(null);
+    setError(null);
+  }, [owner]);
+
+  const dropFunding = useCallback(() => {
+    freighter.current = null;
+    setFunding(null);
+  }, []);
+  const restoredFor = useRef<string | null>(null);
+  const forgetAll = useCallback(() => {
+    for (const k of kept.values()) k.stop.abort();
+    kept.clear();
+    restoredFor.current = null;
+    storeOpener(null);
+    setOpener(null);
+    setOpen(null);
+    setView(null);
+    dropFunding();
+    const db = stellarKeepDb();
+    if (db) void forgetStellarAccount(db).catch(() => {});
+  }, [dropFunding]);
+  useEffect(() => onForgetClaim(forgetAll), [forgetAll]);
+
+  // Opened on this device before: reopen it from its sealed seed, with no prompt.
+  useEffect(() => {
+    if (!on || !vault || !owner || kept.has(owner) || restoredFor.current === owner) return;
+    restoredFor.current = owner;
+    const db = stellarKeepDb();
+    if (!db) return;
+    let live = true;
+    void (async () => {
+      const slot = { network: vault.network, owner, index: 0 };
+      const seed = await keptStellarAccount(db, slot).catch(() => null);
+      if (!seed) return;
+      if (live) setRestoring(true);
+      try {
+        const [, k] = await parts();
+        const again = seed.slice();
+        // Sealed again from today: an account in use never runs out.
+        void keepStellarAccount(db, { ...slot, seed: again }).catch(() => {}).finally(() => again.fill(0));
+        const opened = { keys: k.openAccount(seed, vault), stop: new AbortController() };
+        if (!live) return;
+        kept.set(owner, opened);
+        setOpen(opened);
+      } catch {
+        /* it opens by hand */
+      } finally {
+        seed.fill(0);
+        if (live) setRestoring(false);
+      }
+    })();
+    return () => {
+      live = false;
+      // Stopped before it finished (the wallet changed, or React ran this twice): it may try again.
+      if (!kept.has(owner)) restoredFor.current = null;
+      setRestoring(false);
+    };
+  }, [on, vault, owner]);
+
+  const read = useCallback(async (o: Open): Promise<Statement> => {
+    const [flow] = await parts();
+    const next = await flow.statement(o.keys, o.stop.signal);
+    if (active.current === o) setView(next);
+    return next;
+  }, []);
+
+  useEffect(() => {
+    if (!open || !on || !vault) return;
+    let live = true;
+    read(open).catch(async (e: unknown) => {
+      const message = await say(e);
+      if (live) setError({ kind: "refresh", message });
+    });
+    void parts().then(async ([flow]) => {
+      const [bps, most] = await Promise.all([flow.cashOutFeeBps(vault).catch(() => null), flow.depositLimit(vault, SYMBOL).catch(() => null)]);
+      if (!live) return;
+      setFeeBps(bps);
+      setMaxAdd(most);
+    });
+    return () => { live = false; };
+  }, [open, on, vault, read]);
+
+  const readFunds = useCallback(async (address: string) => {
+    if (!vault) return;
+    const [w, n] = await Promise.all([import("@/lib/stellarWallet"), import("@/lib/stellarNet")]);
+    const funds = await w.balances(address, new AbortController().signal, n.stellarNet(vault.network));
+    setFunding((f) => (f?.address === address ? { ...f, funds } : f));
+  }, [vault]);
+
+  const run = useCallback(async <T,>(kind: StellarTaskKind, steps: string[], work: (step: (at: number, detail?: string, sent?: boolean) => void, name: (steps: string[]) => void) => Promise<T>): Promise<T | null> => {
+    if (busy.current) return null;
+    busy.current = true;
+    setError(null);
+    let current: StellarTask = { kind, steps, at: 0 };
+    setTask(current);
+    try {
+      return await work(
+        (at, detail, sent) => {
+          current = { ...current, at: Math.min(at, current.steps.length - 1), detail, sent: sent || undefined };
+          setTask(current);
+        },
+        (named) => {
+          current = { ...current, steps: named };
+          setTask(current);
+        },
+      );
+    } catch (e) {
+      setError({ kind, message: await say(e) });
+      return null;
+    } finally {
+      busy.current = false;
+      setTask(null);
+    }
+  }, []);
+
+  const openSeed = useCallback(async (who: string, seed: Uint8Array) => {
+    if (!vault) return;
+    const [, k] = await parts();
+    const opened = { keys: k.openAccount(seed, vault), stop: new AbortController() };
+    kept.get(who)?.stop.abort();
+    kept.set(who, opened);
+    restoredFor.current = who;
+    setOpen(opened);
+    const db = stellarKeepDb();
+    if (db) await keepStellarAccount(db, { network: vault.network, owner: who, index: 0, seed }).catch(() => {});
+  }, [vault]);
+
+  /** Whether nothing was ever added to or paid to the account `seed` opens. */
+  const isNew = useCallback(async (seed: Uint8Array) => {
+    const [flow, k] = await parts();
+    const v = await flow.statement(k.openAccount(seed, vault!));
+    return v.activity.length === 0 && v.notes.length === 0;
+  }, [vault]);
+
+  const AGAIN = "Sign once more, so Gloam knows your wallet signs the same way each time";
+  const setUp = useCallback(async (from?: StellarOpener) => {
+    if (!on || !main) return false;
+    const steps = from ? [from.first, "Opening your private account"] : ["Confirm in your wallet", "Opening your private account"];
+    return (await run("setup", steps, async (step) => {
+      const [, , a] = await parts();
+      let seed: Uint8Array;
+      if (from) seed = await from.seed(0);
+      // A Gloam wallet's signatures are Turnkey's to keep: its private account never comes from one.
+      else if (gloam) throw new Error("Open your private account with your passkey or backup code.");
+      else seed = await a.seedFromWallet((message) => signMessageAsync({ message }), 0, isNew, () => step(0, AGAIN));
+      try {
+        step(1);
+        await openSeed(main, seed);
+        return true;
+      } finally {
+        seed.fill(0);
+      }
+    })) === true;
+  }, [on, main, gloam, run, signMessageAsync, isNew, openSeed]);
+
+  const reachFreighter = useCallback(async () => {
+    const { connectFreighter } = await import("@/app/app/stellar/freighter");
+    const f = await connectFreighter(new AbortController().signal, STELLAR_APP!);
+    freighter.current = f;
+    setFunding({ kind: "Freighter", address: f.address, funds: undefined });
+    return f;
+  }, []);
+
+  const openWithFreighter = useCallback(async () => {
+    if (!on || main) return false;
+    return (await run("setup", ["Confirm in Freighter", "Opening your private account"], async (step) => {
+      const [, , a] = await parts();
+      const f = await reachFreighter();
+      const seed = await a.seedSignedTwice(f.signText, 0, isNew, () => step(0, AGAIN));
+      try {
+        step(1);
+        await openSeed(f.address, seed);
+        storeOpener(f.address);
+        setOpener(f.address);
+        void readFunds(f.address).catch(() => {});
+        return true;
+      } finally {
+        seed.fill(0);
+      }
+    })) === true;
+  }, [on, main, run, reachFreighter, isNew, openSeed, readFunds]);
+
+  const connectFunding = useCallback(async (kind: StellarFunding["kind"]) => (await run("wallet", [kind === "Freighter" ? "Confirm in Freighter" : "Opening your Stellar wallet"], async () => {
+    let address: string;
+    if (kind === "Freighter") address = (await reachFreighter()).address;
+    else {
+      if (!session) throw new Error("Sign in again.");
+      address = await session.connect(new AbortController().signal);
+      freighter.current = null;
+      setFunding({ kind, address, funds: undefined });
+    }
+    await readFunds(address);
+    return true;
+  })) === true, [run, reachFreighter, session, readFunds]);
+
+  // A Gloam wallet that already has a Stellar account shows it without being asked.
+  useEffect(() => {
+    if (!on || !open || funding || !session) return;
+    let live = true;
+    void session.existing().then((address) => {
+      if (!address || !live) return;
+      setFunding({ kind: "Gloam", address, funds: undefined });
+      void readFunds(address).catch(() => {});
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [on, open, funding, session, readFunds]);
+
+  // Freighter moved to another account or network: what it said no longer holds.
+  const external = funding?.kind === "Freighter" ? funding.address : null;
+  useEffect(() => {
+    if (!external || !vault) return;
+    let stop = () => {};
+    let live = true;
+    void Promise.all([import("@stellar/freighter-api"), import("@/lib/stellarNet")]).then(([api, n]) => {
+      if (!live) return;
+      const watcher = new api.WatchWalletChanges();
+      watcher.watch(({ address, networkPassphrase, error: failed }) => {
+        if (live && (failed || address !== external || networkPassphrase !== n.stellarNet(vault.network).passphrase)) dropFunding();
+      });
+      stop = () => watcher.stop();
+    });
+    return () => { live = false; stop(); };
+  }, [external, vault, dropFunding]);
+
+  const addUsdc = useCallback(async () => {
+    const f = funding;
+    if (!f || !vault) return false;
+    return (await run("trust", [f.kind === "Freighter" ? "Confirm in Freighter" : "Sending", WAIT], async () => {
+      const signal = new AbortController().signal;
+      const [w, n] = await Promise.all([import("@/lib/stellarWallet"), import("@/lib/stellarNet")]);
+      const funds = f.kind === "Gloam" && session
+        ? await session.enable(f.address, signal, vault.network)
+        : await w.enableUsdc(f.address, signal, freighter.current!.sign, n.stellarNet(vault.network));
+      setFunding((cur) => (cur?.address === f.address ? { ...cur, funds } : cur));
+      return true;
+    })) === true;
+  }, [funding, vault, session, run]);
+
+  const request = useCallback(async (o: Open, intent: Request["intent"], progress: (label: string) => void, sent?: () => void): Promise<Request> => {
+    const [{ webProof }, { httpRelay }] = await Promise.all([import("@/app/app/stellar/webProof"), import("@/lib/stellarPrivate/relayClient")]);
+    return { keys: o.keys, intent, signal: o.stop.signal, prove: webProof(o.stop.signal), relay: httpRelay(), progress, pending: () => sent?.() };
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!open) return false;
+    return (await run("refresh", ["Reading your balance"], async () => {
+      await read(open);
+      if (funding) await readFunds(funding.address).catch(() => {});
+      return true;
+    })) === true;
+  }, [open, funding, run, read, readFunds]);
+
+  const add = useCallback(async (amount: bigint) => {
+    const o = open, f = funding;
+    if (!o || !f || !vault) return null;
+    const hash = await run("add", [PROOF, f.kind === "Freighter" ? "Confirm in Freighter" : "Sending", WAIT], async (step) => {
+      const screened = await fetch("/api/screen", { method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify({ stellar: f.address }) })
+        .then((r) => r.json() as Promise<{ allowed?: boolean }>).catch(() => null);
+      const [flow] = await parts();
+      const { WalletError } = await import("@/lib/stellarWallet");
+      // Asked again by the node route before a deposit is passed on, so a lost answer here can wait.
+      if (screened?.allowed === false) throw new WalletError(SCREEN_BLOCKED_MESSAGE);
+      const req: Request = { ...(await request(o, { kind: "shield", symbol: SYMBOL, amount }, (label) => step(phaseOf(label)))), from: f.address };
+      return f.kind === "Gloam" && session ? session.pay(req) : flow.execute(req, freighter.current?.sign ?? null);
+    });
+    // Behind the result, whether it went through or not: a deposit whose answer was lost may still have landed.
+    void read(o).catch(() => {});
+    void readFunds(f.address).catch(() => {});
+    void parts().then(([flow]) => flow.depositLimit(vault, SYMBOL)).then(setMaxAdd, () => {});
+    return hash;
+  }, [open, funding, vault, session, run, request, read, readFunds]);
+
+  const move = useCallback(async (kind: "pay" | "cashout", make: (feeBps: number) => import("@/lib/stellarPrivate/moves").Move): Promise<StellarDone | null> => {
+    const o = open;
+    if (!o || !vault) return null;
+    const done = await run<StellarDone>(kind, [PROOF, "Sending privately", WAIT], async (step, name) => {
+      const [[flow], moves] = await Promise.all([parts(), import("@/lib/stellarPrivate/moves")]);
+      const what = make(feeBps ?? (await flow.cashOutFeeBps(vault)));
+      const notes = (await flow.statement(o.keys, o.stop.signal)).notes;
+      // Each move before the one that pays is proved, sent and waited for too: three steps of the bar.
+      const before = 3 * (moves.movesBefore(notes, asset, what.amount, what.kind) ?? 0);
+      name([...Array.from({ length: before }, () => "Getting your balance ready"), PROOF, "Sending privately", WAIT]);
+      let ready = 0;
+      const engine: MoveEngine = {
+        symbol: SYMBOL,
+        asset,
+        read: async () => (await flow.statement(o.keys, o.stop.signal)).notes,
+        run: async (intent) => {
+          const last = intent.kind !== "arrange";
+          let sent = false;
+          const req = await request(o, intent, (label) => step((last ? before : ready) + phaseOf(label), undefined, sent), () => { sent = last; });
+          return flow.execute(req, null);
+        },
+      };
+      const hash = await moves.makeMove(engine, what, (n) => { ready = 3 * n; step(ready); });
+      return { hash };
+    });
+    void read(o).catch(() => {});
+    return done;
+  }, [open, vault, asset, feeBps, run, request, read]);
+
+  const pay = useCallback((tag: string, amount: bigint) => move("pay", () => ({ kind: "pay", tag, amount })), [move]);
+  const cashOut = useCallback((to: string, amount: bigint) => move("cashout", (bps) => ({ kind: "cash", to, amount, feeBps: bps })), [move]);
+
+  const accept = useCallback(async (note: Note) => {
+    const o = open;
+    if (!o) return null;
+    const done = await run<StellarDone>("accept", [PROOF, "Accepting", "Accepting on Stellar"], async (step) => {
+      const [flow] = await parts();
+      let sent = false;
+      const req = await request(o, { kind: "secure", symbol: SYMBOL, amount: note.amount, commitment: note.commitment }, (label) => step(phaseOf(label), undefined, sent), () => { sent = true; });
+      return { hash: await flow.execute(req, null) };
+    });
+    // Read either way: a payment its sender took back reads as such.
+    void read(o).catch(() => {});
+    return done;
+  }, [open, run, request, read]);
+
+  const close = useCallback(() => {
+    if (!owner || !vault) return;
+    kept.get(owner)?.stop.abort();
+    kept.delete(owner);
+    const db = stellarKeepDb();
+    if (db) void forgetStellarAccount(db, { network: vault.network, owner, index: 0 }).catch(() => {});
+    if (owner === opener) {
+      storeOpener(null);
+      setOpener(null);
+    }
+    setOpen(null);
+    setView(null);
+    dropFunding();
+  }, [owner, opener, vault, dropFunding]);
+
+  const value = useMemo<StellarCtx>(() => {
+    const mine = (n: { asset: string }) => n.asset === asset;
+    const notes = view?.notes.filter(mine) ?? [];
+    return {
+      on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, notes,
+      wallet: owner ? { address: owner, gloam, freighter: !main } : null,
+      tag: open?.keys.tag ?? null,
+      privateBalance: view ? total(notes) : null,
+      incoming: view?.incoming.filter(mine) ?? [],
+      activity: view ? view.activity.filter(mine) : null,
+      gloamFunding: Boolean(session),
+      setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, close,
+    };
+  }, [on, relay, asset, feeBps, maxAdd, funding, restoring, task, error, view, owner, gloam, main, open, session,
+    setUp, openWithFreighter, connectFunding, dropFunding, addUsdc, refresh, add, pay, cashOut, accept, close]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

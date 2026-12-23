@@ -109,3 +109,16 @@ export function stellarOn(network: StellarNetwork): boolean {
     ? process.env.NEXT_PUBLIC_STELLAR_ENABLED === "1" && MAIN_VAULT !== null
     : process.env.NEXT_PUBLIC_STELLAR_TESTNET === "1";
 }
+
+/**
+ * The Stellar network in the app's own network list, or null while there is none there. Mainnet
+ * once it is on. For trying the real screens before that, NEXT_PUBLIC_STELLAR_APP_TESTNET=1 (with
+ * the testnet switch) lists the testnet vault instead, named as testnet: never on gloam.trade.
+ */
+export const STELLAR_APP: StellarNetwork | null = stellarOn("mainnet")
+  ? "mainnet"
+  : stellarOn("testnet") && process.env.NEXT_PUBLIC_STELLAR_APP_TESTNET === "1"
+    ? "testnet"
+    : null;
+/** What the app calls it. */
+export const STELLAR_NAME = STELLAR_APP === "testnet" ? "Stellar testnet" : "Stellar";

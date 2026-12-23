@@ -1,5 +1,5 @@
 import {
-  Account, Address, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Asset, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { stellarNet, stellarRpc, type StellarNetwork } from "../stellarNet";
@@ -109,6 +109,22 @@ export async function cashOutFeeBps(vault: StellarVault, signal?: AbortSignal): 
 }
 /** What the vault keeps of a cash out of `amount` (rounded down, as it does). */
 export const cashOutFee = (amount: bigint, bps: number) => amount * BigInt(bps) / 10000n;
+
+/** Whether `to` can be paid `symbol` now. An account must be open, and to hold USDC it must have added it. */
+export async function canReceive(vault: StellarVault, symbol: SymbolName, to: string): Promise<"yes" | "not open" | "not added"> {
+  const address = validateAddress(to);
+  const net = stellarNet(vault.network);
+  const server = serverFor(vault.network);
+  const found = (read: Promise<unknown>) => read.then(() => true, (e: unknown) => {
+    if (e instanceof Error && /not found/i.test(e.message)) return false;
+    throw e;
+  });
+  // The SDK says "not found" when the node didn't answer too, so only trust it from a node that does.
+  await rpcRead(() => server.getHealth());
+  if (!(await found(server.getAccountEntry(address)))) return "not open";
+  if (symbol === "USDC" && !(await found(server.getTrustline(address, new Asset("USDC", net.usdcIssuer))))) return "not added";
+  return "yes";
+}
 
 const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
 async function snapshot(keys: Keys, signal?: AbortSignal) {

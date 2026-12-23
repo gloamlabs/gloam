@@ -259,7 +259,7 @@ export function StarknetAmountCard({
   fee?: bigint;
   /** Says the balance in its own words (another token than the one typed); the quick shares are left out then. */
   balanceText?: string;
-  token: StarknetToken;
+  token: Pick<StarknetToken, "symbol" | "decimals">;
   amount: string;
   onAmount: (v: string) => void;
   problem: string | null;
@@ -314,7 +314,7 @@ export function StarknetAmountCard({
 }
 
 /** What's wrong with a typed amount against what it spends from (and the relay's fee), said once. */
-export function starkAmountProblem(text: string, token: StarknetToken, balance: bigint | null, fee = 0n): string | null {
+export function starkAmountProblem(text: string, token: Pick<StarknetToken, "symbol" | "decimals">, balance: bigint | null, fee = 0n): string | null {
   if (!text.trim()) return null;
   const t = text.trim();
   if (!/^\d+(\.\d+)?$/.test(t) || (t.split(".")[1]?.length ?? 0) > token.decimals) return "Enter a valid amount";
