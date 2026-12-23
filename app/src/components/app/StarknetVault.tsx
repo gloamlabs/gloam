@@ -20,6 +20,7 @@ import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
 import { ExtensionFunding } from "./StarknetExtensions";
 import { useCallback, useEffect, useState } from "react";
+import { nextUnread, privateNote } from "@/lib/balanceWords";
 import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { countAdd } from "@/lib/funnel";
@@ -77,7 +78,10 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
   const blockedFor = (a: VaultActionInfo) => (known && !hasPrivate && (a.id === "pay" || a.id === "cashout") ? ADD_FIRST : null);
   const symbol = token?.symbol ?? "USDC";
 
-  const next = hasPrivate
+  const failed = !sn.task && sn.error?.kind === "refresh";
+  const next: { text: string; action: React.ReactNode } = privateBalance === null || (!hasPrivate && publicBalance === null)
+    ? nextUnread(privateBalance === null && failed)
+    : hasPrivate
     ? {
         text: `Pay privately from your private balance, or cash out to any ${STARKNET_NAME} address.`,
         action: (
@@ -131,7 +135,7 @@ export function StarknetVaultHome({ missing }: { missing?: string | null }) {
               rows={privateRows}
               loading={privateBalance === null}
               empty="0.00"
-              note={hasPrivate ? "Read and decrypted on this device." : "Nothing here yet. Only you will see this number."}
+              note={privateNote({ read: privateBalance !== null, failed, has: hasPrivate })}
             />
             <BalancePane
               sealed={false}

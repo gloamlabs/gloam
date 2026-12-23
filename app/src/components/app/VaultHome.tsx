@@ -11,6 +11,7 @@ import Link from "next/link";
 import { IntentLink } from "@/components/IntentLink";
 import { useMemo, type ReactNode } from "react";
 import { formatUnits } from "viem";
+import { BALANCE_READING, nextUnread } from "@/lib/balanceWords";
 import { formatEth } from "@/lib/chain";
 import { displayAmount } from "@/lib/amountShort";
 import { useAppAccount, useAppBalance, useAppTokenBalances } from "@/lib/demo";
@@ -149,7 +150,7 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
             action: <WalletMenu />,
           }
         : walletLoading || privateLoading
-          ? { text: "Reading your balances…", action: null }
+          ? nextUnread(false)
           : suggest && !hasPrivate
             ? {
                 text: (
@@ -247,11 +248,13 @@ export function VaultHome({ actions }: { actions: readonly VaultActionInfo[] }) 
                   ? `Switch your wallet to ${network.label} to see it.`
                   : restoring
                     ? "Syncing your private balance…"
-                    : setAside
-                      ? `${setAside} more is set aside for agent top-ups.`
-                      : hasPrivate
-                        ? "Only you can see it."
-                        : "Nothing here yet. Only you will see this number."
+                    : privateLoading
+                      ? BALANCE_READING
+                      : setAside
+                        ? `${setAside} more is set aside for agent top-ups.`
+                        : hasPrivate
+                          ? "Only you can see it."
+                          : "Nothing here yet. Only you will see this number."
             }
           />
           <BalancePane

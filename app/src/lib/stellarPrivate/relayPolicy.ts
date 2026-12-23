@@ -17,6 +17,8 @@ export type PolicyContext = {
   minCashOut: bigint;
   /** The relay's own accounts, which a cash out may not pay. */
   relays: readonly string[];
+  /** A cash out to another network pays this contract, which the server worked out from its terms (cctpServer.ts). */
+  exit?: string;
 };
 
 /** A cash out under this many units is refused (0.1 on mainnet; testnet takes any). */
@@ -32,7 +34,7 @@ export function checkOp(op: VaultOp, ctx: PolicyContext): RelayRefusal | null {
   if (op.kind !== "unshield") return null; // which note, how much and to whom are private: the proof is all there is to check
   const { vault } = ctx;
   if (!(Object.values(vault.assets) as string[]).includes(op.asset)) return no("not_relayable", "Gloam’s relay doesn’t send that asset.");
-  if (!StrKey.isValidEd25519PublicKey(op.to)) return no("bad_recipient", "Cash out to a Stellar address that starts with G.");
+  if (ctx.exit !== undefined ? op.to !== ctx.exit : !StrKey.isValidEd25519PublicKey(op.to)) return no("bad_recipient", "Cash out to a Stellar address that starts with G.");
   if (ctx.relays.includes(op.to)) return no("bad_recipient", "That address belongs to Gloam’s relay. Use your own.");
   if (op.amount < ctx.minCashOut) return no("too_small", "That’s too small to cash out.");
   return null;

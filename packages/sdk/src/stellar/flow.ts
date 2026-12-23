@@ -1,6 +1,6 @@
 // Copied from app/src/lib/stellarPrivate/flow.ts by scripts/vendor-stellar.mjs. Edit it there.
 import {
-  Account, Address, Asset, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Asset, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
 import { stellarNet, stellarRpc, type StellarNetwork } from "./stellarNet.js";
@@ -17,6 +17,7 @@ import { makeNote } from "./note.js";
 import { MAX_LINES, MAX_LINE_AMOUNT } from "./payrollMessage.js";
 import { feeKind, outputs, vaultCalls, type VaultMethod, type VaultOp } from "./ops.js";
 import { poseidon3 } from "./poseidon.js";
+import { balanceKey, readBalance } from "./tokenBalance.js";
 import { ChainRejected, confirmOnce } from "./confirmation.js";
 import { Prover, type Output, type RunProof } from "./prover.js";
 import { RelayRefused, type StellarRelay } from "./relayClient.js";
@@ -42,7 +43,9 @@ export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   /** `to`: who is paid (the backup's own account when left out). `feeBps`: the vault fee the person was shown. */
   { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint; to?: string; feeBps?: number;
     /** The account is a claim link's (claim.ts), whose payment goes straight out: it has nothing else to spend. */
-    fromLink?: boolean } |
+    fromLink?: boolean;
+    /** `to` is the contract that takes it to another network (cctpOut.ts). */
+    exit?: true } |
   { kind: "secure"; symbol: SymbolName; commitment: bigint; amount: bigint } |
   /** A payment `link` holds, a claim link's one-time account (claim.ts), into a note only this account can make. */
   { kind: "claim"; symbol: SymbolName; commitment: bigint; amount: bigint; link: Keys } |
@@ -205,6 +208,11 @@ async function submit(request: Request, sign: SignTrust, address: string, method
   return confirmOnce(hash, method, signal, () => server.sendTransaction(signed), id => server.getTransaction(id));
 }
 
+function exitContract(to: string | undefined): string {
+  if (!to || !StrKey.isValidContract(to)) throw new WalletError("That isn’t where a cash out to another network goes. Nothing was sent.");
+  return to;
+}
+
 type Prove<T extends VaultOp> = Omit<T, "proof">;
 
 // Send a proven move: through Gloam's relay for a private account, or signed step by step by the
@@ -239,7 +247,7 @@ export async function execute(request: Request, sign: SignTrust | null) {
   if (!asset || typeof amount !== "bigint" || amount < 1n || amount > most) throw new WalletError("Invalid " + net.label + " amount or asset.");
   const own = keys.address === null;
   // Who a cash out pays. The proof names them, so nothing after it can change who.
-  const to = intent.kind === "cash" ? validateAddress(intent.to?.trim() ?? keys.address ?? "") : null;
+  const to = intent.kind !== "cash" ? null : intent.exit ? exitContract(intent.to) : validateAddress(intent.to?.trim() ?? keys.address ?? "");
   if (to && !own && to !== keys.address) throw new WalletError("Cash out to your connected account.");
   ensureActive(signal);
   progress("Checking vault history…");
@@ -358,6 +366,33 @@ export async function fate(keys: Keys, move: { payment: bigint; nullifiers: read
   const history = await snapshot(keys, signal);
   if (history.events.some(e => e.leaves[0] === move.payment)) return "landed";
   return move.nullifiers.some(n => history.spent.has(n)) ? "never" : "open";
+}
+
+/** A cash out of this account's that paid a contract: one on its way to another network (cctpOut.ts). */
+export type ExitRow = { ledger: number; nullifier: bigint; exit: string; /** What it was paid, after the vault's fee. */ net: bigint };
+
+/** This account's cash outs to other networks, newest first, from the vault's own history. */
+export async function exitRows(keys: Keys, symbol: SymbolName, signal?: AbortSignal): Promise<ExitRow[]> {
+  const history = await snapshot(keys, signal);
+  const { activity } = await viewFor(keys, history, signal);
+  const asset = keys.vault.assets[symbol];
+  // The activity says which cash outs are this account's by ledger and amount. Another account's of the same
+  // amount in the same ledger passes too, and is dropped later: this account's salt doesn't make its address.
+  const mine = new Set(activity.filter(a => a.label === "Cashed out" && a.asset === asset).map(a => a.ledger + "/" + a.amount));
+  return history.withdrawals
+    .filter(w => w.asset === asset && StrKey.isValidContract(w.to) && mine.has(w.ledger + "/" + (w.amount - w.fee)))
+    .map(w => ({ ledger: w.ledger, nullifier: w.nullifier, exit: w.to, net: w.amount - w.fee })).reverse();
+}
+
+/** What each contract holds of `symbol`, in one read. One that holds none, or never did, is left out. */
+export async function contractBalances(vault: StellarVault, symbol: SymbolName, holders: readonly string[], signal?: AbortSignal): Promise<Map<string, bigint>> {
+  const asset = vault.assets[symbol];
+  if (!asset || !holders.length) return new Map();
+  const { entries } = await rpcRead(() => serverFor(vault.network).getLedgerEntries(...holders.slice(0, 200).map(h => balanceKey(asset, h))), signal);
+  return new Map(entries.flatMap(e => {
+    const b = readBalance(e.val);
+    return b && b.amount > 0n ? [[b.holder, b.amount] as const] : [];
+  }));
 }
 
 const TAKEN_BACK = "The sender took this payment back before it was secured. Nothing was received.";

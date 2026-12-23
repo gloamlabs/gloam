@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const app = fileURLToPath(new URL("../../../app/src/lib/", import.meta.url));
 const out = fileURLToPath(new URL("../src/stellar/", import.meta.url));
 /** Copied file name -> the app's file. Everything they import must be here too, or a package this one depends on. */
-const PRIVATE = ["account", "confirmation", "deployment", "field", "flow", "history", "keys", "moves", "note", "ops", "payrollMessage", "pins", "poseidon", "poseidonParams", "proofEngine", "prover", "recordBatch", "relayClient", "rpcRead", "scanBudget", "selection", "tree"];
+const PRIVATE = ["account", "confirmation", "deployment", "field", "flow", "history", "keys", "moves", "note", "ops", "payrollMessage", "pins", "poseidon", "poseidonParams", "proofEngine", "prover", "recordBatch", "relayClient", "rpcRead", "scanBudget", "selection", "tokenBalance", "tree"];
 const files = new Map([
   ...["stellarNet", "stellarWallet", "evmSignature"].map((f) => [f, `${f}.ts`]),
   ...PRIVATE.map((f) => [f, `stellarPrivate/${f}.ts`]),

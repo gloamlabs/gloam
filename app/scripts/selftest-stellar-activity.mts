@@ -9,6 +9,7 @@
  *    and otherwise unknown. A payment that never landed shows nowhere.
  *  - a payroll: one row that says how many people, never one of them; everyone it paid finds the
  *    same record.
+ *  - a cash out to another network: where it went, never the contract it was paid to.
  *  - the screen: filters, status, hour or day, the link, and nothing guessed.
  *  - no caller tells the server or a node which rows are its own.
  *
@@ -164,7 +165,7 @@ await step("who was paid is sealed to the account that paid", async () => {
 
 const ids = new Map(rows.map((r) => [A.rowKey(r), T.activityId(r.record!)]));
 const times = new Map(ordered.map((r, i) => [T.activityId(r.record!), { tx: events[i]!.tx, at: t0 + i * 3_600_000 }]));
-const base = { ids, time: (id: string) => times.get(id) ?? null, day: () => t0, paid: [], payroll: [], links: new Map<string, string>() };
+const base = { ids, time: (id: string) => times.get(id) ?? null, day: () => t0, paid: [], payroll: [], links: new Map<string, string>(), exits: new Map<string, { to: string; network: string }>() };
 
 await step("a payment's payee comes from this browser or a payroll run, or is unknown", async () => {
   const find = (known: Parameters<typeof A.buildActivity>[1]) => A.buildActivity(rows, known).find((i) => i.kind === "paid")!;
@@ -215,6 +216,38 @@ await step("the screen: opens on its rows, hides amounts, links only what is kno
   assert.ok(detail({ ...paid, party: ada.tag, name: "Ada" }).includes("Ada, ..." + ada.tag.slice(-8)));
   assert.ok(!detail({ ...paid, tx: null }).includes("/tx/"));
   assert.ok(detail(items.find((i) => i.status === "final")!).includes("Accepted"));
+});
+
+await step("a cash out to another network says where it went, never the contract it was paid to", async () => {
+  const one = account(), p = book(vault, asset), exit = vault.contract, to = "0x" + "ab".repeat(20);
+  const all = p.add(one, G(), 9_0000000n);
+  p.cashOut(all, exit, 0n);
+  const mine = one.replay(p.history).activity;
+  const out = (exits: ReadonlyMap<string, { to: string; network: string }>) => A.buildActivity(mine, { ...base, exits }).find((i) => i.kind === "cashedOut")!;
+  const detail = (i: ReturnType<typeof out>) => renderToStaticMarkup(h(UI.ActivityDetail, { item: i, hidden: false, read: true }));
+  const known = out(new Map([[exit, { to, network: "Base" }]])), lost = out(new Map());
+  assert.deepEqual([known.party, known.network, lost.party, lost.network], [to, "Base", null, ""]);
+  assert.ok(UI.activityLine(known).startsWith("To 0xaba...abab on Base"), UI.activityLine(known));
+  assert.ok(UI.activityLine(lost).startsWith("To another network"), UI.activityLine(lost));
+  assert.ok(detail(known).includes("0xaba...abab on Base") && detail(lost).includes("Another network"));
+  // Before this browser's record is read the row says nothing, and that record never waits for the network's times.
+  const early = A.buildActivity(mine, null).find((x) => x.kind === "cashedOut")!;
+  assert.deepEqual([early.party, early.network, UI.activityLine(early)], [null, null, ""]);
+  const order: string[] = [];
+  const { readKnown } = await import("../src/lib/stellarPrivate/activityRead");
+  const was = globalThis.fetch;
+  globalThis.fetch = (async () => { order.push("network"); await new Promise((r) => setTimeout(r, 300)); throw new Error("offline"); }) as typeof fetch;
+  try {
+    const all = await readKnown(one, mine, undefined, (k) => order.push(`own ${k.exits.size} ${k.time}`));
+    assert.ok(order.includes("own 0 null") && all.time === null, String(order));
+  } finally { globalThis.fetch = was; }
+  for (const i of [known, lost, A.buildActivity(mine, null).find((x) => x.kind === "cashedOut")!])
+    assert.ok(!UI.activityLine(i).includes(exit.slice(-4)) && !detail(i).includes(exit.slice(-4)));
+  // One on Stellar keeps its account, and only those are offered again as an address to cash out to.
+  assert.deepEqual([A.buildActivity(rows, base).find((i) => i.kind === "cashedOut")!.party, A.buildActivity(rows, base).find((i) => i.kind === "cashedOut")!.network], [shop, null]);
+  const { sentTo } = await import("../src/lib/stellarPrivate/activityRead");
+  assert.deepEqual((await sentTo(me, rows, "cashout")).map((x) => x.to), [shop]);
+  assert.deepEqual(await sentTo(one, mine, "cashout"), []);
 });
 
 await step("a payroll is one row for its payer, by how many it paid", async () => {

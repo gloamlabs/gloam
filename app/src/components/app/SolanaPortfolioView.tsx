@@ -11,6 +11,7 @@
 import { IntentLink } from "@/components/IntentLink";
 import { RINGS_PRIVACY_NOTE, type RingsAsset } from "@/lib/solanaRings/config";
 import { addAssetHref, sendAssetHref } from "@/lib/vaultHub";
+import { BALANCE_UNREAD } from "@/lib/balanceWords";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
@@ -137,7 +138,9 @@ export function SolanaPortfolioView() {
           <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
             {hidden && hasPrivate
               ? "Amounts hidden on this screen. Tap the eye to show them."
-              : refreshing
+              : loading && !refreshing && sol.error?.kind === "refresh"
+                ? BALANCE_UNREAD
+              : refreshing || loading
                 ? "Reading your private balance on Solana..."
                 : hasPrivate
                   ? "Read and decrypted on this device. On Solana the token and the amount stay hidden."

@@ -55,6 +55,17 @@ The screen above uses the older kind of account: a random backup, bound to one p
 
 `selftest-stellar-relay.mts` checks all of this offline. `stellar-relay-testnet.mts testnet` runs it for real on testnet with throwaway keys, in a little over two minutes: two deposits, a two-note payment, securing it, splitting a note, the same cash out twice at once, and three altered moves that must be refused.
 
+## To and from other networks
+
+USDC goes out to and comes in from other networks over Circle's CCTP (`cctp.ts` has the rules, `cctpOut.ts` and `cctpIn.ts` the exact bytes, `cctpServer.ts` the relay's side, `cctpClient.ts` the page's). Everything here is public except which private account a cash out came from.
+
+- **Out.** A cash out pays an exit: a contract address made from its terms (network, recipient, the most Circle may take, the delivery instruction and a salt) that can only burn USDC to that recipient (`contracts/gloam-exit` and `contracts/gloam-exit-factory` in gloam-stellar). Anybody may have it sent on, and nobody can send it anywhere else. The relay does it as soon as the cash out lands. Circle then delivers it and keeps its fee from what arrives.
+- **Found again.** The salt comes from the account's keys and the spent note, so a cash out that stopped half way is found by any device that opens the account: from the browser's own sealed record, or the vault's history with the terms Gloam's server kept, or, with neither, the network and address the person types. The page checks each against the exit's address.
+- **In.** The person's wallet on the other network burns USDC to Circle's forwarder on Stellar, which pays their Stellar wallet. That wallet needs USDC turned on first: the page checks before it asks for the burn. The transfer is kept in the browser, or can be pasted, until the relay has delivered it. The normal add follows.
+- **No way back.** There is no way to undo an exit. If Circle paused, or asked more than the terms allow, the money would wait there until that changed. The server reads Circle's pause, limit and fee, and screens the recipient, right before the relay sends a cash out. It can't see Circle's own list of blocked addresses: USDC sent to one of those would stay undelivered.
+
+`exitFactory` for each network is in `cctp.ts`. Mainnet's is null until it is deployed, which hides the way out; the way in doesn't need it. `selftest-stellar-cctp.mts` and `selftest-stellar-cctp-client.mts` check all of this offline. `stellar-cctp-testnet.mts testnet` runs both ways for real with throwaway keys, including a cash out cut off half way and found again.
+
 ## Storage renewal
 
 The [testnet workflow](https://github.com/gloamlabs/gloam-stellar/actions/workflows/stellar-testnet-renewal.yml) is scheduled daily at 04:23 UTC on `pq-verifier`. It checks the vault, history, roots, spent and commitment markers and verifier dependencies. Entries below 500,000 remaining ledgers are extended toward 1,000,000 with a disposable Friendbot account. A second inventory checks the result.

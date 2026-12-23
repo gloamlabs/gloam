@@ -95,6 +95,7 @@ const ok = (cond: unknown, msg: string) => {
 const ALLOWED: Record<string, string> = {
   "src/lib/networks.ts": "the network entry; listed only through NETWORK_KEYS (hasPool)",
   "src/lib/arc.ts": "the switch itself",
+  "src/lib/cctp.ts": "Arc testnet, where test USDC can go; no list shows it before Arc is on (checked below)",
   // Arc as a chain that launched in 2026, market context long before any vault there
   "src/app/whitepaper/page.tsx": "names Arc's own launch date, not a Gloam network",
 };
@@ -128,6 +129,11 @@ for (const file of walk(join(APP, "src"))) {
   if (!GATE.test(body)) ungated.push(rel);
 }
 ok(ungated.length === 0, `Arc copy with no gate: ${ungated.join(", ")}`);
+{
+  const parts = code(readFileSync(join(APP, "src/components/app/StellarBridgeParts.tsx"), "utf8"));
+  ok(/const SHOWN[^=]*= CCTP\.chains\.filter\(\(c\) => ARC_ENABLED \|\| c\.domain !== ARC_TESTNET_DOMAIN\)/.test(parts), "Stellar's network lists leave Arc testnet out while Arc is off");
+  ok(parts.match(/CCTP\.chains/g)?.length === 1, "and every list there is made from that one");
+}
 
 // /verify's planned addresses match the deployments record, before and after the deploy.
 const { BORN_GUARDED } = await import("../src/lib/contractDirectory");

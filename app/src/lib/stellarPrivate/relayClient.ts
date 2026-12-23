@@ -19,7 +19,8 @@ const MAYBE_SENT = new Set(["maybe_sent", "in_flight"]);
 /** A relay call runs up to three network confirmations before it can answer. */
 const ANSWER_MS = 110_000;
 
-export function httpRelay(url = "/api/stellar/relay", fetcher: typeof fetch = (...a) => fetch(...a)): StellarRelay {
+/** `extra`: what a route wants beside the move (a cash out to another network's terms, cctpClient.ts). */
+export function httpRelay(url = "/api/stellar/relay", fetcher: typeof fetch = (...a) => fetch(...a), extra: Record<string, unknown> = {}): StellarRelay {
   return {
     async send(vault, op, signal) {
       const controller = new AbortController();
@@ -30,7 +31,7 @@ export function httpRelay(url = "/api/stellar/relay", fetcher: typeof fetch = (.
         const res = await fetcher(url, {
           method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit",
           referrerPolicy: "no-referrer", signal: controller.signal,
-          body: JSON.stringify({ vault: vault.contract, op: encodeOp(op) }),
+          body: JSON.stringify({ ...extra, vault: vault.contract, op: encodeOp(op) }),
         });
         const body = await res.json().catch(() => null) as { ok?: boolean; hash?: unknown; error?: { code?: unknown; message?: unknown } } | null;
         if (res.ok && body?.ok === true && typeof body.hash === "string" && /^[0-9a-f]{64}$/.test(body.hash)) return body.hash;

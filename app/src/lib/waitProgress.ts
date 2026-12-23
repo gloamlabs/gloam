@@ -26,6 +26,9 @@ export function shortStep(task: WaitShape): string {
   if (/^(Confirm|Sign)\b/.test(step)) return step.length <= 32 ? step : "Confirm in your wallet";
   if (/^(Confirm|Sign)\b/.test(detail)) return detail.length <= 32 ? detail : "Confirm in your wallet";
   if (/^Checking/.test(detail)) return "Checking";
+  // The first leg of a move that isn't over when it lands: the person's wallet still has to add it.
+  const away = /^(On its way|Arriving)\b/.exec(step);
+  if (away) return away[1]!;
   if (/^Sending/.test(step) || /^Sending|dropped/i.test(detail)) return "Sending";
   return "Preparing";
 }

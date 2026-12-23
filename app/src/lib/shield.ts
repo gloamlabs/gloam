@@ -1511,36 +1511,39 @@ export function saveLocalNotes(notes: readonly LocalNote[]): Promise<void> {
   return setAllNotes(kept);
 }
 
-/** Settles once the change is on disk; await it where a later read of the store must see it. */
-export function updateLocalNote(
-  id: string,
-  patch: Partial<
-    Pick<
-      LocalNote,
-      | "leafIndex"
-      | "txHash"
-      | "status"
-      | "secured"
-      | "movedBack"
-      | "sweepPending"
-      | "unfunded"
-      | "cashOut"
-      | "cashOutPlan"
-      | "fundsProofAt"
-      | "swapProofAt"
-      | "proofOutAt"
-      | "handoverUntil"
-      | "vaultSwap"
-      | "vaultMove"
-      | "nameClaim"
-      | "montra"
-      | "refundHeld"
-    >
+type NotePatch = Partial<
+  Pick<
+    LocalNote,
+    | "leafIndex"
+    | "txHash"
+    | "status"
+    | "secured"
+    | "movedBack"
+    | "sweepPending"
+    | "unfunded"
+    | "cashOut"
+    | "cashOutPlan"
+    | "fundsProofAt"
+    | "swapProofAt"
+    | "proofOutAt"
+    | "handoverUntil"
+    | "vaultSwap"
+    | "vaultMove"
+    | "nameClaim"
+    | "montra"
+    | "refundHeld"
   >
-): Promise<void> {
+>;
+
+/** Settles once the change is on disk; await it where a later read of the store must see it. */
+export function updateLocalNote(id: string, patch: NotePatch): Promise<void> {
+  return updateLocalNotes({ [id]: patch });
+}
+
+/** The same for several notes in one write, for changes that are one fact: nothing reads the first without the second. */
+export function updateLocalNotes(patches: Record<string, NotePatch>): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
-  const next = getAllNotes().map((n) => (n.id === id ? { ...n, ...patch } : n));
-  return setAllNotes(next);
+  return setAllNotes(getAllNotes().map((n) => (Object.hasOwn(patches, n.id) ? { ...n, ...patches[n.id] } : n)));
 }
 
 /**

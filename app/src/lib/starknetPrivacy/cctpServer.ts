@@ -30,6 +30,7 @@ import "server-only";
  */
 import { RpcProvider, num, type Call } from "starknet";
 import { SharedCountUnavailable, addRateCount, clientIp } from "@/lib/mcpRemote/rateLimit";
+import { irisBurnTo, irisGet, irisReattest } from "@/lib/cctpIris";
 import { kv1 } from "@/lib/partnersKv";
 import { sameStarknetAddress, type StarknetNetwork, type StarknetNetworkConfig } from "./config";
 import {
@@ -37,7 +38,6 @@ import {
   CCTP_STARKNET_DOMAIN,
   checkCctpReceive,
   feeBpsFrom,
-  irisMessageFrom,
   nonceCalldata,
   receiveMessageCall,
   type CctpReceiveDecision,
@@ -75,29 +75,11 @@ export function cctpSettings(network: StarknetNetwork, decimals = 6, env: Env = 
 
 // ------------------------------------------------------------------ Circle's attestation service
 
-const IRIS_TIMEOUT_MS = 10_000;
-
-/** One GET to Iris (Circle allows 40 a second; Gloam's own limits sit far below). */
-export async function irisGet(cctp: Pick<StarknetCctp, "iris">, path: string, fetcher: typeof fetch = fetch): Promise<{ status: number; json: unknown }> {
-  const res = await fetcher(`${cctp.iris}${path}`, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(IRIS_TIMEOUT_MS) });
-  const json = await res.json().catch(() => null);
-  return { status: res.status, json };
-}
+export { irisGet, irisReattest };
 
 /** The burn to Starknet in source transaction `tx` on `domain`: pending, signed, or null (Iris doesn't know it, or it doesn't go to Starknet). */
-export async function irisBurn(cctp: Pick<StarknetCctp, "iris">, domain: number, tx: string, fetcher: typeof fetch = fetch): Promise<IrisMessage | null> {
-  const r = await irisGet(cctp, `/v2/messages/${domain}?transactionHash=${encodeURIComponent(tx)}`, fetcher);
-  // Iris answers 404 until it has seen the burn.
-  if (r.status === 404) return { status: "pending" };
-  if (r.status !== 200) throw new Error(`Couldn't read this transfer's status (${r.status}).`);
-  return irisMessageFrom(r.json, CCTP_STARKNET_DOMAIN);
-}
-
-/** Ask Circle to sign a fast transfer's message again (a new expiration), by its nonce. */
-export async function irisReattest(cctp: Pick<StarknetCctp, "iris">, nonce: string, fetcher: typeof fetch = fetch): Promise<boolean> {
-  const res = await fetcher(`${cctp.iris}/v2/reattest/${encodeURIComponent(nonce)}`, { method: "POST", cache: "no-store", signal: AbortSignal.timeout(IRIS_TIMEOUT_MS) });
-  return res.ok;
-}
+export const irisBurn = (cctp: Pick<StarknetCctp, "iris">, domain: number, tx: string, fetcher: typeof fetch = fetch): Promise<IrisMessage | null> =>
+  irisBurnTo(cctp, domain, tx, CCTP_STARKNET_DOMAIN, fetcher);
 
 /** Circle's fast transfer fee from each listed source to Starknet, in basis points; null where it didn't answer. Held 5 minutes. */
 let feeCache: { at: number; iris: string; fees: Record<number, number | null> } | null = null;

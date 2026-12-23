@@ -321,7 +321,7 @@ await step("activity: the sender's link by its name, never a person", async () =
   const rows = payer.replay(b.history).activity;
   const links = new Map([[T.activityId([1, paid.payment.commitment]), l.name], [T.activityId([1, back.commitment]), l.name]]);
   const ids = new Map(rows.map((r) => [A.rowKey(r), T.activityId(r.record!)]));
-  const items = A.buildActivity(rows, { ids, time: () => null, day: () => at0, paid: [], payroll: [], links });
+  const items = A.buildActivity(rows, { ids, time: () => null, day: () => at0, paid: [], payroll: [], links, exits: new Map() });
   const line = (k: string) => UI.activityLine(items.find((i) => i.kind === k)!);
   assert.match(line("paid"), /^Claim link for Ada L/);
   assert.match(line("received"), /^Claim link for Ada L, taken back/);

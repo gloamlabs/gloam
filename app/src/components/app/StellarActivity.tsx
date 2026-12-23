@@ -34,7 +34,8 @@ const WORDS: Record<ActivityKind, { title: string; many: string; icon: Parameter
 const STATUS = { open: "Waiting for you to accept", final: "Accepted", "taken back": "Taken back by its sender" } as const;
 
 /** Both ends of an address: a private one starts like every other, so more of its end shows. */
-const who = (a: string) => (a.startsWith("G") ? shortStellar(a) : `...${a.slice(-8)}`);
+const who = (a: string) => (/^gst?1\./.test(a) ? `...${a.slice(-8)}` : shortStellar(a));
+const awayWords = (network: string) => network || "another network";
 export const activityWhen = (i: Pick<ActivityItem, "at" | "exact">) => (i.at === null ? null : i.exact ? activityTime(i.at) : activityDay(i.at));
 
 /** A claim link this account paid, or took back. */
@@ -46,7 +47,8 @@ const titleOf = (i: Pick<ActivityItem, "kind" | "people">) => (i.people ? "Payro
 
 /** The line under a row's title. */
 export function activityLine(i: ActivityItem): string {
-  const other = i.name ?? (i.party ? who(i.party) : null);
+  const at = i.network === null ? "" : awayWords(i.network);
+  const other = i.name ?? (i.party ? `${who(i.party)}${at && ` on ${at}`}` : at || null);
   const side = i.people ? peopleWords(i.people) : i.link ? linkWords(i) : i.kind === "received" ? (i.status === "final" ? null : STATUS[i.status ?? "open"]) : other && `${i.kind === "added" ? "From" : "To"} ${other}`;
   return [side, activityWhen(i)].filter(Boolean).join(" · ");
 }
@@ -57,16 +59,18 @@ export function StellarActivity() {
   const rows = st?.activity ?? null;
   const read = st?.known ?? null;
   const [known, setKnown] = useState<Known | null>(null);
+  const [looked, setLooked] = useState(false);
   useEffect(() => {
     if (!read || !rows?.length) return;
     let live = true;
     let timer = 0;
     // The rows show at once; what this adds to them comes in behind.
     const look = (again: number) =>
-      void read(rows)
+      void read(rows, (k) => live && setKnown((was) => (was ? { ...k, time: was.time, day: was.day } : k)))
         .then((k) => {
           if (!live) return;
           setKnown(k);
+          setLooked(true);
           // A move that just landed can be a few seconds ahead of the shared list.
           if (again > 0 && !buildActivity(rows.slice(0, 1), k)[0]!.exact) timer = window.setTimeout(() => look(again - 1), 9_000);
         })
@@ -78,7 +82,7 @@ export function StellarActivity() {
     };
   }, [read, rows]);
   const items = useMemo(() => rows && buildActivity(rows, known), [rows, known]);
-  return <ActivityCard items={items} hidden={hidden} read={known !== null} />;
+  return <ActivityCard items={items} hidden={hidden} read={looked} />;
 }
 
 /** The list for rows already read. Exported for its self-test; the screen uses StellarActivity. */
@@ -190,7 +194,7 @@ function Part({ name, children }: { name: string; children: ReactNode }) {
 /** One row, opened. `read`: what this device keeps has been looked at, so "not known" can be said. Exported for its self-test. */
 export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hidden: boolean; read: boolean }) {
   const [copied, setCopied] = useState(false);
-  const { party, name } = item;
+  const { party, name, network } = item;
   const when = activityWhen(item);
   return (
     <>
@@ -209,7 +213,7 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
         ) : party ? (
           <Part name={item.kind === "added" ? "From" : "To"}>
             <span className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-              <span className="min-w-0 truncate">{name ? `${name}, ${who(party)}` : who(party)}</span>
+              <span className="min-w-0 truncate">{name ? `${name}, ${who(party)}` : who(party)}{network && ` on ${network}`}</span>
               <button
                 type="button"
                 onClick={() =>
@@ -230,7 +234,7 @@ export function ActivityDetail({ item, hidden, read }: { item: ActivityItem; hid
         ) : (
           read && (
             <Part name="To">
-              <span className="text-mute">Not known on this device</span>
+              <span className="text-mute">{network === null ? "Not known on this device" : "Another network"}</span>
             </Part>
           )
         )}

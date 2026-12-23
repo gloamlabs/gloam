@@ -202,13 +202,16 @@ async function newLeafIndex(env: Pick<MoveEnv, "newTree">, commitment: Hex): Pro
 async function settleLanded(env: MoveEnv, note: LocalNote, fresh: LocalNote, hash?: Hex) {
   // its place in the new vault: without it the note reads as confirming (confirmNoteLeaves finds it later)
   const leafIndex = await newLeafIndex(env, fresh.commitment);
-  await env.update(fresh.id, {
-    status: "open",
-    sweepPending: false,
-    ...(hash ? { txHash: hash } : {}),
-    ...(leafIndex != null ? { leafIndex } : {}),
-  });
-  await env.update(note.id, { status: "recovered" });
+  // together: the balance never shows the money in both vaults while the first change is being saved
+  await Promise.all([
+    env.update(note.id, { status: "recovered" }),
+    env.update(fresh.id, {
+      status: "open",
+      sweepPending: false,
+      ...(hash ? { txHash: hash } : {}),
+      ...(leafIndex != null ? { leafIndex } : {}),
+    }),
+  ]);
   for (const other of pendingFreshFor(env, note)) {
     if (other.id !== fresh.id) await env.update(other.id, { status: "recovered", sweepPending: false });
   }

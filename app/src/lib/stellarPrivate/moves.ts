@@ -17,7 +17,9 @@ import type { Intent } from "./flow";
 import type { Note } from "./note";
 import { selectNotes } from "./selection";
 
-export type Move = { kind: "pay"; amount: bigint; tag: string } | { kind: "payroll"; amount: bigint; people: readonly { tag: string; amount: bigint }[] } | { kind: "cash"; amount: bigint; to: string; feeBps: number };
+export type Move = { kind: "pay"; amount: bigint; tag: string } | { kind: "payroll"; amount: bigint; people: readonly { tag: string; amount: bigint }[] } | { kind: "cash"; amount: bigint; to: string | ExitFor; feeBps: number };
+/** The contract a cash out to another network pays (cctpOut.ts), which depends on the note it spends. */
+export type ExitFor = (note: Note) => Promise<string>;
 
 export type MoveEngine = {
   symbol: StellarSymbol;
@@ -91,5 +93,6 @@ export async function makeMove(e: MoveEngine, move: Move, on: (done: number) => 
   if (move.kind === "pay") return e.run({ kind: "send", symbol, amount, tag: move.tag, inputs: selectNotes(own, asset, amount).length as 1 | 2 });
   if (move.kind === "payroll") return e.run({ kind: "payroll", symbol, amount, people: move.people });
   const note = own.find((n) => n.amount === amount && !shown.has(n.nullifier))!;
-  return e.run({ kind: "cash", symbol, amount, commitment: note.commitment, to: move.to, feeBps: move.feeBps });
+  const out = typeof move.to === "string" ? { to: move.to } : { to: await move.to(note), exit: true as const };
+  return e.run({ kind: "cash", symbol, amount, commitment: note.commitment, ...out, feeBps: move.feeBps });
 }

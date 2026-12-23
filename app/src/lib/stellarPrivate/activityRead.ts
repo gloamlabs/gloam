@@ -1,31 +1,38 @@
-/** Everything the activity list adds to an open account's rows (activity.ts), read together. A part that can't be read is left out. */
+/** Everything the activity list adds to an open account's rows (activity.ts). A part that can't be read is left out. */
 import type { CashOutReceipt } from "../cashOutRecipients";
-import { paidStore, rowKey, type Known } from "./activity";
+import { paidStore, rowKey, toStellar, type Known } from "./activity";
 import type { Activity, Keys } from "./keys";
 import { ledgerClock } from "./ledgerTime";
 import { stellarPayrollStore } from "./payrollStore";
 import { linksStore } from "./linkBackup";
 import { activityId, recordTimes, timeOf } from "./recordTimes";
 
-export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: AbortSignal): Promise<Known> {
+/** `soon` gets what this browser keeps at once: the times come over the network, seconds later. */
+export async function readKnown(keys: Keys, rows: readonly Activity[], signal?: AbortSignal, soon?: (k: Known) => void): Promise<Known> {
   const ids = new Map(rows.filter((r) => r.record).map((r) => [rowKey(r), activityId(r.record!)]));
-  const [times, day, paid, runs, links] = await Promise.all([
-    recordTimes(keys.vault, signal).catch(() => null),
-    ledgerClock(keys.vault).catch(() => null),
+  const far = Promise.all([recordTimes(keys.vault, signal).catch(() => null), ledgerClock(keys.vault).catch(() => null)]);
+  const [paid, runs, links, exits] = await Promise.all([
     paidStore(keys).then((s) => s.load()).catch(() => []),
     stellarPayrollStore(keys).then((s) => s.load()).catch(() => []),
     linksStore(keys).then((s) => s.load()).catch(() => []),
+    // Only when a row went to another network: most accounts never load what that takes.
+    rows.some((r) => r.label === "Cashed out" && r.party && !toStellar(r.party)) ? import("./cctpClient").then((c) => c.sentOut(keys)).catch(() => []) : [],
   ]);
-  return { ids, time: times && ((id) => timeOf(times, id)), day, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")),
+  const own: Known = { ids, time: null, day: null, paid, payroll: runs.flatMap((r) => r.rows.filter((p) => p.status === "paid")),
+    exits: new Map(exits),
     links: new Map(links.flatMap((l) => [...l.tries.map((t) => t.payment), ...(l.back ? [l.back] : [])].map((p) => [activityId([1, BigInt(p)]), l.name] as const))) };
+  soon?.(own);
+  const [times, day] = await far;
+  return { ...own, time: times && ((id) => timeOf(times, id)), day };
 }
 
 /**
  * Who this account paid, or where it cashed out, for the addresses used most: only what is on
- * chain. A cash out's address is in the vault's own record, a payment's only in this browser.
+ * chain. A cash out's address is in the vault's own record, a payment's only in this browser. One
+ * to another network is left out: its record names a contract that is used once.
  */
 export async function sentTo(keys: Keys, rows: readonly Activity[], kind: "pay" | "cashout"): Promise<CashOutReceipt[]> {
-  if (kind === "cashout") return rows.flatMap((r) => (r.label === "Cashed out" && r.party ? [{ id: rowKey(r), to: r.party, createdAt: r.ledger }] : []));
+  if (kind === "cashout") return rows.flatMap((r) => (r.label === "Cashed out" && r.party && toStellar(r.party) ? [{ id: rowKey(r), to: r.party, createdAt: r.ledger }] : []));
   const landed = new Set(rows.flatMap((r) => (r.label === "Sent" && r.record ? [activityId(r.record)] : [])));
   return (await (await paidStore(keys)).load()).filter((p) => landed.has(p.id));
 }

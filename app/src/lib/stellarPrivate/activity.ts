@@ -9,7 +9,9 @@
  *  - who a payment went to. The chain can't say, so it is known only here: this browser writes it
  *    down, sealed, before the payment is sent. Payroll's runs say it for theirs. One payroll can
  *    pay many people at once: its row says how many, and never names one of them.
- *  - where a cash out went and who added, which the vault's own public record says.
+ *  - where a cash out went and who added, which the vault's own public record says. One to another
+ *    network is recorded as paid to a contract made for it (cctpOut.ts), which means nothing to the
+ *    person: where that sent it is known to this browser, or said to be another network.
  * What nothing says is said to be unknown, never guessed.
  *
  * Pure but for the store. Checked by scripts/selftest-stellar-activity.mts.
@@ -55,6 +57,8 @@ export type ActivityItem = {
   party: string | null;
   /** The name a payroll list gave them, or a claim link's. */
   name: string | null;
+  /** The other network a cash out went to: "" when this browser doesn't know which. Null for one on Stellar. */
+  network: string | null;
   /** A payroll: how many people it paid. `exact`: this browser's run of it says so. Otherwise the most it can have been, as the vault shows it. */
   people: { n: number; exact: boolean } | null;
   /** Paid as a claim link (who claimed it isn't known, even here), or one of this account's own taken back. */
@@ -73,11 +77,16 @@ export type Known = {
   payroll: readonly { name: string; address: string; amount: string; hash?: string }[];
   /** Claim links sent from here: the names they were given, by the vault record of the payment into them, and of the move that took one back. */
   links: ReadonlyMap<string, string>;
+  /** Cash outs to other networks made here, by the contract each was paid to: the address and the network. */
+  exits: ReadonlyMap<string, { to: string; network: string }>;
 };
 
 const KIND: Record<Activity["label"], ActivityKind> = { Shielded: "added", Received: "received", Sent: "paid", "Cashed out": "cashedOut" };
 /** What names a row before its record id is worked out. */
 export const rowKey = (r: Pick<Activity, "record">) => (r.record ? `${r.record[0]}:${r.record[1]}` : "");
+
+/** Whether a cash out's address is an account on Stellar, not the contract of one to another network. */
+export const toStellar = (address: string) => address.startsWith("G");
 
 export function buildActivity(rows: readonly Row[], known: Known | null): ActivityItem[] {
   const paid = new Map(known?.paid.map((p) => [p.id, p.to]));
@@ -88,8 +97,15 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
     const kind = KIND[r.label];
     let party = r.party ?? null;
     let name: string | null = null;
+    let network: string | null = null;
     let people: ActivityItem["people"] = null;
     const link = (kind === "paid" || kind === "received") && id !== null && known!.links.has(id);
+    if (kind === "cashedOut" && party && !toStellar(party)) {
+      const exit = known?.exits.get(party);
+      party = exit?.to ?? null;
+      // Before this browser's own record of it is read, nothing is said.
+      network = known && (exit?.network ?? "");
+    }
     if (r.payroll) {
       const team = time ? known!.payroll.filter((p) => p.hash === time.tx) : [];
       const whole = team.length > 0 && team.reduce((sum, p) => sum + BigInt(p.amount), 0n) === r.amount;
@@ -115,6 +131,7 @@ export function buildActivity(rows: readonly Row[], known: Known | null): Activi
       tx: time?.tx ?? null,
       party,
       name,
+      network,
       people,
       link,
     };

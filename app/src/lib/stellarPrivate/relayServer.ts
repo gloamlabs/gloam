@@ -80,8 +80,19 @@ export type RelayChain = {
   wait(hash: string, ms: number): Promise<"success" | "failed" | "unknown">;
 };
 
-/** Nothing was submitted. */
-export class NotSent extends Error {}
+/** Nothing was submitted. `code`: the error the contract gave, when that is why (Error(Contract, #code)). */
+export class NotSent extends Error {
+  constructor(message: string, readonly code: number | null = null) { super(message); }
+}
+
+/** One call of a public contract that moves nobody's private money (cctpServer.ts), and the most it may cost in stroops. */
+export type ContractCall = { contract: string; method: string; args: xdr.ScVal[]; most: bigint };
+export type RelayNode = Pick<RelayChain, "balance" | "open" | "wait"> & {
+  read(contract: string, method: string, args: xdr.ScVal[]): Promise<unknown>;
+  invoke(channel: Keypair, call: ContractCall): Promise<Sent>;
+  /** The ledger the network is at. */
+  ledger(): Promise<number>;
+};
 
 /** How long a transaction the relay signs may still land. */
 const VALID_S = 60;
@@ -93,7 +104,7 @@ const MAX_INSTRUCTIONS = 400_000_000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-export function relayChain(vault: StellarVault, main: Keypair, upstream = stellarUpstream(vault)): RelayChain {
+export function relayChain(vault: StellarVault, main: Keypair, upstream = stellarUpstream(vault)): RelayChain & RelayNode {
   const net = stellarNet(vault.network);
   const server = new rpc.Server(upstream, { timeout: 20_000 });
   const bytes = (n: bigint) => xdr.ScVal.scvBytes(toWord(n));
@@ -146,6 +157,17 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     return data?.type === "account" ? BigInt(data.value.balance.toString()) : null;
   }
 
+  async function invoke(channel: Keypair, call: ContractCall): Promise<Sent> {
+    let bump: FeeBumpTransaction;
+    let fee: bigint;
+    try {
+      ({ bump, fee } = await prepare(channel, call));
+    } catch (e) {
+      throw e instanceof NotSent ? e : new NotSent(e instanceof Error ? e.message : "could not prepare");
+    }
+    return { hash: await submit(bump), fee };
+  }
+
   /** Whether any of these notes is in the vault already: its own `Seen` markers, in one read. */
   async function anySeen(notes: readonly bigint[]): Promise<boolean> {
     if (!notes.length) return false;
@@ -157,6 +179,9 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
 
   return {
     wait,
+    read,
+    invoke,
+    ledger: async () => (await server.getLatestLedger()).sequence,
     balance: () => funds(main.publicKey()),
     async state(op) {
       const [knownRoot, spent, seen, canReceive] = await Promise.all([
@@ -182,23 +207,19 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
       });
       if (opened !== true) throw new NotSent("could not open a sending account");
     },
-    async send(channel, call) {
-      let bump: FeeBumpTransaction;
-      let fee: bigint;
-      try {
-        ({ bump, fee } = await prepare(channel, call));
-      } catch (e) {
-        throw e instanceof NotSent ? e : new NotSent(e instanceof Error ? e.message : "could not prepare");
-      }
-      return { hash: await submit(bump), fee };
+    send(channel, call) {
+      return invoke(channel, { contract: vault.contract, method: call.method, args: call.args, most: net.maxFee[feeKind(call.method)] });
     },
   };
 
-  async function prepare(channel: Keypair, call: VaultCall): Promise<{ bump: FeeBumpTransaction; fee: bigint }> {
+  async function prepare(channel: Keypair, call: ContractCall): Promise<{ bump: FeeBumpTransaction; fee: bigint }> {
     const tx = new TransactionBuilder(await server.getAccount(channel.publicKey()), { networkPassphrase: net.passphrase, fee: "100" })
-      .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: call.method, args: call.args })).setTimeout(VALID_S).build();
+      .addOperation(Operation.invokeContractFunction({ contract: call.contract, function: call.method, args: call.args })).setTimeout(VALID_S).build();
     const sim = await server.simulateTransaction(tx);
-    if (!rpc.Api.isSimulationSuccess(sim) || rpc.Api.isSimulationRestore(sim)) throw new NotSent(`${call.method} would not run`);
+    if (!rpc.Api.isSimulationSuccess(sim) || rpc.Api.isSimulationRestore(sim)) {
+      const code = rpc.Api.isSimulationError(sim) ? /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1] : undefined;
+      throw new NotSent(`${call.method} would not run${code ? ` (#${code})` : ""}`, code ? Number(code) : null);
+    }
     // The node declares a little more than it measured. A payroll's check is within a few percent of
     // the most a transaction may declare, so that margin alone would have the network refuse it.
     const { resources } = sim.transactionData.build();
@@ -207,8 +228,7 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     inner.sign(channel);
     const bump = TransactionBuilder.buildFeeBumpTransaction(main, await inclusionFee(), inner, net.passphrase);
     const fee = BigInt(bump.fee);
-    const most = net.maxFee[feeKind(call.method)];
-    if (fee > most) throw new NotSent(`${call.method} asks ${fee} stroops, over the relay's ${most}`);
+    if (fee > call.most) throw new NotSent(`${call.method} asks ${fee} stroops, over the relay's ${call.most}`);
     bump.sign(main);
     return { bump, fee };
   }
@@ -331,6 +351,8 @@ export async function relaySend(input: {
   channels: readonly Keypair[];
   chain: RelayChain;
   verify: (op: VaultOp) => Promise<boolean>;
+  /** The exit this cash out pays, when it goes to another network: an address the server worked out and checked itself (cctpServer.ts). */
+  exit?: string;
   /** False when a cash out's address is on a sanctions list. */
   screen: (address: string) => Promise<boolean>;
   count: () => Promise<RelayRefusal | null>;
@@ -339,7 +361,7 @@ export async function relaySend(input: {
   const { op, vault, chain, channels } = input;
   const now = input.now ?? Date.now;
   const stop = (r: RelayRefusal): RelayResult => ({ ok: false, ...r });
-  const bad = checkOp(op, { vault, minCashOut: MIN_CASH_OUT[vault.network], relays: [input.main.publicKey(), ...channels.map((c) => c.publicKey())] });
+  const bad = checkOp(op, { vault, minCashOut: MIN_CASH_OUT[vault.network], relays: [input.main.publicKey(), ...channels.map((c) => c.publicKey())], exit: input.exit });
   if (bad) return stop(bad);
   if (op.kind === "unshield" && !(await input.screen(op.to))) return stop(refuse(403, "screened", "Gloam can’t send to that address."));
 
@@ -396,5 +418,68 @@ export async function relaySend(input: {
     // Never the op: its nullifiers and outputs say which payment it was.
     console.warn("gloam_stellar_relay", JSON.stringify({ why: e instanceof Error ? e.message.slice(0, 160) : "failed" }));
     return stop(refuse(502, "relay_failed", "Gloam’s Stellar relay couldn’t send this. Nothing was sent. Try again in a minute."));
+  }
+}
+
+// ------------------------------------------------------------------ one public call
+
+/**
+ * Send one call of a public contract the way a move is sent: one at a time under `hold`, from a
+ * sending account of the relay's, its fee counted in the day's. `count` runs under the lock, so
+ * two asks for the same thing count once, and is told to give its count back when nothing went out.
+ * "taken": someone else holds it now.
+ */
+export async function relayInvoke(input: {
+  vault: StellarVault;
+  main: Keypair;
+  channels: readonly Keypair[];
+  chain: RelayNode;
+  call: ContractCall;
+  hold: string;
+  count: () => Promise<RelayRefusal | null>;
+  uncount?: () => Promise<void>;
+  /** Told the hash as soon as the network has taken it, before it lands. */
+  sent?: (hash: string) => Promise<unknown>;
+  now?: () => number;
+}): Promise<{ ok: true; hash: string; landed: "success" | "failed" | "unknown" } | { ok: false; code: number | null; refusal: RelayRefusal } | "taken"> {
+  const { chain, call } = input;
+  const no = (refusal: RelayRefusal, code: number | null = null) => ({ ok: false as const, code, refusal });
+  const balance = await chain.balance().catch(() => null);
+  if (balance === null) return no(PAUSED);
+  if (balance < LOW_XLM[input.vault.network]) return no(refuse(503, "relay_low", "Gloam’s Stellar relay is paused. Nothing was sent. Try again later."));
+  let release: (() => Promise<void>) | null;
+  try {
+    release = await take(input.hold, HOLD_S);
+  } catch {
+    return no(PAUSED);
+  }
+  if (!release) return "taken";
+  const got = await takeChannel(input.channels).catch(() => null);
+  let keep = false;
+  try {
+    if (!got) return no(refuse(503, "busy", "Gloam’s Stellar relay is busy. Nothing was sent. Try again in a minute."));
+    const counted = await input.count();
+    if (counted) return no(counted);
+    let sent: Sent;
+    try {
+      await chain.open(got.channel);
+      sent = await chain.invoke(got.channel, call);
+    } catch (e) {
+      if (!(e instanceof NotSent)) {
+        // Submitted, and the node's answer was lost: hold both until it lapses.
+        keep = true;
+        return no(refuse(502, "maybe_sent", "Stellar didn’t answer Gloam’s relay. Try again in a few minutes."));
+      }
+      await input.uncount?.();
+      console.warn("gloam_stellar_relay", JSON.stringify({ at: call.method, why: e.message.slice(0, 160) }));
+      return no(refuse(502, "relay_failed", "Gloam’s Stellar relay couldn’t send this. Try again in a minute."), e.code);
+    }
+    await input.sent?.(sent.hash);
+    await addRateCount("all", "stellar-relay-spend", Number(sent.fee), (input.now ?? Date.now)(), DAY).catch(() => 0);
+    const landed = await chain.wait(sent.hash, 45_000);
+    keep = landed === "unknown";
+    return { ok: true, hash: sent.hash, landed };
+  } finally {
+    if (!keep) await Promise.all([release(), got?.release()]);
   }
 }
