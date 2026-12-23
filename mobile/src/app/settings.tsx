@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Linking, Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import { BIO_NAME, SELLS_NAMES } from '@/data/platform';
 import Animated, { FadeIn, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +32,7 @@ import { personLabel, usePeople } from '@/people';
 import { privateNetworkNamed } from '@/data/networks';
 import { NetworkList } from '@/flows/NetworkTray';
 import { useAuth } from '@/auth/Auth';
+import { openPage } from '@/links/page';
 import { useSession, type Prefs } from '@/session';
 import { buildLabel } from '@/data/build';
 import { WEB_TOOLS } from '@/data/flags';
@@ -228,10 +229,10 @@ export default function Settings() {
         </Section>
 
         <Section title="About">
-          <Row icon="help" title="Help" onPress={() => Linking.openURL('https://gloam.trade/docs')} />
+          <Row icon="help" title="Help" onPress={() => void openPage('https://www.gloam.trade/docs')} />
           <Row icon="eye" title="How privacy works" onPress={() => setOpen('shows')} />
-          <Row icon="doc" title="Terms" onPress={() => Linking.openURL('https://gloam.trade/terms')} />
-          <Row icon="doc" title="Privacy" onPress={() => Linking.openURL('https://gloam.trade/privacy')} last />
+          <Row icon="doc" title="Terms" onPress={() => void openPage('https://www.gloam.trade/terms')} />
+          <Row icon="doc" title="Privacy" onPress={() => void openPage('https://www.gloam.trade/privacy')} last />
         </Section>
 
         <T size={12} tone="faint" style={{ marginTop: 14, paddingHorizontal: 4 }}>

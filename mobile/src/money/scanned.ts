@@ -45,3 +45,48 @@ export function readScanned(raw: string): Scanned {
   if (SOLANA.test(t)) return { kind: 'to', text: t };
   return { kind: 'unknown', text: t };
 }
+
+const STARKNET = /^0x[0-9a-fA-F]{50,64}$/;
+
+/** starknet:<target>[@chain][/transfer][?params]. A token transfer names the payee in ?recipient= (or ?address=). */
+function fromStarknetUri(t: string): string | null {
+  const m = /^starknet:(0x[0-9a-fA-F]{1,64})(?:@[\w-]+)?(?:\/([A-Za-z]\w*))?(?:\?(.*))?$/i.exec(t);
+  if (!m) return null;
+  const [, target, fn, query] = m;
+  if (!fn) return target;
+  const params = new URLSearchParams(query ?? '');
+  const to = fn === 'transfer' ? (params.get('recipient') ?? params.get('address')) : null;
+  return to && /^0x[0-9a-fA-F]{1,64}$/.test(to) ? to : null;
+}
+
+/**
+ * A code scanned on the Solana or Starknet send sheet: the address to fill in, or why it isn't one.
+ * `lands` is the 0x network a Starknet cash out goes to (null: Starknet), and `dests` the ones it could.
+ * The sheet's own checks still apply to what comes back.
+ */
+export function readChainScan(
+  chain: 'solana' | 'starknet',
+  raw: string,
+  lands: { chainId: number; name: string } | null = null,
+  dests: readonly { chainId: number; name: string }[] = [],
+): { to: string } | { problem: string } {
+  const t = raw.trim();
+  if (/^starknet:/i.test(t)) {
+    const to = fromStarknetUri(t);
+    return to ? { to } : { problem: "That code isn't an address." };
+  }
+  if (STARKNET.test(t)) return { to: t };
+  const s = readScanned(t);
+  if (s.kind === 'claim') return { problem: "That's a claim link. Open it from Receive, under Claim a link." };
+  if (s.kind === 'request' || (s.kind === 'to' && /^(@|gloamr)/.test(s.text))) {
+    return { problem: `That one is paid from your main balance, not from ${chain === 'solana' ? 'Solana' : 'Starknet'}.` };
+  }
+  if (s.kind !== 'to') return { problem: "That code isn't an address." };
+  if (s.chainId && s.chainId !== lands?.chainId) {
+    // An exchange's code can name its network. Paying that address on another one can lose the money.
+    const named = dests.find((d) => d.chainId === s.chainId);
+    if (named) return { problem: `That code is for ${named.name}. Pick it under Lands on, then scan again.` };
+    return { problem: `That code is for another network, not ${lands?.name ?? (chain === 'solana' ? 'Solana' : 'Starknet')}.` };
+  }
+  return { to: s.text };
+}

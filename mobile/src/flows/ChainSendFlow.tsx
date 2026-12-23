@@ -38,6 +38,7 @@ import { LinkCopyShare } from '@/components/LinkCopyShare';
 import { PasteButton } from '@/components/PasteButton';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
+import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { Seal } from '@/components/Sealing';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -52,6 +53,7 @@ import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves
 import { CASH_OUT_FEE_BPS, parseUnits, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem, unitsInput, unitsText } from '@/money/chains/rules';
 import { heldFirst, sendGate } from '@/money/chains/sendForm';
 import { moneyNetwork } from '@/money/config';
+import { readChainScan } from '@/money/scanned';
 import { gloamContractProblem } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -60,7 +62,7 @@ import { font, usePalette } from '@/theme';
 export type ChainSendMode = 'send' | 'cashout';
 
 // form and sending are the same sheet: only its slider and what can be tapped change.
-type Step = 'form' | 'lands' | 'sending' | 'done' | 'unsure';
+type Step = 'form' | 'lands' | 'scan' | 'sending' | 'done' | 'unsure';
 type Relay = { on: boolean; funded: boolean; fee: bigint | null };
 type Result = {
   explorer: string | null;
@@ -548,6 +550,20 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     );
   }
 
+  if (step === 'scan') {
+    const took = (text: string) => {
+      const got = readChainScan(account.chain, text, dest, dests);
+      if ('to' in got) putTo(got.to);
+      setProblem('to' in got ? null : got.problem);
+      setStep('form');
+    };
+    return (
+      <Tray title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('form')}>
+        <ScanView hint={mode === 'send' ? `A ${net} private account.` : `A ${dest?.name ?? net} address.`} onCode={took} />
+      </Tray>
+    );
+  }
+
   const sending = step === 'sending';
   const money = (units: bigint) => `${unitsText(units, asset.decimals, asset.stable)} ${asset.symbol}`;
   const rows: [string, string][] = [];
@@ -778,14 +794,32 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               {to ? (
                 <Clear label="Clear the address" disabled={sending} onPress={() => putTo('')} />
               ) : (
-                <PasteButton
-                  onText={(t) => {
-                    putTo(t);
-                    // Next is the amount, or the slide.
-                    if (value) Keyboard.dismiss();
-                    else amountField.current?.focus();
-                  }}
-                />
+                <>
+                  <PasteButton
+                    onText={(t) => {
+                      putTo(t);
+                      // Next is the amount, or the slide.
+                      if (value) Keyboard.dismiss();
+                      else amountField.current?.focus();
+                    }}
+                  />
+                  {CAN_SCAN ? (
+                    <Press
+                      haptic="select"
+                      hitSlop={8}
+                      disabled={sending}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setProblem(null);
+                        setStep('scan');
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Scan a code"
+                      style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+                      <Icon name="scan" size={18} color={p.text} />
+                    </Press>
+                  ) : null}
+                </>
               )}
             </View>
             {toWrong || toHint ? (

@@ -4,7 +4,7 @@
  *
  * Run: npx tsx scripts/selftest-scanned.mts
  */
-const { readScanned } = await import('../src/money/scanned');
+const { readScanned, readChainScan } = await import('../src/money/scanned');
 
 let passed = 0;
 let failed = 0;
@@ -53,6 +53,31 @@ check('a website', readScanned('https://example.com/menu').kind === 'unknown');
 check('a short 0x', readScanned('0x1234').kind === 'unknown');
 check('wifi code', readScanned('WIFI:S:cafe;T:WPA;P:secret;;').kind === 'unknown');
 check('empty', readScanned('   ').kind === 'unknown');
+
+// The Solana and Starknet send sheets
+const strk = '0x0469034c7ab03bd4b2ba0b4b56b6bd9c5e3a6e0fd9e3b3e4d1a1f6c0f3e2d1c0';
+const strkUsdc = '0x033068f6539f8e6e6b131e6b2b814e6c34a5224bc66947c47dab9dfee93b35fb';
+const base = { chainId: 8453, name: 'Base' };
+const goes = (name: string, got: ReturnType<typeof readChainScan>, to: string) => check(name, 'to' in got && got.to === to, got);
+const stops = (name: string, got: ReturnType<typeof readChainScan>, why: RegExp) => check(name, 'problem' in got && why.test(got.problem), got);
+goes('solana: a plain address', readChainScan('solana', ` ${sol} `), sol);
+goes('solana: a payment uri', readChainScan('solana', `solana:${sol}?amount=1`), sol);
+goes('starknet: a plain address', readChainScan('starknet', strk), strk);
+goes('starknet: a uri', readChainScan('starknet', `starknet:${strk}@SN_MAIN`), strk);
+goes('starknet: a token transfer names the payee', readChainScan('starknet', `starknet:${strkUsdc}@0x534e5f4d41494e/transfer?recipient=${strk}&amount=1000000`), strk);
+stops('starknet: a transfer without a payee is never the token', readChainScan('starknet', `starknet:${strkUsdc}/transfer?amount=1`), /isn't an address/);
+stops('starknet: another call is not a payment', readChainScan('starknet', `starknet:${strkUsdc}/approve?recipient=${strk}`), /isn't an address/);
+goes('cash out to Base: a 0x address', readChainScan('starknet', evm, base, [base]), evm);
+goes('cash out to Base: a code for Base', readChainScan('starknet', `ethereum:${evm}@8453`, base, [base]), evm);
+stops('cash out to Starknet: a code for Base', readChainScan('starknet', `ethereum:${evm}@8453`, null, [base]), /for Base\. Pick it/);
+stops('cash out to Base: a code for another chain', readChainScan('starknet', `ethereum:${evm}@56`, base, [base]), /another network, not Base/);
+stops('a claim link', readChainScan('solana', 'https://www.gloam.trade/c#gloam1=abc'), /claim link/);
+stops('a request', readChainScan('solana', 'https://www.gloam.trade/r#a8Kd93LmQ2'), /main balance/);
+stops('a name', readChainScan('starknet', '@duke_01'), /main balance/);
+stops('a gloam address', readChainScan('solana', tag), /main balance/);
+stops('a website', readChainScan('solana', 'https://example.com/menu'), /isn't an address/);
+// The sheet itself refuses an address of the wrong kind, so it is filled in and named there.
+goes('an EVM address on Solana is left to the sheet', readChainScan('solana', evm), evm);
 
 console.log(`scanned: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
