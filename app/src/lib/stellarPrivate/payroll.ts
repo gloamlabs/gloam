@@ -1,7 +1,7 @@
 /**
- * Payroll on Stellar: pay a list of private addresses from one private balance, one private
- * payment each, in order. On the explorer each is the same as any other private payment: it shows
- * nobody and no amount, and nothing ties a run's payments to a list.
+ * Payroll on Stellar: pay a list of private addresses from one private balance. Up to 25 people
+ * are paid by one transaction, all of them or none (flow.ts "payroll"). The explorer shows how
+ * many payments it made, rounded up to the next 5, and nobody and no amount.
  *
  * Pure rules and the run engine; the vault, the relay and storage are passed in (payrollSession
  * for the page's, payrollStore for storage). Checked by scripts/selftest-stellar-payroll.mts.
@@ -9,21 +9,28 @@
  *  - The list: name, private address, amount (the reader every network's list goes through,
  *    starknetPrivacy/payroll parsePayeeList). Every row is checked before anyone is paid, and a
  *    bad one is skipped and says why.
- *  - Never twice: a payment is saved with the note it makes and the notes it spends before it goes
+ *  - Never twice: a payment is saved with a note it makes and the notes it spends before it goes
  *    to the relay. One left in flight (a closed tab, a lost answer) is settled by the vault's own
  *    history before anyone else is paid: its note is there, or its notes went elsewhere so it can
  *    never land, or the time it could still land in has passed with them unspent.
- *  - One at a time: each payment spends the change of the one before it.
+ *  - One transaction at a time: each spends the change of the one before it. One or two people
+ *    left over are paid by ordinary payments, and so is everyone if the network won't take the
+ *    larger proof.
  */
 import { formatUnits } from "../solanaRings/payroll";
 import { parsePayeeList, type DraftRow, type ParsedList, type PayeeText } from "../starknetPrivacy/payroll";
 import type { StellarNetwork } from "../stellarNet";
+import { MAX_LINES } from "./payrollMessage";
 
 export type { DraftRow };
 
-/** Most people per run: each is a payment of its own, and the relay sends so many a day. */
+/** Most people per run: the relay sends so many a day. */
 export const PAYROLL_MAX_ROWS = 100;
-/** About how long one payment takes, proof to landed, in seconds (testnet, 23 December 2026). */
+/** Most people one transaction pays. */
+export const PEOPLE_TOGETHER = MAX_LINES;
+/** Fewer than this are paid one by one: a payroll's transaction costs more than two payments. */
+const TOGETHER_FROM = 3;
+/** About how long one transaction takes, proof to landed, in seconds, for one person or for 25 (testnet, 23 December 2026). */
 export const SECONDS_EACH = 25;
 /**
  * How long after it is handed over a payment could still land: the request (110 s), the relay's own
@@ -67,9 +74,17 @@ export function summarize(rows: readonly DraftRow[], balance: bigint): DraftSumm
   return { ready: good.length, skipped: rows.length - good.length, total, short: total > balance ? total - balance : 0n };
 }
 
-/** About how long `people` payments take, in words. */
-export function aboutTime(people: number): string {
-  const min = Math.ceil((people * SECONDS_EACH) / 60);
+/** How many of `people` waiting the next transaction pays, when one can pay `most`. */
+export const nextGroup = (people: number, most = PEOPLE_TOGETHER): number => {
+  const n = Math.min(people, most);
+  return n >= TOGETHER_FROM ? n : Math.min(people, 1);
+};
+
+/** About how long paying `people` takes, in words. */
+export function aboutTime(people: number, most = PEOPLE_TOGETHER): string {
+  let transactions = 0;
+  for (let left = people; left > 0; left -= nextGroup(left, most)) transactions++;
+  const min = Math.ceil((transactions * SECONDS_EACH) / 60);
   return min <= 1 ? "about a minute" : `about ${min} minutes`;
 }
 
@@ -80,8 +95,8 @@ export const shortTag = (a: string) => (a.length > 20 ? `${a.slice(0, 10)}...${a
 
 export type RowStatus = "queued" | "sending" | "checking" | "paid" | "skipped" | "not_paid";
 export type RunRow = { line: number; name: string; address: string; amount: string; status: RowStatus; reason?: string; hash?: string };
-/** The payment handed to the relay and not settled yet. Decimal strings, so it stores as JSON. */
-export type Inflight = { row: number; payment: string; nullifiers: string[]; at: number };
+/** The transaction handed to the relay and not settled yet, and the rows it pays. Decimal strings, so it stores as JSON. */
+export type Inflight = { rows: number[]; payment: string; nullifiers: string[]; at: number };
 export type PayrollRun = {
   v: 1;
   id: string;
@@ -163,12 +178,15 @@ export type Refusal = { code: string; message: string };
 export type PayrollDeps = {
   /** Resolves once the run is stored. */
   save(run: PayrollRun): Promise<void>;
+  /** The most people one transaction can pay on this vault (1: it takes no payrolls). */
+  most: number;
   /**
-   * Pay one person: any moves of the account to itself it needs first, then the payment. `proved`
-   * is called with the payment once proven, and must resolve before it is sent; if it throws,
-   * nothing is sent. Gives the transaction, or null when it landed and that isn't known.
+   * Pay these people in one transaction, all or none: any moves of the account to itself it needs
+   * first, then the payment. `proved` is called with it once proven, and must resolve before it is
+   * sent; if it throws, nothing is sent. Gives the transaction, or null when it landed and that
+   * isn't known.
    */
-  pay(to: { address: string; amount: bigint }, proved: (p: { payment: string; nullifiers: string[] }) => Promise<void>): Promise<string | null>;
+  pay(to: readonly { address: string; amount: bigint }[], proved: (p: { payment: string; nullifiers: string[] }) => Promise<void>): Promise<string | null>;
   /** What became of a payment, by the vault's history. */
   fate(p: Inflight): Promise<"landed" | "never" | "open">;
   /** Why nothing was sent, when the relay refused; null for any other failure. */
@@ -208,20 +226,20 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
     await keep();
     return run;
   };
-  const set = (i: number, patch: Partial<RunRow>) => {
-    run.rows[i] = { ...run.rows[i]!, ...patch };
+  const set = (rows: readonly number[], patch: Partial<RunRow>) => {
+    for (const i of rows) run.rows[i] = { ...run.rows[i]!, ...patch };
   };
 
   run.state = "running";
   run.error = undefined;
   await keep();
-  let passing = 0, lost = 0;
+  let passing = 0, lost = 0, most = deps.most;
 
   for (;;) {
     // 1. Settle the payment in flight before anyone else is paid.
     if (run.inflight) {
       const f = run.inflight;
-      set(f.row, { status: "checking" });
+      set(f.rows, { status: "checking" });
       deps.onChange?.(run);
       const asked = deps.now();
       let is: Awaited<ReturnType<PayrollDeps["fate"]>>;
@@ -237,28 +255,28 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
         continue;
       }
       run.inflight = null;
-      set(f.row, is === "landed" ? { status: "paid", reason: undefined } : { status: "queued" });
+      set(f.rows, is === "landed" ? { status: "paid", reason: undefined } : { status: "queued" });
       if (is !== "landed" && ++lost >= TRIES) return pause(ELSEWHERE);
       await keep();
       continue;
     }
 
-    // 2. The next person.
+    // 2. The next people.
     if (deps.stopRequested()) return pause();
-    const i = run.rows.findIndex((r) => r.status === "queued");
-    if (i < 0) {
+    const waiting = run.rows.flatMap((r, i) => (r.status === "queued" ? [i] : []));
+    const next = waiting.slice(0, nextGroup(waiting.length, most));
+    if (!next.length) {
       run.state = "done";
       run.error = undefined;
       await keep();
       return run;
     }
-    const row = run.rows[i]!;
-    set(i, { status: "sending", reason: undefined });
+    set(next, { status: "sending", reason: undefined });
     deps.onChange?.(run);
     let unsaved = false;
     try {
-      const hash = await deps.pay({ address: row.address, amount: BigInt(row.amount) }, async (p) => {
-        run.inflight = { row: i, ...p, at: deps.now() };
+      const hash = await deps.pay(next.map((i) => ({ address: run.rows[i]!.address, amount: BigInt(run.rows[i]!.amount) })), async (p) => {
+        run.inflight = { rows: next, ...p, at: deps.now() };
         try {
           await deps.save(run);
         } catch (e) {
@@ -268,7 +286,7 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
         }
       });
       run.inflight = null;
-      set(i, { status: "paid", ...(hash ? { hash } : {}) });
+      set(next, { status: "paid", ...(hash ? { hash } : {}) });
       passing = lost = 0;
       await keep();
     } catch (e) {
@@ -276,8 +294,10 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
       // Its notes are spent already: the vault says by whom, so step 1 decides, not this answer.
       if (run.inflight && (!no || no.code === "already_spent")) continue;
       run.inflight = null;
-      set(i, { status: "queued" });
+      set(next, { status: "queued" });
       if (unsaved) return pause(SAVE_FAILED);
+      // A large proof the network keeps turning down: the rest are paid one by one.
+      if (no?.code === "relay_failed" && next.length > 1 && passing >= 1) most = 1;
       if (!no || (no.code !== "rate_limited" && !PASSING.has(no.code)) || ++passing > TRIES) return pause(no?.message ?? deps.message(e));
       await keep();
       if (deps.stopRequested()) return pause();
@@ -333,6 +353,6 @@ export function isRun(v: unknown): v is PayrollRun {
   const f = r.inflight;
   return (
     f === null ||
-    (typeof f === "object" && Number.isInteger(f.row) && f.row >= 0 && f.row < r.rows.length && digits(f.payment) && typeof f.at === "number" && Array.isArray(f.nullifiers) && f.nullifiers.length > 0 && f.nullifiers.every(digits))
+    (typeof f === "object" && Array.isArray(f.rows) && f.rows.length > 0 && new Set(f.rows).size === f.rows.length && f.rows.every((i) => Number.isInteger(i) && i >= 0 && i < r.rows!.length) && digits(f.payment) && typeof f.at === "number" && Array.isArray(f.nullifiers) && f.nullifiers.length > 0 && f.nullifiers.every(digits))
   );
 }
