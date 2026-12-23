@@ -22,6 +22,7 @@ import { CCTP_SOURCES, EVM_CCTP_ABI, EVM_TOKEN_MESSENGER_V2, bringInCosts, circl
 import { RELAY_HOP, RELAY_SOURCES, type RelayBringInQuote, type RelaySource } from "@/lib/starknetPrivacy/cctpRelay";
 import type { StarknetToken } from "@/lib/starknetPrivacy/config";
 import { Select, type SelectOption } from "@/components/ui/Select";
+import { ConnectToPay } from "./ConnectToPay";
 import { BringInQuickPick, ChainMark } from "./NetPickerParts";
 import { parseStarkAmount, useStarknet } from "./StarknetAccount";
 import { STARKNET_NAME, StarknetActionButton, StarknetAmountCard, StarknetError, StarknetSteps, starkAmount, starkAmountProblem } from "./StarknetParts";
@@ -159,20 +160,18 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
   const cap = sn.maxAdd > 0n ? sn.maxAdd + receiveFee : 0n;
   const stop = !sn.relay?.funded || sn.relay.moves === "off"
     ? "Paused for a moment"
-    : !canPay
-      ? "Connect a browser wallet"
-      : bps === null && source.fast
-        ? "The transfer fee isn't available right now"
-        : !amount.trim() || !value
-          ? "Enter an amount"
-          : (problem ??
-            (value < MIN_BRING_IN
-              ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
-              : !costs
-                ? "That is less than the fees"
-                : cap > 0n && value > cap
-                  ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
-                  : null));
+    : bps === null && source.fast
+      ? "The transfer fee isn't available right now"
+      : !amount.trim() || !value
+        ? "Enter an amount"
+        : (problem ??
+          (value < MIN_BRING_IN
+            ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
+            : !costs
+              ? "That is less than the fees"
+              : cap > 0n && value > cap
+                ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
+                : null));
 
   const start = () => {
     if (!value || !owner || !sn.address) return;
@@ -215,44 +214,50 @@ export function StarknetBringIn({ source, token, onDone }: { source: CctpSource;
 
   return (
     <>
-      <StarknetAmountCard
-        id={`sn-bring-${source.chainId}`}
-        label="Bring in"
-        balanceLabel={`In your wallet on ${source.name}`}
-        balance={canPay ? balance : null}
-        token={token}
-        amount={amount}
-        onAmount={setAmount}
-        problem={problem}
-        disabled={working}
-      />
-      <dl className="mt-3 divide-y divide-line text-[13.5px]">
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You add privately</dt>
-          <dd className="tnum text-right text-foreground">{landsText}</dd>
-        </div>
-        {source.fast && (
-          <div className="flex min-h-11 items-center justify-between gap-3">
-            <dt className="text-mute">Transfer fee</dt>
-            <dd className="tnum text-right text-foreground">{circleText}</dd>
-          </div>
-        )}
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Gloam&apos;s fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Network fee</dt>
-          <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Arrives</dt>
-          <dd className="text-right text-foreground">In a few minutes</dd>
-        </div>
-      </dl>
-      <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={start} />
+      {!canPay ? (
+        <ConnectToPay symbol={token.symbol} network={source.name} />
+      ) : (
+        <>
+          <StarknetAmountCard
+            id={`sn-bring-${source.chainId}`}
+            label="Bring in"
+            balanceLabel={`In your wallet on ${source.name}`}
+            balance={balance}
+            token={token}
+            amount={amount}
+            onAmount={setAmount}
+            problem={problem}
+            disabled={working}
+          />
+          <dl className="mt-3 divide-y divide-line text-[13.5px]">
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You add privately</dt>
+              <dd className="tnum text-right text-foreground">{landsText}</dd>
+            </div>
+            {source.fast && (
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <dt className="text-mute">Transfer fee</dt>
+                <dd className="tnum text-right text-foreground">{circleText}</dd>
+              </div>
+            )}
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Gloam&apos;s fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Network fee</dt>
+              <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Arrives</dt>
+              <dd className="text-right text-foreground">In a few minutes</dd>
+            </div>
+          </dl>
+          <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={start} />
+        </>
+      )}
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">
@@ -343,25 +348,23 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
   const stop =
     !sn.relay?.funded || sn.relay.moves === "off"
       ? "Paused for a moment"
-      : !canPay
-        ? "Connect a browser wallet"
-        : bps === null
-          ? "The transfer fee isn't available right now"
-          : !amount.trim() || !value
-            ? "Enter an amount"
-            : value < MIN_BRING_IN
-              ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
-              : !costs
-                ? "That is less than the fees"
-                : cap > 0n && value > cap
-                  ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
-                  : quote.status === "error"
-                    ? "Try another amount"
-                    : !ready
-                      ? "Getting a route"
-                      : tooMuch
-                        ? `Not enough ${pay.symbol} on ${source.name}`
-                        : null;
+      : bps === null
+        ? "The transfer fee isn't available right now"
+        : !amount.trim() || !value
+          ? "Enter an amount"
+          : value < MIN_BRING_IN
+            ? `At least ${starkAmount(MIN_BRING_IN, token)} ${token.symbol}`
+            : !costs
+              ? "That is less than the fees"
+              : cap > 0n && value > cap
+                ? `At most ${starkAmount(cap, token)} ${token.symbol} at once`
+                : quote.status === "error"
+                  ? "Try another amount"
+                  : !ready
+                    ? "Getting a route"
+                    : tooMuch
+                      ? `Not enough ${pay.symbol} on ${source.name}`
+                      : null;
 
   const start = async () => {
     if (!value || !owner || !sn.address) return;
@@ -403,55 +406,61 @@ export function StarknetBringInRelay({ source, token, onDone }: { source: RelayS
           <Select label="Pay with" value={symbol} onChange={setSymbol} options={symbols} disabled={working} className="mt-2 w-full" />
         </div>
       )}
-      <StarknetAmountCard
-        id={`sn-bring-${source.chainId}`}
-        label="Bring in"
-        balanceLabel=""
-        balanceText={canPay ? `${pay.symbol} in your wallet on ${source.name}: ${balance === null ? "..." : displayAmount(balance, pay.decimals)}` : ""}
-        balance={null}
-        token={token}
-        amount={amount}
-        onAmount={setAmount}
-        problem={null}
-        disabled={working}
-      />
-      <dl className="mt-3 divide-y divide-line text-[13.5px]">
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You pay</dt>
-          <dd className="tnum text-right text-foreground">{payText}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">You add privately</dt>
-          <dd className="tnum text-right text-foreground">
-            {costs ? `${starkAmount(costs.lands, token)} ${token.symbol} or a little more` : value !== null && bps !== null ? "Less than the fees" : `0.00 ${token.symbol}`}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Bridge fee</dt>
-          <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}` : "..."}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Transfer fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {bps === null ? "Not available right now" : value !== null ? `${starkAmount(circleFee(value, bps), token)} ${token.symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Gloam&apos;s fee</dt>
-          <dd className="tnum text-right text-foreground">
-            {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
-          </dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Network fee</dt>
-          <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
-        </div>
-        <div className="flex min-h-11 items-center justify-between gap-3">
-          <dt className="text-mute">Arrives</dt>
-          <dd className="text-right text-foreground">In a few minutes</dd>
-        </div>
-      </dl>
-      <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={() => void start()} />
+      {!canPay ? (
+        <ConnectToPay symbol={pay.symbol} network={source.name} />
+      ) : (
+        <>
+          <StarknetAmountCard
+            id={`sn-bring-${source.chainId}`}
+            label="Bring in"
+            balanceLabel=""
+            balanceText={`${pay.symbol} in your wallet on ${source.name}: ${balance === null ? "..." : displayAmount(balance, pay.decimals)}`}
+            balance={null}
+            token={token}
+            amount={amount}
+            onAmount={setAmount}
+            problem={null}
+            disabled={working}
+          />
+          <dl className="mt-3 divide-y divide-line text-[13.5px]">
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You pay</dt>
+              <dd className="tnum text-right text-foreground">{payText}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">You add privately</dt>
+              <dd className="tnum text-right text-foreground">
+                {costs ? `${starkAmount(costs.lands, token)} ${token.symbol} or a little more` : value !== null && bps !== null ? "Less than the fees" : `0.00 ${token.symbol}`}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Bridge fee</dt>
+              <dd className="tnum text-right text-foreground">{ready !== null ? `About $${ready.quote.relayUsd.toFixed(2)}` : "..."}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Transfer fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {bps === null ? "Not available right now" : value !== null ? `${starkAmount(circleFee(value, bps), token)} ${token.symbol} at most` : `${Number((bps / 100).toFixed(4))}% of the amount`}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Gloam&apos;s fee</dt>
+              <dd className="tnum text-right text-foreground">
+                {starkAmount(receiveFee + sn.fee, token)} {token.symbol}
+              </dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Network fee</dt>
+              <dd className="text-right text-foreground">In your wallet, on {source.name}</dd>
+            </div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <dt className="text-mute">Arrives</dt>
+              <dd className="text-right text-foreground">In a few minutes</dd>
+            </div>
+          </dl>
+          <StarknetActionButton kind="bringin" label="Bring in privately" stop={stop} className="mt-5" onClick={() => void start()} />
+        </>
+      )}
       <StarknetSteps task={working ? sn.task : null} className="mt-4" />
       <StarknetError kind="bringin" className="mt-4" />
       <p className="mt-4 text-[12.5px] leading-relaxed text-mute">

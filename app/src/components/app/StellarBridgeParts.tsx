@@ -30,7 +30,7 @@ export function cashedOutEnd(r: CashedOutTo): Ended {
     hash: r.hash,
     ...(r.delivered
       ? { title: "Cashed out", body: `It arrived at ${where}, public there like any transfer.` }
-      : { title: "On its way", body: `It is on its way to ${where}. Circle delivers it there, and Cash out shows it until then.` }),
+      : { title: "On its way", body: `It is on its way to ${where}. Cash out shows it until it lands.` }),
   };
 }
 
@@ -65,7 +65,7 @@ export function useCashOutNets(): CctpSource[] {
   const info = useStellar()?.bridge.info;
   return useMemo(() => {
     if (!CCTP.exitFactory) return [];
-    if (!info) return CCTP.chains;
+    if (!info) return [...CCTP.chains];
     if (!info.on) return [];
     return CCTP.chains.filter((c) => info.destinations.some((d) => d.domain === c.domain && d.forward && (c.kind !== "svm" || d.forwardSetup)));
   }, [info]);

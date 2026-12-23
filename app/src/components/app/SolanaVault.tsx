@@ -20,6 +20,7 @@ import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { nextUnread, privateNote } from "@/lib/balanceWords";
 import { SOLANA_CASH_OUT_FEE_BPS, cashOutSplit } from "@/lib/solanaRings/cashOutFee";
 import { bpsPercent } from "@/lib/cashOutFee";
 import {
@@ -122,7 +123,10 @@ export function SolanaVaultHome({ missing }: { missing?: string | null }) {
   const firstWallet = walletRows[0];
   const symbols = listOr(shown.map((a) => a.symbol));
 
-  const next: { text: string; action: React.ReactNode } = hasPrivate
+  const failed = !sol.task && sol.error?.kind === "refresh";
+  const next: { text: string; action: React.ReactNode } = !balances || (!hasPrivate && !walletBalances)
+    ? nextUnread(!balances && failed)
+    : hasPrivate
     ? {
         text: "Pay privately from your private balance, or cash out to any Solana address.",
         action: (
@@ -182,7 +186,7 @@ export function SolanaVaultHome({ missing }: { missing?: string | null }) {
               rows={privateRows}
               loading={!balances}
               empty={displayAmountText("0")}
-              note={hasPrivate ? "Read and decrypted on this device." : "Nothing here yet. Only you will see this number."}
+              note={privateNote({ read: Boolean(balances), failed, has: hasPrivate })}
             />
             <BalancePane
               sealed={false}

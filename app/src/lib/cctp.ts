@@ -463,6 +463,15 @@ export function recipientBytes32(recipient: string): string {
 
 export type IrisOutbound = { status: "pending" } | { status: "complete"; forwardState: string | null; destinationMintTxHash: string | null; destinationDomain: number };
 
+/**
+ * Whether the money is there: Circle says its delivery is complete, or names the mint it has seen on the
+ * destination. The mint comes first: `forwardState` read CONFIRMED for minutes after the USDC had landed
+ * (Stellar to Base Sepolia, 23 Dec 2026), and Circle's documentation has no such state.
+ */
+export function outboundLanded(m: { forwardState?: string | null; destinationMintTxHash?: string | null }): boolean {
+  return m.forwardState === "COMPLETE" || (Boolean(m.destinationMintTxHash) && m.forwardState !== "FAILED");
+}
+
 /** Circle's view of the burn in a transaction on `fromDomain` (GET /v2/messages/{fromDomain}?transactionHash=): pending, or signed and how its delivery stands. */
 export function irisOutboundFrom(json: unknown, fromDomain: number): IrisOutbound | null {
   const list = (json as { messages?: unknown } | null)?.messages;

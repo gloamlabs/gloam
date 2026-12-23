@@ -12,6 +12,7 @@
  * together or not at all, and Circle delivers on its own once it has signed.
  */
 import { Account, OutsideExecutionVersion, num, outsideExecution, stark, type Call } from "starknet";
+import { outboundLanded } from "@/lib/cctp";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { screenWallets } from "@/lib/screeningClient";
 import { cctpContractMessage, cctpRecipientProblem, cctpRecipientRefused, hexToBytes, starknetCctp, type CctpSource } from "./cctp";
@@ -201,10 +202,10 @@ export async function cashOutToChain(input: {
     if (tries) await sleep(input.pollMs ?? 2_000);
     // One look that hangs is dropped and asked again, never waited on.
     const res = await fetch(`${origin}/api/starknet/cctp/message?domain=25&tx=${encodeURIComponent(txHash)}`, { cache: "no-store", signal: AbortSignal.timeout(LOOK_MS) }).catch(() => null);
-    const b = res?.ok ? ((await res.json().catch(() => null)) as { status?: string; forwardState?: string | null } | null) : null;
+    const b = res?.ok ? ((await res.json().catch(() => null)) as { status?: string; forwardState?: string | null; destinationMintTxHash?: string | null } | null) : null;
     if (b?.status !== "complete") continue;
     step(3);
-    if (b.forwardState === "COMPLETE") return { txHash, delivered: true, arrives: costs.arrives };
+    if (outboundLanded(b)) return { txHash, delivered: true, arrives: costs.arrives };
   }
   return { txHash, delivered: false, arrives: costs.arrives };
 }

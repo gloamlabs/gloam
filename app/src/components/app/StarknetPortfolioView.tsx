@@ -10,6 +10,7 @@
  * (StarknetClaimWaiting), so signing in through Home never loses it.
  */
 import { IntentLink } from "@/components/IntentLink";
+import { BALANCE_UNREAD } from "@/lib/balanceWords";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
@@ -78,7 +79,9 @@ export function StarknetPortfolioView() {
           <p className="mt-4 max-w-[64ch] text-[15px] leading-relaxed text-mute">
             {hidden && hasPrivate
               ? "Amounts hidden on this screen. Tap the eye to show them."
-              : refreshing
+              : loading && !refreshing && sn.error?.kind === "refresh"
+                ? BALANCE_UNREAD
+              : refreshing || loading
                 ? `Reading your private balance on ${STARKNET_NAME}...`
                 : hasPrivate
                   ? "Read and decrypted on this device."

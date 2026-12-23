@@ -432,7 +432,7 @@ export async function deliverIn(network: string, p: Pick<PendingIn, "domain" | "
   try {
     await until(io, circleWaitMs(source), 3_000, async () => {
       const b = await look();
-      if (b.status !== "signed") throw new CctpRefused("Circle hasn’t signed this transfer yet. It is still on its way: come back here and it carries on.", "pending");
+      if (b.status !== "signed") throw new CctpRefused("This transfer isn’t signed yet. It is still on its way: come back here and it carries on.", "pending");
     });
     step(1, true);
     const b = await until(io, DELIVER_MS, 4_000, () => ask(io.fetcher, CCTP_PATHS.receive, { network, domain: p.domain, tx: p.tx }));

@@ -271,6 +271,8 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const [relay, setRelay] = useState<StellarCtx["relay"]>(null);
   const [open, setOpen] = useState<Open | null>(null);
   const [view, setView] = useState<Statement | null>(null);
+  /** Balance reads so far, for what is looked up beside each one: a read that finds nothing new leaves `view` as it was. */
+  const [reads, setReads] = useState(0);
   const [feeBps, setFeeBps] = useState<number | null>(null);
   const [maxAdd, setMaxAdd] = useState<bigint | null>(null);
   const [source, setFunding] = useState<StellarFunding | null>(null);
@@ -384,7 +386,10 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
   const read = useCallback(async (o: Open): Promise<Statement> => {
     const [flow] = await parts();
     const next = await flow.statement(o.keys, o.stop.signal);
-    if (active.current === o) setView((was) => (was && sameStatement(was, next) ? was : next));
+    if (active.current === o) {
+      setView((was) => (was && sameStatement(was, next) ? was : next));
+      setReads((n) => n + 1);
+    }
     return next;
   }, []);
 
@@ -720,7 +725,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
 
   const pay = useCallback((tag: string, amount: bigint) => move("pay", async () => ({ move: { kind: "pay", tag, amount }, after: landed })), [move]);
   const cashOut = useCallback((to: string, amount: bigint) => move("cashout", async (bps) => ({ move: { kind: "cash", to, amount, feeBps: bps }, after: landed })), [move]);
-  const bridge = useStellarBridge<StellarFunding>({ on, vault, open, view, funding, run, move, shield, shieldSteps, read: readAdds, readFunds });
+  const bridge = useStellarBridge<StellarFunding>({ on, vault, open, view, reads, funding, run, move, shield, shieldSteps, read: readAdds, readFunds });
 
   const accept = useCallback(async (note: Note) => {
     const o = open;

@@ -48,7 +48,7 @@ import { relayInvoke, relaySend, type RelayChain, type RelayNode, type RelayResu
 type Env = Record<string, string | undefined>;
 const DAY = 86_400;
 const no = (status: number, code: string, message: string): RelayRefusal => ({ status, code, message });
-const CIRCLE_CLOSED = no(503, "circle_closed", "Circle isn’t taking transfers to that network from Stellar right now. Nothing was sent. Try again later.");
+const CIRCLE_CLOSED = no(503, "circle_closed", "Transfers from Stellar to that network are paused right now. Nothing was sent. Try again later.");
 const SLOW = no(502, "upstream_unavailable", "Stellar is slow to answer. Try again.");
 
 /** Who a cash out or a bring-in is screened by: swapped in a self-test. */
@@ -269,7 +269,7 @@ export async function sendExit(d: CctpDeps & { terms: ExitTerms; count: () => Pr
       continue;
     }
     if (!out.ok) {
-      const asked = out.code === null ? out.refusal : no(503, "circle_closed", "Circle isn’t taking this transfer right now. Your money waits at its own address and can only go where you sent it. Try again later.");
+      const asked = out.code === null ? out.refusal : no(503, "circle_closed", "This transfer can’t go on right now. Your money waits at its own address and can only go where you sent it. Try again later.");
       return stop(asked);
     }
     if (out.landed === "success") {
@@ -339,7 +339,7 @@ export async function receiveIn(d: CctpDeps & { domain: number; tx: string; coun
     return stop(no(502, "circle_unavailable", "The bridge is slow to answer. Try again."));
   }
   if (!found) return stop(no(404, "not_to_stellar", "That transaction has no USDC transfer to Stellar."));
-  if (found.status === "pending") return stop(no(409, "pending", "Circle hasn’t signed this transfer yet."));
+  if (found.status === "pending") return stop(no(409, "pending", "This transfer isn’t signed yet."));
   const m = checkReceive(found.decoded, cctp);
   if (!m.ok || found.decoded.sourceDomain !== d.domain) return stop(no(422, "not_relayable", "Gloam’s relay doesn’t deliver this transfer."));
   const sender = found.decoded.body.messageSender;
@@ -353,7 +353,7 @@ export async function receiveIn(d: CctpDeps & { domain: number; tx: string; coun
     if (at === null) return stop(SLOW);
     if (BigInt(at) + EXPIRY_MARGIN >= m.expiration) {
       await irisReattest(cctp, found.nonce, d.fetcher).catch(() => false);
-      return stop(no(409, "cctp_expired", "Circle is signing this transfer again. Try again in a minute."));
+      return stop(no(409, "cctp_expired", "This transfer is being signed again. Try again in a minute."));
     }
   }
   const { nonce } = found;

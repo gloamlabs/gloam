@@ -19,12 +19,12 @@ import { useAppAccount } from "@/lib/demo";
 import type { GloamChainId } from "@/lib/networks";
 import { approvalIn, payRelayTxs, wagmiPayActions, walletPaysAcrossChains } from "@/lib/relayWalletPay";
 import { MIN_BRING_IN, bringInLands } from "@/lib/stellarPrivate/cctp";
+import { ConnectToPay } from "./ConnectToPay";
 import { StarknetAmountCard, starkAmountProblem } from "./StarknetParts";
 import { parseStarkAmount } from "./StarknetAccount";
 import { useStellar } from "./StellarAccount";
 import { CCTP, Row, broughtInEnd, type Ended } from "./StellarBridgeParts";
 import { StellarActionButton, StellarError, StellarSteps, relayStop, stellarAmount } from "./StellarParts";
-import { EvmWalletMenu } from "./WalletMenu";
 import type { BringInPlan } from "./useStellarBridge";
 
 /** USDC as Circle counts it, and as every network but Stellar holds it. */
@@ -210,17 +210,7 @@ export function StellarBringIn({ source, onEnd }: { source: CctpSource; onEnd: (
   };
 
   const connect = !canPay && (
-    <div className="gl-inputcard p-5 sm:p-6">
-      <p className="text-[14px] leading-relaxed text-foreground">
-        Connect the wallet that holds your {symbol} on {source.name}.
-      </p>
-      {st.wallet?.freighter && (
-        <p className="mt-1 text-[13px] leading-relaxed text-mute">It opens a private account of its own, apart from the one you opened with Freighter.</p>
-      )}
-      <div className="mt-4">
-        <EvmWalletMenu />
-      </div>
-    </div>
+    <ConnectToPay symbol={symbol} network={source.name} note={st.wallet?.freighter && "It opens a private account of its own, apart from the one you opened with Freighter."} />
   );
 
   return (

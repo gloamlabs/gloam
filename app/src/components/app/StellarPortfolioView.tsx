@@ -6,6 +6,7 @@
  * activity, and the private address to share. Before the private account is
  * open, the open-your-account card (StellarGate).
  */
+import { BALANCE_UNREAD } from "@/lib/balanceWords";
 import { useHideAmounts } from "@/lib/hideAmounts";
 import { SealedField } from "@/components/ui/SealedField";
 import { SealDots } from "@/components/ui/SealDots";
@@ -30,7 +31,7 @@ export function StellarPortfolioView() {
   // A read that failed never shows as an empty balance.
   const unread = privateBalance === null && !refreshing && st.error?.kind === "refresh";
   const line = unread
-    ? "Your balance couldn't be read just now. Your money is safe."
+    ? BALANCE_UNREAD
     : hidden && hasPrivate
       ? "Amounts hidden on this screen. Tap the eye to show them."
       : privateBalance === null || refreshing

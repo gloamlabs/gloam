@@ -733,6 +733,16 @@ const send = (chain: CctpChain, over: Partial<Parameters<typeof outServer.cctpBu
     { status: "complete", forwardState: "COMPLETE", destinationMintTxHash: "0x93cd", destinationDomain: 6 },
     "delivered (the real burn above: forwardState COMPLETE)"
   );
+  {
+    const { outboundLanded } = await import("../src/lib/cctp");
+    const mint = "0x5b54e6e6387f9d156bbe9a409caf026f8ea6015eac59e2231d2865817287a59f";
+    eq(
+      [["COMPLETE", mint], ["COMPLETE", null], ["CONFIRMED", mint], [null, mint], ["CONFIRMED", null], ["PENDING", null], ["FAILED", mint], [null, null]]
+        .map(([forwardState, destinationMintTxHash]) => outboundLanded({ forwardState, destinationMintTxHash })),
+      [true, true, true, true, false, false, false, false],
+      "landed once Circle has seen the mint, whatever it calls the state (CONFIRMED with a mint: 0.94 USDC on Base Sepolia, 23 Dec 2026)"
+    );
+  }
   eq(out.irisOutboundFrom({ messages: [{ status: "complete", decodedMessage: { sourceDomain: "6" } }] }), null, "a burn from somewhere else");
   eq(out.irisOutboundFrom({ messages: [] }), null, "nothing");
 }

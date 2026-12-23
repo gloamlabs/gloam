@@ -34,6 +34,8 @@ export type BridgeHands<F extends Funding> = {
   vault: StellarVault | null;
   open: Open | null;
   view: { activity: readonly Activity[] } | null;
+  /** Counts the balance reads: `view` is the same one again when a read finds nothing new. */
+  reads: number;
   funding: F | null;
   /** "onway": carrying on with something that stopped, from its own card (StellarBridgeParts). */
   run<T>(kind: "bringin" | "onway", steps: string[], work: (step: Step) => Promise<T>): Promise<T | null>;
@@ -84,6 +86,10 @@ export type StellarBridge = {
   recipients(): Promise<{ id: string; to: string; createdAt: number }[]>;
 };
 
+/** What the cards of these would say. */
+const what = (x: { stopped: readonly WaitingExit[]; leaving: readonly Leaving[] }) =>
+  JSON.stringify([x.stopped.map((w) => [w.exit, String(w.amount), Boolean(w.terms)]), x.leaving.map((l) => l.saved.id)]);
+
 /** The engine, with the rules it goes by. */
 const lib = async () => {
   const [c, rules] = await Promise.all([import("@/lib/stellarPrivate/cctpClient"), import("@/lib/stellarPrivate/cctp")]);
@@ -95,7 +101,7 @@ const refuse = async (message: string): Promise<never> => {
   throw new (await import("@/lib/stellarWallet")).WalletError(message);
 };
 
-export function useStellarBridge<F extends Funding>({ on, vault, open, view, funding, run, move, shield, shieldSteps, read, readFunds }: BridgeHands<F>): StellarBridge {
+export function useStellarBridge<F extends Funding>({ on, vault, open, view, reads, funding, run, move, shield, shieldSteps, read, readFunds }: BridgeHands<F>): StellarBridge {
   const network = vault?.network ?? "testnet";
   const [info, setInfo] = useState<StellarCctpInfo | null>(null);
   const [arriving, setArriving] = useState<readonly PendingIn[]>([]);
@@ -121,7 +127,7 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
   // Every time the balance is read: whether anything this account cashed out to another network is still on its way.
   const cashedOut = view?.activity.some((a) => a.label === "Cashed out") ?? false;
   useEffect(() => {
-    if (!open || !view || !cashedOut) return;
+    if (!open || !cashedOut) return;
     const o = open;
     let live = true;
     void (async () => {
@@ -129,12 +135,14 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
       const store = await c.exitStore(o.keys);
       const [stopped, sent] = await Promise.all([c.openExits(o.keys, store, { signal: o.stop.signal }), c.onTheirWay(o.keys, store)]);
       const looked = await Promise.all(sent.map(async (s) => ({ s, now: await c.followOut(o.keys, s.saved.burn!, s.saved.id, store, { waitMs: 0 }) })));
-      if (live) setFound({ o, stopped, leaving: looked.filter((x) => x.now.status !== "delivered").map((x) => x.s) });
+      const leaving = looked.filter((x) => x.now.status !== "delivered").map((x) => x.s);
+      // The same as last time changes nothing on screen.
+      if (live) setFound((was) => (was?.o === o && what(was) === what({ stopped, leaving }) ? was : { o, stopped, leaving }));
     })().catch(() => {
       /* read again with the next balance */
     });
     return () => { live = false; };
-  }, [open, view, cashedOut]);
+  }, [open, reads, cashedOut]);
 
   const cashOutTo = useCallback(async (dest: CctpSource, typed: string, value: bigint, arrives: bigint) => {
     const done = await move<CashedOutTo>("cashout", async (bps, o) => {
@@ -207,7 +215,7 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
           return () => c.dropPendingIn(network, p.tx);
         });
       } else tx = plan.tx;
-      const landed = await c.deliverIn(network, { domain: plan.source.domain, tx, pasted: "tx" in plan && plan.pasted }, plan.source, (at, seen) => step(lead.length + at, seen ? undefined : "Checking that transaction", seen));
+      const landed = await c.deliverIn(network, { domain: plan.source.domain, tx, pasted: "tx" in plan && plan.pasted }, plan.source, (at, seen) => step(lead.length + at, seen ? undefined : "Checking that transaction"));
       c.dropPendingIn(network, tx);
       setArriving(waitingIns(c, network));
       const f = source.current;

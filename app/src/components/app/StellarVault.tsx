@@ -13,6 +13,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useState } from "react";
+import { nextUnread, privateNote } from "@/lib/balanceWords";
 import { countAdd } from "@/lib/funnel";
 import { STELLAR_NETS } from "@/lib/stellarNet";
 import { STELLAR_APP, STELLAR_NAME, currentVault } from "@/lib/stellarPrivate/deployment";
@@ -75,6 +76,7 @@ export function StellarVaultHome({ missing }: { missing?: string | null }) {
   const rows = holding(privateBalance);
   const hasPrivate = rows.length > 0;
   const known = Boolean(tag && privateBalance !== null);
+  const failed = !st.task && st.error?.kind === "refresh";
   const blockedFor = (a: VaultActionInfo) => (known && !hasPrivate && (a.id === "pay" || a.id === "cashout") ? ADD_FIRST : null);
 
   return (
@@ -106,7 +108,7 @@ export function StellarVaultHome({ missing }: { missing?: string | null }) {
                 rows={rows}
                 loading={privateBalance === null}
                 empty="0.00"
-                note={hasPrivate ? "Read and decrypted on this device." : "Nothing here yet. Only you will see this number."}
+                note={privateNote({ read: known, failed, has: hasPrivate })}
               />
               <BalancePane
                 sealed={false}
@@ -114,21 +116,25 @@ export function StellarVaultHome({ missing }: { missing?: string | null }) {
                 badge={null}
                 rows={holding(wallet)}
                 loading={Boolean(st.funding) && wallet === null}
-                empty="0.00"
+                empty={st.funding ? "0.00" : "..."}
                 note={st.funding ? "Not private yet. Anyone can see this on the explorer." : "Connect a Stellar wallet when you add money."}
               />
             </div>
             <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7" aria-live="polite">
               <p className="min-w-0 text-[14px] leading-relaxed text-soft">
-                {hasPrivate
+                {!known
+                  ? nextUnread(failed).text
+                  : hasPrivate
                   ? "Pay privately from your private balance, or cash out to any Stellar address."
                   : incoming.length > 0
                     ? "Accept what you were paid, then pay or cash out to any address."
                     : `Add ${symbol} from any Stellar wallet, then pay or cash out to any address.`}
               </p>
-              <Link href={hasPrivate ? "/app/vault?tab=move" : "/app/vault?tab=shield"} className="btn btn-ink shrink-0 max-sm:w-full">
-                {hasPrivate ? "Pay privately" : "Add privately"}
-              </Link>
+              {known && (
+                <Link href={hasPrivate ? "/app/vault?tab=move" : "/app/vault?tab=shield"} className="btn btn-ink shrink-0 max-sm:w-full">
+                  {hasPrivate ? "Pay privately" : "Add privately"}
+                </Link>
+              )}
             </div>
           </section>
           <StellarError kind="refresh" />
@@ -594,7 +600,7 @@ function SpendView({ kind, onReceive, fromUrl = null }: { kind: "pay" | "cashout
     return (
       <section className="gl-card max-w-[720px] p-5 sm:p-7">
         {title}
-        <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">Send from your private balance to an address on {across.name}. Circle delivers it there.</p>
+        <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">Send from your private balance to an address on {across.name}. Nothing is needed there.</p>
         {pickNet}
         <div className="mt-3">
           <StellarCashOutTo key={across.chainId} dest={across} min={MIN_OUT} onEnd={show} />

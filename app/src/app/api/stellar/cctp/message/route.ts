@@ -1,3 +1,4 @@
+import { outboundLanded } from "@/lib/cctp";
 import { irisBurnFrom, irisBurnTo } from "@/lib/cctpIris";
 import { CCTP_STELLAR_DOMAIN, chainByDomain } from "@/lib/stellarPrivate/cctp";
 import { checkReceive } from "@/lib/stellarPrivate/cctpIn";
@@ -31,9 +32,9 @@ export async function GET(req: Request) {
     if (out) {
       const m = await irisBurnFrom(on.cctp, CCTP_STELLAR_DOMAIN, tx);
       if (!m) return none;
-      // "complete" is Circle's signature. The money is there once Circle says its delivery is.
+      // "complete" is Circle's signature, not yet the money.
       return m.status === "pending" ? answer({ status: "pending" })
-        : answer({ status: m.forwardState === "COMPLETE" ? "delivered" : "signed", failed: m.forwardState === "FAILED", mint: m.destinationMintTxHash });
+        : answer({ status: outboundLanded(m) ? "delivered" : "signed", failed: m.forwardState === "FAILED", mint: m.destinationMintTxHash });
     }
     const m = await irisBurnTo(on.cctp, domain, tx, CCTP_STELLAR_DOMAIN);
     if (!m) return none;
