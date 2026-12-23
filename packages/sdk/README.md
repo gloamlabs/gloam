@@ -21,6 +21,7 @@ Add shielded balances, private payments, and selective disclosure to any app or 
 - [Networks: mainnet and testnet](#networks-mainnet-and-testnet)
 - [Solana](#solana)
 - [Starknet (not open yet)](#starknet-not-open-yet)
+- [Stellar (not open yet)](#stellar-not-open-yet)
 - [Quickstart: shield your first note](#quickstart-shield-your-first-note)
 - [How it works](#how-it-works)
 - [The intent model](#the-intent-model)
@@ -283,6 +284,54 @@ await claimStarknetLink({ link: link.url, to: "0x<the claimer's private account>
 - **Endpoints:** `https://www.gloam.trade/api/starknet/{rpc,prove,relay,discovery}`, or `baseUrl`. They answer servers and gloam.trade's own pages.
 - **No dependencies at the root:** `@gloamtrade/sdk` exports the facts (`starknetNetworkInfo()`, `STARKNET_PRIVACY_NOTE`, `STARKNET_PRIVACY`, `STARKNET_ASSETS`), the seed derivation and the claim link format. `starknet` and `@starkware-libs/starknet-privacy-sdk` are optional peer dependencies, needed only for `@gloamtrade/sdk/starknet`.
 - **Bringing money in** from another network (Circle's CCTP) is coming to the app; `addToStarknetPrivate(account, { amount, approved: true })` and `signStarknetOutsideCall` are what it builds on.
+
+## Stellar (not open yet)
+
+The SDK has Gloam on Stellar at the subpath `@gloamtrade/sdk/stellar`, on Gloam's own vault there (a Soroban contract that checks hash-based proofs, [gloam-stellar](https://github.com/gloamlabs/gloam-stellar)). **Stellar is not open on Gloam yet:** opening a mainnet account throws `StellarOffError` until it is. The Stellar vault and its proof verifiers have had no outside review.
+
+**What it hides, plainly:** who paid, who was paid and the amount, for one payment or a whole team. Adding money shows the public wallet and the amount. A cash out shows the destination and the amount, never which private account it came from. A team payment shows about how many people it paid (rounded up to the next 5).
+
+```bash
+npm i @gloamtrade/sdk @stellar/stellar-sdk@17.5.0
+```
+
+```ts
+import { privateKeyToAccount } from "viem/accounts";
+import {
+  openStellarAccount, stellarBalance, acceptStellarPayments,
+  payStellarPrivately, payStellarTeam, cashOutStellar, stellarAmount,
+} from "@gloamtrade/sdk/stellar";
+
+// An EVM wallet signs one fixed message (twice, to be sure it signs the same way).
+// The same wallet opens the same account here and in the Gloam app. Nothing is sent.
+const account = await openStellarAccount({ wallet: privateKeyToAccount(process.env.AGENT_KEY!) });
+account.address;                                    // the private address others pay
+
+const { balance, waiting } = await stellarBalance(account);
+await acceptStellarPayments(account);               // what waits can be taken back by its payer until this
+
+await payStellarPrivately(account, { to: "gs1....", amount: stellarAmount("2.5")! });
+// Up to 25 people, one proof, one transaction: all of them are paid or none is.
+await payStellarTeam(account, { payments: [{ to: ann, amount: 25_000_000n }, { to: bob, amount: 40_000_000n }] });
+await cashOutStellar(account, { to: "G...", amount: 10_000_000n, maxFeeBps: 50 }); // shows the destination and the amount
+```
+
+| Call | What it does | Public on chain |
+| --- | --- | --- |
+| `openStellarAccount({ wallet, index?, network?, baseUrl? })` | Open private account `index` from a wallet's signature, the app's derivation | Nothing |
+| `stellarBalance(account, { asset? })` | What can be spent, and what waits to be accepted, found and read here | Nothing |
+| `acceptStellarPayments(account, { ids? })` | Make received payments yours, one after the other. A payment its sender took back is reported on its own row | That a private payment happened |
+| `payStellarPrivately(account, { to, amount })` | Pay a Gloam private address | That a private payment happened |
+| `payStellarTeam(account, { payments })` | Pay 1 to 25 people in one transaction, all or none | That a payroll happened, and about how many it paid |
+| `cashOutStellar(account, { to, amount, maxFeeBps? })` | Cash out to a public Stellar account, checked first that it is open and takes the asset | The destination and the amount |
+| `stellarRelayStatus()`, `stellarCashOutFee(account)`, `isStellarPrivateAddress(to)`, `closeStellarAccount(account)` | The relay's state, the vault's fee, whether an address is whole, dropping keys | |
+
+- **Errors** are `StellarError`s with a `code`. `maybeSent: true` means money may have moved: read the balance before trying again. Otherwise nobody was paid. `StellarOffError` means Stellar is off for that network.
+- **Balances in pieces.** One proof spends one or two notes, and a team payment exactly one, so an account in more pieces joins them first with private moves to itself. `movesBefore` says how many it took. If the payment then fails, the money is where it was.
+- **Fees:** Gloam's relay sends everything and pays the network fee, so the account never needs XLM. The vault keeps its cash-out fee out of a cash out. Proofs are made on this machine.
+- **Adding from a public Stellar wallet** is in the Gloam app. An account here gets money by being paid privately.
+- **One site per process:** `baseUrl` (default `https://www.gloam.trade`) serves the relay and the proof files, whose hashes are pinned here.
+- **No dependencies at the root:** `@gloamtrade/sdk` exports the facts (`stellarNetworkInfo()`, `STELLAR_PRIVACY`, `STELLAR_ASSETS`, `isStellarAddress`). `@stellar/stellar-sdk` is an optional peer dependency, needed only for `@gloamtrade/sdk/stellar`. The engine in `src/stellar` is copied from the app; `pnpm vendor:stellar` refreshes it and the tests fail if it differs.
 
 ## Quickstart: shield your first note
 

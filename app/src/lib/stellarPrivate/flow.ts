@@ -385,8 +385,8 @@ async function settled(request: Request, sign: SignTrust | null, op: VaultOp, se
           ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
           : history.events.some(e => e.leaves[0] === outputs(op)[0] && e.leaves.at(-1) === op.change);
         if (ours) return null;
-        if (securing) throw new WalletError(securing.gone);
-        throw new WalletError("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
+        if (securing) throw new ChainRejected(securing.gone);
+        throw new ChainRejected("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
       }
       if (Date.now() >= until || signal.aborted) throw err;
       await new Promise(resolve => setTimeout(resolve, 5000));

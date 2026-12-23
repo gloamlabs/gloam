@@ -3,7 +3,7 @@ import { WalletError } from "../stellarWallet";
 type Submission = { hash: string; status: string };
 type Receipt = { txHash: string; status: string };
 
-/** The network ran the transaction and it failed: it moved nothing and never will. */
+/** This move moved nothing and never will: the network ran it and it failed, or its money went elsewhere first. */
 export class ChainRejected extends WalletError {}
 
 // A lost network response does not mean the signed transaction was rejected.

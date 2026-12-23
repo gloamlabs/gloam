@@ -72,13 +72,22 @@ export const stellarNet = (network: StellarNetwork): StellarNet => STELLAR_NETS[
 /** A transaction's page on the explorer. */
 export const stellarTx = (network: StellarNetwork, hash: string) => STELLAR_NETS[network].explorer + "/tx/" + hash;
 
+let site: string | undefined;
+/** Say where Gloam's own routes are. Only the SDK does, which runs outside a page. */
+export function setStellarSite(origin: string): void { site = origin; }
+/** Gloam's own site: the page's, or the one the SDK was given. Undefined where there is neither. */
+export function stellarSite(): string | undefined {
+  const origin = site ?? (globalThis as { location?: { origin?: string } }).location?.origin;
+  return origin && /^https?:/.test(origin) ? origin : undefined;
+}
+
 /**
- * The node this code reads: in a browser on mainnet Gloam's own route (api/stellar/rpc), so the
- * provider sees Gloam and not the person, and its address stays on the server; else the network's.
+ * The node this code reads: on mainnet Gloam's own route (api/stellar/rpc), so the provider sees
+ * Gloam and not the person, and its address stays on the server; else the network's.
  */
 export function stellarRpc(network: StellarNetwork): { url: string; allowHttp: boolean } {
-  const origin = network === "mainnet" && typeof window !== "undefined" ? window.location?.origin : undefined;
-  return origin && /^https?:/.test(origin)
+  const origin = network === "mainnet" ? stellarSite() : undefined;
+  return origin
     ? { url: origin + "/api/stellar/rpc", allowHttp: origin.startsWith("http:") }
     : { url: STELLAR_NETS[network].rpc, allowHttp: false };
 }

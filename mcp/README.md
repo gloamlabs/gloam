@@ -123,6 +123,12 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 | `gloam_starknet_pay` | execute | **Real private payment** to another Gloam private account on Starknet. The first payment to someone shows their account; later ones show nothing. Limits tool `pay` (amount and fee) |
 | `gloam_starknet_cash_out` | execute | **Real cash out** to any Starknet address (default: the agent's own account address). Public: destination and amount. Limits tool `pay` (amount and fee) |
 | `gloam_starknet_tx_status` | read | Accepted, reverted or pending for a Starknet transaction |
+| `gloam_stellar_info` | read | Gloam on Stellar (not open yet): the assets, what it hides and shows, the relay, this agent's private Stellar address (see [Stellar](#stellar-not-open-yet)) |
+| `gloam_stellar_balance` | read | The private balance on Stellar, and the payments waiting to be accepted |
+| `gloam_stellar_accept` | execute | Accept what this agent was paid, so its payer can't take it back. Pays nobody |
+| `gloam_stellar_pay` | execute | **Real private payment** on Stellar. Hides both sides and the amount. Limits tool `pay` |
+| `gloam_stellar_pay_team` | execute | **Real private payroll** on Stellar: up to 25 people in one transaction, all or none. Limits tool `pay`, each person checked |
+| `gloam_stellar_cash_out` | execute | **Real cash out** to a public Stellar account. Public: destination and amount. Limits tool `pay` |
 
 `gloam_execute_shield` is the private-execution rail: the agent ends up with a shielded balance only this server can spend. The agent sees a note handle such as `n-k3x9p2qw7m`, never the note's secret. When no signer is configured, every execute tool returns a plan instead of acting, and we never return a fake private fill.
 
@@ -174,6 +180,31 @@ GLOAM_LIMIT_NETWORK=starknet-mainnet
 GLOAM_LIMIT_MAX_PER_PAYMENT=5
 GLOAM_LIMIT_MAX_PER_DAY=25
 GLOAM_LIMIT_RECIPIENTS=any
+```
+
+## Stellar (not open yet)
+
+The server has Gloam on Stellar, through Gloam's own vault there (a Soroban contract that checks hash-based proofs), with the `gloam_stellar_*` tools above. **Stellar is not open on Gloam yet:** until it opens, every tool that needs it answers `"status": "not_open"` without sending, reserving or logging anything.
+
+**What it hides, plainly:** who paid, who was paid and the amount, for one payment or a whole team. Adding money shows the public wallet it came from and the amount; a cash out shows the destination and the amount, never which private account it came from; a team payment shows about how many people it paid (rounded up to the next 5). The Stellar vault and its proof verifiers have had no outside review.
+
+- **Accept before you count on it.** A payment someone sent the agent can be taken back by its payer until the agent accepts it. `gloam_stellar_balance` lists what waits, `gloam_stellar_accept` makes it the agent's. An agent that sells something should accept first and deliver after.
+- **Pay a team.** `gloam_stellar_pay_team` pays up to 25 people in one transaction with one proof: all of them are paid or none is. For more people, call it again with the next ones.
+- **Key:** the agent's EVM key, `GLOAM_AGENT_PRIVATE_KEY`. It signs the Gloam app's fixed account text, so the agent gets the same private Stellar account the Gloam app opens for that wallet (`GLOAM_STELLAR_ACCOUNT_INDEX`, default 0). It never leaves the server and is never printed.
+- **Fees:** payments are free. Gloam's relay sends every transaction and pays the network fee, so the agent never needs XLM. The vault keeps its cash-out fee out of a cash out. Proofs are made on this machine.
+- **Assets:** USDC. Fund the agent by paying its private address (`gloam_stellar_info`) from the Gloam app or another agent.
+- **Limits:** the network is `stellar-mainnet`. Name USDC with `"network": "stellar-mainnet"` (or `GLOAM_LIMIT_NETWORK=stellar-mainnet`), or by its contract. Paying, paying a team and cashing out count as `pay`; accepting pays nobody and needs no limit. A team is checked person by person: each must be an allowed recipient inside the per-payment cap, and together they count against the day. One refusal and nobody is paid. Each person also counts as one attempt in `maxAttemptsPerDay` (200 unless you set it). A recipient is the whole private address, or a public `G...` account for a cash out. No limits still means no spending.
+- **Testnet:** `GLOAM_STELLAR_NETWORK=testnet` uses the testnet vault, on a Gloam server whose testnet relay is on (`GLOAM_STELLAR_BASE_URL`). Its limits network is `stellar-testnet`.
+
+```bash
+# ~/.gloam/agent.env (chmod 600)
+GLOAM_AGENT_PRIVATE_KEY=0x...
+GLOAM_LIMIT_ASSETS=USDC
+GLOAM_LIMIT_NETWORK=stellar-mainnet
+GLOAM_LIMIT_MAX_PER_PAYMENT=500
+GLOAM_LIMIT_MAX_PER_DAY=5000
+GLOAM_LIMIT_RECIPIENTS=gs1....,gs1....
+GLOAM_LIMIT_TOOLS=pay
 ```
 
 ## Private swaps

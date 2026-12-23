@@ -50,6 +50,9 @@ Settings
   GLOAM_AGENT_SOLANA_KEY    The agent's Solana keypair (JSON array or base58) for the gloam_solana_* tools.
   GLOAM_STARKNET_ACCOUNT_INDEX  Which private Starknet account the agent key opens (default 0). Starknet is
                             not open on Gloam yet; the gloam_starknet_* tools say so until it opens.
+  GLOAM_STELLAR_ACCOUNT_INDEX  Which private Stellar account the agent key opens (default 0). Stellar is
+                            not open on Gloam yet; the gloam_stellar_* tools say so until it opens.
+  GLOAM_STELLAR_NETWORK     mainnet (the default) or testnet, for the gloam_stellar_* tools.
   GLOAM_TEMPO_ACCOUNT       Owner's Tempo account. With it, the key is an access key on Tempo and the
                             protocol enforces the owner's limits on it.
   GLOAM_NOTE_KEY            Key for the encrypted note store (openssl rand -hex 32). Back it up.

@@ -69,6 +69,9 @@
  *             the claim link format. The Starknet client is the subpath
  *             @gloamtrade/sdk/starknet (src/starknet.ts). Not open yet: Gloam's
  *             Starknet routes refuse until it opens
+ *   stellarInfo Stellar: its assets, what a payment hides there, addresses. The
+ *             Stellar client is the subpath @gloamtrade/sdk/stellar
+ *             (src/stellar.ts), with @stellar/stellar-sdk. Not open on mainnet yet
  *
  * Environment split: the crypto/math core is pure and runs anywhere. Proving
  * (snarkjs + artifacts) and storage (notes, keys) are injected, so the same core
@@ -122,3 +125,4 @@ export * from "./api.js";
 export * from "./commerce.js";
 export * from "./solanaInfo.js";
 export * from "./starknetInfo.js";
+export * from "./stellarInfo.js";

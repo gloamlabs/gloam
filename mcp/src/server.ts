@@ -113,6 +113,7 @@ import { registerMoveTool } from "./vaultMove.js";
 import { payGloamCashoutQuote } from "./x402Cashout.js";
 import { SOLANA_AGENT_PRIVACY, registerSolanaTools } from "./solana.js";
 import { STARKNET_AGENT_PRIVACY, STARKNET_NOT_OPEN, registerStarknetTools } from "./starknet.js";
+import { STELLAR_AGENT_PRIVACY, STELLAR_NOT_OPEN, registerStellarTools } from "./stellar.js";
 import {
   allNetworks,
   defaultNetworkKey,
@@ -582,10 +583,17 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
             status: STARKNET_NOT_OPEN,
             privacy: STARKNET_AGENT_PRIVACY,
           },
+          {
+            key: "stellar-mainnet",
+            network: "Stellar, through Gloam's own vault there (gloam_stellar_* tools; USDC). Not open on Gloam yet",
+            status: STELLAR_NOT_OPEN,
+            privacy: STELLAR_AGENT_PRIVACY,
+          },
         ],
         defaultNetwork: defaultNet,
         solana: `Solana is live with its own tools (gloam_solana_info first). ${SOLANA_AGENT_PRIVACY} The agent's Solana key is GLOAM_AGENT_SOLANA_KEY.`,
         starknet: `Starknet has its own tools (gloam_starknet_info first), and is not open on Gloam yet: until it opens they say "not_open" and send nothing. ${STARKNET_AGENT_PRIVACY} The agent's Starknet account comes from GLOAM_AGENT_PRIVATE_KEY, the same account the Gloam app opens for that wallet.`,
+        stellar: `Stellar has its own tools (gloam_stellar_info first), and is not open on Gloam yet: until it opens they say "not_open" and send nothing. ${STELLAR_AGENT_PRIVACY} The agent's Stellar account comes from GLOAM_AGENT_PRIVATE_KEY, the same account the Gloam app opens for that wallet.`,
         mainnet:
           `Mainnet is live. Private payments on every mainnet, and private swaps where the network has a swap router (gloam_swap_quote says), with deposit limits of 50,000 per deposit and 2,500,000 in total for each stablecoin (2,500,000 and 25,000,000 for GLOAM${
             ethNativeLimitText()
@@ -623,6 +631,12 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
           "gloam_starknet_pay: REAL private payment on Starknet; a first payment shows the payee's account, later ones show nothing (execution; limits tool pay)",
           "gloam_starknet_cash_out: REAL cash out on Starknet; the destination and amount are public (execution; limits tool pay)",
           "gloam_starknet_tx_status: accepted, reverted or pending for a Starknet transaction (read)",
+          "gloam_stellar_info: Gloam on Stellar (not open yet), what it hides and what it shows, the relay, this agent's private Stellar address (read)",
+          "gloam_stellar_balance: the private balance on Stellar, and payments waiting to be accepted (read; needs GLOAM_AGENT_PRIVATE_KEY)",
+          "gloam_stellar_accept: accept what this agent was paid on Stellar, so its payer can't take it back; pays nobody (execution)",
+          "gloam_stellar_pay: REAL private payment on Stellar; hides both sides and the amount (execution; limits tool pay)",
+          "gloam_stellar_pay_team: REAL private payroll on Stellar, up to 25 people in one transaction, all or none (execution; limits tool pay, each person checked)",
+          "gloam_stellar_cash_out: REAL cash out on Stellar; the destination and amount are public (execution; limits tool pay)",
         ],
         notes: legacy
           ? LEGACY_WARNING
@@ -686,6 +700,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
   registerSolanaTools(server, { env, text, errMsg });
   // Starknet (src/starknet.ts): its own tools, on Starknet's privacy pool, under the same limits. Not open yet.
   registerStarknetTools(server, { env, text, errMsg });
+  // Stellar (src/stellar.ts): its own tools, on Gloam's vault there, under the same limits. Not open yet.
+  registerStellarTools(server, { env, text, errMsg });
 
   server.registerTool(
     "gloam_plan_shield",
