@@ -35,7 +35,43 @@ export type ChainsRequest =
   | { op: 'starknet.outFees' }
   | { op: 'starknet.cashOutTo'; id: string; chainId: number; to: string; amount: string; maxFee?: string; maxSpent: string; arrives: string }
   | { op: 'starknet.delivery'; tx: string }
-  | { op: 'starknet.close'; id: string };
+  | { op: 'starknet.close'; id: string }
+  | { op: 'stellar.open'; id: string; seed: string; network: StellarNetwork }
+  | { op: 'stellar.balances'; id: string }
+  | { op: 'stellar.relay'; id: string }
+  | { op: 'stellar.pay'; id: string; to: string; asset: string; amount: string }
+  | { op: 'stellar.payTeam'; id: string; people: { to: string; amount: string }[] }
+  | { op: 'stellar.cashOut'; id: string; to: string; asset: string; amount: string; feeBps: number }
+  | { op: 'stellar.accept'; id: string; payment: string }
+  | { op: 'stellar.history'; id: string }
+  | { op: 'stellar.close'; id: string };
+
+/** Which Stellar an account is on. Testnet is asked for by name and never stands in for mainnet. */
+export type StellarNetwork = 'mainnet' | 'testnet';
+/** `waiting`: payments received and not accepted yet (their sender can still take them back), so not balance. */
+export type StellarBalances = { balances: Record<string, string>; waiting: { id: string; amount: string }[] };
+/** Gloam's relay for this account's vault, and what the vault keeps of a cash out (null when it can't be read). */
+export type StellarRelay = { on: boolean; funded: boolean; cashOutFeeBps: number | null };
+/** A move that landed. No transaction when it landed and which one isn't known. */
+export type StellarSent = { txHash: string | null; explorer: string | null };
+export type StellarAccepted = StellarSent & { amount: string };
+/** A cash out: what the address got and the vault's fee. */
+export type StellarCashedOut = StellarSent & { out: string; fee: string };
+export type StellarHistoryRow = {
+  key: string;
+  label: 'Shielded' | 'Received' | 'Sent' | 'Cashed out';
+  ledger: number;
+  amount: string;
+  /** Payments received only. `open`: its sender can still take it back. */
+  status: 'open' | 'final' | 'taken back' | null;
+  /** The public side: who a deposit came from, or where a cash out went. */
+  party: string | null;
+  /** A payroll: the most people it can have paid. */
+  people: number | null;
+  /** Ms, and the transaction: from one list of the whole vault, null for a record older than it. */
+  at: number | null;
+  tx: string | null;
+};
 
 export type ChainsPing = { ok: true; wasm: boolean; subtle: boolean };
 export type Opened = { address: string };

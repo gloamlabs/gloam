@@ -78,6 +78,7 @@ import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 
 import { cashOutTo, readOutInfo } from './cctpOut.ts';
+import { stellarOps } from './stellar.ts';
 import { sureOrNot } from './unsure.ts';
 
 const HEX = /^[0-9a-f]{64}$/;
@@ -940,6 +941,7 @@ const ops = {
   'starknet.cashOutTo': starknetCashOutTo,
   'starknet.delivery': starknetDelivery,
   'starknet.close': closeStarknet,
+  ...stellarOps,
 };
 
 /**
@@ -964,7 +966,7 @@ window.gloamChains = {
     const op = ops[req?.op];
     if (!op) return Promise.reject(new Error(`Unknown chains request: ${req?.op}`));
     const chain = String(req.op).split('.')[0];
-    return inLane(req.id, () => op(req)).catch((e) => {
+    return inLane(req.id, async () => op(req)).catch((e) => {
       // a lost answer after a send always says it may still go through: the app offers no second slide on it
       if (e?.maybeSent) throw sureOrNot(e);
       throw new Error(chain === 'solana' ? solanaErrorMessage(e) : chain === 'starknet' ? starknetErrorMessage(e) : String(e?.message ?? e));

@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -101,5 +101,21 @@ export const chains = {
     /** One look at whether it arrived there (only while its sheet is open). */
     delivery: (tx: string) => ask<OutDelivery>({ op: 'starknet.delivery', tx }),
     close: (id: string) => ask<{ closed: true }>({ op: 'starknet.close', id }),
+  },
+  /** gloam.trade's own Stellar engine (scripts/chains/stellar.ts). Every account says which network it is on. */
+  stellar: {
+    open: (id: string, seed: Uint8Array, network: StellarNetwork) => ask<Opened & { network: StellarNetwork }>({ op: 'stellar.open', id, seed: seedHex(seed), network }),
+    balances: (id: string) => ask<StellarBalances>({ op: 'stellar.balances', id }),
+    relay: (id: string) => ask<StellarRelay>({ op: 'stellar.relay', id }),
+    pay: (id: string, to: string, asset: string, amount: bigint) => ask<StellarSent>({ op: 'stellar.pay', id, to, asset, amount: amount.toString() }),
+    /** Up to 25 people in one transaction: all of them are paid or none is. */
+    payTeam: (id: string, people: readonly { to: string; amount: bigint }[]) =>
+      ask<StellarSent>({ op: 'stellar.payTeam', id, people: people.map((p) => ({ to: p.to, amount: p.amount.toString() })) }),
+    /** `feeBps`: the fee the review showed. If the vault asks more by then, nothing is sent. */
+    cashOut: (id: string, to: string, asset: string, amount: bigint, feeBps: number) => ask<StellarCashedOut>({ op: 'stellar.cashOut', id, to, asset, amount: amount.toString(), feeBps }),
+    /** Make a payment that waits this account's own: until then its sender can take it back. */
+    accept: (id: string, payment: string) => ask<StellarAccepted>({ op: 'stellar.accept', id, payment }),
+    history: (id: string) => ask<{ rows: StellarHistoryRow[] }>({ op: 'stellar.history', id }).then((r) => r.rows),
+    close: (id: string) => ask<{ closed: true }>({ op: 'stellar.close', id }),
   },
 };

@@ -1,0 +1,81 @@
+/**
+ * The Stellar part of the hidden chains page (scripts/chains/stellar.ts), run
+ * from the bundle the app ships. Offline: what an account opens, and everything
+ * refused before a node or the relay is asked. `--live` also reads an empty
+ * account on testnet (read only).
+ *
+ * The addresses below were made by gloam.trade's own code (app/src/lib/stellarPrivate
+ * account.ts and keys.ts) from the same seeds, so a phone that opened anything
+ * else would show a person an empty account in place of theirs.
+ */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+
+import { CHAINS_SOURCE } from '../src/money/chains/engine.generated';
+
+const g = globalThis as Record<string, any>;
+const live = process.argv.includes('--live');
+const asked: string[] = [];
+const realFetch = globalThis.fetch;
+g.window = globalThis;
+g.location = { origin: 'https://www.gloam.trade', href: 'https://www.gloam.trade/', protocol: 'https:' };
+g.fetch = (input: any, init?: any) => {
+  const url = new URL(typeof input === 'string' ? input : (input.url ?? String(input)), 'https://www.gloam.trade/').href;
+  asked.push(url);
+  return live ? realFetch(url, init) : Promise.reject(new Error('offline'));
+};
+(0, eval)(CHAINS_SOURCE);
+const ask = (req: object): Promise<any> => g.gloamChains.handle(req);
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const refused = (req: object, words: RegExp) => assert.rejects(ask(req), words);
+
+const VECTORS = [
+  ['code', 'd8678f02d8901dc445e84cc1b48e46b2b875725089d50e9905d0bbb1fe3c0bca', 'f0ae945087dccc40147b2c48b9fbc6863195c306ebdb12ff60ac2d0f524c515f'],
+  ['passkey', '1d08376b14f9cc2e3e5350b82c98230396ce262ce5b6489aec241f0aa3927efd', '0c710eb589c7337896423b4fa7a0e1f930462f81eb343964448aea43833ea216'],
+  ['wallet', '65b95b822572a012aecfe724197474cba5e89cd1d4a3c225d6432212fc44275a', 'b7764248bdba6c91bacf8d2a373733ffac785312fe252933e1d982a67875bb93'],
+] as const;
+const tags: Record<string, string> = {};
+for (const [id, seed, want] of VECTORS) {
+  const r = await ask({ op: 'stellar.open', id, seed, network: 'testnet' });
+  assert.equal(sha(r.address), want, `${id}: the account gloam.trade opens`);
+  assert.equal(r.network, 'testnet');
+  assert.ok(r.address.startsWith('gst1.'));
+  tags[id] = r.address;
+}
+
+// Mainnet is never answered with testnet: no pinned vault, no account, and not asking is mainnet.
+await refused({ op: 'stellar.open', id: 'main', seed: VECTORS[0][1] }, /isn't open on Stellar yet/);
+await refused({ op: 'stellar.open', id: 'main', seed: VECTORS[0][1], network: 'mainnet' }, /isn't open on Stellar yet/);
+await refused({ op: 'stellar.balances', id: 'main' }, /not open/);
+await refused({ op: 'stellar.open', id: 'bad', seed: 'zz', network: 'testnet' }, /malformed/);
+
+// Refused on this phone, before anything is asked of anyone.
+const to = tags.passkey!;
+const pay = { op: 'stellar.pay', id: 'code', to, asset: 'usdc', amount: '10000000' };
+for (const amount of ['0', '-1', '1.5', '', 'abc', '01', undefined]) await refused({ ...pay, amount }, /Enter an amount/);
+await refused({ ...pay, amount: '9'.repeat(25) }, /too large/);
+await refused({ ...pay, asset: 'xlm' }, /does not list/);
+await refused({ ...pay, to: tags.code }, /your own private address/);
+await refused({ ...pay, to: `${to.slice(0, -1)}${to.endsWith('0') ? '1' : '0'}` }, /isn't a whole Gloam private address/);
+await refused({ ...pay, to: `gs1.${to.slice(5)}` }, /isn't a whole Gloam private address/);
+await refused({ op: 'stellar.payTeam', id: 'code', people: [] }, /from 1 to 25/);
+await refused({ op: 'stellar.payTeam', id: 'code', people: Array.from({ length: 26 }, () => ({ to, amount: '1' })) }, /from 1 to 25/);
+await refused({ op: 'stellar.payTeam', id: 'code', people: [{ to, amount: '1' }, { to: tags.code, amount: '1' }] }, /your own private address/);
+await refused({ op: 'stellar.cashOut', id: 'code', to: 'GABC', amount: '1', feeBps: 0 }, /isn't a Stellar address/);
+await refused({ op: 'stellar.cashOut', id: 'code', to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5', amount: '1', feeBps: 101 }, /Read the fee again/);
+await refused({ op: 'stellar.cashOut', id: 'code', to: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5', amount: '1' }, /Read the fee again/);
+assert.deepEqual(asked, [], 'nothing was asked of a node or of Gloam');
+
+if (live) {
+  const b = await ask({ op: 'stellar.balances', id: 'code' });
+  assert.deepEqual(b, { balances: { usdc: '0' }, waiting: [] });
+  assert.deepEqual((await ask({ op: 'stellar.history', id: 'code' })).rows, []);
+  // gloam.trade's relay isn't on for the testnet vault: said, not guessed.
+  console.log('relay', await ask({ op: 'stellar.relay', id: 'code' }));
+  await refused(pay, /more than your private balance/);
+  console.log('asked', [...new Set(asked.map((u) => new URL(u).host + new URL(u).pathname))].join(' '));
+}
+assert.deepEqual(await ask({ op: 'stellar.close', id: 'code' }), { closed: true });
+await refused({ op: 'stellar.balances', id: 'code' }, /not open/);
+console.log('stellar engine: the web\'s accounts, and every refusal');
+process.exit(0);

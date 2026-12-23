@@ -90,7 +90,15 @@ const out = await build({
   write: false,
   conditions: ['browser', 'import'],
   // import.meta.url only names the hasher's WebAssembly file, which comes inlined instead.
-  define: { 'process.env.NODE_ENV': '"production"', global: 'globalThis', 'import.meta.url': '"https://www.gloam.trade/"' },
+  define: {
+    'process.env.NODE_ENV': '"production"',
+    // The web's Stellar files read their switches from the environment. Here the phone decides (stellar.open), so every one is off.
+    'process.env': '{}',
+    global: 'globalThis',
+    'import.meta.url': '"https://www.gloam.trade/"',
+  },
+  // The web app's own files (app/src/lib, scripts/chains/stellar.ts) have no node_modules beside them here: their packages are the phone's.
+  nodePaths: [join(root, 'node_modules')],
   plugins: [pureX25519, relayedSend, starknetSteps],
   alias: { '@lightprotocol/hasher.rs': join(here, 'chains', 'hasher.mjs') },
   loader: { '.wasm': 'binary' },

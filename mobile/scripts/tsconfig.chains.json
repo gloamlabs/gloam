@@ -1,0 +1,21 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "paths": {
+      "@/*": ["../../app/src/*"],
+      "@noble/*": ["../node_modules/@noble/*"],
+      "viem": ["../node_modules/viem/_types/index.d.ts"],
+      "viem/*": ["../node_modules/viem/_types/*/index.d.ts"],
+      "@scure/base": ["../node_modules/@scure/base/lib/index.d.ts"],
+      "@stellar/stellar-sdk/base": ["../node_modules/@stellar/stellar-sdk/lib/esm/base/index.d.ts"],
+      "@stellar/stellar-sdk/rpc": ["../node_modules/@stellar/stellar-sdk/lib/esm/rpc/index.d.ts"]
+    }
+  },
+  "include": ["chains/stellar.ts"],
+  "exclude": []
+}
