@@ -1,0 +1,82 @@
+// The two Stellar networks the vault code runs on. Every vault names its network
+// (stellarPrivate/deployment.ts), and everything that signs, reads or shows a link
+// takes the network from the vault it is working on, never from a request or a code.
+import { Networks } from "@stellar/stellar-sdk/base";
+
+export type StellarNetwork = "testnet" | "mainnet";
+
+export type StellarNet = {
+  network: StellarNetwork;
+  /** How a message names it. */
+  label: string;
+  passphrase: string;
+  rpc: string;
+  horizon: string;
+  /** Testnet's faucet. Mainnet has none: an account there is opened by whoever funds it. */
+  friendbot: string | null;
+  usdcIssuer: string;
+  explorer: string;
+  /** Receive codes and backups start with these, so one network's never reads as the other's. */
+  receivePrefix: string;
+  backupPrefix: string;
+  /** What the app lets one deposit and one payment move, in the asset's units. The vault's own
+   *  limits are lower or equal and are read before a deposit (flow.ts depositLimit). */
+  maxDeposit: bigint;
+  maxSend: bigint;
+  /** The most a transaction may cost, in stroops, before it is refused unsigned. */
+  maxFee: { settle: bigint; move: bigint; stage: bigint };
+};
+
+export const STELLAR_NETS: Record<StellarNetwork, StellarNet> = {
+  testnet: {
+    network: "testnet",
+    label: "Stellar testnet",
+    passphrase: Networks.TESTNET,
+    rpc: "https://soroban-testnet.stellar.org",
+    horizon: "https://horizon-testnet.stellar.org",
+    friendbot: "https://friendbot.stellar.org",
+    usdcIssuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    explorer: "https://stellar.expert/explorer/testnet",
+    receivePrefix: "gst1.",
+    backupPrefix: "gst-key1.",
+    maxDeposit: 100_000_000n,
+    maxSend: 1_000_000_000n,
+    // The vault keeps every new entry 120 days (the mainnet minimum), so a send pays about
+    // 3.3 test XLM of rent at testnet's rate on 20 December 2026, a shield or cash out about 0.6.
+    maxFee: { settle: 60_000_000n, move: 15_000_000n, stage: 2_500_000n },
+  },
+  mainnet: {
+    network: "mainnet",
+    label: "Stellar",
+    passphrase: Networks.PUBLIC,
+    rpc: "https://mainnet.sorobanrpc.com",
+    horizon: "https://horizon.stellar.org",
+    friendbot: null,
+    usdcIssuer: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    explorer: "https://stellar.expert/explorer/public",
+    receivePrefix: "gs1.",
+    backupPrefix: "gs-key1.",
+    maxDeposit: 1_000_000_000_000n,
+    maxSend: 10_000_000_000_000n,
+    // On 20 December 2026 a private send cost about 0.5 XLM on mainnet and a deposit or a cash
+    // out about 0.1. Rent rises steeply once the network's state passes its target, so there is
+    // room for about four times that, and past it nothing is signed.
+    maxFee: { settle: 20_000_000n, move: 5_000_000n, stage: 1_500_000n },
+  },
+};
+
+export const stellarNet = (network: StellarNetwork): StellarNet => STELLAR_NETS[network];
+
+/** A transaction's page on the explorer. */
+export const stellarTx = (network: StellarNetwork, hash: string) => STELLAR_NETS[network].explorer + "/tx/" + hash;
+
+/**
+ * The node this code reads: in a browser on mainnet Gloam's own route (api/stellar/rpc), so the
+ * provider sees Gloam and not the person, and its address stays on the server; else the network's.
+ */
+export function stellarRpc(network: StellarNetwork): { url: string; allowHttp: boolean } {
+  const origin = network === "mainnet" && typeof window !== "undefined" ? window.location?.origin : undefined;
+  return origin && /^https?:/.test(origin)
+    ? { url: origin + "/api/stellar/rpc", allowHttp: origin.startsWith("http:") }
+    : { url: STELLAR_NETS[network].rpc, allowHttp: false };
+}

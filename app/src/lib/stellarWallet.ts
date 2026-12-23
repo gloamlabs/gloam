@@ -1,9 +1,11 @@
 import {
-  Account, Asset, Keypair, Networks, Operation, StrKey, Transaction, TransactionBuilder, xdr,
+  Account, Asset, Keypair, Operation, StrKey, Transaction, TransactionBuilder, xdr,
 } from "@stellar/stellar-sdk/base";
+import { STELLAR_NETS, type StellarNet } from "./stellarNet";
 
-const HORIZON = "https://horizon-testnet.stellar.org";
-export const ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+// The testnet page's calls name no network. Everything else passes the one it is on.
+const TESTNET = STELLAR_NETS.testnet;
+export const ISSUER = TESTNET.usdcIssuer;
 export const XLM_ACCOUNT = {
   curve: "CURVE_ED25519", pathFormat: "PATH_FORMAT_BIP32",
   path: "m/44'/148'/0'", addressFormat: "ADDRESS_FORMAT_XLM",
@@ -68,7 +70,7 @@ export async function connectEmbedded(session: StellarSession, signal: AbortSign
   return address;
 }
 
-async function request(url: string, signal: AbortSignal, init?: RequestInit) {
+async function request(url: string, signal: AbortSignal, net: StellarNet, init?: RequestInit) {
   live(signal);
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -78,7 +80,7 @@ async function request(url: string, signal: AbortSignal, init?: RequestInit) {
     const response = await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
     return { status: response.status, ok: response.ok, data: response.ok ? await response.json() : null };
   } catch {
-    throw new WalletError("Stellar testnet didn’t respond. Refresh the account before trying again.");
+    throw new WalletError(net.label + " didn’t respond. Refresh the account before trying again.");
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", stop);
@@ -87,21 +89,22 @@ async function request(url: string, signal: AbortSignal, init?: RequestInit) {
 
 type Line = { asset_type: string; asset_code?: string; asset_issuer?: string; balance: string };
 function amount(line: Line | undefined) {
-  check(line && typeof line.balance === "string" && /^\d+\.\d{7}$/.test(line.balance), "Invalid testnet balance.");
+  check(line && typeof line.balance === "string" && /^\d+\.\d{7}$/.test(line.balance), "Invalid Stellar balance.");
   return line.balance.replace(/\.?0+$/, "");
 }
-export async function balances(address: string, signal: AbortSignal): Promise<Balances | null> {
-  const { ok, status, data } = await request(HORIZON + "/accounts/" + validateAddress(address), signal);
+export async function balances(address: string, signal: AbortSignal, net: StellarNet = TESTNET): Promise<Balances | null> {
+  const { ok, status, data } = await request(net.horizon + "/accounts/" + validateAddress(address), signal, net);
   if (status === 404) return null;
   check(ok && data?.account_id === address && typeof data.sequence === "string" &&
-    /^\d+$/.test(data.sequence) && Array.isArray(data.balances), "Couldn’t verify your account on Stellar testnet.");
+    /^\d+$/.test(data.sequence) && Array.isArray(data.balances), "Couldn’t verify your account on " + net.label + ".");
   const lines: Line[] = data.balances;
-  const usdc = lines.find(l => l.asset_type === "credit_alphanum4" && l.asset_code === "USDC" && l.asset_issuer === ISSUER);
+  const usdc = lines.find(l => l.asset_type === "credit_alphanum4" && l.asset_code === "USDC" && l.asset_issuer === net.usdcIssuer);
   return { sequence: data.sequence, xlm: amount(lines.find(l => l.asset_type === "native")), usdc: usdc ? amount(usdc) : null };
 }
 
+// Testnet only: mainnet has no faucet.
 export async function activate(address: string, signal: AbortSignal) {
-  const result = await request("https://friendbot.stellar.org?addr=" + validateAddress(address), signal);
+  const result = await request(TESTNET.friendbot + "?addr=" + validateAddress(address), signal, TESTNET);
   const next = await balances(address, signal);
   check(next, result.ok ? "Activation pending. Refresh in a moment." : "Friendbot couldn’t fund this account. Try refreshing later.");
   return next;
@@ -116,21 +119,21 @@ function part(value?: string) {
   return Array.from({ length: 32 }, (_, i) => parseInt(raw.slice(i * 2, i * 2 + 2), 16));
 }
 
-export async function enableEmbedded(session: StellarSession, address: string, signal: AbortSignal) {
+export async function enableEmbedded(session: StellarSession, address: string, signal: AbortSignal, net: StellarNet = TESTNET) {
   live(signal);
   const current = (await session.refresh()).find(w => w.walletId === session.wallet.walletId);
   check(current && account(current) === address, "Gloam wallet changed. Reconnect.");
   return enableUsdc(address, signal, async (envelope, hash) => {
-    return signHash(session, address, envelope, hash);
-  });
+    return signHash(session, address, envelope, hash, net);
+  }, net);
 }
 
-async function signHash(session: StellarSession, address: string, envelope: string, hash: string) {
+async function signHash(session: StellarSession, address: string, envelope: string, hash: string, net: StellarNet) {
   const signature = await session.client.signRawPayload({
     organizationId: session.organizationId, signWith: address, payload: hash,
     encoding: "PAYLOAD_ENCODING_HEXADECIMAL", hashFunction: "HASH_FUNCTION_NOT_APPLICABLE",
   });
-  const tx = new Transaction(envelope, Networks.TESTNET);
+  const tx = new Transaction(envelope, net.passphrase);
   tx.signatures.push(new xdr.DecoratedSignature({
     hint: Keypair.fromPublicKey(address).signatureHint(),
     signature: new Uint8Array([...part(signature.r), ...part(signature.s)]),
@@ -141,20 +144,22 @@ async function signHash(session: StellarSession, address: string, envelope: stri
 // Only locally constructed vault operations can request an embedded signature.
 export async function privateEmbedded(session: StellarSession, request: import("./stellarPrivate/flow").Request) {
   const { execute } = await import("./stellarPrivate/flow");
-  const { signal, keys: { address } } = request;
+  const { signal, keys } = request;
+  const address = validateAddress(request.from ?? keys.address ?? "");
+  const net = STELLAR_NETS[keys.vault.network];
   return execute(request, async (envelope, hash) => {
     live(signal);
     const current = (await session.refresh()).find(w => w.walletId === session.wallet.walletId);
     check(current && account(current) === address, "Gloam wallet changed. Reconnect.");
     live(signal);
-    return signHash(session, address, envelope, hash);
+    return signHash(session, address, envelope, hash, net);
   });
 }
 
 export async function verifiedSignature(tx: Transaction, address: string, signal: AbortSignal, sign: SignTrust) {
   live(signal);
   const hash = hex(tx.hash());
-  const signed = new Transaction(await sign(tx.toXDR(), hash, signal), Networks.TESTNET);
+  const signed = new Transaction(await sign(tx.toXDR(), hash, signal), tx.networkPassphrase);
   const key = Keypair.fromPublicKey(address);
   check(hex(signed.hash()) === hash && signed.signatures.length === 1 &&
     hex(signed.signatures[0].hint.value) === hex(key.signatureHint()) &&
@@ -162,21 +167,21 @@ export async function verifiedSignature(tx: Transaction, address: string, signal
   live(signal);
   return { signed, hash };
 }
-export async function enableUsdc(address: string, signal: AbortSignal, sign: SignTrust) {
-  const before = await balances(address, signal);
-  check(before, "Activate this testnet account first.");
+export async function enableUsdc(address: string, signal: AbortSignal, sign: SignTrust, net: StellarNet = TESTNET) {
+  const before = await balances(address, signal, net);
+  check(before, net.friendbot ? "Activate this testnet account first." : "This Stellar account isn’t open yet. Send it at least 2 XLM first.");
   if (before.usdc !== null) return before;
   const tx = new TransactionBuilder(new Account(address, before.sequence), {
-    networkPassphrase: Networks.TESTNET, fee: "100",
-  }).addOperation(Operation.changeTrust({ asset: new Asset("USDC", ISSUER) })).setTimeout(120).build();
+    networkPassphrase: net.passphrase, fee: net.friendbot ? "100" : "10000",
+  }).addOperation(Operation.changeTrust({ asset: new Asset("USDC", net.usdcIssuer) })).setTimeout(120).build();
   const { signed, hash } = await verifiedSignature(tx, address, signal, sign);
-  const result = await request(HORIZON + "/transactions", signal, {
+  const result = await request(net.horizon + "/transactions", signal, net, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: "tx=" + encodeURIComponent(signed.toXDR()),
   });
   check(result.ok && result.data?.successful === true && result.data.hash === hash,
-    "Couldn’t confirm the trustline. Refresh before retrying and check your available test XLM.");
-  const next = await balances(address, signal);
+    "Couldn’t confirm the trustline. Refresh before retrying and check your available XLM.");
+  const next = await balances(address, signal, net);
   check(next && next.usdc !== null, "Transaction confirmed. Refresh to check your trustline.");
   return next;
 }

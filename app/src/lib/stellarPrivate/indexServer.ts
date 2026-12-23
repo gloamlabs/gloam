@@ -1,16 +1,17 @@
-// Public testnet discovery only. Never take a wallet, URL or cursor from the client.
-import { Account, Networks, Operation, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
+// Public discovery only. Never take a wallet, URL or cursor from the client.
+import { Account, Operation, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import { TEST_VAULT as vault } from "./deployment";
+import { stellarNet } from "../stellarNet";
+import { TEST_VAULT, type StellarVault } from "./deployment";
 import { directoryValid, MAX_RECORDS, recordId, rowId, type Directory } from "./recordBatch";
 
 const zero = "0".repeat(64);
 export type Progress = { target: number; newest: string[]; cursor: string };
 export type State = { complete?: Directory; progress?: Progress };
 
-export async function publicPage(server: Server, cursor: string) {
-  const tx = new TransactionBuilder(new Account(vault.owner, "0"), { networkPassphrase: Networks.TESTNET, fee: "1000" })
+export async function publicPage(server: Server, cursor: string, vault: StellarVault = TEST_VAULT) {
+  const tx = new TransactionBuilder(new Account(vault.owner, "0"), { networkPassphrase: stellarNet(vault.network).passphrase, fee: "1000" })
     .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: "history",
       args: [xdr.ScVal.scvBytes(hexToBytes(cursor))] })).setTimeout(180).build();
   const r = await server.simulateTransaction(tx);
@@ -23,7 +24,7 @@ export async function publicPage(server: Server, cursor: string) {
 
 // If retained, events can bootstrap the key list in a few reads. They never
 // supply wallet history. Only an exact match to the journal tip is usable.
-async function discover(server: Server, count: number, head: string[]) {
+async function discover(server: Server, count: number, head: string[], vault: StellarVault) {
   const ids: string[] = [];
   const filters = [{ type: "contract" as const, contractIds: [vault.contract] }];
   let cursor: string | undefined;
@@ -43,26 +44,27 @@ async function discover(server: Server, count: number, head: string[]) {
     cursor = page.cursor;
   }
   const result = { vault: vault.contract, ids };
-  return ids.length === count && head.every((id, i) => ids[count - 1 - i] === id) && directoryValid(result)
+  return ids.length === count && head.every((id, i) => ids[count - 1 - i] === id) && directoryValid(result, vault)
     ? result : undefined;
 }
 
 // A cursor points to an immutable record even if the vault has since grown.
 // Resume bounded walks across requests once the RPC has pruned old events.
-export async function advanceIndex(server: Server, state: State, page = (id: string) => publicPage(server, id)) {
+export async function advanceIndex(server: Server, state: State, load?: (id: string) => ReturnType<typeof publicPage>, vault: StellarVault = TEST_VAULT) {
+  const page = load ?? ((id: string) => publicPage(server, id, vault));
   const [network, health] = await Promise.all([server.getNetwork(), server.getHealth()]);
-  if (network.passphrase !== Networks.TESTNET || health.status !== "healthy" || health.latestLedger < vault.ledger)
-    throw Error("Wrong network or reset testnet");
+  if (network.passphrase !== stellarNet(vault.network).passphrase || health.status !== "healthy" || health.latestLedger < vault.ledger)
+    throw Error("Wrong network, or one that was reset");
   const front = await page(zero);
   let previous = state.complete;
-  if (previous && (!directoryValid(previous) || previous.ids.length > front.count)) previous = undefined;
+  if (previous && (!directoryValid(previous, vault) || previous.ids.length > front.count)) previous = undefined;
   if (previous && previous.ids.length === front.count) {
     if (front.ids.every((id, i) => previous!.ids[front.count - i - 1] === id)) return { complete: previous };
     previous = undefined;
   }
   let work = state.progress;
   if (!previous && !work && health.oldestLedger <= vault.ledger) {
-    const found = await discover(server, front.count, front.ids).catch(() => undefined);
+    const found = await discover(server, front.count, front.ids, vault).catch(() => undefined);
     if (found) return { complete: found };
   }
   if (!work || work.target > front.count) work = { target: front.count, newest: front.ids, cursor: front.next };
@@ -73,7 +75,7 @@ export async function advanceIndex(server: Server, state: State, page = (id: str
     if (!remaining || previous?.ids[remaining - 1] === work.cursor) {
       const ids = (previous?.ids.slice(0, remaining) ?? []).concat(work.newest.reverse());
       const complete = { vault: vault.contract, ids };
-      if (!directoryValid(complete)) throw Error("Invalid directory");
+      if (!directoryValid(complete, vault)) throw Error("Invalid directory");
       return { complete };
     }
     if (i === 12) return { complete: previous, progress: work };

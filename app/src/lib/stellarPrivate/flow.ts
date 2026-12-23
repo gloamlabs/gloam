@@ -1,10 +1,10 @@
 import {
-  Account, Address, Networks, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
+  Account, Address, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr, type Transaction,
 } from "@stellar/stellar-sdk/base";
 import * as rpc from "@stellar/stellar-sdk/rpc";
-import { keccak_256 } from "@noble/hashes/sha3.js";
+import { stellarNet, stellarRpc, type StellarNetwork } from "../stellarNet";
 import { WalletError, validateAddress, verifiedSignature, type SignTrust } from "../stellarWallet";
-import { TEST_VAULT, type StellarVault } from "./deployment";
+import { TEST_VAULT, type StellarSymbol, type StellarVault } from "./deployment";
 import { toWord } from "./field";
 import { recordBatch } from "./recordBatch";
 import { rpcRead } from "./rpcRead";
@@ -13,34 +13,54 @@ import { selectNotes } from "./selection";
 import { HistoryChanged, historyReader, type History } from "./history";
 import { recipient, type Keys } from "./keys";
 import { makeNote, type Note } from "./note";
-import type { MerklePath } from "./tree";
+import { vaultCalls, type VaultMethod, type VaultOp } from "./ops";
 import { poseidon3 } from "./poseidon";
-import { confirmOnce } from "./confirmation";
+import { ChainRejected, confirmOnce } from "./confirmation";
 import { Prover, type RunProof } from "./prover";
+import { RelayRefused, type StellarRelay } from "./relayClient";
 
-const server = new rpc.Server("https://soroban-testnet.stellar.org", { timeout: 30_000 });
+const servers = new Map<StellarNetwork, rpc.Server>();
+function serverFor(network: StellarNetwork): rpc.Server {
+  const have = servers.get(network);
+  if (have) return have;
+  const { url, allowHttp } = stellarRpc(network);
+  const server = new rpc.Server(url, { timeout: 30_000, allowHttp });
+  servers.set(network, server);
+  return server;
+}
 const addr = (a: string) => Address.fromString(a).toScVal();
 const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(b);
 const word = (n: bigint) => bytes(toWord(n));
 const units = (amount: bigint) => nativeToScVal(amount, { type: "i128" });
-const cap = 100000000n;
-const assetLimit = 10n * cap;
-export type SymbolName = keyof typeof TEST_VAULT.assets;
+/** The most the vault's cash-out fee can ever be (gloam-vault MAX_WITHDRAW_FEE_BPS). */
+const MAX_FEE_BPS = 100;
+export type SymbolName = StellarSymbol;
 export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "send"; symbol: SymbolName; amount: bigint; tag: string; inputs: 1 | 2 } |
-  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint } |
-  { kind: "secure"; symbol: SymbolName; commitment: bigint; amount: bigint };
+  /** `to`: who is paid (the backup's own account when left out). `feeBps`: the vault fee the person was shown. */
+  { kind: "cash"; symbol: SymbolName; commitment: bigint; amount: bigint; to?: string; feeBps?: number } |
+  { kind: "secure"; symbol: SymbolName; commitment: bigint; amount: bigint } |
+  /** Two of this account's notes into one of its own, or one into `amount` and the rest: what a payment or a
+   *  cash out needs first when no note fits. Nobody is paid. */
+  { kind: "arrange"; symbol: SymbolName; amount: bigint; inputs: 1 | 2 };
 export type Request = {
   keys: Keys; intent: Intent; signal: AbortSignal; prove: RunProof;
+  /** The public wallet a private account (keys.address null) is adding from. */
+  from?: string;
+  /** Gloam's relay. A private account's payments, moves and cash outs always go through it. */
+  relay?: StellarRelay;
   progress: (label: string) => void;
   pending: (hash: string, stage: boolean, expiry: number) => Promise<void> | void;
 };
 
-export function parseAmount(text: string, send = false) {
-  if (!/^(0|[1-9]\d{0,2})(\.\d{1,7})?$/.test(text)) throw new WalletError("Enter an amount with up to 7 decimal places.");
+export function parseAmount(text: string, send = false, network: StellarNetwork = "testnet") {
+  if (!/^(0|[1-9]\d{0,11})(\.\d{1,7})?$/.test(text)) throw new WalletError("Enter an amount with up to 7 decimal places.");
   const [whole, fraction = ""] = text.split(".");
   const amount = BigInt(whole!) * 10000000n + BigInt(fraction.padEnd(7, "0"));
-  if (amount < 1n || amount > (send ? assetLimit : cap)) throw new WalletError(send ? "Send up to 100 test units." : "Shield up to 10 test units.");
+  const { maxDeposit, maxSend } = stellarNet(network);
+  const most = send ? maxSend : maxDeposit;
+  if (amount < 1n) throw new WalletError("Enter an amount above 0.");
+  if (amount > most) throw new WalletError((send ? "Send up to " : "Shield up to ") + display(most) + (network === "testnet" ? " test units." : "."));
   return amount;
 }
 export function display(amount: bigint) {
@@ -48,31 +68,61 @@ export function display(amount: bigint) {
   return (text.slice(0, -7) + "." + text.slice(-7)).replace(/\.?0+$/, "");
 }
 
-async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, vault: StellarVault = TEST_VAULT) {
-  // History is an unsigned read. Every operation that can be submitted
+async function simulate(source: string, method: string, args: xdr.ScVal[] = [], signal?: AbortSignal, vault: StellarVault = TEST_VAULT, reading = false) {
+  // A read is never signed. Every operation that can be submitted
   // still needs the account's real sequence number.
   const address = validateAddress(source);
-  const account = method === "history" ? new Account(address, "0") : await rpcRead(() => server.getAccount(address), signal);
-  const tx = new TransactionBuilder(account, { networkPassphrase: Networks.TESTNET, fee: "1000" })
+  const net = stellarNet(vault.network);
+  const server = serverFor(vault.network);
+  const account = reading ? new Account(address, "0") : await rpcRead(() => server.getAccount(address), signal);
+  const tx = new TransactionBuilder(account, { networkPassphrase: net.passphrase, fee: "1000" })
     .addOperation(Operation.invokeContractFunction({ contract: vault.contract, function: method, args }))
     .setTimeout(180).build();
   const sim = await rpcRead(() => server.simulateTransaction(tx), signal);
   if (rpc.Api.isSimulationError(sim) || rpc.Api.isSimulationRestore(sim) || !sim.result)
-    throw new WalletError("Stellar couldn’t simulate " + method + ". Check the account, trustline and testnet vault, then refresh.");
+    throw new WalletError("Stellar couldn’t simulate " + method + ". Check the account, trustline and " + net.label + " vault, then refresh.");
   return { sim, tx, value: scValToNative(sim.result.retval) };
 }
+
+async function readVault(vault: StellarVault, method: string, args: xdr.ScVal[], signal?: AbortSignal) {
+  return (await simulate(vault.owner, method, args, signal, vault, true)).value;
+}
+
+/** What one deposit of `symbol` may be right now: the vault's limit for one, or the room left in its total. */
+export async function depositLimit(vault: StellarVault, symbol: SymbolName, signal?: AbortSignal): Promise<bigint> {
+  const asset = vault.assets[symbol];
+  if (!asset) return 0n;
+  const s = await readVault(vault, "asset", [addr(asset)], signal);
+  if (![s?.per_deposit, s?.total, s?.deposited].every(v => typeof v === "bigint" && v >= 0n))
+    throw new WalletError("Couldn’t read the vault’s deposit limit. Try again.");
+  const room = s.total > s.deposited ? s.total - s.deposited : 0n;
+  const most = s.per_deposit < room ? s.per_deposit : room;
+  const { maxDeposit } = stellarNet(vault.network);
+  return most < maxDeposit ? most : maxDeposit;
+}
+
+/** The vault's cash-out fee, in basis points. */
+export async function cashOutFeeBps(vault: StellarVault, signal?: AbortSignal): Promise<number> {
+  const { bps } = await readVault(vault, "fee", [], signal);
+  if (!Number.isInteger(bps) || bps < 0 || bps > MAX_FEE_BPS) throw new WalletError("Unexpected vault cash-out fee.");
+  return bps;
+}
+/** What the vault keeps of a cash out of `amount` (rounded down, as it does). */
+export const cashOutFee = (amount: bigint, bps: number) => amount * BigInt(bps) / 10000n;
 
 const sessions = new WeakMap<Keys, ReturnType<typeof historyReader>>();
 async function snapshot(keys: Keys, signal?: AbortSignal) {
   const { vault } = keys;
   ensureActive(signal);
+  const net = stellarNet(vault.network);
+  const server = serverFor(vault.network);
   const [network, health] = await Promise.all([rpcRead(() => server.getNetwork(), signal), rpcRead(() => server.getHealth(), signal)]);
-  if (network.passphrase !== Networks.TESTNET || health.status !== "healthy")
-    throw new WalletError("Stellar testnet is unavailable.");
-  if (health.latestLedger < vault.ledger) throw new WalletError("Stellar testnet was reset or is behind the vault.");
+  if (network.passphrase !== net.passphrase || health.status !== "healthy")
+    throw new WalletError(net.label + " is unavailable.");
+  if (health.latestLedger < vault.ledger) throw new WalletError(net.label + " was reset or is behind the vault.");
   const reader = sessions.get(keys) ?? historyReader(vault);
   sessions.set(keys, reader);
-  const read = () => reader(async cursor => (await simulate(vault.owner, "history", [bytes(cursor)], signal, vault)).value, signal, keys.legacy ? undefined : recordBatch(server));
+  const read = () => reader(cursor => readVault(vault, "history", [bytes(cursor)], signal), signal, keys.legacy ? undefined : recordBatch(server, undefined, vault));
   try {
     return await read();
   } catch (err) {
@@ -81,8 +131,8 @@ async function snapshot(keys: Keys, signal?: AbortSignal) {
   }
 }
 
-export async function outcome(hash: string, expiry: number) {
-  const tx = await server.getTransaction(hash);
+export async function outcome(hash: string, expiry: number, network: StellarNetwork = "testnet") {
+  const tx = await serverFor(network).getTransaction(hash);
   if (tx.txHash !== hash) throw new WalletError("Unexpected Stellar receipt. Refresh before retrying.");
   if (tx.status === rpc.Api.GetTransactionStatus.SUCCESS) return "confirmed";
   if (tx.status === rpc.Api.GetTransactionStatus.FAILED) return "failed";
@@ -107,22 +157,22 @@ export async function scan(keys: Keys) {
   return (await statement(keys)).notes;
 }
 
-async function submit(request: Request, sign: SignTrust, method: "shield" | "stage" | "transfer" | "unshield" | "prepare2" | "settle2", args: xdr.ScVal[]) {
-  const { keys: { address }, signal, progress, pending } = request;
+async function submit(request: Request, sign: SignTrust, address: string, method: "shield" | VaultMethod, args: xdr.ScVal[]) {
+  const { keys: { vault }, signal, progress, pending } = request;
+  const net = stellarNet(vault.network);
+  const server = serverFor(vault.network);
   ensureActive(signal);
-  progress("Checking " + method + " on testnet…");
-  const { sim, tx } = await simulate(address, method, args, signal, request.keys.vault);
+  progress("Checking " + method + " on " + net.label + "…");
+  const { sim, tx } = await simulate(address, method, args, signal, vault);
   const assembled = rpc.assembleTransaction(tx, sim).build() as Transaction;
-  // Test XLM only. Persistent payment rows include the full encrypted memo, and the current vault
-  // keeps every new entry 120 days (the mainnet minimum), so a send pays about 3.3 test XLM of
-  // rent at testnet's rate on 20 December 2026, a shield or cash out about 0.6.
-  const feeLimit = method === "transfer" || method === "settle2" ? 60000000n
-    : method === "shield" || method === "unshield" ? 15000000n : 2500000n;
+  // Persistent payment rows include the full encrypted memo, so settling costs the most.
+  const feeLimit = method === "transfer" || method === "settle2" ? net.maxFee.settle
+    : method === "shield" || method === "unshield" ? net.maxFee.move : net.maxFee.stage;
   if (BigInt(assembled.fee) > feeLimit || assembled.source !== address || assembled.operations.length !== 1)
-    throw new WalletError("Unexpected testnet fee (" + display(BigInt(assembled.fee)) + " XLM) or operation. Nothing signed.");
+    throw new WalletError("Unexpected network fee (" + display(BigInt(assembled.fee)) + " XLM) or operation. Nothing signed.");
   progress("Signing " + method + "…");
   const { signed, hash } = await verifiedSignature(assembled, address, signal, sign);
-  if (signed.toEnvelope().toXDR().length > 132096) throw new WalletError("Proof exceeds the testnet transaction limit.");
+  if (signed.toEnvelope().toXDR().length > 132096) throw new WalletError("Proof exceeds the network’s transaction limit.");
   ensureActive(signal);
   await pending(hash, method === "stage" || method === "prepare2", Number(signed.timeBounds?.maxTime));
   ensureActive(signal);
@@ -130,98 +180,128 @@ async function submit(request: Request, sign: SignTrust, method: "shield" | "sta
   return confirmOnce(hash, method, signal, () => server.sendTransaction(signed), id => server.getTransaction(id));
 }
 
-async function stage(request: Request, sign: SignTrust, proof: Uint8Array) {
-  const hash = bytes(keccak_256(proof));
-  const end = Math.max(0, proof.length - 120000);
-  const sender = addr(request.keys.address);
-  let part = 0;
-  for (let i = 0; i < end; i += 64000) {
-    await submit(request, sign, "stage", [sender, hash, xdr.ScVal.scvU32(part++), bytes(proof.slice(i, Math.min(i + 64000, end)))]);
+type Prove<T extends VaultOp> = Omit<T, "proof">;
+
+// Send a proven move: through Gloam's relay for a private account, or signed step by step by the
+// public account an older backup is bound to. Returns the transaction that moved the money.
+async function send(request: Request, sign: SignTrust | null, op: VaultOp): Promise<string> {
+  const { keys, signal, progress, relay } = request;
+  if (keys.address === null) {
+    if (!relay) throw new WalletError("Gloam’s relay isn’t available on " + stellarNet(keys.vault.network).label + ".");
+    ensureActive(signal);
+    progress("Sending privately…");
+    const hash = await relay.send(keys.vault, op, signal);
+    await request.pending(hash, false, 0);
+    progress("Waiting for confirmation…");
+    const server = serverFor(keys.vault.network);
+    // The relay has sent it: there is nothing to submit again, only this hash to follow.
+    return confirmOnce(hash, op.kind, signal, async () => ({ hash, status: "PENDING" }), id => server.getTransaction(id));
   }
-  return [sender, hash, xdr.ScVal.scvU32(part), bytes(proof.slice(end))];
+  if (!sign) throw new WalletError("Reconnect your wallet.");
+  let last = "";
+  for (const call of vaultCalls(op, keys.address)) last = await submit(request, sign, keys.address, call.method, call.args);
+  return last;
 }
 
-export async function execute(request: Request, sign: SignTrust) {
+export async function execute(request: Request, sign: SignTrust | null) {
   const { keys, intent, progress, signal } = request;
-  const { address } = keys;
+  const { vault } = keys;
   const { amount } = intent;
+  const net = stellarNet(vault.network);
   if (keys.legacy && intent.kind !== "cash") throw new WalletError("Previous vault is withdrawal only.");
-  const asset = keys.vault.assets[intent.symbol];
-  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? cap : assetLimit)) throw new WalletError("Invalid testnet amount or asset.");
+  const asset = vault.assets[intent.symbol];
+  if (!asset || typeof amount !== "bigint" || amount < 1n || amount > (intent.kind === "shield" ? net.maxDeposit : net.maxSend)) throw new WalletError("Invalid " + net.label + " amount or asset.");
+  const own = keys.address === null;
+  // Who a cash out pays. The proof names them, so nothing after it can change who.
+  const to = intent.kind === "cash" ? validateAddress(intent.to?.trim() ?? keys.address ?? "") : null;
+  if (to && !own && to !== keys.address) throw new WalletError("Cash out to your connected account.");
   ensureActive(signal);
   progress("Checking vault history…");
   const history = await snapshot(keys, signal);
   const prover = new Prover(request.prove);
   ensureActive(signal);
-  progress("Creating and checking a proof on this device…");
   if (intent.kind === "shield") {
-    const ordinal = history.events.filter(({ deposit: d }) => d?.from === address && d.asset === asset && d.amount === amount).length;
-    const note = keys.deposit(asset, amount, ordinal);
+    const from = validateAddress(request.from ?? keys.address ?? "");
+    if ((!own && from !== keys.address) || !sign) throw new WalletError("Reconnect your wallet.");
+    if (amount > await depositLimit(vault, intent.symbol, signal)) throw new WalletError("That’s more than the vault takes in one deposit right now.");
+    progress("Creating and checking a proof on this device…");
+    const ordinal = history.events.filter(({ deposit: d }) => d?.from === from && d.asset === asset && d.amount === amount).length;
+    const note = keys.deposit(asset, amount, ordinal, from);
     const { proof } = await prover.shield(note);
-    return submit(request, sign, "shield", [addr(address), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
+    return submit(request, sign, from, "shield", [addr(from), addr(asset), units(amount), word(note.commitment), bytes(proof)]);
   }
+  progress("Creating and checking a proof on this device…");
   const view = await viewFor(keys, history, signal);
   const available = view.notes.filter(n => n.asset === asset);
-  // A received payment that is not yet secured can be secured, or cashed out whole (which also
-  // makes it final). It is never used to pay someone else.
+  // A received payment that is not yet secured can be secured, or cashed out whole to the
+  // backup's own account (which also makes it final). It is never used to pay someone else, and
+  // a private account always secures it first: a cash out to any address can't show whose it was.
   const incoming = view.incoming.filter(n => n.asset === asset);
   const selected = intent.kind === "cash" || intent.kind === "secure"
-    ? (intent.kind === "cash" ? [...available, ...incoming] : incoming).filter(n => n.commitment === intent.commitment && n.amount === amount)
+    ? (intent.kind === "secure" ? incoming : own ? available : [...available, ...incoming]).filter(n => n.commitment === intent.commitment && n.amount === amount)
     : selectNotes(available, asset, amount);
-  if (!selected.length || selected.length !== (intent.kind === "send" ? intent.inputs : 1))
+  if (!selected.length || selected.length !== (intent.kind === "send" || intent.kind === "arrange" ? intent.inputs : 1))
     throw new WalletError(intent.kind === "secure" ? "This payment changed. Refresh to see whether it is still open."
       : "Available notes changed. Refresh and review the payment again.");
   const inputs = selected.map(note => ({ note, path: history.tree.path(note.index!) }));
   const { note, path } = inputs[0]!;
   const root = history.tree.root();
   if (intent.kind === "cash") {
-    const { value } = await simulate(address, "fee", [], signal, keys.vault);
-    if (value.bps !== 0) throw new WalletError("Unexpected vault withdrawal fee.");
-    const { proof } = await prover.unshield({ root, note, path, recipient: address });
-    const parts = await stage(request, sign, proof);
-    return submit(request, sign, "unshield", [...parts, word(root), word(note.nullifier), addr(asset), addr(address), units(note.amount)]);
+    // Never take more than the person was shown.
+    if (await cashOutFeeBps(vault, signal) > (intent.feeBps ?? 0)) throw new WalletError("The vault’s cash-out fee changed. Review the cash out again.");
+    const { proof } = await prover.unshield({ root, note, path, recipient: to! });
+    return settled(request, sign, { kind: "unshield", proof, root, nullifiers: [note.nullifier], asset, to: to!, amount: note.amount });
   }
-  if (intent.kind === "secure") return secure(request, sign, root, note, path);
-  if (intent.kind !== "send") throw new WalletError("Unsupported payment.");
-  recipient(intent.tag);
-  if (intent.tag.trim() === keys.tag) throw new WalletError("Choose a different recipient.");
-  const payment = makeNote(amount, asset);
+  // A received payment moves into the note only this backup can spend (keys.secured), with zero
+  // change, sealed back to this backup. Its payer can take it back until this lands.
+  const securing = intent.kind === "secure";
+  const tag = intent.kind === "send" ? intent.tag.trim() : keys.tag;
+  if (intent.kind === "send") {
+    recipient(tag, vault);
+    if (tag === keys.tag) throw new WalletError("Choose a different recipient.");
+  }
+  const payment = securing ? keys.secured(note) : makeNote(amount, asset);
   const secret = keys.changeKey(note.nullifier, payment.commitment);
   const remainder = selected.reduce((sum, n) => sum + n.amount, 0n) - amount;
   const change = { secret, asset, amount: remainder, commitment: poseidon3(secret, remainder, note.assetInput) };
-  const memo = keys.seal(payment, intent.tag, change.commitment, remainder);
+  const memo = keys.seal(payment, tag, change.commitment, remainder, securing ? note.nullifier : undefined);
+  const rest = { root, payment: payment.commitment, change: change.commitment, memo };
   if (inputs.length === 2) {
-    const { proof, publicInputs } = await prover.transfer2(root, inputs, payment, change, memo);
-    const parts = await stage(request, sign, proof);
-    const statement = [...publicInputs.slice(0, 5).map(word), bytes(memo)];
-    await submit(request, sign, "prepare2", [...parts, ...statement]);
-    // No notes are spent by staging or preparation. Only settlement can move funds.
-    return submit(request, sign, "settle2", [addr(address), ...statement]);
+    const two: Prove<Extract<VaultOp, { kind: "transfer2" }>> = { kind: "transfer2", ...rest, nullifiers: [note.nullifier, inputs[1]!.note.nullifier] };
+    const { proof } = await prover.transfer2(root, inputs, payment, change, memo);
+    return settled(request, sign, { ...two, proof });
   }
   const { proof } = await prover.transfer({ root, input: note, path, payment, change, memo });
-  const parts = await stage(request, sign, proof);
-  return submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(payment.commitment), word(change.commitment), bytes(memo)]);
+  return settled(request, sign, { kind: "transfer", ...rest, nullifiers: [note.nullifier], proof }, securing ? { fresh: payment, received: note } : undefined);
 }
 
-// Move a received payment into the note only this backup can spend (keys.secured), with zero
-// change, sealed back to this backup. Its payer can take it back until this lands, so a failed
-// move is settled from the vault history: secured if ours landed, taken back if the payer's did.
-async function secure(request: Request, sign: SignTrust, root: bigint, note: Note, path: MerklePath) {
-  const { keys, signal } = request;
-  const fresh = keys.secured(note);
-  const secret = keys.changeKey(note.nullifier, fresh.commitment);
-  const change = { secret, asset: note.asset, amount: 0n, commitment: poseidon3(secret, 0n, note.assetInput) };
-  const memo = keys.seal(fresh, keys.tag, change.commitment, 0n, note.nullifier);
-  const { proof } = await new Prover(request.prove).transfer({ root, input: note, path, payment: fresh, change, memo });
+/** How long a move whose answer was lost is looked for in the vault's history. */
+const LOOK_MS = 90_000;
+
+// A move whose answer was lost, or that failed, may still have landed: the vault's history says.
+// Its notes are spent and its own outputs are there: it landed (null when its transaction isn't
+// known). Spent by something else: it can never land. Still unspent at the end: say what happened.
+async function settled(request: Request, sign: SignTrust | null, op: VaultOp, securing?: { fresh: Note; received: Note }): Promise<string | null> {
+  const { keys, signal, progress } = request;
   try {
-    const parts = await stage(request, sign, proof);
-    return await submit(request, sign, "transfer", [...parts, word(root), word(note.nullifier), word(fresh.commitment), word(change.commitment), bytes(memo)]);
+    return await send(request, sign, op);
   } catch (err) {
-    if (signal.aborted) throw err;
-    const after = await viewFor(keys, await snapshot(keys, signal), signal).catch(() => null);
-    if (after?.notes.some(n => n.commitment === fresh.commitment)) return null;
-    if (after && !after.incoming.some(n => n.nullifier === note.nullifier))
-      throw new WalletError("The sender took this payment back before it was secured. Nothing was received.");
-    throw err;
+    // Refused before it went out, or an older backup's own signed payment: as it was.
+    if (signal.aborted || err instanceof RelayRefused || (keys.address !== null && !securing)) throw err;
+    const look = keys.address === null && !(err instanceof ChainRejected);
+    if (look) progress("Checking whether it went through…");
+    for (const until = Date.now() + (look ? LOOK_MS : 0); ;) {
+      const history = await snapshot(keys, signal).catch(() => null);
+      if (history && op.nullifiers.some(n => history.spent.has(n))) {
+        const ours = op.kind === "unshield"
+          ? history.withdrawals.some(w => w.nullifier === op.nullifiers[0] && w.to === op.to)
+          : history.events.some(e => e.leaves[0] === op.payment && e.leaves[1] === op.change);
+        if (ours) return null;
+        if (securing) throw new WalletError("The sender took this payment back before it was secured. Nothing was received.");
+        throw new WalletError("That money was already moved, on another device or in another tab. Nothing was sent now. Refresh to see it.");
+      }
+      if (Date.now() >= until || signal.aborted) throw err;
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
   }
 }

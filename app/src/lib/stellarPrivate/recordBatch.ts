@@ -3,7 +3,7 @@
 import { Address, hash, scValToNative, xdr } from "@stellar/stellar-sdk/base";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import { TEST_VAULT as vault } from "./deployment";
+import { TEST_VAULT, type StellarVault } from "./deployment";
 import { rpcRead } from "./rpcRead";
 import { ensureActive, scanBudget } from "./scanBudget";
 
@@ -12,7 +12,6 @@ export const BATCH = 200;
 const LANES = 3;
 export type Directory = { vault: string; ids: string[] }; // oldest first
 export type ReadBatch = (cursor: Uint8Array, remaining: number, signal?: AbortSignal) => Promise<unknown[] | null>;
-const contract = Address.fromString(vault.contract).toScAddress();
 const persistent = xdr.ContractDataDurability.persistent;
 const zero = "0".repeat(64);
 
@@ -28,26 +27,26 @@ export function rowId(row: unknown) {
   throw Error("Unknown record");
 }
 
-export function recordKey(id: string) {
+export function recordKey(id: string, vault: StellarVault = TEST_VAULT) {
   return xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
-    contract, durability: persistent,
+    contract: Address.fromString(vault.contract).toScAddress(), durability: persistent,
     key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Record"), xdr.ScVal.scvBytes(hexToBytes(id))]),
   }));
 }
 
-export function directoryValid(d: Directory) {
+export function directoryValid(d: Directory, vault: StellarVault = TEST_VAULT) {
   return d?.vault === vault.contract && Array.isArray(d.ids) && d.ids.length <= MAX_RECORDS &&
     d.ids.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id) && id !== zero) &&
     new Set(d.ids).size === d.ids.length;
 }
 
-async function directory(signal?: AbortSignal): Promise<Directory> {
+async function directory(vault: StellarVault, signal?: AbortSignal): Promise<Directory> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal?.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, 6000);
   try {
-    const r = await fetch("/api/stellar/history-ids", {
+    const r = await fetch("/api/stellar/history-ids" + (vault.network === "mainnet" ? "?network=mainnet" : ""), {
       signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer",
     });
     const max = MAX_RECORDS * 68 + 256;
@@ -63,7 +62,8 @@ async function directory(signal?: AbortSignal): Promise<Directory> {
 
 // Create once per cold read. A stale directory can still cover an older
 // suffix after the reader walks any newer pages. Never expose a partial batch.
-export function recordBatch(server: Pick<Server, "getLedgerEntries">, load = directory): ReadBatch {
+export function recordBatch(server: Pick<Server, "getLedgerEntries">, load?: (signal?: AbortSignal) => Promise<Directory>, vault: StellarVault = TEST_VAULT): ReadBatch {
+  const contract = Address.fromString(vault.contract).toScAddress();
   let index: Directory | undefined;
   let disabled = false;
   return async (cursor, remaining, signal) => {
@@ -71,9 +71,9 @@ export function recordBatch(server: Pick<Server, "getLedgerEntries">, load = dir
     if (disabled || remaining > MAX_RECORDS) return null;
     try {
       if (!index) {
-        index = await load(signal);
+        index = await (load ? load(signal) : directory(vault, signal));
         ensureActive(signal);
-        if (!directoryValid(index)) throw Error("Invalid index");
+        if (!directoryValid(index, vault)) throw Error("Invalid index");
       }
       if (remaining > index.ids.length) return null;
       if (index.ids[remaining - 1] !== bytesToHex(cursor)) throw Error("Wrong history cursor");
@@ -86,7 +86,7 @@ export function recordBatch(server: Pick<Server, "getLedgerEntries">, load = dir
           ensureActive(signal);
           const start = next;
           next += BATCH;
-          const keys = ids.slice(start, next).map(recordKey);
+          const keys = ids.slice(start, next).map(id => recordKey(id, vault));
           const response = await rpcRead(() => server.getLedgerEntries(...keys), signal);
           if (response.entries.length !== keys.length) throw Error("Incomplete batch");
           const expected = new Map(keys.map((key, i) => [key.toXDR("base64"), start + i]));

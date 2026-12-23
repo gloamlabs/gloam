@@ -25,7 +25,7 @@ type Options = {
   authorize?: () => Promise<boolean>;
 };
 type Mode = "shield" | "send" | "cash";
-export const label = { shield: "Shield", send: "Send", cash: "Cash out", secure: "Secure" };
+export const label = { shield: "Shield", send: "Send", cash: "Cash out", secure: "Secure", arrange: "Arrange" };
 export function usePrivate({ address, funds, session, sign, refresh }: PrivateProps, options: Options) {
   const [backup, setBackup] = useState("");
   const [entry, setEntry] = useState("");

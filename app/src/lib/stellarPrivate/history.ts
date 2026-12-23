@@ -1,5 +1,5 @@
 import type { ReadBatch } from "./recordBatch";
-import { Networks } from "@stellar/stellar-sdk/base";
+import { stellarNet } from "../stellarNet";
 import { TEST_VAULT, type StellarVault } from "./deployment";
 import { fromWord, isField } from "./field";
 import { ensureActive, scanBudget } from "./scanBudget";
@@ -164,6 +164,6 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
     valid(tree.root() === next);
   }
   valid(tree.root() === expected);
-  const history = { vault: vault.contract, passphrase: Networks.TESTNET, tree, events, spent, memos, withdrawals };
+  const history = { vault: vault.contract, passphrase: stellarNet(vault.network).passphrase, tree, events, spent, memos, withdrawals };
   return { history, count, head, next, lastLedger };
 }

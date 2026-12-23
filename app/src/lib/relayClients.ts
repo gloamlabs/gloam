@@ -19,8 +19,8 @@ import { kv } from "./partnersKv";
 export const RELAY_CLIENTS = ["app", "partner", "agent"] as const;
 export type RelayClient = (typeof RELAY_CLIENTS)[number];
 
-/** Solana's and Starknet's relays can't always tell a payment from a cash out, so each is one row. */
-export const RELAY_MOVES = ["pay", "cashout", "swap", "solana", "starknet"] as const;
+/** Solana's and Starknet's relays can't always tell a payment from a cash out, so each is one row. Stellar's is one row too. */
+export const RELAY_MOVES = ["pay", "cashout", "swap", "solana", "starknet", "stellar"] as const;
 export type RelayMove = (typeof RELAY_MOVES)[number];
 
 export type RelayClientEnv = "mainnet" | "testnet";
