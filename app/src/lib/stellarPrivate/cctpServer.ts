@@ -75,14 +75,19 @@ export type CctpDeps = {
 
 // ------------------------------------------------------------------ what it costs
 
-let priced: { at: number; iris: string; info: StellarCctpInfo } | undefined;
+let priced: { until: number; iris: string; info: StellarCctpInfo } | undefined;
 
-/** Circle's fees each way, held a minute. */
+/** Circle's fees each way, held a minute; a few seconds when it didn't answer for one, which would leave that network out. */
 export async function cctpInfo(cctp: StellarCctp, fetcher: typeof fetch = fetch, now = Date.now()): Promise<StellarCctpInfo> {
-  if (priced && priced.iris === cctp.iris && now - priced.at < 60_000) return priced.info;
+  if (priced && priced.iris === cctp.iris && now < priced.until) return priced.info;
+  let missed = false;
   const get = async (path: string) => {
-    const r = await irisGet(cctp, `/v2/burn/USDC/fees/${path}`, fetcher).catch(() => null);
-    return r?.status === 200 ? r.json : null;
+    for (let i = 0; i < 2; i++) {
+      const r = await irisGet(cctp, `/v2/burn/USDC/fees/${path}`, fetcher).catch(() => null);
+      if (r?.status === 200) return r.json;
+    }
+    missed = true;
+    return null;
   };
   const wire = (f: ForwardFee | null) => (f ? { low: String(f.low), med: String(f.med), high: String(f.high) } : null);
   const [sources, destinations] = await Promise.all([
@@ -100,7 +105,7 @@ export async function cctpInfo(cctp: StellarCctp, fetcher: typeof fetch = fetch,
     })),
   ]);
   const info: StellarCctpInfo = { on: true, sources, destinations };
-  priced = { at: now, iris: cctp.iris, info };
+  priced = { until: now + (missed ? 5_000 : 60_000), iris: cctp.iris, info };
   return info;
 }
 

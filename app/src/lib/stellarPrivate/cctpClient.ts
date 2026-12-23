@@ -21,7 +21,7 @@ import { screenWallets } from "../screeningClient";
 import { runCipher, sealedList, type RunStorage } from "../starknetPrivacy/payrollStore";
 import { stellarNet } from "../stellarNet";
 import { WalletError } from "../stellarWallet";
-import { CCTP_INFO_OFF, CCTP_PATHS, CCTP_STELLAR_DOMAIN, MAX_EXIT_FEE, UNIT, chainByDomain, exitMaxFee, stellarCctp, type StellarCctp, type StellarCctpInfo } from "./cctp";
+import { CCTP_INFO_OFF, CCTP_PATHS, CCTP_STELLAR_DOMAIN, MAX_EXIT_FEE, UNIT, chainByDomain, exitMaxFee, forwardFeeOf, outCosts, stellarCctp, type StellarCctp, type StellarCctpInfo } from "./cctp";
 import { checkExit, encodeExit, exitAddress, exitHook, exitSalt, findExit, parseExit, type ExitTerms, type WireExit } from "./cctpOut";
 import { contractBalances, exitRows } from "./flow";
 import type { Keys } from "./keys";
@@ -215,6 +215,22 @@ export function makeExit(input: { keys: Account; to: ExitTo; typed: string; net:
 }
 export type MadeExit = ReturnType<typeof makeExit>;
 
+/**
+ * A cash out of `value` to `typed` on `dest`: the address checked and Circle's fee asked again,
+ * priced, and refused unless at least `arrives` gets there, which is what the person saw.
+ */
+export async function planOut(input: { keys: Account; dest: CctpSource; typed: string; value: bigint; arrives: bigint; feeBps: number; store: ExitStore } & Reach) {
+  const { keys, dest, typed, value, arrives, feeBps, store, ...r } = input;
+  const cctp = stellarCctp(keys.vault.network);
+  const [to, info] = await Promise.all([exitTo(cctp, dest, typed, r), readCctpInfo(cctp.network, r)]);
+  const forward = forwardFeeOf(info, dest.domain, to.setup);
+  if (!forward) throw new WalletError("The transfer fee isn’t available right now. Nothing was sent. Try again in a minute.");
+  const costs = outCosts(value, feeBps, forward);
+  if (!costs) throw new WalletError("That is less than the transfer fee. Nothing was sent.");
+  if (costs.arrives < arrives) throw new WalletError("The transfer fee just went up. Nothing was sent. Check what arrives and try again.");
+  return { info, costs, exit: makeExit({ keys, to, typed, net: costs.net, forward, store, ...r }) };
+}
+
 /** How long an exit is asked for before the page stops waiting (the relay carries on by itself). */
 const SEND_MS = 150_000;
 /** An exit that was paid and reads empty this long has been sent on, by a burn Gloam has no record of. */
@@ -254,6 +270,14 @@ export async function followOut(keys: Account, burn: string, exit: string, store
     if (last.status === "delivered" || last.failed || io.now() >= end) return last;
     await io.sleep(3_000);
   }
+}
+
+/** Have an exit sent on and follow it. `gone` is told once it has a burn, or went without one Gloam knows. */
+export async function carryOut(keys: Account, terms: ExitTerms, store: ExitStore, gone: (burn: string | null) => void, r: Reach & { waitMs?: number } = {}): Promise<{ burn: string | null; delivered: boolean }> {
+  const burn = await sendOn(keys, terms, store, r);
+  gone(burn);
+  const seen = burn ? await followOut(keys, burn, addressOf(stellarCctp(keys.vault.network), terms), store, r) : null;
+  return { burn, delivered: seen?.status === "delivered" };
 }
 
 // ------------------------------------------------------------------ out: found again

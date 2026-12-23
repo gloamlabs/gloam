@@ -160,6 +160,22 @@ await step("an address that can't be paid is refused before anything is proved",
   await assert.rejects(client.exitTo(main, solana, typed, quiet()));
 });
 
+await step("a cash out is priced again as it goes, and stops when less would arrive than was shown", async () => {
+  const store = await client.exitStore(keys, memory());
+  const priced = (fee: typeof forward | null) => routes((a) => {
+    assert.equal(a.path + "?" + a.query, CCTP_PATHS.info + "?network=testnet");
+    return { on: true, sources: [], destinations: [{ domain: 6, chainId: base.chainId, forward: fee && { low: String(fee.low), med: String(fee.med), high: String(fee.high) } }] };
+  });
+  const seen = outCosts(50_000_000n, 25, forward)!;
+  const plan = (fee: typeof forward | null, value = 50_000_000n) => client.planOut({ keys, dest: base, typed, value, arrives: value === 50_000_000n ? seen.arrives : 0n, feeBps: 25, store, ...priced(fee) });
+  assert.deepEqual((await plan(forward)).costs, seen);
+  assert.ok((await plan({ ...forward, high: 40_000n })).costs.arrives > seen.arrives, "cheaper is fine");
+  await assert.rejects(plan({ ...forward, high: 63_036n }), /just went up/);
+  await assert.rejects(plan(null), /isn’t available/);
+  await assert.rejects(plan(forward, 500_000n), /less than the transfer fee/);
+  assert.deepEqual(await store.load(), [], "nothing is kept until it is proved");
+});
+
 await step("sending on is asked again until it is done, and a clear no stops it with the record kept", async () => {
   const c = await cashOut();
   await c.done;
@@ -196,6 +212,11 @@ await step("arrived is only Circle's word", async () => {
   assert.equal((await c.store.load())[0]!.done, false, "signed isn’t arrived");
   const failed = await client.followOut(keys, burn, c.exit.id, c.store, { ...clock(), ...routes(() => ({ status: "signed", failed: true, mint: null })) });
   assert.ok(failed.failed && failed.status === "signed");
+  const gone: (string | null)[] = [];
+  const there = await client.carryOut(keys, c.exit.terms, await client.exitStore(keys, memory()), (b) => gone.push(b), { ...clock(), ...routes((a) => (a.path === CCTP_PATHS.send ? { burn } : { status: "delivered", mint })) });
+  assert.deepEqual([there, gone], [{ burn, delivered: true }, [burn]]);
+  const swept = await client.carryOut(keys, c.exit.terms, c.store, (b) => gone.push(b), { ...clock(), ...routes(() => ({ code: "nothing_there" })) });
+  assert.deepEqual([swept, gone], [{ burn: null, delivered: false }, [burn, null]], "gone, and never said to have arrived");
   const says: Said[] = [{ status: "pending" }, "lost", { code: "no_transfer", status: 404 }, { status: "signed", mint: null }, { status: "delivered", mint }];
   const net = routes(() => says.shift()!);
   assert.deepEqual(await client.followOut(keys, burn, c.exit.id, c.store, { ...clock(), ...net }), { status: "delivered", failed: false, mint });

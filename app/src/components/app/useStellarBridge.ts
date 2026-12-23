@@ -139,25 +139,18 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
   const cashOutTo = useCallback((dest: CctpSource, typed: string, value: bigint, arrives: bigint) => {
     return move<CashedOutTo>("cashout", async (bps, o) => {
       const c = await lib();
-      const [to, now, store] = await Promise.all([c.exitTo(c.stellarCctp(network), dest, typed), c.readCctpInfo(network), c.exitStore(o.keys)]);
-      if (now.on) setInfo(now);
-      const forward = c.forwardFeeOf(now, dest.domain, to.setup);
-      if (!forward) return refuse("The transfer fee isn’t available right now. Nothing was sent. Try again in a minute.");
-      const costs = c.outCosts(value, bps, forward);
-      if (!costs) return refuse("That is less than the transfer fee. Nothing was sent.");
-      if (costs.arrives < arrives) return refuse("The transfer fee just went up. Nothing was sent. Check what arrives and try again.");
-      const exit = c.makeExit({ keys: o.keys, to, typed, net: costs.net, forward, store });
+      const store = await c.exitStore(o.keys);
+      const { info: now, costs, exit } = await c.planOut({ keys: o.keys, dest, typed, value, arrives, feeBps: bps, store });
+      setInfo(now);
       return {
         move: { kind: "cash", amount: costs.gross, to: exit.to, feeBps: bps },
         last: () => ({ relay: exit.relay(), proved: exit.proved }),
         more: [`Sending to ${dest.name}`, `Arriving on ${dest.name}`],
         after: async (hash, step) => {
           step(0);
-          const burn = await c.sendOn(o.keys, exit.terms, store).catch(() =>
+          const { delivered } = await c.carryOut(o.keys, exit.terms, store, () => step(1, undefined, true)).catch(() =>
             refuse(`It left your private balance and hasn’t gone on to ${dest.name} yet. It can only go to that address. Carry on with it from Cash out.`));
-          step(1, undefined, burn !== null);
-          const seen = burn ? await c.followOut(o.keys, burn, exit.id, store) : null;
-          return { hash, dest, to: typed, amount: costs.arrives, delivered: seen?.status === "delivered" };
+          return { hash, dest, to: typed, amount: costs.arrives, delivered };
         },
       };
     });
@@ -169,10 +162,8 @@ export function useStellarBridge<F extends Funding>({ on, vault, open, view, fun
     const done = await run<CashedOutTo>("onway", [`Sending to ${dest.name}`, `Arriving on ${dest.name}`], async (step) => {
       const c = await lib();
       const store = await c.exitStore(o.keys);
-      const burn = await c.sendOn(o.keys, terms, store);
-      step(1, undefined, burn !== null);
-      const seen = burn ? await c.followOut(o.keys, burn, w.exit, store) : null;
-      return { hash: burn, dest, to, amount: w.amount - terms.maxFee, delivered: seen?.status === "delivered" };
+      const { burn, delivered } = await c.carryOut(o.keys, terms, store, () => step(1, undefined, true));
+      return { hash: burn, dest, to, amount: w.amount - terms.maxFee, delivered };
     });
     void read(o).catch(() => {});
     return done;

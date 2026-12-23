@@ -470,6 +470,17 @@ await step("the page is told Circle's fees, and no destinations while there is n
   assert.deepEqual(info.destinations.map(x => [x.domain, x.forward?.high]), test.chains.map(x => [x.domain, String(high)]));
   assert.deepEqual(c.forwardFeeOf(info, 6), { low: 52_557n, med: 52_802n, high });
   assert.equal(c.forwardFeeOf(info, 6, true), null);
+  // Circle not answering for one network leaves it out for a few seconds, not a minute.
+  let down = true, asked = 0;
+  const shaky = (async (u: string, init?: RequestInit) => {
+    if (down && String(u).includes("/fees/27/6")) { asked++; throw new Error("timeout"); }
+    return r.deps.fetcher!(u, init);
+  }) as typeof fetch;
+  assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 100_000), 6), null);
+  assert.equal(asked, 2, "asked twice");
+  down = false;
+  assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 104_000), 6), null, "held");
+  assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 105_001), 6)?.high, high, "and asked again");
   const live = await server.cctpInfo(main, r.deps.fetcher, 2);
   assert.deepEqual(live.destinations, []);
   assert.equal(live.sources.length, main.chains.length);
