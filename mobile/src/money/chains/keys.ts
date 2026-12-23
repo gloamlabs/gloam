@@ -122,9 +122,9 @@ export function solanaCodesIn(payload: unknown): { owner: string; secret: string
   return out;
 }
 
-/** Stellar's as gloam.trade keeps them (lib/ownerCodes, under `stellar.codes`): the Gloam wallet each is for, and its secret. Anything malformed is left out. */
-export function stellarCodesIn(payload: unknown): { owner: string; secret: string }[] {
-  const list = (payload as { stellar?: { codes?: unknown } | null } | null)?.stellar?.codes;
+/** Starknet's or Stellar's as gloam.trade keeps them (lib/ownerCodes, under `starknet.codes` and `stellar.codes`): the Gloam wallet each is for, and its secret. Anything malformed is left out. */
+export function ownerCodesIn(payload: unknown, chain: 'starknet' | 'stellar'): { owner: string; secret: string }[] {
+  const list = (payload as Record<string, { codes?: unknown } | null | undefined> | null)?.[chain]?.codes;
   if (!Array.isArray(list)) return [];
   const out = new Map<string, string>();
   for (const e of list) {

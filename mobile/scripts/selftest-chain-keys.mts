@@ -22,7 +22,7 @@ import { MAIN_VAULT } from '../../app/src/lib/stellarPrivate/deployment';
 import { CHAIN_ASSETS, OPEN_CHAINS, STELLAR_OPEN, chainList, chainNamed } from '../src/money/chains/assets';
 
 import { noCodes } from '../src/money/chains/codes';
-import { backupCodeFor, secretFromBackupCode, seedFromRoot, solanaCodesIn, stellarCodesIn } from '../src/money/chains/keys';
+import { backupCodeFor, ownerCodesIn, secretFromBackupCode, seedFromRoot, solanaCodesIn } from '../src/money/chains/keys';
 import { sourcesFrom } from '../src/money/chains/sources';
 
 const subtle = webcrypto.subtle;
@@ -90,13 +90,15 @@ assert.equal(got[0].secret, s);
 assert.deepEqual(solanaCodesIn({ notes: [] }), []);
 assert.deepEqual(solanaCodesIn(null), []);
 
-// Stellar's codes in a backup: for a Gloam wallet's address, one each.
+// Starknet's and Stellar's codes in a backup: for a Gloam wallet's address, one each.
 const wallet = `0x${'ab'.repeat(20)}`;
 assert.deepEqual(
-  stellarCodesIn({ stellar: { links: [], codes: [{ owner: wallet, secret: s }, { owner: wallet, secret: 'cd'.repeat(16) }, { owner, secret: s }, { owner: wallet.toUpperCase(), secret: s }, { owner: `0x${'1'.repeat(40)}`, secret: 'short' }, null] } }),
+  ownerCodesIn({ starknet: { codes: [] }, stellar: { links: [], codes: [{ owner: wallet, secret: s }, { owner: wallet, secret: 'cd'.repeat(16) }, { owner, secret: s }, { owner: wallet.toUpperCase(), secret: s }, { owner: `0x${'1'.repeat(40)}`, secret: 'short' }, null] } }, 'stellar'),
   [{ owner: wallet, secret: s }],
 );
-for (const none of [null, {}, { stellar: null }, { stellar: {} }, { stellar: { codes: 'x' } }, { solana: [{ owner, secret: s }] }]) assert.deepEqual(stellarCodesIn(none), []);
+for (const none of [null, {}, { stellar: null }, { stellar: {} }, { stellar: { codes: 'x' } }, { solana: [{ owner, secret: s }] }]) for (const c of ['starknet', 'stellar'] as const) assert.deepEqual(ownerCodesIn(none, c), []);
+assert.deepEqual(ownerCodesIn({ starknet: { codes: [{ owner: wallet, secret: s }] } }, 'starknet'), [{ owner: wallet, secret: s }]);
+assert.deepEqual(sourcesFrom({ starknet: [{ secret: s }] }, { codes: noCodes(), seeds: noCodes() }).map((x) => [x.chain, x.source]), [['starknet', 'backup']], 'Starknet comes back from the backup too');
 const from = sourcesFrom({ solana: [{ secret: s }], stellar: [{ secret: s }] }, { codes: { ...noCodes(), stellar: [s] }, seeds: noCodes() });
 assert.deepEqual(from.map((x) => [x.chain, x.source]), [['solana', 'backup'], ['stellar', 'backup']], 'a code in the backup and typed here opens one account');
 assert.notEqual(from[0]!.id.slice(7), from[1]!.id.slice(8), 'one code, a different account on each chain');

@@ -3,7 +3,7 @@
  * has, opened in the chains WebView (./ChainsHost), with their balances. Stellar's
  * wait until Gloam is open there (./assets STELLAR_OPEN).
  *
- * Where they come from (./keys): the Solana and Stellar backup codes the recovery backup
+ * Where they come from (./keys): the backup codes the recovery backup
  * carries (MoneyProvider backupCodes, a passkey-keyed backup only), the codes
  * typed on this phone, and the account seeds gloam.trade sent with Add this
  * phone (./codes, ./sources). Each is opened here to read its balance, and to
