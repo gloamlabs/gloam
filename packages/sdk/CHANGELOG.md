@@ -24,6 +24,8 @@
 
 **A faster post-quantum prover, at a new file name.** `PQ_ARTIFACTS.prover` is now `pq/pq_prover_3f9b92b9.wasm` with its own SHA-256. It copies and allocates less while it proves. The circuits, their `.pqc` blobs and what the vaults check are unchanged. Fetch the file `PQ_ARTIFACTS.prover.file` names: a path written out as `pq/pq_prover.wasm` gets the old build, which no longer matches the pin. That file stays up for 0.17.0 and earlier.
 
+**Confirmations show sooner.** The first checks for a Solana, Starknet or Stellar transaction come closer together, then go back to the usual pace. On Starknet, a `pollMs` you set yourself is kept as it is.
+
 ## 0.17.0 (21 December 2026)
 
 **Never approve `GloamProofStage` or send it funds.** Its `forward()` makes any call for anyone, so whatever it holds or may pull is anyone's. Every builder now refuses `PROOF_STAGE_ADDRESS` as `poolAddress` before it proves (`PROOF_STAGE_NOT_A_VAULT_MESSAGE`), `isProofStage(address)` is exported, and a new self-test checks that no SDK flow sends tokens to the stage or approves it. The README says so where the stage is described.
