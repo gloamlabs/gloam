@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (24 December 2026)
 
 **Stellar**, on Gloam's own vault there, at the new subpath `@gloamtrade/sdk/stellar`. **Not open yet:** opening a mainnet account throws `StellarOffError` until Gloam has a vault on Stellar mainnet.
 
 - `openStellarAccount({ wallet, index })` opens the same private account the Gloam app opens. `stellarBalance`, `acceptStellarPayments`, `payStellarPrivately`, `payStellarTeam` (up to 25 people in one transaction, all or none) and `cashOutStellar` run it. Proofs are made on this machine; Gloam's relay sends them and pays the fee.
 - `StellarError` says with `maybeSent` whether money may have moved.
-- The root export gains the facts with no dependencies: `stellarNetworkInfo()`, `STELLAR_ASSETS`, `STELLAR_PRIVACY`, `STELLAR_LIST_IDS`, `isStellarAddress`, `isStellarContract`. `networkName` names Stellar.
+- `cashOutStellar` refuses an account that asks for a memo on every payment, as most exchanges' do (`config.memo_required`, SEP-29): a cash out can't carry one, so its owner couldn't tell whose money came in. Nothing is sent.
+- The root export gains the facts with no dependencies: `stellarNetworkInfo()`, `STELLAR_ASSETS`, `STELLAR_PRIVACY`, `STELLAR_LIST_IDS`, `isStellarAddress`, `isStellarContract`, `looksLikeStellarPrivateAddress`, `stellarAsset`, `stellarExplorerTx`, `STELLAR_FEES`, `STELLAR_TEAM_MAX` (25), `STELLAR_PRIVACY_NOTE` and `GLOAM_STELLAR_BASE_URL`. `networkName` names Stellar.
 - `@stellar/stellar-sdk` 17.5.0 is an optional peer dependency. New dependencies: `@noble/ciphers`, `@noble/curves`, `@noble/hashes` and `@scure/base`.
 
 **A way out for a move that can't land (the move router with an exit, GloamVaultMigrate2).** Not deployed yet: `PQ_VAULTS` has a `router2` slot next to each network's `router`, null everywhere, and with it null nothing changes (moves go through the first router, as before).
@@ -14,12 +15,16 @@
 - `buildVaultMove({ withExit: true })` names the move's exit key (`moveExitAccount(newNoteSecret)`: keccak256 of `"gloam.vault-migrate.exit-key.v1"` and the new note's secret), so the exit key comes back from the note alone. `moveRouterFor(chainId)` picks the router (with an exit when `router2` is set). `buildVaultMoveFinish` takes the move's `exitKey`.
 - `readMoveEscrow` says whether a move's money waits (exitable) and whether it can still land (finishable). `findMoveUnshieldTx` finds the unshield that paid the escrow.
 - `buildVaultMoveExit` signs `moveExitDigest(chainId, router, escrow, recipient)` with the exit key and builds the router's `exit` call; `relayVaultMoveExit` sends it through the relay. It refuses, before signing, every address the router refuses (`moveExitRecipientProblem`: the escrow, the router, either vault, the asset, GloamProofStage) and any a cash out would lose. The money arrives at the address in the clear.
-- `VAULT_MOVE_ROUTER2_ABI`; `relayVaultMove` names the router and exit key for a move through the new router.
+- `isMoveWithExit(args)`, `VAULT_MOVE_ROUTER2_ABI`, `MOVE_EXIT_NOT_AN_ADDRESS_MESSAGE` and `MOVE_EXIT_RECIPIENT_MESSAGE`; `relayVaultMove` names the router and exit key for a move through the new router.
 
 **Proof text for gloam.trade/verify (`src/proofEnvelope.ts`).** `encodeProof(proof)` writes a proof of funds, payment, payroll total or exact balance as the `gloamfunds1:`, `gloampay1:`, `gloamroll1:` or `gloambal1:` text that gloam.trade/verify, the partner API and the hosted MCP read, and `decodeProof(text)` reads one back. It is the app's own code, moved here: the app now imports it, so a tool built on the SDK no longer keeps a copy of the schema, and tokens already shared decode as before, byte for byte.
 
 - `decodeProof` checks the shape only. It says nothing about whether a proof holds: check it at gloam.trade/verify or with `GloamApiClient.verifyProof`.
 - New exports: `encodeProof`, `decodeProof`, `isGloamProof`, `FUNDS_PROOF_PREFIX`, `PAYROLL_PROOF_PREFIX`, `BALANCE_PROOF_PREFIX`, `PAYROLL_MAX_PAYMENTS_TOTAL` (256), `PAYROLL_MAX_PARTS` (8), and the types `AnyProof`, `ProofKind`, `FundsProof`, `PaymentProof`, `PayrollProof`, `PayrollPayment`, `PayrollProofPart` and `BalanceProof`. `PAYMENT_PROOF_PREFIX` and `paymentProofText` are unchanged; `paymentProofText` now goes through `encodeProof` and writes the same bytes.
+
+**A faster post-quantum prover, at a new file name.** `PQ_ARTIFACTS.prover` is now `pq/pq_prover_3f9b92b9.wasm` with its own SHA-256. It copies and allocates less while it proves. The circuits, their `.pqc` blobs and what the vaults check are unchanged. Fetch the file `PQ_ARTIFACTS.prover.file` names: a path written out as `pq/pq_prover.wasm` gets the old build, which no longer matches the pin. That file stays up for 0.17.0 and earlier.
+
+**Confirmations show sooner.** The first checks for a Solana, Starknet or Stellar transaction come closer together, then go back to the usual pace. On Starknet, a `pollMs` you set yourself is kept as it is.
 
 ## 0.17.0 (21 December 2026)
 

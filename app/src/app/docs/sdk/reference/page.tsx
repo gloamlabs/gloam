@@ -753,6 +753,34 @@ agentSigningAllowlist({ chainId?, assets? }): AgentSigningEntry[]
 GLOAM_VAULT_AGENT_ABI, PAY_MEMO_ABI, RECEIPT_LEAF_DOMAIN, cleanReceiptLabel`}</code>
       </pre>
 
+      {/* ─────────────────────────  proof text  ───────────────────────── */}
+      <h2 id="proof-text">Proof text</h2>
+      <p>
+        New in 0.18.0. A proof of funds, payment, payroll total or exact balance
+        travels as text: a prefix, then the proof as base64 JSON. These are the
+        functions the app uses, so a token made here opens at{" "}
+        <Link href="/verify">/verify</Link>.
+      </p>
+      <pre>
+        <code>{`encodeProof(proof: AnyProof): string
+decodeProof(text: string): AnyProof    // throws if it isn't one, or is damaged
+isGloamProof(text: string): boolean
+
+FUNDS_PROOF_PREFIX      // "gloamfunds1:"
+PAYMENT_PROOF_PREFIX    // "gloampay1:"
+PAYROLL_PROOF_PREFIX    // "gloamroll1:"
+BALANCE_PROOF_PREFIX    // "gloambal1:"
+PAYROLL_MAX_PAYMENTS_TOTAL, PAYROLL_MAX_PARTS   // 256 payments, in up to 8 parts
+
+type AnyProof = FundsProof | PaymentProof | PayrollProof | BalanceProof`}</code>
+      </pre>
+      <p>
+        <code>decodeProof</code> checks the shape only, not whether the proof
+        holds. To check one, open it at <Link href="/verify">/verify</Link> or
+        call <code>GloamApiClient.verifyProof</code>. What each proof shows:{" "}
+        <Link href="/docs/proofs">proofs</Link>.
+      </p>
+
       {/* ─────────────────────────  witness  ───────────────────────── */}
       <h2>Witness builders</h2>
       <p>
