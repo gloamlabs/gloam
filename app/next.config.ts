@@ -153,7 +153,7 @@ const nextConfig: NextConfig = {
       fallback: [],
     };
   },
-  webpack: (config, { dev }) => {
+  webpack: (config, { dev, isServer, webpack }) => {
     // A production build keeps no webpack cache. It had grown to 2.6 GB, which a
     // build on Vercel reads back, holds and writes again beside the compile itself:
     // on 23 December 2026 that ran the 8 GB machine out of memory (#658).
@@ -171,6 +171,17 @@ const nextConfig: NextConfig = {
         message: /Critical dependency: the request of a dependency is an expression/,
       },
     ];
+    // mlkem (under @heliuslabs/spr's prover client) reads WebCrypto from "node:crypto"
+    // on Node 18 and older. A browser always has globalThis.crypto and never gets there,
+    // but webpack has to resolve the import and knows no "node:" in a browser build, so
+    // the build stopped. That one import becomes an empty module there.
+    if (!isServer) {
+      config.plugins.push(
+        new webpack.NormalModuleReplacementPlugin(/^node:crypto$/, (resource: { context: string; request: string }) => {
+          if (/[\\/]node_modules[\\/]mlkem[\\/]/.test(resource.context)) resource.request = path.join(__dirname, "src/lib/emptyModule.ts");
+        }),
+      );
+    }
     config.resolve.fallback = {
       ...config.resolve.fallback,
       fs: false,
