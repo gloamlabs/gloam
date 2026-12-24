@@ -1,9 +1,9 @@
 /**
- * On the receipt of a Solana or Starknet claim link this phone made: the link again,
+ * On the receipt of a claim link this phone made from a Solana, Starknet or Stellar account: the link again,
  * whether anyone claimed it (read from the link's one-time account now), and
  * taking it back while nobody has. Taking back is a claim into the account
  * that made it, through Gloam's relay (less Gloam's fee for the move on
- * Starknet, free on Solana); sending
+ * Starknet, free on the others); sending
  * it happens only with MONEY_SEND_LIVE on.
  */
 import * as Haptics from 'expo-haptics';
@@ -21,6 +21,7 @@ import { chains as engine } from '@/money/chains';
 import { CHAIN_ASSETS } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { claimLinkIn } from '@/money/chains/claimLinks';
+import type { ChainKey } from '@/money/chains/keys';
 import { linkUsed, type ChainMoveRecord } from '@/money/chains/moves';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -32,8 +33,13 @@ type Step = 'idle' | 'confirm' | 'taking' | 'checked' | 'done';
 type Held = 'locked' | 'waiting' | 'used' | 'empty';
 
 /** What the link's one-time account holds, read now. */
-async function heldIn(solana: boolean, url: string): Promise<Held> {
-  if (solana) {
+async function heldIn(chain: ChainKey, url: string, account: string): Promise<Held> {
+  if (chain === 'stellar') {
+    const r = await engine.stellar.readLink(url, account);
+    if (r.locked) return 'locked';
+    return BigInt(r.holds) > 0n ? 'waiting' : r.used ? 'used' : 'empty';
+  }
+  if (chain === 'solana') {
     const r = await engine.solana.readLink(url);
     if (r.locked) return 'locked';
     if (Object.values(r.unspent).some((v) => BigInt(v) > 0n)) return 'waiting';
@@ -49,8 +55,14 @@ type Back =
   | { state: 'too_small' | 'used' | 'empty' | 'gone' };
 
 /** The link claimed into the account that made it. */
-async function takeBack(solana: boolean, account: string, url: string): Promise<Back> {
-  if (solana) {
+async function takeBack(chain: ChainKey, account: string, url: string): Promise<Back> {
+  if (chain === 'stellar') {
+    const r = await engine.stellar.claimLink(account, url);
+    if (r.state !== 'claimed') return { state: r.state };
+    // Landed without its transaction being known: the account's own history shows it.
+    return { state: 'back', moved: r.moved.flatMap((m) => (m.txHash ? [{ tx: m.txHash, asset: CHAIN_ASSETS.stellar[0].id, amount: m.amount, fee: '0', explorer: m.explorer }] : [])) };
+  }
+  if (chain === 'solana') {
     const r = await engine.solana.claimLink(account, url);
     if (r.state !== 'claimed') return { state: r.state };
     return { state: 'back', moved: r.moved.map((m) => ({ tx: m.signature, asset: m.asset, amount: m.amount, fee: '0', explorer: m.explorer ?? null })) };
@@ -73,7 +85,7 @@ export function ChainLinkPanel({ link, onBusy }: { link: { url: string; account:
   const p = usePalette();
   const { prefs } = useSession();
   const chains = useChains();
-  const solana = claimLinkIn(link.url)?.chain === 'solana';
+  const chain = claimLinkIn(link.url)?.chain ?? 'starknet';
   const [state, setState] = useState<State>(link.used ?? 'reading');
   const [step, setStep] = useState<Step>('idle');
   const [problem, setProblem] = useState<string | null>(null);
@@ -84,12 +96,12 @@ export function ChainLinkPanel({ link, onBusy }: { link: { url: string; account:
   useEffect(() => {
     if (link.used) return;
     let live = true;
-    heldIn(solana, link.url).then(
+    (chain === 'stellar' ? chains.act(link.account, () => heldIn(chain, link.url, link.account), false) : heldIn(chain, link.url, link.account)).then(
       (held) => {
         if (!live || held === 'locked') return;
         if (held === 'waiting') return setState('waiting');
-        // A Solana account that ever held money was paid; a Starknet one can be open before its payment lands.
-        if (held === 'used' && (solana || link.paid)) {
+        // A link's account that ever held money was paid; a Starknet one can be open before its payment lands.
+        if (held === 'used' && (chain !== 'starknet' || link.paid)) {
           setState('claimed');
           void chains.edit(link.account, (l) => linkUsed(l, link.url, 'claimed')).catch(() => {});
           return;
@@ -109,13 +121,13 @@ export function ChainLinkPanel({ link, onBusy }: { link: { url: string; account:
     if (step !== 'taking') return;
     let live = true;
     chains
-      .act(link.account, () => takeBack(solana, link.account, link.url))
+      .act(link.account, () => takeBack(chain, link.account, link.url))
       .then(async (r) => {
         if (!live) return;
         if (r.state === 'back') {
           await chains.edit(link.account, (l) => linkUsed(l, link.url, 'taken')).catch(() => {});
           for (const m of r.moved) {
-            const back: ChainMoveRecord = { v: 1, chain: solana ? 'solana' : 'starknet', tx: m.tx, kind: 'claim', back: true, asset: m.asset, amount: m.amount, got: m.amount, fee: m.fee, to: 'link', at: Date.now(), explorer: m.explorer, usd: null };
+            const back: ChainMoveRecord = { v: 1, chain, tx: m.tx, kind: 'claim', back: true, asset: m.asset, amount: m.amount, got: m.amount, fee: m.fee, to: 'link', at: Date.now(), explorer: m.explorer, usd: null };
             await chains.remember(link.account, back).catch(() => {});
           }
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

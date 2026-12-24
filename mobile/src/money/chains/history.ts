@@ -14,6 +14,7 @@
  */
 import type { Coin, Move } from '../../data/mock';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
+import { isUnseen } from './moves';
 import { shortAddress, unitsText } from './rules';
 import type { SolanaHistoryRow, StarknetHistoryTx, StellarHistoryRow } from './types';
 
@@ -236,29 +237,31 @@ export const stellarExplorer = (tx: string) => `https://stellar.expert/explorer/
 
 /**
  * Activity rows for Stellar account `id` from its history `rows`. `kept`: what
- * this phone wrote down for the account, which keeps its own rows. A record too
- * old for the list of times has no transaction to match it by, so a kept move
- * then takes one row of the same kind and amount.
+ * this phone wrote down for the account, which keeps its own rows: a link it made
+ * is a payment here, and one it claimed a payment received. A record too old for
+ * the list of times has no transaction to match it by, and a link can be paid
+ * without its transaction being known: a kept move then takes one row of the same
+ * kind and amount.
  */
-export function stellarHistoryMoves(id: string, rows: readonly StellarHistoryRow[], kept: readonly { tx: string; kind: string; got: string }[]): Move[] {
+const asRow = (kind: string) => (kind === 'link' ? 'out' : kind === 'claim' ? 'in' : kind);
+export function stellarHistoryMoves(id: string, rows: readonly StellarHistoryRow[], kept: readonly { tx: string; kind: string; got: string; to?: string }[]): Move[] {
   const asset = CHAIN_ASSETS.stellar[0];
   const seen = new Set(rows.map((r) => r.tx));
-  const byTx = new Set(kept.map((k) => k.tx));
-  const loose = kept.filter((k) => !seen.has(k.tx));
+  const byTx = new Set(kept.map((k) => `${asRow(k.kind)}:${k.tx}`));
+  // A link still waiting for its payment (kept under its own name) has no row to take.
+  const loose = kept.filter((k) => !seen.has(k.tx) && !(k.kind === 'link' && k.tx === k.to));
   const out: Move[] = [];
   for (const r of rows) {
     const kind = STELLAR_KIND[r.label];
     if (!kind || typeof r.key !== 'string' || !r.key || !DIGITS.test(r.amount) || BigInt(r.amount) === 0n) continue;
     // A row with no time can't be placed: it shows once the times can be read.
     if (typeof r.at !== 'number' || !Number.isFinite(r.at) || r.at <= 0) continue;
-    if (r.tx && byTx.has(r.tx) && kind !== 'in') continue;
-    if (!r.tx && kind !== 'in') {
-      // The vault's record of a cash out is what the address got, after the fee.
-      const i = loose.findIndex((k) => k.kind === kind && k.got === r.amount);
-      if (i >= 0) {
-        loose.splice(i, 1);
-        continue;
-      }
+    if (r.tx && byTx.has(`${kind}:${r.tx}`)) continue;
+    // The vault's record of a cash out is what the address got, after the fee.
+    const i = loose.findIndex((k) => asRow(k.kind) === kind && k.got === r.amount && (!r.tx || isUnseen(k.tx)));
+    if (i >= 0) {
+      loose.splice(i, 1);
+      continue;
     }
     const open = kind === 'in' && r.status === 'open';
     const back = kind === 'in' && r.status === 'taken back';

@@ -34,6 +34,7 @@ import { previewEngine } from '@/money/chains';
 import { ChainsPreview } from '@/money/chains/ChainsProvider';
 import { outCosts } from '@/money/chains/cashOutTo';
 import { stellarHistoryMoves } from '@/money/chains/history';
+import { recordMove, type ChainMoveRecord } from '@/money/chains/moves';
 import type { ChainKey } from '@/money/chains/keys';
 import type { ChainsRequest, StellarHistoryRow } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
@@ -60,7 +61,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -182,6 +183,19 @@ function fakeChainsEngine() {
         const fee = (BigInt(req.amount) * BigInt(req.feeBps)) / 10_000n;
         return move({ txHash: 'f7'.repeat(32), explorer: 'https://stellar.expert/', fee: fee.toString(), out: (BigInt(req.amount) - fee).toString() });
       }
+      case 'stellar.linkStart':
+        return wait(200).then(() => ({ url: XLM_LINK, address: 'xlm-link-0a1b2c3d4e5f', amount: req.amount }));
+      case 'stellar.linkGo':
+        return move({ state: 'landed', txHash: 'f8'.repeat(32), explorer: 'https://stellar.expert/' });
+      case 'stellar.readLink':
+        return wait(1400).then(() => (req.link === XLM_LOCKED ? { locked: true, asset: 'usdc', amount: '125000000' } : { locked: false, asset: 'usdc', amount: '125000000', holds: '125000000', used: false }));
+      case 'stellar.unlockLink':
+        return wait(2500).then(() => {
+          if (req.phrase.trim().toLowerCase() !== 'blue harbor') throw new Error('Wrong phrase. Check it with the person who sent the link.');
+          return { link: XLM_LINK };
+        });
+      case 'stellar.claimLink':
+        return wait(2500).then(() => ({ state: 'claimed', moved: [{ txHash: 'f9'.repeat(32), amount: '125000000', explorer: 'https://stellar.expert/' }] }));
       case 'starknet.outFees':
         return wait(400).then(() => ({ on: true, burnFee: '250000', prices: PRICES }));
       case 'starknet.payee':
@@ -224,13 +238,16 @@ function fakeChainsEngine() {
 }
 
 const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout', 'xlm-send', 'xlm-cashout'];
-const XLM_SHEETS: Open[] = ['receive-xlm', 'xlm-accounts', 'xlm-activity', 'xlm-shows'];
+const XLM_SHEETS: Open[] = ['receive-xlm', 'xlm-accounts', 'xlm-activity', 'xlm-shows', 'xlm-link'];
+const XLM_MADE: ChainMoveRecord = { v: 1, chain: 'stellar', tx: 'f8'.repeat(32), kind: 'link', asset: 'usdc', amount: '125000000', got: '125000000', fee: '0', to: 'xlm-link-0a1b2c3d4e5f', at: Date.now() - 3_600_000, explorer: 'https://stellar.expert/', usd: null, link: 'https://www.gloam.trade/c#xlm=6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY' };
 const ALL_CHAINS: readonly ChainKey[] = ['solana', 'starknet', 'stellar'];
 // The links scripts/selftest-claim-links reads: made from a fixed secret, never paid.
 const SOL_LINK = 'https://www.gloam.trade/c#sol=tJC1g98ZH95SsJymHt7MgjDEKd4p6e1WYxLCnca9J';
 const STARK_LINK = 'https://www.gloam.trade/c#sn=3etRTpXAiosDYhqyj15NMscVvExd2Z9MhknTY6ogxq';
 const LOCKED_LINK = 'https://www.gloam.trade/c#sn=AKFVf3yc5iK56ZeAmxujkFnG6LVqGaCFj4BjZNTtaLgyEgNia2D1TN2qeN28jozwKkupKAdt4uvpT6Cn';
-const CHAIN_CLAIMS: Partial<Record<NonNullable<Open>, string>> = { 'sol-claim': SOL_LINK, 'stark-claim': STARK_LINK, 'stark-locked': LOCKED_LINK };
+const XLM_LINK = 'https://www.gloam.trade/c#xlm=6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY';
+const XLM_LOCKED = 'https://www.gloam.trade/c#xlm=XUbx1WjQUe2re4oG4cKSGBkcYH9hdJddQuNLu2NsYwUEUKhyYXUe8u5ByNmNBBKfMUF8zbY12nhBGqTS7q9Uv';
+const CHAIN_CLAIMS: Partial<Record<NonNullable<Open>, string>> = { 'sol-claim': SOL_LINK, 'stark-claim': STARK_LINK, 'stark-locked': LOCKED_LINK, 'xlm-claim': XLM_LINK, 'xlm-locked': XLM_LOCKED };
 
 /** A real-shaped Gloam address for a key nobody holds: the flows accept it, and nothing sent to it could ever be received. */
 const PREVIEW_PAYEE = 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVK8X_q8gUeHruq-BssKWsonXc47smgbnZKsTlx2xhcCxuUooUwd4hsGoGdgRG04r257IBKToZNKS-AGJIYZuhg';
@@ -436,6 +453,9 @@ export default function DevFlows() {
           { key: 'sol-claim', label: 'Solana claim link' },
           { key: 'stark-claim', label: 'Starknet claim link' },
           { key: 'stark-locked', label: 'Starknet claim link, locked' },
+          { key: 'xlm-claim', label: 'Stellar claim link' },
+          { key: 'xlm-locked', label: 'Stellar claim link, locked' },
+          { key: 'xlm-link', label: 'Receipt of a Stellar claim link' },
         ] as { key: Open; label: string }[])
       : []),
   ];
@@ -492,7 +512,7 @@ export default function DevFlows() {
       ) : null}
       {open === 'link-claim' || open === 'link-claimed' || open === 'link-empty' ? <ClaimFlow key={open} start={`https://www.gloam.trade/c#previewLunch4Q${open.slice('link-'.length)}`} onClose={close} /> : null}
       {claimLink ? (
-        <ChainsPreview value={{ accounts: [HELD_SOL, HELD_STARK], act: (_id, run) => run(), remember: async () => {}, edit: async () => {} }}>
+        <ChainsPreview value={{ accounts: [HELD_SOL, HELD_STARK, HELD_XLM], act: (_id, run) => run(), remember: async () => {}, edit: async () => {} }}>
           <ClaimFlow key={open} start={claimLink} onClose={close} />
         </ChainsPreview>
       ) : null}
@@ -523,6 +543,7 @@ export default function DevFlows() {
           {open === 'xlm-accounts' ? <ChainsTray onClose={close} /> : null}
           {open === 'xlm-shows' ? <WhatShowsTray start="stellar" onClose={close} /> : null}
           {open === 'xlm-activity' ? <StellarActivity onClose={close} /> : null}
+          {open === 'xlm-link' ? <ReceiptTray move={recordMove(XLM_MADE, undefined, HELD_XLM.id)} sealed={false} onClose={close} /> : null}
         </ChainsPreview>
       ) : null}
       {open === 'takeback' ? (

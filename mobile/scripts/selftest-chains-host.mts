@@ -65,7 +65,7 @@ await ok('every request is sorted: it moves money, or it is one of these', async
     if (/may still go through/i.test(await p)) money.push(op);
     else assert.ok(harmless.includes(op.split('.').at(-1)!), `${op} is on neither list`);
   }
-  assert.deepEqual(money.sort(), ['solana.cashOut', 'solana.linkGo', 'solana.pay', 'starknet.add', 'starknet.cashOut', 'starknet.cashOutTo', 'starknet.linkGo', 'starknet.pay', 'stellar.accept', 'stellar.cashOut', 'stellar.pay', 'stellar.payTeam']);
+  assert.deepEqual(money.sort(), ['solana.cashOut', 'solana.linkGo', 'solana.pay', 'starknet.add', 'starknet.cashOut', 'starknet.cashOutTo', 'starknet.linkGo', 'starknet.pay', 'stellar.accept', 'stellar.cashOut', 'stellar.linkGo', 'stellar.pay', 'stellar.payTeam']);
 });
 
 console.log(`\n${n} passed`);

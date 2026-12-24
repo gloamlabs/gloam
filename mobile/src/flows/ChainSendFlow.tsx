@@ -50,7 +50,7 @@ import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/ass
 import { OUT_CHAINS, looksEvm, outAddressProblem, outChain, outCosts, shownFees, type OutInfo } from '@/money/chains/cashOutTo';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
-import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
+import { landedUnseen, linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import {
   CASH_OUT_FEE_BPS,
   STELLAR_PRIVATE,
@@ -66,7 +66,7 @@ import {
   unitsText,
 } from '@/money/chains/rules';
 import { heldFirst, sendGate } from '@/money/chains/sendForm';
-import type { StellarCashedOut, StellarSent } from '@/money/chains/types';
+import type { SolanaLinkPaid, StellarCashedOut, StellarLinkPaid, StellarSent } from '@/money/chains/types';
 import { moneyNetwork } from '@/money/config';
 import type { PayeeKind } from '@/money/payees';
 import { readChainScan } from '@/money/scanned';
@@ -177,7 +177,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const [result, setResult] = useState<Result | null>(null);
   // Send as a claim link instead of to an account.
   const [asLink, setAsLink] = useState(false);
-  const linkable = mode === 'send' && !stellar;
+  const linkable = mode === 'send';
   const link = linkable && asLink;
 
   // Starknet and Stellar: Gloam's relay sends every move. Starknet's takes its fee from the private balance;
@@ -266,7 +266,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   }, [pricing, relayTry]);
 
   const fee = solana ? 0n : (relay?.fee ?? 0n);
-  // A Starknet link pays three of Gloam's fees: its open, the payment into it, and the claimer's move. Solana's are free.
+  // A Starknet link pays three of Gloam's fees: its open, the payment into it, and the claimer's move. Solana's and Stellar's are free.
   // To another network, the burn there has a fee of its own.
   const fees = link ? 3n * fee : dest ? fee + (out?.burnFee ?? 0n) : fee;
   const spendable = balance > fees ? balance - fees : 0n;
@@ -370,7 +370,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     }
     setProblem(null);
     setStep('sending');
-    if (link) return void (solana ? sendSolanaLink(value) : sendLink(value));
+    if (link) return void (starknet ? sendLink(value) : sendFreeLink(value));
     try {
       let r: Result;
       let kept: ChainMoveRecord | null;
@@ -482,13 +482,13 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
     }
   };
 
-  /** The same on Solana: made, sealed away here, then paid. One that surely never went out leaves the list again. */
-  const sendSolanaLink = async (v: bigint) => {
+  /** The same on Solana and Stellar: made, sealed away here, then paid. One that surely never went out leaves the list again. */
+  const sendFreeLink = async (v: bigint) => {
     try {
-      const made = await chains.act(account.id, () => engine.solana.linkStart(account.id, asset.id, v), false);
+      const made = await chains.act(account.id, () => (stellar ? engine.stellar.linkStart(account.id, v) : engine.solana.linkStart(account.id, asset.id, v)), false);
       const kept: ChainMoveRecord = {
         v: 1,
-        chain: 'solana',
+        chain: account.chain,
         tx: made.address,
         kind: 'link',
         asset: asset.id,
@@ -506,13 +506,14 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       } catch {
         throw new Error('This phone couldn’t keep the link, so nothing was sent.');
       }
-      const got = await chains.act(account.id, () => engine.solana.linkGo(account.id, made.url));
+      const got = await chains.act<StellarLinkPaid | SolanaLinkPaid>(account.id, () => (stellar ? engine.stellar.linkGo(account.id, made.url) : engine.solana.linkGo(account.id, made.url)));
       if (got.state === 'not_sent') {
         await chains.edit(account.id, (l) => linkUnsent(l, made.address)).catch(() => {});
         throw new Error(got.message);
       }
       const pending = got.state !== 'landed';
-      const paid = { tx: got.signature, fee: '0', explorer: got.explorer, at: landedAt(), ...(pending ? { pending: { blockhash: got.blockhash } } : {}) };
+      const tx = 'signature' in got ? got.signature : (got.txHash ?? landedUnseen(made.address));
+      const paid = { tx, fee: '0', explorer: got.explorer, at: landedAt(), ...('blockhash' in got && pending ? { pending: { blockhash: got.blockhash } } : {}) };
       await chains.edit(account.id, (l) => linkPaid(l, made.address, paid)).catch(() => {});
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setResult({ explorer: got.explorer, pending, link: made.url });
@@ -664,7 +665,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const privacy = link
     ? solana
       ? 'Anyone with the link can claim it. Your private account and the link’s one-time account show on chain. The amount and token do not.'
-      : 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
+      : stellar
+        ? 'Anyone with the link can claim it. Who paid, who claims it and the amount don’t show.'
+        : 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
     : mode === 'cashout'
       ? solana
         ? 'Your private account, the address and the amount are public.'

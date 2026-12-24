@@ -2,7 +2,9 @@
  * Claim links on the phone (src/money/chains/claimLinks.ts), against links
  * gloam.trade's own code made on 21 December 2026 (Starknet:
  * lib/starknetPrivacy/claimLink lockClaimBody and claimBody; Solana:
- * lib/solanaRings/claimLink encodeClaim, lockClaim and claimSeed):
+ * lib/solanaRings/claimLink encodeClaim, lockClaim and claimSeed) and on 24
+ * December 2026 (Stellar: lib/stellarPrivate/claimLink claimBody and
+ * lockedClaimBody; the engine's own reading of them is in selftest-stellar-engine):
  *
  *  - a locked link (versions 2 and 4) reads back its network, token and amount
  *    before it is opened; an unlocked one, a cut one or a changed one does not
@@ -172,6 +174,29 @@ await ok('what a link was made for reads from the link alone, on both networks',
   assert.equal(face(SOL_UNLOCKED.slice(0, -1), 'sol'), null);
   assert.equal(face(UNLOCKED.slice(0, -1), 'sn'), null);
   assert.equal(claimLinkHead('https://www.gloam.trade/c#abcdefghijklmnopqrstuvwxyz1234'), null);
+});
+
+// Stellar, made with gloam.trade's code from the same secret: 12.5 USDC (seven decimals).
+const XLM_UNLOCKED = '6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY';
+const XLM_LOCKED = 'XUbx1WjQUe2re4oG4cKSGBkcYH9hdJddQuNLu2NsYwUEUKhyYXUe8u5ByNmNBBKfMUF8zbY12nhBGqTS7q9Uv';
+const XLM_TESTNET = '6oyL2jBEwR4k1pnPYARqRoufs5yyZysdE3Kidr7fCrUnRY7';
+
+await ok('Stellar: a link is found, and says what it was made for', () => {
+  const link = (body: string) => `https://www.gloam.trade/c#xlm=${body}`;
+  assert.deepEqual(claimLinkIn(`Here: ${link(XLM_UNLOCKED)} enjoy`), { chain: 'stellar', body: XLM_UNLOCKED });
+  assert.deepEqual(claimLinkHead(link(XLM_UNLOCKED)), { asset: 'usdc', amount: 125_000_000n, locked: false });
+  assert.deepEqual(claimLinkHead(link(XLM_LOCKED)), { asset: 'usdc', amount: 125_000_000n, locked: true });
+  // a payment request or a private address on Stellar is not a claim link
+  assert.equal(claimLinkIn(`https://www.gloam.trade/app/vault?tab=move&mode=pay#xlmreq=${XLM_UNLOCKED}`), null);
+});
+
+await ok('Stellar: nothing shows for a cut, changed or testnet link, or one under another name', () => {
+  assert.equal(claimLinkHead(`https://www.gloam.trade/c#xlm=${XLM_UNLOCKED.slice(0, -1)}`), null);
+  const changed = XLM_UNLOCKED.slice(0, 12) + (XLM_UNLOCKED[12] === 'a' ? 'b' : 'a') + XLM_UNLOCKED.slice(13);
+  assert.equal(claimLinkHead(`https://www.gloam.trade/c#xlm=${changed}`), null);
+  assert.equal(claimLinkHead(`https://www.gloam.trade/c#xlm=${XLM_TESTNET}`), null);
+  assert.equal(claimLinkHead(`https://www.gloam.trade/c#sn=${XLM_UNLOCKED}`), null);
+  assert.equal(claimLinkHead(`https://www.gloam.trade/c#xlm=${UNLOCKED}`), null);
 });
 
 console.log(`selftest-claim-links: ${n} checks passed`);

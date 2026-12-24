@@ -84,6 +84,33 @@ assert.deepEqual(await ask({ op: 'stellar.readRequest', id: 'passkey', text: due
 await refused({ op: 'stellar.request', id: 'code', amount: '0' }, /Enter an amount/);
 await refused({ op: 'stellar.readRequest', id: 'code', text: links.url.slice(0, -5) }, /cut off or damaged/);
 await refused({ op: 'stellar.readRequest', id: 'code', text: 'https://www.gloam.trade/c#xlm=abc' }, /isn't a payment link/);
+
+// Claim links, against ones gloam.trade's own code made (12.5 USDC, the same secret): read, unlocked and refused here.
+const at = (body: string) => `https://www.gloam.trade/c#xlm=${body}`;
+const OPEN_LINK = at('6oyL2jBEwR4k1pnPYARqRoufs5yyZysdE3Kidr7fCrUnRY7');
+const LOCKED_LINK = at('XY4BhojBCj7krr9scCpSM8h6TXqrQqPcp6QZaRFKanbrngbSq1vSFmJRuCrSQKtNcYiZucCnu6PBwKugbuVhp'); // phrase '  Blue  “Harbor” Seven '
+const OLD_VAULT = at('6oyZW4dMVEay2bwC7hToEkCrNHu2dtYjWrUJ46V2rJX7piQ');
+const MAIN_LINK = at('6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY');
+assert.deepEqual(await ask({ op: 'stellar.readLink', id: 'code', link: LOCKED_LINK }), { locked: true, asset: 'usdc', amount: '125000000' });
+assert.deepEqual(await ask({ op: 'stellar.unlockLink', id: 'code', link: LOCKED_LINK, phrase: 'BLUE "harbor"   seven' }), { link: OPEN_LINK });
+await refused({ op: 'stellar.unlockLink', id: 'code', link: LOCKED_LINK, phrase: 'blue harbor seven' }, /Wrong phrase/);
+await refused({ op: 'stellar.claimLink', id: 'code', link: LOCKED_LINK }, /locked/);
+for (const op of ['stellar.readLink', 'stellar.claimLink', 'stellar.linkGo']) {
+  await refused({ op, id: 'code', link: OPEN_LINK.slice(0, -1) }, /cut short or mistyped/);
+  await refused({ op, id: 'code', link: OLD_VAULT }, /earlier version of Gloam on Stellar/);
+  await refused({ op, id: 'code', link: MAIN_LINK }, /This link is for Stellar, which/);
+  await refused({ op, id: 'code', link: links.url }, /cut short or mistyped/);
+}
+// With no account open it is a mainnet link, and mainnet isn't open yet: never read on testnet instead.
+await refused({ op: 'stellar.readLink', link: MAIN_LINK }, /isn't open in Gloam yet. Keep the link/);
+await refused({ op: 'stellar.readLink', link: OPEN_LINK }, /isn't open in Gloam yet. Keep the link/);
+const made = await ask({ op: 'stellar.linkStart', id: 'code', amount: '20000000' });
+const again = await ask({ op: 'stellar.linkStart', id: 'code', amount: '20000000' });
+assert.match(made.url, /^https:\/\/www\.gloam\.trade\/c#xlm=[1-9A-HJ-NP-Za-km-z]{40,60}$/);
+assert.match(made.address, /^xlm-link-[0-9a-f]{12}$/);
+assert.notEqual(made.url, again.url);
+assert.notEqual(made.address, again.address);
+for (const amount of ['0', '-1', '1.5', '']) await refused({ op: 'stellar.linkStart', id: 'code', amount }, /Enter an amount/);
 assert.deepEqual(asked, [], 'nothing was asked of a node or of Gloam');
 
 if (live) {
@@ -93,6 +120,12 @@ if (live) {
   // gloam.trade's relay isn't on for the testnet vault: said, not guessed.
   console.log('relay', await ask({ op: 'stellar.relay', id: 'code' }));
   await refused(pay, /more than your private balance/);
+  assert.deepEqual(await ask({ op: 'stellar.readLink', id: 'code', link: made.url }), { locked: false, asset: 'usdc', amount: '20000000', holds: '0', used: false });
+  assert.deepEqual(await ask({ op: 'stellar.claimLink', id: 'code', link: made.url }), { state: 'empty' });
+  // Nothing to pay it with: said as not sent, so the app can forget the link.
+  const unpaid = await ask({ op: 'stellar.linkGo', id: 'code', link: made.url });
+  assert.equal(unpaid.state, 'not_sent');
+  assert.match(unpaid.message, /more than your private balance/);
   console.log('asked', [...new Set(asked.map((u) => new URL(u).host + new URL(u).pathname))].join(' '));
 }
 assert.deepEqual(await ask({ op: 'stellar.close', id: 'code' }), { closed: true });

@@ -1,11 +1,12 @@
 /**
- * Claim links on Solana and Starknet, as gloam.trade makes them: a one-time
+ * Claim links on Solana, Starknet and Stellar, as gloam.trade makes them: a one-time
  * private account whose key comes from 16 random bytes the link carries, so
  * whoever opens the link holds that account and moves what it holds into
  * their own.
  *
  *   Starknet  gloam.trade/c#sn=<base58>   (lib/starknetPrivacy/claimLink there)
  *   Solana    gloam.trade/c#sol=<base58>  (lib/solanaRings/claimLink there)
+ *   Stellar   gloam.trade/c#xlm=<base58>  (lib/stellarPrivate/claimLink there)
  *
  * Either may be locked with a phrase (lib/claimLock there): scrypt (N 2^17,
  * r 8, p 1) over the phrase, salted with the chain's lock context and the
@@ -13,7 +14,9 @@
  * the link's head is bound to the seal. Opening it with its phrase gives the
  * unlocked link with the same secret.
  *
- * Bodies, both chains: [0] version, [1] network, [2] token, [3..11] amount
+ * Stellar's bodies are its own: gloam.trade's code reads and opens them in the
+ * chains engine (scripts/chains/stellar.ts), and only what one shows on its
+ * face is read here. The other two: [0] version, [1] network, [2] token, [3..11] amount
  * (u64 little-endian, base units, for showing), then the secret (16 bytes) in
  * an unlocked link or the salt (16) and the sealed secret (28) in a locked one,
  * then an FNV-1a 32 check over everything before it.
@@ -27,6 +30,8 @@
  * Pure (no network, no storage): the chains engine uses it, and
  * scripts/selftest-claim-links.mts checks it against links gloam.trade made.
  */
+
+import type { ChainKey } from './keys';
 
 export const WRONG_PHRASE = 'Wrong phrase. Check it with the person who sent the link.';
 export const MISTYPED_LINK = 'That link is cut short or mistyped. Ask the person who sent it for it again.';
@@ -243,10 +248,36 @@ export async function solanaClaimSeed(secret: Uint8Array, network: SolanaLinkNet
   return new Uint8Array(bits);
 }
 
-// ------------------------------------------------------------------ either
+// ------------------------------------------------------------------ Stellar
+
+const STELLAR_LINK = /#xlm=([1-9A-HJ-NP-Za-km-z]{16,200})/;
+/** Version 1 unlocked, 2 locked; the head of both is [0] version, [1] network, [2] token (0, USDC), [3..7] vault, [7..15] amount. */
+const STELLAR_BYTES: Readonly<Record<number, number>> = { 1: 35, 2: 63 };
+
+/** The base58 body of a Stellar claim link in `text`, or null. */
+export function stellarLinkBody(text: string): string | null {
+  const m = String(text ?? '').match(STELLAR_LINK);
+  return m ? m[1]! : null;
+}
+
+function stellarHead(body: string): { asset: string; amount: bigint; locked: boolean } | null {
+  const b = base58Bytes(body);
+  // Its check covers the link's own name too, so another network's body never reads as one.
+  if (!b || b.length !== STELLAR_BYTES[b[0]!] || b[1] !== 0 || b[2] !== 0) return null;
+  const named = new Uint8Array(3 + b.length - 4);
+  named.set(new TextEncoder().encode('xlm'));
+  named.set(b.subarray(0, b.length - 4), 3);
+  if (!fnv1a(named).every((x, i) => x === b[b.length - 4 + i])) return null;
+  const amount = u64(b, 7);
+  return amount === 0n ? null : { asset: 'usdc', amount, locked: b[0] === 2 };
+}
+
+// ------------------------------------------------------------------ any of them
 
 /** Which chain's claim link `text` holds (a link, or a message with one in it), and its body. */
-export function claimLinkIn(text: string): { chain: 'solana' | 'starknet'; body: string } | null {
+export function claimLinkIn(text: string): { chain: ChainKey; body: string } | null {
+  const xlm = stellarLinkBody(text);
+  if (xlm) return { chain: 'stellar', body: xlm };
   const sn = starknetLinkBody(text);
   if (sn) return { chain: 'starknet', body: sn };
   const sol = solanaLinkBody(text);
@@ -257,13 +288,14 @@ export function claimLinkIn(text: string): { chain: 'solana' | 'starknet'; body:
 const STARKNET_TOKENS = ['usdc'] as const;
 
 /**
- * What a Solana or Starknet link says on its face, read here at once: its token
+ * What a Solana, Starknet or Stellar link says on its face, read here at once: its token
  * and what it was made for, before its account is looked at. Null for anything
  * cut, changed, newer, or not on mainnet; reading the link says why.
  */
 export function claimLinkHead(text: string): { asset: string; amount: bigint; locked: boolean } | null {
   const found = claimLinkIn(text);
   if (!found) return null;
+  if (found.chain === 'stellar') return stellarHead(found.body);
   if (found.chain === 'solana') {
     const r = readSolanaBody(found.body);
     return (r.kind === 'open' || r.kind === 'locked') && r.network === 'mainnet' ? { asset: r.asset, amount: r.amount, locked: r.kind === 'locked' } : null;

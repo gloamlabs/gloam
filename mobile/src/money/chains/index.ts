@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarHistoryRow, StellarNetwork, StellarRelay, StellarSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -121,6 +121,13 @@ export const chains = {
     /** Make a payment that waits this account's own: until then its sender can take it back. */
     accept: (id: string, payment: string) => ask<StellarAccepted>({ op: 'stellar.accept', id, payment }),
     history: (id: string) => ask<{ rows: StellarHistoryRow[] }>({ op: 'stellar.history', id }).then((r) => r.rows),
+    /** What a claim link holds now. `id`: the open account it would go into, which already has most of the vault's history. */
+    readLink: (link: string, id?: string) => ask<StellarLinkRead>({ op: 'stellar.readLink', link, ...(id ? { id } : {}) }),
+    unlockLink: (link: string, phrase: string, id?: string) => ask<{ link: string }>({ op: 'stellar.unlockLink', link, phrase, ...(id ? { id } : {}) }).then((r) => r.link),
+    claimLink: (id: string, link: string) => ask<StellarClaimed>({ op: 'stellar.claimLink', id, link }),
+    /** Make a claim link. Nothing is sent: keep the link, then linkGo. */
+    linkStart: (id: string, amount: bigint) => ask<StellarLinkStarted>({ op: 'stellar.linkStart', id, amount: amount.toString() }),
+    linkGo: (id: string, link: string) => ask<StellarLinkPaid>({ op: 'stellar.linkGo', id, link }),
     close: (id: string) => ask<{ closed: true }>({ op: 'stellar.close', id }),
   },
 };

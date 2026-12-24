@@ -64,7 +64,7 @@ const NOT_OPEN = "Claiming needs your private balance, and it isn't open on this
 
 /**
  * `start`: a claim link the app was opened with; the flow opens reading it. A
- * Solana (#sol=) or Starknet (#sn=) link, opened or pasted, is claimed by
+ * Solana (#sol=), Starknet (#sn=) or Stellar (#xlm=) link, opened or pasted, is claimed by
  * ChainClaimFlow into that network's account on this phone; a vault link here.
  */
 export function ClaimFlow({ onClose, start }: { onClose: () => void; start?: string }) {

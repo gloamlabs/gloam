@@ -11,9 +11,11 @@
  * and never opens in place of mainnet: until a mainnet vault is pinned, opening
  * one there says Stellar isn't open yet.
  */
+import { linkAccount, readHolding } from '../../../app/src/lib/stellarPrivate/claim';
+import { claimBody, claimUrl, linkProblem, newClaimSecret, readClaimBody, unlockClaimBody, type StellarLink } from '../../../app/src/lib/stellarPrivate/claimLink';
 import { ChainRejected } from '../../../app/src/lib/stellarPrivate/confirmation';
 import { currentVault, type StellarVault } from '../../../app/src/lib/stellarPrivate/deployment';
-import { canReceive, circuitForIntent, cashOutFee, cashOutFeeBps, execute, statement, type Intent } from '../../../app/src/lib/stellarPrivate/flow';
+import { canReceive, circuitForIntent, cashOutFee, cashOutFeeBps, execute, statement, vaultHistory, type Intent } from '../../../app/src/lib/stellarPrivate/flow';
 import { openAccount, recipient, type Keys } from '../../../app/src/lib/stellarPrivate/keys';
 import { makeMove, type Move } from '../../../app/src/lib/stellarPrivate/moves';
 import { MAX_LINES, MAX_LINE_AMOUNT } from '../../../app/src/lib/stellarPrivate/payrollMessage';
@@ -26,6 +28,7 @@ import { activityId, recordTimes, timeOf } from '../../../app/src/lib/stellarPri
 import { httpRelay, RelayRefused, type StellarRelay } from '../../../app/src/lib/stellarPrivate/relayClient';
 import { stellarNet, stellarTx, type StellarNetwork } from '../../../app/src/lib/stellarNet';
 import { validateAddress } from '../../../app/src/lib/stellarWallet';
+import { MISTYPED_LINK, WRONG_PHRASE, stellarLinkBody } from '../../src/money/chains/claimLinks';
 
 /** Mainnet lists USDC only, and the phone shows the same on testnet. */
 const SYMBOL = 'USDC';
@@ -102,8 +105,8 @@ async function run(a: Account, intent: Intent): Promise<string | null> {
       null,
     );
   } catch (e) {
-    // Moving its own money together pays nobody, so nothing can have been paid.
-    const pays = intent.kind !== 'arrange';
+    // Moving its own money together pays nobody, and a link's money is claimed once however often it is asked for.
+    const pays = intent.kind !== 'arrange' && intent.kind !== 'claim';
     if (handed && pays && !(e instanceof RelayRefused) && !(e instanceof ChainRejected)) throw Object.assign(new Error((e as Error)?.message ?? String(e)), { maybeSent: true });
     throw e;
   }
@@ -154,6 +157,29 @@ function payee(a: Account, raw: unknown): string {
   if (problem) throw nothingSent(problem);
   return to;
 }
+
+/** The claim link in `text`, on `vault`. Says why it can't be used here: cut short, another network's, or an older vault's. */
+function linkOn(vault: StellarVault | null, text: unknown): StellarLink {
+  const body = stellarLinkBody(String(text ?? ''));
+  const link = body && readClaimBody(body);
+  if (!link) throw new Error(MISTYPED_LINK);
+  const problem = linkProblem(link.claim ?? link.locked, vault);
+  if (problem) throw new Error(problem);
+  return link;
+}
+
+/** The secret of an unlocked link. */
+function secretIn(vault: StellarVault, text: unknown) {
+  const link = linkOn(vault, text);
+  if (!link.claim) throw new Error('That link is locked. Open it with its phrase first.');
+  return link.claim;
+}
+
+/** The vault a link is read on: the open account's, or mainnet's when none is. */
+const linkVault = (id: unknown) => (typeof id === 'string' ? accountOf(id).vault : currentVault('mainnet'));
+
+/** Links this page tried to claim and got no answer for. One found empty after may have reached this account. */
+const claimsLeftOpen = new Set<string>();
 
 export const stellarOps = {
   'stellar.open': async (req: Req) => {
@@ -316,6 +342,91 @@ export const stellarOps = {
         tx: at?.tx ?? null,
       })),
     };
+  },
+
+  /**
+   * What a claim link holds now, read from the vault's whole history as any
+   * account reads its own. Locked, only what it was made for.
+   */
+  'stellar.readLink': async (req: Req) => {
+    const vault = linkVault(req.id);
+    const link = linkOn(vault, req.link);
+    const { amount } = link.claim ?? link.locked;
+    if (!link.claim) return { locked: true, asset: ASSET_ID, amount: amount.toString() };
+    const keys = linkAccount(link.claim.secret, vault!);
+    // An open account has already read most of the history.
+    const history = await vaultHistory(typeof req.id === 'string' ? accountOf(req.id).keys : keys);
+    const h = await readHolding(keys, history, vault!.assets[SYMBOL]!);
+    return { locked: false, asset: ASSET_ID, amount: amount.toString(), holds: h.amount.toString(), used: h.used };
+  },
+
+  /** A locked link opened with its phrase: the same link, unlocked. The phrase is used here and kept nowhere. */
+  'stellar.unlockLink': async (req: Req) => {
+    const vault = linkVault(req.id);
+    const link = linkOn(vault, req.link);
+    if (link.claim) return { link: claimUrl(link.body) };
+    const opened = await unlockClaimBody(link.body, String(req.phrase ?? ''));
+    if (!opened) throw new Error(WRONG_PHRASE);
+    return { link: claimUrl(claimBody(vault!, opened.amount, opened.secret)) };
+  },
+
+  /**
+   * Everything a link holds, moved into notes only this account can spend: from
+   * then on nobody who has the link can touch it. One move per payment in it,
+   * almost always one. Taking a link back is the same, into the account that made it.
+   */
+  'stellar.claimLink': async (req: Req) => {
+    const a = accountOf(req.id);
+    const claim = secretIn(a.vault, req.link);
+    const link = linkAccount(claim.secret, a.vault);
+    const h = await readHolding(link, await vaultHistory(a.keys), a.asset);
+    if (!h.notes.length) return { state: !h.used ? 'empty' : claimsLeftOpen.has(link.tag) ? 'gone' : 'used' };
+    const moved: { amount: string; txHash: string | null; explorer: string | null }[] = [];
+    for (const n of h.notes) {
+      try {
+        moved.push({ amount: n.amount.toString(), ...sent(a, await run(a, { kind: 'claim', symbol: SYMBOL, amount: n.amount, commitment: n.commitment, link })) });
+      } catch (e) {
+        if (!(e instanceof RelayRefused) && !(e instanceof ChainRejected)) claimsLeftOpen.add(link.tag);
+        // What already moved is this account's: said as claimed. What is left stays in the link.
+        if (moved.length) break;
+        throw e;
+      }
+    }
+    return { state: 'claimed', moved };
+  },
+
+  /** A new claim link for `amount`. Nothing is sent: the app keeps the link first, then lets it go. */
+  'stellar.linkStart': async (req: Req) => {
+    const a = accountOf(req.id);
+    const amount = amountOf(req.amount, stellarNet(a.vault.network).maxSend);
+    const secret = newClaimSecret();
+    try {
+      // Its account's whole address is long (it carries a post-quantum key); the check at its end names it.
+      const name = linkAccount(secret, a.vault).tag.split('.').at(-1)!;
+      return { url: claimUrl(claimBody(a.vault, amount, secret)), address: `xlm-link-${name}`, amount: amount.toString() };
+    } finally {
+      secret.fill(0);
+    }
+  },
+
+  /**
+   * Pay a link made by linkStart: an ordinary private payment to its one-time
+   * account. `not_sent` when that payment surely doesn't exist, so the link can
+   * be forgotten. After any other failure it is kept: the vault says later
+   * whether it was paid, and its secret is the only key to what it holds.
+   */
+  'stellar.linkGo': async (req: Req) => {
+    const a = accountOf(req.id);
+    const claim = secretIn(a.vault, req.link);
+    const { tag } = linkAccount(claim.secret, a.vault);
+    try {
+      return { state: 'landed', ...(await move(a, { kind: 'pay', tag, amount: claim.amount })) };
+    } catch (e) {
+      const err = e as Error & { maybeSent?: boolean };
+      // The relay had this one and says it couldn't send it: not a promise that it never lands.
+      if (err.maybeSent || (e instanceof RelayRefused && e.code === 'relay_failed')) throw e;
+      return { state: 'not_sent', message: err.message };
+    }
   },
 
   'stellar.close': (req: Req) => {

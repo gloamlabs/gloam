@@ -18,6 +18,7 @@ import {
   KEEP_MOVES,
   isMoveRecord,
   isOwnersMovesKey,
+  landedUnseen,
   linkPaid,
   linkUnsent,
   linkUsed,
@@ -213,6 +214,16 @@ sl = settled(sl, sig, 'landed');
 assert.equal(sl[0].pending, undefined);
 assert.equal(sl[0].link, SOL_URL);
 assert.equal(linkUnsent(withMove([snPay], solLink), solAddr).length, 1, 'only that link leaves');
+// Stellar's: free, and paid even when which transaction paid it isn't known.
+const XLM_URL = 'https://www.gloam.trade/c#xlm=6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY';
+const xlmLink: ChainMoveRecord = { ...solLink, chain: 'stellar', tx: 'xlm-link-0a1b2c3d4e5f', to: 'xlm-link-0a1b2c3d4e5f', link: XLM_URL };
+assert.ok(isMoveRecord(xlmLink));
+assert.ok(!isMoveRecord({ ...xlmLink, link: SOL_URL }), 'a Stellar record holds a Stellar link');
+assert.equal(recordMove(xlmLink, undefined, idB).account?.link?.paid, false);
+const xl = linkPaid(withMove([], xlmLink), xlmLink.to, { tx: landedUnseen(xlmLink.to), fee: '0', explorer: null, at: xlmLink.at + 5 });
+assert.ok(isMoveRecord(xl[0]));
+assert.equal(recordMove(xl[0], undefined, idB).account?.link?.paid, true);
+assert.match(recordMove(xl[0], undefined, idB).account?.sees ?? '', /Who paid, who was paid and the amount do not show/);
 // a full list never drops an unused link, and drops it once used
 let full = ll;
 for (let i = 0; i < KEEP_MOVES + 5; i++) full = withMove(full, { ...snPay, tx: `0x${(1000 + i).toString(16)}`, at: snLink.at + 100 + i, first: undefined });

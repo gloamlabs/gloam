@@ -14,6 +14,7 @@
  */
 import assert from 'node:assert/strict';
 
+import { landedUnseen } from '../src/money/chains/moves.ts';
 import { FROM_A_WALLET, PRIVATE_PAYMENT, TAKEN_BACK, TO_ACCEPT, TO_A_WALLET, historyMoves, stellarHistoryMoves } from '../src/money/chains/history.ts';
 import { seenBy } from '../src/money/chains/moves.ts';
 import type { SolanaHistoryRow, StellarHistoryRow } from '../src/money/chains/types.ts';
@@ -141,7 +142,7 @@ ok('malformed entries are skipped', () => {
 const TX = (c: string) => c.repeat(64);
 const G = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 const xlm = (over: Partial<StellarHistoryRow>): StellarHistoryRow => ({ key: 'k1', label: 'Received', ledger: 5, amount: '125000000', status: 'final', payment: null, party: null, people: null, at: 1_766_000_000_000, exact: true, tx: TX('a'), ...over });
-const on = (rows: StellarHistoryRow[], kept: { tx: string; kind: string; got: string }[] = []) => stellarHistoryMoves('stellar:abc', rows, kept);
+const on = (rows: StellarHistoryRow[], kept: { tx: string; kind: string; got: string; to?: string }[] = []) => stellarHistoryMoves('stellar:abc', rows, kept);
 
 ok('stellar: every kind of row, with who only where the network shows it', () => {
   const [inn, out, pay, team, cash, away] = on([
@@ -185,6 +186,18 @@ ok('stellar: a move this phone wrote down keeps its own row', () => {
   assert.equal(left[0]!.kind, 'cashout');
   // the same transaction can also have paid this account: that stays
   assert.equal(on([xlm({})], [{ tx: TX('a'), kind: 'out', got: '125000000' }]).length, 1);
+});
+
+ok('stellar: a link made here and one claimed here show once each', () => {
+  const paid = xlm({ label: 'Sent', status: null });
+  const claimed = xlm({ key: 'k2', tx: TX('b') });
+  const link = { tx: TX('a'), kind: 'link', got: '125000000', to: 'xlm-link-1' };
+  const claim = { tx: TX('b'), kind: 'claim', got: '125000000', to: 'link' };
+  assert.deepEqual(on([paid, claimed], [link, claim]), []);
+  // paid, but which transaction it was isn't known: it stands for one payment of its amount, whatever its transaction
+  assert.equal(on([paid, xlm({ key: 'k3', label: 'Sent', status: null, tx: TX('c') })], [{ ...link, tx: landedUnseen('xlm-link-1') }]).length, 1);
+  // not paid yet: it stands for nothing
+  assert.equal(on([paid, xlm({ key: 'k3', label: 'Sent', status: null, tx: null, exact: false })], [{ ...link, tx: 'xlm-link-1' }]).length, 2);
 });
 
 ok('stellar: a row with no time or no amount is left out', () => {

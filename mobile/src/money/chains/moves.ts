@@ -91,7 +91,7 @@ export type ChainMoveRecord = {
   net?: number;
   /** Starknet: a first payment to them, which showed their private account. */
   first?: boolean;
-  /** A link: the link itself (https://www.gloam.trade/c#sn=... or #sol=...). Whoever holds it can claim the money. */
+  /** A link: the link itself (https://www.gloam.trade/c#sn=..., #sol=... or #xlm=...). Whoever holds it can claim the money. */
   link?: string;
   /** A link: claimed, or taken back. Until then it is never dropped. */
   used?: 'claimed' | 'taken';
@@ -181,6 +181,10 @@ export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid
     { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at, ...(paid.pending ? { pending: paid.pending } : {}) },
   );
 }
+
+/** What stands for a payment that landed when which transaction it was isn't known (Stellar). */
+export const landedUnseen = (address: string) => `landed:${address}`;
+export const isUnseen = (tx: string) => tx.startsWith('landed:');
 
 /**
  * A link whose payment surely went nowhere: it holds nothing and never will,

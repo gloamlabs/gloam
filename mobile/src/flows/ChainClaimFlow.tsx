@@ -1,12 +1,12 @@
 /**
- * Claiming a Solana or Starknet claim link (gloam.trade/c#sol=... or
- * c#sn=...) into that network's private account on this phone. What it was made
+ * Claiming a Solana, Starknet or Stellar claim link (gloam.trade/c#sol=...,
+ * c#sn=... or c#xlm=...) into that network's private account on this phone. What it was made
  * for is written in the link, so that shows at once, with the same status line
  * as every other claim link (components/ClaimHead). The chains engine reads the link's one-time account (what it holds, whether it was
  * paid), opens a link locked with a phrase (the phrase is used in the engine
  * only and never kept), and claims it: the link's account pays what it holds
- * into this account, through Gloam's relay. Free on Solana; on Starknet less
- * Gloam's fee for the move. Nothing moves until the slide; sending happens
+ * into this account, through Gloam's relay. Free on Solana and Stellar; on
+ * Starknet less Gloam's fee for the move. Nothing moves until the slide; sending happens
  * only with MONEY_SEND_LIVE on.
  */
 import * as Haptics from 'expo-haptics';
@@ -48,7 +48,7 @@ type LinkInfo = {
   holds: bigint | null;
   /** ready: money waits in it. empty: nothing has arrived. claimed: it held money and holds none now. */
   state: 'ready' | 'empty' | 'claimed' | null;
-  /** Starknet: the link's one-time account (null while locked, and on Solana, where the claim says it). */
+  /** Starknet: the link's one-time account (null while locked, on Solana, where the claim says it, and on Stellar, where nothing shows it). */
   from: string | null;
 };
 type Claimed = { amount: bigint; explorer: string | null };
@@ -59,7 +59,14 @@ function assetFor(chain: ChainKey, id: string | null): ChainAsset {
   return CHAIN_ASSETS[chain].find((a) => a.id === id) ?? CHAIN_ASSETS[chain][0]!;
 }
 
-async function readLink(chain: ChainKey, link: string): Promise<LinkInfo> {
+async function readLink(chain: ChainKey, link: string, account?: string): Promise<LinkInfo> {
+  if (chain === 'stellar') {
+    const r = await engine.stellar.readLink(link, account);
+    const asset = assetFor('stellar', r.asset);
+    if (r.locked) return { asset, amount: BigInt(r.amount), locked: true, holds: null, state: null, from: null };
+    const holds = BigInt(r.holds);
+    return { asset, amount: BigInt(r.amount), locked: false, holds, state: holds > 0n ? 'ready' : r.used ? 'claimed' : 'empty', from: null };
+  }
   if (chain === 'solana') {
     const r = await engine.solana.readLink(link);
     const asset = assetFor('solana', r.asset);
@@ -89,8 +96,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   const [step, setStep] = useState<Step>(head?.locked ? 'phrase' : 'reading');
   const [info, setInfo] = useState<LinkInfo | null>(null);
   const [phrase, setPhrase] = useState('');
-  // Gloam's fee for the move: none on Solana; on Starknet the relay's (null while it reads, or when it is paused).
-  const [fee, setFee] = useState<bigint | null>(chain === 'solana' ? 0n : null);
+  // Gloam's fee for the move: none on Solana or Stellar; on Starknet the relay's (null while it reads, or when it is paused).
+  const [fee, setFee] = useState<bigint | null>(chain === 'starknet' ? null : 0n);
   const [problem, setProblem] = useState<string | null>(null);
   const [denied, setDenied] = useState(0);
   const [fails, setFails] = useState(0);
@@ -104,7 +111,9 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   useEffect(() => {
     if (step !== 'reading') return;
     let live = true;
-    readLink(chain, link).then(
+    // On Stellar the open account has already read most of the vault, so the link is read with it.
+    const by = chain === 'stellar' ? account?.id : undefined;
+    (by ? chains.act(by, () => readLink(chain, link, by), false) : readLink(chain, link)).then(
       (got) => {
         if (!live) return;
         setInfo(got);
@@ -119,6 +128,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
     return () => {
       live = false;
     };
+    // read when it opens and on Check again, not each time the balances are read
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, link, chain]);
 
   // Starknet: Gloam's relay fee for the move, read once the account is open here.
@@ -144,7 +155,7 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   useEffect(() => {
     if (step !== 'opening') return;
     let live = true;
-    (chain === 'solana' ? engine.solana.unlockLink(link, phrase) : engine.starknet.unlockLink(link, phrase)).then(
+    engine[chain].unlockLink(link, phrase).then(
       (opened) => {
         if (!live) return;
         setPhrase('');
@@ -198,6 +209,17 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
           await keep(r.moved.map((m) => ({ tx: m.signature, asset: m.asset, got: BigInt(m.amount), fee: 0n, explorer: m.explorer ?? null })), r.from);
           const mine = r.moved.find((m) => m.asset === asset.id) ?? r.moved[0]!;
           return done({ amount: BigInt(mine.amount), explorer: mine.explorer ?? null });
+        }
+        if (r.state === 'gone') return refused('The money has left this link. If this claim sent it, it shows in your balance in a moment.');
+        return nothing(r.state === 'empty' ? 'empty' : 'claimed');
+      }
+      if (chain === 'stellar') {
+        const r = await chains.act(account.id, () => engine.stellar.claimLink(account.id, link));
+        if (!live) return;
+        if (r.state === 'claimed') {
+          // Landed without its transaction being known: the account's own history shows it.
+          await keep(r.moved.flatMap((m) => (m.txHash ? [{ tx: m.txHash, asset: asset.id, got: BigInt(m.amount), fee: 0n, explorer: m.explorer }] : [])), 'link');
+          return done({ amount: r.moved.reduce((s, m) => s + BigInt(m.amount), 0n), explorer: r.moved[0]?.explorer ?? null });
         }
         if (r.state === 'gone') return refused('The money has left this link. If this claim sent it, it shows in your balance in a moment.');
         return nothing(r.state === 'empty' ? 'empty' : 'claimed');

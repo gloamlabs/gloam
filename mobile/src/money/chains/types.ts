@@ -47,6 +47,11 @@ export type ChainsRequest =
   | { op: 'stellar.cashOut'; id: string; to: string; asset: string; amount: string; feeBps: number }
   | { op: 'stellar.accept'; id: string; payment: string }
   | { op: 'stellar.history'; id: string }
+  | { op: 'stellar.readLink'; link: string; id?: string }
+  | { op: 'stellar.unlockLink'; link: string; phrase: string; id?: string }
+  | { op: 'stellar.claimLink'; id: string; link: string }
+  | { op: 'stellar.linkStart'; id: string; amount: string }
+  | { op: 'stellar.linkGo'; id: string; link: string }
   | { op: 'stellar.close'; id: string };
 
 /** Which Stellar an account is on. Testnet is asked for by name and never stands in for mainnet. */
@@ -64,6 +69,22 @@ export type StellarSent = { txHash: string | null; explorer: string | null };
 export type StellarAccepted = StellarSent & { amount: string };
 /** A cash out: what the address got and the vault's fee. */
 export type StellarCashedOut = StellarSent & { out: string; fee: string };
+/**
+ * A Stellar claim link, read: a locked one shows only what it was made for; an
+ * unlocked one also what it holds now, and whether it was paid once and holds
+ * nothing any more (`used`).
+ */
+export type StellarLinkRead = { locked: true; asset: string; amount: string } | { locked: false; asset: string; amount: string; holds: string; used: boolean };
+/**
+ * A Stellar claim: what moved, one entry per payment in the link; or nothing,
+ * because it was used, nothing has arrived yet (empty), or it emptied after a
+ * claim from this phone that got no answer (gone: that claim, or someone else's).
+ */
+export type StellarClaimed = { state: 'claimed'; moved: (StellarSent & { amount: string })[] } | { state: 'used' | 'empty' | 'gone' };
+/** A Stellar claim link made, with nothing sent for it yet. `address`: a short name for its one-time account. */
+export type StellarLinkStarted = { url: string; address: string; amount: string };
+/** Its payment: landed, or (`not_sent`) surely gone nowhere, and why. */
+export type StellarLinkPaid = ({ state: 'landed' } & StellarSent) | { state: 'not_sent'; message: string };
 export type StellarHistoryRow = {
   key: string;
   label: 'Shielded' | 'Received' | 'Sent' | 'Cashed out';
