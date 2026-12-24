@@ -17,12 +17,12 @@ overrides:
   baseline-browser-mapping@2: ^2.11.32
   zod@4: ^4.6.7
 
-packageExtensionsChecksum: sha256-1gr5doEjgGAKWfg3NGchR+iakqkNEOPFOA44/y4r+J4=
+packageExtensionsChecksum: sha256-JZO0kh9eXfM+tRYLIbFrZYPZceDWipY8XzPp6frdevA=
 
 patchedDependencies:
-  '@heliuslabs/spr@0.9.0-alpha':
-    hash: 75ed9e2e418e517b94c8ca3fe58ed10fa297c0b39213abbb616af9d89cc7e5f4
-    path: patches/@heliuslabs__spr@0.9.0-alpha.patch
+  '@heliuslabs/spr@0.10.1-alpha':
+    hash: 0f27481ad0521801ca6dcc0cf4270ab11de78a62b5b955396c89127e3c45d880
+    path: patches/@heliuslabs__spr@0.10.1-alpha.patch
 
 importers:
 
@@ -34,8 +34,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/sdk
       '@heliuslabs/spr':
-        specifier: 0.9.0-alpha
-        version: 0.9.0-alpha(patch_hash=75ed9e2e418e517b94c8ca3fe58ed10fa297c0b39213abbb616af9d89cc7e5f4)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
+        specifier: 0.10.1-alpha
+        version: 0.10.1-alpha(patch_hash=0f27481ad0521801ca6dcc0cf4270ab11de78a62b5b955396c89127e3c45d880)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@4.6.7)
@@ -393,8 +393,8 @@ importers:
   mcp:
     dependencies:
       '@heliuslabs/spr':
-        specifier: 0.9.0-alpha
-        version: 0.9.0-alpha(patch_hash=75ed9e2e418e517b94c8ca3fe58ed10fa297c0b39213abbb616af9d89cc7e5f4)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
+        specifier: 0.10.1-alpha
+        version: 0.10.1-alpha(patch_hash=0f27481ad0521801ca6dcc0cf4270ab11de78a62b5b955396c89127e3c45d880)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
@@ -534,8 +534,8 @@ importers:
         version: 2.55.2(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)(zod@4.6.7)
     devDependencies:
       '@heliuslabs/spr':
-        specifier: 0.9.0-alpha
-        version: 0.9.0-alpha(patch_hash=75ed9e2e418e517b94c8ca3fe58ed10fa297c0b39213abbb616af9d89cc7e5f4)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
+        specifier: 0.10.1-alpha
+        version: 0.10.1-alpha(patch_hash=0f27481ad0521801ca6dcc0cf4270ab11de78a62b5b955396c89127e3c45d880)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)
       '@solana/kit':
         specifier: ^8.3.0
         version: 8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)
@@ -1022,8 +1022,8 @@ packages:
       react: ^18 || ^19 || ^19.0.0-rc
       react-dom: ^18 || ^19 || ^19.0.0-rc
 
-  '@heliuslabs/spr@0.9.0-alpha':
-    resolution: {integrity: sha512-mQVsBnO+Fv/XDlGFAab+ic3Cx0m7nZRd7lRQSNHpR0EhCWZXwPg+2ZLOQkLIzgdum2WFVcWeM0nQqxP098H1Hg==}
+  '@heliuslabs/spr@0.10.1-alpha':
+    resolution: {integrity: sha512-Y4Kt+G8hSaCPO1ds9Hh8Mm4xeEJq2QQaDVJLaDDl45H49H/4j8d8Uu7EOA03WGwSuDfefQbbM5KXxCkyc9im4Q==}
     engines: {node: ^22.12.0 || >=24}
     peerDependencies:
       '@solana/kit': ^8.3.0
@@ -1048,6 +1048,10 @@ packages:
     resolution: {integrity: sha512-moJwhmtLtuxiUzzNp1jpfBfx8yefKoO9D/RCR9dmwrnc7qjJqId1rEtQz+lSlU5cabX8daToMSx/7HayXOiaFw==}
     engines: {node: '>=16.0.0'}
 
+  '@hpke/common@1.13.0':
+    resolution: {integrity: sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA==}
+    engines: {node: '>=16.0.0'}
+
   '@hpke/core@1.9.0':
     resolution: {integrity: sha512-pFxWl1nNJeQCSUFs7+GAblHvXBCjn9EPN65vdKlYQil2aURaRxfGMO6vBKGqm1YHTKwiAxJQNEI70PbSowMP9Q==}
     engines: {node: '>=16.0.0'}
@@ -1058,6 +1062,10 @@ packages:
 
   '@hpke/dhkem-x448@1.8.0':
     resolution: {integrity: sha512-mFfnZfgp4OKkUIS/FKikfUgdnDKRy25ytCKBQiV+N+HbYy3I4v4ZCPBQ69QL+TYmKmCZJeUEnYeS5K+OBRP+Eg==}
+    engines: {node: '>=16.0.0'}
+
+  '@hpke/hybridkem-x-wing@0.7.1':
+    resolution: {integrity: sha512-8BdZnfIagg8MFuShruSbVuj7/ujg63eNaRx/EE8dJzMg1keh2Vm8BPAigEu5Zzskgu9zv001yHYdV7PK8K0+aA==}
     engines: {node: '>=16.0.0'}
 
   '@humanfs/core@0.19.2':
@@ -1272,9 +1280,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@lightprotocol/hasher.rs@0.2.1':
-    resolution: {integrity: sha512-uslXM+t8kIOeQKccS8eJIPhVglnaIrz06AUVYJjeR9RHM/26KFEKK431a5mBxvaAwVhRLM0s9ZFN+C9wKgNAjA==}
 
   '@lit-labs/ssr-dom-shim@1.6.0':
     resolution: {integrity: sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==}
@@ -4423,6 +4428,10 @@ packages:
       typescript:
         optional: true
 
+  mlkem@2.7.2:
+    resolution: {integrity: sha512-oXYAlmmosZ2bfe75Hb8zr3Egr3KDH5i0dq3Tlx8bqGwvh4BpGxN1GUFc3zmpl/X+vk4QOh89xmpHbhFrQ+nI3g==}
+    engines: {node: '>=16.0.0'}
+
   motion-dom@12.42.2:
     resolution: {integrity: sha512-5gIMWLp/PycBtJRJWRgjxke5n8dlvkSn2DrYW+tr3XcqAZY1xZh6BJyooJXCM8wdfM7wfMjkBJNLge1CKPUIRA==}
 
@@ -6422,11 +6431,11 @@ snapshots:
       react-dom: 19.2.4(react@19.2.4)
       use-sync-external-store: 1.6.0(react@19.2.4)
 
-  '@heliuslabs/spr@0.9.0-alpha(patch_hash=75ed9e2e418e517b94c8ca3fe58ed10fa297c0b39213abbb616af9d89cc7e5f4)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)':
+  '@heliuslabs/spr@0.10.1-alpha(patch_hash=0f27481ad0521801ca6dcc0cf4270ab11de78a62b5b955396c89127e3c45d880)(@solana/kit@8.6.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(typescript@5.9.3)':
     dependencies:
       '@hpke/core': 1.9.0
       '@hpke/dhkem-x25519': 1.8.0
-      '@lightprotocol/hasher.rs': 0.2.1
+      '@hpke/hybridkem-x-wing': 0.7.1
       '@noble/ciphers': 2.4.0
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
@@ -6457,6 +6466,8 @@ snapshots:
 
   '@hpke/common@1.10.1': {}
 
+  '@hpke/common@1.13.0': {}
+
   '@hpke/core@1.9.0':
     dependencies:
       '@hpke/common': 1.10.1
@@ -6468,6 +6479,11 @@ snapshots:
   '@hpke/dhkem-x448@1.8.0':
     dependencies:
       '@hpke/common': 1.10.1
+
+  '@hpke/hybridkem-x-wing@0.7.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+      mlkem: 2.7.2
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -6629,8 +6645,6 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
-
-  '@lightprotocol/hasher.rs@0.2.1': {}
 
   '@lit-labs/ssr-dom-shim@1.6.0': {}
 
@@ -11289,6 +11303,8 @@ snapshots:
   mipd@0.0.7(typescript@5.9.3):
     optionalDependencies:
       typescript: 5.9.3
+
+  mlkem@2.7.2: {}
 
   motion-dom@12.42.2:
     dependencies:

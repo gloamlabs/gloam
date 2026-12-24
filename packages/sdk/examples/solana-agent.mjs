@@ -8,7 +8,7 @@
  * a cash out shows its destination, asset and amount, and proofs are made by
  * Helius's prover.
  *
- *   npm i @gloamtrade/sdk @heliuslabs/spr@0.9.0-alpha @solana/kit
+ *   npm i @gloamtrade/sdk @heliuslabs/spr@0.10.1-alpha @solana/kit
  *   GLOAM_AGENT_SOLANA_KEY="$(cat ~/.config/solana/agent.json)" node solana-agent.mjs
  *   GLOAM_AGENT_SOLANA_KEY=... node solana-agent.mjs --pay <gloam private address> 0.5
  *

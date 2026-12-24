@@ -153,7 +153,7 @@ const nextConfig: NextConfig = {
       fallback: [],
     };
   },
-  webpack: (config, { dev, webpack }) => {
+  webpack: (config, { dev }) => {
     // A production build keeps no webpack cache. It had grown to 2.6 GB, which a
     // build on Vercel reads back, holds and writes again beside the compile itself:
     // on 23 December 2026 that ran the 8 GB machine out of memory (#658).
@@ -193,16 +193,6 @@ const nextConfig: NextConfig = {
       test: /[\\/]packages[\\/]sdk[\\/]src[\\/]/,
       resolve: { modules: [path.join(__dirname, "node_modules"), "..."] },
     });
-    // Solana Privacy Rings (lib/solanaRings/client): the Poseidon hasher's browser
-    // build carries its WASM inline and passes it in, so the `new URL("*.wasm",
-    // import.meta.url)` fallback in it never runs. Webpack would still try to bundle
-    // that file, which the package does not ship next to the module.
-    config.plugins.push(
-      new webpack.IgnorePlugin({
-        resourceRegExp: /^(light_wasm_hasher_bg|hasher_wasm_simd_bg)\.wasm$/,
-        contextRegExp: /[\\/]@lightprotocol[\\/]hasher\.rs[\\/]/,
-      })
-    );
     return config;
   },
 };

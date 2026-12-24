@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Solana: `@heliuslabs/spr` 0.10.1-alpha** (was 0.9.0-alpha). It is an exact peer dependency, so install that version next to the SDK. Nothing in this package's own API changes.
+
+- Helius's prover now signs each proof, and that signature (the attestation, 66 bytes) goes on chain at the end of a payment or a cash out. The pool program on Solana devnet is now built to require it, so use this version there. Solana mainnet takes payments with it and without it today. Update before mainnet requires it too.
+- The client reads Helius's newer signed list of prover builds (v2) first, and encrypts proof requests to the newer prover key (X-Wing, which adds ML-KEM-768 to X25519). It goes back to the older list only when there is no newer one.
+- Gloam's relay takes payments from both versions, so an app on SDK 0.17 keeps working on mainnet for now. The relay now reads the whole instruction before it signs and refuses one that isn't a complete payment or merge.
+- The library also adds a way to take money out without a proof by publishing the account's nullifier secret on chain, for good (`public_withdraw`). Don't use it: that secret covers the whole account and can't be changed, and with it people who paid the account can see when it spends. This SDK doesn't offer it and Gloam's relay refuses it.
+- A balance saved by the older version opens as it is.
+
 **Stellar**, on Gloam's own vault there, at the new subpath `@gloamtrade/sdk/stellar`. **Not open yet:** opening a mainnet account throws `StellarOffError` until Gloam has a vault on Stellar mainnet.
 
 - `openStellarAccount({ wallet, index })` opens the same private account the Gloam app opens. `stellarBalance`, `acceptStellarPayments`, `payStellarPrivately`, `payStellarTeam` (up to 25 people in one transaction, all or none) and `cashOutStellar` run it. Proofs are made on this machine; Gloam's relay sends them and pays the fee.

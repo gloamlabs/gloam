@@ -167,7 +167,7 @@ From 0.9.0 the SDK runs Gloam on Solana, through Helius Solana Privacy Rings (th
 **What it hides, plainly:** the asset and the amount of a private payment. The two private accounts a payment moves between are visible, adding money shows the wallet it came from, and a cash out shows its destination, asset and amount. Proofs are made by Helius's prover, in an attested enclave that sees a payment's details while it proves. Solana does not hide who paid whom.
 
 ```bash
-npm i @gloamtrade/sdk @heliuslabs/spr@0.9.0-alpha @solana/kit
+npm i @gloamtrade/sdk @heliuslabs/spr@0.10.1-alpha @solana/kit
 ```
 
 ```ts

@@ -18,7 +18,7 @@
  * gloam.trade's own pages; a page on another site gets a refusal (pass the
  * `baseUrl` of your own server that forwards to Gloam's).
  *
- * Needs @heliuslabs/spr (0.9.0-alpha) and @solana/kit next to this package.
+ * Needs @heliuslabs/spr (0.10.1-alpha) and @solana/kit next to this package.
  *
  *   const wallet = await solanaKeypairWallet(secretKeyBytes);
  *   const account = await openSolanaAccount({ wallet });

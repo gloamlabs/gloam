@@ -108,7 +108,7 @@
     "@types/node": "^20",
     "typescript": "^5",
     "snarkjs": "^0.7.5",
-    "@heliuslabs/spr": "0.9.0-alpha",
+    "@heliuslabs/spr": "0.10.1-alpha",
     "@solana/kit": "^8.3.0",
     "starknet": "10.5.0",
     "@starkware-libs/starknet-privacy-sdk": "file:../../app/vendor/starknet-privacy/starknet-privacy-sdk-0.14.4-rc.2-gloam.1.tgz",
@@ -116,7 +116,7 @@
   },
   "peerDependencies": {
     "snarkjs": "*",
-    "@heliuslabs/spr": "0.9.0-alpha",
+    "@heliuslabs/spr": "0.10.1-alpha",
     "@solana/kit": "^8.3.0",
     "starknet": "^10.5.0",
     "@starkware-libs/starknet-privacy-sdk": "0.14.4-rc.2",
