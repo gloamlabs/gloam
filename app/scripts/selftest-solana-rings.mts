@@ -686,6 +686,14 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
   // the relay's own rebroadcast
   {
     const clk = fakeClock();
+    const start = clk.now();
+    const r = await L.relayBroadcast({
+      ...clk, send: async () => {}, status: async () => ({ seen: true, failed: false, confirmed: false, slot: 1n }),
+    });
+    ok(r.seen && r.sends === 1 && clk.now() - start === 400, "early relay observation without rebroadcast");
+  }
+  {
+    const clk = fakeClock();
     let sends = 0;
     let reads = 0;
     const r = await L.relayBroadcast({
@@ -760,7 +768,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
     env.GLOAM_SOLANA_RELAYER_SECRET = getBase58Decoder().decode(new Uint8Array([...seed, ...pub]));
     const realFetch = globalThis.fetch;
     const calls: { method: string; params: unknown[]; where: "helius" | "public" }[] = [];
-    let statusReads = 0;
+    // Model a lost first broadcast independently of the receipt polling cadence.
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const u = String(url);
       const where = u.startsWith("https://mainnet.helius-rpc.com/") ? "helius" : u === "https://api.mainnet-beta.solana.com" ? "public" : null;
@@ -778,7 +786,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
               : c.method === "sendTransaction"
                 ? "relayed-signature"
                 : c.method === "getSignatureStatuses"
-                  ? { value: [++statusReads >= 3 ? { err: null, confirmationStatus: "processed", slot: 7, confirmations: 0 } : null] }
+                  ? { value: [calls.filter((entry) => entry.method === "sendTransaction").length >= 2 ? { err: null, confirmationStatus: "processed", slot: 7, confirmations: 0 } : null] }
                   : null;
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: c.id, result }), { headers: { "content-type": "application/json" } });
     }) as typeof fetch;

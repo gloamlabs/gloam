@@ -557,12 +557,15 @@ export async function waitForSolanaTx(
       // the RPC hiccuped: keep asking until the deadline
     }
     if (expired && unseenAfterExpiry >= DROP_CHECKS) return { state: "dropped", signature: input.signature };
-    if (now() + POLL_MS > deadline) return { state: "pending", signature: input.signature };
+    // Look again promptly while a fresh signature is landing. Once expired,
+    // preserve the full spacing of independent negative reads before a retry.
+    const delay = !expired && now() - start < 2_000 ? 400 : POLL_MS;
+    if (now() + delay > deadline) return { state: "pending", signature: input.signature };
     if (input.signedTx && !expired && now() - lastSend >= REBROADCAST_MS) {
       lastSend = now();
       await rpc<string>(opts, "sendTransaction", [input.signedTx, { encoding: "base64", skipPreflight: true, maxRetries: 0 }], CALL_TIMEOUT_MS).catch(() => undefined);
     }
-    await sleep(POLL_MS);
+    await sleep(delay);
   }
 }
 

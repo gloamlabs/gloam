@@ -690,7 +690,8 @@ async function confirm(account: GloamStarknetAccount, txHash: string): Promise<n
   const w = await wired(account);
   const started = Date.now();
   for (let tries = 0; ; tries++) {
-    if (tries) await sleep(s.opts.pollMs);
+    // Two early receipt reads only. Preserve caller overrides and retry backoff.
+    if (tries) await sleep(tries <= 2 && s.opts.pollMs === 1_000 ? 350 : s.opts.pollMs);
     let r: Receipt | null = null;
     try {
       r = (await w.provider.getTransactionReceipt(txHash)) as unknown as Receipt;

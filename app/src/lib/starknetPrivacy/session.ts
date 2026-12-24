@@ -307,13 +307,13 @@ export class StarknetSession {
 
   /**
    * Wait for `txHash` to be accepted on Starknet; its block number. Asks at
-   * once and then every poll (starknet.js's waitForTransaction sleeps a full
+   * once, twice at short intervals, then every poll (starknet.js's waitForTransaction sleeps a full
    * interval before its first look and again after the receipt).
    */
   async confirm(txHash: string): Promise<number> {
     const started = Date.now();
     for (let tries = 0; ; tries++) {
-      if (tries) await sleep(this.pollMs);
+      if (tries) await sleep(tries <= 2 && this.pollMs === 1_000 ? 350 : this.pollMs);
       let r: Receipt | null = null;
       try {
         // A read that hangs (a stalled connection) is asked again rather than waited on.

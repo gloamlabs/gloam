@@ -253,6 +253,19 @@ clock = 0;
 st = await sol.waitForSolanaTx({ signature: sigOf(4), blockhash: BLOCKHASH, timeoutMs: 30_000 }, fast);
 ok(st.state === "pending" && clock <= 30_000, "a wait ends at its deadline, pending");
 clock = 0;
+const early = await sol.waitForSolanaTx({ signature: sigOf(3), blockhash: BLOCKHASH, timeoutMs: 3_000 }, {
+  ...fast, sleep: async (ms) => {
+    clock += ms;
+    chain.statuses.set(sigOf(3), { slot: 44, err: null, confirmationStatus: "confirmed" });
+  }
+});
+ok(early.state === "landed" && clock === 400, "processed waits for confirmation on an early recheck");
+chain.validBlockhash = false;
+clock = 0;
+const expired = await sol.waitForSolanaTx({ signature: sigOf(5), blockhash: BLOCKHASH, timeoutMs: 10_000 }, fast);
+ok(expired.state === "dropped" && clock >= 4_000, "expiry still needs three spaced negative reads");
+chain.validBlockhash = true;
+clock = 0;
 let polls = 0;
 const flipping = { ...fast, fetch: async (u, i) => (++polls === 6 ? ((chain.validBlockhash = false), fakeFetch(u, i)) : fakeFetch(u, i)) };
 st = await sol.waitForSolanaTx({ signature: sigOf(5), blockhash: BLOCKHASH, timeoutMs: 120_000 }, flipping);

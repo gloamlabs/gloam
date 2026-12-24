@@ -1756,8 +1756,14 @@ async function submitSpend(
   let keep = false;
   try {
     // an earlier send of this spend that may still land is never sent again, however old the lock
-    await assertEarlierSendSettled(net, key);
-    if (plainSpend) await assertSpendMayRetry(nullifier);
+    // Independent store lookups under the same spend lock. Settle both
+    // before releasing it, and preserve the earlier-send error priority.
+    const [previous, retry] = await Promise.allSettled([
+      assertEarlierSendSettled(net, key),
+      plainSpend ? assertSpendMayRetry(nullifier) : undefined,
+    ]);
+    if (previous.status === "rejected") throw previous.reason;
+    if (retry.status === "rejected") throw retry.reason;
     if (precheck) await precheck();
     else if (call.kind === "transfer" || call.kind === "unshield") {
       // On Base Sepolia the fork fetches each new storage slot serially
