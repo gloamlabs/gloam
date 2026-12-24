@@ -150,7 +150,7 @@ export async function waitForForeground() {
   if (AppState.currentState !== 'active') throw Error('Wallet locked');
 }
 
-async function biometric(c: Channel, details: Readonly<Request>) {
+async function biometric(c: Channel, details: Readonly<Request>, prepareLocal?: () => void) {
   c.check();
   const [hardware, enrolled] = await Promise.all([
     LocalAuthentication.hasHardwareAsync(),
@@ -174,20 +174,28 @@ async function biometric(c: Channel, details: Readonly<Request>) {
     }),
   );
 
-  await waitForForeground();
+  // Subscribe before doing any local work. Never transmit, unlock the
+  // journal or complete approval until the actual foreground event.
+  const resumed = waitForForeground();
+  if (result.success && AppState.currentState === 'inactive') {
+    try { prepareLocal?.(); } catch { /* the normal path seals on demand */ }
+  }
+  await resumed;
   c.check();
   return result.success;
 }
 
 // Only a new spending grant may construct this adapter. Keep native backing
 // stores out of preview, view-only and ordinary wallet namespaces.
-export function openNativeTestWallet(c: Channel, ports: Omit<NativePorts, 'confirm' | 'keys' | 'blobs'>) {
+export function openNativeTestWallet(c: Channel, ports: Omit<NativePorts, 'confirm' | 'keys' | 'blobs'> & {
+  sealTransfer?: (body: Record<string, unknown>) => void;
+}) {
   const keys = createNativeKeyStore('gloam.testnet.native.journal.' + c.id);
   const payments = nativePayments(c, {
     ...ports,
     keys,
     blobs: asyncStorage(),
-    confirm: (details) => biometric(c, details),
+    confirm: (details, transfer) => biometric(c, details, transfer ? () => ports.sealTransfer?.(transfer) : undefined),
   });
   function follow(apply: Parameters<typeof watchMirror>[3], failed: () => void) {
     return inForeground(() => watchMirror(c, ports, payments.localEvents, apply, failed));

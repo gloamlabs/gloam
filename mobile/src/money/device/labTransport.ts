@@ -44,9 +44,31 @@ export function labTransport(setup: Setup, active: () => boolean) {
   function check() {
     if (!active() || Date.now() >= setup.expires) throw Error('Test session locked or expired');
   }
+  // A single local QA envelope can be sealed while iOS dismisses Face ID.
+  // This is CPU-only. No transport, persistent writes, or approval capability.
+  let prepared: { arg: string; packet: Packet; at: number } | undefined;
+  function clearPrepared() { prepared = undefined; }
+  function sealTransfer(arg: Record<string, unknown>) {
+    check();
+    if (arg.action !== 'transfer') return;
+    const at = Date.now();
+    const packet = pack(setup.key, 'wallet-lab/request', { op: 'relay', arg, at });
+    prepared = { arg: JSON.stringify(arg), packet, at };
+  }
+  function takePacket(op: string, arg: unknown) {
+    const at = Date.now();
+    if (op === 'relay' && prepared) {
+      const saved = prepared;
+      clearPrepared();
+      // The authoritative body comes from the authenticated journal after
+      // approval. Only an exact match may consume this single-use envelope.
+      if (at >= saved.at && at - saved.at < 10_000 && saved.arg === JSON.stringify(arg)) return saved.packet;
+    }
+    return pack(setup.key, 'wallet-lab/request', { op, arg, at });
+  }
   async function call<T>(op: string, arg: unknown): Promise<T> {
     check();
-    const packet = pack(setup.key, 'wallet-lab/request', { op, arg, at: Date.now() });
+    const packet = takePacket(op, arg);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), op === 'relay' ? 120000 : 25000);
     try {
@@ -72,5 +94,5 @@ export function labTransport(setup: Setup, active: () => boolean) {
     }
   }
   const server: BackupServer = { get: (id) => call('get', id), put: (body) => call('put', body) };
-  return { call, server, enroll: (device: string) => call<SignedPair>('enroll', device) };
+  return { call, server, sealTransfer, clearPrepared, enroll: (device: string) => call<SignedPair>('enroll', device) };
 }

@@ -139,6 +139,7 @@ export async function openLab(active: () => boolean) {
     const wallet = openNativeTestWallet(c, {
       ...reader,
       engine: prover,
+      sealTransfer: transport.sealTransfer,
       relay: { post: (body) => transport.call('relay', body) },
     });
     let preview: { order: Review; draft: ReturnType<typeof wallet.prepare> } | undefined;
@@ -175,7 +176,7 @@ export async function openLab(active: () => boolean) {
         if (!order.runId) preview = { order, draft: wallet.prepare(order.recipient, order.units) };
       },
       discard,
-      close: () => { discard(); c.close(); },
+      close: () => { discard(); transport.clearPrepared(); c.close(); },
       pay: async ({ units, recipient, runId }: Review) => {
         c.check();
         if (runId) {
@@ -190,7 +191,7 @@ export async function openLab(active: () => boolean) {
           ready?.draft.cancel();
           throw Error('Review the payment again');
         }
-        const paid = runId ? await wallet.resume(runId) : await ready!.draft.confirm();
+        const paid = await (runId ? wallet.resume(runId) : ready!.draft.confirm()).finally(transport.clearPrepared);
         if (paid.landed !== paid.count) throw Error('Review saved payment');
         void status(runId ? 'restored' : 'confirmed');
         return paid;

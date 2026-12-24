@@ -16,7 +16,7 @@ export type NativePorts = VaultReader & {
   relay: RelayServer;
   keys: KeyStore;
   blobs: BlobStore;
-  confirm: (details: Readonly<Request>) => Promise<boolean>;
+  confirm: (details: Readonly<Request>, transfer?: Record<string, unknown>) => Promise<boolean>;
 };
 
 // Use distinct encrypted journals even when two private wallets share
@@ -57,15 +57,17 @@ export function nativePayments(c: Channel, ports: NativePorts) {
     requestId(details);
     return details;
   }
-  async function approve(details: Readonly<Request>) {
+  async function approve(details: Readonly<Request>, transfer?: Record<string, unknown>) {
     c.check();
     requestId(details);
-    if (!(await ports.confirm(details))) throw Error('Payment cancelled');
+    if (!(await ports.confirm(details, transfer))) throw Error('Payment cancelled');
     c.check();
     requestId(details);
   }
   async function run(id: string, details: Readonly<Request>) {
-    const record = (await journal.list()).find((r) => r.id === id);
+    const [records] = await Promise.all([journal.list(), checkVault(c, ports)]);
+    c.check();
+    const record = records.find((r) => r.id === id);
     if (
       !record ||
       record.cancelled ||
@@ -77,7 +79,6 @@ export function nativePayments(c: Channel, ports: NativePorts) {
       record.asset.toLowerCase() !== usdc
     )
       throw Error('Wrong saved payment');
-    await checkVault(c, ports);
     const relay: RelayServer = {
       post: async (body) => {
         await checkVault(c, ports);
@@ -135,8 +136,23 @@ export function nativePayments(c: Channel, ports: NativePorts) {
     const decision = new Promise<boolean>(resolve => { decide = resolve; });
     let approved = false;
     let used = false;
+    // Memoize only deterministic derivation within this one review. A new
+    // mirror, block, inclusion, spent and reorg check still follow approval.
+    const openings = new Map<string, ReturnType<VaultReader['openNote']>>();
+    const reader: VaultReader = {
+      net: ports.net, client: ports.client,
+      openNote: (secret, amount, asset) => {
+        const key = JSON.stringify([secret, amount.toString(), asset]);
+        let opened = openings.get(key);
+        if (!opened) {
+          opened = ports.openNote(secret, amount, asset);
+          openings.set(key, opened);
+        }
+        return opened;
+      },
+    };
     const planned = (async () => {
-      const { notes } = await readMirror(c, ports);
+      const { notes } = await readMirror(c, reader);
       const { net, client, engine } = ports;
       // readMirror already checked commitment and spent state at a pinned
       // block. Only that snapshot may supply inputs for this one plan.
@@ -167,7 +183,7 @@ export function nativePayments(c: Channel, ports: NativePorts) {
           if (!parts.length || parts.some(p => p.payee.tag !== recipient || !available.has(p.spends.id)) ||
               parts.reduce((sum, p) => sum + p.amountWei, 0n) !== BigInt(units))
             throw Error('Review the payment again');
-          await approve(details);
+          await approve(details, parts[0].proof.relay);
           approved = true;
         },
       });
@@ -204,7 +220,7 @@ export function nativePayments(c: Channel, ports: NativePorts) {
       const { plan } = result;
       c.check();
       requestId(details);
-      const current = await readMirror(c, ports);
+      const current = await readMirror(c, reader);
       if (!plan.parts.every((p) => current.notes.some((n) => n.id === p.spends.id)))
         throw Error('Balance changed');
       const id = await c.withMirror((keys, backup) =>

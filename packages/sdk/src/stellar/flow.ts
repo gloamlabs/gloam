@@ -54,6 +54,16 @@ export type Intent = { kind: "shield"; symbol: SymbolName; amount: bigint } |
   { kind: "arrange"; symbol: SymbolName; amount: bigint; inputs: 1 | 2 } |
   /** Up to 25 people from one note, all paid by the same transaction or none of them. `amount`: their total. */
   { kind: "payroll"; symbol: SymbolName; amount: bigint; people: readonly { tag: string; amount: bigint }[] };
+/** A hint for loading pinned public files while checking history. The actual proof job always selects its own circuit. */
+export function circuitForIntent(intent: Intent) {
+  switch (intent.kind) {
+    case "shield": return "shield";
+    case "cash": return "unshield";
+    case "payroll": return "payroll";
+    case "send": case "arrange": return intent.inputs === 2 ? "transfer2" : "transfer";
+    default: return "transfer";
+  }
+}
 export type Request = {
   keys: Keys; intent: Intent; signal: AbortSignal; prove: RunProof;
   /** The public wallet a private account (keys.address null) is adding from. */

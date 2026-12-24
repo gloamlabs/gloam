@@ -9,7 +9,7 @@ import { testDevices } from './device-test-kit.mts';
 import { activity, eventId, type Event } from '../src/money/device/activity';
 import { channel } from '../src/money/device/channel';
 import { chainId, pool, usdc } from '../src/money/device/approval';
-import { pack, unpack } from '../src/money/device/labTransport';
+import { labTransport, pack, unpack, type Packet } from '../src/money/device/labTransport';
 
 const dir = mkdtempSync(join(tmpdir(), 'wallet-db-'));
 const db = join(dir, 'records');
@@ -103,4 +103,53 @@ try {
 } finally {
   box.close();
   rmSync(dir, { recursive: true, force: true });
+}
+
+
+// The inactive Face ID interval may prepare bytes in memory. It must not
+// contact the host, change the approved body, reuse an IV, or outlive a lock.
+{
+  const key = randomBytes(32).toString('hex');
+  const clock = Date.now;
+  let now = clock(), unlocked = true;
+  const savedFetch = globalThis.fetch;
+  const received: { arg: unknown; at: number; iv: string }[] = [];
+  const lab = labTransport({
+    host: 'http://127.0.0.1:3333', key, owner: '', address: '', recipient: '', expires: now + 90_000,
+  }, () => unlocked);
+  try {
+    Date.now = () => now;
+    globalThis.fetch = async (_, init) => {
+      const pkt = JSON.parse(String(init?.body)) as Packet;
+      const value = unpack<{ arg: unknown; at: number }>(key, 'wallet-lab/request', pkt);
+      received.push({ ...value, iv: pkt.iv });
+      return Response.json(pack(key, 'wallet-lab/reply/' + pkt.iv, { ok: true, value: null }));
+    };
+    const body = { action: 'transfer', proof: '0x' + 'ab'.repeat(150_000) };
+    lab.sealTransfer(body);
+    assert.equal(received.length, 0);
+    now += 2200;
+    await lab.call('relay', { ...body });
+    assert.equal(received[0].at, now - 2200);
+    await lab.call('relay', body);
+    assert.equal(received[1].at, now);
+    assert.notEqual(received[0].iv, received[1].iv);
+    lab.sealTransfer(body);
+    now++;
+    await lab.call('relay', { ...body, proof: '0x12' });
+    assert.deepEqual(received[2].arg, { action: 'transfer', proof: '0x12' });
+    lab.sealTransfer(body);
+    now += 11_000;
+    await lab.call('relay', body);
+    assert.equal(received[3].at, now);
+    lab.sealTransfer(body);
+    unlocked = false;
+    await assert.rejects(lab.call('relay', body), /locked/);
+    assert.equal(received.length, 4);
+    lab.clearPrepared();
+  } finally {
+    globalThis.fetch = savedFetch;
+    Date.now = clock;
+  }
+  console.log('QA envelope checks passed: no early send, exact match, single use, expiry and lock.');
 }

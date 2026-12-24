@@ -420,3 +420,17 @@ test("the vaults are distinct, the current one first, and a new backup opens the
   assert.equal(keys.vault, vault);
   assert.equal(keys.legacy, false);
 });
+
+test("Stellar confirmation sees an early receipt without resubmitting or shortening recovery", async () => {
+  for (const ready of [2, 0]) {
+    let sends = 0, reads = 0, elapsed = 0;
+    const confirmation = confirmOnce("local", "transfer", new AbortController().signal,
+      async () => { sends++; return { hash: "local", status: "PENDING" }; },
+      async hash => ({ txHash: hash, status: ++reads === ready ? "SUCCESS" : "NOT_FOUND" }),
+      async ms => { elapsed += ms; });
+    if (ready) assert.equal(await confirmation, "local");
+    else await assert.rejects(confirmation, /Outcome unknown/);
+    assert.equal(sends, 1);
+    assert.equal(elapsed, ready ? 500 : 90_000);
+  }
+});

@@ -13,9 +13,9 @@
  */
 import { ChainRejected } from '../../../app/src/lib/stellarPrivate/confirmation';
 import { currentVault, type StellarVault } from '../../../app/src/lib/stellarPrivate/deployment';
-import { canReceive, cashOutFee, cashOutFeeBps, execute, statement, type Intent } from '../../../app/src/lib/stellarPrivate/flow';
+import { canReceive, circuitForIntent, cashOutFee, cashOutFeeBps, execute, statement, type Intent } from '../../../app/src/lib/stellarPrivate/flow';
 import { openAccount, recipient, type Keys } from '../../../app/src/lib/stellarPrivate/keys';
-import { makeMove, movesBefore, type Move } from '../../../app/src/lib/stellarPrivate/moves';
+import { makeMove, type Move } from '../../../app/src/lib/stellarPrivate/moves';
 import { MAX_LINES, MAX_LINE_AMOUNT } from '../../../app/src/lib/stellarPrivate/payrollMessage';
 import type { Circuit } from '../../../app/src/lib/stellarPrivate/pins';
 import { loadFiles, proveLocal } from '../../../app/src/lib/stellarPrivate/proofEngine';
@@ -81,6 +81,9 @@ function filesFor(circuit: Circuit) {
  * have gone out: it is marked, and the page words it so (./unsure.ts).
  */
 async function run(a: Account, intent: Intent): Promise<string | null> {
+  // Overlap fetching verified public files with the live history read.
+  // filesFor evicts failed fetches and the actual job selects its own circuit.
+  void filesFor(circuitForIntent(intent));
   let handed = false;
   try {
     return await execute(
@@ -108,8 +111,8 @@ async function run(a: Account, intent: Intent): Promise<string | null> {
 
 async function move(a: Account, m: Move) {
   const read = async () => (await statement(a.keys)).notes;
-  const before = movesBefore(await read(), a.asset, m.amount, m.kind);
-  if (before === null) throw new Error("That's more than your private balance. A payment still waiting has to be accepted first.");
+  // makeMove already reads and checks the current balance before its first
+  // step. Keep its re-reads after joins and execute's final vault check.
   const hash = await makeMove({ symbol: SYMBOL, asset: a.asset, read, run: (intent) => run(a, intent) }, m);
   return sent(a, hash);
 }

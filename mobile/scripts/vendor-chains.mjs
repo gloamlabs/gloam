@@ -42,18 +42,19 @@ const pureX25519 = {
  * The SDK's guarded relayed send (build, sign, hand to Gloam's relay, wait,
  * resend one that dropped), exported for the page. The SDK only pays addresses
  * in the registry with it; a claim link's one-time account has no record there
- * and is paid by its shielded address, as gloam.trade pays one. Nothing in the
- * SDK changes but the export.
+ * and is paid by its shielded address, as gloam.trade pays one. Use the repository's
+ * two SDK entry points for receipt pacing. Keep resolving their imports
+ * from the phone's pinned SDK package.
  */
 let relayedExported = false;
 const relayedSend = {
   name: 'sdk-relayed-send',
   setup(b) {
-    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]solana\.js$/ }, (args) => {
-      const src = readFileSync(args.path, 'utf8');
-      if (!src.includes('async function relayed(account, input, what, build)')) throw new Error('vendor-chains: @gloamtrade/sdk changed its relayed send; check the Solana claim links');
+    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]solana\.js$/ }, () => {
+      const src = readFileSync(join(root, '../packages/sdk/src/solana.ts'), 'utf8');
+      if (!src.includes('async function relayed(')) throw new Error('vendor-chains: @gloamtrade/sdk changed its relayed send; check the Solana claim links');
       relayedExported = true;
-      return { contents: `${src}\nexport { relayed as solanaRelayedSend };\n`, loader: 'js' };
+      return { contents: `${src}\nexport { relayed as solanaRelayedSend };\n`, loader: 'ts' };
     });
   },
 };
@@ -62,19 +63,19 @@ const relayedSend = {
  * The SDK's own steps of a Starknet cash out (its relay check, notes, proof and
  * wait), exported for the page. The SDK sends a proven cash out to the plain
  * relay; one to another network goes to the relay with the burn that follows it
- * (scripts/chains/cctpOut.ts). Nothing in the SDK changes but the export.
+ * (scripts/chains/cctpOut.ts).
  */
 const STARKNET_STEPS = ['wired', 'live', 'checkRelay', 'needOpen', 'needPrivate', 'settleSpend', 'execOpts', 'confirm'];
 let starknetExported = false;
 const starknetSteps = {
   name: 'sdk-starknet-steps',
   setup(b) {
-    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]starknet\.js$/ }, (args) => {
-      const src = readFileSync(args.path, 'utf8');
+    b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]starknet\.js$/ }, () => {
+      const src = readFileSync(join(root, '../packages/sdk/src/starknet.ts'), 'utf8');
       const gone = STARKNET_STEPS.filter((f) => !new RegExp(`^(async )?function ${f}\\(`, 'm').test(src));
       if (gone.length) throw new Error(`vendor-chains: @gloamtrade/sdk changed its Starknet steps (${gone.join(', ')}); check the cash out to other networks`);
       starknetExported = true;
-      return { contents: `${src}\nexport const starknetSteps = { ${STARKNET_STEPS.join(', ')} };\n`, loader: 'js' };
+      return { contents: `${src}\nexport const starknetSteps = { ${STARKNET_STEPS.join(', ')} };\n`, loader: 'ts' };
     });
   },
 };
