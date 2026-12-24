@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.19.0 (24 December 2026)
+
+Built with `@gloamtrade/sdk` 0.18.0.
 
 **Solana: `@heliuslabs/spr` 0.10.1-alpha** (was 0.9.0-alpha). The Solana tools work as before.
 
