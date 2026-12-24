@@ -1,9 +1,8 @@
 /**
  * The chains engine: Gloam's private accounts on Solana (Helius Privacy Rings)
  * and Starknet (StarkWare's privacy pool), run inside a hidden WebView
- * (src/money/chains) because both need what Hermes lacks: WebAssembly (the
- * Poseidon hasher), WebCrypto (HPKE to the prover, OHTTP discovery) and
- * streaming fetch. Bundled by scripts/vendor-chains.mjs into one script; never
+ * (src/money/chains) because both need what Hermes lacks: WebCrypto (HPKE to the
+ * prover, OHTTP discovery) and streaming fetch. Bundled by scripts/vendor-chains.mjs into one script; never
  * part of the app's own JavaScript bundle.
  *
  * The page lives under gloam.trade's origin, so the SDKs call Gloam's own routes

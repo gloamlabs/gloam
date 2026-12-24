@@ -16,10 +16,10 @@ const root = join(here, '..');
 const version = (name) => JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
 
 /**
- * gloam.trade's patch to @heliuslabs/spr (patches/@heliuslabs__spr@0.9.0-alpha.patch
- * on main): the TEE prover's HPKE key exchange uses the pure-JS X25519 KEM, the
+ * gloam.trade's patch to @heliuslabs/spr (patches/@heliuslabs__spr@0.10.1-alpha.patch
+ * on main): the TEE prover's v1 key exchange uses the pure-JS X25519 KEM, the
  * same DHKEM(X25519, HKDF-SHA256) on the wire, because WebCrypto X25519 is
- * missing before Safari 17.
+ * missing before Safari 17. Its v2 exchange (X-Wing) is pure JS already.
  */
 let patched = false;
 const pureX25519 = {
@@ -27,7 +27,7 @@ const pureX25519 = {
   setup(b) {
     b.onLoad({ filter: /@heliuslabs[\\/]spr[\\/]dist[\\/]client[\\/]prover[\\/]tee[\\/]encryption\.js$/ }, (args) => {
       const src = readFileSync(args.path, 'utf8');
-      const from = 'import { Aes256Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256 } from "@hpke/core";';
+      const from = 'import { Aes256Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256, } from "@hpke/core";';
       if (!src.includes(from)) throw new Error('vendor-chains: @heliuslabs/spr changed; check the X25519 patch');
       patched = true;
       return {
@@ -90,19 +90,15 @@ const out = await build({
   legalComments: 'none',
   write: false,
   conditions: ['browser', 'import'],
-  // import.meta.url only names the hasher's WebAssembly file, which comes inlined instead.
   define: {
     'process.env.NODE_ENV': '"production"',
     // The web's Stellar files read their switches from the environment. Here the phone decides (stellar.open), so every one is off.
     'process.env': '{}',
     global: 'globalThis',
-    'import.meta.url': '"https://www.gloam.trade/"',
   },
   // The web app's own files (app/src/lib, scripts/chains/stellar.ts) have no node_modules beside them here: their packages are the phone's.
   nodePaths: [join(root, 'node_modules')],
   plugins: [pureX25519, relayedSend, starknetSteps],
-  alias: { '@lightprotocol/hasher.rs': join(here, 'chains', 'hasher.mjs') },
-  loader: { '.wasm': 'binary' },
   logLevel: 'warning',
 });
 if (!patched) throw new Error('vendor-chains: the X25519 patch found nothing to change in @heliuslabs/spr');
