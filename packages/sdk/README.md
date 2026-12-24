@@ -323,7 +323,7 @@ await cashOutStellar(account, { to: "G...", amount: 10_000_000n, maxFeeBps: 50 }
 | `acceptStellarPayments(account, { ids? })` | Make received payments yours, one after the other. A payment its sender took back is reported on its own row | That a private payment happened |
 | `payStellarPrivately(account, { to, amount })` | Pay a Gloam private address | That a private payment happened |
 | `payStellarTeam(account, { payments })` | Pay 1 to 25 people in one transaction, all or none | That a payroll happened, and about how many it paid |
-| `cashOutStellar(account, { to, amount, maxFeeBps? })` | Cash out to a public Stellar account, checked first that it is open and takes the asset | The destination and the amount |
+| `cashOutStellar(account, { to, amount, maxFeeBps? })` | Cash out to a public Stellar account, checked first that it is open, takes the asset and needs no memo | The destination and the amount |
 | `stellarRelayStatus()`, `stellarCashOutFee(account)`, `isStellarPrivateAddress(to)`, `closeStellarAccount(account)` | The relay's state, the vault's fee, whether an address is whole, dropping keys | |
 
 - **Errors** are `StellarError`s with a `code`. `maybeSent: true` means money may have moved: read the balance before trying again. Otherwise nobody was paid. `StellarOffError` means Stellar is off for that network.
@@ -1026,7 +1026,7 @@ agentSigningAllowlist({ chainId?, assets? }): AgentSigningEntry[]
 GLOAM_VAULT_AGENT_ABI, PAY_MEMO_ABI, RECEIPT_LEAF_DOMAIN, cleanReceiptLabel
 ```
 
-### Proof text for gloam.trade/verify
+### Proof text for gloam.trade/verify (new in 0.18.0)
 
 ```ts
 encodeProof(proof): string                                     // gloamfunds1: / gloampay1: / gloamroll1: / gloambal1: + base64 JSON
