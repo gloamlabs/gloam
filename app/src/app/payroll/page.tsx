@@ -11,7 +11,7 @@ import { FlowField } from "@/components/ui/FlowField";
 import { SealedField } from "@/components/ui/SealedField";
 import { XrayForm } from "@/components/xray/XrayForm";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { vaultNetworkNames } from "@/lib/stellarLive";
 import { getNetwork } from "@/lib/networks";
 import { PAYROLL_MAX_ROWS } from "@/lib/payroll";
 import { PQ_MAINNET } from "@/lib/proofSystemCopy";
@@ -200,7 +200,7 @@ export default function PayrollPage() {
             <div>
               <h2 className="t-display-l max-w-[16ch]">Keep the next payday private</h2>
               <p className="mt-5 max-w-[52ch] text-[15px] leading-relaxed text-mute">
-                Live on {liveMainnetNames()}. Some assets have deposit limits, shown before you sign.
+                Live on {vaultNetworkNames()}. Some assets have deposit limits, shown before you sign.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-6 gap-y-3">

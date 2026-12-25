@@ -14,6 +14,8 @@ import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { FINAL_KEY_TESTNET_NAMES, MAINNET_PROOFS_SENTENCE, agree, OLD_VAULTS_SENTENCE, PQ_MAINNET, PQ_TESTNET_NAMES } from "@/lib/proofSystemCopy";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "./starknet/starknetDocs";
 
 /** The mainnets with a pool in, as words: "Robinhood Chain and Tempo" until Base and Ethereum are in. */
@@ -61,6 +63,12 @@ export default function DocsOverviewPage() {
           Gloam is on <strong>{STARKNET_DOCS_NAME}</strong> too, through
           Starknet&apos;s own privacy pool. {STARKNET_DOCS_NOTE} See{" "}
           <Link href="/docs/starknet">{STARKNET_DOCS_NAME}</Link>.
+        </p>
+      )}
+      {STELLAR_LIVE && (
+        <p>
+          Gloam is on <strong>Stellar</strong> too, with its own vault there. {STELLAR_PRIVACY_NOTE} See{" "}
+          <Link href="/docs/stellar">Stellar</Link>.
         </p>
       )}
       <p>
@@ -160,6 +168,13 @@ export default function DocsOverviewPage() {
             send claim links and payment requests, and cash out USDC. Over a channel already open a payment
             hides both sides and the amount; the first payment to someone shows their
             private account
+          </li>
+        )}
+        {STELLAR_LIVE && (
+          <li>
+            <Link href="/docs/stellar">Stellar</Link>: add, pay, run payroll for up to 25 people in one transaction, send
+            claim links and payment requests, prove, and cash out USDC, with both sides and the amount of each payment
+            hidden
           </li>
         )}
         <li>Cash out to any wallet, with a real proof made in your browser</li>

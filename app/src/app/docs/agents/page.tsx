@@ -7,6 +7,8 @@ import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STELLAR_LIVE, STELLAR_MCP_FROM } from "@/lib/stellarLive";
 import { MAINNET_PROOFS_SENTENCE, OLD_VAULTS_SENTENCE, PQ_MAINNET } from "@/lib/proofSystemCopy";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
@@ -490,6 +492,18 @@ const hash = await wallet.writeContract({
             limits name the network <code>starknet-mainnet</code>, and a payment
             or cash out counts its amount and Gloam&apos;s fee. {STARKNET_DOCS_NOTE}{" "}
             See <Link href="/docs/starknet#mcp">{STARKNET_DOCS_NAME}</Link>.
+          </p>
+        </>
+      )}
+      {STELLAR_LIVE && (
+        <>
+          <h3 id="stellar">On Stellar</h3>
+          <p>
+            From {STELLAR_MCP_FROM} the server has <code>gloam_stellar_*</code> tools: info, balance, accept, pay, pay a
+            team and cash out. The agent&apos;s key (<code>GLOAM_AGENT_PRIVATE_KEY</code>) opens the same private Stellar
+            account the app opens for that wallet, and the agent never needs XLM. Spending limits name the network{" "}
+            <code>stellar-mainnet</code>, and a team is checked person by person. {STELLAR_PRIVACY_NOTE} See{" "}
+            <Link href="/docs/stellar#agents">Stellar</Link>.
           </p>
         </>
       )}

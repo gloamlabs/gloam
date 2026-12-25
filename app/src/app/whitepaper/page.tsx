@@ -7,11 +7,13 @@ import { Footer } from "@/components/Footer";
 import { FlowDiagram, PoolPicture } from "@/components/docs/FlowDiagram";
 import { Columns, Note, Pull, Section, Sub, Terms, type WpSection } from "@/components/whitepaper/WhitepaperParts";
 import { WhitepaperToc } from "@/components/whitepaper/WhitepaperToc";
-import { MAINNET_CHAINS as LIVE_CHAINS, joinNames, liveMainnetNames, liveMainnetsSinceText, mainnetChainPool, mainnetPool } from "@/lib/mainnet";
+import { MAINNET_CHAINS as LIVE_CHAINS, joinNames, liveMainnetsSinceText, mainnetChainPool, mainnetPool } from "@/lib/mainnet";
 import { ELYSIUM } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STELLAR_LIVE, vaultNetworkNames } from "@/lib/stellarLive";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "@/app/docs/starknet/starknetDocs";
 import { PQ_EVERY_MAINNET, PQ_MAINNET, PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
 
@@ -36,10 +38,10 @@ const POOL_SINCE = [
   ...(SOLANA_RINGS_ENABLED ? [`${SOLANA_NAME} since 23 November 2026`] : []),
   ...(STARKNET_ENABLED ? [`${STARKNET_DOCS_NAME} since 1 December 2026`] : []),
 ];
-/** Every network Gloam runs on, as words: the mainnets with a Gloam vault, then Solana and Starknet while each is on. */
+/** Every network Gloam runs on, as words: the mainnets with a Gloam vault, Stellar's too while it is on, then Solana and Starknet while each is on. */
 const ALL_NETWORKS = POOL_NETWORKS.length
-  ? joinNames([...LIVE_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name), ...POOL_NETWORKS])
-  : liveMainnetNames();
+  ? joinNames([...LIVE_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name), ...(STELLAR_LIVE ? ["Stellar"] : []), ...POOL_NETWORKS])
+  : vaultNetworkNames();
 /** "each network's own privacy pool" for both, "the network's" for one. */
 const POOL_WHOSE = POOL_NETWORKS.length > 1 ? "each network's" : "the network's";
 
@@ -122,7 +124,7 @@ export default function WhitepaperPage() {
               <p>
                 Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is
                 public. Gloam makes them private and lets the payer prove exactly what someone needs to see. It is a
-                self-custodial vault on {liveMainnetNames()}, where stablecoins, and stock tokens on Robinhood Chain, are
+                self-custodial vault on {vaultNetworkNames()}, where stablecoins, and stock tokens on Robinhood Chain, are
                 held, paid and proven without a public balance sheet.
                 {POOL_NETWORKS.length
                   ? ` On ${joinNames(POOL_NETWORKS)}, Gloam runs on ${POOL_WHOSE} own privacy pool instead, and that pool's prover makes the proof.`
@@ -302,6 +304,16 @@ export default function WhitepaperPage() {
                 lowering limits or closing deposits is immediate. The Gloam Owner Safe, 2 of 3, runs the guards
                 {ELYSIUM ? " (on Elysium, the owner wallet)" : ""}.
               </p>
+              {STELLAR_LIVE && (
+                <>
+                  <Sub>Stellar</Sub>
+                  <p>
+                    Here Gloam runs its own vault, written for Soroban, with hash-based proofs made on the owner&apos;s
+                    device and no trusted setup. {STELLAR_PRIVACY_NOTE} The owner is an account that needs two keys, and
+                    the same 3-day delay holds for raising a limit or the fee.
+                  </p>
+                </>
+              )}
               {SOLANA_RINGS_ENABLED && (
                 <>
                   <Sub>Solana</Sub>
@@ -530,7 +542,7 @@ export default function WhitepaperPage() {
                   {
                     k: "Live",
                     on: true,
-                    v: `${liveMainnetsSinceText()}, on the same vault ${PQ_MAINNET ? "design, with post-quantum proofs since 9 December 2026" : "and the final ceremony keys"}: private add, pay and cash out, the relay, payroll, proofs, private agent payments, ${swapsPausedForMove() ? "" : "private swaps, "}deposit limits, no admin withdraw and timelocked rules.${POOL_SINCE.length ? ` ${joinNames(POOL_SINCE)}, on ${POOL_WHOSE} own privacy pool: private add, pay, payroll and cash out.` : ""}`,
+                    v: `${liveMainnetsSinceText()}, on the same vault ${PQ_MAINNET ? "design, with post-quantum proofs since 9 December 2026" : "and the final ceremony keys"}: private add, pay and cash out, the relay, payroll, proofs, private agent payments, ${swapsPausedForMove() ? "" : "private swaps, "}deposit limits, no admin withdraw and timelocked rules.${POOL_SINCE.length ? ` ${joinNames(POOL_SINCE)}, on ${POOL_WHOSE} own privacy pool: private add, pay, payroll and cash out.` : ""}${STELLAR_LIVE ? " Stellar, on Gloam's own vault there: private add, pay, payroll, proofs and cash out." : ""}`,
                   },
                   {
                     k: "Done",

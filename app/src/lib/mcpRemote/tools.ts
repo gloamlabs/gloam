@@ -16,7 +16,7 @@ import { parseUnits, type Address } from "viem";
 import { liveSwapMainnets, pqSwapsLiveAnywhere, swapRouterFor, vaultSwapRouter } from "@/lib/vaultSwap";
 import { SWAP_PUBLIC_LINE, SWAP_QUOTE_PER_MINUTE, SwapQuoteError, quoteSwapServer, type SwapQuote } from "@/lib/swapQuote";
 import { delistedMessage, knownTokens, shieldTokensFor } from "@/lib/tokens";
-import { SDK_VERSION, STARKNET_FEES, STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE, redactRpcUrl } from "@gloamtrade/sdk";
+import { SDK_VERSION, STARKNET_FEES, STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE, STELLAR_ASSETS, STELLAR_PRIVACY, STELLAR_PRIVACY_NOTE, redactRpcUrl } from "@gloamtrade/sdk";
 import { formatGwei, maxGasPriceWei } from "@/lib/relay/gasCeiling";
 import { fetchOnchainMetrics } from "@/lib/onchainMetrics";
 import {
@@ -40,6 +40,7 @@ import { HUNT_INPUT_MAX, countHuntStep, huntEnabled, huntMcpArg, huntMcpPiecesAr
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE, STELLAR_MCP_FROM, STELLAR_SDK_FROM, STELLAR_VAULT } from "@/lib/stellarLive";
 
 /** "Starknet" (or its testnet or devnet), as the app names it. */
 const STARKNET_NAME = STARKNET_NETWORK === "mainnet" ? "Starknet" : STARKNET_NETWORK === "sepolia" ? "Starknet Sepolia" : "Starknet devnet";
@@ -266,7 +267,8 @@ export const TOOLS: Tool[] = [
       ? `The networks Gloam runs on, mainnets first, with each vault (pool) address, ${LIVE_SWAPS ? `the private swap routers (${LIVE_SWAPS} mainnet), ` : ""}the assets you can deposit (on mainnet: ${MAINNET_DEPOSITS_TEXT}; on testnet: OUSD and PathUSD on Tempo, USDG and ETH on Robinhood Chain, and more on Base Sepolia and Ethereum Sepolia${ELYSIUM_TESTNET_ON ? ", and test USDC on Elysium testnet" : ""}), explorers, RPCs and the testnet faucets.`
       : "The networks Gloam runs on, with each vault (pool) address, the assets you can deposit (OUSD and PathUSD on Tempo, USDG and ETH on Robinhood Chain), explorers, RPCs and faucets.") +
       (SOLANA_RINGS_ENABLED ? ` With no network given, also Gloam on ${SOLANA_NAME} (Helius Privacy Rings: in the app, the SDK and the local MCP server), listed apart.` : "") +
-      (STARKNET_ENABLED ? ` With no network given, also Gloam on ${STARKNET_NAME} (Starknet's privacy pool: in the app, the SDK and the local MCP server), listed apart.` : ""),
+      (STARKNET_ENABLED ? ` With no network given, also Gloam on ${STARKNET_NAME} (Starknet's privacy pool: in the app, the SDK and the local MCP server), listed apart.` : "") +
+      (STELLAR_LIVE ? " With no network given, also Gloam on Stellar (Gloam's own vault there: in the app, the SDK and the local MCP server), listed apart." : ""),
     inputSchema: {
       type: "object",
       properties: { network: { ...NETWORK_PROP, description: `${NETWORK_PROP.description} ${LEAVE_OUT}` } },
@@ -424,6 +426,7 @@ function info(ctx: ToolContext) {
     whatIsPublic: WHAT_IS_PUBLIC,
     ...(SOLANA_RINGS_ENABLED ? { solana: solanaView(ctx.origin) } : {}),
     ...(STARKNET_ENABLED ? { starknet: starknetView(ctx.origin) } : {}),
+    ...(STELLAR_LIVE ? { stellar: stellarView(ctx.origin) } : {}),
     links: { ...appLinks(ctx.origin), github: "https://github.com/gloamlabs/gloam", email: "hello@gloam.trade" },
   };
 }
@@ -557,6 +560,26 @@ function starknetView(origin: string) {
   };
 }
 
+/**
+ * Gloam on Stellar, only while its mainnet is on (lib/stellarLive). Listed apart from the networks:
+ * its vault is Gloam's own, but Stellar has no chain id, and none of this server's other tools cover it.
+ */
+function stellarView(origin: string) {
+  return {
+    name: "Stellar",
+    how: "Gloam's own vault on Stellar, a Soroban contract that checks hash-based proofs made on the person's device.",
+    vault: STELLAR_VAULT?.contract,
+    privacy: STELLAR_PRIVACY_NOTE,
+    accept: STELLAR_PRIVACY.accept,
+    review: STELLAR_PRIVACY.review,
+    assets: STELLAR_ASSETS.mainnet.map((a) => ({ symbol: a.symbol, address: a.address, decimals: a.decimals })),
+    fees: "Private payments and payroll are free, and Gloam's relay pays the network fee. The vault keeps 0.5% of a cash out.",
+    app: `${origin}/app/vault (pick Stellar in the network menu)`,
+    docs: `${origin}/docs/stellar`,
+    agents: `The local MCP server (@gloamtrade/mcp ${STELLAR_MCP_FROM} or later, the gloam_stellar_* tools with GLOAM_AGENT_PRIVATE_KEY) and the SDK (@gloamtrade/sdk ${STELLAR_SDK_FROM} or later, @gloamtrade/sdk/stellar) open the same private account as the app from the same wallet, under spending limits. This server only lists it.`,
+  };
+}
+
 function networks(args: Args, ctx: ToolContext) {
   const only = optNetwork(args);
   const keys = only ? [only] : NETWORK_KEYS;
@@ -564,6 +587,7 @@ function networks(args: Args, ctx: ToolContext) {
     networks: keys.map((k) => networkView(k, ctx.origin)),
     ...(SOLANA_RINGS_ENABLED && !only ? { solana: solanaView(ctx.origin) } : {}),
     ...(STARKNET_ENABLED && !only ? { starknet: starknetView(ctx.origin) } : {}),
+    ...(STELLAR_LIVE && !only ? { stellar: stellarView(ctx.origin) } : {}),
     status: STATUS,
   };
 }

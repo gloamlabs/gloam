@@ -9,6 +9,8 @@ import { ARC } from "@/lib/arc";
 import { ARBITRUM } from "@/lib/arbitrum";
 import { CASH_OUT_FEE_BPS, CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE, STELLAR_TEAM_MAX } from "@gloamtrade/sdk";
+import { STELLAR_LIVE, STELLAR_SDK_FROM } from "@/lib/stellarLive";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
 const MAINNETS = liveMainnetNames();
@@ -199,6 +201,19 @@ npm install snarkjs   # optional peer, for Groth16 proofs`}</code>
             <code>StarknetFeeChangedError</code> and{" "}
             <code>StarknetInsufficientError</code>. See{" "}
             <Link href="/docs/starknet#sdk">{STARKNET_DOCS_NAME}</Link>.
+          </p>
+        </>
+      )}
+
+      {STELLAR_LIVE && (
+        <>
+          <h3 id="stellar">Stellar</h3>
+          <p>
+            From {STELLAR_SDK_FROM}, <code>@gloamtrade/sdk/stellar</code> opens the same private Stellar account the app
+            opens, and reads its balance, accepts payments, pays one person or a team of up to {STELLAR_TEAM_MAX} in one
+            transaction, and cashes out, through Gloam&apos;s relay. It needs <code>@stellar/stellar-sdk</code> next to
+            it. {STELLAR_PRIVACY_NOTE} Errors are <code>StellarError</code>, with a <code>code</code> and{" "}
+            <code>maybeSent</code>. See <Link href="/docs/stellar#agents">Stellar</Link>.
           </p>
         </>
       )}
