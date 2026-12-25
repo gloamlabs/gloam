@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 24, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 25, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -123,6 +123,19 @@ export default function PrivacyPage() {
         counted twice. Because these
         totals cannot say who did what, they run whether or not you accept the
         cookie banner. We keep the daily totals for about 13 months.
+      </p>
+      <p>
+        <strong>Visits from links we post.</strong>{" "}Some links we share end
+        in a short tag, such as <code>?c=x-payroll</code>, which says where we
+        posted the link and what it was about. Opening one adds 1 to that
+        tag&apos;s total for the day, and 1 more if the same visit goes on to
+        open the app. The request carries only the tag and which of the two it
+        is. Tags come from a short fixed list, so a tag cannot be made for one
+        person, and our server refuses any other. There is no cookie or ID,
+        nothing is kept in your browser, our server keeps no IP address or
+        browser details with it, and we do not tie it to your wallet or to
+        anything you do in the app. These totals run whether or not you accept
+        the cookie banner. We keep them for about 13 months.
       </p>
       <p>
         <strong>People counts.</strong>{" "}To know how many people use Gloam,

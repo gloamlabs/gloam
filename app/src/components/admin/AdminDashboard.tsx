@@ -18,6 +18,7 @@ import { agoMs, fmtAge, fmtWhen } from "./format";
 import { useSide } from "./side";
 import { Loading, Notice, Segmented } from "./ui";
 import { EventsTab } from "./tabs/Events";
+import { LinksTab } from "./tabs/Links";
 import { NamesTab } from "./tabs/Names";
 import { OverviewTab } from "./tabs/Overview";
 import { PartnersTab } from "./tabs/Partners";
@@ -42,7 +43,7 @@ function readEnv(): Env {
   }
 }
 
-const TABS: Tab[] = ["overview", "revenue", "relay", "users", "events", "partners", "testers", "updates", "names"];
+const TABS: Tab[] = ["overview", "revenue", "relay", "users", "events", "partners", "testers", "updates", "links", "names"];
 
 /** The section to open: ?tab= in the address, else the overview. */
 function readTab(): Tab {
@@ -77,6 +78,7 @@ function tabTitle(t: Tab, isMain: boolean): string {
     partners: "Partners",
     testers: "Testers",
     updates: "Email updates",
+    links: "Links",
     names: "Names",
   }[t];
 }
@@ -99,6 +101,8 @@ function tabLine(t: Tab, isMain: boolean): string {
       return "Tester applications, paid spots and volunteers.";
     case "updates":
       return "People who asked for Gloam updates by email, and the updates sent to them.";
+    case "links":
+      return "Links to post, and the visits each one brought.";
     case "names":
       return "Every Gloam name claimed, who holds it and what it paid.";
   }
@@ -115,7 +119,7 @@ function overviewLineWide(isMain: boolean): string {
 function navGroups(isMain: boolean): { title: string; tabs: Tab[] }[] {
   return [
     { title: "Traction", tabs: ["overview", "revenue", ...(isMain ? (["relay"] as Tab[]) : []), "users", "events"] },
-    { title: "Operations", tabs: ["partners", "testers", "updates", "names"] },
+    { title: "Operations", tabs: ["partners", "testers", "updates", "links", "names"] },
   ];
 }
 
@@ -160,6 +164,7 @@ function NavIcon({ name }: { name: Tab | "app" }) {
           <path d="M4.5 7.5l7.5 5.5 7.5-5.5" {...p} />
         </>
       )}
+      {name === "links" && <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" {...p} />}
       {name === "names" && (
         <>
           <circle cx="12" cy="12" r="3.2" {...p} />
@@ -685,6 +690,7 @@ export function AdminDashboard() {
             {shown === "partners" && <PartnersTab tier={env} />}
             {shown === "testers" && <TestersTab />}
             {shown === "updates" && <UpdatesTab />}
+            {shown === "links" && <LinksTab />}
             {shown === "names" && <NamesTab />}
           </div>
 
