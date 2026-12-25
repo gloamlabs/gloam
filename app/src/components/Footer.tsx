@@ -18,6 +18,7 @@ const groups: {
       { href: "/app", label: "Open app" },
       { href: "/agents", label: "For agents" },
       { href: "/payroll", label: "Payroll" },
+      { href: "/send-usdc-privately", label: "Send USDC privately" },
       { href: "/app/vault", label: "Private balance" },
       { href: "/app/disclose", label: "Prove" },
       { href: "/xray", label: "Wallet X-ray" },

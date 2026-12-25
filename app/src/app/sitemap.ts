@@ -16,6 +16,7 @@ const PAGES: { path: string; priority: number }[] = [
   { path: "/app", priority: 0.9 },
   { path: "/agents", priority: 0.9 },
   { path: "/payroll", priority: 0.9 },
+  { path: "/send-usdc-privately", priority: 0.9 },
   { path: "/mainnet", priority: 0.8 },
   { path: "/docs", priority: 0.8 },
   { path: "/whitepaper", priority: 0.8 },
