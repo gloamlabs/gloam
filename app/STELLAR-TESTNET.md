@@ -51,7 +51,7 @@ The screen above uses the older kind of account: a random backup, bound to one p
 
 - **The account** (`account.ts`, `openAccount` in `keys.ts`) comes back on sign-in. Its seed is made from the person's own wallet's signature, or from a Gloam wallet's passkey or backup code, as on Solana and Starknet. Any public Stellar wallet can add to it, and it finds its deposits from all of them.
 - **The relay** (`relayServer.ts`, `/api/stellar/relay`) sends its payments and cash outs and pays the fee, so the person's public wallet never appears in them. The proof fixes the notes, the amounts, the message and the recipient, so the relay can send a move as it was made or not at all. It checks the proof, the notes and its caps before it pays for anything.
-- **Networks** (`stellarNet.ts`): each vault names its own, and codes for one are refused on the other. Mainnet is off until `MAIN_VAULT` in `deployment.ts` is filled in, whatever the environment says.
+- **Networks** (`stellarNet.ts`): each vault names its own, and codes for one are refused on the other. Mainnet is off until `MAIN_VAULT` in `deployment.ts` is filled in, whatever the environment says. `scripts/pin-stellar-vault.mts <deployment.json>` fills it, with the exit factory, after checking the deployment against the network.
 
 `selftest-stellar-relay.mts` checks all of this offline. `stellar-relay-testnet.mts testnet` runs it for real on testnet with throwaway keys, in a little over two minutes: two deposits, a two-note payment, securing it, splitting a note, the same cash out twice at once, and three altered moves that must be refused.
 

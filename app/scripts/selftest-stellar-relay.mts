@@ -63,10 +63,10 @@ const asset = vault.assets.USDC!;
 /** What the mainnet vault will look like, at a made-up address. */
 const main: StellarVault = { ...vault, network: "mainnet", contract: d.PREVIOUS_VAULT.contract, assets: { USDC: d.TEST_VAULT.assets.USDC } };
 
-await step("mainnet stays off with its switch on until a vault is pinned", () => {
-  assert.equal(d.MAIN_VAULT, null, "pinning the mainnet vault is a launch step: update this test with it");
-  assert.equal(d.currentVault("mainnet"), null);
-  assert.equal(d.stellarOn("mainnet"), false);
+await step("mainnet stays off, its switch on, until a vault is pinned", () => {
+  assert.equal(process.env.NEXT_PUBLIC_STELLAR_ENABLED, "1");
+  assert.equal(d.currentVault("mainnet"), d.MAIN_VAULT);
+  assert.equal(d.stellarOn("mainnet"), d.MAIN_VAULT !== null);
   assert.equal(d.stellarOn("testnet"), false, "testnet has its own switch");
   assert.equal(STELLAR_NETS.mainnet.friendbot, null);
   assert.equal(STELLAR_NETS.mainnet.passphrase, Networks.PUBLIC);
