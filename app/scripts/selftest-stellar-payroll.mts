@@ -280,8 +280,9 @@ await step("on the vault: each opens their own pay, the payer keeps the change, 
     rows.push(["Deposit", ++ledger, index, toWord(tree.root()), toWord(note.commitment), wallet, asset, amount]);
     return note;
   };
+  let made = 1000n;
   const payroll = (from: { nullifier: bigint; amount: bigint; assetInput: bigint }, to: { tag: string; amount: bigint }[]) => {
-    const payments = to.map(({ tag, amount }, i) => { const secret = 1000n + BigInt(i) + from.nullifier % 1000n; return { to: tag, note: { asset, amount, secret, commitment: poseidon3(secret, amount, from.assetInput) } }; });
+    const payments = to.map(({ tag, amount }) => { const secret = ++made; return { to: tag, note: { asset, amount, secret, commitment: poseidon3(secret, amount, from.assetInput) } }; });
     const left = from.amount - to.reduce((sum, p) => sum + p.amount, 0n), secret = me.changeKey(from.nullifier, payments[0]!.note.commitment);
     const change = poseidon3(secret, left, from.assetInput), memo = me.sealMany(payments, change, left);
     const index = tree.size;
