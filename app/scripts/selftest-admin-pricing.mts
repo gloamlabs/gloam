@@ -13,6 +13,8 @@
  *  - swapsAsTrades / counted(): a swap's legs leave deposits, cash-outs and
  *    their volume, count as one trade, and its fee is still revenue
  *  - dailyMeans: one price per UTC day
+ *  - a token the app lists is priced here too, by the app's own price read: CLOAK
+ *    from DEX Screener, KNTQ from CoinGecko
  *
  * Nothing reaches the network: the series are built here.
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-admin-pricing.mts
@@ -22,7 +24,7 @@ import { getNetwork } from "../src/lib/networks";
 import { shieldTokensFor } from "../src/lib/tokens";
 import { MAINNET_LAUNCH_MS } from "../src/lib/mainnet";
 import { dailyMeans, priceAt, type Point } from "../src/lib/priceHistory";
-import { counted, figures, priceFlows, swapsAsTrades, type ChainEvent, type Prices, type ScanState } from "../src/lib/onchainMetrics";
+import { assetInfo, counted, figures, loadListedTokenMarks, priceFlows, swapsAsTrades, usdOf, type ChainEvent, type Prices, type ScanState } from "../src/lib/onchainMetrics";
 
 let checks = 0;
 const check = async (name: string, fn: () => void | Promise<void>) => {
@@ -213,6 +215,36 @@ await check("counted(): a mainnet swap from before launch stays out", () => {
   const legIn = { k: "deposit" as const, b: 10, i: 1, ts: L - 600, tx: "0x1", a: GLOAM, v: "1", r: 1 as const, w: undefined };
   const after = { k: "deposit" as const, b: 20, i: 0, ts: L + 60, tx: "0x2", a: USDG, v: "1", w: "0xa" };
   assert.deepEqual(counted(rh, state([legOut, legIn, after])).events.map((e) => e.tx), ["0x2"]);
+});
+
+await check("a token the app lists has a price here: CLOAK by its pool, KNTQ by CoinGecko", async () => {
+  const ely = getNetwork("elysium-mainnet");
+  const CLOAK = tok(ely.chainId, "CLOAK");
+  const KNTQ = tok(ely.chainId, "KNTQ");
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.includes("api.coingecko.com")) return Response.json({ kinetiq: { usd: 0.2 } });
+    if (u.includes("dexscreener.com/tokens/v1/elysium"))
+      return Response.json([{ chainId: "elysium", priceUsd: "0.00001", baseToken: { address: CLOAK }, liquidity: { usd: 8_000 } }]);
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+  try {
+    const marks = await loadListedTokenMarks();
+    assert.equal(marks.get(CLOAK), 0.00001);
+    assert.equal(marks.get(KNTQ), 0.2);
+    assert.equal(marks.has(GLOAM), false, "$GLOAM has its own read");
+    const p = prices(2229.16, [...marks]);
+    assert.equal(usdOf(ely, CLOAK, 1_000_000, assetInfo(ely, CLOAK), p), 10);
+    // it has no past prices, so its flows are valued at today's price and named
+    const s = state([ev({ k: "deposit", ts: L + 60 * 24 * H, a: CLOAK, v: String(1_000_000n * ETH), w: "0xa" })]);
+    const m = figures(ely, counted(ely, s), [], p, [], extra, { settings: null, days: [] });
+    assert.equal(Math.round(m.revenue!.depositVolume.all * 100) / 100, 10);
+    assert.deepEqual(m.revenue!.unpriced, []);
+    assert.deepEqual(m.revenue!.atToday, ["CLOAK"]);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 console.log(`selftest-admin-pricing: ${checks} checks passed`);
