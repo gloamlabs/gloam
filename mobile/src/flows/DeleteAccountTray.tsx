@@ -20,7 +20,7 @@ import { keptCodes, keptSeeds } from '@/money/chains/codes';
 import { chainsLeft } from '@/money/chains/left';
 import { walletKeys } from '@/money/walletKeys';
 import { keyStore } from '@/money/vault/keyStore';
-import { forgetWallets } from '@/people';
+import { forgetPeople } from '@/people';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { load } from '@/storage';
@@ -136,7 +136,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
       await walletKeys.clear(address).catch(() => undefined);
       await keptCodes.clear(address).catch(() => undefined);
       await keptSeeds.clear(address).catch(() => undefined);
-      await forgetWallets(address).catch(() => undefined);
+      await forgetPeople(address).catch(() => undefined);
     }
     onClose();
     if (!auth.live) await auth.signOut().catch(() => undefined);

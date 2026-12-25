@@ -216,7 +216,7 @@ export async function deleteBackupOnServer(b: Pick<RecoveryKeys, 'id' | 'write'>
 type Keys = BlobStore & { all: () => Promise<readonly string[]> };
 
 /** Keys that belong to whoever is signed in, not to the phone. */
-export const ACCOUNT_KEYS = ['gloam.people.v1', 'gloam.bridge.open'] as const;
+export const ACCOUNT_KEYS = ['gloam.people.v1', 'gloam.people.paid.v1', 'gloam.bridge.open'] as const;
 const NOTES_SLOT = 'gloam.phone-notes.v1:';
 
 /**

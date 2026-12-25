@@ -13,3 +13,4 @@ export const pendingAddStore = (_owner: string): KeyStore => none;
 export const chainCodeStore = (_owner: string): KeyStore => none;
 export const chainSeedStore = (_owner: string): KeyStore => none;
 export const savedPayeeStore = (_owner: string): KeyStore => none;
+export const peopleStore = (_owner: string): KeyStore => none;

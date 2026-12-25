@@ -10,3 +10,5 @@ export const chainCodeStore = (owner: string) => createNativeKeyStore('gloam.cha
 export const chainSeedStore = (owner: string) => createNativeKeyStore('gloam.chain-seeds.v1:' + owner.toLowerCase());
 /** Wallet addresses saved with a name (money/payees), per account. */
 export const savedPayeeStore = (owner: string) => createNativeKeyStore('gloam.saved-addresses.v1:' + owner.toLowerCase());
+/** People saved to pay again, and marks of the Gloam addresses paid (money/peopleStore), per account. */
+export const peopleStore = (owner: string) => createNativeKeyStore('gloam.people.v2:' + owner.toLowerCase());

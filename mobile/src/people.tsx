@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useActivity } from '@/activity';
@@ -7,14 +8,15 @@ import { shortAddress } from '@/money/chains/rules';
 import { useMoney } from '@/money/MoneyProvider';
 import { savedPayeesIn, withPayee, withoutPayee, type PayeeKind, type SavedPayee, type SentTo } from '@/money/payees';
 import { filed, owedTo, takeIn } from '@/money/payeesBackup';
-import { savedPayeeStore } from '@/money/walletKeyStore';
-import { useSession } from '@/session';
-import { load, save } from '@/storage';
+import { NO_PEOPLE, hasPerson, paidBefore, peopleIn, withEarlier, withPaid, withPerson, withoutPerson, type PeopleBook } from '@/money/peopleStore';
+import { peopleStore, savedPayeeStore } from '@/money/walletKeyStore';
+import { load } from '@/storage';
 
 /**
  * People you've saved to pay again: an @name or a full address each. Kept on
- * this phone only, and forgotten on sign out, so the next person to sign in
- * here never sees who you pay.
+ * this phone, for each account in the Keychain or Keystore (money/peopleStore):
+ * the next person to sign in here never sees who you pay, and they are here
+ * again when you sign back in.
  *
  * And wallet addresses saved with a name (money/payees): kept in the Keychain or
  * Keystore for this account, so they are here again after signing back in, and in
@@ -38,50 +40,18 @@ type People = {
 const kept = savedPayeesIn(savedPayeeStore);
 const signIn = () => Promise.reject(new Error('Sign in first.'));
 
-const KEY = 'gloam.people.v1';
-const PAID_KEY = 'gloam.people.paid.v1';
-/** Enough to recognise everyone you pay; the oldest drop off. */
-const PAID_MAX = 300;
-
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const known = peopleIn(peopleStore);
+/** Where both lists were before, for whoever was signed in: taken into that account once, then removed. */
+const EARLIER = ['gloam.people.v1', 'gloam.people.paid.v1'];
 
 const Ctx = createContext<People>({ saved: [], has: () => false, add: () => {}, remove: () => {}, paidTo: () => false, markPaid: () => {}, wallets: [], saveWallet: signIn, removeWallet: signIn });
 
 export function PeopleProvider({ children }: { children: ReactNode }) {
-  const { onboarded } = useSession();
-  const [saved, setSaved] = useState<string[]>([]);
-  const [paid, setPaid] = useState<string[]>([]);
-  const [ready, setReady] = useState(false);
-  const [was, setWas] = useState(onboarded);
-
-  useEffect(() => {
-    Promise.all([load<string[]>(KEY), load<string[]>(PAID_KEY)]).then(([s, t]) => {
-      if (Array.isArray(s)) setSaved(s.filter((x) => typeof x === 'string'));
-      if (Array.isArray(t)) setPaid(t.filter((x) => typeof x === 'string'));
-      setReady(true);
-    });
-  }, []);
-
-  // Signing out forgets them, in the same render.
-  if (was !== onboarded) {
-    setWas(onboarded);
-    if (!onboarded) {
-      setSaved([]);
-      setPaid([]);
-    }
-  }
-
-  useEffect(() => {
-    if (ready) save(KEY, saved);
-  }, [ready, saved]);
-  useEffect(() => {
-    if (ready) save(PAID_KEY, paid);
-  }, [ready, paid]);
-
   // Each account's own, read again whenever the account changes; the last one's never show for the next.
   const { signedIn, address } = useAuth();
   const owner = signedIn === true && address ? address.toLowerCase() : null;
   const [book, setBook] = useState<{ owner: string; list: SavedPayee[] } | null>(null);
+  const [people, setPeople] = useState<{ owner: string | null; book: PeopleBook }>({ owner: null, book: NO_PEOPLE });
   useEffect(() => {
     if (!owner) return;
     let live = true;
@@ -93,6 +63,29 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
       live = false;
     };
   }, [owner]);
+
+  useEffect(() => {
+    if (!owner) return;
+    let live = true;
+    (async () => {
+      const [saved, paid] = await Promise.all(EARLIER.map((k) => load<unknown>(k)));
+      const b = await known.change(owner, (was) => withEarlier(was, saved, paid));
+      if (saved || paid) await AsyncStorage.multiRemove(EARLIER);
+      if (live) setPeople({ owner, book: b });
+    })().catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [owner]);
+  // Shown at once, then kept. With no account there is nowhere to keep it: it lasts while the app is open.
+  const change = useCallback(
+    (f: (b: PeopleBook) => PeopleBook) => {
+      setPeople((p) => ({ owner, book: f(p.owner === owner ? p.book : NO_PEOPLE) }));
+      if (owner) known.change(owner, f).then((b) => setPeople((p) => (p.owner === owner ? { owner, book: b } : p)), () => {});
+    },
+    [owner],
+  );
+  const mine = people.owner === owner ? people.book : NO_PEOPLE;
 
   // What the backup carries comes in after each read, and what changed here goes to it once: one at a time.
   // Offline, or with the backup closed, it stays owed until the next read.
@@ -151,23 +144,23 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<People>(
     () => ({
-      saved,
-      has: (to) => saved.some((x) => same(x, to)),
-      add: (to) => setSaved((s) => (s.some((x) => same(x, to)) ? s : [to, ...s])),
-      remove: (to) => setSaved((s) => s.filter((x) => !same(x, to))),
-      paidTo: (tag) => paid.includes(tag),
-      markPaid: (tag) => setPaid((t) => (t.includes(tag) ? t : [tag, ...t].slice(0, PAID_MAX))),
+      saved: mine.saved,
+      has: (to) => hasPerson(mine, to),
+      add: (to) => change((b) => withPerson(b, to)),
+      remove: (to) => change((b) => withoutPerson(b, to)),
+      paidTo: (tag) => paidBefore(mine, tag),
+      markPaid: (tag) => change((b) => withPaid(b, tag)),
       wallets,
       saveWallet,
       removeWallet,
     }),
-    [saved, paid, wallets, saveWallet, removeWallet],
+    [mine, change, wallets, saveWallet, removeWallet],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** Forget an account's saved addresses (deleting the account). */
-export const forgetWallets = (owner: string) => kept.clear(owner);
+/** Forget everyone an account paid or saved (deleting the account). */
+export const forgetPeople = (owner: string) => Promise.all([kept.clear(owner), known.clear(owner)]);
 
 /** Saved addresses handed in, kept in memory only (app/dev-flows). */
 export function PeoplePreview({ list, children }: { list: SavedPayee[]; children: ReactNode }) {
