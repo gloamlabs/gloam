@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { Account, Networks, Operation, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk/base";
 import { Api, Server } from "@stellar/stellar-sdk/rpc";
-import { advanceIndex } from "../src/lib/stellarPrivate/indexServer";
+import { advanceIndex, type State } from "../src/lib/stellarPrivate/indexServer";
 import { TEST_VAULT as vault } from "../src/lib/stellarPrivate/deployment";
 import { historyReader } from "../src/lib/stellarPrivate/history";
 import { recordBatch } from "../src/lib/stellarPrivate/recordBatch";
 
 const s = new Server("https://soroban-testnet.stellar.org");
 const t = performance.now();
-const { complete } = await advanceIndex(s, {});
+let state: State = {};
+for (let step = 0; step < 60 && !state.complete; step++) state = await advanceIndex(s, state);
+const { complete } = state;
 assert.ok(complete);
 let pages = 0, batches = 0;
 async function page(cursor: Uint8Array) {
@@ -29,6 +31,8 @@ const fastPages = pages;
 pages = 0;
 const direct = await historyReader()(page);
 const c = performance.now();
-assert.deepEqual(fast, direct);
+// Read a moment later, so it can hold more: others use this vault too.
+assert.deepEqual(direct.events.slice(0, fast.events.length), fast.events);
+assert.deepEqual(direct.withdrawals.slice(0, fast.withdrawals.length), fast.withdrawals);
 console.log({ count: complete.ids.length, fastPages, batches, pages, indexMs: Math.round(a-t), fastMs: Math.round(b-a), directMs: Math.round(c-b) });
-assert.equal(fastPages, 2);
+assert.ok(fastPages <= 3, "the directory covers all but the newest entries");

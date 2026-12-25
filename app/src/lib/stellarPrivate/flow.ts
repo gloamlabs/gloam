@@ -176,11 +176,13 @@ async function snapshot(keys: Pick<Keys, "vault" | "legacy">, signal?: AbortSign
   const reader = sessions.get(keys) ?? historyReader(vault);
   sessions.set(keys, reader);
   const read = () => reader(cursor => readVault(vault, "history", [bytes(cursor)], signal), signal, keys.legacy ? undefined : recordBatch(server, undefined, vault));
-  try {
-    return await read();
-  } catch (err) {
-    if (!(err instanceof HistoryChanged)) throw err;
-    return read();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read();
+    } catch (err) {
+      if (!(err instanceof HistoryChanged) || attempt === 3) throw err;
+      await new Promise(resolve => setTimeout(resolve, 2000 * attempt)); // a ledger is about 5 seconds
+    }
   }
 }
 

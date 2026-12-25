@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Keypair, Networks } from "@stellar/stellar-sdk/base";
 import { DECEMBER_VAULT, LEGACY_VAULT, PREVIOUS_VAULT, TEST_VAULT as vault, VAULTS } from "../src/lib/stellarPrivate/deployment";
 import { display, execute, parseAmount } from "../src/lib/stellarPrivate/flow";
-import { historyReader, readHistory, type History } from "../src/lib/stellarPrivate/history";
+import { HistoryChanged, historyReader, readHistory, type History } from "../src/lib/stellarPrivate/history";
 import { newBackup, openKeys, recipient } from "../src/lib/stellarPrivate/keys";
 import { makeNote } from "../src/lib/stellarPrivate/note";
 import { poseidon3 } from "../src/lib/stellarPrivate/poseidon";
@@ -220,7 +220,7 @@ test("persistent records reconstruct two-input payment, change and both withdraw
   await assert.rejects(read(), /history/);
 });
 
-test("history is paginated and fails closed on a gap, a changed withdrawal count, or a wrong root", async () => {
+test("history is paginated and fails closed on a gap or a wrong root", async () => {
   const tree = new NoteTree(), from = account();
   const rows = Array.from({ length: 9 }, (_, i) => {
     const n = makeNote(1n, asset);
@@ -242,7 +242,8 @@ test("history is paginated and fails closed on a gap, a changed withdrawal count
   assert.deepEqual(calls, [0, 8]);
   await assert.rejects(readHistory(async () => [9, root, newest.slice(0, 7), toWord(8n)]));
   await assert.rejects(readHistory(async () => [9, root, newest.slice(0, 8), toWord(0n)]));
-  await assert.rejects(readHistory(async c => page(c, c[31] ? 10 : 9)));
+  // The older page is the same whatever landed after the first one.
+  assert.deepEqual(await readHistory(async c => page(c, c[31] ? 10 : 9, c[31] ? toWord(1n) : root)), h);
   await assert.rejects(readHistory(async c => page(c, 9, toWord(1n))));
 });
 
@@ -334,6 +335,77 @@ test("unlocked history rechecks the tip, appends withdrawals and never publishes
   const updated = await read(page);
   assert.deepEqual(updated, await readHistory(page));
   assert.equal(updated.tree.size, 32);
+});
+
+/** A vault in use: `busy()` runs after every page it serves. */
+function busyVault() {
+  const from = account(), tree = new NoteTree();
+  const rows: unknown[][] = [], roots: bigint[] = [tree.root()], notes: ReturnType<typeof makeNote>[] = [];
+  const server = {
+    rows, roots, notes, calls: 0, busy: () => {},
+    deposit() {
+      const n = makeNote(3n, asset), index = tree.insert(n.commitment);
+      notes.push(n);
+      rows.push(["Deposit", vault.ledger + rows.length, index, toWord(tree.root()), toWord(n.commitment), from, asset, 3n]);
+      roots.push(tree.root());
+    },
+    cashOut() {
+      rows.push(["Withdrawal", vault.ledger + rows.length, toWord(notes.shift()!.nullifier), asset, from, 3n, 0n]);
+      roots.push(tree.root());
+    },
+    // The journal as it was with `count` entries, or as it is.
+    page: async (cursor: Uint8Array, count = rows.length) => {
+      const end = cursor[31] || count, start = Math.max(0, end - 8);
+      return [count, toWord(roots[count]!), rows.slice(start, end).reverse(), toWord(BigInt(start))];
+    },
+    live: async (cursor: Uint8Array) => {
+      server.calls++;
+      const answer = await server.page(cursor);
+      server.busy();
+      return answer;
+    },
+  };
+  return server;
+}
+
+test("a read finishes as of its first page while others pay and cash out", async () => {
+  const v = busyVault(), read = historyReader();
+  for (let i = 0; i < 40; i++) v.deposit();
+  v.busy = () => { v.deposit(); v.cashOut(); };
+  const at = async (count: number) => readHistory(c => v.page(c, count));
+  const first = await read(v.live);
+  assert.equal(v.calls, 5);
+  assert.deepEqual(first, await at(40));
+  // The next refresh adds what came in since, itself while more comes in.
+  assert.equal(v.rows.length, 50);
+  const second = await read(v.live);
+  assert.deepEqual(second, await at(50));
+  assert.ok(v.rows.length > 50);
+  v.busy = () => {};
+  assert.deepEqual(await read(v.live), await at(v.rows.length));
+});
+
+test("overlapping refreshes of a vault in use all finish, and none goes back in time", async () => {
+  const v = busyVault(), read = historyReader();
+  for (let i = 0; i < 20; i++) v.deposit();
+  await read(v.live);
+  v.busy = () => v.deposit();
+  const seen = await Promise.all(Array.from({ length: 6 }, () => read(v.live)));
+  v.busy = () => {};
+  const last = await read(v.live);
+  for (const h of seen) {
+    assert.ok(h.tree.size >= 20 && h.tree.size <= last.tree.size);
+    assert.deepEqual(h, await readHistory(c => v.page(c, h.tree.size)));
+  }
+  assert.deepEqual(last, await readHistory(v.page));
+});
+
+test("a node behind the last read is a retry, not a vault to doubt", async () => {
+  const v = busyVault(), read = historyReader();
+  for (let i = 0; i < 12; i++) v.deposit();
+  const good = await read(v.live);
+  await assert.rejects(read(c => v.page(c, 11)), HistoryChanged);
+  assert.equal(await read(v.live), good);
 });
 
 test("lock cancels both the paged scan and private replay without publishing the result", async () => {
