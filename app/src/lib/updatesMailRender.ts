@@ -6,7 +6,10 @@
  * The body is a small piece of markdown: # headings (three levels),
  * paragraphs (a single newline is a line break), - or 1. lists, **bold**,
  * *italic*, [links](https://...) and bare https:// links. A paragraph that is
- * only one [link](https://...) becomes a button. Nothing else is markup: every character the admin types is escaped, so no HTML gets in.
+ * only one [link](https://...) becomes a button. A line that is only
+ * ![what it shows](/media/file.jpg) is a picture, from gloam.trade alone, and on
+ * the first line it takes the place of the header art. Nothing else is markup:
+ * every character the admin types is escaped, so no HTML gets in.
  * A link is kept only when it is https, http or mailto (a path like /docs
  * points at the site); anything else stays as plain text.
  */
@@ -37,7 +40,8 @@ export type Block =
   | { t: "heading"; level: 1 | 2 | 3; c: Inline[] }
   | { t: "paragraph"; c: Inline[] }
   | { t: "list"; ordered: boolean; start: number; items: Inline[][] }
-  | { t: "button"; href: string; label: string };
+  | { t: "button"; href: string; label: string }
+  | { t: "image"; src: string; alt: string };
 
 // ------------------------------------------------------------------ escaping
 
@@ -70,6 +74,18 @@ export function safeHref(raw: string): string | null {
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (url.username || url.password || !url.hostname.includes(".")) return null;
   return url.href;
+}
+
+/**
+ * The address of a picture in an update, or null. Our own site only, so opening
+ * an email tells no other host, and only the kinds every mail app draws
+ * (Outlook shows no WebP or SVG).
+ */
+export function safePicture(raw: string): string | null {
+  const href = safeHref(raw);
+  if (!href || !href.startsWith(`${SITE}/`)) return null;
+  const url = new URL(href);
+  return !url.search && !url.hash && /\.(?:png|jpe?g|gif)$/i.test(url.pathname) ? url.href : null;
 }
 
 // ------------------------------------------------------------------ parsing
@@ -208,6 +224,16 @@ const NUMBERED = /^[ \t]{0,3}(\d{1,6})[.)][ \t]+(.*)$/;
 /** A paragraph that is one [label](address) and nothing else: a button. */
 const BUTTON_LINE = /^\[[^\]\n]+\]\(\S+\)$/;
 
+/** A line that is one ![what it shows](address) and nothing else: a picture. */
+const PICTURE_LINE = /^!\[([^\]\n]*)\]\(([^()\s]+)\)$/;
+
+function pictureOf(line: string): { src: string; alt: string } | null {
+  const m = PICTURE_LINE.exec(line.trim());
+  const src = m ? safePicture(m[2]!) : null;
+  const alt = m ? m[1]!.replace(/\s+/g, " ").trim() : "";
+  return src && alt ? { src, alt } : null;
+}
+
 type OpenList = { ordered: boolean; start: number; items: string[] };
 
 /** The body's blocks: headings, paragraphs and lists, in order. */
@@ -241,6 +267,13 @@ export function parseMarkdown(src: string): Block[] {
     if (!line.trim()) {
       endPara();
       endList();
+      continue;
+    }
+    const picture = pictureOf(line);
+    if (picture) {
+      endPara();
+      endList();
+      blocks.push({ t: "image", ...picture });
       continue;
     }
     const h = HEADING.exec(line);
@@ -295,6 +328,7 @@ export function blocksToText(blocks: Block[]): string {
     .map((b) => {
       if (b.t === "heading") return inlineText(b.c);
       if (b.t === "paragraph") return inlineText(b.c);
+      if (b.t === "image") return `[Picture: ${b.alt}]`;
       if (b.t === "button") return `${b.label}: ${b.href.startsWith("mailto:") ? b.href.slice(7) : b.href}`;
       return b.items.map((it, i) => `${b.ordered ? `${b.start + i}.` : "-"} ${inlineText(it).replace(/\n/g, "\n   ")}`).join("\n");
     })
@@ -303,9 +337,9 @@ export function blocksToText(blocks: Block[]): string {
 
 /** A short line from the start of the body: the inbox preview and the page description. */
 export function summaryOf(blocks: Block[], max = 160): string {
-  const first = blocks.find((b) => b.t === "paragraph") ?? blocks[0];
+  const first = blocks.find((b) => b.t === "paragraph") ?? blocks.find((b) => b.t !== "image") ?? blocks[0];
   if (!first) return "";
-  const raw = first.t === "list" ? first.items.map(inlineText).join(", ") : first.t === "button" ? first.label : inlineText(first.c);
+  const raw = first.t === "list" ? first.items.map(inlineText).join(", ") : first.t === "button" ? first.label : first.t === "image" ? first.alt : inlineText(first.c);
   const text = raw.replace(/\s+/g, " ").trim();
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1);
@@ -342,6 +376,11 @@ const H_STYLE: Record<1 | 2 | 3, string> = {
   3: `margin:24px 0 8px;font-size:16px;line-height:24px;font-weight:600;color:${INK};`,
 };
 
+/** A picture as wide as its column; the words show in its place where a mail app holds images back. */
+function pictureHtml(b: { src: string; alt: string }, width: number, style: string): string {
+  return `<img src="${escapeHtml(b.src)}" width="${width}" alt="${escapeHtml(b.alt)}" class="gl-soft" style="display:block;width:100%;max-width:${width}px;height:auto;border:0;outline:none;font-size:15px;line-height:22px;color:${SOFT};font-family:${FONT};${style}">`;
+}
+
 /** The body's blocks as email HTML: inline styles, tags every mail app knows. */
 export function blocksToEmailHtml(blocks: Block[]): string {
   const p = `margin:0 0 16px;font-size:16px;line-height:26px;color:${SOFT};`;
@@ -352,6 +391,7 @@ export function blocksToEmailHtml(blocks: Block[]): string {
         return `<${tag} class="gl-ink" style="${H_STYLE[b.level]}font-family:${FONT};">${inlineHtml(b.c)}</${tag}>`;
       }
       if (b.t === "paragraph") return `<p class="gl-soft" style="${p}font-family:${FONT};">${inlineHtml(b.c)}</p>`;
+      if (b.t === "image") return pictureHtml(b, 520, "margin:8px 0 24px;border-radius:14px;");
       if (b.t === "button") {
         // a "bulletproof" button: a filled cell with the link inside, so it
         // stays a button where a mail app drops padding or rounded corners on links
@@ -392,6 +432,8 @@ export function checkUpdate(subject: unknown, body: unknown): string | null {
   if (/[\r\n\u0000-\u001f\u007f]/.test(subject)) return "The subject has to be one line.";
   if (body.length > BODY_MAX) return `Keep the update under ${BODY_MAX.toLocaleString("en-US")} characters.`;
   if (subject.includes("%%GLOAM_") || body.includes("%%GLOAM_")) return "That text can't be in an update.";
+  if (body.split(/\r\n?|\n/).some((line) => /^\s*!\[/.test(line) && !pictureOf(line)))
+    return "A picture goes on its own line as ![what it shows](/media/file.jpg): a PNG, JPG or GIF on gloam.trade, with words in the brackets.";
   if (parseMarkdown(body).length === 0) return "Write the update first.";
   return null;
 }
@@ -411,6 +453,8 @@ export function renderUpdateEmail(input: EmailInput): { html: string; text: stri
   const subject = input.subject.trim();
   const blocks = parseMarkdown(input.body);
   const preheader = summaryOf(blocks, 140);
+  // a picture on the first line is the top of the card, instead of the header art
+  const lead = blocks[0]?.t === "image" ? blocks[0] : null;
   const unsub = input.unsubscribeUrl === UNSUBSCRIBE_MARK ? UNSUBSCRIBE_MARK : escapeHtml(input.unsubscribeUrl);
   const web = escapeHtml(input.webUrl);
   const day = escapeHtml(fmtDay(input.day));
@@ -469,12 +513,16 @@ img{border:0;outline:none;text-decoration:none;}
 <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="gl-card" bgcolor="${CARD}" style="max-width:600px;background:${CARD};border-radius:24px;">
 <tr><td style="padding:0;font-size:0;line-height:0;">
-<a href="${SITE}" style="display:block;text-decoration:none;"><span class="gl-light-img" style="display:block;">${headerImg(HEADER_URL)}</span><!--[if !mso]><!--><span class="gl-dark-img" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${headerImg(HEADER_DARK_URL)}</span><!--<![endif]--></a>
+<a href="${SITE}" style="display:block;text-decoration:none;">${
+    lead
+      ? pictureHtml(lead, 600, "border-radius:24px 24px 0 0;")
+      : `<span class="gl-light-img" style="display:block;">${headerImg(HEADER_URL)}</span><!--[if !mso]><!--><span class="gl-dark-img" style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${headerImg(HEADER_DARK_URL)}</span><!--<![endif]-->`
+  }</a>
 </td></tr>
-<tr><td class="gl-pad" style="padding:4px 40px 16px;">
+<tr><td class="gl-pad" style="padding:${lead ? 32 : 4}px 40px 16px;">
 <p class="gl-green" style="margin:0 0 12px;font-size:13px;line-height:20px;font-weight:500;color:${GREEN};font-family:${FONT};">Gloam update, ${day}</p>
 <h1 class="gl-ink gl-title" style="margin:0 0 24px;font-size:34px;line-height:40px;font-weight:300;letter-spacing:-0.025em;color:${INK};font-family:${FONT};">${escapeHtml(subject)}</h1>
-${blocksToEmailHtml(blocks)}
+${blocksToEmailHtml(lead ? blocks.slice(1) : blocks)}
 </td></tr>
 <tr><td class="gl-pad" style="padding:8px 40px 36px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="gl-rule" style="border-top:1px solid ${LINE};padding-top:20px;">
