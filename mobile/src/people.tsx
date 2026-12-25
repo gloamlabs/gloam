@@ -1,10 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { shortAddress } from '@/money/chains/rules';
+import { useMoney } from '@/money/MoneyProvider';
 import { savedPayeesIn, withPayee, withoutPayee, type PayeeKind, type SavedPayee, type SentTo } from '@/money/payees';
+import { filed, owedTo, takeIn } from '@/money/payeesBackup';
 import { savedPayeeStore } from '@/money/walletKeyStore';
 import { useSession } from '@/session';
 import { load, save } from '@/storage';
@@ -15,7 +17,8 @@ import { load, save } from '@/storage';
  * here never sees who you pay.
  *
  * And wallet addresses saved with a name (money/payees): kept in the Keychain or
- * Keystore for this account, so they are here again after signing back in.
+ * Keystore for this account, so they are here again after signing back in, and in
+ * its backup (money/payeesBackup), so they are on a new phone and on gloam.trade too.
  */
 type People = {
   saved: string[];
@@ -90,22 +93,60 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
       live = false;
     };
   }, [owner]);
+
+  // What the backup carries comes in after each read, and what changed here goes to it once: one at a time.
+  // Offline, or with the backup closed, it stays owed until the next read.
+  const { backupPayees, filePayees } = useMoney();
+  const file = useRef({ backupPayees, filePayees });
+  useEffect(() => {
+    file.current = { backupPayees, filePayees };
+  }, [backupPayees, filePayees]);
+  const filing = useRef<Promise<unknown>>(Promise.resolve());
+  const settle = useCallback((who: string) => {
+    filing.current = filing.current
+      .then(async () => {
+        const { backupPayees: to, filePayees: write } = file.current;
+        if (!write || to?.owner !== who) return;
+        const owed = owedTo(await kept.change(who, (b) => b), to.mark);
+        if (!owed) return;
+        await write(to, owed);
+        await kept.change(who, (b) => filed(b, owed, to.mark));
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!owner || backupPayees?.owner !== owner) return;
+    let live = true;
+    kept
+      .change(owner, (b) => takeIn(b, backupPayees.list, backupPayees.mark))
+      .then((b) => {
+        if (live) setBook((was) => (was?.owner === owner && JSON.stringify(was.list) === JSON.stringify(b.list) ? was : { owner, list: b.list }));
+        settle(owner);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [owner, backupPayees, settle]);
+
   const wallets = useMemo(() => (owner && book?.owner === owner ? book.list : []), [owner, book]);
   const saveWallet = useCallback(
     async (kind: PayeeKind, to: string, name: string) => {
       if (!owner) return signIn();
       const list = await kept.save(owner, kind, to, name, Date.now());
       setBook({ owner, list });
+      settle(owner);
     },
-    [owner],
+    [owner, settle],
   );
   const removeWallet = useCallback(
     async (kind: PayeeKind, to: string) => {
       if (!owner) return signIn();
-      const list = await kept.remove(owner, kind, to);
+      const list = await kept.remove(owner, kind, to, Date.now());
       setBook({ owner, list });
+      settle(owner);
     },
-    [owner],
+    [owner, settle],
   );
 
   const value = useMemo<People>(

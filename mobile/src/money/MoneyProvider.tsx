@@ -96,6 +96,8 @@ import {
 } from './swap';
 import { ownerCodesIn, solanaCodesIn } from './chains/keys';
 import type { BackupCodes } from './chains/sources';
+import type { SavedPayee } from './payees';
+import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -125,6 +127,10 @@ export type Money = {
    * by a passkey only. They open this person's private accounts there (money/chains).
    */
   backupCodes?: BackupCodes;
+  /** The saved addresses the open backup carries, which backup it is, and the account (lower case) it was read for (./payeesBackup). */
+  backupPayees?: { owner: string; mark: string; list: SavedPayee[] };
+  /** Writes saved addresses changed on this phone to that same backup. Null while none is open, or sending is off. */
+  filePayees: ((to: { owner: string; mark: string }, owed: Owed) => Promise<void>) | null;
   /** When this phone last finished reading the balance (ms), success or not; 0 before the first read. */
   readAt: number;
   error: string | null;
@@ -273,6 +279,7 @@ const OFF: Money = {
   joinWallet: null,
   backUpWithPasskey: null,
   backUpWithSignature: null,
+  filePayees: null,
 };
 
 /** Writes notes to the backup when sending is on; otherwise they wait on the phone (sealed) for the next pass. */
@@ -312,7 +319,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -536,7 +543,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') } });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') }, backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
         // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.
         // It moves no money, so it holds no lock; one being sent this moment is left to its own sheet.
         if (MONEY_SEND_LIVE && !phoneProblem && !finishing.current && !spendRunning(address) && AppState.currentState === 'active') {
@@ -1048,6 +1055,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       joinWallet,
       backUpWithPasskey,
       backUpWithSignature,
+      filePayees:
+        ready && MONEY_SEND_LIVE
+          ? async (to: { owner: string; mark: string }, owed: Owed) => {
+              const k = keys.current;
+              if (!k || k.address.toLowerCase() !== to.owner || markOf(k.keys) !== to.mark) throw new Error('Account changed');
+              await filePayees(k.keys, owed);
+            }
+          : null,
     };
   }, [on, autoReceive, state, incoming, name, auth.address, auth.signMessage, refresh, sendTx, sponsorTx, storeFor]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -83,6 +83,34 @@ export const recoveryServer: BackupServer = {
 };
 
 /**
+ * One change to the backup, on top of its newest copy: read, open, change, seal,
+ * save as n + 1, and again from the start when another device saved first (409).
+ * `change` returns the next payload, with every field it doesn't touch as it was,
+ * or null when there is nothing to save. Returns the version held afterwards.
+ */
+export async function changeBackup(
+  keys: RecoveryKeys,
+  change: (payload: BackupPayload) => BackupPayload | null,
+  server: BackupServer = recoveryServer,
+  now: () => number = Date.now,
+): Promise<number> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const remote = await server.get(keys.id);
+    if (!remote) throw new NoBackupError();
+    const payload = openBackup(keys, remote.c);
+    if (isMoved(payload)) throw new MovedBackupError();
+    const next = change(payload);
+    if (!next) return remote.n;
+    const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, { ...next, savedAt: now() }), n: remote.n + 1, v: 2 });
+    if (res.status >= 200 && res.status < 300 && res.data) return res.data.n;
+    // Another device saved first: read its copy and change that one.
+    if (res.status === 409) continue;
+    throw new Error(`The backup service answered ${res.status}`);
+  }
+  throw new Error('The backup kept changing while saving. Try again in a moment.');
+}
+
+/**
  * Adds `notes` to the backup. Returns the version saved and how many notes were
  * new (0 and no save when the backup already held them all).
  */
@@ -92,23 +120,19 @@ export async function addNotesToBackup(
   server: BackupServer = recoveryServer,
   now: () => number = Date.now,
 ): Promise<{ n: number; added: number }> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const remote = await server.get(keys.id);
-    if (!remote) throw new NoBackupError();
-    const payload = openBackup(keys, remote.c);
-    if (isMoved(payload)) throw new MovedBackupError();
-    const held = new Set(payload.notes.map(keyOf));
-    const fresh = notes.filter((n) => restorable(n) && !held.has(keyOf(n)));
-    if (!fresh.length) return { n: remote.n, added: 0 };
-    // Every other field stays exactly as the newest copy has it.
-    const next: BackupPayload = { ...payload, savedAt: now(), notes: [...fresh, ...payload.notes] };
-    const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, next), n: remote.n + 1, v: 2 });
-    if (res.status >= 200 && res.status < 300 && res.data) return { n: res.data.n, added: fresh.length };
-    // Another device saved first: read its copy and add on top of it.
-    if (res.status === 409) continue;
-    throw new Error(`The backup service answered ${res.status}`);
-  }
-  throw new Error('The backup kept changing while saving. Try again in a moment.');
+  let added = 0;
+  const n = await changeBackup(
+    keys,
+    (payload) => {
+      const held = new Set(payload.notes.map(keyOf));
+      const fresh = notes.filter((x) => restorable(x) && !held.has(keyOf(x)));
+      added = fresh.length;
+      return added ? { ...payload, notes: [...fresh, ...payload.notes] } : null;
+    },
+    server,
+    now,
+  );
+  return { n, added };
 }
 
 /**
@@ -124,23 +148,21 @@ export async function addLinksToBackup(
   now: () => number = Date.now,
 ): Promise<{ n: number | null; added: number }> {
   if (!links.length) return { n: null, added: 0 };
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const remote = await server.get(keys.id);
-    if (!remote) throw new NoBackupError();
-    const payload = openBackup(keys, remote.c) as BackupPayload & { links?: unknown };
-    if (isMoved(payload)) throw new MovedBackupError();
-    const held = Array.isArray(payload.links) ? payload.links : [];
-    const codes = new Set(held.map((l) => (l && typeof l === 'object' && typeof (l as { code?: unknown }).code === 'string' ? (l as { code: string }).code : '')));
-    const fresh = links.filter((l, i) => !codes.has(l.code) && links.findIndex((o) => o.code === l.code) === i);
-    if (!fresh.length) return { n: remote.n, added: 0 };
-    // Every other field, and every link already there, stays as the newest copy has it.
-    const next = { ...payload, savedAt: now(), links: [...fresh, ...held] };
-    const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, next), n: remote.n + 1, v: 2 });
-    if (res.status >= 200 && res.status < 300 && res.data) return { n: res.data.n, added: fresh.length };
-    if (res.status === 409) continue;
-    throw new Error(`The backup service answered ${res.status}`);
-  }
-  throw new Error('The backup kept changing while saving. Try again in a moment.');
+  let added = 0;
+  const n = await changeBackup(
+    keys,
+    (payload) => {
+      const list = (payload as BackupPayload & { links?: unknown }).links;
+      const held = Array.isArray(list) ? list : [];
+      const codes = new Set(held.map((l) => (l && typeof l === 'object' && typeof (l as { code?: unknown }).code === 'string' ? (l as { code: string }).code : '')));
+      const fresh = links.filter((l, i) => !codes.has(l.code) && links.findIndex((o) => o.code === l.code) === i);
+      added = fresh.length;
+      return added ? ({ ...payload, links: [...fresh, ...held] } as BackupPayload) : null;
+    },
+    server,
+    now,
+  );
+  return { n, added };
 }
 
 /**
@@ -172,31 +194,28 @@ export async function markBackupNotes(
       fundsProofAt: Math.max(had?.fundsProofAt ?? 0, m.fundsProofAt ?? 0) || undefined,
     });
   }
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const remote = await server.get(keys.id);
-    if (!remote) throw new NoBackupError();
-    const payload = openBackup(keys, remote.c);
-    if (isMoved(payload)) throw new MovedBackupError();
-    let marked = 0;
-    const notes = payload.notes.map((n) => {
-      const m = want.get(keyOf(n));
-      if (!m) return n;
-      const patch: Partial<BackupNote> = {};
-      if (m.landed && n.sweepPending) {
-        patch.sweepPending = false;
-        if (m.landed.txHash && !n.txHash) patch.txHash = m.landed.txHash;
-      }
-      if (m.fundsProofAt && m.fundsProofAt > (n.fundsProofAt ?? 0)) patch.fundsProofAt = m.fundsProofAt;
-      if (!Object.keys(patch).length) return n;
-      marked++;
-      return { ...n, ...patch };
-    });
-    if (!marked) return { n: remote.n, marked: 0 };
-    const next: BackupPayload = { ...payload, savedAt: now(), notes };
-    const res = await server.put({ id: keys.id, write: keys.write, c: sealBackup(keys, next), n: remote.n + 1, v: 2 });
-    if (res.status >= 200 && res.status < 300 && res.data) return { n: res.data.n, marked };
-    if (res.status === 409) continue;
-    throw new Error(`The backup service answered ${res.status}`);
-  }
-  throw new Error('The backup kept changing while saving. Try again in a moment.');
+  let marked = 0;
+  const n = await changeBackup(
+    keys,
+    (payload) => {
+      marked = 0;
+      const notes = payload.notes.map((x) => {
+        const m = want.get(keyOf(x));
+        if (!m) return x;
+        const patch: Partial<BackupNote> = {};
+        if (m.landed && x.sweepPending) {
+          patch.sweepPending = false;
+          if (m.landed.txHash && !x.txHash) patch.txHash = m.landed.txHash;
+        }
+        if (m.fundsProofAt && m.fundsProofAt > (x.fundsProofAt ?? 0)) patch.fundsProofAt = m.fundsProofAt;
+        if (!Object.keys(patch).length) return x;
+        marked++;
+        return { ...x, ...patch };
+      });
+      return marked ? { ...payload, notes } : null;
+    },
+    server,
+    now,
+  );
+  return { n, marked };
 }

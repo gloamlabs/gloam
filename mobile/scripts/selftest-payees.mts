@@ -15,7 +15,7 @@
 import './stub-images.mts';
 import assert from 'node:assert/strict';
 
-const { MAX_SAVED, decodePayees, encodePayees, lookAlike, nameProblem, oftenTo, payeeAddress, savedPayeesIn, withPayee, withoutPayee } = await import('../src/money/payees');
+const { MAX_SAVED, decodeBook, encodeBook, lookAlike, nameProblem, oftenTo, payeeAddress, savedPayeesIn, withPayee, withoutPayee } = await import('../src/money/payees');
 const { recordPayee } = await import('../src/money/chains/moves');
 const { sentMoves } = await import('../src/money/history');
 const { cashOutRecord, sentRecord } = await import('../src/money/spend');
@@ -92,16 +92,19 @@ const full = Array.from({ length: MAX_SAVED }, (_, i) => ({ kind: 'solana-privat
 assert.throws(() => withPayee(full, 'evm', evm, 'One more', 1), /Remove one/);
 
 // Kept, per account; a damaged entry is dropped, never offered.
-assert.deepEqual(decodePayees(encodePayees(list)), list);
-assert.deepEqual(decodePayees(encodePayees([...list, { kind: 'evm', to: evm2.toLowerCase(), name: 'Changed', at: 1 }, { kind: 'starknet', to: evm, name: 'Wrong kind', at: 1 }])), list);
-assert.deepEqual(decodePayees(new Uint8Array([1, 2, 3])), []);
+const read = (entries: unknown[]) => decodeBook(encodeBook({ list: entries as typeof list, removed: [] })).list;
+assert.deepEqual(read(list), list);
+assert.deepEqual(read([...list, { kind: 'evm', to: evm2.toLowerCase(), name: 'Changed', at: 1 }, { kind: 'starknet', to: evm, name: 'Wrong kind', at: 1 }]), list);
+// Kept by the app before it remembered what was removed.
+assert.deepEqual(decodeBook(new TextEncoder().encode(JSON.stringify({ v: 1, list }))), { list, removed: [] });
+assert.deepEqual(decodeBook(new Uint8Array([1, 2, 3])).list, []);
 const held = new Map<string, Uint8Array>();
 const kept = savedPayeesIn((owner) => ({ get: async () => held.get(owner) ?? null, set: async (v) => void held.set(owner, v), clear: async () => void held.delete(owner) }));
 await Promise.all([kept.save('0xa', 'evm', evm, 'One', 1), kept.save('0xa', 'solana', sol, 'Two', 2)]);
 assert.equal((await kept.get('0xa')).length, 2, 'two saves at once both stay');
 assert.deepEqual(await kept.get('0xb'), []);
 await assert.rejects(kept.save('0xa', 'evm', evm2, 'One', 3));
-assert.equal((await kept.remove('0xa', 'evm', evm)).length, 1, 'a refused save stops nothing after it');
+assert.equal((await kept.remove('0xa', 'evm', evm, 4)).length, 1, 'a refused save stops nothing after it');
 await kept.clear('0xa');
 assert.deepEqual(await kept.get('0xa'), []);
 

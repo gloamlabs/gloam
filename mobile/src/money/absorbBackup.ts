@@ -10,18 +10,24 @@
  *
  *  1. read and open the older backup
  *  2. add what the joined wallet lacks, on top of its newest copy (n + 1, again on 409)
- *  3. check the joined wallet holds every note and receive key: the copy just read,
- *     or the one the server took as the next version (read back only if unsure)
+ *  3. check the joined wallet holds every note, receive key, claim link and payroll
+ *     run: the copy just read, or the one the server took as the next version (read
+ *     back only if unsure)
  *  4. only then replace the older backup with a marker: no notes, no keys,
  *     `moved`, so a device that opens it offers "Add this phone", never a new wallet
+ *
+ * Saved addresses go along where there is room, and never hold the move up. Backup
+ * codes for Solana, Starknet and Stellar have nothing to move: a backup a wallet's
+ * signature opens never carries them (web lib/recovery).
  *
  * A failure before 4 leaves the older backup as it was. Saving is a write, so
  * this only runs with sending on (backupWrite recoveryServer).
  */
 import { isMoved, MovedBackupError, recoveryServer, restorable, sealBackup, type BackupServer } from './backupWrite';
+import { payeesIn, withOwed } from './payeesBackup';
 import { openBackup, type BackupIdentity, type BackupNote, type BackupPayload, type RecoveryKeys } from './recovery';
 
-type Loose = BackupPayload & Record<string, unknown>;
+type Item = Record<string, unknown>;
 
 export { isMoved, MovedBackupError };
 
@@ -55,33 +61,46 @@ function mergeReceive(into: BackupPayload, from: BackupPayload): BackupPayload['
   return { current: head, previous };
 }
 
-/** Entries of a list field (web: links by code, payroll by id) the joined wallet lacks. */
-function mergeList(into: Loose, from: Loose, field: string, id: (x: Record<string, unknown>) => string): unknown[] | undefined {
-  const mine = Array.isArray(into[field]) ? (into[field] as Record<string, unknown>[]) : [];
-  const theirs = Array.isArray(from[field]) ? (from[field] as Record<string, unknown>[]) : [];
-  if (!theirs.length) return into[field] as unknown[] | undefined;
-  const held = new Set(mine.map(id));
-  return [...mine, ...theirs.filter((x) => !held.has(id(x)))];
+/**
+ * What else a backup holds that may be the only copy of money sent: claim links by
+ * their code, payroll runs, and Stellar's claim links, each a list the web keeps.
+ */
+const LISTS: { of: (p: BackupPayload) => unknown; id: string; put: (p: BackupPayload, list: Item[]) => BackupPayload }[] = [
+  { of: (p) => (p as Item).links, id: 'code', put: (p, links) => ({ ...p, links }) as BackupPayload },
+  { of: (p) => (p as Item).payroll, id: 'id', put: (p, payroll) => ({ ...p, payroll }) as BackupPayload },
+  { of: (p) => ((p as Item).stellar as Item | undefined)?.links, id: 'id', put: (p, links) => ({ ...p, stellar: { ...((p as Item).stellar as Item | undefined), links } }) as BackupPayload },
+];
+const items = (v: unknown): Item[] => (Array.isArray(v) ? v.filter((x): x is Item => Boolean(x) && typeof x === 'object') : []);
+
+/** Entries of one list `from` has and `into` lacks. */
+function lacking(into: BackupPayload, from: BackupPayload, l: (typeof LISTS)[number]): Item[] {
+  const held = new Set(items(l.of(into)).map((x) => String(x[l.id])));
+  return items(l.of(from)).filter((x) => !held.has(String(x[l.id])));
 }
+
+/** `into` with the older backup's saved addresses added, or null when there are none to add. */
+const withPayees = (into: BackupPayload, from: BackupPayload) => withOwed(into, { put: payeesIn(from), drop: [] });
 
 function merged(into: BackupPayload, from: BackupPayload, now: number): BackupPayload {
   const held = new Set(into.notes.map(noteKey));
   const fresh = from.notes.filter((n) => restorable(n) && !held.has(noteKey(n)));
-  const a = into as Loose;
-  const b = from as Loose;
-  const out: Loose = { ...a, savedAt: now, notes: [...fresh, ...into.notes], receive: mergeReceive(into, from) };
-  const links = mergeList(a, b, 'links', (x) => String(x.code));
-  const payroll = mergeList(a, b, 'payroll', (x) => String(x.id));
-  if (links) out.links = links;
-  if (payroll) out.payroll = payroll;
-  return out;
+  let out: BackupPayload = { ...into, savedAt: now, notes: [...fresh, ...into.notes], receive: mergeReceive(into, from) };
+  for (const l of LISTS) {
+    const more = lacking(into, from, l);
+    if (more.length) out = l.put(out, [...items(l.of(into)), ...more]);
+  }
+  return withPayees(out, from) ?? out;
 }
 
-/** Everything `from` holds that a restore would use is in `into`. */
+/** Everything `from` holds that a restore would use is in `into`. Saved addresses don't count: there may be no room for them. */
 export function holdsAll(into: BackupPayload, from: BackupPayload): boolean {
   const notes = new Set(into.notes.map(noteKey));
   const keys = receiveOf(into);
-  return from.notes.every((n) => !restorable(n) || notes.has(noteKey(n))) && receiveOf(from).every((k) => keys.some((x) => covers(x, k)));
+  return (
+    from.notes.every((n) => !restorable(n) || notes.has(noteKey(n))) &&
+    receiveOf(from).every((k) => keys.some((x) => covers(x, k))) &&
+    LISTS.every((l) => !lacking(into, from, l).length)
+  );
 }
 
 export function marker(now: number): BackupPayload {
@@ -115,7 +134,7 @@ export async function absorbOlderBackup(
       const current = openBackup(into, remote.c);
       if (isMoved(current)) throw new MovedBackupError();
       // Just read: it holds everything already, nothing to save or read back.
-      if (holdsAll(current, old)) {
+      if (holdsAll(current, old) && !withPayees(current, old)) {
         checked = true;
         break;
       }

@@ -138,4 +138,38 @@ const read = (s: ReturnType<typeof stand>, k: RecoveryKeys) => openBackup(k, s.h
   assert.equal(isMoved(read(s, a)), false);
 }
 
+// 6. a claim link, a payroll run or a Stellar link only the older backup holds is never left behind the marker
+for (const only of [{ links: [{ code: 'L9' }] }, { payroll: [{ id: 'P9' }] }, { stellar: { links: [{ id: 'S9' }] } }]) {
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  const same = { v: 1, savedAt: 1, notes: [note()], receive: { current: id('one'), previous: [] } } as BackupPayload;
+  const codes = { codes: [{ owner: 'o', secret: 's' }] };
+  save(s, old, { ...same, ...only } as BackupPayload);
+  save(s, into, { ...same, stellar: codes } as BackupPayload);
+  assert.equal(holdsAll(read(s, into), read(s, old)), false);
+  assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+  const got = read(s, into);
+  assert.ok(holdsAll(got, { ...same, ...only } as BackupPayload));
+  assert.deepEqual((got.stellar as typeof codes).codes, codes.codes, "the joined wallet's own codes stay");
+  assert.ok(isMoved(read(s, old)));
+}
+
+// 7. saved addresses go along, even when nothing else has to; with no room for them the move still ends
+{
+  const evm = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+  const address = { id: `evm:${evm}`, kind: 'evm', to: evm, name: 'Ledger', createdAt: 5 };
+  for (const room of [true, false]) {
+    const s = stand();
+    const old = keys();
+    const into = keys();
+    const same = { v: 1, savedAt: 1, notes: [note(room ? {} : ({ memo: 'x'.repeat(300_000) } as Partial<BackupNote>))], receive: { current: id('two'), previous: [] } } as BackupPayload;
+    save(s, old, { ...same, addresses: [address] } as BackupPayload);
+    save(s, into, same);
+    assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+    assert.deepEqual(read(s, into).addresses, room ? [address] : undefined);
+    assert.ok(isMoved(read(s, old)));
+  }
+}
+
 console.log('absorb-backup self-test: ok');

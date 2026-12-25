@@ -7,10 +7,12 @@
  * Starknet, where the money would be lost.
  *
  * Saved ones are kept per signed-in account in the Keychain or Keystore
- * (walletKeyStore savedPayeeStore), on this phone only, never in a backup: who
- * someone pays is as private as what they hold. The most used are not kept
- * anywhere; they are counted from this phone's own sealed records of what it
- * sent. Pure rules, checked by scripts/selftest-payees.mts.
+ * (walletKeyStore savedPayeeStore): who someone pays is as private as what they
+ * hold. The recovery backup carries them too, sealed with the notes, as
+ * gloam.trade's does (./payeesBackup), so they are there on a new phone and on
+ * the web. The most used are not kept anywhere; they are counted from this
+ * phone's own sealed records of what it sent. Pure rules, checked by
+ * scripts/selftest-payees.mts.
  */
 import { Buffer } from 'buffer';
 import { getAddress, isAddress, zeroAddress } from 'viem';
@@ -34,11 +36,18 @@ export const PAYEE_LABEL: Record<PayeeKind, string> = {
   'stellar-private': 'Private account on Stellar',
 };
 
-export type SavedPayee = { kind: PayeeKind; to: string; name: string; at: number };
+/** `filed`: the backup (./payeesBackup markOf) that has had this one, under this name, so it is not written there again. */
+export type SavedPayee = { kind: PayeeKind; to: string; name: string; at: number; filed?: string };
+/** One removed here, and when: a backup that still has it doesn't bring it back. `filed`: the backup it was taken out of. */
+export type RemovedPayee = { kind: PayeeKind; to: string; at: number; filed?: string };
+/** What is kept for one account. */
+export type PayeeBook = { list: SavedPayee[]; removed: RemovedPayee[] };
 export type SentTo = { kind: PayeeKind; to: string; at: number };
 export type OftenPayee = { kind: PayeeKind; to: string; count: number; at: number };
 
 export const MAX_SAVED = 50;
+/** Enough to remember what was removed; the oldest drop off. */
+const MAX_REMOVED = 100;
 export const MAX_NAME = 24;
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -121,45 +130,75 @@ export function withPayee(list: readonly SavedPayee[], kind: PayeeKind, text: st
 
 export const withoutPayee = (list: readonly SavedPayee[], kind: PayeeKind, to: string): SavedPayee[] => list.filter((s) => !(s.kind === kind && samePayee(kind, s.to, to)));
 
-export function encodePayees(list: readonly SavedPayee[]): Uint8Array {
-  return new Uint8Array(Buffer.from(JSON.stringify({ v: 1, list }), 'utf8'));
+/** One entry as kept or as the backup has it, or null when it no longer reads as an address of its kind: never offered. */
+export function readPayee(v: unknown): SavedPayee | null {
+  const x = v as Partial<SavedPayee> | null;
+  if (!x || typeof x.name !== 'string' || !cleanName(x.name) || typeof x.to !== 'string' || typeof x.at !== 'number') return null;
+  const kind = PAYEE_KINDS.find((k) => k === x.kind);
+  if (!kind || payeeAddress(kind, x.to) !== x.to) return null;
+  return { kind, to: x.to, name: cleanName(x.name).slice(0, MAX_NAME), at: x.at, ...(typeof x.filed === 'string' ? { filed: x.filed } : {}) };
 }
 
-/** What was kept. An entry that no longer reads as an address of its kind is left out, never offered. */
-export function decodePayees(raw: Uint8Array | null): SavedPayee[] {
-  if (!raw) return [];
+export function encodeBook(book: PayeeBook): Uint8Array {
+  return new Uint8Array(Buffer.from(JSON.stringify({ v: 1, ...book }), 'utf8'));
+}
+
+/** What was kept; anything malformed is left out. */
+export function decodeBook(raw: Uint8Array | null): PayeeBook {
+  const book: PayeeBook = { list: [], removed: [] };
+  if (!raw) return book;
   try {
-    const p = JSON.parse(Buffer.from(raw).toString('utf8')) as { v?: unknown; list?: unknown };
-    if (p?.v !== 1 || !Array.isArray(p.list)) return [];
-    const out: SavedPayee[] = [];
-    for (const v of p.list as Partial<SavedPayee>[]) {
-      if (!v || typeof v.name !== 'string' || !cleanName(v.name) || typeof v.to !== 'string' || typeof v.at !== 'number') continue;
-      const kind = PAYEE_KINDS.find((k) => k === v.kind);
-      if (!kind || payeeAddress(kind, v.to) !== v.to) continue;
-      out.push({ kind, to: v.to, name: cleanName(v.name).slice(0, MAX_NAME), at: v.at });
+    const p = JSON.parse(Buffer.from(raw).toString('utf8')) as { v?: unknown; list?: unknown; removed?: unknown };
+    if (p?.v !== 1 || !Array.isArray(p.list)) return book;
+    book.list = p.list.map(readPayee).filter((x): x is SavedPayee => x !== null).slice(0, MAX_SAVED);
+    for (const r of (Array.isArray(p.removed) ? p.removed : []) as Partial<RemovedPayee>[]) {
+      const kind = PAYEE_KINDS.find((k) => k === r?.kind);
+      if (kind && typeof r.to === 'string' && typeof r.at === 'number') book.removed.push({ kind, to: r.to, at: r.at, ...(typeof r.filed === 'string' ? { filed: r.filed } : {}) });
     }
-    return out.slice(0, MAX_SAVED);
   } catch {
-    return [];
+    // Unreadable: nothing is offered from it.
   }
+  return book;
 }
 
-/** The saved addresses of each signed-in account. One change at a time, each read from what is kept. */
+const sameEntry = (a: { kind: PayeeKind; to: string }, b: { kind: PayeeKind; to: string }) => a.kind === b.kind && a.to === b.to;
+
+/**
+ * The saved addresses of each signed-in account. One change at a time, each read
+ * from what is kept; a change that alters nothing (the same book back) writes nothing.
+ */
 export function savedPayeesIn(store: (owner: string) => KeyStore) {
   let turn: Promise<unknown> = Promise.resolve();
-  const change = (owner: string, f: (list: SavedPayee[]) => SavedPayee[]): Promise<SavedPayee[]> => {
+  const change = (owner: string, f: (book: PayeeBook) => PayeeBook): Promise<PayeeBook> => {
     const run = turn.then(async () => {
-      const next = f(decodePayees(await store(owner).get()));
-      await store(owner).set(encodePayees(next));
+      const book = decodeBook(await store(owner).get());
+      const next = f(book);
+      if (next !== book) await store(owner).set(encodeBook(next));
       return next;
     });
     turn = run.catch(() => {});
     return run;
   };
   return {
-    get: async (owner: string) => decodePayees(await store(owner).get()),
-    save: (owner: string, kind: PayeeKind, to: string, name: string, at: number) => change(owner, (l) => withPayee(l, kind, to, name, at)),
-    remove: (owner: string, kind: PayeeKind, to: string) => change(owner, (l) => withoutPayee(l, kind, to)),
+    /** Changes the whole book: what ./payeesBackup takes in from the backup and marks as filed there. */
+    change,
+    get: async (owner: string) => (await change(owner, (b) => b)).list,
+    save: async (owner: string, kind: PayeeKind, to: string, name: string, at: number) =>
+      (
+        await change(owner, (b) => {
+          const list = withPayee(b.list, kind, to, name, at);
+          return { list, removed: b.removed.filter((r) => !sameEntry(r, list[0]!)) };
+        })
+      ).list,
+    remove: async (owner: string, kind: PayeeKind, to: string, at: number) =>
+      (
+        await change(owner, (b) => {
+          const list = withoutPayee(b.list, kind, to);
+          const gone = b.list.filter((s) => !list.includes(s)).map((s) => ({ kind: s.kind, to: s.to, at }));
+          if (!gone.length) return b;
+          return { list, removed: [...gone, ...b.removed.filter((r) => !gone.some((g) => sameEntry(g, r)))].slice(0, MAX_REMOVED) };
+        })
+      ).list,
     clear: (owner: string) => store(owner).clear(),
   };
 }
