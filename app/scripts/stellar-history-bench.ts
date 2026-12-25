@@ -102,7 +102,7 @@ export async function benchmark(sizes = [100, 1000, 5000], report: (line: string
     if (
       history.tree.root() !== tree.root() ||
       history.spent.size !== (size * 4) / 5 ||
-      pages !== 2 || wire.stats.indexes !== 1 || wire.stats.batches !== Math.ceil((size - 8) / BATCH) ||
+      pages !== 1 || wire.stats.indexes !== 1 || wire.stats.batches !== Math.ceil((size - 8) / BATCH) ||
       wire.stats.peak !== Math.min(wire.stats.batches, 3) ||
       sends.length !== size / 50 ||
       received.length !== size / 50 ||
