@@ -11,12 +11,12 @@ import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
 import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
-import { joinNames, liveMainnetNames } from "@/lib/mainnet";
+import { joinNames } from "@/lib/mainnet";
 import { CHAINALYSIS_ORACLE_ADDRESS, ORACLE_DEADLINE_MS } from "@/lib/sanctionsOracle";
 import { SCREEN_LIST_INFO } from "@/lib/screening";
 import { chainalysisEnabled, chainalysisOracleEnabled } from "@/lib/screeningServer";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
-import { STELLAR_LIVE } from "@/lib/stellarLive";
+import { STELLAR_LIVE, vaultNetworkNames } from "@/lib/stellarLive";
 
 const description =
   "For regulators, law enforcement and anyone labelling addresses: how to reach Gloam, how deposits and cash-outs are screened, who can change what, and every address Gloam runs.";
@@ -182,6 +182,14 @@ export default function CompliancePage() {
       label: "Never",
       body: "Replace the proof checkers, hand a vault to anyone else, take money that backs a balance, or stop a cash out. The guard has no code for any of these, and the vaults have no admin withdraw, no upgrade and no pause on cash outs.",
     },
+    ...(STELLAR_LIVE
+      ? [
+          {
+            label: "On Stellar",
+            body: "The vault is owned by a Stellar account that needs two keys for every action. The same rules are in the vault itself: closing deposits is immediate, raising a limit or the fee waits 3 days in public, and there is no admin withdraw and no way to change its code.",
+          },
+        ]
+      : []),
     {
       label: "The relay",
       body: "Run by the Gloam team. It sends transactions that are already proven and pays their gas. It can refuse to send one, but it can't change where money goes.",
@@ -209,7 +217,7 @@ export default function CompliancePage() {
         <section className="mx-auto max-w-[1240px] px-6 pt-12 sm:pt-20">
           <h1 className="t-display-xl">Compliance</h1>
           <p className="mt-6 max-w-[56ch] text-pretty text-[18px] leading-relaxed text-soft sm:text-[20px]">
-            Gloam is a self-custodial private payments protocol on {liveMainnetNames()}. This page is for regulators, law
+            Gloam is a self-custodial private payments protocol on {vaultNetworkNames()}. This page is for regulators, law
             enforcement and anyone labelling addresses.
           </p>
           <nav aria-label="On this page" className="mt-9 flex flex-wrap gap-x-7 gap-y-3">
@@ -266,6 +274,15 @@ export default function CompliancePage() {
 
         <div className="pt-20 sm:pt-28">
           <ContractsSection />
+          {STELLAR_LIVE && (
+            <p className="mx-auto mt-8 max-w-[1240px] px-6 text-[15px] leading-relaxed text-soft">
+              On Stellar, the vault, its proof verifiers and its cash-out contract are listed in{" "}
+              <Link href="/docs/stellar#contracts" className={inlineLink}>
+                the Stellar guide
+              </Link>
+              .
+            </p>
+          )}
         </div>
 
         <Section
