@@ -22,9 +22,15 @@
  *
  * Read only. No node is asked about a payment's note or its block: the vault's own
  * history answers (./vaultState), and the date comes from a grid of blocks that is
- * the same for everyone (./blockClock). Each network is read from where the
- * last read stopped, the first read a week back (three days on Base and BNB
- * Chain, whose older logs come through gloam.trade's proxy: ./logReads).
+ * the same for everyone (./blockClock).
+ *
+ * The first read takes the messages from gloam.trade's copy of each vault's
+ * history (./vaultCopy, already downloaded for the balance): all of them, so a
+ * payment that landed while the app was closed for weeks still counts, and only the
+ * blocks after the copy come from the chain. Later reads start where the last one
+ * stopped. A copy could leave a message out, so recheckIncoming() then reads the
+ * last week (three days on Base and BNB Chain) from the chain itself. With no copy,
+ * the first read is that same stretch of the chain (./logReads).
  */
 import { readPaymentPart, type PaymentPart } from './prover/multiNote.generated';
 
@@ -40,6 +46,8 @@ import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } fro
 import { logClient, logParallel, RANGE_ERROR } from './logReads';
 import { b64urlDecode } from './names';
 import type { BackupIdentity } from './recovery';
+import { digits, vaultCopy, word } from './vaultCopy';
+import { asyncStorage, type BlobStore } from './vault/notes';
 import { readVault, vaultHolds } from './vaultState';
 
 const SEALED_PREFIX = 'gloam2t.';
@@ -184,6 +192,29 @@ export function openWithKeys(sealed: string, keys: Pick<BackupIdentity, 'private
   return null;
 }
 
+type ReceiveKey = Pick<BackupIdentity, 'publicSpkiB64' | 'privateJwk' | 'mlkemSeed'>;
+const scopeOf = (keys: ReceiveKey[]) => keys.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
+
+/** What each message opened to, per receive key set: opening is slow math, and the balance and History read the same messages. In memory only. */
+const openings = new Map<string, Map<string, string | null>>();
+
+/** openWithKeys for one set of keys, each message opened once. */
+export function openerFor(keys: ReceiveKey[]): (sealed: string) => string | null {
+  const scope = scopeOf(keys);
+  const run = epoch;
+  let kept = openings.get(scope);
+  if (!kept) openings.set(scope, (kept = new Map()));
+  const mine = kept;
+  return (sealed) => {
+    let opened = mine.get(sealed);
+    if (opened === undefined) {
+      opened = openWithKeys(sealed, keys);
+      if (run === epoch) mine.set(sealed, opened);
+    }
+    return opened;
+  };
+}
+
 export type OpenedPackage = { pool: string; asset: string; amountWei: string; commitment: string; chainId?: number; note?: string; part?: PaymentPart; secret?: string };
 
 /**
@@ -219,13 +250,15 @@ export function readPackage(text: string): OpenedPackage | null {
   };
 }
 
-const sameWord = (a: string, b: string) => {
+/** A 32-byte word as one spelling, or null for something else. */
+const norm = (v: string): string | null => {
   try {
-    return BigInt(a) === BigInt(b);
+    return BigInt(v).toString(16);
   } catch {
-    return false;
+    return null;
   }
 };
+const sameWord = (a: string, b: string) => norm(a) !== null && norm(a) === norm(b);
 
 export type Incoming = {
   commitment: Hex;
@@ -271,12 +304,123 @@ async function startBlock(c: PublicClient, net: MoneyNetwork, head: bigint): Pro
 /** Log queries in flight per network. */
 const PARALLEL = 4;
 
+/** One message on the board: the note it names and its text. */
+type Message = { commitment: string; text: string; block: bigint | null };
+
 /** Where each network's read stopped, so the next read is only the new blocks. In memory, per receive key set. */
 const cursors = new Map<string, bigint>();
 const found = new Map<string, Incoming[]>();
+/** The messages already gone through, per slot: note -> texts. */
+const handled = new Map<string, Map<string, Set<string>>>();
+/** Slots whose older messages came from gloam.trade's copy, with its last block: the chain itself is still to be read up to there. */
+const unread = new Map<string, bigint>();
 /** The reads under way, per slot, and a count that moves on at sign out so a late one keeps nothing. */
 const reading = new Map<string, Promise<void>>();
+let rechecking: Promise<number> | null = null;
 let epoch = 0;
+
+/** The board's messages between two blocks, from the chain, a few ranges at a time: quicker than one by one, gentler on public RPCs than all at once. */
+async function boardMessages(c: PublicClient, net: MoneyNetwork, from: bigint, to: bigint, head: bigint, live: () => boolean = () => true): Promise<Message[]> {
+  const ranges: [bigint, bigint][] = [];
+  for (let start = from; start <= to; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > to ? to : start + net.logSpan - 1n]);
+  const out: Message[] = [];
+  const many = logParallel(net, PARALLEL);
+  for (let i = 0; i < ranges.length && live(); i += many) {
+    const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
+    for (const log of part.flat()) {
+      if (!log.args.paymentCommitment || !log.args.memo) continue;
+      try {
+        out.push({ commitment: log.args.paymentCommitment, text: utf8(hexBytes(log.args.memo)).trim(), block: log.blockNumber });
+      } catch {
+        // not text: not a code
+      }
+    }
+  }
+  return out;
+}
+
+/** The board's messages in gloam.trade's copies of the network's vaults, and the last block they reach, or null without one. */
+async function copiedMessages(net: MoneyNetwork, head: bigint): Promise<{ messages: Message[]; to: bigint } | null> {
+  const [copy, old] = await Promise.all([vaultCopy(net, net.pool, false), net.legacy ? vaultCopy(net, net.legacy.pool, true) : null]);
+  if (!copy) return null;
+  const messages: Message[] = [];
+  for (const m of [...copy.memos, ...(old?.memos ?? [])]) {
+    // What a slower node doesn't have yet is read from the chain once it does.
+    if (word(m.c) && typeof m.m === 'string' && digits(m.bn) && BigInt(m.bn) <= head) messages.push({ commitment: m.c, text: m.m.trim(), block: BigInt(m.bn) });
+  }
+  return { messages, to: copy.toBlock < head ? copy.toBlock : head };
+}
+
+type Checks = { read: Set<string>; when: (block: bigint) => number | null };
+
+/**
+ * Both of a network's vaults and its block times, read up to `head`. Anyone can post
+ * a message to an address, and whoever runs the node can watch what a phone asks next,
+ * so these are read whenever the board holds a message at all, before any is opened:
+ * one that turns out to be ours is then checked and dated here, and asks nothing more.
+ */
+async function readChecks(c: PublicClient, net: MoneyNetwork, head: bigint): Promise<Checks> {
+  const out: Checks = { read: new Set(), when: () => null };
+  const old = oldVaultNetwork(net);
+  await Promise.all([
+    blockClock(net, head).then((at) => (out.when = at), () => undefined),
+    ...[net, ...(old ? [old] : [])].map((v) => readVault(c, v, head).then(() => out.read.add(v.pool.toLowerCase()), () => undefined)),
+  ]);
+  return out;
+}
+
+/** Goes through messages not seen yet: the payments among them that are sealed to these keys and in the vault they name. */
+async function take(c: PublicClient, net: MoneyNetwork, nets: MoneyNetwork[], open: (sealed: string) => string | null, messages: Message[], head: bigint, seen: Map<string, Set<string>>, checks?: Promise<Checks> | null): Promise<{ payments: Incoming[]; seen: Map<string, Set<string>> }> {
+  const payments: Incoming[] = [];
+  const now = new Map<string, Set<string>>();
+  if (!messages.length) return { payments, seen: now };
+  const { read, when } = await (checks ?? readChecks(c, net, head));
+  let opened = 0;
+  for (const m of messages) {
+    const note = norm(m.commitment);
+    if (note === null || seen.get(note)?.has(m.text) || now.get(note)?.has(m.text)) continue;
+    // Opening is slow, synchronous math: hand the thread back now and then so the screen keeps answering.
+    if (++opened % 2 === 0) await new Promise((r) => setTimeout(r, 0));
+    const text = open(m.text);
+    const pack = text ? readPackage(text) : null;
+    // The vault the payment names: this network's new one or its old one, nothing else.
+    const vault = pack && (pack.chainId === undefined || pack.chainId === net.chainId) ? networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets) : null;
+    if (pack && vault && sameWord(pack.commitment, m.commitment)) {
+      // Not read this time: this pass ends here and the next one starts over, rather than ask about this note alone.
+      if (!read.has(vault.pool.toLowerCase())) throw new Error('Could not read the vault');
+      // Not in the vault yet: left out of what was gone through, so a later look can still count it.
+      if (!(await vaultHolds(c, vault, m.commitment, head))) continue;
+      payments.push({
+        commitment: m.commitment as Hex,
+        network: net.name,
+        chainId: net.chainId,
+        pool: vault.pool,
+        asset: pack.asset,
+        amountWei: pack.amountWei,
+        at: (m.block !== null ? when(m.block) : null) ?? Date.now(),
+        ...(pack.part ? { part: pack.part } : {}),
+        ...(pack.note ? { note: pack.note } : {}),
+        ...(pack.secret ? { secret: pack.secret } : {}),
+      });
+    }
+    const texts = now.get(note);
+    if (texts) texts.add(m.text);
+    else now.set(note, new Set([m.text]));
+  }
+  return { payments, seen: now };
+}
+
+/** Adds what a pass found to the slot; returns how many payments are new. */
+function keep(slot: string, got: { payments: Incoming[]; seen: Map<string, Set<string>> }): number {
+  const mine = found.get(slot) ?? [];
+  const have = new Set(mine.map((m) => norm(m.commitment)));
+  const fresh = got.payments.filter((p) => !have.has(norm(p.commitment)) && have.add(norm(p.commitment)));
+  found.set(slot, [...mine, ...fresh]);
+  const all = handled.get(slot) ?? new Map<string, Set<string>>();
+  for (const [note, texts] of got.seen) all.set(note, new Set([...(all.get(note) ?? []), ...texts]));
+  handled.set(slot, all);
+  return fresh.length;
+}
 
 /**
  * Payments sealed to these receive keys, in the vault, and not in the backup
@@ -293,7 +437,8 @@ export async function scanIncoming(
 ): Promise<Incoming[]> {
   const usable = keys.filter((k) => scalarOf(k.privateJwk));
   if (!usable.length) return [];
-  const scope = keys.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
+  const scope = scopeOf(keys);
+  const open = openerFor(usable);
   const out: Incoming[] = [];
   const read = async (net: MoneyNetwork, slot: string) => {
     const run = epoch;
@@ -301,73 +446,26 @@ export async function scanIncoming(
       const c = clientFor(net);
       const head = await c.getBlockNumber();
       const last = cursors.get(slot);
+      const copied = last === undefined ? await copiedMessages(net, head) : null;
+      const since = last ?? copied?.to;
       // A few blocks again each time, in case the last ones were reorganised away.
-      const from = last !== undefined ? (last > 64n ? last - 64n : 0n) : await startBlock(c, net, head);
-      const mine = [...(found.get(slot) ?? [])];
-      const ranges: [bigint, bigint][] = [];
-      for (let start = from; start <= head; start += net.logSpan) ranges.push([start, start + net.logSpan - 1n > head ? head : start + net.logSpan - 1n]);
-      // A few ranges at a time: quicker than one by one, gentler on public RPCs than all at once.
-      const logs: MemoLog[] = [];
-      const many = logParallel(net, PARALLEL);
-      for (let i = 0; i < ranges.length; i += many) {
-        const part = await Promise.all(ranges.slice(i, i + many).map(([a, b]) => memoLogs(logClient(net, c, a, head), net.memo!.address, a, b)));
-        logs.push(...part.flat());
-      }
-      // Anyone can post a message to an address, and whoever runs the node can watch what a phone asks next.
-      // So both vaults and the times are read whenever the board holds a message at all, before any is
-      // opened: one that turns out to be ours is then checked and dated here, and asks nothing more.
-      const read = new Set<string>();
-      let when: (block: bigint) => number | null = () => null;
-      if (logs.length) {
-        const old = oldVaultNetwork(net);
-        [when] = await Promise.all([
-          blockClock(net, head).catch(() => when),
-          ...[net, ...(old ? [old] : [])].map((v) => readVault(c, v, head).then(() => read.add(v.pool.toLowerCase()), () => undefined)),
-        ]);
-      }
-      for (const log of logs) {
-        const commitment = log.args.paymentCommitment;
-        if (!commitment || !log.args.memo || mine.some((m) => sameWord(m.commitment, commitment))) continue;
-        let text: string;
-        try {
-          text = utf8(hexBytes(log.args.memo)).trim();
-        } catch {
-          continue;
-        }
-        const opened = openWithKeys(text, usable);
-        const pack = opened ? readPackage(opened) : null;
-        if (!pack) continue;
-        if (pack.chainId !== undefined && pack.chainId !== net.chainId) continue;
-        // The vault the payment names: this network's new one or its old one, nothing else.
-        const vault = networkOfNote({ chainId: net.chainId, pool: pack.pool }, nets);
-        if (!vault) continue;
-        if (!sameWord(pack.commitment, commitment)) continue;
-        // Not read this time: this pass ends here and the next one starts over, rather than ask about this note alone.
-        if (!read.has(vault.pool.toLowerCase())) throw new Error('Could not read the vault');
-        if (!(await vaultHolds(c, vault, commitment, head))) continue;
-        mine.push({
-          commitment,
-          network: net.name,
-          chainId: net.chainId,
-          pool: vault.pool,
-          asset: pack.asset,
-          amountWei: pack.amountWei,
-          at: (log.blockNumber !== null ? when(log.blockNumber) : null) ?? Date.now(),
-          ...(pack.part ? { part: pack.part } : {}),
-          ...(pack.note ? { note: pack.note } : {}),
-          ...(pack.secret ? { secret: pack.secret } : {}),
-        });
-      }
+      const from = since !== undefined ? (since > 64n ? since - 64n : 0n) : await startBlock(c, net, head);
+      // With messages already in hand the vaults are read whatever the chain adds: at the same time, then.
+      const checks = copied?.messages.length ? readChecks(c, net, head) : null;
+      const messages = [...(copied?.messages ?? []), ...(await boardMessages(c, net, from, head, head))];
+      const got = await take(c, net, nets, open, messages, head, handled.get(slot) ?? new Map(), checks);
       // Signed out while this was read: it belongs to no one now.
       if (run !== epoch) return;
       cursors.set(slot, head);
-      found.set(slot, mine);
+      if (copied) unread.set(slot, copied.to);
+      keep(slot, got);
       report?.(net.name, head - from + 1n, null);
     } catch (e) {
       // A network that can't be read this time keeps what it showed before.
       report?.(net.name, 0n, e);
     }
   };
+  const has = new Set([...known].map(norm));
   await Promise.all(
     nets.map(async (net) => {
       if (!net.memo) return;
@@ -382,10 +480,93 @@ export async function scanIncoming(
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([going, new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]).finally(() => clearTimeout(timer));
-      for (const m of found.get(slot) ?? []) if (![...known].some((k) => sameWord(k, m.commitment))) out.push(m);
+      for (const m of found.get(slot) ?? []) if (!has.has(norm(m.commitment))) out.push(m);
     }),
   );
   return out.sort((a, b) => b.at - a.at);
+}
+
+/**
+ * How far each network's board was read from the chain and held nothing the copy
+ * didn't: the next start compares only the blocks after it. The boards are public
+ * and the same for everyone, so this says nothing about the account.
+ */
+const COMPARED = 'gloam.boards-compared.v1';
+let store: BlobStore | null = null;
+let compared: Promise<Map<number, bigint>> | null = null;
+
+function comparedTo(): Promise<Map<number, bigint>> {
+  compared ??= (async () => {
+    try {
+      const j = JSON.parse((await (store ??= asyncStorage()).get(COMPARED)) ?? '{}') as Record<string, unknown>;
+      return new Map(Object.entries(j).filter((e): e is [string, string] => digits(e[0]) && digits(e[1])).map(([k, v]) => [Number(k), BigInt(v)]));
+    } catch {
+      return new Map<number, bigint>();
+    }
+  })();
+  return compared;
+}
+
+async function markCompared(chainId: number, to: bigint): Promise<void> {
+  const all = await comparedTo();
+  if ((all.get(chainId) ?? 0n) >= to) return;
+  all.set(chainId, to);
+  await (store ??= asyncStorage()).set(COMPARED, JSON.stringify(Object.fromEntries([...all].map(([k, v]) => [k, v.toString()])))).catch(() => undefined);
+}
+
+/** For the self-tests: the app opened again, on this storage. */
+export function resetCompared(on: BlobStore | null = null) {
+  store = on;
+  compared = null;
+}
+
+/**
+ * The boards' last week (three days on Base and BNB Chain) read from the chain
+ * itself, where the first scan took it from gloam.trade's copy, so a message the
+ * copy left out still counts. Quiet and one network at a time, for after the first
+ * scan has answered; what an earlier start compared isn't read again. Returns how
+ * many payments it added; the next scan lists them.
+ * A network that can't be read is tried again next time.
+ */
+export function recheckIncoming(keys: BackupIdentity[], nets: MoneyNetwork[] = MONEY_NETWORKS): Promise<number> {
+  const usable = keys.filter((k) => scalarOf(k.privateJwk));
+  const scope = scopeOf(keys);
+  const due = usable.length ? nets.filter((net) => net.memo && unread.has(`${scope}:${net.chainId}`)) : [];
+  if (rechecking || !due.length) return rechecking ?? Promise.resolve(0);
+  const run = epoch;
+  const live = () => run === epoch;
+  const open = openerFor(usable);
+  const going = (async () => {
+    let added = 0;
+    for (const net of due) {
+      const slot = `${scope}:${net.chainId}`;
+      const to = unread.get(slot);
+      if (!live() || to === undefined) break;
+      try {
+        const c = clientFor(net);
+        const head = await c.getBlockNumber();
+        const done = (await comparedTo()).get(net.chainId);
+        // A short stretch since the last comparison is inside the window whatever the chain's pace.
+        const near = done !== undefined && to - done <= net.logSpan * BigInt(PARALLEL);
+        const start = near ? done! + 1n : await startBlock(c, net, head);
+        const messages = await boardMessages(c, net, done !== undefined && done >= start ? done + 1n : start, to, head, live);
+        const seen = handled.get(slot) ?? new Map<string, Set<string>>();
+        const left = messages.filter((m) => !seen.get(norm(m.commitment) ?? '')?.has(m.text));
+        const got = await take(c, net, nets, open, left, head, seen);
+        if (!live()) break;
+        added += keep(slot, got);
+        unread.delete(slot);
+        if (!left.length) await markCompared(net.chainId, to).catch(() => undefined);
+      } catch {
+        // tried again after the next scan
+      }
+    }
+    return live() ? added : 0;
+  })().finally(() => {
+    if (rechecking === going) rechecking = null;
+  });
+  rechecking = going;
+  return going;
 }
 
 function hexBytes(h: Hex): Uint8Array {
@@ -398,7 +579,11 @@ function hexBytes(h: Hex): Uint8Array {
 /** Forget every cursor and finding (sign out). */
 export function resetIncoming() {
   epoch++;
+  rechecking = null;
   reading.clear();
   cursors.clear();
   found.clear();
+  handled.clear();
+  unread.clear();
+  openings.clear();
 }

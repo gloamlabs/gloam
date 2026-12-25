@@ -16,7 +16,7 @@ import type { Coin, Move } from '@/data/mock';
 import { usdOf } from './balance';
 import { blockClock } from './blockClock';
 import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } from './config';
-import { openWithKeys, readPackage, type OpenedPackage } from './incoming';
+import { openerFor, readPackage, type OpenedPackage } from './incoming';
 import { groupPaymentMoves } from './paymentHistory';
 import type { BackupIdentity, BackupNote } from './recovery';
 import { readVault, vaultClient, vaultHolds } from './vaultState';
@@ -83,6 +83,15 @@ type Verified = { net: MoneyNetwork; pack: OpenedPackage; amount: bigint } | nul
 const checked = new Map<string, Found>();
 /** The slow half (opening the message, the engine's check), kept once done; the vault and price reads repeat until they answer. */
 const verified = new Map<string, Verified>();
+/** Moves on at sign out, so a pass still running keeps nothing. */
+let epoch = 0;
+
+/** Forget every opened message (sign out). */
+export function resetReceived() {
+  epoch++;
+  checked.clear();
+  verified.clear();
+}
 
 /**
  * History rows for payments to these receive keys that the phone doesn't list
@@ -103,6 +112,8 @@ export async function receivedMoves(
   if (!usable.length) return [];
   const scope = usable.map((k) => `${k.publicSpkiB64}${k.mlkemSeed ? '+pq' : ''}`).join('|');
   const found: { move: Move; note: BackupNote }[] = [];
+  const run = epoch;
+  const open = openerFor(usable);
   let fresh = 0;
   for (const msg of messages) {
     const slot = `${scope}:${msg.chainId}:${msg.commitment}:${msg.text.length}:${msg.block}`;
@@ -113,13 +124,15 @@ export async function receivedMoves(
         // Opening a message is slow, synchronous math, and the first read goes through every message on
         // every network: hand the thread back now and then so the screen keeps answering.
         if (++fresh % 2 === 0) await new Promise((r) => setTimeout(r, 0));
-        v = await verify(msg, usable, checks, nets).catch(() => undefined);
+        v = await verify(msg, open, checks, nets).catch(() => undefined);
+        if (run !== epoch) return [];
         if (v !== undefined) verified.set(slot, v);
       }
       // a failed read is tried again next time; a message that isn't this account's stays out for good
       if (v === null) checked.set(slot, null);
       if (v) {
         result = await finish(msg, v, prices, coinOf, checks).catch(() => undefined);
+        if (run !== epoch) return [];
         if (result !== undefined) checked.set(slot, result);
       }
     }
@@ -137,11 +150,11 @@ export async function receivedMoves(
 /** Whether a message is a payment to these keys that opens exactly the note it names. Null: not ours, for good. */
 async function verify(
   msg: BoardMessage,
-  keys: Pick<BackupIdentity, 'privateJwk' | 'mlkemSeed'>[],
+  open: (sealed: string) => string | null,
   checks: ReceivedChecks,
   nets: MoneyNetwork[],
 ): Promise<Verified> {
-  const opened = openWithKeys(msg.text.trim(), keys);
+  const opened = open(msg.text.trim());
   const pack = opened ? readPackage(opened) : null;
   if (!pack?.secret) return null;
   if (pack.chainId !== undefined && pack.chainId !== msg.chainId) return null;

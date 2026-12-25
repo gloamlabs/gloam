@@ -36,16 +36,18 @@ const sameWord = (a: string, b: string) => {
 };
 
 /**
- * The note for an incoming payment, or null when it doesn't check out (no
- * secret, a code that doesn't open the commitment, a zero amount, or already
- * spent). `wallet` is the Gloam wallet, as the web's `from`.
+ * The note for an incoming payment, 'spent' when it was real and has been spent
+ * since (the backup keeps no spent notes, so the board is where it still shows),
+ * or null when it doesn't check out (no secret, a code that doesn't open the
+ * commitment, a zero amount). `wallet` is the Gloam wallet, as the web's `from`.
+ * The note is dated when the payment landed, which can be long before now.
  */
 export async function openIncomingPayment(
   item: Incoming,
   wallet: string,
   engine: OpenEngine,
   opts: { client?: PublicClient; now?: number } = {},
-): Promise<PhoneNote | null> {
+): Promise<PhoneNote | 'spent' | null> {
   if (!item.secret) return null;
   let amount: bigint;
   try {
@@ -60,8 +62,9 @@ export async function openIncomingPayment(
   if (!net) return null;
   const client = opts.client ?? clientFor(net);
   const spent = await client.readContract({ address: net.pool, abi: spentAbi, functionName: 'isSpent', args: [opened.nullifier] });
-  if (spent) return null;
+  if (spent) return 'spent';
   const commitment = opened.commitment.toLowerCase();
+  const now = opts.now ?? Date.now();
   return {
     id: receivedNoteId(commitment),
     chainId: net.chainId,
@@ -74,7 +77,7 @@ export async function openIncomingPayment(
     bound: true,
     scheme: 'poseidon',
     from: wallet,
-    createdAt: opts.now ?? Date.now(),
+    createdAt: item.at > 0 && item.at < now ? item.at : now,
     status: 'open',
     source: 'local',
     unfunded: false,

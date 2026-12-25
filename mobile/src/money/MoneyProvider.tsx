@@ -44,9 +44,9 @@ import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quo
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
 import { engine } from './engine';
 import { coinFamily, heldRefundMoves, movesFromNotes, nameMoves, sentMoves, swapMoves } from './history';
-import { boardChecks, receivedMoves } from './receivedHistory';
+import { boardChecks, receivedMoves, resetReceived } from './receivedHistory';
 import { scanWalletActivity, walletMoves, type WalletEntry } from './walletActivity';
-import { resetIncoming, scanIncoming, type Incoming } from './incoming';
+import { recheckIncoming, resetIncoming, scanIncoming, type Incoming } from './incoming';
 import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
 import { PasskeyBackupError, passkeyBackupPossible, passkeyKeys, passkeySecret } from './passkey';
@@ -358,6 +358,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const scanIds = useRef<Set<string>>(new Set());
   // Every payment to this account the boards showed (checked), so an "Arriving" copy of one isn't listed beside it.
   const boardSeen = useRef<Set<string>>(new Set());
+  // Payments the boards still show that were spent since: never "Arriving", and not checked again.
+  const spentSince = useRef<Set<string>>(new Set());
   // One history scan at a time: the first one reads every network's whole copy and can outlast the 60 s refresh.
   const scanning = useRef(false);
   const generation = useRef(0);
@@ -440,7 +442,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           if (!live()) return;
           if (!found) {
             keys.current = null;
-            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
+            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set(); spentSince.current = new Set();
             notes.current = [];
             setIncoming([]);
             setState({ status: 'nobackup', holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -455,7 +457,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           // the wallet lives on gloam.trade now; this copy is only a pointer to it
           if (selected.joined || selected.source === 'passkey') throw new MovedBackupError();
           keys.current = null;
-          allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
+          allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set(); spentSince.current = new Set();
           notes.current = [];
           setIncoming([]);
           setState({ status: 'nobackup', moved: true, holdings: [], receiveTag: null, savedAt: null, readAt: Date.now(), error: null, history: [], backupKey: null });
@@ -621,20 +623,22 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               scanning.current = false;
             });
         }
-        const known = new Set(all.map((n) => n.commitment).filter(Boolean));
+        const known = new Set([...all.map((n) => n.commitment).filter(Boolean), ...spentSince.current]);
         scanIncoming(ids, known)
           .then(async (list) => {
             // Each payment that checks out in the engine becomes a note (the web's imp-rx- note); the rest stay "Arriving".
             const opened: PhoneNote[] = [];
             for (const item of list) {
               const note = await openIncomingPayment(item, address, engine).catch(() => null);
-              if (note) opened.push(MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note);
+              if (!live()) return;
+              if (note === 'spent') spentSince.current.add(item.commitment.toLowerCase());
+              else if (note) opened.push(MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note);
             }
             if (!live()) return;
             const added = opened.length && !phoneProblem ? await phoneNotes.add(opened).catch(() => 0) : 0;
             if (!live()) return;
             const openedSet = new Set(opened.map((n) => n.commitment.toLowerCase()));
-            setIncoming(list.filter((i) => !openedSet.has(i.commitment.toLowerCase())));
+            setIncoming(list.filter((i) => !openedSet.has(i.commitment.toLowerCase()) && !spentSince.current.has(i.commitment.toLowerCase())));
             if (added) {
               // The refresh below drains the durable queue, also after a restart.
               // One quiet heads-up per scan: never the amount, never who.
@@ -642,6 +646,10 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               refresh();
             }
           })
+          .catch(() => {})
+          // Then, quietly, the boards' last days from the chain itself, for a message gloam.trade's copy left out.
+          .then(() => (live() ? recheckIncoming(ids) : 0))
+          .then((added) => added > 0 && live() && refresh())
           .catch(() => {});
       } catch (e) {
         if (!live()) return;
@@ -674,10 +682,11 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     if (on && keys.current?.address === auth.address) return;
     keys.current = null;
     notes.current = [];
-    allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
+    allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set(); spentSince.current = new Set();
     registryKey.current = null;
     store.current = null;
     resetIncoming();
+    resetReceived();
     nameTried.current = null;
   }, [on, auth.address]);
 
@@ -930,8 +939,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               walletChoices.current = null;
               keys.current = { address, keys: k, source: 'passkey' };
               notes.current = [];
-              allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
+              allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set(); spentSince.current = new Set();
               resetIncoming();
+              resetReceived();
               registryKey.current = null;
               nameTried.current = null;
               setName(null);
@@ -975,8 +985,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             walletChoices.current = null;
             keys.current = { address, keys: j.keys, source: j.source === 'passkey' ? 'passkey' : 'signature', joined: true, ...(j.from ? { from: j.from } : {}) };
             notes.current = [];
-            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set();
+            allNotes.current = []; otherLinks.current = []; walletRows.current = []; boardRows.current = []; scanIds.current = new Set(); boardSeen.current = new Set(); spentSince.current = new Set();
             resetIncoming();
+            resetReceived();
             registryKey.current = null;
             nameTried.current = null;
             setName(null);

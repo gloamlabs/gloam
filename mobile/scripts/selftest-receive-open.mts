@@ -114,7 +114,7 @@ ok(note !== null, 'a real payment opens');
 ok(note!.id === receivedNoteId(paid.commitment) && note!.id.startsWith('imp-rx-0x'), `web id: ${note!.id}`);
 ok(note!.commitment === paid.commitment.toLowerCase() && note!.nullifier === paid.nullifier, 'commitment and nullifier from the engine');
 ok(note!.secret === paid.secret && note!.amountWei === '2000000' && note!.note === 'Dinner' && note!.from === wallet, 'the note keeps what the web keeps');
-ok(note!.bound === true && note!.scheme === 'poseidon' && note!.status === 'open' && note!.source === 'local' && note!.unfunded === false && note!.createdAt === 99, 'web fields');
+ok(note!.bound === true && note!.scheme === 'poseidon' && note!.status === 'open' && note!.source === 'local' && note!.unfunded === false && note!.createdAt === 1, 'web fields, dated when the payment landed');
 
 // Anyone can post to the board: only a code that opens the commitment counts.
 ok((await openIncomingPayment(item({ amountWei: '2000001' }), wallet, engine, { client: vault(false) })) === null, 'a changed amount is left out');
@@ -123,7 +123,7 @@ ok((await openIncomingPayment(item({ secret: stranger.secret }), wallet, engine,
 ok((await openIncomingPayment(item({ asset: base.stables[1].address }), wallet, engine, { client: vault(false) })) === null, 'another asset is left out');
 ok((await openIncomingPayment(item({ secret: undefined }), wallet, engine, { client: vault(false) })) === null, 'no secret, nothing to open');
 ok((await openIncomingPayment(item({ amountWei: '0' }), wallet, engine, { client: vault(false) })) === null, 'a zero amount is left out');
-ok((await openIncomingPayment(item(), wallet, engine, { client: vault(true) })) === null, 'a spent payment is left out');
+ok((await openIncomingPayment(item(), wallet, engine, { client: vault(true) })) === 'spent', 'a spent payment is told apart from a broken one');
 ok((await openIncomingPayment(item({ pool: '0x89d3042390204f57b8b4F8949D3c2203E4002164' }), wallet, engine, { client: vault(false) })) === null, 'another vault is left out');
 
 console.log(`selftest-receive-open: ${checks} checks passed`);

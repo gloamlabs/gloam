@@ -31,7 +31,7 @@ import { gridOf, resetBlockClock } from '../src/money/blockClock';
 import { MONEY_NETWORKS, oldVaultNetwork } from '../src/money/config';
 import { clientFor } from '../src/money/deposit';
 import { engine } from '../src/money/engine';
-import { resetIncoming, scanIncoming } from '../src/money/incoming';
+import { recheckIncoming, resetCompared, resetIncoming, scanIncoming } from '../src/money/incoming';
 import { checkUsage } from '../src/money/linkUsage';
 import { ENGINE_SOURCE } from '../src/money/prover/engine.generated';
 import { answer as fromPage, attach } from '../src/money/prover/host';
@@ -93,7 +93,7 @@ const HEAD0 = HEAD;
 let sent: { method: string; body: string; from?: bigint; address?: string }[] = [];
 let copyAsked = 0;
 /** What the node and gloam.trade do wrong, when they do. */
-let broken: { logs?: boolean; shortBy?: bigint; copy?: (events: Record<string, unknown>[]) => Record<string, unknown>[] | null; receipt?: bigint } = {};
+let broken: { logs?: boolean; shortBy?: bigint; memos?: boolean; copy?: (events: Record<string, unknown>[]) => Record<string, unknown>[] | null; receipt?: bigint } = {};
 let copyTo = HEAD - 1_000n;
 
 async function node(method: string, params: unknown[]): Promise<unknown> {
@@ -133,7 +133,7 @@ globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
     const events = ordered(v.pool, copyTo).map((r) => ({ ...r.copy!, tx: r.tx, bn: r.block.toString(), li: r.index }));
     const given = broken.copy ? broken.copy(events) : events;
     if (!given) return new Response('{}', { status: 503 });
-    return new Response(JSON.stringify({ v: 1, chainId: net.chainId, pool: v.pool, toBlock: copyTo.toString(), events: given, memos: [] }));
+    return new Response(JSON.stringify({ v: 1, chainId: net.chainId, pool: v.pool, toBlock: copyTo.toString(), events: given, memos: broken.memos ? [] : ordered(BOARD, copyTo).map((r) => ({ ...r.copy!, tx: r.tx, bn: r.block.toString(), li: r.index })) }));
   }
   if (url.origin !== new URL(net.rpc[0]).origin) return new Response('{}', { status: 404 });
   type Ask = { id: number; method: string; params: unknown[] };
@@ -177,6 +177,7 @@ function start(keep = false) {
   resetVaultState({ store });
   if (!keep) resetBlockClock(store);
   resetIncoming();
+  resetCompared(store);
   forgetCopies();
   broken = {};
   sent = [];
@@ -354,8 +355,9 @@ async function post(tag: string, inVault: boolean, block: bigint) {
   const { commitment } = await openNotePoseidon(secret, 1_250_000n, USDG);
   const plain = encodeNotePackage({ pool: net.pool, asset: USDG, amountWei: '1250000', secret, commitment: commitment as Hex, chainId: net.chainId });
   if (inVault) deposit(net.pool, commitment as Hex, block);
-  const text = toHex(new TextEncoder().encode(await sealToReceiveTag(plain, tag)));
-  put(BOARD, block, encodeEventTopics({ abi: EVENTS, eventName: 'PaymentMemo', args: { paymentCommitment: commitment as Hex } }), encodeAbiParameters([{ type: 'bytes' }], [text]), []);
+  const sealed = await sealToReceiveTag(plain, tag);
+  const text = toHex(new TextEncoder().encode(sealed));
+  put(BOARD, block, encodeEventTopics({ abi: EVENTS, eventName: 'PaymentMemo', args: { paymentCommitment: commitment as Hex } }), encodeAbiParameters([{ type: 'bytes' }], [text]), [], { c: commitment, m: sealed });
   return commitment as Hex;
 }
 
@@ -374,6 +376,7 @@ await test('a payment message asks the same of a node whoever it is for, and nam
     let error: unknown = null;
     const got = await scanIncoming([me], new Set(), [net], (_n, _b, e) => (error = e));
     assert.equal(error, null);
+    assert.equal(await recheckIncoming([me], [net]), 0, 'the chain has nothing the copy left out');
     assert.deepEqual(names(commitment), [], 'no request holds the note');
     assert.ok(!sent.some((r) => r.method === 'eth_getblockbynumber' && BigInt(JSON.parse(r.body)[1][0]) === at), 'nor its block');
     return { got, commitment, asked: sent.map((r) => r.body).sort() };
@@ -388,6 +391,51 @@ await test('a payment message asks the same of a node whoever it is for, and nam
   assert.deepEqual(madeUp.asked, nobody.asked);
   assert.deepEqual(real.asked, nobody.asked);
   assert.ok(Math.abs(real.got[0].at - timeOf(at) * 1000) < 2_000, `dated from its neighbours (${real.got[0].at} for ${timeOf(at) * 1000})`);
+  rows = before;
+});
+
+await test('a payment from long ago is found at the first look, and one the copy leaves out is found from the chain after it', async () => {
+  const before = rows;
+  const week = 7n * 24n * 3600n * 10n;
+  const boards = () => sent.filter((r) => r.method === 'eth_getlogs' && r.address === lc(BOARD));
+  const scan = () => scanIncoming([me], new Set(), [net]);
+  rows = [...before];
+  assert.ok(HEAD - week > net.deployBlock + 200_000n, 'the vault is older than the window the chain is read for');
+  const longAgo = await post(key.tag, true, net.deployBlock + 100_000n);
+  start();
+  assert.deepEqual((await scan()).map((p) => lc(p.commitment)), [lc(longAgo)], 'landed weeks before the window, still found');
+  assert.ok(boards().every((r) => r.from! >= copyTo - 64n), 'only the blocks after the copy came from the chain');
+  // The same, with a later one the copy says nothing about.
+  const leftOut = await post(key.tag, true, HEAD - 50_000n);
+  start();
+  broken = { memos: true };
+  assert.equal((await scan()).length, 0);
+  assert.equal(await recheckIncoming([me], [net]), 1);
+  assert.deepEqual((await scan()).map((p) => lc(p.commitment)), [lc(leftOut)], 'found from the chain, and listed by the next scan');
+  // The copy disagreed, so nothing counts as compared: the next start reads the window again.
+  start(true);
+  broken = { memos: true };
+  await scan();
+  assert.equal(await recheckIncoming([me], [net]), 1, 'compared again');
+  // Once they agree, a new start has nothing left to compare.
+  broken = {};
+  start(true);
+  await scan();
+  await recheckIncoming([me], [net]);
+  start(true);
+  assert.equal((await scan()).length, 2);
+  sent = [];
+  assert.equal(await recheckIncoming([me], [net]), 0);
+  assert.equal(boards().length, 0, 'already compared');
+  // Signed out half way: what was being compared adds nothing.
+  start();
+  broken = { memos: true };
+  await scan();
+  const going = recheckIncoming([me], [net]);
+  resetIncoming();
+  assert.equal(await going, 0);
+  assert.equal(await recheckIncoming([me], [net]), 0);
+  broken = {};
   rows = before;
 });
 
