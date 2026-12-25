@@ -17,9 +17,10 @@ const groups: {
     links: [
       { href: "/app", label: "Open app" },
       { href: "/agents", label: "For agents" },
-      { href: "/app/payroll", label: "Payroll" },
+      { href: "/payroll", label: "Payroll" },
       { href: "/app/vault", label: "Private balance" },
       { href: "/app/disclose", label: "Prove" },
+      { href: "/xray", label: "Wallet X-ray" },
       // only while Gloam on Solana is on (lib/solanaRings/config)
       ...(SOLANA_RINGS_ENABLED ? [{ href: "/app/solana", label: "Solana" }] : []),
       // only while people see the testnets (lib/showTestnets)
