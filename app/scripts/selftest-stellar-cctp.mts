@@ -42,7 +42,7 @@ const cin = await import("../src/lib/stellarPrivate/cctpIn");
 const solana = await import("../src/lib/starknetPrivacy/cctpSolanaServer");
 const server = await import("../src/lib/stellarPrivate/cctpServer");
 const relay = await import("../src/lib/stellarPrivate/relayServer");
-const { TEST_VAULT } = await import("../src/lib/stellarPrivate/deployment");
+const { MAIN_VAULT, TEST_VAULT, VAULTS } = await import("../src/lib/stellarPrivate/deployment");
 const { STELLAR_NETS } = await import("../src/lib/stellarNet");
 const { cashOutFee } = await import("../src/lib/stellarPrivate/flow");
 type VaultOp = import("../src/lib/stellarPrivate/ops").VaultOp;
@@ -60,9 +60,22 @@ await step("the bytes pinned beside each of Circle's contracts are that contract
     assert.equal(hex(StrKey.decodeContract(n.forwarder)), n.forwarderBytes);
     assert.equal(n.usdc, new Asset("USDC", STELLAR_NETS[n.network].usdcIssuer).contractId(STELLAR_NETS[n.network].passphrase));
   }
-  assert.equal(main.exitFactory, null, "deploying the mainnet factory is a launch step: update this test with it");
   assert.ok(StrKey.isValidContract(test.exitFactory!));
   assert.ok(!main.chains.some(x => test.chains.includes(x)), "no testnet in the mainnet list");
+});
+
+await step("mainnet has both its vault and its exit factory, or neither (scripts/pin-stellar-vault.mts puts them in)", () => {
+  assert.equal(MAIN_VAULT === null, main.exitFactory === null);
+  if (!MAIN_VAULT) return;
+  const v = MAIN_VAULT;
+  assert.equal(v.network, "mainnet");
+  assert.deepEqual(v.assets, { USDC: main.usdc }, "USDC only, and it is Circle's");
+  const contracts = [v.contract, v.verifiers.shield, v.verifiers.transfer, v.verifiers.unshield, v.combine, v.payroll!, main.exitFactory!];
+  assert.ok(contracts.every((x) => StrKey.isValidContract(x)));
+  assert.equal(new Set(contracts).size, contracts.length);
+  assert.ok(!VAULTS.some((t) => contracts.includes(t.contract)), "no testnet vault");
+  assert.ok(Number.isSafeInteger(v.ledger) && v.ledger > 60_000_000, "a mainnet ledger");
+  assert.match(v.tx, /^[0-9a-f]{64}$/);
 });
 
 // ------------------------------------------------------------------ out
@@ -489,7 +502,7 @@ await step("the page is told Circle's fees, and no destinations while there is n
   down = true;
   assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 125_000), 6)?.high, high, "held 20 seconds");
   assert.equal(c.forwardFeeOf(await server.cctpInfo(test, shaky, 125_001), 6), null);
-  const live = await server.cctpInfo(main, r.deps.fetcher, 2);
+  const live = await server.cctpInfo({ ...main, exitFactory: null }, r.deps.fetcher, 2);
   assert.deepEqual(live.destinations, []);
   assert.equal(live.sources.length, main.chains.length);
   assert.equal(c.CCTP_INFO_OFF.on, false);
