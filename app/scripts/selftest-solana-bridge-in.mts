@@ -92,6 +92,7 @@ const server = await import("../src/lib/solanaRings/server");
 const ofac = (await import("../src/lib/solanaRings/ofacSolana.json", { with: { type: "json" } })).default;
 const spr = await import("@heliuslabs/spr");
 const sprIface = await import("@heliuslabs/spr/interface");
+const { transactData } = await import("./solana-pool-data.mjs");
 const { getTreeAddress, getAssociatedTokenAddress } = await import("@heliuslabs/spr/addresses");
 
 let n = 0;
@@ -219,7 +220,7 @@ ok(v.ok && v.kind === "deposit", "the same deposit built from parts passes (the 
 await refuse("two deposits in one instruction", custom({ deposits: 2 }), /one deposit/);
 await refuse("a deposit with a memo", custom({ memo: true }), /one deposit, no memo/);
 await refuse("a depositor that doesn't sign", custom({ unsignedDepositor: true }), /depositor must sign/);
-const transact = { programAddress: policy.SHIELDED_POOL_PROGRAM as Address, data: Uint8Array.of(16, 1, 2, 3), accounts: [{ address: owner.address, role: AccountRole.WRITABLE_SIGNER, signer: owner }] } as unknown as Instruction;
+const transact = { programAddress: policy.SHIELDED_POOL_PROGRAM as Address, data: transactData(), accounts: [{ address: owner.address, role: AccountRole.WRITABLE_SIGNER, signer: owner }] } as unknown as Instruction;
 await refuse("a deposit with a payment in the same transaction", custom({ extra: [transact] }), /alone/);
 const ata = {
   programAddress: policy.ATA_PROGRAM as Address,

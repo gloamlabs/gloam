@@ -142,7 +142,8 @@ export async function awaitLanding(deps: LandingDeps): Promise<Landing> {
       lastSend = now;
       await bounded(deps, deps.rebroadcast(), callMs);
     }
-    await deps.sleep(LANDING_POLL_MS);
+    // Never compress the negative observations that authorize a rebuild.
+    await deps.sleep(expiredAt === null && now - start < 2_000 ? 400 : LANDING_POLL_MS);
   }
 }
 
@@ -171,7 +172,7 @@ export async function relayBroadcast(deps: BroadcastDeps, windowMs = RELAY_WINDO
   };
   await sendOnce();
   for (;;) {
-    await deps.sleep(RELAY_POLL_MS);
+    await deps.sleep(deps.now() - start < 1_000 ? 400 : RELAY_POLL_MS);
     const st = await bounded(deps, deps.status(), RELAY_CALL_TIMEOUT_MS);
     if (st?.seen) return { accepted: true, seen: true, sends };
     const now = deps.now();

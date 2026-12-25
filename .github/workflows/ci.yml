@@ -1,5 +1,6 @@
-# Packages, the MCP server and the examples. The app builds on Vercel and the
-# contracts with forge, so neither runs here.
+# Packages, the MCP server, the examples and a production build of the app. Vercel
+# builds the app only once it is on main, so a build that breaks has to fail here
+# first (App build). The contracts build with forge, not here.
 #
 # No NEXT_PUBLIC_ELYSIUM_* is set here, so the package tests that read the app's
 # own source see Elysium mainnet on, as production builds it: it is on unless
@@ -22,7 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Seven jobs run side by side, so a run takes as long as the slowest one, not all of them.
+  # Eight jobs run side by side, so a run takes as long as the slowest one, not all of them.
   # The app's self-tests are four of them (Solana, Starknet and the rest of the app's
   # self-tests each on their own), so a run is about 9 minutes, not 20.
   app:
@@ -636,6 +637,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-first-deposit.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-fresh-wallet.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-funnel.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-link-tags.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pay-reason.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-clients.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-gas-ceiling.mts
@@ -722,6 +724,34 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-wallet-total.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-xray.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-xray-card-limit.mts
+
+  # The same command Vercel runs. The self-tests load the app's files one by one in
+  # Node, so they can't see an import the browser bundle has no answer for.
+  app-build:
+    name: App build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: App build
+        working-directory: app
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: pnpm run build
 
   sdk:
     name: SDK and mppx-gloam

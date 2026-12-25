@@ -167,7 +167,7 @@ From 0.9.0 the SDK runs Gloam on Solana, through Helius Solana Privacy Rings (th
 **What it hides, plainly:** the asset and the amount of a private payment. The two private accounts a payment moves between are visible, adding money shows the wallet it came from, and a cash out shows its destination, asset and amount. Proofs are made by Helius's prover, in an attested enclave that sees a payment's details while it proves. Solana does not hide who paid whom.
 
 ```bash
-npm i @gloamtrade/sdk @heliuslabs/spr@0.9.0-alpha @solana/kit
+npm i @gloamtrade/sdk @heliuslabs/spr@0.10.1-alpha @solana/kit
 ```
 
 ```ts
@@ -323,7 +323,7 @@ await cashOutStellar(account, { to: "G...", amount: 10_000_000n, maxFeeBps: 50 }
 | `acceptStellarPayments(account, { ids? })` | Make received payments yours, one after the other. A payment its sender took back is reported on its own row | That a private payment happened |
 | `payStellarPrivately(account, { to, amount })` | Pay a Gloam private address | That a private payment happened |
 | `payStellarTeam(account, { payments })` | Pay 1 to 25 people in one transaction, all or none | That a payroll happened, and about how many it paid |
-| `cashOutStellar(account, { to, amount, maxFeeBps? })` | Cash out to a public Stellar account, checked first that it is open and takes the asset | The destination and the amount |
+| `cashOutStellar(account, { to, amount, maxFeeBps? })` | Cash out to a public Stellar account, checked first that it is open, takes the asset and needs no memo | The destination and the amount |
 | `stellarRelayStatus()`, `stellarCashOutFee(account)`, `isStellarPrivateAddress(to)`, `closeStellarAccount(account)` | The relay's state, the vault's fee, whether an address is whole, dropping keys | |
 
 - **Errors** are `StellarError`s with a `code`. `maybeSent: true` means money may have moved: read the balance before trying again. Otherwise nobody was paid. `StellarOffError` means Stellar is off for that network.
@@ -1025,6 +1025,19 @@ paymentProofText(record)                                       // gloampay1:… 
 agentSigningAllowlist({ chainId?, assets? }): AgentSigningEntry[]
 GLOAM_VAULT_AGENT_ABI, PAY_MEMO_ABI, RECEIPT_LEAF_DOMAIN, cleanReceiptLabel
 ```
+
+### Proof text for gloam.trade/verify (new in 0.18.0)
+
+```ts
+encodeProof(proof): string                                     // gloamfunds1: / gloampay1: / gloamroll1: / gloambal1: + base64 JSON
+decodeProof(text): AnyProof                                    // throws if it isn't one or is damaged; shape only, not a check
+isGloamProof(text): boolean
+FUNDS_PROOF_PREFIX, PAYMENT_PROOF_PREFIX, PAYROLL_PROOF_PREFIX, BALANCE_PROOF_PREFIX
+PAYROLL_MAX_PAYMENTS_TOTAL (256), PAYROLL_MAX_PARTS (8)
+AnyProof = FundsProof | PaymentProof | PayrollProof | BalanceProof
+```
+
+The app makes and reads its tokens with this code. Build the witness (`buildFundsWitness`, `buildReceiptWitness`, `buildPayrollWitness`) with the `context` from `proofContext`, prove it with `proveGroth16`, then put the raw `proof` and `publicSignals` in the object next to the same `kind`, `chainId`, `pool`, `verifier` and `expiresAt`: the page works the context out from those fields again.
 
 ### Merkle, rates, privacy, constants
 

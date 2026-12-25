@@ -39,6 +39,8 @@ const { getNetwork } = await import("../src/lib/networks");
 const { shieldPoolAbi } = await import("../src/lib/shield");
 
 let passed = 0;
+let seenOutput: Hex | undefined;
+const outputReads: string[] = [];
 async function test(name: string, fn: () => void | Promise<void>) {
   await fn();
   passed++;
@@ -170,7 +172,12 @@ function answer(r: RpcReq, chainId: number): unknown {
       const call = r.params?.[0] as { data?: string; input?: string };
       const data = (call?.data ?? call?.input ?? "") as string;
       const sel = data.slice(0, 10);
-      if (sel === SEL.spent || sel === SEL.commitmentSeen) return word(false);
+      if (sel === SEL.spent) return word(false);
+      if (sel === SEL.commitmentSeen) {
+        const output = "0x" + data.slice(10);
+        outputReads.push(output);
+        return word(output === seenOutput);
+      }
       if (sel === SEL.isKnownRoot) return word(true);
       if (sel === SEL.fee) return word(50);
       if (sel === SEL.balanceOf) return word(0);
@@ -313,6 +320,26 @@ await test("an unavailable fee quote falls back to wallet pricing without replay
   assert.ok(chain.fills > 0, "the wallet prepared fees after the optional quote failed");
   assert.equal(sent.filter(s => s.data.startsWith(SEL.stageMany)).length, 1);
   assert.equal(sent.filter(s => s.data.startsWith(SEL.forward)).length, 1);
+});
+
+await test("Base Sepolia checks both outputs before proving and never stages a duplicate", async () => {
+  const testnet = getNetwork("base");
+  assert.equal(testnet.chainId, 84532);
+  for (const duplicate of [0, 1]) {
+    reset();
+    n += 3;
+    const commitments = [h32(n + 0x10000), h32(n + 0x20000)];
+    outputReads.length = 0;
+    seenOutput = commitments[duplicate];
+    await assert.rejects(
+      relayTransfer(testnet, { proof: transferProof, root, nullifier: h32(n), commitments }),
+      (e: unknown) => e instanceof RelayError && e.code === "DuplicateCommitment"
+    );
+    assert.deepEqual(outputReads.sort(), commitments);
+    assert.equal(sent.length, 0);
+    assert.equal(chain.estimates.length, 0);
+  }
+  seenOutput = undefined;
 });
 
 await test("GloamProofStage not deployed: refused before anything is sent", async () => {

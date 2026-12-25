@@ -184,7 +184,7 @@ GLOAM_LIMIT_RECIPIENTS=any
 
 ## Stellar (not open yet)
 
-The server has Gloam on Stellar, through Gloam's own vault there (a Soroban contract that checks hash-based proofs), with the `gloam_stellar_*` tools above. **Stellar is not open on Gloam yet:** until it opens, every tool that needs it answers `"status": "not_open"` without sending, reserving or logging anything.
+From 0.19.0 the server has Gloam on Stellar, through Gloam's own vault there (a Soroban contract that checks hash-based proofs), with the `gloam_stellar_*` tools above. **Stellar is not open on Gloam yet:** until it opens, every tool that needs it answers `"status": "not_open"` without sending, reserving or logging anything.
 
 **What it hides, plainly:** who paid, who was paid and the amount, for one payment or a whole team. Adding money shows the public wallet it came from and the amount; a cash out shows the destination and the amount, never which private account it came from; a team payment shows about how many people it paid (rounded up to the next 5). The Stellar vault and its proof verifiers have had no outside review.
 

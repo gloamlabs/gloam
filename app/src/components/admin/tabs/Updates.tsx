@@ -309,7 +309,7 @@ function Compose({ data, runner }: { data: MailData; runner: ReturnType<typeof u
             />
           </label>
           <p className="text-[12.5px] leading-relaxed text-mute">
-            Markdown: # heading, **bold**, *italic*, [link](https://…), - list, 1. list. A link alone on its own line becomes a button. A new line is a line break; a blank line starts a paragraph.
+            Markdown: # heading, **bold**, *italic*, [link](https://…), - list, 1. list. A link alone on its own line becomes a button. ![what it shows](/media/file.jpg) on its own line is a picture from gloam.trade; on the first line it replaces the header. A new line is a line break; a blank line starts a paragraph.
           </p>
 
           <div className="border-t border-line pt-4">

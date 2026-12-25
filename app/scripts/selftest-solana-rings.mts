@@ -124,7 +124,8 @@ ok(!(await account.isPlainSignature(walletPub, msg1, sig0)), "a signature over a
 
 // A browser without Web Crypto Ed25519 or X25519 (Chrome before 137 and 133, Safari
 // before 17): the account still opens, and a proof request to Helius's prover
-// still encrypts (the @heliuslabs/spr patch: the pure-JS X25519 KEM).
+// still encrypts: wire v2 is pure JS as published, and v1 is by the
+// @heliuslabs/spr patch (the pure-JS X25519 KEM).
 {
   const subtle = globalThis.crypto.subtle as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const curve = (a: unknown) => {
@@ -144,8 +145,11 @@ ok(!(await account.isPlainSignature(walletPub, msg1, sig0)), "a signature over a
     ok(await account.isPlainSignature(walletPub, msg0, sig0), "an old browser still verifies a plain wallet signature");
     ok(!(await account.isPlainSignature(walletPub, msg0, tampered)), "and still refuses a changed one");
     const encryption = await import(new URL("./client/prover/tee/encryption.js", import.meta.resolve("@heliuslabs/spr")).href);
-    const sealed = await encryption.encryptRequest(new Uint8Array(32).fill(9), "POST", "/prove/x", new TextEncoder().encode("{}"));
-    ok(typeof sealed.enc === "string" && sealed.enc.length === 64 && sealed.body.length > 2, "an old browser still encrypts a proof request");
+    // The prover's key is X25519 on wire v1, and X-Wing (ML-KEM-768, then X25519) on v2, which the client asks for first.
+    for (const [version, key, enc] of [["v1", new Uint8Array(32).fill(9), 32], ["v2", new Uint8Array(1216).fill(9, 1184), 1120]] as const) {
+      const sealed = await encryption.encryptRequest(key, "POST", "/prove/x", new TextEncoder().encode("{}"), version);
+      ok(typeof sealed.enc === "string" && sealed.enc.length === enc * 2 && sealed.body.length > 2, `an old browser still encrypts a proof request (wire ${version})`);
+    }
   } finally {
     for (const m of methods) delete subtle[m];
   }
@@ -204,6 +208,9 @@ const sdkScan = {
   params: [POOL, { commitment: "confirmed", encoding: "base64", filters: [{ dataSize: 48 }, { memcmp: { offset: 0, encoding: "base64", bytes: "BQ==" } }] }],
 };
 ok(proxy.ringsRpcCallAllowed(sdkScan, "mainnet"), "the SDK's SPL asset registration scan passes");
+// 0.10 asks for it from the newest slot it has read on
+ok(proxy.ringsRpcCallAllowed({ ...sdkScan, params: [POOL, { ...(sdkScan.params[1] as object), minContextSlot: 485_391_147 }] }, "mainnet"), "and so does the same scan from a slot on");
+ok(!proxy.ringsRpcCallAllowed({ method: "getProgramAccounts", params: [POOL, { encoding: "base64", minContextSlot: 1 }] }, "mainnet"), "a slot doesn't let an unfiltered one through");
 ok(!proxy.ringsRpcCallAllowed({ method: "getProgramAccounts", params: [POOL, { encoding: "base64" }] }, "mainnet"), "an unfiltered pool scan is refused");
 ok(
   !proxy.ringsRpcCallAllowed(
@@ -364,15 +371,18 @@ const register = await sprIx.getRegisterInstructionAsync({
   viewingPublicKey: shielded.viewingPublicKey.toBytes(),
 });
 const mergeEnc = await sprIx.getSetMergeEncryptionInstructionAsync({ owner, scheme: spr.MergeEncryptionScheme.PoseidonCtrV1 });
-const transact = ixFor(POOL, [16, 1, 2, 3], [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA")]);
-const merge = ixFor(POOL, [17, 0], [owner]);
+// Whole payments and merges, as the SDK encodes them: the relay reads every byte before it signs.
+const { ATTESTATION, mergeData, transactData } = await import("./solana-pool-data.mjs");
+const PAY = [...transactData()];
+const transact = ixFor(POOL, PAY, [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA")]);
+const merge = ixFor(POOL, [...mergeData()], [owner]);
 const deposit = ixFor(POOL, [15, 0], [owner]);
 const cashOutTo = address("EZrTwr4q3Q2xvKGtZ6trFJJbPah73gBk43vME4d7p3vU");
 const cashOutAta = address("4VxubgvasVNWnhQ4nMfm2pxAVZKamXYB9dZwfNrS6rRW");
 const USDC_MAINNET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"; // ggignore
 // A cash out: the pool transact names the destination token account (as a real one does).
-const cashOut = ixFor(POOL, [16, 1, 2, 3], [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA"), cashOutAta]);
+const cashOut = ixFor(POOL, PAY, [owner], [address("9QyffJUe2wCAwQbkm6MjCEivB9kaQZnvJCedFWnw9mRA"), cashOutAta]);
 const ata = (funder: Address, o: { created?: Address; owner?: string; mint?: string; program?: string; extra?: boolean } = {}): Instruction =>
   ({
     programAddress: address(relay.ATA_PROGRAM),
@@ -402,7 +412,7 @@ ok(v.ok && v.kind === "transact", "a merge passes");
 v = check(await wire({ instructions: [ata(relayer.address), cashOut] }));
 ok(v.ok && v.ataAccounts.length === 1 && v.accounts.includes(cashOutTo), "a token cash out passes, its new token account named and its recipient screened");
 ok(v.ok && v.solRecipients.length === 0, "a token cash out pays no SOL out");
-v = check(await wire({ instructions: [ixFor(POOL, [16, 1, 2, 3], [owner], [address(relay.RINGS_SOL_INTERFACE), cashOutTo])] }));
+v = check(await wire({ instructions: [ixFor(POOL, PAY, [owner], [address(relay.RINGS_SOL_INTERFACE), cashOutTo])] }));
 ok(v.ok && v.ataAccounts.length === 0 && JSON.stringify(v.solRecipients) === JSON.stringify([cashOutTo]), "a SOL cash out names the account it pays, for the route to read");
 v = check(await wire({ instructions: [transact] }));
 ok(v.ok && v.solRecipients.length === 0, "a private payment pays no SOL out");
@@ -425,9 +435,9 @@ await refuse("another fee payer", wire({ feePayer: stranger.address, instruction
 await refuse("a version 0 transaction that isn't a wallet's deposit", wire({ version: 0, instructions: [transact] }), /version 0: only a deposit/);
 await refuse("without the private account's signature", wire({ instructions: [transact], ownerSigns: false }), /signature is missing/);
 await refuse("already signed by the relay", wire({ instructions: [transact], relayerSigns: true }), /signs last/);
-await refuse("only the relay signing", wire({ instructions: [ixFor(POOL, [16], [])] }), /must sign too/);
+await refuse("only the relay signing", wire({ instructions: [ixFor(POOL, PAY, [])] }), /must sign too/);
 // every signature is 5,000 lamports more the relay pays: nobody but the private account signs with it
-await refuse("a second signer beside the private account", wire({ instructions: [ixFor(POOL, [16, 1, 2, 3], [owner, stranger])] }), /only the private account signs/);
+await refuse("a second signer beside the private account", wire({ instructions: [ixFor(POOL, PAY, [owner, stranger])] }), /only the private account signs/);
 await refuse("a priority fee over the cap", wire({ instructions: [transact], priorityFee: relay.RELAY_LIMITS.maxPriorityFeeLamports + 1n }), /priority fee/);
 {
   const r = relay.checkSponsoredTransaction(await wire({ instructions: [transact], units: 600_000 }), relayer.address, {
@@ -455,6 +465,71 @@ ok(!config.isSolanaProgramOrMint(cashOutTo) && config.isSolanaProgramOrMint("Es9
 await refuse("registration and payment together", wire({ instructions: [register, transact] }), /separate/);
 await refuse("too many instructions", wire({ instructions: [transact, merge, transact, merge, transact] }), /number of instructions/);
 await refuse("not a transaction", Promise.resolve(new Uint8Array([1, 2, 3])), /not a Solana transaction/);
+
+// ---------------------------------------------------------------- relay: a payment with a prover's attestation, or without
+
+// @heliuslabs/spr 0.10 ends a payment and a merge with the prover's attestation (66 bytes); 0.9 ends them
+// before it. Browsers, npm users and the phone app update at different times, so the relay takes both,
+// and nothing else.
+{
+  const pool = (data: Uint8Array | number[], o: { version?: 0 | 1; signers?: TransactionSigner[]; extra?: Address[] } = {}) =>
+    wire({ version: o.version, instructions: [ixFor(POOL, [...data], o.signers ?? [owner], o.extra)] });
+  const kinds: [string, Uint8Array, Uint8Array][] = [
+    ["a payment", transactData(), transactData({ attested: true })],
+    ["a merge", mergeData(), mergeData({ attested: true })],
+    ["a merge into the cache", mergeData({ cacheSlot: 4 }), mergeData({ cacheSlot: 4, attested: true })],
+  ];
+  const wrong = /doesn't read as a payment or a merge/;
+  for (const [what, old, attested] of kinds) {
+    ok(Buffer.from(attested).equals(Buffer.from([...old, ...ATTESTATION])), `${what}: 0.10 adds the 66 byte attestation at the end and changes nothing before it`);
+    for (const [from, data] of [["0.9", old], ["0.10", attested]] as const) {
+      const r = check(await pool(data));
+      ok(r.ok && r.kind === "transact", `${what} as ${from} writes it passes`);
+    }
+    await refuse(`${what} with one byte after its end`, pool([...old, 0]), wrong);
+    await refuse(`${what} cut one byte short`, pool(old.slice(0, -1)), wrong);
+    await refuse(`${what} with its attestation cut one byte short`, pool(attested.slice(0, -1)), wrong);
+    await refuse(`${what} with one byte after its attestation`, pool([...attested, 0]), wrong);
+    await refuse(`${what} with two attestations`, pool([...attested, ...ATTESTATION]), wrong);
+    await refuse(`${what} with an attestation of another kind`, pool([...old, 1, ...ATTESTATION.slice(1)]), wrong);
+    await refuse(`${what} that is only its tag`, pool([old[0]!]), wrong);
+    // and the rest of the rules hold for the new layout as for the old one
+    await refuse(`${what} with an attestation, in version 0`, pool(attested, { version: 0 }), /version 0: only a deposit/);
+    await refuse(`${what} with an attestation and a second signer`, pool(attested, { signers: [owner, stranger] }), /only the private account signs/);
+  }
+  // the encoder writes 1 to 51 or 52 notes; the count byte is read before the notes it promises
+  const count = 1 + 8 + 192 + 32 + 1 + 16 + 96 + 32;
+  const none = mergeData({ notes: 1 });
+  ok(none[count] === 1, "a merge's note count is where the relay reads it");
+  await refuse("a merge of no notes", pool([...none.slice(0, count), 0, ...none.slice(count + 1 + 32)]), wrong);
+  await refuse("a merge of more notes than a proof takes", pool([...none.slice(0, count), 53, ...new Uint8Array(53 * 32), ...none.slice(count + 1 + 32)]), wrong);
+  const scheme = Uint8Array.from(none);
+  scheme[1 + 8 + 192 + 32] = 0;
+  await refuse("a merge that doesn't encrypt its note", pool(scheme), wrong);
+
+  // public_withdraw (tag 24) takes money out by publishing the account's nullifier secret, for good: it
+  // covers the whole account and never changes. Built with the SDK's own encoder.
+  const { encodePublicWithdrawInstructionData } = await import("@heliuslabs/spr/interface");
+  const b = (v: number) => new Uint8Array(32).fill(v);
+  const reveal = Uint8Array.from([24, ...encodePublicWithdrawInstructionData({
+    asset: { kind: "sol" },
+    amount: 1_000_000n,
+    dataHash: b(0),
+    blinding: b(1),
+    nullifierSecret: b(2),
+    utxoLeafIndex: 0,
+    utxoTreeRootIndex: 1,
+    utxoPath: Array.from({ length: 32 }, () => b(3)),
+    nullifierLowValue: b(0),
+    nullifierNextValue: b(4),
+    nullifierLowPathIndex: 0n,
+    nullifierTreeRootIndex: 1,
+    nullifierLowPath: Array.from({ length: 40 }, () => b(5)),
+  } as never)]);
+  await refuse("public_withdraw", pool(reveal), /pool instruction not allowed$/);
+  await refuse("public_withdraw in version 0", pool(reveal, { version: 0 }), /version 0: only a deposit/);
+  await refuse("public_withdraw beside a payment", wire({ instructions: [transact, ixFor(POOL, [...reveal], [owner])] }), /pool instruction not allowed$/);
+}
 
 // ---------------------------------------------------------------- relay key and limits
 
@@ -686,6 +761,14 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
   // the relay's own rebroadcast
   {
     const clk = fakeClock();
+    const start = clk.now();
+    const r = await L.relayBroadcast({
+      ...clk, send: async () => {}, status: async () => ({ seen: true, failed: false, confirmed: false, slot: 1n }),
+    });
+    ok(r.seen && r.sends === 1 && clk.now() - start === 400, "early relay observation without rebroadcast");
+  }
+  {
+    const clk = fakeClock();
     let sends = 0;
     let reads = 0;
     const r = await L.relayBroadcast({
@@ -740,7 +823,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
     };
     ok(msg.config.priorityFeeLamports === 37_000n && msg.config.computeUnitLimit === 450_000, "fee: set, the compute limit kept");
     ok(after.staticAccounts.join() === before.staticAccounts.join() && after.lifetimeToken === before.lifetimeToken, "fee: the accounts and blockhash kept");
-    ok(Buffer.from(msg.instructions[0]!.data).equals(Buffer.from([16, 1, 2, 3])), "fee: the instructions kept");
+    ok(Buffer.from(msg.instructions[0]!.data).equals(Buffer.from(PAY)), "fee: the instructions kept");
     ok(L.computeUnitsOf(patched.messageBytes) === 450_000 && L.blockhashOfMessage(patched.messageBytes) === before.lifetimeToken, "fee: units and blockhash read back");
     const [ownerSigs] = await owner.signTransactions([patched as never]);
     const ownerSigned = new Uint8Array(getTransactionEncoder().encode({ ...patched, signatures: { ...patched.signatures, ...ownerSigs } } as never));
@@ -760,7 +843,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
     env.GLOAM_SOLANA_RELAYER_SECRET = getBase58Decoder().decode(new Uint8Array([...seed, ...pub]));
     const realFetch = globalThis.fetch;
     const calls: { method: string; params: unknown[]; where: "helius" | "public" }[] = [];
-    let statusReads = 0;
+    // Model a lost first broadcast independently of the receipt polling cadence.
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const u = String(url);
       const where = u.startsWith("https://mainnet.helius-rpc.com/") ? "helius" : u === "https://api.mainnet-beta.solana.com" ? "public" : null;
@@ -778,7 +861,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
               : c.method === "sendTransaction"
                 ? "relayed-signature"
                 : c.method === "getSignatureStatuses"
-                  ? { value: [++statusReads >= 3 ? { err: null, confirmationStatus: "processed", slot: 7, confirmations: 0 } : null] }
+                  ? { value: [calls.filter((entry) => entry.method === "sendTransaction").length >= 2 ? { err: null, confirmationStatus: "processed", slot: 7, confirmations: 0 } : null] }
                   : null;
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: c.id, result }), { headers: { "content-type": "application/json" } });
     }) as typeof fetch;

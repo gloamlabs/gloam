@@ -76,6 +76,9 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 ## Optional
 
 - [App](${SITE}/app): the web app
+- [How to send USDC privately](${SITE}/send-usdc-privately): the steps, what it costs, what still shows, and the other ways to do it
+- [Payroll](${SITE}/payroll): pay a team in stablecoins without publishing anyone's salary: what it costs, what still shows
+- [Wallet X-ray](${SITE}/xray): paste an address and see what anyone can already read about it
 - [Transparency](${SITE}/transparency): what each vault holds, read live from the chain
 - [Verify a proof](${SITE}/verify)
 - [Whitepaper](${SITE}/whitepaper)

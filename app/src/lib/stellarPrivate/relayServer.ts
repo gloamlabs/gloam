@@ -165,8 +165,9 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
   }
 
   const wait: RelayChain["wait"] = async (hash, ms) => {
-    for (const until = Date.now() + ms; Date.now() < until;) {
-      await sleep(1_000);
+    const until = Date.now() + ms;
+    for (let i = 0; Date.now() < until; i++) {
+      await sleep(i < 3 ? 400 : 1_000);
       const r = await server.getTransaction(hash).catch(() => null);
       if (r?.status === "SUCCESS") return "success";
       if (r?.status === "FAILED") return "failed";
@@ -242,7 +243,8 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
   async function prepare(channel: Keypair, call: ContractCall): Promise<{ bump: FeeBumpTransaction; fee: bigint }> {
     const tx = new TransactionBuilder(await server.getAccount(channel.publicKey()), { networkPassphrase: net.passphrase, fee: "100" })
       .addOperation(Operation.invokeContractFunction({ contract: call.contract, function: call.method, args: call.args })).setTimeout(VALID_S).build();
-    const sim = await server.simulateTransaction(tx);
+    // Fee pressure is a read. Overlap it with simulation, never signing.
+    const [sim, bid] = await Promise.all([server.simulateTransaction(tx), inclusionBid()]);
     if (!rpc.Api.isSimulationSuccess(sim) || rpc.Api.isSimulationRestore(sim)) {
       const code = rpc.Api.isSimulationError(sim) ? /Error\(Contract, #(\d+)\)/.exec(sim.error)?.[1] : undefined;
       throw new NotSent(`${call.method} would not run${code ? ` (#${code})` : ""}`, code ? Number(code) : null);
@@ -256,7 +258,6 @@ export function relayChain(vault: StellarVault, main: Keypair, upstream = stella
     if (room) sim.transactionData.setResourceFee((BigInt(resourceFee.toString()) + PLACE_ROOM.fee).toString());
     const inner = rpc.assembleTransaction(tx, sim).build() as Transaction;
     inner.sign(channel);
-    const bid = await inclusionBid();
     const bump = TransactionBuilder.buildFeeBumpTransaction(main, String(bid), inner, net.passphrase);
     const fee = BigInt(bump.fee);
     const work = fee - BigInt(bid) * BUMP_OPS; // what the call itself costs: its resources and rent

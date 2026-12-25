@@ -11,7 +11,7 @@ import { ThemeSegmented, ThemeToggle } from "./ThemeToggle";
 export const MARKETING_LINKS = [
   { href: "/agents", label: "Agents" },
   { href: "/#payments", label: "Payments" },
-  { href: "/#payroll", label: "Payroll" },
+  { href: "/payroll", label: "Payroll" },
   { href: "/sdk", label: "Developers" },
   { href: "/docs", label: "Docs" },
 ];

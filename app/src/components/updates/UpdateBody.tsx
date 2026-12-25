@@ -32,6 +32,11 @@ export function UpdateBody({ body }: { body: string }) {
           return b.level === 1 ? <h2 key={i}>{c}</h2> : <h3 key={i}>{c}</h3>;
         }
         if (b.t === "paragraph") return <p key={i}>{inline(b.c, `p${i}`)}</p>;
+        if (b.t === "image") {
+          // a plain img: the file is sized for the email already, and its shape isn't known here
+          // eslint-disable-next-line @next/next/no-img-element
+          return <img key={i} src={b.src} alt={b.alt} className={`${i === 0 ? "mb-10" : "my-8"} block h-auto w-full rounded-[18px]`} />;
+        }
         if (b.t === "button") {
           const external = !b.href.startsWith("https://www.gloam.trade/") && !b.href.startsWith("mailto:");
           return (

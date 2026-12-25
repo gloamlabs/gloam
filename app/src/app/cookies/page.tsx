@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "Cookie Policy" };
 
 export default function CookiesPage() {
   return (
-    <LegalLayout title="Cookie Policy" updated="December 23, 2026">
+    <LegalLayout title="Cookie Policy" updated="December 25, 2026">
       <p>
         This Cookie Policy explains what Gloam keeps on your device and which
         usage counts it collects on gloam.trade. Gloam runs on mainnet
@@ -17,7 +17,7 @@ export default function CookiesPage() {
         cookies we set are sign-in cookies, and only when you sign in. Usage
         counts are anonymous, use no cookies, and run only if you choose
         &ldquo;Accept all&rdquo;, except four claim-link totals, four Add
-        funds totals, a one-way
+        funds totals, visits from links we post, a one-way
         count of how many different wallets use Gloam, and your answer if you
         choose to tell us what a payment was for. None of them keeps anything
         about who you are (described below).
@@ -64,6 +64,15 @@ export default function CookiesPage() {
         Your browser keeps a short local note of the links and of today&apos;s
         Add funds steps it already counted (in local storage), so a link is not
         counted twice and each step counts once a day.
+      </p>
+      <p>
+        <strong>Visits from links we post.</strong>{" "}Some links we share end
+        in a short tag, such as <code>?c=x-payroll</code>: where we posted it
+        and what it was about. When you open one, the page adds 1 to that
+        tag&apos;s total for the day, and 1 more if you go on to open the app.
+        Tags come from a short fixed list, so everyone who opens the same post
+        has the same one. The page then takes the tag out of the address. It
+        sets no cookie, keeps nothing in your browser, and sends no ID.
       </p>
       <p>
         <strong>People counts.</strong>{" "}When you connect a wallet, and a

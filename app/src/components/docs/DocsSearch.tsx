@@ -95,7 +95,7 @@ const PAGE_META: Record<string, PageMeta> = {
   },
   "/docs/sdk/reference": {
     description: "Every export in @gloamtrade/sdk, with signatures and status.",
-    keywords: ["api", "functions", "exports", "signatures", "methods", "prover", "x402", "constants", "types", "mainnet", "mainnetNetwork", "gloamNetworks", "getGloamNetwork", "circuitArtifactUrls", "ceremonyForChainId", "cashOutFee", "CASH_OUT_FEE_BPS", "MAINNET_POOLS", "post-quantum", "pqNetwork", "pqProver", "pqWasmBackend", "PQ_VAULTS", "buildVaultMove"],
+    keywords: ["api", "functions", "exports", "signatures", "methods", "prover", "x402", "constants", "types", "mainnet", "mainnetNetwork", "gloamNetworks", "getGloamNetwork", "circuitArtifactUrls", "ceremonyForChainId", "cashOutFee", "CASH_OUT_FEE_BPS", "MAINNET_POOLS", "post-quantum", "pqNetwork", "pqProver", "pqWasmBackend", "PQ_VAULTS", "buildVaultMove", "encodeProof", "decodeProof"],
     headings: [
       "Import",
       "Networks and mainnet",
@@ -106,6 +106,7 @@ const PAGE_META: Record<string, PageMeta> = {
       "Merkle tree",
       "Tree sync",
       "x402 payments",
+      "Proof text",
       "Witness builders",
       "Sealed-rate math",
       "Size-privacy policy",

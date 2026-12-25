@@ -4,6 +4,7 @@ import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { CookieBanner } from "@/components/CookieBanner";
 import { SkipLink } from "@/components/SkipLink";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { LinkTagCount } from "@/components/LinkTagCount";
 import { VercelAnalytics } from "@/components/VercelAnalytics";
 import { DEVICE_BOOT_SCRIPT } from "@/lib/device";
 import { liveMainnetNames } from "@/lib/mainnet";
@@ -112,6 +113,7 @@ export default function RootLayout({
           {children}
           <CookieBanner />
           <Analytics />
+          <LinkTagCount />
         </ThemeProvider>
         <VercelAnalytics />
       </body>

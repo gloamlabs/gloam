@@ -399,6 +399,7 @@ const fixedRandom = (k: number) => Uint8Array.from({ length: k }, (_, i) => (see
 // ------------------------------------------------------------------ the one-time account
 
 const spr = await import("@heliuslabs/spr");
+const { transactData } = await import("./solana-pool-data.mjs");
 await spr.initializePoseidon();
 {
   seedCounter++;
@@ -843,7 +844,7 @@ function claimerTab(w: World, dest: string, modes: Mode[]) {
   const oneTime = kp.toSolanaSigner();
   const transact: Instruction = {
     programAddress: address(SHIELDED_POOL_PROGRAM),
-    data: Uint8Array.from([16, 1, 2, 3]),
+    data: transactData({ attested: true }),
     accounts: [{ address: oneTime.address, role: AccountRole.WRITABLE_SIGNER, signer: oneTime } as never],
   } as Instruction;
   const message = pipe(

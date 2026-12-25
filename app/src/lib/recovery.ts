@@ -46,6 +46,7 @@ import { openSentLinks, restoreSentLinks, subscribeSentLinks } from "./sentLinks
 import { SOLANA_CODES_SAVED_EVENT, codesForBackup, restoreCodes, type SolanaCodeEntry } from "./solanaRings/gloamCodes";
 import { OWNER_CODES_SAVED_EVENT, type OwnerCodeEntry } from "./ownerCodes";
 import type { LocalNote } from "./shield";
+import { restoreStarknetCodes, starknetCodesForBackup } from "./starknetPrivacy/gloamCodes";
 import { STELLAR_CODES } from "./stellarPrivate/gloamCodes";
 import { STELLAR_LINKS_SAVED_EVENT, restoreStellarLinks, stellarLinksForBackup, type CarriedLink } from "./stellarPrivate/linkBackup";
 
@@ -474,6 +475,8 @@ type Payload = {
    * which Turnkey keeps, and nothing Turnkey could open may carry these.
    */
   solana?: SolanaCodeEntry[];
+  /** The same for Starknet, under the same rule. Left out when there is none. */
+  starknet?: { codes: OwnerCodeEntry[] };
   /**
    * Stellar, where signing in opens the private account again: its claim links that may
    * still hold money and, under the rule above, a Gloam wallet's backup code. Left out
@@ -535,6 +538,7 @@ async function collect(source?: RecoverySource): Promise<Payload> {
   if (!(await storedNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
   const links = await stellarLinksForBackup();
   const codes = source === "passkey" ? await STELLAR_CODES.forBackup() : [];
+  const starknet = source === "passkey" ? await starknetCodesForBackup() : [];
   const payload: Payload = {
     v: 1,
     savedAt: Date.now(),
@@ -543,6 +547,7 @@ async function collect(source?: RecoverySource): Promise<Payload> {
     links: await openSentLinks(),
     payroll: await pendingPayrollRuns(),
     ...(source === "passkey" ? { solana: await codesForBackup() } : {}),
+    ...(starknet.length ? { starknet: { codes: starknet } } : {}),
     ...(links.length || codes.length ? { stellar: { ...(links.length ? { links } : {}), ...(codes.length ? { codes } : {}) } } : {}),
   };
   const addresses = await addressesForBackup();
@@ -632,6 +637,7 @@ async function mergePayload(p: Payload, owner?: string | null): Promise<number> 
   await restorePayrollRuns(p.payroll, owner);
   // Never over a code kept here: the person saved that one. A failure never holds up the notes; the next pull tries again.
   await restoreCodes(p.solana).catch(() => {});
+  await restoreStarknetCodes(p.starknet?.codes).catch(() => {});
   await STELLAR_CODES.restore(p.stellar?.codes).catch(() => {});
   await restoreStellarLinks(p.stellar?.links).catch(() => {});
   await restoreAddresses(p.addresses).catch(() => {});
@@ -1269,11 +1275,13 @@ function holdsAll(backup: Payload, here: Payload): boolean {
   const codes = new Set((backup.links ?? []).map((l) => l.code));
   const runs = new Set((backup.payroll ?? []).map((b) => b.id));
   const solana = new Set((backup.solana ?? []).map((e) => `${e.owner}:${e.secret}`));
+  const starknet = new Set((backup.starknet?.codes ?? []).map((e) => e.owner));
   const stellar = new Set([...(backup.stellar?.links ?? []).map((l) => l.id), ...(backup.stellar?.codes ?? []).map((e) => e.owner)]);
   return (
     (here.links ?? []).every((l) => codes.has(l.code)) &&
     (here.payroll ?? []).every((b) => runs.has(b.id)) &&
     (here.solana ?? []).every((e) => solana.has(`${e.owner}:${e.secret}`)) &&
+    (here.starknet?.codes ?? []).every((e) => starknet.has(e.owner)) &&
     (here.stellar?.links ?? []).every((l) => stellar.has(l.id)) &&
     (here.stellar?.codes ?? []).every((e) => stellar.has(e.owner))
   );

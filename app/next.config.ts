@@ -153,7 +153,7 @@ const nextConfig: NextConfig = {
       fallback: [],
     };
   },
-  webpack: (config, { dev, webpack }) => {
+  webpack: (config, { dev, isServer, webpack }) => {
     // A production build keeps no webpack cache. It had grown to 2.6 GB, which a
     // build on Vercel reads back, holds and writes again beside the compile itself:
     // on 23 December 2026 that ran the 8 GB machine out of memory (#658).
@@ -171,6 +171,17 @@ const nextConfig: NextConfig = {
         message: /Critical dependency: the request of a dependency is an expression/,
       },
     ];
+    // mlkem (under @heliuslabs/spr's prover client) reads WebCrypto from "node:crypto"
+    // on Node 18 and older. A browser always has globalThis.crypto and never gets there,
+    // but webpack has to resolve the import and knows no "node:" in a browser build, so
+    // the build stopped. That one import becomes an empty module there.
+    if (!isServer) {
+      config.plugins.push(
+        new webpack.NormalModuleReplacementPlugin(/^node:crypto$/, (resource: { context: string; request: string }) => {
+          if (/[\\/]node_modules[\\/]mlkem[\\/]/.test(resource.context)) resource.request = path.join(__dirname, "src/lib/emptyModule.ts");
+        }),
+      );
+    }
     config.resolve.fallback = {
       ...config.resolve.fallback,
       fs: false,
@@ -193,16 +204,6 @@ const nextConfig: NextConfig = {
       test: /[\\/]packages[\\/]sdk[\\/]src[\\/]/,
       resolve: { modules: [path.join(__dirname, "node_modules"), "..."] },
     });
-    // Solana Privacy Rings (lib/solanaRings/client): the Poseidon hasher's browser
-    // build carries its WASM inline and passes it in, so the `new URL("*.wasm",
-    // import.meta.url)` fallback in it never runs. Webpack would still try to bundle
-    // that file, which the package does not ship next to the module.
-    config.plugins.push(
-      new webpack.IgnorePlugin({
-        resourceRegExp: /^(light_wasm_hasher_bg|hasher_wasm_simd_bg)\.wasm$/,
-        contextRegExp: /[\\/]@lightprotocol[\\/]hasher\.rs[\\/]/,
-      })
-    );
     return config;
   },
 };
