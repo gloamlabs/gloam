@@ -15,6 +15,7 @@ import { PayrollLive } from "@/components/landing/PayrollLive";
 import { LiveProduct } from "@/components/landing/LiveProduct";
 import { CodeBlock } from "@/components/ui/CodeBlock";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
+import { XrayForm } from "@/components/xray/XrayForm";
 import { LivePartnersStrip } from "@/components/LivePartners";
 
 /**
@@ -100,8 +101,8 @@ const USES = [
   {
     icon: <IconPayroll />,
     title: "Payroll",
-    body: "Pay your team in USDG or PathUSD. Nobody can look up who earns what.",
-    href: "/docs/payroll",
+    body: "Pay your team in stablecoins. Nobody can look up who earns what.",
+    href: "/payroll",
   },
   {
     icon: <IconTreasury />,
@@ -236,6 +237,19 @@ export function Landing() {
           </div>
         </section>
 
+        {/* the same point about the visitor's own wallet: the free tool at /xray */}
+        <section aria-labelledby="your-wallet" className="mx-auto max-w-[1400px] px-4 pt-20 sm:px-7 sm:pt-32">
+          <div className="mx-auto max-w-[720px] text-center">
+            <h2 id="your-wallet" className="t-display-l">
+              Your wallet is a public receipt
+            </h2>
+            <p className="mx-auto mt-5 max-w-[52ch] text-[17px] leading-[1.6] text-mute sm:text-[19px]">
+              Paste any address and see what anyone can read about it.
+            </p>
+            <XrayForm className="mt-10 text-left" />
+          </div>
+        </section>
+
         {/* live product */}
         <section id="payments" className="mx-auto max-w-[1400px] scroll-mt-20 px-4 pb-10 pt-20 sm:px-7 sm:pb-16 sm:pt-32">
           <div className="gl-panel overflow-clip bg-surface px-5 py-12 sm:px-10 sm:py-16">
@@ -367,7 +381,7 @@ export function Landing() {
                   <AppLink href="/app/payroll" className="btn btn-ink">
                     Run payroll
                   </AppLink>
-                  <Link href="/docs/payroll" className="btn btn-quiet">
+                  <Link href="/payroll" className="btn btn-quiet">
                     How payroll works
                   </Link>
                 </div>
