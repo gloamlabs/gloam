@@ -15,6 +15,7 @@ import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { shieldTokensFor } from "@/lib/tokens";
+import { SendFilm } from "./SendFilm";
 
 const title = "How to send USDC privately";
 const description =
@@ -38,6 +39,18 @@ export const metadata: Metadata = {
 
 /** The day the facts on this page were last read against the app and the contracts. */
 const CHECKED = "25 December 2026";
+
+/** The film, for search engines that show videos in their results. */
+const FILM = {
+  "@context": "https://schema.org",
+  "@type": "VideoObject",
+  name: title,
+  description: "Why paying from a normal wallet shows the other person everything in it, and the two steps that stop it.",
+  thumbnailUrl: "https://www.gloam.trade/media/send-usdc-privately.jpg",
+  contentUrl: "https://www.gloam.trade/media/send-usdc-privately.mp4",
+  uploadDate: "2026-12-25T08:00:00+01:00",
+  duration: "PT17S",
+};
 
 const link = "text-soft underline decoration-line-strong underline-offset-4 transition-colors hover:text-foreground";
 
@@ -147,6 +160,7 @@ function questions(): { q: string; a: ReactNode }[] {
 export default function SendUsdcPrivatelyPage() {
   return (
     <div className="relative min-h-screen bg-panel text-foreground">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(FILM) }} />
       <Header />
 
       <main>
@@ -183,6 +197,9 @@ export default function SendUsdcPrivatelyPage() {
           <h2 id="steps-title" className="t-display-l">
             Three steps
           </h2>
+          <div className="mt-10 sm:mt-14">
+            <SendFilm />
+          </div>
           <ol className="mt-10 grid gap-10 sm:mt-14 sm:grid-cols-3">
             {STEPS.map((s) => (
               <li key={s.title} className="border-t border-foreground pt-5">
