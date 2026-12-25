@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { liveMainnetNames } from "@/lib/mainnet";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
@@ -245,7 +246,10 @@ export default function PrivacyPage() {
       <p>
         Beyond the transaction itself, which is public on chain, the relay
         keeps only a hashed rate-limit count and, for up to about three minutes, a
-        lock on each spend so the same proof is not sent twice. The relay pays
+        lock on each spend so the same proof is not sent twice.
+        {STELLAR_LIVE &&
+          " For a cash out from Stellar to another network it also keeps where that cash out goes and its terms, for 30 days once it is on its way and up to 400 days before that, so any of your devices can finish it."}{" "}
+        The relay pays
         the network fee for what it submits. On mainnet, Gloam takes {CASH_OUT_FEE_PERCENT} of a
         cash out, kept by the vault. A private swap pays the same {CASH_OUT_FEE_PERCENT} on the
         amount swapped, and what its price buffer does not use goes to the
@@ -318,6 +322,7 @@ export default function PrivacyPage() {
           opened, by you or by us.
           {STARKNET_ENABLED &&
             " A Gloam wallet's private account on Starknet opens the same way, and its backup code is kept the same way."}
+          {STELLAR_LIVE && " So does its private account on Stellar."}
         </p>
       )}
       <h2>9. Tester applications and contest entries</h2>

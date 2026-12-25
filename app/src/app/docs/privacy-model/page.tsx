@@ -12,6 +12,8 @@ import { swapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { FINAL_KEY_TESTNET_NAMES, MAINNET_PROOFS_SENTENCE, OLD_VAULTS_SENTENCE, PQ_MAINNET, PQ_TESTNET_NAMES, agree } from "@/lib/proofSystemCopy";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
 export const metadata: Metadata = {
@@ -140,6 +142,16 @@ export default function DocsPrivacyPage() {
             Registering an account stores its viewing key encrypted to the
             pool&apos;s auditor key, for authorized inspection; that key cannot
             spend. See <Link href="/docs/starknet#privacy">{STARKNET_DOCS_NAME}</Link>.
+          </p>
+        </>
+      )}
+
+      {STELLAR_LIVE && (
+        <>
+          <h2 id="stellar">On Stellar</h2>
+          <p>
+            Gloam runs its own vault there. {STELLAR_PRIVACY_NOTE} A payroll shows about how many people it paid. See{" "}
+            <Link href="/docs/stellar#privacy">Stellar</Link>.
           </p>
         </>
       )}

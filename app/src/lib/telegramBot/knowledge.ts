@@ -26,8 +26,9 @@ import { BNB, BNB_LIVE_SINCE } from "@/lib/bnb";
 import { ARC, ARC_LIVE_SINCE } from "@/lib/arc";
 import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "@/lib/arbitrum";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, ringsAssets } from "@/lib/solanaRings/config";
-import { STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE, STELLAR_PRIVACY, STELLAR_PRIVACY_NOTE, STELLAR_TEAM_MAX } from "@gloamtrade/sdk";
 import { STARKNET_CASHOUT_SOLANA, STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE, STELLAR_VAULT } from "@/lib/stellarLive";
 import { VAULT_SWAP_V2_ROUTER, liveSwapMainnets, pqSwapsLiveAnywhere, swapNewestLive, swapPqLive, swapsPausedForMove } from "@/lib/vaultSwap";
 import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 import { movedToPq } from "@/lib/pqVaults";
@@ -571,6 +572,27 @@ export function starknetFacts(): string | null {
 }
 
 /**
+ * What Glim knows about Gloam on Stellar, only while its mainnet is on (lib/stellarLive). Off, Glim
+ * says nothing about it: no "coming", no date, no plan.
+ */
+export function stellarFacts(): string | null {
+  if (!STELLAR_LIVE || !STELLAR_VAULT) return null;
+  return [
+    "STELLAR (Gloam's own vault on Stellar)",
+    `- Gloam is on Stellar: pick Stellar in the app's network menu. It runs Gloam's own vault there, a Soroban contract at ${STELLAR_VAULT.contract}. Asset: USDC. Add, pay privately, payroll, claim links, payment requests, proofs and cash out work there.`,
+    `- ${STELLAR_PRIVACY_NOTE} Never call the Stellar vault audited or reviewed.`,
+    `- ${STELLAR_PRIVACY.accept} The app shows what is waiting under Receive.`,
+    `- Payroll pays up to ${STELLAR_TEAM_MAX} people in one transaction, all paid or none. It shows about how many people it paid, never who or how much.`,
+    "- Fees: private payments and payroll are free, and Gloam's relay pays the network fee, so nobody needs XLM for them. Adding money pays Stellar's own small fee from the person's wallet. The vault keeps 0.5% of a cash out. A cash out to another network adds Circle's fee, shown first.",
+    "- A person's private account comes from their Gloam key (a wallet's signature over a fixed text, or a Gloam wallet's passkey or backup code), so the same wallet, passkey or code reopens it on any device.",
+    "- A Stellar claim link (gloam.trade/c#xlm=...) is the money: whoever opens it first can claim it, and the person who made it can take back one nobody claimed. Never ask anyone to share one.",
+    `- ${STELLAR_PRIVACY.issuer}`,
+    "- Not on Stellar: private swaps, agent top-ups and public sends.",
+    "- The SDK (@gloamtrade/sdk/stellar) and the local MCP server (gloam_stellar_* tools) open the same private account for servers and agents. Never say or suggest a partnership with Stellar or the Stellar Development Foundation.",
+  ].join("\n");
+}
+
+/**
  * Elysium testnet (99801), only while NEXT_PUBLIC_ELYSIUM_TESTNET_ENABLED is on
  * and its pool is in (lib/elysium.ts). Null otherwise.
  */
@@ -867,6 +889,7 @@ export function knowledgeBlock(): string {
   const arbitrum = arbitrumFacts();
   const solana = solanaFacts();
   const starknet = starknetFacts();
+  const stellar = stellarFacts();
   const block = [
     about().trim(),
     ...(base ? [base] : []),
@@ -878,6 +901,7 @@ export function knowledgeBlock(): string {
     ...(arbitrum ? [arbitrum] : []),
     ...(solana ? [solana] : []),
     ...(starknet ? [starknet] : []),
+    ...(stellar ? [stellar] : []),
     TOKEN.trim(),
     ...[voteFacts()].filter((v): v is string => v !== null),
     CRYPTO_TALK.trim(),

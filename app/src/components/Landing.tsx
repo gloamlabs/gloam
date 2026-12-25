@@ -4,11 +4,12 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { SealedField } from "@/components/ui/SealedField";
 import { FlowField } from "@/components/ui/FlowField";
-import { liveMainnetCount, liveMainnetNames, mainnetsInWords } from "@/lib/mainnet";
+import { liveMainnetCount, mainnetsInWords } from "@/lib/mainnet";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { liveSwapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE, vaultNetworkNames } from "@/lib/stellarLive";
 import { CursorReveal } from "@/components/ui/CursorReveal";
 import { SealStream } from "@/components/landing/SealStream";
 import { PayrollLive } from "@/components/landing/PayrollLive";
@@ -261,7 +262,7 @@ export function Landing() {
               <p className="mx-auto mt-4 max-w-[52ch] text-[17px] leading-[1.6] text-mute sm:text-[19px]">
                 {/* Short on purpose: which network proves where is said under "Why Gloam" below */}
                 Add money privately, pay anyone, and prove what you hold without
-                showing the number. Live on {mainnetsInWords(liveMainnetCount() + (SOLANA_RINGS_ENABLED ? 1 : 0) + (STARKNET_ENABLED ? 1 : 0))}{SHOW_TESTNETS ? ", and on testnet" : ""}.
+                showing the number. Live on {mainnetsInWords(liveMainnetCount() + (SOLANA_RINGS_ENABLED ? 1 : 0) + (STARKNET_ENABLED ? 1 : 0) + (STELLAR_LIVE ? 1 : 0))}{SHOW_TESTNETS ? ", and on testnet" : ""}.
               </p>
             </div>
             <LiveProduct />
@@ -294,7 +295,7 @@ export function Landing() {
             </div>
             <div className="gl-tile flex flex-col border border-line-strong bg-panel p-6 sm:p-10">
               <p className="text-[13px] font-medium text-sealed">Gloam</p>
-              <p className="mt-1 text-[14px] text-mute">Owner-only proofs on {liveMainnetNames()}</p>
+              <p className="mt-1 text-[14px] text-mute">Owner-only proofs on {vaultNetworkNames()}</p>
               <p className="mt-8 text-[22px] leading-snug tracking-[-0.01em] sm:text-[24px]">
                 Your device makes the proof. Nobody else holds a key.
               </p>

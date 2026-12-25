@@ -14,6 +14,7 @@ import { allNetworks } from "@/lib/networks";
 import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { shieldTokensFor } from "@/lib/tokens";
 import { SendFilm } from "./SendFilm";
 
@@ -123,6 +124,7 @@ function questions(): { q: string; a: ReactNode }[] {
         <>
           USDC on {joinNames(usdc)}
           {bridged.length > 0 ? `, and USDC.e on ${joinNames(bridged)}` : ""}.
+          {STELLAR_LIVE ? " USDC on Stellar too, in Gloam's own vault there." : ""}
           {SOLANA_RINGS_ENABLED || STARKNET_ENABLED
             ? ` Also ${joinNames([...(SOLANA_RINGS_ENABLED ? [SOLANA_NAME] : []), ...(STARKNET_ENABLED ? [STARKNET_DOCS_NAME] : [])])}, on each network's own private pool.`
             : ""}
