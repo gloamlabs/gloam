@@ -18,6 +18,11 @@ import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { VaultTopLink, VaultTopLinkStatic, navActiveFill, type VaultTopId } from "./VaultNavGroup";
 import { FRESH_WALLET_PATH } from "@/lib/gasStation";
 import { LIKELY_TABS, prefetchVaultTab } from "./vaultTabChunks";
+import { VaultFrameBody } from "./VaultFrameBody";
+import { REWARM_MS, warmPlaces, warmVaultFrame } from "./warmPages";
+import { doneOpeningVault, useVaultOpening } from "@/lib/vaultOpening";
+import { VAULT_PATH } from "@/lib/vaultSoftNav";
+import { VAULT_OVERVIEW_LINE, vaultActionFromParams, vaultPageTitle } from "@/lib/vaultNav";
 import { SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
 import { STELLAR_APP } from "@/lib/stellarPrivate/deployment";
@@ -40,15 +45,6 @@ type NavItem = {
 
 type NavSection = "home" | "money" | "work" | "tools";
 
-/**
- * Where people go next from any app page: Home, and Pay (the Vault, which Pay,
- * Receive and Cash out all open). The nav fetches a page on touch or hover
- * (IntentLink); these two are fetched once the page is loaded and idle as well,
- * with the code of the Vault's main tabs (vaultTabChunks), so the first tap on
- * them is instant. Skipped when the browser asks to save data or the connection
- * is 2G.
- */
-const LIKELY_NEXT = ["/app", "/app/vault?tab=move"];
 /** How long after the page settles the Vault tabs' code is fetched, ms: after its own first paint. */
 const TAB_PREFETCH_AFTER_MS = 1_500;
 
@@ -440,6 +436,11 @@ export function AppShell({
   const accountHoldsNetwork =
     pathname === "/app" && !offEvm && account.isConnected && Boolean(account.address) && account.chainId === network.chainId;
   const [open, setOpen] = useState(false);
+  // A press on Pay, Add funds, Cash out… whose page is still on its way: its name and skeleton
+  // stand here from the press, and the nav marks it (lib/vaultOpening).
+  const opening = useVaultOpening(pathname);
+  const shownPath = opening ? VAULT_PATH : pathname;
+  useEffect(() => doneOpeningVault(), [pathname]);
 
   // Tokenized-stock Markets only exists on Robinhood Chain testnet. On Tempo
   // and on the mainnets the product is private payments, so it drops out. It
@@ -450,7 +451,7 @@ export function AppShell({
   const navItems = nav.filter(
     (item) => !(item.robinhoodOnly && (!networkSettled || !network.stocks || offEvm)) && !(item.evmOnly && offEvm)
   );
-  const shownSubtitle = solana
+  const pageSubtitle = solana
     ? (subtitleSolana ?? subtitle)
     : starknet
       ? (subtitleStarknet ?? subtitle)
@@ -459,7 +460,9 @@ export function AppShell({
       : isTempo && subtitleTempo
         ? subtitleTempo
         : subtitle;
-  const shownActions = solana ? actionsSolana : starknet || stellar ? undefined : actions;
+  const vaultLine = opening && vaultActionFromParams(opening.tab, opening.mode) === null ? VAULT_OVERVIEW_LINE : undefined;
+  const shownSubtitle = opening ? vaultLine : pageSubtitle;
+  const shownActions = opening || starknet || stellar ? undefined : solana ? actionsSolana : actions;
 
   useEffect(() => {
     if (placeholder) return;
@@ -468,12 +471,24 @@ export function AppShell({
     });
   }, [pathname, title, placeholder]);
 
+  // The pages people go to next, fetched ahead so a press lands at once (warmPages): the Vault's
+  // frame straight away, before this page's own reads fill the line, the rest once it is idle, and
+  // again while the tab is in view. Skipped when the browser asks to save data or on 2G.
   useEffect(() => {
     if (placeholder || savingData()) return;
-    return whenIdle(() => {
-      for (const href of LIKELY_NEXT) if (href.split("?")[0] !== pathname) router.prefetch(href);
-    });
-  }, [pathname, placeholder, router]);
+    warmVaultFrame(router);
+    const stop = whenIdle(() => warmPlaces(router));
+    const again = () => {
+      if (document.visibilityState === "visible") warmPlaces(router);
+    };
+    const t = window.setInterval(again, REWARM_MS);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      stop();
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [placeholder, router]);
   // And the code of the Vault's main tabs (Add funds, Pay, Swap), which no route prefetch
   // brings: without it each tab opened on blank cards while its code came. Later than the
   // routes, so it never slows the page being opened. Solana, Starknet and Stellar have their own.
@@ -525,12 +540,12 @@ export function AppShell({
         </div>
         {!accountHoldsNetwork && <NetworkSelector />}
         <nav className={`-mx-1 ${accountHoldsNetwork ? "" : "mt-4"} flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-3`} aria-label="Product">
-          <ProductNav items={navItems} pathname={pathname} size="desktop" />
+          <ProductNav items={navItems} pathname={shownPath} size="desktop" />
         </nav>
         <div className="flex flex-col gap-0.5">
           <NavLink
             item={{ href: "/app/settings", label: "Settings", icon: settingsIcon }}
-            active={isActive(pathname, "/app/settings")}
+            active={isActive(shownPath, "/app/settings")}
           />
           <NavLink
             item={{ href: "/docs", label: "Docs", icon: docsIcon }}
@@ -569,11 +584,11 @@ export function AppShell({
         {open && (
           <div className="h-[calc(100dvh-3.5rem)] overflow-y-auto border-t border-line bg-background px-4 pb-8 pt-4">
             <nav className="flex flex-col gap-0.5" aria-label="Product mobile">
-              <ProductNav items={navItems} pathname={pathname} size="sheet" onNavigate={() => setOpen(false)} />
+              <ProductNav items={navItems} pathname={shownPath} size="sheet" onNavigate={() => setOpen(false)} />
               <div className="mt-2 border-t border-line pt-2" />
               <NavLink
                 item={{ href: "/app/settings", label: "Settings", icon: settingsIcon }}
-                active={isActive(pathname, "/app/settings")}
+                active={isActive(shownPath, "/app/settings")}
                 onClick={() => setOpen(false)}
                 size="sheet"
               />
@@ -595,7 +610,7 @@ export function AppShell({
       </header>
 
       {/* The phone tab bar keeps the places used most; the rest are in the menu. */}
-      <TabBar items={navItems.filter((item) => item.tab)} pathname={pathname} />
+      <TabBar items={navItems.filter((item) => item.tab)} pathname={shownPath} />
 
       <div className="gl-tabbar-space flex flex-1 flex-col lg:pl-[272px]">
         <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 pb-16 pt-5 sm:px-8 sm:pt-7">
@@ -611,7 +626,7 @@ export function AppShell({
           {/* no fade on the title: it paints with the page, not after the app's JavaScript frees the phone */}
           <div className={`gl-pagehead mb-6 gap-4 sm:mb-8 ${headRow && !shownSubtitle ? "gl-pagehead-row" : ""}`}>
             <div>
-              <h1 className="t-display-m text-foreground">{title}</h1>
+              <h1 className="t-display-m text-foreground">{opening ? vaultPageTitle(opening.tab, opening.mode) : title}</h1>
               {shownSubtitle && (
                 <p className="mt-2 max-w-[60ch] text-[15px] leading-relaxed text-mute">
                   {shownSubtitle}
@@ -621,7 +636,11 @@ export function AppShell({
             {/* wraps under large text instead of pushing past a phone's edge */}
             {shownActions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-x-2 gap-y-1">{shownActions}</div>}
           </div>
-          <div className="rise rise-1">{children}</div>
+          {opening && <VaultFrameBody tab={opening.tab} mode={opening.mode} />}
+          {/* kept, out of sight: if the press goes nowhere, the page is as they left it */}
+          <div className="rise rise-1" hidden={Boolean(opening)}>
+            {children}
+          </div>
         </main>
 
         <footer className="mx-auto w-full max-w-[1120px] px-4 pb-12 sm:px-8 lg:pb-8">
