@@ -13,6 +13,11 @@
  * own in the nav (NAV_MONEY, then NAV_TOOLS), and the Vault page is titled by
  * the action on screen.
  *
+ * Report, 26 Dec 2026: a press on Cash out or Add funds took 1.4 s to land, as
+ * only Pay's page was fetched ahead. The main places are now fetched whole
+ * (components/app/warmPages), and a press before that shows the action's frame
+ * on its own (lib/vaultOpening).
+ *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-vault-nav.mts
  */
 import assert from "node:assert/strict";
@@ -27,6 +32,8 @@ import {
   vaultActionsFor,
   vaultPageTitle,
 } from "../src/lib/vaultNav";
+import { warmPage, warmPlaces } from "../src/components/app/warmPages";
+import { FRAME_AFTER_MS, doneOpeningVault, openingVault, vaultOpeningNow } from "../src/lib/vaultOpening";
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -143,6 +150,56 @@ test("the Vault page is titled by the action on screen, Vault only for the overv
 
 test("the Vault page keeps every action in its own order", () => {
   assert.deepEqual(ids(vaultActionsFor({ swap: true, stocks: true })), ["shield", "pay", "receive", "swap", "cashout", "topups", "trade", "send"]);
+});
+
+/** What a page asks the router to fetch, in order. */
+function fetched(run: (router: never) => void): { href: string; whole: boolean }[] {
+  const out: { href: string; whole: boolean }[] = [];
+  run({ prefetch: (href: string, o?: { kind?: string }) => out.push({ href, whole: o?.kind === "full" }) } as never);
+  return out;
+}
+
+test("Pay, Add funds and Cash out are fetched ahead, whole, at the addresses the nav links to", () => {
+  const asked = fetched(warmPlaces);
+  for (const id of ["pay", "shield", "cashout"]) {
+    const { href } = VAULT_ACTIONS.find((a) => a.id === id)!;
+    assert.ok(asked.some((p) => p.href === href && p.whole), `${id} (${href}) is fetched whole`);
+  }
+  for (const href of ["/app", "/app/payroll", "/app/disclose", "/app/settings"]) assert.ok(asked.some((p) => p.href === href), href);
+});
+
+test("the Vault's plain address is asked for last, which Next fetches first: any Vault link opens on it", () => {
+  assert.equal(fetched(warmPlaces).at(-1)?.href, "/app/vault");
+});
+
+test("pointing at a link fetches a Vault place whole, and any other page as Next does", () => {
+  assert.deepEqual(fetched((r) => warmPage(r, "/app/vault?tab=swap")), [{ href: "/app/vault?tab=swap", whole: true }]);
+  assert.deepEqual(fetched((r) => warmPage(r, "/app/payroll")), [{ href: "/app/payroll", whole: false }]);
+});
+
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+(globalThis as { window?: unknown }).window = { scrollTo: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
+
+openingVault("/app/vault?tab=move&mode=cashout");
+const atOnce = vaultOpeningNow();
+await later(FRAME_AFTER_MS + 40);
+const waiting = vaultOpeningNow();
+openingVault("/app/vault?tab=shield");
+await later(FRAME_AFTER_MS + 40);
+const second = vaultOpeningNow();
+doneOpeningVault();
+const arrived = vaultOpeningNow();
+openingVault("/app/vault?tab=move");
+doneOpeningVault();
+await later(FRAME_AFTER_MS + 40);
+const wentElsewhere = vaultOpeningNow();
+
+test("a press whose page is not here yet shows that action's frame, and only until the page is in", () => {
+  assert.equal(atOnce, null, "a page already fetched lands before the frame would show");
+  assert.deepEqual(waiting, { tab: "move", mode: "cashout" });
+  assert.deepEqual(second, { tab: "shield", mode: null }, "the last press wins");
+  assert.equal(arrived, null);
+  assert.equal(wentElsewhere, null, "a press on another page drops it");
 });
 
 console.log(`\n${passed} passed`);
