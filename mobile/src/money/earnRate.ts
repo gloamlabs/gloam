@@ -49,8 +49,8 @@ async function read(): Promise<Kept | null> {
 
 let last: Kept | null = null;
 
-/** The rate as "3.6", or null while there is none to show. */
-export function useEarnRate(): string | null {
+/** The rate, and as words ("3.6"). Null while there is none to show. */
+export function useEarnRate(): { apy: number; says: string } | null {
   const [kept, setKept] = useState(last);
   useEffect(() => {
     let live = true;
@@ -69,5 +69,5 @@ export function useEarnRate(): string | null {
     };
   }, []);
   const good = usable(kept);
-  return good ? percent(good.apy) : null;
+  return good ? { apy: good.apy, says: percent(good.apy) } : null;
 }

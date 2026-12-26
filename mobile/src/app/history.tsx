@@ -11,15 +11,18 @@ import { useActivity } from '@/activity';
 import { useBarSpace } from '@/components/TabBar';
 import { EdgeFade } from '@/components/EdgeFade';
 import { Icon } from '@/components/Icon';
+import { Lead } from '@/components/Lead';
+import { Lines } from '@/components/Lines';
 import { SkeletonRows } from '@/components/Loaders';
 import { MoveRow } from '@/components/MoveRow';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { WordTabs } from '@/components/WordTabs';
 import type { Move } from '@/data/mock';
 import { dayLabel } from '@/data/time';
 import { ReceiptTray } from '@/flows/ReceiptTray';
 import { useSession } from '@/session';
-import { font, usePalette } from '@/theme';
+import { font, MARGIN, usePalette } from '@/theme';
 
 type Filter = 'all' | Move['kind'];
 
@@ -31,6 +34,8 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'cashout', label: 'Cashed out' },
   { value: 'swap', label: 'Swapped' },
 ];
+
+const FLAT = Array.from({ length: 36 }, () => 2);
 
 /** Every payment, newest first, a section per day. Tap one for its receipt. */
 export default function History() {
@@ -44,6 +49,7 @@ export default function History() {
   const { hidden, setHidden } = useSession();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const [receipt, setReceipt] = useState<Move | null>(null);
 
   // A chip for each kind the history has: one that would show nothing isn't offered.
@@ -74,73 +80,65 @@ export default function History() {
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg, paddingTop: insets.top + 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, height: 44 }}>
-        <T size={20} weight="bold">
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: MARGIN, height: 56 }}>
+        <T size={32} weight="medium" tight accessibilityRole="header">
           Activity
         </T>
-        <Press haptic="select" hitSlop={4} onPress={() => setHidden(!hidden)} accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'} style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: p.surface }}>
-          <View>
-            <Icon name={hidden ? 'eyeOff' : 'eye'} size={20} color={p.text} />
-          </View>
-        </Press>
+        <View style={{ flexDirection: 'row', marginRight: -11 }}>
+          {tools ? (
+            <Press
+              haptic="select"
+              onPress={() => {
+                setSearching(!searching);
+                setQuery('');
+              }}
+              accessibilityLabel={searching ? 'Stop searching' : 'Search'}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name={searching ? 'close' : 'search'} size={22} color={p.text} />
+            </Press>
+          ) : null}
+          <Press haptic="select" onPress={() => setHidden(!hidden)} accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={hidden ? 'eyeOff' : 'eye'} size={22} color={p.text} />
+          </Press>
+        </View>
       </View>
 
       {phone?.linked && !MONEY_LIVE ? (
-        <Press onPress={() => phone.choose(true)} style={{ paddingHorizontal: 22, paddingVertical: 14 }}>
+        <Press onPress={() => phone.choose(true)} style={{ paddingHorizontal: MARGIN, paddingVertical: 14 }}>
           <T size={15}>Showing phone activity · View web history</T>
         </Press>
       ) : MONEY_LIVE && moves.length > 0 && (issue || (money.backupKey === 'signature' && !money.joined) || (money.joined && !money.webWallet)) ? (
-        <T size={14} tone="soft" style={{ paddingHorizontal: 22, marginTop: 12 }}>
+        <T size={14} tone="soft" style={{ paddingHorizontal: MARGIN, marginTop: 12 }}>
           {issue ||
             (money.backupKey === 'signature' && !money.joined
               ? 'Used Gloam on the web? Add this phone in Settings.'
               : 'Add this phone again in Settings to list your web activity.')}
         </T>
       ) : null}
-      {tools ? (
-        <>
-          <View style={{ paddingHorizontal: 22, marginTop: 14 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 44, borderRadius: 22, paddingHorizontal: 14, backgroundColor: p.surface }}>
-              <Icon name="search" size={18} color={p.textFaint} />
-              <TextInput
-                maxFontSizeMultiplier={1.5}
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search names or notes"
-                placeholderTextColor={p.textFaint}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={{ flex: 1, height: 44, fontFamily: font.regular, fontSize: 16, color: p.text }}
-              />
-              {query ? (
-                <Press haptic="select" onPress={() => setQuery('')} accessibilityLabel="Clear search">
-                  <Icon name="close" size={16} color={p.textSoft} />
-                </Press>
-              ) : null}
-            </View>
+      {tools && searching ? (
+        <Animated.View entering={FadeIn.duration(200)} style={{ paddingHorizontal: MARGIN, marginTop: 8 }}>
+          <View style={{ height: 48, borderRadius: 18, paddingHorizontal: 16, justifyContent: 'center', backgroundColor: p.surface }}>
+            <TextInput
+              maxFontSizeMultiplier={1.5}
+              autoFocus
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Names or notes"
+              placeholderTextColor={p.textFaint}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Search names or notes"
+              style={{ height: 48, fontFamily: font.regular, fontSize: 16, color: p.text }}
+            />
           </View>
-
-          <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 22, gap: 8, paddingVertical: 14 }}>
-              {chips.map((f) => {
-                const on = f.value === current;
-                return (
-                  <Press
-                    key={f.value}
-                    haptic="select"
-                    onPress={() => setFilter(f.value)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    style={{ height: 34, paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? p.ink : p.surface }}>
-                    <T size={14} weight="medium" tone={on ? 'onInk' : 'soft'}>
-                      {f.label}
-                    </T>
-                  </Press>
-                );
-              })}
-            </ScrollView>
-          </View>
-        </>
+        </Animated.View>
+      ) : null}
+      {tools && chips.length > 2 ? (
+        <View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: MARGIN }}>
+            <WordTabs value={current} options={chips} onChange={setFilter} />
+          </ScrollView>
+        </View>
       ) : null}
 
       <View style={{ flex: 1 }}>
@@ -149,9 +147,9 @@ export default function History() {
         keyExtractor={(m) => m.id}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 22, paddingBottom: barSpace }}
+        contentContainerStyle={{ paddingHorizontal: MARGIN, paddingBottom: barSpace }}
         renderSectionHeader={({ section }) => (
-          <T size={14} weight="medium" tone="soft" style={{ marginTop: 14, marginBottom: 2 }}>
+          <T size={13} weight="medium" tone="soft" style={{ marginTop: 18, marginBottom: 4 }}>
             {section.title}
           </T>
         )}
@@ -166,13 +164,9 @@ export default function History() {
               <SkeletonRows count={6} />
             </View>
           ) : (
-          <View style={{ alignItems: 'center', paddingTop: 60, gap: 6 }}>
-            <T size={16} weight="medium">
-              {issue || (moves.length === 0 ? 'No payments yet' : 'Nothing here')}
-            </T>
-            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {issue ? 'History needs an open wallet backup.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another filter or search.'}
-            </T>
+          <View style={{ paddingTop: 48 }}>
+            <Lines heights={FLAT} lit={() => false} height={40} />
+            <Lead title={issue || (moves.length === 0 ? 'No payments yet' : 'Nothing here')} sub={issue ? 'History needs an open wallet backup.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another kind, or another word.'} />
           </View>
           )
         }

@@ -1,12 +1,15 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useEffect, useState, type ReactNode } from 'react';
-import { Linking, Share, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Share, View } from 'react-native';
 
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
-import { Icon, type IconName } from '@/components/Icon';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Explorer } from '@/components/Explorer';
+import { Fact } from '@/components/Facts';
+import { Icon } from '@/components/Icon';
 import { Orbit, Waiting } from '@/components/Loaders';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
@@ -15,8 +18,9 @@ import { ProvePanel } from '@/flows/ProvePanel';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
+import { OthersSee } from '@/components/OthersSee';
+import { PickIcon } from '@/components/Picks';
 import { Press } from '@/components/Press';
-import { Seal } from '@/components/Sealing';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { coinLogo, proofLinkFor, type Move } from '@/data/mock';
@@ -63,9 +67,6 @@ function headline(m: Move) {
   if (m.kind === 'swap') return m.who === 'Swap refunded' ? 'Swap refunded' : `Swapped ${m.who}`;
   return `Cashed out ${m.who.replace(/^To /, 'to ')}`;
 }
-
-/** What the badge can honestly say: payments between people are private; an add is private once in; a cash out is simply done. */
-const BADGE: Record<Move['kind'], string> = { in: 'Private', out: 'Private', add: 'Private now', cashout: 'Done', swap: 'Private' };
 
 function whoSees(m: Move) {
   if (m.account) return m.account.sees;
@@ -122,20 +123,18 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
 
   if (step === 'prove') {
     return (
-      <Tray title="Prove this payment" stepKey="prove" onClose={onClose} onBack={() => setStep('receipt')}>
-        <View style={{ paddingTop: 10, gap: 16 }}>
-          <T size={14} tone="soft">
-            Make a link that proves this one payment. Anyone can check it, no account needed.
-          </T>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {/* What gloam.trade/verify shows for a proof of payment: that it was made, not who made it or got it. */}
-            <List title="They see" icon="eye" items={['The amount', 'The date', 'The network']} />
-            <List title="They never see" icon="eyeOff" items={['Who paid or got it', 'Your balance', 'Other payments']} />
-          </View>
-          <T size={12} tone="faint">
-            {"Once you share it, it can't be taken back."}
-          </T>
-          <Button label="Make the proof" onPress={() => setStep('proving')} />
+      <Tray page title="Prove this payment" stepKey="prove" onClose={onClose} onBack={() => setStep('receipt')} footer={<Button label="Make the proof" large onPress={() => setStep('proving')} />}>
+        <T size={28} weight="medium" tight style={{ marginTop: 18 }}>
+          {'Show this payment,\nand nothing else'}
+        </T>
+        <T size={14} tone="soft" style={{ marginTop: 6 }}>
+          A link anyone can check, no account needed. Once you share it, it can’t be taken back.
+        </T>
+        <View style={{ marginTop: 18 }}>
+          {/* What gloam.trade/verify shows for a proof of payment: that it was made, not who made it or got it. */}
+          <Fact first label="They see" value="The amount, date and network" />
+          <Fact label="They never see" value="Who paid, or who got it" />
+          <Fact label="Nor" value="Your balance, or other payments" />
         </View>
       </Tray>
     );
@@ -143,7 +142,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
 
   if (step === 'proving') {
     return (
-      <Tray title="" stepKey="proving" onClose={onClose} locked>
+      <Tray page title="" stepKey="proving" onClose={onClose} locked>
         <Waiting label="Making the proof" note="On this phone, a few seconds" />
       </Tray>
     );
@@ -151,119 +150,110 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
 
   if (step === 'proved') {
     return (
-      <Tray title="" stepKey="proved" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, paddingBottom: 6, gap: 14 }}>
-          <Seal done size={72} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              Proof ready
-            </T>
-            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              It shows this payment and nothing else.
-            </T>
+      <EndPage
+        stepKey="proved"
+        front={<EndIcon name="check" />}
+        title="Proof ready"
+        sub="It shows this payment and nothing else."
+        onClose={onClose}
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button label={copied === 'link' ? 'Copied' : 'Copy'} kind="secondary" large flex onPress={() => copy('link')} />
+            <Button label="Share" large flex onPress={() => Share.share({ message: link }).catch(() => {})} />
           </View>
-        </View>
-        <View style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: p.surface }}>
-          <Icon name="link" size={18} color={p.textSoft} />
-          <T size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
-            {link.replace('https://', '')}
-          </T>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-          <Button label={copied === 'link' ? 'Copied' : 'Copy'} kind="secondary" icon={copied === 'link' ? 'check' : 'copy'} flex onPress={() => copy('link')} />
-          <Button label="Share" icon="share" flex onPress={() => Share.share({ message: link }).catch(() => {})} />
-        </View>
-      </Tray>
+        }
+      />
     );
   }
 
+  const arriving = move.state === 'arriving';
+  // The part of it anyone can read, in front of the glass. Nothing there when all of it is private.
+  const cents = `$${usd(move.usd).whole}.${usd(move.usd).cents}`;
+  const covered = sealed || move.hiddenAmount;
+  const front =
+    move.account || linkTaken
+      ? undefined
+      : move.claimed
+        ? `@${move.claimed}`
+        : move.kind === 'cashout'
+          ? covered
+            ? 'The address and the amount'
+            : `${cents} ${move.who.replace(/^To /, 'to ')}`
+          : move.kind === 'add'
+            ? covered
+              ? 'The wallet and the amount'
+              : `${cents} ${move.who.replace(/^From /, 'from ')}`
+            : move.kind === 'swap' && !arriving
+              ? 'Both coins and both amounts'
+              : undefined;
+  const fee = move.account
+    ? sealed && move.account.fee !== 'Free'
+      ? 'Hidden'
+      : move.account.fee
+    : move.claimed
+      ? `${CASH_OUT_FEE_PERCENT} vault fee`
+      : move.kind === 'swap'
+        ? `${CASH_OUT_FEE_PERCENT}, plus the pool's`
+        : move.kind === 'cashout'
+          ? sealed
+            ? CASH_OUT_FEE_PERCENT
+            : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`
+          : 'Free';
   return (
-    <Tray title="Receipt" stepKey="receipt" onClose={onClose} locked={linkBusy}>
-      <View style={{ alignItems: 'center', paddingTop: 10 }}>
-        {person ? (
-          <Avatar name={move.who.slice(1)} size={56} />
-        ) : (
-          <View style={{ width: 56, height: 56, borderRadius: 28, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={move.who === 'Claim link' ? 'link' : k.icon} size={24} color={p.text} />
-          </View>
-        )}
-        <T size={14} tone="soft" style={{ marginTop: 12 }}>
-          {linkTaken ? 'Claim link taken back' : headline(move)}
-        </T>
-        <View style={{ marginTop: 6 }}>
-          <Amount value={move.usd} size={44} sealed={sealed || move.hiddenAmount} />
+    <Tray page title="Receipt" stepKey="receipt" onClose={onClose} locked={linkBusy}>
+      <View style={{ paddingTop: 18 }}>
+        <View style={{ flexDirection: 'row' }}>
+          {person ? <Avatar name={move.who.slice(1)} size={52} /> : <PickIcon name={move.who === 'Claim link' ? 'link' : k.icon} size={52} on={p.surface} />}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, paddingHorizontal: 12, height: 30, borderRadius: 15, backgroundColor: move.state === 'arriving' ? p.surface : p.sealSoft }}>
-          {move.state === 'arriving' ? <Orbit size={16} /> : null}
-          <T size={12} weight="medium" tone={move.state === 'arriving' ? 'soft' : 'seal'}>
-            {move.state === 'arriving' ? (move.eta ?? 'On its way') : move.account?.back ? 'Never yours' : BADGE[move.kind]}
+        <View style={{ marginTop: 14, marginLeft: -2 }}>
+          <Amount value={move.usd} size={46} sealed={sealed || move.hiddenAmount} />
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
+          {arriving ? <Orbit size={16} /> : null}
+          <T size={14} tone="soft" style={{ flexShrink: 1 }}>
+            {`${linkTaken ? 'Claim link taken back' : headline(move)}${arriving ? `. ${move.eta ?? 'On its way'}` : move.account?.back ? '. Never yours' : ''}`}
           </T>
         </View>
       </View>
 
-      <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-        <Line label="Date">
-          <T size={14}>{fullDate(move.at)}</T>
-        </Line>
-        <Line label="Coin">
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {logo ? <Image source={coinLogo[logo]} style={{ width: 18, height: 18, borderRadius: 9 }} /> : null}
-            <T size={14}>{move.symbol ?? move.coin}</T>
-            {net ? (
-              <>
-                <T size={14} tone="faint">
-                  on
-                </T>
-                <Image source={net.logo} style={{ width: 18, height: 18, borderRadius: 5 }} />
-                <T size={14}>{net.name}</T>
-              </>
-            ) : null}
-          </View>
-        </Line>
-        {move.kind === 'swap' && move.gave ? (
-          <Line label="Gave">
-            <T size={14}>{sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`}</T>
-          </Line>
-        ) : null}
-        {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
-        {move.account?.fee === null ? null : (
-          <Line label="Fee">
-            <T size={14}>{move.account ? (sealed && move.account.fee !== 'Free' ? 'Hidden' : move.account.fee) : move.claimed ? `${CASH_OUT_FEE_PERCENT} vault fee` : move.kind === 'swap' ? `${CASH_OUT_FEE_PERCENT} vault fee, plus the pool's` : move.kind === 'cashout' ? (sealed ? CASH_OUT_FEE_PERCENT : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`) : 'Free'}</T>
-          </Line>
-        )}
-        {move.account?.got && !sealed && move.account.fee !== 'Free' ? (
-          <Line label="They got">
-            <T size={14}>{move.account.got}</T>
-          </Line>
-        ) : null}
-        {move.kind === 'cashout' && !sealed && !move.account ? (
-          <Line label="They got">
-            <T size={14}>${usd(move.usd - cashOutFee(move.usd)).whole}.{usd(move.usd - cashOutFee(move.usd)).cents}</T>
-          </Line>
-        ) : null}
-        {move.note ? (
-          <Line label="Note">
-            <T size={14}>{move.note}</T>
-          </Line>
-        ) : null}
-        {move.parts ? <Line label="Payment parts"><T size={14}>{move.parts.received} of {move.parts.count} {move.parts.complete ? 'confirmed' : 'received so far'}</T></Line> : null}
-        <Line label="Receipt" last>
-          <Press haptic="select" onPress={() => copy('ref')} accessibilityLabel={copied === 'ref' ? 'Copied' : ref} accessibilityHint="Copies the receipt number" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <T size={14}>{ref}</T>
-            <Icon name={copied === 'ref' ? 'check' : 'copy'} size={15} color={p.textSoft} />
-          </Press>
-        </Line>
+      <View style={{ marginTop: 26 }}>
+        <OthersSee title={linkTaken ? 'What happened' : 'What others see'} front={front} says={linkTaken ? "You took it back, so it's in your private balance again. The link holds nothing now." : whoSees(move)} height={112} />
       </View>
 
-      <T size={13} tone="soft" style={{ marginTop: 12, paddingHorizontal: 4 }}>
-        {linkTaken ? "You took it back, so it's in your private balance again. The link holds nothing now." : whoSees(move)}
-      </T>
+      <View style={{ marginTop: 14 }}>
+        <Fact first label="When" value={fullDate(move.at)} />
+        <Fact
+          label="Coin"
+          value={
+            <>
+              {logo ? <Image source={coinLogo[logo]} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
+              <T size={14} weight="medium">
+                {`${move.symbol ?? move.coin}${net ? ` on ${net.name}` : ''}`}
+              </T>
+            </>
+          }
+        />
+        {move.kind === 'swap' && move.gave ? <Fact label="Gave" value={sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`} /> : null}
+        {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
+        {fee === null ? null : <Fact label="Fee" value={fee} />}
+        {move.account?.got && !sealed && move.account.fee !== 'Free' ? <Fact label="They got" value={move.account.got} /> : null}
+        {move.kind === 'cashout' && !sealed && !move.account ? <Fact label="They got" value={`$${usd(move.usd - cashOutFee(move.usd)).whole}.${usd(move.usd - cashOutFee(move.usd)).cents}`} /> : null}
+        {move.note ? <Fact label="Note" value={move.note} /> : null}
+        {move.parts ? <Fact label="Payment parts" value={`${move.parts.received} of ${move.parts.count} ${move.parts.complete ? 'confirmed' : 'received so far'}`} /> : null}
+        <Fact
+          label="Receipt number"
+          value={
+            <Press haptic="select" hitSlop={10} onPress={() => copy('ref')} accessibilityLabel={copied === 'ref' ? 'Copied' : ref} accessibilityHint="Copies the receipt number" style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <T size={14} weight="medium">
+                {copied === 'ref' ? 'Copied' : ref}
+              </T>
+              <Icon name={copied === 'ref' ? 'check' : 'copy'} size={15} color={p.textSoft} />
+            </Press>
+          }
+        />
+      </View>
 
-      {move.account?.explorer ? (
-        <View style={{ marginTop: 16 }}>
-          <Button label="View on the explorer" kind="secondary" icon="external" onPress={() => void Linking.openURL(move.account!.explorer!)} />
-        </View>
-      ) : null}
+      {move.account?.explorer ? <Explorer url={move.account.explorer} /> : null}
 
       {move.account?.accept ? (
         <View style={{ marginTop: 16 }}>
@@ -300,37 +290,6 @@ function SecureNow() {
   return (
     <View style={{ marginTop: 16 }}>
       <Button label="Secure it now" icon="seal" onPress={() => money.setAutoReceive(true)} />
-    </View>
-  );
-}
-
-function Line({ label, children, last }: { label: string; children: ReactNode; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingVertical: 13, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <View style={{ flexShrink: 1, alignItems: 'flex-end' }}>{children}</View>
-    </View>
-  );
-}
-
-function List({ title, icon, items }: { title: string; icon: IconName; items: string[] }) {
-  const p = usePalette();
-  return (
-    <View style={{ flex: 1, padding: 16, borderRadius: 20, backgroundColor: p.surface, gap: 8 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Icon name={icon} size={16} color={p.textSoft} />
-        <T size={12} weight="medium" tone="soft">
-          {title}
-        </T>
-      </View>
-      {items.map((i) => (
-        <T key={i} size={14}>
-          {i}
-        </T>
-      ))}
     </View>
   );
 }

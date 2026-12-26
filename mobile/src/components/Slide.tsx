@@ -16,6 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { Icon } from '@/components/Icon';
+import { RibGlass } from '@/components/RibGlass';
 import { KnobSeal, PILL_H, PILL_KNOB } from '@/components/Loaders';
 import { T } from '@/components/T';
 import { motion, usePalette } from '@/theme';
@@ -26,6 +27,19 @@ const KNOB = PILL_KNOB;
 const PAD = (H - KNOB) / 2;
 const SWEEP = 140;
 const SEALING = 'Sealing on your phone';
+
+/** The app's thin lines, either side of what the slider says. As many as fit. */
+function Track() {
+  const p = usePalette();
+  const [w, setW] = useState(0);
+  return (
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ flex: 1, height: 18, flexDirection: 'row', justifyContent: 'space-between' }}>
+      {Array.from({ length: Math.floor(w / 9) }, (_, i) => (
+        <View key={i} style={{ width: 2, height: 18, borderRadius: 1, backgroundColor: p.bar }} />
+      ))}
+    </View>
+  );
+}
 
 /** "Slide to send" is an instruction for fingers; a screen reader names the action itself: "Send". */
 function spoken(label: string) {
@@ -153,16 +167,20 @@ export function SlideToConfirm({ label, onDone, sealing: waits = false, working 
       }}
       style={{ height: H, borderRadius: H / 2, backgroundColor: p.surface, justifyContent: 'center', overflow: 'hidden' }}>
       <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, width: SWEEP, borderRadius: H / 2, backgroundColor: p.sealSoft }, light]} />
-      <Animated.View style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: H / 2, backgroundColor: p.sealSoft }, fill]} />
+      <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: H / 2, overflow: 'hidden', backgroundColor: p.sealSoft }, fill]}>
+        {w > 0 ? <RibGlass width={w} height={H} corner={H / 2} delay={0} /> : null}
+      </Animated.View>
       <Animated.View style={[{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }, waitText]} pointerEvents="none">
         <T size={16} weight="medium" tone="faint">
           {waiting}
         </T>
       </Animated.View>
-      <Animated.View style={[{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }, text]} pointerEvents="none">
-        <T size={16} weight="medium" tone="soft">
+      <Animated.View style={[{ position: 'absolute', left: KNOB + PAD * 2 + 10, right: 22, flexDirection: 'row', alignItems: 'center', gap: 14 }, text]} pointerEvents="none">
+        <Track />
+        <T size={15} weight="medium">
           {label}
         </T>
+        <Track />
       </Animated.View>
       {working ? (
         <Animated.View entering={FadeIn.duration(220)} style={{ position: 'absolute', left: 0, right: KNOB + PAD * 2, alignItems: 'center' }} pointerEvents="none">

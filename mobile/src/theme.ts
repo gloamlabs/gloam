@@ -49,6 +49,8 @@ const dark: typeof light = {
 };
 
 export type Palette = typeof light;
+/** Both at once, for the page where you choose between them. */
+export const PALETTES = { light, dark };
 export type Appearance = 'system' | 'light' | 'dark';
 
 type ThemeState = { appearance: Appearance; setAppearance: (a: Appearance) => void; scheme: 'light' | 'dark' };

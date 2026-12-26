@@ -25,10 +25,11 @@ import { FreeInput } from '@/components/FreeInput';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
-import { Seal } from '@/components/Sealing';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { CoinOn } from '@/components/Picks';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
-import { NotConfirmed } from '@/components/NotConfirmed';
+import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import type { ClaimShown } from '@/data/claimCopy';
 import { MONEY_SEND_LIVE } from '@/data/flags';
@@ -37,6 +38,7 @@ import { claimLinkIn } from '@/money/chains/claimLinks';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { readScanned } from '@/money/scanned';
+import { tokenLogo } from '@/money/tokenLogo';
 import type { ClaimState, OpenedLink, SecurePlan } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -218,7 +220,7 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
       else setOpening(true);
     };
     return (
-      <Tray title="Scan a claim link" stepKey="scan" onClose={onClose} onBack={() => setStep('paste')}>
+      <Tray page title="Scan a claim link" stepKey="scan" onClose={onClose} onBack={() => setStep('paste')}>
         <ScanView hint="The QR code of a Gloam claim link." onCode={took} />
       </Tray>
     );
@@ -235,10 +237,13 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
       setOpening(true);
     };
     return (
-      <Tray title="Claim a link" stepKey="paste" onClose={onClose}>
-        <View style={{ paddingTop: 14, gap: 14 }}>
-          <T size={14} tone="soft">
-            Paste a Gloam claim link someone sent you. The money moves into your private balance.
+      <Tray page title="Claim a link" stepKey="paste" onClose={onClose} footer={<Button label="Next" large kind={text.trim() ? 'primary' : 'secondary'} busy={opening} onPress={next} />}>
+        <View style={{ paddingTop: 18, gap: 14 }}>
+          <T size={28} weight="medium" tight>
+            {'Did someone send\nyou a link?'}
+          </T>
+          <T size={14} tone="soft" style={{ marginBottom: 6 }}>
+            Paste it here. The money moves into your private balance.
           </T>
           <View style={{ minHeight: 52, borderRadius: 16, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
             <FreeInput
@@ -284,10 +289,6 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
                 else setOpening(true);
               }}
             />
-            {/* Wrapped so both halves split evenly: a flex Button's padding would make it the wider one. */}
-            <View style={{ flex: 1 }}>
-              <Button label="Next" kind={text.trim() ? 'primary' : 'secondary'} busy={opening} onPress={next} />
-            </View>
           </View>
         </View>
       </Tray>
@@ -307,7 +308,7 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
   // A link whose claim the phone can't prove (none today): it is claimed on gloam.trade.
   if (step === 'show' && link && !link.onPhone && (state === 'ready' || state === 'unknown')) {
     return (
-      <Tray title="Claim a link" stepKey="web" onClose={onClose} onBack={() => setStep('paste')}>
+      <Tray page title="Claim a link" stepKey="web" onClose={onClose} onBack={() => setStep('paste')}>
         {header}
         <OnTheWebNotice title="Claim it on gloam.trade" sub="Open the link on gloam.trade to claim it." />
       </Tray>
@@ -327,93 +328,67 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
             ? { text: `Not confirmed with ${BIO_NAME}. Slide again to try.`, tone: 'danger' }
             : { text: 'Free. It moves into your private balance.', tone: 'soft' };
     return (
-      <Tray title="Claim a link" stepKey="show" onClose={onClose} onBack={claiming || start ? undefined : () => setStep('paste')} locked={claiming}>
+      <Tray
+        page
+        title="Claim a link"
+        stepKey="show"
+        onClose={onClose}
+        onBack={claiming || start ? undefined : () => setStep('paste')}
+        locked={claiming}
+        footer={
+          <View style={{ gap: 12 }}>
+            {line ? (
+              <T key={line.tone === 'danger' ? `d${denied}` : 'free'} size={line.tone === 'danger' ? 14 : 13} tone={line.tone} announce={line.tone === 'danger'} style={{ textAlign: 'center' }}>
+                {line.text}
+              </T>
+            ) : null}
+            {state === 'empty' ? (
+              <Button label="Check again" kind="secondary" large onPress={() => setState(null)} />
+            ) : state === 'claimed' || cantOpen ? (
+              <Button label="Done" kind="secondary" large onPress={onClose} />
+            ) : failed ? (
+              <Button
+                label="Try again"
+                kind="secondary"
+                large
+                onPress={() => {
+                  // It may have been claimed meanwhile, so the vault is asked again first.
+                  setProblem(null);
+                  setPlan(null);
+                  setFailed(false);
+                  setState(null);
+                  setTries((n) => n + 1);
+                }}
+              />
+            ) : (
+              <SlideToConfirm
+                key={`${denied}-${fails}`}
+                label="Slide to claim"
+                sealing={!plan}
+                working={claiming ? 'Claiming privately' : undefined}
+                onDone={async () => {
+                  if (!plan) return;
+                  if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
+                    setDenied((d) => d + 1);
+                    return;
+                  }
+                  setProblem(null);
+                  setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
+                }}
+              />
+            )}
+          </View>
+        }>
         {header}
-        {line ? (
-          <T
-            key={line.tone === 'danger' ? `d${denied}` : 'free'}
-            size={line.tone === 'danger' ? 14 : 13}
-            tone={line.tone}
-            announce={line.tone === 'danger'}
-            style={{ textAlign: 'center', marginTop: 14, paddingHorizontal: 12 }}>
-            {line.text}
-          </T>
-        ) : null}
-        <View style={{ marginTop: 20 }}>
-          {state === 'empty' ? (
-            <Button label="Check again" kind="secondary" onPress={() => setState(null)} />
-          ) : state === 'claimed' || cantOpen ? (
-            <Button label="Done" kind="secondary" onPress={onClose} />
-          ) : failed ? (
-            <Button
-              label="Try again"
-              kind="secondary"
-              onPress={() => {
-                // It may have been claimed meanwhile, so the vault is asked again first.
-                setProblem(null);
-                setPlan(null);
-                setFailed(false);
-                setState(null);
-                setTries((n) => n + 1);
-              }}
-            />
-          ) : (
-            <SlideToConfirm
-              key={`${denied}-${fails}`}
-              label="Slide to claim"
-              sealing={!plan}
-              working={claiming ? 'Claiming privately' : undefined}
-              onDone={async () => {
-                if (!plan) return;
-                if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
-                  setDenied((d) => d + 1);
-                  return;
-                }
-                setProblem(null);
-                setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
-              }}
-            />
-          )}
-        </View>
       </Tray>
     );
   }
 
   if (step === 'checked') {
     return (
-      <Tray bare stepKey="checked" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="check" size={28} color={p.text} />
-          </View>
-          <T size={20} weight="bold">
-            Checked, not sent
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {`The proof was made on this phone and ${link?.net.name ?? 'the network'} accepted it in a dry run. Sending is off in this build, so the link still holds the money.`}
-          </T>
-        </View>
-        <View style={{ marginTop: 18 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      <CheckedNotSent text={`The proof was made on this phone and ${link?.net.name ?? 'the network'} accepted it in a dry run. Sending is off in this build, so the link still holds the money.`} onClose={onClose} />
     );
   }
 
-  return (
-    <Tray bare stepKey="done" onClose={onClose}>
-      <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
-        <Seal done size={76} />
-        <T size={20} weight="bold">
-          Claimed
-        </T>
-        <T size={14} tone="soft">
-          {`${amountText} is in your private balance.`}
-        </T>
-      </View>
-      <View style={{ marginTop: 18 }}>
-        <Button label="Done" onPress={onClose} />
-      </View>
-    </Tray>
-  );
+  return <EndPage front={sym ? <CoinOn logo={tokenLogo(sym)} size={92} /> : <EndIcon name="link" />} big={Boolean(sym)} title={amountText} sub="Claimed, and in your private balance" onClose={onClose} />;
 }

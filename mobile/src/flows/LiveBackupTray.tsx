@@ -3,15 +3,15 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Waiting } from '@/components/Loaders';
-import { Press } from '@/components/Press';
-import { SuccessMark } from '@/components/Sealing';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
+import { Pick, PickIcon, Picks } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WorkPage } from '@/components/WorkPage';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { PASSKEY_HOME } from '@/data/platform';
 import { useMoney } from '@/money/MoneyProvider';
-import { usePalette } from '@/theme';
 import { PasskeyBackupError } from '@/money/passkey';
 
 type Step = 'start' | 'choose' | 'signature' | 'working' | 'done';
@@ -32,7 +32,6 @@ const TURNKEY_CAN_OPEN = "The service behind your sign-in makes your wallet's si
 export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose: () => void; start?: boolean; onAddPhone?: () => void }) {
   const money = useMoney();
   const [step, setStep] = useState<Step>(start && MONEY_SEND_LIVE ? 'start' : money.passkeyBackup ? 'choose' : 'signature');
-  const p = usePalette();
   const [mode, setMode] = useState<'create' | 'use' | 'signature'>('create');
   const [error, setError] = useState<string | null>(null);
 
@@ -60,123 +59,126 @@ export function LiveBackupTray({ onClose, start = false, onAddPhone }: { onClose
 
   if (step === 'working') {
     return (
-      <Tray title="" stepKey="working" onClose={onClose} locked>
-        <Waiting label={mode === 'use' ? 'Opening your backup' : 'Sealing your backup'} />
-      </Tray>
+      <WorkPage onClose={onClose} label={mode === 'use' ? 'Opening your backup' : 'Sealing your backup'} />
     );
   }
 
   if (step === 'done') {
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
-          <SuccessMark haptic />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              {mode === 'use' ? 'Your balance is back' : start ? 'Your private balance is ready' : "You're backed up"}
-            </T>
-            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {mode === 'signature' ? 'Signing in to Gloam brings it back' : 'Your passkey brings it back, here or on gloam.trade'}
-            </T>
-          </View>
-        </View>
-        <Button label="Done" onPress={onClose} />
-      </Tray>
+      <EndPage
+        landed
+        front={<EndIcon name="key" />}
+        title={mode === 'use' ? 'Your balance is back' : start ? 'Your private balance is ready' : "You're backed up"}
+        sub={mode === 'signature' ? 'Signing in to Gloam brings it back' : 'Your passkey brings it back, here or on gloam.trade'}
+        onClose={onClose}
+      />
     );
   }
 
   if (!MONEY_SEND_LIVE && !money.passkeyBackup) {
     return (
-      <Tray title="Open your backup" stepKey="unavailable" onClose={onClose}>
-        <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">No backup matched this wallet. This build can’t open a passkey backup.</T>
-          <Button label="Check wallet again" onPress={() => { onClose(); money.refresh(); }} />
-        </View>
+      <Tray page title="Open your backup" stepKey="unavailable" onClose={onClose} footer={<Button label="Check wallet again" large onPress={() => { onClose(); money.refresh(); }} />}>
+        <Lead title={'No backup\nmatched'} sub="This build can’t open a passkey backup." />
       </Tray>
     );
   }
 
   if (step === 'start') {
     return (
-      <Tray title="Start your private balance" stepKey="start" onClose={onClose}>
-        <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">
-            {money.passkeyBackup
+      <Tray
+        page
+        title="Start"
+        stepKey="start"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 10 }}>
+            {error ? (
+              <T size={14} tone="danger" announce>
+                {error}
+              </T>
+            ) : null}
+            {money.passkeyBackup ? (
+              <>
+                <Button label="Create a passkey" large onPress={() => run('create')} />
+                <Button label="Use my wallet’s signature instead" kind="quiet" onPress={() => setStep('signature')} />
+              </>
+            ) : (
+              <Button label="Set up with my wallet" large onPress={() => run('signature')} />
+            )}
+          </View>
+        }>
+        <Lead
+          title={'Start your\nprivate balance'}
+          sub={
+            money.passkeyBackup
               ? 'A passkey seals your balance and history. It brings them back here or on gloam.trade.'
-              : 'Your Gloam wallet signs a key that seals your balance and history. Signing in to Gloam brings them back.'}
+              : 'Your Gloam wallet signs a key that seals your balance and history. Signing in to Gloam brings them back.'
+          }
+        />
+        {onAddPhone ? (
+          <Picks>
+            <Pick first picture={<PickIcon name="phone" />} title="Used Gloam on the web?" sub="Add this phone, so your balance comes too" spoken="Used Gloam on the web? Add this phone instead, so your balance comes with you." onPress={onAddPhone} />
+          </Picks>
+        ) : null}
+        {money.passkeyBackup ? null : (
+          <T size={13} tone="soft" style={{ marginTop: 16 }}>
+            {TURNKEY_CAN_OPEN}
           </T>
-          {onAddPhone ? (
-            <Press haptic="select" onPress={onAddPhone} accessibilityRole="button" style={{ paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, borderWidth: 1, borderColor: p.line }}>
-              <T size={14} weight="medium">Used Gloam on the web?</T>
-              <T size={14} tone="soft">Add this phone instead, so your balance comes with you.</T>
-            </Press>
-          ) : null}
-          {money.passkeyBackup ? (
-            <>
-              {error ? (
-                <T size={14} accessibilityRole="alert">
-                  {error}
-                </T>
-              ) : null}
-              <Button label="Create a passkey" onPress={() => run('create')} />
-              <Press haptic="select" onPress={() => setStep('signature')} style={{ alignSelf: 'center', paddingVertical: 12 }}>
-                <T size={14} tone="soft">Use my wallet’s signature instead</T>
-              </Press>
-            </>
-          ) : (
-            <>
-              <T size={13} tone="faint">{TURNKEY_CAN_OPEN}</T>
-              {error ? (
-                <T size={14} accessibilityRole="alert">
-                  {error}
-                </T>
-              ) : null}
-              <Button label="Set up with my wallet" onPress={() => run('signature')} />
-            </>
-          )}
-        </View>
+        )}
       </Tray>
     );
   }
 
   if (step === 'signature') {
     return (
-      <Tray title={start ? 'Start your private balance' : 'Back up your balance'} stepKey="signature" onClose={onClose} onBack={start ? () => setStep('start') : money.passkeyBackup ? () => setStep('choose') : undefined}>
-        <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">
-            {money.passkeyBackup ? 'Your Gloam wallet can sign a backup key instead of a passkey.' : "This phone can't make a passkey backup. Your Gloam wallet can sign a backup key instead."}
-          </T>
-          <T size={14} tone="soft">
-            {TURNKEY_CAN_OPEN}
-          </T>
-          {error ? (
-            <T size={14} accessibilityRole="alert">
-              {error}
-            </T>
-          ) : null}
-          <T size={14} tone="soft">Already have a passkey backup? Open it on gloam.trade instead. A new backup here won’t bring that money back.</T>
-          <Button label="Back up with my wallet" onPress={() => run('signature')} />
-        </View>
+      <Tray
+        page
+        title={start ? 'Start' : 'Back up'}
+        stepKey="signature"
+        onClose={onClose}
+        onBack={start ? () => setStep('start') : money.passkeyBackup ? () => setStep('choose') : undefined}
+        footer={
+          <View style={{ gap: 10 }}>
+            {error ? (
+              <T size={14} tone="danger" announce>
+                {error}
+              </T>
+            ) : null}
+            <Button label="Back up with my wallet" large onPress={() => run('signature')} />
+          </View>
+        }>
+        <Lead
+          title={'Back up with\nyour wallet'}
+          sub={money.passkeyBackup ? 'Your Gloam wallet can sign a backup key instead of a passkey.' : "This phone can't make a passkey backup. Your Gloam wallet can sign a backup key instead."}
+        />
+        <T size={14} tone="soft">
+          {TURNKEY_CAN_OPEN}
+        </T>
+        <T size={14} tone="soft" style={{ marginTop: 14 }}>
+          Already have a passkey backup? Open it on gloam.trade instead. A new backup here won’t bring that money back.
+        </T>
       </Tray>
     );
   }
 
   return (
-    <Tray title="Open your backup" stepKey="choose" onClose={onClose}>
-      <View style={{ paddingTop: 10, gap: 14 }}>
-        <T size={15} tone="soft">
-          {`Choose your Gloam recovery passkey in ${PASSKEY_HOME} to restore your balance and activity.`}
-        </T>
-        {error ? (
-          <T size={14} accessibilityRole="alert">
-            {error}
-          </T>
-        ) : null}
-        <Button label="Use my recovery passkey" onPress={() => run('use')} />
-        {MONEY_SEND_LIVE && <Press haptic="select" onPress={() => run('create')} style={{ alignSelf: 'center', paddingVertical: 12 }}>
-          <T size={14} tone="soft">Create a new backup</T>
-        </Press>}
-      </View>
+    <Tray
+      page
+      title="Open your backup"
+      stepKey="choose"
+      onClose={onClose}
+      footer={
+        <View style={{ gap: 10 }}>
+          {error ? (
+            <T size={14} tone="danger" announce>
+              {error}
+            </T>
+          ) : null}
+          <Button label="Use my recovery passkey" large onPress={() => run('use')} />
+          {MONEY_SEND_LIVE && <Button label="Create a new backup" kind="quiet" onPress={() => run('create')} />}
+        </View>
+      }>
+      <Lead title={'Bring your\nbalance back'} sub={`Choose your Gloam recovery passkey in ${PASSKEY_HOME} to restore your balance and activity.`} />
     </Tray>
   );
 }

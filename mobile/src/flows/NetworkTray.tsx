@@ -4,6 +4,7 @@ import { View } from 'react-native';
 
 import { SmallAmount, spokenAmount } from '@/components/Amount';
 import { Icon } from '@/components/Icon';
+import { Pick } from '@/components/Picks';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -29,23 +30,10 @@ export function NetworkStack({ size = 20 }: { size?: number }) {
 
 /** Every network with its logo, the chosen one checked. */
 export function NetworkList({ value, onPick }: { value: string; onPick: (n: string) => void }) {
-  const p = usePalette();
   return (
-    <View style={{ marginTop: 8 }}>
+    <View>
       {PRIVATE_NETWORKS.map((n, i) => (
-        <Press
-          key={n.name}
-          haptic="select"
-          onPress={() => onPick(n.name)}
-          accessibilityLabel={n.name}
-          accessibilityState={{ selected: n.name === value }}
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 11, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-          <Image source={n.logo} style={{ width: 32, height: 32, borderRadius: 10 }} />
-          <T size={16} weight={n.name === value ? 'medium' : 'regular'} style={{ flex: 1 }}>
-            {n.name}
-          </T>
-          <View style={{ width: 22, alignItems: 'flex-end' }}>{n.name === value ? <Icon name="check" size={18} color={p.text} /> : null}</View>
-        </Press>
+        <Pick key={n.name} first={i === 0} picture={<Image source={n.logo} style={{ width: 36, height: 36, borderRadius: 11 }} />} title={n.name} spoken={n.name} chosen={n.name === value} onPress={() => onPick(n.name)} />
       ))}
     </View>
   );
@@ -76,7 +64,7 @@ export function NetworkTray({ value, sealed, onPick, onClose, balances }: { bala
               <View style={{ width: 34, alignItems: 'center' }}>
                 {r.logo ? <Image source={r.logo} style={{ width: 32, height: 32, borderRadius: 10 }} /> : <NetworkStack size={22} />}
               </View>
-              <T size={16} weight={on ? 'medium' : 'regular'} style={{ flex: 1 }}>
+              <T size={15} weight="medium" style={{ flex: 1 }}>
                 {r.name}
               </T>
               {amount != null ? <SmallAmount value={amount} sealed={sealed} /> : null}
@@ -88,7 +76,7 @@ export function NetworkTray({ value, sealed, onPick, onClose, balances }: { bala
           <Press onPress={() => { onClose(); router.push('/stellar'); }} accessibilityLabel="Stellar testnet wallet"
             style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, borderTopWidth: 1, borderTopColor: p.line }}>
             <View style={{ width: 34, alignItems: 'center' }}><Icon name="globe" color={p.text} /></View>
-            <T size={16} style={{ flex: 1 }}>Stellar</T>
+            <T size={15} weight="medium" style={{ flex: 1 }}>Stellar</T>
             <T size={14} tone="soft">Testnet</T>
             <Icon name="chevron" size={16} color={p.textSoft} />
           </Press>

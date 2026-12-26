@@ -8,27 +8,31 @@
  * add happens only with MONEY_SEND_LIVE on.
  */
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { Linking, TextInput, View } from 'react-native';
+import { View } from 'react-native';
 
-import { Button } from '@/components/Button';
+import { AmountPage } from '@/components/AmountPage';
+import { EndPage } from '@/components/EndPage';
+import { Explorer } from '@/components/Explorer';
+import { Fact } from '@/components/Facts';
+import { placesFor } from '@/components/Keypad';
 import { Skeleton } from '@/components/Loaders';
-import { Press } from '@/components/Press';
-import { Seal } from '@/components/Sealing';
+import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
+import { OthersSee } from '@/components/OthersSee';
+import { CoinOn, Pick, Picks } from '@/components/Picks';
+import { ReviewPage } from '@/components/ReviewPage';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
-import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
-import { BIO_NAME } from '@/data/platform';
 import { chains as engine } from '@/money/chains';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { parseUnits, unitsInput, unitsText } from '@/money/chains/rules';
+import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
-import { font, usePalette } from '@/theme';
+import { usePalette } from '@/theme';
 
 type Step = 'form' | 'review' | 'adding' | 'checked' | 'done' | 'unsure';
 type Relay = { on: boolean; funded: boolean; fee: bigint | null; max: bigint | null };
@@ -112,158 +116,69 @@ export function ChainAddFlow({ account, onClose }: { account: ChainAccount; onCl
 
   if (step === 'done' && done) {
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
-          <Seal done size={76} />
-          <T size={14} tone="soft">
-            Added privately
-          </T>
-          <T size={36} weight="medium">
-            {hidden ? '••••' : tokens(done.got)}
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {`In your private balance on ${net} now.`}
-          </T>
-        </View>
-        <View style={{ marginTop: 20, gap: 10 }}>
-          {done.explorer ? <Button label="View on the explorer" kind="secondary" icon="external" onPress={() => void Linking.openURL(done.explorer!)} /> : null}
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} size={92} />} big title={hidden ? '••••' : tokens(done.got)} sub={`Private now, in your balance on ${net}`} onClose={onClose}>
+        {done.explorer ? <Explorer url={done.explorer} /> : null}
+      </EndPage>
     );
   }
 
-  if (step === 'checked' || step === 'unsure') {
-    return (
-      <Tray bare stepKey={step} onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <T size={20} weight="bold">
-            {step === 'checked' ? 'Not added' : 'Not confirmed yet'}
-          </T>
-          <T size={14} tone="soft" announce style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {step === 'checked' ? 'Sending is off in this build, so the money stays on your account.' : (problem ?? 'It may still go through. Check the balance before adding again.')}
-          </T>
-        </View>
-        <View style={{ marginTop: 20 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
-    );
-  }
+  if (step === 'checked') return <CheckedNotSent title="Not added" text="Sending is off in this build, so the money stays on your account." onClose={onClose} />;
+  if (step === 'unsure') return <NotConfirmed text={problem ?? 'It may still go through. Check the balance before adding again.'} onClose={onClose} />;
 
   if (step === 'review' || step === 'adding') {
     const v = value ?? 0n;
     return (
-      <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'adding' ? undefined : () => setStep('form')} locked={step === 'adding'}>
-        <View style={{ paddingTop: 22, alignItems: 'center' }}>
-          <T size={36} weight="medium">
-            {tokens(v)}
-          </T>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <Image source={logo} style={{ width: 20, height: 20, borderRadius: 10 }} />
-            <T size={16} tone="soft">
-              into your private balance
-            </T>
-          </View>
+      <ReviewPage
+        onClose={onClose}
+        onBack={step === 'adding' ? undefined : () => setStep('form')}
+        locked={step === 'adding'}
+        picture={<CoinOn logo={tokenLogo(asset.symbol)} badge={logo} size={52} on={p.bg} />}
+        amount={tokens(v)}
+        sub={`On ${net}, into your private balance`}
+        problem={problem}
+        denied={denied}
+        action={<SlideToConfirm key={`${denied}-${problem ?? ''}`} label="Slide to add" working={step === 'adding' ? 'Adding privately' : undefined} onDone={() => void add()} />}>
+        <OthersSee front={`${tokens(v)} from your account`} says="Your account and the amount. Not where it goes next." />
+        <View>
+          <Fact first label="Fee" value={fee > 0n ? `${tokens(fee)}, from what you add` : 'Free'} />
+          <Fact label="Private balance gets" value={tokens(v - fee)} />
         </View>
-        <View style={{ marginTop: 22, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-          <Line label="Network" value={net} />
-          <Line label="Fee" value={fee > 0n ? `${tokens(fee)}, from what you add` : 'Free'} />
-          <Line label="Private balance gets" value={tokens(v - fee)} last />
-        </View>
-        <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
-          Adding shows your account and the amount on chain. Where it goes after is private.
-        </T>
-        {problem ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
-            {problem}
-          </T>
-        ) : denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        <SlideToConfirm key={`${denied}-${problem ?? ''}`} label="Slide to add privately" working={step === 'adding' ? 'Adding privately' : undefined} onDone={() => void add()} />
-      </Tray>
+      </ReviewPage>
     );
   }
 
   return (
-    <Tray title="Add privately" stepKey="form" onClose={onClose}>
-      <View style={{ paddingTop: 6, gap: 16 }}>
-        <T size={14} tone="soft">
-          {`Move ${asset.symbol} that sits on your ${net} account into your private balance.`}
-        </T>
-        <View style={{ alignItems: 'center', paddingVertical: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-            <TextInput
-              maxFontSizeMultiplier={1.2}
-              value={amount}
-              onChangeText={(v) => {
-                setAmount(v.replace(',', '.'));
-                setProblem(null);
-              }}
-              placeholder="0"
-              placeholderTextColor={p.textFaint}
-              keyboardType="decimal-pad"
-              autoFocus
-              accessibilityLabel={`Amount in ${asset.symbol}`}
-              style={{ fontFamily: font.medium, fontSize: 36, color: p.text, minWidth: 40, textAlign: 'center' }}
-            />
-            <T size={20} tone="soft">
-              {asset.symbol}
-            </T>
-          </View>
-          <Press
-            haptic="select"
-            onPress={() => {
-              setAmount(unitsInput(most, asset.decimals));
-              setProblem(null);
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Use the most you can add"
-            style={{ marginTop: 6, paddingHorizontal: 12, paddingVertical: 6 }}>
-            <T size={13} tone="soft">
-              {hidden ? '•••• ' : `${tokens(onAccount)} on your account · `}
-              <T size={13} weight="medium">
-                Max
-              </T>
-            </T>
-          </Press>
-        </View>
-        {!relay ? (
-          <Skeleton width="58%" height={13} radius={6} />
-        ) : relay.fee !== null && relay.fee > 0n ? (
-          <T size={13} tone="faint">{`Gloam’s fee: ${tokens(relay.fee)}, taken from what you add.`}</T>
-        ) : null}
-        {problem ? (
-          <T size={14} tone="danger" announce>
-            {problem}
-          </T>
-        ) : null}
-        <Button
-          label="Review"
-          onPress={() => {
-            if (stop) return setProblem(stop);
-            setProblem(null);
-            setStep('review');
-          }}
-        />
-      </View>
-    </Tray>
-  );
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14} style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </T>
-    </View>
+    <AmountPage
+      title="Add money"
+      stepKey="form"
+      onClose={onClose}
+      typed={amount || '0'}
+      onType={(n) => {
+        setAmount(n === '0' ? '' : n);
+        setProblem(null);
+      }}
+      places={placesFor(asset.decimals, asset.stable)}
+      prefix={asset.stable ? '$' : ''}
+      line={problem ?? (value && stop && relay ? stop : hidden ? 'Not private yet' : `${tokens(onAccount)} on your account`)}
+      wrong={Boolean(problem || (value && stop && relay))}
+      onMax={() => {
+        setAmount(unitsInput(most, asset.decimals));
+        setProblem(null);
+      }}
+      label="Review"
+      ready={!stop}
+      onNext={() => {
+        setProblem(null);
+        setStep('review');
+      }}>
+      <Picks>
+        <Pick first picture={<CoinOn logo={tokenLogo(asset.symbol)} badge={logo} />} title={`${asset.symbol} on ${net}`} sub="On your account, not private yet" spoken={`${asset.symbol} on ${net}, not private yet`} />
+      </Picks>
+      {!relay ? (
+        <Skeleton width="58%" height={13} radius={6} />
+      ) : relay.fee !== null && relay.fee > 0n ? (
+        <T size={13} tone="soft">{`Gloam’s fee: ${tokens(relay.fee)}, taken from what you add.`}</T>
+      ) : null}
+    </AmountPage>
   );
 }

@@ -3,12 +3,13 @@
  * build: the real screen, with a stand-in session, sign-in and balance
  * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
  * that stopped partway; ?day=empty, new, moved, opening, stale or arriving for the days that aren't
- * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?net=<network> looks at one; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
+ * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, and for Settings ?open=security, recovery, look and so on; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
+import { LogBox } from 'react-native';
 
 import { ActivityProvider } from '@/activity';
 import History from '@/app/history';
@@ -40,8 +41,11 @@ const sentLink = async (moveId: string) =>
 const partwayRun: PaymentRunView = { id: 'e'.repeat(32), recipient: '@yomi', symbol: 'USDC', decimals: 6, network: 'Base', totalWei: '25000000', paidWei: '10000000', count: 3, landed: 1, memosPending: 0, uncertain: false, conflict: false, cancellable: false, stoppable: true, stopped: false };
 const listPartway = async () => [partwayRun];
 
+// These screens are photographed: the development-only warning bar would cover the buttons.
+LogBox.ignoreAllLogs();
+
 export default function DevHome() {
-  const { screen, partway, day, lock, hide, net } = useLocalSearchParams<{ screen?: string; partway?: string; day?: string; lock?: string; hide?: string; net?: string }>();
+  const { screen, partway, day, lock, hide, net, open, n } = useLocalSearchParams<{ open?: string; n?: string; screen?: string; partway?: string; day?: string; lock?: string; hide?: string; net?: string }>();
   const [glass, setGlass] = useState<'shut' | 'lifting' | 'gone'>('shut');
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
@@ -54,7 +58,7 @@ export default function DevHome() {
         <MoneyPreview value={{ status, moved: day === 'moved', error: day === 'stale' ? 'Offline' : null, holdings: none ? [] : day === 'cash' ? holdings.filter((h) => h.symbol !== 'ETH') : holdings, track: none ? [] : sampleTrack, passkeyBackup: day === 'new', moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
-            <Screen />
+            {Screen === Home ? <Home key={`${open}${n}`} start={(open as Parameters<typeof Home>[0]['start']) ?? null} /> : Screen === Settings ? <Settings key={`${open}${n}`} start={(open as Parameters<typeof Settings>[0]['start']) ?? null} /> : <Screen />}
             <TabBar at={screen === 'history' ? '/history' : screen === 'settings' ? '/settings' : '/'} />
             {lock && glass !== 'gone' ? (
               <GlassCover lift={glass === 'lifting'} label="Gloam is locked" onGone={() => setGlass('gone')}>

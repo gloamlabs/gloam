@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import Animated, { FadeOut, LinearTransition } from 'react-native-reanimated';
 
 import { useAuth } from '@/auth/Auth';
 import { Icon } from '@/components/Icon';
+import { Lead } from '@/components/Lead';
 import { NamePayee, timesUsed } from '@/components/Payees';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
@@ -28,25 +29,18 @@ export function PeopleTray({ onClose }: { onClose: () => void }) {
 
   if (naming) {
     return (
-      <Tray title="Save this address" stepKey="name" onClose={onClose} onBack={() => setNaming(null)}>
-        <View style={{ paddingTop: 12, gap: 12 }}>
-          <T size={14} tone="soft">
-            {PAYEE_LABEL[naming.kind]}
-          </T>
-          <T size={14}>{naming.to}</T>
-          <NamePayee kind={naming.kind} to={naming.to} onSaved={() => setNaming(null)} />
-        </View>
+      <Tray page title="Save this address" stepKey="name" onClose={onClose} onBack={() => setNaming(null)}>
+        <Lead title={'Who does this\nbelong to?'} sub={`${PAYEE_LABEL[naming.kind]}: ${naming.to}`} />
+        <NamePayee kind={naming.kind} to={naming.to} onSaved={() => setNaming(null)} />
       </Tray>
     );
   }
   return (
-    <Tray title="People" stepKey="people" onClose={onClose}>
+    <Tray page title="People" stepKey="people" onClose={onClose}>
       {none ? (
-        <T size={14} tone="soft" style={{ paddingTop: 10, paddingBottom: 6 }}>
-          After you pay someone or cash out, save them from the done screen to use them again in one tap.
-        </T>
+        <Lead title={'Nobody saved\nyet'} sub="After you pay someone or cash out, save them from the done page to use them again in one tap." />
       ) : (
-        <ScrollView style={{ maxHeight: 460, marginTop: 6 }} showsVerticalScrollIndicator={false}>
+        <View style={{ paddingTop: 8 }}>
           {saved.map((to) => (
             <PersonRow key={to} face={<Face to={to} size={40} />} title={personLabel(to)} action={<RemoveButton label={`Remove ${personLabel(to)}`} onPress={() => remove(to)} />} />
           ))}
@@ -60,7 +54,7 @@ export function PeopleTray({ onClose }: { onClose: () => void }) {
             />
           ))}
           {often.length ? (
-            <T size={12} weight="medium" tone="faint" style={{ marginTop: saved.length + wallets.length ? 18 : 6, marginBottom: 4 }}>
+            <T size={13} weight="medium" tone="soft" style={{ marginTop: saved.length + wallets.length ? 22 : 6, marginBottom: 4 }}>
               Used most
             </T>
           ) : null}
@@ -79,7 +73,7 @@ export function PeopleTray({ onClose }: { onClose: () => void }) {
               }
             />
           ))}
-        </ScrollView>
+        </View>
       )}
     </Tray>
   );
@@ -90,7 +84,7 @@ function PersonRow({ face, title, sub, action }: { face: ReactNode; title: strin
     <Animated.View exiting={FadeOut.duration(180)} layout={LinearTransition.duration(260).easing(ease)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10 }}>
       {face}
       <View style={{ flex: 1, gap: 2 }}>
-        <T size={16} numberOfLines={1}>
+        <T size={15} weight="medium" numberOfLines={1}>
           {title}
         </T>
         {sub ? (

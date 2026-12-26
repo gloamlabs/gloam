@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Linking, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { Lead } from '@/components/Lead';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { shortTag } from '@/money/addresses';
@@ -44,25 +45,44 @@ export function WebBackupTray({ onClose, onSnapshot, onRestored, onAddPhone }: {
   }
 
   return (
-    <Tray title="Passkey backup" stepKey="web-backup" onClose={busy ? () => {} : onClose}>
-      <View style={{ paddingTop: 12, gap: 14 }}>
-        <T size={15} tone="soft">Use the passkey for your existing wallet. The same email can open different private balances.</T>
-        {money.passkeyBackup ? <>
-          <T size={15}>Copy your public Gloam address from Receive on the web. We’ll check it against your passkey before switching backups on this phone. The backups stay separate.</T>
-          {expected && <T size={15} weight="medium">{shortTag(expected)}</T>}
-          {!busy && <Button kind="secondary" label="Paste web Gloam address" onPress={paste} />}
-          {!!expected && <Button label="Switch to passkey backup" busy={busy} onPress={restore} />}
-        </> : onAddPhone ? <>
-          <T size={15}>Bring that wallet here with a code from gloam.trade. This phone then has the same balance, address and history.</T>
-          <Button label="Add this phone" onPress={onAddPhone} />
-          {onSnapshot && <Button kind="secondary" label="View a read-only snapshot" onPress={onSnapshot} />}
-        </> : <>
-          <T size={15}>This build can’t unlock your web passkey. Open Gloam in your browser for the full balance, history and payments.</T>
-          <Button label="Open gloam.trade" onPress={() => void Linking.openURL(WEB_APP_URL).catch(() => report('Couldn’t open the browser.'))} />
-          {onSnapshot && <Button kind="secondary" label="View a read-only snapshot" onPress={onSnapshot} />}
-        </>}
-        {!!error && <T size={14} accessibilityRole="alert">{error}</T>}
-      </View>
+    <Tray
+      page
+      title="Passkey backup"
+      stepKey="web-backup"
+      onClose={busy ? () => {} : onClose}
+      footer={
+        <View style={{ gap: 10 }}>
+          {!!error && (
+            <T size={14} tone="danger" announce>
+              {error}
+            </T>
+          )}
+          {money.passkeyBackup ? (
+            <>
+              {!!expected && <Button label="Switch to passkey backup" large busy={busy} onPress={restore} />}
+              {!busy && <Button kind={expected ? 'quiet' : 'primary'} large={!expected} label="Paste web Gloam address" onPress={paste} />}
+            </>
+          ) : onAddPhone ? (
+            <Button label="Add this phone" large onPress={onAddPhone} />
+          ) : (
+            <Button label="Open gloam.trade" large onPress={() => void Linking.openURL(WEB_APP_URL).catch(() => report('Couldn’t open the browser.'))} />
+          )}
+          {!money.passkeyBackup && onSnapshot && <Button kind="quiet" label="View a read-only snapshot" onPress={onSnapshot} />}
+        </View>
+      }>
+      <Lead title={'Use your\nexisting passkey'} sub="The same email can open different private balances." />
+      <T size={15}>
+        {money.passkeyBackup
+          ? 'Copy your public Gloam address from Receive on the web. We’ll check it against your passkey before switching backups on this phone. The backups stay separate.'
+          : onAddPhone
+            ? 'Bring that wallet here with a code from gloam.trade. This phone then has the same balance, address and history.'
+            : 'This build can’t unlock your web passkey. Open Gloam in your browser for the full balance, history and payments.'}
+      </T>
+      {money.passkeyBackup && !!expected ? (
+        <T size={15} weight="medium" style={{ marginTop: 14 }}>
+          {shortTag(expected)}
+        </T>
+      ) : null}
     </Tray>
   );
 }

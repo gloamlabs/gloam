@@ -12,8 +12,9 @@ import { Share, TextInput, View } from 'react-native';
 import { formatUnits, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
-import { Icon } from '@/components/Icon';
-import { Orbit, Waiting } from '@/components/Loaders';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
+import { SkeletonRows, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
@@ -67,52 +68,44 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
   if (made) {
     const share = made.url ?? made.text;
     return (
-      <Tray title="Proof ready" stepKey="made" onClose={onClose}>
-        <View style={{ paddingTop: 12, gap: 12 }}>
-          <T size={14} tone="soft">
-            {`A proof for ${made.verifier}. Anyone with it can check it at gloam.trade/verify.`}
-          </T>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: p.surface }}>
-            <Icon name="link" size={18} color={p.textSoft} />
-            <T size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
-              {made.url ? 'gloam.trade/verify#proof=…' : 'gloamfunds1:…'}
-            </T>
+      <EndPage
+        stepKey="made"
+        front={<EndIcon name="check" />}
+        title="Proof ready"
+        sub={`For ${made.verifier}. Anyone with it can check it at gloam.trade/verify.${made.url ? '' : ' It is too long for a link: copy it and paste it there.'}`}
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button
+                label={copied ? 'Copied' : 'Copy'}
+                kind="secondary"
+                large
+                flex
+                onPress={async () => {
+                  await Clipboard.setStringAsync(share);
+                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                  setCopied(true);
+                }}
+              />
+              <Button label="Share" large flex onPress={() => Share.share({ message: share }).catch(() => {})} />
+            </View>
+            <Button label="Done" kind="quiet" onPress={onClose} />
           </View>
-          {made.url ? null : (
-            <T size={12} tone="faint">
-              Too long for a link: copy it and paste it at gloam.trade/verify.
-            </T>
-          )}
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <Button
-              label={copied ? 'Copied' : 'Copy'}
-              kind="secondary"
-              icon={copied ? 'check' : 'copy'}
-              flex
-              onPress={async () => {
-                await Clipboard.setStringAsync(share);
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                setCopied(true);
-              }}
-            />
-            <Button label="Share" icon="share" flex onPress={() => Share.share({ message: share }).catch(() => {})} />
-          </View>
-        </View>
-      </Tray>
+        }
+      />
     );
   }
 
   if (!pots || !pot) {
     return (
-      <Tray title="Prove your balance" stepKey="loading" onClose={onClose}>
+      <Tray page title="Prove your balance" stepKey="loading" onClose={onClose}>
         {!pots ? (
-          <View style={{ alignItems: 'center', paddingVertical: 32 }}>
-            <Orbit size={36} />
+          <View style={{ paddingTop: 24 }}>
+            <SkeletonRows count={3} />
           </View>
         ) : (
-          <T size={14} tone="soft" style={{ marginTop: 16 }}>
-            Nothing private to prove yet. Add money, then come back.
-          </T>
+          <Lead title={'Nothing private\nto prove yet'} sub="Add money, then come back." />
         )}
       </Tray>
     );
@@ -154,18 +147,31 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Tray title="Prove your balance" stepKey="form" onClose={onClose} locked={busy}>
-      <View style={{ paddingTop: 12, gap: 12 }}>
-        <T size={14} tone="soft">
-          Show someone you hold at least an amount, without showing your balance or anything else.
-        </T>
+    <Tray
+      page
+      title="Prove your balance"
+      stepKey="form"
+      onClose={onClose}
+      locked={busy}
+      footer={
+        <View style={{ gap: 12 }}>
+          {problem ? (
+            <T size={14} tone="danger" announce>
+              {problem}
+            </T>
+          ) : null}
+          {busy ? <Waiting inline label="Making the proof on this phone" /> : <Button label="Make the proof" large kind={amount > 0n && label.trim() ? 'primary' : 'secondary'} onPress={make} />}
+        </View>
+      }>
+      <Lead title={'You have at least\nthis much'} sub="They learn that, the date and the network. Not your balance, or anything else." />
+      <View style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Press
             haptic="select"
             disabled={pots.length < 2 || busy}
             onPress={() => setAt((i) => (i + 1) % pots.length)}
             accessibilityLabel={`${pot.token.symbol} on ${pot.net.name}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 10, height: 52, borderRadius: 16, backgroundColor: p.surface }}>
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 10, height: 56, borderRadius: 18, backgroundColor: p.surface }}>
             <View>
               {logo ? <Image source={logo} style={{ width: 26, height: 26, borderRadius: 13 }} /> : <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: p.line }} />}
               <Image source={networkNamed(pot.net.name).logo} style={{ position: 'absolute', right: -3, bottom: -3, width: 12, height: 12, borderRadius: 4, borderWidth: 1, borderColor: p.surface }} />
@@ -174,7 +180,7 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
               {pot.token.symbol}
             </T>
           </Press>
-          <View style={{ flex: 1, height: 52, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
+          <View style={{ flex: 1, height: 56, borderRadius: 18, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
             <TextInput
               maxFontSizeMultiplier={1.5}
               value={typed}
@@ -190,10 +196,10 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
             />
           </View>
         </View>
-        <T size={12} tone="faint">
+        <T size={13} tone="soft">
           {hidden ? `On ${pot.net.name}` : `Up to ${two(pot.totalWei, pot.token.decimals)} ${pot.token.symbol} on ${pot.net.name}`}
         </T>
-        <View style={{ height: 52, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
+        <View style={{ height: 56, borderRadius: 18, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
           <TextInput
             maxFontSizeMultiplier={1.5}
             value={label}
@@ -210,7 +216,7 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
             style={{ fontFamily: font.regular, fontSize: 16, color: p.text }}
           />
         </View>
-        <T size={12} tone="faint" style={{ marginBottom: -4 }}>
+        <T size={13} tone="soft" style={{ marginBottom: -4 }}>
           Valid for
         </T>
         <Segmented<Days>
@@ -222,19 +228,9 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
             { value: '30', label: '30 days' },
           ]}
         />
-        <T size={12} tone="faint">
-          They see at least this much, the date and the network. A snapshot, not a live balance.
+        <T size={13} tone="soft">
+          A snapshot, not a live balance.
         </T>
-        {problem ? (
-          <T size={14} tone="danger" announce>
-            {problem}
-          </T>
-        ) : null}
-        {busy ? (
-          <Waiting inline label="Making the proof on this phone" />
-        ) : (
-          <Button label="Make the proof" kind={amount > 0n && label.trim() ? 'primary' : 'secondary'} onPress={make} />
-        )}
       </View>
     </Tray>
   );

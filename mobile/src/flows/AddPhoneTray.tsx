@@ -5,11 +5,11 @@ import { AppState, Linking, View } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { Button } from '@/components/Button';
-import { Waiting } from '@/components/Loaders';
-import { Press } from '@/components/Press';
-import { SuccessMark } from '@/components/Sealing';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WorkPage } from '@/components/WorkPage';
 import { AddPhoneError, addLink, checkAdd, finishAdd, pendingAdd, refuseAdd, startAdd, type Arrived, type PendingAdd } from '@/money/addPhone';
 import { chainList } from '@/money/chains/assets';
 import type { ChainKey } from '@/money/chains/keys';
@@ -239,119 +239,124 @@ export function AddPhoneTray({ onClose }: { onClose: () => void }) {
 
   if (step === 'joining') {
     return (
-      <Tray title="" stepKey="joining" onClose={onClose} locked>
-        <Waiting
-          label="Opening your wallet"
-          slowNote="Taking a while. Closing this won't stop it."
-          action={{ label: 'Close', onPress: onClose }}
-        />
-      </Tray>
+      <WorkPage stepKey="joining" onClose={onClose} label="Opening your wallet" slowNote="Taking a while. Closing this won't stop it." action={{ label: 'Close', onPress: onClose }} />
     );
   }
 
   if (step === 'confirm' && arrived) {
     return (
-      <Tray title="Is this your wallet?" stepKey="confirm" onClose={onClose}>
-        <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">
-            {arrived.from
-              ? `Sent from gloam.trade, signed in with ${shortWallet(arrived.from)}.`
-              : 'Sent from gloam.trade, signed in with another wallet.'}
-          </T>
-          <T size={15} tone="soft">
-            This phone will use that wallet&apos;s private balance and history from now on. Only keep it if you just sent it yourself.
-          </T>
-          {error ? (
-            <T size={14} accessibilityRole="alert">
-              {error}
-            </T>
-          ) : null}
-          <Button label="Keep this wallet" busy={busy} onPress={keep} />
-          <Button kind="secondary" label="Not mine" onPress={turnDown} />
-        </View>
+      <Tray
+        page
+        title="Add this phone"
+        stepKey="confirm"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 10 }}>
+            {error ? (
+              <T size={14} tone="danger" announce>
+                {error}
+              </T>
+            ) : null}
+            <Button label="Keep this wallet" large busy={busy} onPress={keep} />
+            <Button kind="secondary" large label="Not mine" onPress={turnDown} />
+          </View>
+        }>
+        <Lead title={'Is this\nyour wallet?'} sub={arrived.from ? `Sent from gloam.trade, signed in with ${shortWallet(arrived.from)}.` : 'Sent from gloam.trade, signed in with another wallet.'} />
+        <T size={15}>
+          This phone will use that wallet&apos;s private balance and history from now on. Only keep it if you just sent it yourself.
+        </T>
       </Tray>
     );
   }
 
   if (step === 'done') {
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
-          <SuccessMark haptic />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              This phone has your wallet
-            </T>
-            <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+      <EndPage
+        landed
+        front={<EndIcon name="phone" />}
+        title="This phone has your wallet"
+        sub={
+          <View style={{ gap: 4 }}>
+            <T size={15} tone="soft" announce>
               {/* the address the app now shows, in the form gloam.trade prints it (money/receiveAddress), once the wallet has opened */}
               {money.joined && money.receiveTag ? `Same balance and address as gloam.trade: ${shortTag(money.receiveTag)}` : 'Same balance and history as gloam.trade.'}
             </T>
             {cameToo(brought) && (
-              <T size={14} tone="soft" style={{ textAlign: 'center' }}>
+              <T size={15} tone="soft">
                 {cameToo(brought)}
               </T>
             )}
           </View>
-        </View>
-        <Button label="Done" onPress={onClose} />
-      </Tray>
+        }
+        onClose={onClose}
+      />
     );
   }
 
   if (step === 'waiting' && pending) {
     const link = addLink(pending);
     return (
-      <Tray title="Add this phone" stepKey="waiting" onClose={onClose}>
-        <View style={{ paddingTop: 10, gap: 16 }}>
-          <T size={15} tone="soft">
-            Open the link where you use Gloam on the web and type this code. Any wallet you use there works.
-          </T>
-          <View style={{ alignItems: 'center', paddingVertical: 8 }}>
-            <T size={36} weight="bold" style={{ letterSpacing: 4, fontVariant: ['tabular-nums'] }} accessibilityLabel={`Code ${pending.code.split('').join(' ')}`}>
-              {spaced(pending.code)}
-            </T>
+      <Tray
+        page
+        title="Add this phone"
+        stepKey="waiting"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 10 }}>
+            {error ? (
+              <T size={14} tone="danger" announce>
+                {error}
+              </T>
+            ) : null}
+            <Button label="Open gloam.trade on this phone" large onPress={() => void Linking.openURL(link).catch(() => setError("Couldn't open your browser."))} />
+            <Button
+              kind="secondary"
+              large
+              label={copied ? 'Link copied' : 'Copy link for a computer'}
+              onPress={async () => {
+                await Clipboard.setStringAsync(link);
+                setCopied(true);
+                setTimeout(() => live.current && setCopied(false), 2500);
+              }}
+            />
+            <Button label="Cancel" kind="quiet" onPress={cancel} />
           </View>
-          {error ? (
-            <T size={14} accessibilityRole="alert">
-              {error}
-            </T>
-          ) : null}
-          <Button label="Open gloam.trade on this phone" onPress={() => void Linking.openURL(link).catch(() => setError("Couldn't open your browser."))} />
-          <Button
-            kind="secondary"
-            label={copied ? 'Link copied' : 'Copy link for a computer'}
-            onPress={async () => {
-              await Clipboard.setStringAsync(link);
-              setCopied(true);
-              setTimeout(() => live.current && setCopied(false), 2500);
-            }}
-          />
-          <Press haptic="select" onPress={cancel} style={{ alignSelf: 'center', paddingVertical: 10 }}>
-            <T size={14} tone="soft">Cancel</T>
-          </Press>
-        </View>
+        }>
+        <Lead title={'Type this code\non gloam.trade'} sub="Open the link where you use Gloam on the web. Any wallet you use there works." />
+        <T size={46} weight="medium" numberOfLines={1} adjustsFontSizeToFit style={{ letterSpacing: 3, marginTop: 6 }} accessibilityLabel={`Code ${pending.code.split('').join(' ')}`}>
+          {spaced(pending.code)}
+        </T>
       </Tray>
     );
   }
 
   return (
-    <Tray title="Add this phone" stepKey="start" onClose={onClose}>
-      <View style={{ paddingTop: 10, gap: 14 }}>
-        <T size={15} tone="soft">
-          {money.joined
+    <Tray
+      page
+      title="Add this phone"
+      stepKey="start"
+      onClose={onClose}
+      footer={
+        <View style={{ gap: 10 }}>
+          {error ? (
+            <T size={14} tone="danger" announce>
+              {error}
+            </T>
+          ) : null}
+          <Button label="Get a code" large busy={busy} onPress={begin} />
+        </View>
+      }>
+      <Lead
+        title={money.joined ? 'Bring the rest\nof it too' : 'Bring your wallet\nfrom the web'}
+        sub={
+          money.joined
             ? 'This phone already has your wallet. Adding it again brings the Solana and Starknet accounts open on gloam.trade.'
-            : 'Bring your wallet from gloam.trade. This phone gets the same private balance, address and history, and works on its own after this.'}
-        </T>
-        <T size={14} tone="soft">
-          You confirm once on the web with a code. Your backup must be on there.
-        </T>
-        {error ? (
-          <T size={14} accessibilityRole="alert">
-            {error}
-          </T>
-        ) : null}
-        <Button label="Get a code" busy={busy} onPress={begin} />
-      </View>
+            : 'This phone gets the same private balance, address and history, and works on its own after this.'
+        }
+      />
+      <T size={14} tone="soft">
+        You confirm once on the web with a code. Your backup must be on there.
+      </T>
     </Tray>
   );
 }

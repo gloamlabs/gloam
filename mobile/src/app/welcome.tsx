@@ -14,14 +14,16 @@ import { FreeInput } from '@/components/FreeInput';
 import { Segmented } from '@/components/Segmented';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
 import { PRIVATE_NETWORKS } from '@/data/networks';
-import { Icon, type IconName } from '@/components/Icon';
-import { Waiting } from '@/components/Loaders';
+import { Icon } from '@/components/Icon';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
 import { Mark } from '@/components/Mark';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
-import { Seal } from '@/components/Sealing';
+import { Pick, PickIcon } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WorkPage } from '@/components/WorkPage';
 import { WelcomeHero } from '@/components/WelcomeHero';
 import { useAuth } from '@/auth/Auth';
 import { METHODS } from '@/auth/config';
@@ -226,22 +228,35 @@ export default function Welcome() {
     switch (step) {
       case 'email':
         return (
-        <Tray title="Your email" stepKey="email" locked={busy} onClose={close}>
-          <View style={{ paddingTop: 14, gap: 14 }}>
+        <Tray page title="" stepKey="email" locked={busy} onClose={close} footer={<Button label={busy ? 'Sending' : 'Send code'} large busy={busy} kind={emailOk ? 'primary' : 'secondary'} onPress={sendCode} />}>
+          <Lead title={"What's your\nemail?"} />
+          <View style={{ gap: 14 }}>
             <Field editable={!busy} value={email} onChange={(v) => { setEmail(v); setError(null); }} label="Email" placeholder="name@email.com" keyboard="email-address" onSubmit={sendCode} />
             <T size={14} tone={error ? 'danger' : 'soft'}>
               {error ?? 'We send a code to sign you in. Your email never touches the chain.'}
             </T>
-            <Button label={busy ? 'Sending' : 'Send code'} busy={busy} kind={emailOk ? 'primary' : 'secondary'} onPress={sendCode} />
           </View>
         </Tray>
         );
       case 'code':
         return (
-        <Tray title="Enter the code" stepKey="code" locked={busy} onClose={close} onBack={() => { setCode(''); setError(null); setStep('email'); }}>
-          <View style={{ paddingTop: 14, gap: 14 }}>
-            <T size={14} tone={error ? 'danger' : 'soft'}>
-              {error ?? `Sent to ${email.trim()}`}
+        <Tray
+          page
+          title=""
+          stepKey="code"
+          locked={busy}
+          onClose={close}
+          onBack={() => { setCode(''); setError(null); setStep('email'); }}
+          footer={
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button label={busy ? 'Sending' : 'New code'} busy={busy} kind="secondary" large flex onPress={sendCode} />
+              <Button label="Continue" kind={code.length === codeLength ? 'primary' : 'secondary'} large flex onPress={() => checkCode(code)} />
+            </View>
+          }>
+          <Lead title={'Check your\nemail'} />
+          <View style={{ gap: 18 }}>
+            <T size={14} tone={error ? 'danger' : 'soft'} style={{ marginTop: -10 }}>
+              {error ?? `We sent a code to ${email.trim()}`}
             </T>
             <CodeBoxes
               value={code}
@@ -254,19 +269,19 @@ export default function Welcome() {
                 if (v.length === codeLength) checkCode(v);
               }}
             />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button label={busy ? 'Sending' : 'New code'} busy={busy} kind="secondary" flex onPress={sendCode} />
-              <Button label="Continue" kind={code.length === codeLength ? 'primary' : 'secondary'} flex onPress={() => checkCode(code)} />
-            </View>
           </View>
         </Tray>
         );
       case 'retryWallet':
         return (
-          <Tray title="Email verified" stepKey="retryWallet" onClose={close} locked={busy}>
-            <View style={{ paddingTop: 14, gap: 14 }}>
-              <T size={14} tone="soft" announce>We couldn’t open your wallet. You don’t need another code.</T>
-              <Button label="Retry opening wallet" busy={busy || !auth.retryWallet} onPress={async () => {
+          <Tray
+            page
+            title=""
+            stepKey="retryWallet"
+            onClose={close}
+            locked={busy}
+            footer={
+              <Button label="Try again" large busy={busy || !auth.retryWallet} onPress={async () => {
                 if (!auth.retryWallet || !emailRequests.begin()) return;
                 setBusy(true);
                 try {
@@ -280,27 +295,53 @@ export default function Welcome() {
                   setBusy(false);
                 }
               }} />
-            </View>
+            }>
+            <Lead title={'Your wallet\ndidn’t open'} sub="Your email is verified, so you don’t need another code." />
           </Tray>
         );
       case 'creating':
         return (
-        <Tray title="" stepKey="creating" onClose={close} locked>
-          <Working title="Opening your wallet" sub={via === 'email' ? 'Only you can use it, not even Gloam' : `Finish with ${via}, then it opens. Only you can use it.`} />
-        </Tray>
+        <Working stepKey="creating" onClose={close} title="Opening your wallet" sub={via === 'email' ? 'Only you can use it, not even Gloam' : `Finish with ${via}, then it opens. Only you can use it.`} />
         );
       case 'look':
         // Signing back in: the face this account already picked, no picker.
-        if (known !== null) return <Tray title="" stepKey="creating" onClose={close} locked><Working title="Opening your wallet" sub="Only you can use it, not even Gloam" /></Tray>;
+        if (known !== null) return <Working stepKey="creating" onClose={close} title="Opening your wallet" sub="Only you can use it, not even Gloam" />;
         return (
         <Tray
-          title="Pick your face"
+          page
+          title=""
           stepKey="look"
           onClose={() => {
             setAvatar(face ?? lineup[0], auth.address);
             afterFace();
-          }}>
-          <View style={{ paddingTop: 14, alignItems: 'center' }}>
+          }}
+          footer={
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button
+                label="Shuffle"
+                kind="secondary"
+                large
+                flex
+                onPress={() => {
+                  const next = shuffled(gender === 'male' ? MALE : FEMALE);
+                  setLineup(next);
+                  setFace(next[0]);
+                  setDeal((d) => d + 1);
+                }}
+              />
+              <Button
+                label="Use this"
+                large
+                flex
+                onPress={() => {
+                  setAvatar(face ?? lineup[0], auth.address);
+                  afterFace();
+                }}
+              />
+            </View>
+          }>
+          <Lead title="Pick your face" sub="Blindfolded, like your money." />
+          <View>
             <View style={{ alignSelf: 'stretch' }}>
               <Segmented<'male' | 'female'>
                 value={gender}
@@ -317,66 +358,39 @@ export default function Welcome() {
                 ]}
               />
             </View>
-            <Animated.View key={`${gender}-${deal}`} entering={FadeIn.duration(320)} style={{ alignSelf: 'stretch', marginTop: 20, marginHorizontal: -22 }}>
+            <Animated.View key={`${gender}-${deal}`} entering={FadeIn.duration(320)} style={{ alignSelf: 'stretch', marginTop: 44, marginHorizontal: -MARGIN }}>
               <AvatarCarousel faces={lineup} onChange={setFace} />
             </Animated.View>
-            <T size={14} tone="soft" style={{ marginTop: 14 }}>
-              Swipe to pick. Blindfolded, like your money.
-            </T>
-            <View style={{ flexDirection: 'row', gap: 10, alignSelf: 'stretch', marginTop: 20 }}>
-              <Button
-                label="Shuffle"
-                kind="secondary"
-                icon="exchange"
-                flex
-                onPress={() => {
-                  const next = shuffled(gender === 'male' ? MALE : FEMALE);
-                  setLineup(next);
-                  setFace(next[0]);
-                  setDeal((d) => d + 1);
-                }}
-              />
-              <Button
-                label="Use this"
-                flex
-                onPress={() => {
-                  setAvatar(face ?? lineup[0], auth.address);
-                  afterFace();
-                }}
-              />
-            </View>
           </View>
         </Tray>
         );
       case 'backup':
         return (
-        <Tray title="Back it up" stepKey="backup" onClose={() => done(true, false)}>
-          <View style={{ paddingTop: 10, gap: 10 }}>
-            <T size={14} tone="soft" style={{ marginBottom: 4 }}>
-              So a lost phone never means lost money.
-            </T>
-            <Choice icon="key" title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} picked={backup === 'passkey'} tag="Recommended" onPress={() => setBackup('passkey')} />
-            <Choice icon="mail" title="Email backup" sub="Encrypted, only you can open it" picked={backup === 'email'} onPress={() => setBackup('email')} />
-            <Choice icon="words" title="Recovery phrase" sub="12 words you write down" picked={backup === 'phrase'} onPress={() => setBackup('phrase')} />
-            <View style={{ marginTop: 6 }}>
-              <Button label="Back up now" onPress={() => setStep(backup === 'phrase' ? 'words' : 'saving')} />
+        <Tray
+          page
+          title=""
+          stepKey="backup"
+          onClose={() => done(true, false)}
+          footer={
+            <View style={{ gap: 6 }}>
+              <Button label="Back up now" large onPress={() => setStep(backup === 'phrase' ? 'words' : 'saving')} />
+              <Button label="Later" kind="quiet" onPress={() => done(true, false)} />
             </View>
-            <Press haptic="select" onPress={() => done(true, false)} style={{ alignSelf: 'center', paddingVertical: 8 }}>
-              <T size={14} tone="soft">
-                Later
-              </T>
-            </Press>
+          }>
+          <Lead title={'Lose the phone,\nkeep the money'} />
+          <View>
+            <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} spoken="Passkey, recommended" chosen={backup === 'passkey'} onPress={() => setBackup('passkey')} />
+            <Pick picture={<PickIcon name="mail" size={44} on={p.surface} />} title="Email backup" sub="Encrypted, only you can open it" spoken="Email backup" chosen={backup === 'email'} onPress={() => setBackup('email')} />
+            <Pick picture={<PickIcon name="words" size={44} on={p.surface} />} title="Recovery phrase" sub="12 words you write down" spoken="Recovery phrase" chosen={backup === 'phrase'} onPress={() => setBackup('phrase')} />
           </View>
         </Tray>
         );
       case 'words':
         return (
-        <Tray title="Your recovery phrase" stepKey="words" onClose={close} onBack={() => setStep('backup')}>
-          <View style={{ paddingTop: 12 }}>
-            <T size={14} tone="soft">
-              Write these down in order. Anyone with them can take your money.
-            </T>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 16, rowGap: 8, columnGap: 8 }}>
+        <Tray page title="" stepKey="words" onClose={close} onBack={() => setStep('backup')} footer={<Button label="I wrote them down" large onPress={() => setStep('saved')} />}>
+          <Lead title={'Write these down,\nin order'} sub="Anyone with them can take your money." />
+          <View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, columnGap: 8 }}>
               {WORDS.map((w, i) => (
                 <Animated.View key={w} entering={FadeIn.delay(i * 40)} style={{ width: '31.5%', flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 11, paddingHorizontal: 10, borderRadius: 14, backgroundColor: p.surface }}>
                   <T size={12} tone="faint">
@@ -388,42 +402,31 @@ export default function Welcome() {
                 </Animated.View>
               ))}
             </View>
-            <View style={{ marginTop: 18 }}>
-              <Button label="I wrote them down" onPress={() => setStep('saved')} />
-            </View>
           </View>
         </Tray>
         );
       case 'saving':
         return (
-        <Tray title="" stepKey="saving" onClose={close} locked>
-          <Working title={backup === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'} sub={backup === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'} />
-        </Tray>
+        <Working stepKey="saving" onClose={close} title={backup === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'} sub={backup === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'} />
         );
       case 'saved':
         return (
-        <Tray bare stepKey="saved" onClose={() => done(true, true)}>
-          <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
-            <Seal done />
-            <View style={{ alignItems: 'center', gap: 4 }}>
-              <T size={20} weight="bold">
-                {"You're backed up"}
-              </T>
-              <T size={14} tone="soft">
-                {backup === 'passkey' ? 'Your passkey brings it all back' : backup === 'email' ? 'Your email and this passkey bring it back' : 'Your 12 words bring it all back'}
-              </T>
-            </View>
-          </View>
-          <Button label="Go to my wallet" onPress={() => done(true, true)} />
-        </Tray>
+        <EndPage
+          front={<EndIcon name="key" />}
+          title="You're backed up"
+          sub={backup === 'passkey' ? 'Your passkey brings it all back' : backup === 'email' ? 'Your email and this passkey bring it back' : 'Your 12 words bring it all back'}
+          onClose={() => done(true, true)}
+          footer={<Button label="Go to my wallet" large onPress={() => done(true, true)} />}
+        />
         );
       case 'import':
         return (
-        <Tray title="Bring your wallet" stepKey="import" onClose={close}>
-          <View style={{ paddingTop: 12, gap: 10 }}>
-            <Choice icon="words" title="Recovery phrase" sub="12 or 24 words" onPress={() => openSecret('words')} />
-            <Choice icon="key" title="Private key" sub="From any EVM or Solana wallet" onPress={() => openSecret('key')} />
-            <Choice icon="wallet" title="Connect a wallet" sub="MetaMask, OKX and more" onPress={() => setStep('connect')} />
+        <Tray page title="" stepKey="import" onClose={close}>
+          <Lead title={'Bring your\nwallet'} />
+          <View>
+            <Pick first picture={<PickIcon name="words" size={44} on={p.surface} />} title="Recovery phrase" sub="12 or 24 words" spoken="Recovery phrase" onPress={() => openSecret('words')} />
+            <Pick picture={<PickIcon name="key" size={44} on={p.surface} />} title="Private key" sub="From any EVM or Solana wallet" spoken="Private key" onPress={() => openSecret('key')} />
+            <Pick picture={<PickIcon name="wallet" size={44} on={p.surface} />} title="Connect a wallet" sub="MetaMask, OKX and more" spoken="Connect a wallet" onPress={() => setStep('connect')} />
           </View>
         </Tray>
         );
@@ -431,8 +434,8 @@ export default function Welcome() {
         const isKey = secretKind === 'key';
         const ready = secretLooksRight(phrase, secretKind);
         return (
-        <Tray title={isKey ? 'Private key' : 'Recovery phrase'} stepKey={`phrase-${secretKind}`} onClose={close} onBack={() => setStep('import')}>
-          <View style={{ paddingTop: 14, gap: 14 }}>
+        <Tray page title={isKey ? 'Private key' : 'Recovery phrase'} stepKey={`phrase-${secretKind}`} onClose={close} onBack={() => setStep('import')} footer={<Button label="Continue" large kind={ready ? 'primary' : 'secondary'} onPress={() => ready && setStep('finding')} />}>
+          <View style={{ paddingTop: 18, gap: 14 }}>
             <FreeInput
               text={phrase}
               onChangeText={setPhrase}
@@ -451,19 +454,14 @@ export default function Welcome() {
             <T size={14} tone="soft">
               {isKey ? 'Your key stays on this phone. Gloam never sees it.' : 'Your words stay on this phone. Gloam never sees them.'}
             </T>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <PasteButton look="button" onText={setPhrase} />
-              <View style={{ flex: 1 }}>
-                <Button label="Continue" kind={ready ? 'primary' : 'secondary'} onPress={() => ready && setStep('finding')} />
-              </View>
-            </View>
+            <PasteButton look="button" onText={setPhrase} />
           </View>
         </Tray>
         );
       }
       case 'connect':
         return (
-        <Tray title="Connect a wallet" stepKey="connect" onClose={close} onBack={() => setStep('import')}>
+        <Tray page title="Connect a wallet" stepKey="connect" onClose={close} onBack={() => setStep('import')}>
           <View style={{ paddingTop: 12, gap: 10 }}>
             {WALLETS.map((w) => (
               <Press
@@ -500,9 +498,7 @@ export default function Welcome() {
         );
       case 'finding':
         return (
-        <Tray title="" stepKey="finding" onClose={close} locked>
-          <Working title="Finding your money" sub={`Looking across all ${PRIVATE_NETWORKS.length} networks`} />
-        </Tray>
+        <Working stepKey="finding" onClose={close} title="Finding your money" sub={`Looking across all ${PRIVATE_NETWORKS.length} networks`} />
         );
       default:
         return null;
@@ -600,49 +596,8 @@ function SignInButtons({ onSocial, onEmail, quiet }: { onSocial: (which: 'Apple'
   );
 }
 
-function Working({ title, sub }: { title: string; sub: string }) {
-  return <Waiting label={title} note={sub} slowNote="Taking longer than usual. Keep Gloam open." />;
-}
-
-function Choice({ icon, title, sub, onPress, picked, tag }: { icon: IconName; title: string; sub: string; onPress: () => void; picked?: boolean; tag?: string }) {
-  const p = usePalette();
-  return (
-    <Press
-      haptic="select"
-      onPress={onPress}
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 14,
-        padding: 14,
-        borderRadius: 20,
-        backgroundColor: p.surface,
-        borderWidth: 1.5,
-        borderColor: picked ? p.ink : p.surface,
-      }}>
-      <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: p.surfaceRaised, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={21} color={p.text} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <T size={16} weight="medium">
-            {title}
-          </T>
-          {tag ? (
-            <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: p.ink }}>
-              <T size={12} weight="medium" tone="onInk">
-                {tag}
-              </T>
-            </View>
-          ) : null}
-        </View>
-        <T size={14} tone="soft">
-          {sub}
-        </T>
-      </View>
-      {picked === undefined ? <Icon name="chevron" size={16} color={p.textFaint} /> : null}
-    </Press>
-  );
+function Working({ title, sub, stepKey, onClose }: { title: string; sub: string; stepKey: string; onClose: () => void }) {
+  return <WorkPage stepKey={stepKey} onClose={onClose} label={title} note={sub} slowNote="Taking longer than usual. Keep Gloam open." />;
 }
 
 /** Focus once the tray has risen: autoFocus alone can fire before the field is on screen. */

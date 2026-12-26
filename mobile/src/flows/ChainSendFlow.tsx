@@ -27,7 +27,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Linking, ScrollView, TextInput, View, type TextInputInstance } from 'react-native';
+import { Keyboard, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { BIO_NAME } from '@/data/platform';
@@ -40,7 +40,12 @@ import { PayeePicks, SavePayee, usePayees } from '@/components/Payees';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
-import { Seal } from '@/components/Sealing';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Explorer } from '@/components/Explorer';
+import { Fact } from '@/components/Facts';
+import { NotConfirmed } from '@/components/NotConfirmed';
+import { OthersSee } from '@/components/OthersSee';
+import { Pick, PickIcon, Picks } from '@/components/Picks';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -105,7 +110,7 @@ const OUT_LOGO: Record<number, number> = {
   480: require('../../assets/chains/world.png'),
   59144: require('../../assets/chains/linea.png'),
   143: require('../../assets/chains/monad.png'),
-  999: require('../../assets/chains/hyperevm.png'),
+  999: require('../../assets/chains/hyperliquid.png'),
 };
 
 /** How long an open sheet keeps looking for an arrival, and how often. */
@@ -533,80 +538,64 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
 
   if (step === 'done' && result) {
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
-          <Seal done size={76} />
-          <T size={14} tone="soft">
-            {result.out ? (arrived ? `Arrived on ${result.out.chain}` : `On its way to ${result.out.chain}`) : result.link && !result.pending ? 'Link ready' : result.pending ? 'Sent, confirming' : 'Sent'}
-          </T>
-          <T size={36} weight="medium">
-            {hidden ? '••••' : result.out ? `${unitsText(result.out.arrives, asset.decimals, asset.stable)} ${asset.symbol}` : shown}
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {result.link
-              ? 'Anyone with the link can claim it. Take it back from its receipt while nobody has.'
-              : mode === 'send'
-                ? `To ${short(toText)}, privately`
-                : result.out || (split && split.fee > 0n)
-                  ? `To ${short(toText)}, after the ${result.out ? 'fees' : 'fee'}`
-                  : `To ${short(toText)}`}
-          </T>
-          {result.out && !arrived ? (
-            <T size={13} tone="faint" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-              Usually a minute or two. You can close this.
+      <EndPage
+        front={result.link ? <EndIcon name="link" /> : <EndIcon name={mode === 'send' ? 'seal' : 'up'} />}
+        big
+        title={hidden ? '••••' : result.out ? `${unitsText(result.out.arrives, asset.decimals, asset.stable)} ${asset.symbol}` : shown}
+        sub={
+          <View style={{ gap: 4 }}>
+            <T size={15} tone="soft" announce>
+              {result.link
+                ? 'For whoever opens it. Take it back from its receipt while nobody has.'
+                : result.out
+                  ? `${arrived ? 'Arrived' : 'On its way'} on ${result.out.chain}, to ${short(toText)}, after the fees`
+                  : mode === 'send'
+                    ? `Sent to ${short(toText)}, privately`
+                    : `Sent to ${short(toText)}${split && split.fee > 0n ? ', after the fee' : ''}`}
             </T>
-          ) : null}
-          {result.pending ? (
-            <T size={13} tone="faint" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-              {net} hasn’t confirmed it yet. The balance updates when it does.
-            </T>
-          ) : null}
-        </View>
-        {result.link ? null : (
-          <View style={{ marginTop: 14 }}>
-            <SavePayee kind={kind} to={toText} />
+            {result.out && !arrived ? (
+              <T size={13} tone="soft">
+                Usually a minute or two. You can close this.
+              </T>
+            ) : null}
+            {result.pending ? (
+              <T size={13} tone="soft">
+                {net} hasn’t confirmed it yet. The balance updates when it does.
+              </T>
+            ) : null}
           </View>
+        }
+        onClose={onClose}>
+        {result.link ? (
+          <View style={{ marginTop: 16 }}>
+            <LinkCopyShare link={result.link} />
+          </View>
+        ) : (
+          <>
+            {result.explorer ? <Explorer url={result.explorer} /> : null}
+            <SavePayee kind={kind} to={toText} />
+          </>
         )}
         {mode === 'send' && !result.link && !result.pending ? <PayReasonAsk /> : null}
-        <View style={{ marginTop: 20, gap: 10 }}>
-          {result.link ? <LinkCopyShare link={result.link} /> : null}
-          {result.explorer && !result.link ? <Button label="View on the explorer" kind="secondary" icon="external" onPress={() => void Linking.openURL(result.explorer!)} /> : null}
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      </EndPage>
     );
   }
 
-  if (step === 'unsure') {
-    return (
-      <Tray bare stepKey="unsure" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <T size={20} weight="bold">
-            Not confirmed yet
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }} announce>
-            {problem ?? 'It may still go through. Check the balance before sending again.'}
-          </T>
-        </View>
-        <View style={{ marginTop: 20 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
-    );
-  }
+  if (step === 'unsure') return <NotConfirmed text={problem ?? 'It may still go through. Check the balance before sending again.'} onClose={onClose} />;
 
   if (step === 'lands') {
     const options = [{ id: null as number | null, name: net as string, logo }, ...dests.map((c) => ({ id: c.chainId, name: c.name, logo: OUT_LOGO[c.chainId]! }))];
     return (
-      <Tray title="Lands on" stepKey="lands" onClose={onClose} onBack={() => setStep('form')}>
-        <ScrollView style={{ maxHeight: 440, marginTop: 8 }} showsVerticalScrollIndicator={false}>
+      <Tray page title="Lands on" stepKey="lands" onClose={onClose} onBack={() => setStep('form')}>
+        <View style={{ paddingTop: 12 }}>
           {options.map((o, i) => (
-            <Press
+            <Pick
               key={o.name}
-              haptic="select"
-              accessibilityRole="button"
-              accessibilityLabel={o.name}
-              accessibilityState={{ selected: o.id === (dest?.chainId ?? null) }}
+              first={i === 0}
+              picture={<Image source={o.logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
+              title={o.name}
+              spoken={o.name}
+              chosen={o.id === (dest?.chainId ?? null)}
               onPress={() => {
                 // An address for the other kind of network can't stay.
                 if (toText && looksEvm(toText) !== (o.id !== null)) putTo('');
@@ -614,15 +603,9 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
                 setProblem(null);
                 setStep('form');
               }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-              <Image source={o.logo} style={{ width: 34, height: 34, borderRadius: 10 }} />
-              <T size={16} style={{ flex: 1 }}>
-                {o.name}
-              </T>
-              {o.id === (dest?.chainId ?? null) ? <Icon name="check" size={20} color={p.text} /> : null}
-            </Press>
+            />
           ))}
-        </ScrollView>
+        </View>
       </Tray>
     );
   }
@@ -635,7 +618,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
       setStep('form');
     };
     return (
-      <Tray title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('form')}>
+      <Tray page title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('form')}>
         <ScanView hint={mode === 'send' ? `A ${net} private account.` : `A ${dest?.name ?? net} address.`} onCode={took} />
       </Tray>
     );
@@ -680,6 +663,20 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             ? 'A first payment to them shows their private account on chain. The amount does not.'
             : 'Only you and they can see this payment.';
 
+  const front = link
+    ? solana
+      ? 'Your account and the link’s own'
+      : stellar
+        ? undefined
+        : 'The link’s one-time account'
+    : mode === 'cashout'
+      ? `${shown} to ${short(toText)}`
+      : solana
+        ? 'Your private account and theirs'
+        : !stellar && them?.state === 'first'
+          ? 'Their private account'
+          : undefined;
+
   // Half an address typed by hand isn't wrong yet.
   const toWrong = typingTo && toText.length < 30 ? null : gate.to;
   const toHint = toText
@@ -711,8 +708,52 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const several = chains.accounts.filter((a) => a.chain === account.chain).length > 1;
 
   return (
-    <Tray title={title} stepKey="form" onClose={onClose} locked={sending}>
-      <View style={{ paddingTop: 10, gap: 14 }}>
+    <Tray
+      page
+      title={title}
+      stepKey="form"
+      onClose={onClose}
+      locked={sending}
+      footer={
+        <View style={{ gap: 12 }}>
+          {wrong ? (
+            <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+              {wrong}
+            </T>
+          ) : null}
+          {!sliding ? (
+            <Button label="Next" large kind={gate.complete ? 'primary' : 'secondary'} onPress={next} />
+          ) : gate.stuck || failed ? (
+            <Button
+              label="Try again"
+              kind="secondary"
+              large
+              onPress={() => {
+                setProblem(null);
+                if (failed) {
+                  setPayee(null);
+                  setPayeeTry((n) => n + 1);
+                }
+                if (gate.stuck) {
+                  // Whichever of the two said no is asked again; the slide waits for both.
+                  setRelay(null);
+                  setPriced(null);
+                  setRelayTry((n) => n + 1);
+                }
+              }}
+            />
+          ) : (
+            <SlideToConfirm
+              key={round}
+              label={link ? 'Slide to make the link' : mode === 'send' ? 'Slide to send' : 'Slide to cash out'}
+              sealing={gate.ready || sending ? false : 'Checking'}
+              working={sending ? (link ? 'Making the link' : mode === 'send' ? 'Sending privately' : 'Cashing out') : undefined}
+              onDone={() => void send()}
+            />
+          )}
+        </View>
+      }>
+      <View style={{ paddingTop: 14, gap: 14 }}>
         {several ? (
           <T size={13} tone="soft">
             From {short(account.address)}
@@ -750,8 +791,8 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           </View>
         ) : null}
 
-        <View style={{ alignItems: 'center' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+        <View>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}>
             <TextInput
               ref={amountField}
               maxFontSizeMultiplier={1.2}
@@ -768,23 +809,27 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               accessibilityLabel={`Amount in ${asset.symbol}`}
               style={{
                 fontFamily: font.medium,
-                fontSize: 44,
+                fontSize: amount.length > 8 ? 40 : 52,
+                letterSpacing: -1.4,
+                height: 68,
+                marginLeft: -2,
+                paddingVertical: 0,
                 color: p.text,
-                minWidth: 40,
-                textAlign: 'center',
+                minWidth: 34,
+                flexShrink: 1,
               }}
             />
-            <T size={20} tone="soft">
+            <T size={20} weight="medium" tone="soft">
               {asset.symbol}
             </T>
           </View>
-          {gate.amount ? (
-            <T size={13} tone="danger" announce style={{ marginTop: 6, paddingVertical: 6, textAlign: 'center' }}>
-              {gate.amount}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 32 }}>
+            <T size={14} tone={gate.amount ? 'danger' : 'soft'} announce={Boolean(gate.amount)} style={{ flexShrink: 1 }}>
+              {gate.amount ?? (hidden ? 'Balance hidden' : `${money(balance)} to ${mode === 'send' ? 'send' : 'cash out'}`)}
             </T>
-          ) : (
             <Press
               haptic="select"
+              hitSlop={8}
               disabled={sending}
               onPress={() => {
                 setAmount(unitsInput(spendable, asset.decimals));
@@ -792,38 +837,29 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               }}
               accessibilityRole="button"
               accessibilityLabel={`Use the most you can ${mode === 'send' ? 'send' : 'cash out'}`}
-              style={{ marginTop: 6, paddingHorizontal: 12, paddingVertical: 6 }}>
-              <T size={13} tone="soft">
-                {hidden ? '•••• ' : `${money(balance)} private · `}
-                <T size={13} weight="medium">
-                  Max
-                </T>
+              style={{ paddingHorizontal: 14, height: 32, borderRadius: 16, justifyContent: 'center', backgroundColor: p.surface }}>
+              <T size={13} weight="medium">
+                Max
               </T>
             </Press>
-          )}
+          </View>
         </View>
 
         {elsewhere ? (
-          <Press
-            haptic="select"
-            disabled={dests.length === 0 || sending}
-            onPress={() => setStep('lands')}
-            accessibilityRole="button"
-            accessibilityLabel={`Lands on ${dest?.name ?? net}${dests.length ? '. Change where it lands' : ''}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: 16, paddingHorizontal: 16, backgroundColor: p.surface }}>
-            <T size={15} tone="soft" style={{ flex: 1 }}>
-              Lands on
-            </T>
-            <Image source={dest ? OUT_LOGO[dest.chainId] : logo} style={{ width: 22, height: 22, borderRadius: 7 }} />
-            <T size={15} weight="medium" numberOfLines={1}>
-              {dest?.name ?? net}
-            </T>
-            {dests.length ? <Icon name="chevron" size={14} color={p.textFaint} /> : null}
-          </Press>
+          <Picks>
+            <Pick
+              first
+              picture={<Image source={dest ? OUT_LOGO[dest.chainId] : logo} style={{ width: 36, height: 36, borderRadius: 11 }} />}
+              title={dest?.name ?? net}
+              sub="Where it lands"
+              spoken={`Lands on ${dest?.name ?? net}`}
+              onPress={dests.length && !sending ? () => setStep('lands') : undefined}
+            />
+          </Picks>
         ) : null}
 
         {link ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 16, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 18, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
             <Icon name="link" size={18} color={p.text} />
             <T size={15} style={{ flex: 1 }}>
               As a claim link
@@ -835,7 +871,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           <View style={{ gap: 6 }}>
             <View
               accessible={false}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 16, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderRadius: 18, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
               <Icon name="seal" size={18} color={p.text} />
               <View style={{ flex: 1 }}>
                 <T size={15}>{known ?? 'Private address'}</T>
@@ -846,7 +882,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               <Clear label="Clear the address" disabled={sending} onPress={() => putTo('')} />
             </View>
             {gate.to || alike || (asks?.to === toText && asks.note) ? (
-              <T size={13} tone={gate.to || alike ? 'danger' : 'faint'} announce={Boolean(gate.to || alike)} style={{ paddingHorizontal: 4 }}>
+              <T size={13} tone={gate.to || alike ? 'danger' : 'faint'} announce={Boolean(gate.to || alike)} style={{ }}>
                 {gate.to ?? alike ?? `They wrote: ${asks?.note}`}
               </T>
             ) : null}
@@ -859,7 +895,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
                 alignItems: 'center',
                 gap: 10,
                 minHeight: 56,
-                borderRadius: 16,
+                borderRadius: 18,
                 backgroundColor: p.surface,
                 paddingLeft: 16,
                 paddingRight: 8,
@@ -930,7 +966,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               )}
             </View>
             {toWrong || alike || toHint ? (
-              <T size={13} tone={toWrong || alike ? 'danger' : 'faint'} announce={Boolean(toWrong || alike)} style={{ paddingHorizontal: 4 }}>
+              <T size={13} tone={toWrong || alike ? 'danger' : 'faint'} announce={Boolean(toWrong || alike)} style={{ }}>
                 {toWrong ?? alike ?? toHint}
               </T>
             ) : null}
@@ -951,70 +987,30 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         )}
 
         {linkable && !link && !toText ? (
-          <Press
-            haptic="select"
+          <Pick
+            first
+            picture={<PickIcon name="link" size={40} on={p.sealSoft} />}
+            title="Send as a link"
+            sub="They don’t need Gloam yet"
+            spoken="Send as a link instead. They don’t need Gloam yet"
             onPress={() => {
               setAsLink(true);
               setProblem(null);
               if (value) Keyboard.dismiss();
             }}
-            accessibilityRole="button"
-            accessibilityLabel="Send as a link instead. Anyone can claim it, no app needed"
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40 }}>
-            <Icon name="link" size={16} color={p.text} />
-            <T size={14} weight="medium">
-              Send as a link instead
-            </T>
-          </Press>
+          />
         ) : null}
 
         {sliding ? (
-          <View style={{ borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-            {rows.map(([label, v], i) => (
-              <Line key={label} label={label} value={v} last={i === rows.length - 1} />
-            ))}
+          <View style={{ marginTop: 8, gap: 14 }}>
+            <OthersSee front={front} says={privacy} height={112} />
+            <View>
+              {rows.map(([label, v], i) => (
+                <Fact key={label} label={label} value={v} first={i === 0} />
+              ))}
+            </View>
           </View>
         ) : null}
-        {sliding ? (
-          <T size={13} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {privacy}
-          </T>
-        ) : null}
-        {wrong ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
-            {wrong}
-          </T>
-        ) : null}
-
-        {!sliding ? (
-          <Button label="Next" kind={gate.complete ? 'primary' : 'secondary'} onPress={next} />
-        ) : gate.stuck || failed ? (
-          <Button
-            label="Try again"
-            kind="secondary"
-            onPress={() => {
-              setProblem(null);
-              if (failed) {
-                setPayee(null);
-                setPayeeTry((n) => n + 1);
-              }
-              if (gate.stuck) {
-                // Whichever of the two said no is asked again; the slide waits for both.
-                setRelay(null);
-                setPriced(null);
-                setRelayTry((n) => n + 1);
-              }
-            }}
-          />
-        ) : (
-          <SlideToConfirm
-            key={round}
-            label={link ? 'Slide to make the link' : mode === 'send' ? 'Slide to send' : 'Slide to cash out'}
-            sealing={gate.ready || sending ? false : 'Checking'}
-            working={sending ? (link ? 'Making the link' : mode === 'send' ? 'Sending privately' : 'Cashing out') : undefined}
-            onDone={() => void send()}
-          />
-        )}
       </View>
     </Tray>
   );
@@ -1027,27 +1023,5 @@ function Clear({ label, onPress, disabled }: { label: string; onPress: () => voi
     <Press haptic="select" hitSlop={8} disabled={disabled} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
       <Icon name="close" size={14} color={p.textSoft} />
     </Press>
-  );
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        gap: 12,
-        paddingVertical: 14,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: p.line,
-      }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14} style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </T>
-    </View>
   );
 }

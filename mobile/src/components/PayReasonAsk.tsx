@@ -27,7 +27,7 @@ export function PayReasonAsk() {
     setState('thanks');
   };
   return (
-    <View style={{ marginTop: 22, paddingTop: 18, borderTopWidth: 1, borderTopColor: p.line, alignItems: 'center', gap: 12 }}>
+    <View style={{ marginTop: 22, paddingTop: 18, borderTopWidth: 1, borderTopColor: p.line, gap: 12 }}>
       {state === 'thanks' ? (
         <T size={14} tone="soft" announce>
           Thanks. That helps.
@@ -37,7 +37,7 @@ export function PayReasonAsk() {
           <T size={14} weight="medium">
             What was this for?
           </T>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {PAY_REASONS.map(([id, label]) => (
               <Press key={id} haptic="select" onPress={() => pick(id)} style={{ height: 40, paddingHorizontal: 14, borderRadius: 20, justifyContent: 'center', backgroundColor: p.surface }}>
                 <T size={14}>{label}</T>
@@ -45,7 +45,7 @@ export function PayReasonAsk() {
             ))}
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <T size={12} tone="faint">
+            <T size={13} tone="soft">
               Optional. We only count the answer.
             </T>
             <Press
@@ -55,7 +55,7 @@ export function PayReasonAsk() {
                 if (!preview) payReason.skip();
                 setState('gone');
               }}>
-              <T size={12} weight="medium" tone="soft">
+              <T size={13} weight="medium">
                 No thanks
               </T>
             </Press>

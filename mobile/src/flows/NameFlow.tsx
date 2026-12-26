@@ -18,14 +18,17 @@ import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
 import { KnobSeal } from '@/components/Loaders';
-import { Seal } from '@/components/Sealing';
+import { EndPage, FlatPage } from '@/components/EndPage';
+import { Fact } from '@/components/Facts';
+import { OthersSee } from '@/components/OthersSee';
+import { ReviewPage } from '@/components/ReviewPage';
 import { Segmented } from '@/components/Segmented';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
-import { NotConfirmed } from '@/components/NotConfirmed';
+import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
-import { BIO_NAME } from '@/data/platform';
+import { Avatar } from '@/flows/SendFlow';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { NAME_CLAIM_CHAIN_ID, cleanName, type NamePlan, type NameQuote, type NameResult } from '@/money/nameClaim';
@@ -155,10 +158,18 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
       setStep('checking');
     };
     return (
-      <Tray title="Your @name" stepKey="pick" onClose={onClose}>
-        <View style={{ paddingTop: 14, gap: 14 }}>
-          <T size={14} tone="soft">
-            People pay you at your @name instead of a long address. Paid privately, so nobody sees which wallet bought it.
+      <Tray
+        page
+        title="Your @name"
+        stepKey="pick"
+        onClose={onClose}
+        footer={short && onSwap ? <Button label="Swap into GLOAM" kind="secondary" large icon="exchange" onPress={onSwap} /> : <Button label="Next" large kind={ready ? 'primary' : 'secondary'} onPress={next} />}>
+        <View style={{ paddingTop: 18, gap: 14 }}>
+          <T size={28} weight="medium" tight>
+            {'What should people\ncall you?'}
+          </T>
+          <T size={14} tone="soft" style={{ marginBottom: 6 }}>
+            They pay you at your @name instead of a long address. Nobody sees which wallet bought it.
           </T>
           <View style={{ height: 56, borderRadius: 16, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 2 }}>
             <T size={20} tone="faint">
@@ -219,11 +230,6 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
               </T>
             ) : null}
           </View>
-          {short && onSwap ? (
-            <Button label="Swap into GLOAM" kind="secondary" icon="exchange" onPress={onSwap} />
-          ) : (
-            <Button label="Next" kind={ready ? 'primary' : 'secondary'} onPress={next} />
-          )}
         </View>
       </Tray>
     );
@@ -234,113 +240,60 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
     const view = step === 'checking' ? null : plan;
     const q = (view?.quote ?? quote) as NameQuote;
     return (
-      <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'claiming' ? undefined : () => setStep('pick')} locked={step === 'claiming'}>
-        <View style={{ alignItems: 'center', paddingTop: 14, gap: 6 }}>
-          <T size={30} weight="medium">{`@${q.name}`}</T>
-          <T size={14} tone="soft">
-            {q.years === 1 ? 'Yours for a year' : `Yours for ${q.years} years`}
-          </T>
+      <ReviewPage
+        onClose={onClose}
+        onBack={step === 'claiming' ? undefined : () => setStep('pick')}
+        locked={step === 'claiming'}
+        picture={<Avatar name={q.name} size={52} />}
+        amount={`@${q.name}`}
+        sub={q.years === 1 ? 'Yours for a year' : `Yours for ${q.years} years`}
+        problem={problem}
+        denied={denied}
+        action={
+          !view || view.dryRun.ok ? (
+            <SlideToConfirm
+              key={`${denied}-${fails}`}
+              label="Slide to claim"
+              sealing={!view}
+              working={step === 'claiming' ? (view?.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`) : undefined}
+              onDone={async () => {
+                if (!plan) return;
+                if (prefs.faceId && !(await confirmWithBiometrics(`Claim @${q.name}`))) {
+                  setDenied((d) => d + 1);
+                  return;
+                }
+                setProblem(null);
+                setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
+              }}
+            />
+          ) : (
+            <Button label="Back" kind="secondary" large onPress={() => setStep('pick')} />
+          )
+        }>
+        <OthersSee front={`@${q.name}`} says="The name, and who holds it. Not which wallet paid for it." />
+        <View>
+          <Fact first label="Price" value={`${two(q.price, 18)} GLOAM`} />
+          <Fact label="Fee" value={`${two(q.noteWei - q.price, 18)} GLOAM (${feePercent(q.feeBps)})`} />
+          {view?.mode === 'split' ? (
+            <T size={13} tone="soft">
+              This sets the amount aside first, then claims. Two steps, about a minute.
+            </T>
+          ) : null}
         </View>
-        <View style={{ marginTop: 18, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-          <Line label="Price" value={`${two(q.price, 18)} GLOAM`} />
-          <Line label="Fee" value={`${two(q.noteWei - q.price, 18)} GLOAM (${feePercent(q.feeBps)})`} last />
-        </View>
-        {view?.mode === 'split' ? (
-          <T size={12} tone="faint" style={{ marginTop: 10, textAlign: 'center', paddingHorizontal: 8 }}>
-            This sets the amount aside first, then claims. Two steps, about a minute.
-          </T>
-        ) : null}
-        <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 14, paddingHorizontal: 12 }}>
-          Nobody can see which wallet paid for it.
-        </T>
-        {problem ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center', marginBottom: 10 }}>
-            {problem}
-          </T>
-        ) : denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        {!view || view.dryRun.ok ? (
-          <SlideToConfirm
-            key={`${denied}-${fails}`}
-            label="Slide to claim"
-            sealing={!view}
-            working={step === 'claiming' ? (view?.mode === 'split' ? 'Setting it aside, then claiming' : `Claiming @${q.name} privately`) : undefined}
-            onDone={async () => {
-              if (!plan) return;
-              if (prefs.faceId && !(await confirmWithBiometrics(`Claim @${q.name}`))) {
-                setDenied((d) => d + 1);
-                return;
-              }
-              setProblem(null);
-              setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
-            }}
-          />
-        ) : (
-          <Button label="Back" kind="secondary" onPress={() => setStep('pick')} />
-        )}
-      </Tray>
+      </ReviewPage>
     );
   }
 
   if (step === 'checked' && plan) {
     return (
-      <Tray bare stepKey="checked" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="check" size={28} color={p.text} />
-          </View>
-          <T size={20} weight="bold">
-            Checked, not sent
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {`The claim was proved on this phone and ${plan.net.name} accepted it in a dry run. Sending is off in this build, so @${plan.quote.name} is not claimed yet.`}
-          </T>
-        </View>
-        <View style={{ marginTop: 18 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      <CheckedNotSent text={`The claim was proved on this phone and ${plan.net.name} accepted it in a dry run. Sending is off in this build, so @${plan.quote.name} is not claimed yet.`} onClose={onClose} />
     );
   }
 
   if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   const claimed = plan?.quote.name ?? name;
-  return (
-    <Tray bare stepKey="done" onClose={onClose}>
-      <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
-        <Seal done size={76} />
-        <T size={20} weight="bold">
-          {result?.unsure ? 'Claim sent' : result?.refunded ? 'Claim refunded' : `@${claimed} is yours`}
-        </T>
-        <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-          {result?.unsure
-            ? `The claim for @${claimed} landed. Your balance shows how it ended in a moment: the name, or your GLOAM back if it didn't go.`
-            : result?.refunded
-              ? "The claim didn't go, so your GLOAM came back to your private balance, less 1% in fees."
-              : `People can pay you at @${claimed} now.`}
-        </T>
-      </View>
-      <View style={{ marginTop: 18 }}>
-        <Button label="Done" onPress={onClose} />
-      </View>
-    </Tray>
-  );
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14} style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </T>
-    </View>
-  );
+  if (result?.refunded) return <FlatPage stepKey="done" title="Claim refunded" sub="The claim didn't go, so your GLOAM came back to your private balance, less 1% in fees." onClose={onClose} />;
+  if (result?.unsure) return <FlatPage stepKey="done" title="Claim sent" sub={`The claim for @${claimed} landed. Your balance shows how it ended in a moment: the name, or your GLOAM back if it didn't go.`} onClose={onClose} />;
+  return <EndPage front={<Avatar name={claimed} size={92} />} big title={`@${claimed}`} sub="It's yours. People can pay you at it now." onClose={onClose} />;
 }

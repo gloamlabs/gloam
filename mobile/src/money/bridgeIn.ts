@@ -46,7 +46,7 @@ const ALL_SOURCES: readonly BridgeSource[] = [
   { id: 130, name: 'Unichain', kind: 'evm', logo: require('../../assets/chains/unichain.png'), coins: [usd('USDC'), coin('ETH', 18)] },
   { id: 59144, name: 'Linea', kind: 'evm', logo: require('../../assets/chains/linea.png'), coins: [usd('USDC'), coin('ETH', 18)] },
   { id: 480, name: 'World Chain', kind: 'evm', logo: require('../../assets/chains/world.png'), coins: [usd('USDC'), coin('ETH', 18)] },
-  { id: 999, name: 'HyperEVM', kind: 'evm', logo: require('../../assets/chains/hyperevm.png'), coins: [usd('USDC'), coin('HYPE', 18)] },
+  { id: 999, name: 'HyperEVM', kind: 'evm', logo: require('../../assets/chains/hyperliquid.png'), coins: [usd('USDC'), coin('HYPE', 18)] },
   { id: 143, name: 'Monad', kind: 'evm', logo: require('../../assets/chains/monad.png'), coins: [usd('USDC'), usd('USDT0'), coin('MON', 18)] },
 ];
 

@@ -93,7 +93,7 @@ export function NamePayee({ kind, to, onSaved }: { kind: PayeeKind; to: string; 
   };
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: 16, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, borderRadius: 18, backgroundColor: p.surface, paddingLeft: 16, paddingRight: 10 }}>
         <FreeInput
           text=""
           autoFocus
@@ -121,7 +121,7 @@ export function NamePayee({ kind, to, onSaved }: { kind: PayeeKind; to: string; 
         </Press>
       </View>
       {problem ? (
-        <T size={13} tone="danger" announce style={{ paddingHorizontal: 4 }}>
+        <T size={13} tone="danger" announce>
           {problem}
         </T>
       ) : null}
@@ -144,7 +144,7 @@ export function SavePayee({ kind, to }: { kind: PayeeKind; to: string }) {
       haptic="select"
       disabled={name !== null}
       onPress={() => setOpen(true)}
-      style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 12 }}>
+      style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
       <Icon name={name !== null ? 'check' : 'plus'} size={16} color={p.textSoft} />
       <T size={14} weight="medium" tone="soft" announce={name !== null}>
         {name !== null ? `Saved as ${name}` : 'Save this address'}

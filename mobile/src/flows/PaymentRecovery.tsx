@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { formatUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { SlideToConfirm } from '@/components/Slide';
@@ -47,8 +47,9 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
       inFlight.current = false; setBusy(false); setAttempt(n => n + 1);
     }
   };
-  return <Tray title={runs.length > 1 ? 'Unfinished payments' : 'Unfinished payment'} stepKey="payment-recovery" onClose={onClose} locked={busy}>
-    <ScrollView contentContainerStyle={{ paddingVertical: 16, gap: 16 }}>
+  return <Tray page title={runs.length > 1 ? 'Unfinished payments' : 'Unfinished payment'} stepKey="payment-recovery" onClose={onClose} locked={busy}
+    footer={<Button label={runs.length ? 'Make a different payment' : 'Back to Send'} kind="secondary" large busy={busy} onPress={onNew} />}>
+    <View style={{ paddingTop: 16, gap: 16 }}>
       {message ? <T size={14} announce>{message}</T> : null}
       {problem ? <T size={14} tone="danger" announce>{problem}</T> : null}
       {runs.map(r => {
@@ -67,7 +68,7 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
                 : 'Nothing has been sent yet.';
         return <View key={r.id} style={{ backgroundColor: p.surface, borderRadius: 20, padding: 16, gap: 10 }}>
           <View style={{ gap: 2 }}>
-            <T size={20} weight="medium">{r.landed > 0 ? `${paid} of ${total} ${r.symbol} sent` : `${total} ${r.symbol}`}</T>
+            <T size={22} weight="medium" tight>{r.landed > 0 ? `${paid} of ${total} ${r.symbol} sent` : `${total} ${r.symbol}`}</T>
             <T size={14} tone="soft">{`To ${r.recipient} on ${r.network}`}</T>
           </View>
           <T size={14} tone="soft">{line}</T>
@@ -80,7 +81,6 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
             : r.stoppable ? <Button label={r.landed > 0 ? 'Stop here, keep the rest' : 'Cancel payment'} kind="quiet" busy={busy} onPress={() => { void act(r, 'stop'); }} /> : null}
         </View>;
       })}
-      <Button label={runs.length ? 'Make a different payment' : 'Back to Send'} kind="secondary" busy={busy} onPress={onNew} />
-    </ScrollView>
+    </View>
   </Tray>;
 }

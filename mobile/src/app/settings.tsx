@@ -3,7 +3,7 @@ import { PairTray } from '@/components/PairedHome';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
 import { BIO_NAME, SELLS_NAMES } from '@/data/platform';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -12,9 +12,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AvatarCarousel } from '@/components/AvatarCarousel';
 import { useBarSpace } from '@/components/TabBar';
 import { Button } from '@/components/Button';
-import { Icon, type IconName } from '@/components/Icon';
+import { Icon } from '@/components/Icon';
+import { Lead } from '@/components/Lead';
+import { LookCards } from '@/components/LookCards';
 import { Press } from '@/components/Press';
 import { Segmented } from '@/components/Segmented';
+import { SettingRow } from '@/components/SettingRow';
 import { T } from '@/components/T';
 import { Toggle } from '@/components/Toggle';
 import { handOff, Tray } from '@/components/Tray';
@@ -43,27 +46,24 @@ import { useMoney } from '@/money/MoneyProvider';
 import { NameFlow } from '@/flows/NameFlow';
 import { NAME_CLAIMS_OPEN } from '@/money/nameClaim';
 import { SwapFlow } from '@/flows/SwapFlow';
+import { WalletNameTray } from '@/flows/WalletNameTray';
 import { WhatShowsTray } from '@/flows/WhatShowsTray';
 import { allowNotifications, notificationsAllowed } from '@/notify';
 import { confirmWithBiometrics } from '@/security/biometrics';
-import { usePalette, useTheme, type Appearance } from '@/theme';
+import { MARGIN, usePalette, useTheme, type Appearance } from '@/theme';
 
-type Open = null | 'look' | 'shows' | 'chains' | 'pair' | 'webbackup' | 'lock' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'network' | 'name' | 'swap';
+type Open = null | 'recovery' | 'security' | 'networks' | 'notify' | 'help' | 'walletname' | 'look' | 'shows' | 'chains' | 'pair' | 'webbackup' | 'backup' | 'livebackup' | 'addphone' | 'phrase' | 'face' | 'signout' | 'delete' | 'people' | 'name' | 'swap';
 
-const LOCK: { value: Prefs['autoLock']; label: string; short: string }[] = [
-  { value: 'now', label: 'At once', short: 'At once' },
-  { value: '1m', label: 'After 1 minute', short: '1 min' },
-  { value: '5m', label: 'After 5 minutes', short: '5 min' },
+const LOCK: { value: Prefs['autoLock']; label: string; said: string }[] = [
+  { value: 'now', label: 'At once', said: 'locks at once' },
+  { value: '1m', label: '1 minute', said: 'locks after 1 minute' },
+  { value: '5m', label: '5 minutes', said: 'locks after 5 minutes' },
 ];
 
-const LOOKS: { value: Appearance; label: string }[] = [
-  { value: 'system', label: 'Match phone' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-];
+const LOOK: Record<Appearance, string> = { system: 'Matches your phone', light: 'Always light', dark: 'Always dark' };
 
-/** Settings: who you are, how the app locks, your backup, and how it looks (Display). */
-export default function Settings() {
+/** You: who you are here, then one row per thing you can change, saying how it stands now. */
+export default function Settings({ start = null }: { /** Opens on one of its pages (dev-home). */ start?: Open }) {
   const phone = usePhone();
   const barSpace = useBarSpace();
   const p = usePalette();
@@ -73,7 +73,7 @@ export default function Settings() {
   const who = useIdentity();
   const web = phone?.selected === true;
   const auth = useAuth();
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(start);
   const [copied, setCopied] = useState(false);
   const people = usePeople();
   const money = useMoney();
@@ -98,118 +98,189 @@ export default function Settings() {
     return () => clearTimeout(t);
   }, [copied]);
 
+  const stellarTest = process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1';
+  const canSecure = MONEY_SEND_LIVE && money.status === 'ready' && !money.error;
+  const saved = people.saved.length + people.wallets.length;
+  const nameless = !web && !who.name && !PREVIEW_MONEY && Boolean(who.tag);
+  const lock = LOCK.find((l) => l.value === s.prefs.autoLock)?.said ?? '';
+  const recovery = !auth.live
+    ? s.backedUp
+      ? 'Backed up'
+      : 'Not backed up yet'
+    : money.status === 'nobackup'
+      ? money.moved
+        ? 'Your wallet is on gloam.trade'
+        : 'Not on this phone yet'
+      : money.error
+        ? "Couldn't check just now"
+        : money.status !== 'ready'
+          ? 'Opening your wallet'
+          : money.joined
+            ? 'The same wallet as gloam.trade'
+            : 'Backed up';
+  // From one page to the next: the first leaves on the spot, so it reads as one.
+  const go = (next: Open) => {
+    handOff();
+    setOpen(next);
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: barSpace, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
-          <T size={20} weight="bold">
-            Settings
-          </T>
-        </View>
-
-        <View style={{ alignItems: 'center', marginTop: 22 }}>
+        <View style={{ flexDirection: 'row', marginTop: 14 }}>
           <Press haptic="select" onPress={() => setOpen('face')} accessibilityLabel="Change your face">
-            <Avatar name={who.seed} size={76} source={s.avatar ?? undefined} />
-            <View style={{ position: 'absolute', right: -2, bottom: -2, width: 28, height: 28, borderRadius: 14, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="exchange" size={13} color={p.onInk} />
+            <Avatar name={who.seed} size={88} source={s.avatar ?? undefined} />
+            <View style={{ position: 'absolute', right: -2, bottom: -2, width: 30, height: 30, borderRadius: 15, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
+              <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="exchange" size={14} color={p.onInk} />
               </View>
             </View>
           </Press>
-          <T size={20} weight="bold" style={{ marginTop: 12 }}>
-            {web ? 'Paired wallet' : who.name || PREVIEW_MONEY || !who.tag ? who.label : 'Your private address'}
+        </View>
+        {nameless ? (
+          <Press haptic="select" scaleTo={0.985} onPress={() => setOpen('walletname')} accessibilityLabel={`${s.prefs.walletName}, your wallet`} accessibilityHint="Changes its name" style={{ alignSelf: 'flex-start', marginTop: 18 }}>
+            <T size={32} weight="medium" tight numberOfLines={1} adjustsFontSizeToFit>
+              {s.prefs.walletName}
+            </T>
+          </Press>
+        ) : (
+          <T size={32} weight="medium" tight numberOfLines={1} adjustsFontSizeToFit style={{ marginTop: 18 }}>
+            {web ? 'Paired wallet' : who.label}
           </T>
-          {web ? (
-            <T size={14} tone="soft" style={{ marginTop: 4 }}>Read only</T>
-          ) : PREVIEW_MONEY || !who.tag ? null : (
+        )}
+        {web ? (
+          <T size={14} tone="soft" style={{ marginTop: 4 }}>
+            Read only
+          </T>
+        ) : PREVIEW_MONEY || !who.tag ? null : (
           <Press
             haptic="select"
+            hitSlop={8}
             onPress={async () => {
               await Clipboard.setStringAsync(who.tag ?? '');
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               setCopied(true);
             }}
             accessibilityLabel={copied ? 'Copied' : 'Copy your private address'}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, paddingVertical: 4, paddingHorizontal: 8 }}>
+            style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 }}>
             <T size={14} tone="soft">
               {copied ? 'Copied' : `${(who.tag ?? '').slice(0, 10)}…${(who.tag ?? '').slice(-6)}`}
             </T>
             <Icon name={copied ? 'check' : 'copy'} size={14} color={p.textSoft} />
           </Press>
-          )}
-          {!web && canClaim ? (
-            <Press
-              haptic="select"
-              onPress={() => setOpen('name')}
-              accessibilityLabel="Get your @name"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingHorizontal: 14, height: 34, borderRadius: 17, backgroundColor: p.surface }}>
-              <Icon name="person" size={15} color={p.text} />
-              <T size={14} weight="medium">
-                Get your @name
-              </T>
-            </Press>
-          ) : null}
+        )}
+
+        <View style={{ marginTop: 20 }}>
+          {!web && canClaim ? <SettingRow first title="Get your @name" sub="People pay you by it, not by an address" onPress={() => setOpen('name')} /> : null}
+          <SettingRow first={web || !canClaim} title={web ? 'Phone wallet recovery' : 'Recovery'} sub={recovery} onPress={() => setOpen('recovery')} />
+          <SettingRow title="Security" sub={s.prefs.faceId ? `${BIO_NAME}, ${lock}` : `${BIO_NAME} is off`} onPress={() => setOpen('security')} />
+          <SettingRow title="People" sub={saved ? `${saved} saved` : 'Nobody saved yet'} onPress={() => setOpen('people')} />
+          <SettingRow title="Networks" sub={`${privateNetworkNamed(s.prefs.defaultNetwork).name} first`} onPress={() => setOpen('networks')} />
+          {phone ? <SettingRow title="Wallet connection" sub={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} /> : null}
+          <SettingRow title="Notifications" sub={s.prefs.notify ? 'When money lands' : 'Off'} onPress={() => setOpen('notify')} />
+          <SettingRow title="What others see" sub="For every kind of payment" onPress={() => setOpen('shows')} />
+          <SettingRow title="Appearance" sub={LOOK[appearance]} onPress={() => setOpen('look')} />
+          <SettingRow title="Help" sub="Guides, terms and privacy" onPress={() => setOpen('help')} />
+          <SettingRow title="Sign out" onPress={() => setOpen('signout')} right={<View />} />
         </View>
 
-        <Section title="Security" note={`${BIO_NAME} guards opening the app and every send.`}>
-          <Row icon="scan" title={BIO_NAME} right={<Toggle label={BIO_NAME} value={s.prefs.faceId} onChange={(v) => s.setPref('faceId', v)} />} />
-          {s.prefs.faceId ? <Row icon="lock" title="Lock again" value={LOCK.find((l) => l.value === s.prefs.autoLock)?.short} onPress={() => setOpen('lock')} /> : null}
-          <Row icon="eyeOff" title="Hide amounts on open" right={<Toggle label="Hide amounts on open" value={s.prefs.hideOnOpen} onChange={(v) => s.setPref('hideOnOpen', v)} />} last />
-        </Section>
+        {!auth.live || auth.deleteAccount ? (
+          <Press haptic="select" onPress={() => setOpen('delete')} style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 4 }}>
+            <T size={14} weight="medium" tone="danger">
+              Delete account
+            </T>
+          </Press>
+        ) : null}
+        <T size={13} tone="soft" style={{ marginTop: 10 }}>
+          {buildLabel()}
+        </T>
+      </ScrollView>
 
-        {MONEY_SEND_LIVE && money.status === 'ready' && !money.error && (
-          <Section title={web ? "Phone wallet receiving" : "Receiving"} note="While the app is open, it secures payments and collects refunds for you. It turns off when you sign out or restart the app.">
-            <Row icon="seal" title="Auto-secure payments" last right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />} />
-          </Section>
-        )}
-        <Section title="Payments">
-          {phone && <Row icon="link" title="Wallet connection" value={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} />}
-          <Row icon="person" title="People" value={people.saved.length + people.wallets.length ? String(people.saved.length + people.wallets.length) : undefined} onPress={() => setOpen('people')} />
-          <Row icon="globe" title="Default network" value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPress={() => setOpen('network')} last={!liveChains && process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
-          {liveChains ? (
-            <Row icon="stack" title={chainList(chains.open)} value={chains.accounts.length ? String(chains.accounts.length) : undefined} onPress={() => setOpen('chains')} last={process.env.EXPO_PUBLIC_STELLAR_TESTNET !== '1'} />
-          ) : null}
-          {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' ? (
-            <Row icon="wallet" title="Stellar wallet" value="Testnet" onPress={() => router.push('/stellar')} last />
-          ) : null}
-        </Section>
-
-        {auth.live ? (
-          money.status === 'nobackup' ? (
-            <Section title={web ? "Phone wallet backup" : "Backup"} note={money.moved ? 'Your wallet is on gloam.trade. Add this phone to bring it here.' : 'Already use Gloam on the web? Add this phone to bring that wallet here.'}>
-              <Row icon="phone" title="Add this phone" onPress={() => setOpen('addphone')} last={money.moved} />
-              {!money.moved ? <Row icon="key" title="Open backup" onPress={() => setOpen('livebackup')} last /> : null}
-            </Section>
+      {open === 'recovery' ? (
+        <Tray page title={web ? 'Phone wallet recovery' : 'Recovery'} stepKey="recovery" onClose={() => setOpen(null)}>
+          {auth.live ? (
+            money.status === 'nobackup' ? (
+              <>
+                <Lead title={'Bring your\nwallet here'} sub={money.moved ? 'Your wallet is on gloam.trade. Add this phone to bring it here.' : 'Already use Gloam on the web? Add this phone to bring that wallet here.'} />
+                <SettingRow first title="Add this phone" sub="With a code from gloam.trade" onPress={() => go('addphone')} />
+                {!money.moved ? <SettingRow title="Open backup" sub="If you backed up before" onPress={() => go('livebackup')} /> : null}
+              </>
+            ) : (
+              <>
+                <Lead
+                  title={'Lose the phone,\nkeep the money'}
+                  sub={
+                    money.joined
+                      ? 'The same wallet as gloam.trade. Both stay in sync.'
+                      : money.backupKey === 'passkey'
+                        ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'
+                        : money.backupKey === 'signature'
+                          ? "Backed up with your wallet's signature, which your sign-in service could also open."
+                          : 'Your sign-in brings your wallet back on any phone.'
+                  }
+                />
+                {/* Also once joined: adding again brings the Solana and Starknet accounts gloam.trade has open. */}
+                <SettingRow first title="Add this phone" sub="Brings what you have on gloam.trade" onPress={() => go('addphone')} />
+                {money.backupKey === 'signature' && !money.joined && !money.passkeyBackup ? null : money.backupKey === 'signature' && !money.joined ? (
+                  <SettingRow title="Passkey backup" sub="Only you can open it" onPress={() => go('webbackup')} />
+                ) : (
+                  <SettingRow title="Backup" sub={recovery} right={money.status === 'ready' && !money.error ? <Done /> : undefined} />
+                )}
+              </>
+            )
           ) : (
-            <Section
-              title={web ? "Phone wallet backup" : "Backup"}
-              note={
-                money.joined
-                  ? 'The same wallet as gloam.trade. Both stay in sync.'
-                  : money.backupKey === 'passkey'
-                  ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'
-                  : money.backupKey === 'signature'
-                    ? "Backed up with your wallet's signature, which your sign-in service could also open."
-                    : 'Your sign-in brings your wallet back on any phone.'
-              }>
-              {/* Also once joined: adding again brings the Solana and Starknet accounts gloam.trade has open. */}
-              <Row icon="phone" title="Add this phone" onPress={() => setOpen('addphone')} last={money.backupKey === 'signature' && !money.joined && !money.passkeyBackup} />
-              {money.backupKey === 'signature' && !money.joined && !money.passkeyBackup ? null : money.backupKey === 'signature' && !money.joined ? (
-                <Row icon="key" title="Passkey backup" onPress={() => setOpen('webbackup')} last />
-              ) : <Row icon="key" title="Backup" right={money.status === 'ready' && !money.error ? <Done /> : undefined} last />}
-            </Section>
-          )
-        ) : (
-          <Section title="Backup" note={s.backedUp ? 'A lost phone loses nothing.' : 'Takes a few seconds, so a lost phone loses nothing.'}>
-            <Row icon="key" title="Backup" value={s.backedUp ? undefined : 'Not yet'} right={s.backedUp ? <Done /> : undefined} onPress={s.backedUp ? undefined : () => setOpen('backup')} />
-            <Row icon="words" title="Recovery phrase" onPress={() => setOpen('phrase')} last />
-          </Section>
-        )}
-
-        <Section title="Notifications" note="We tell you money landed, never how much.">
-          <Row
-            icon="bell"
+            <>
+              <Lead title={'Lose the phone,\nkeep the money'} sub={s.backedUp ? 'A lost phone loses nothing.' : 'Takes a few seconds, so a lost phone loses nothing.'} />
+              <SettingRow first title="Backup" sub={s.backedUp ? 'Backed up' : 'Not yet'} right={s.backedUp ? <Done /> : undefined} onPress={s.backedUp ? undefined : () => go('backup')} />
+              <SettingRow title="Recovery phrase" sub="Your 12 words" onPress={() => go('phrase')} />
+            </>
+          )}
+        </Tray>
+      ) : null}
+      {open === 'security' ? (
+        <Tray page title="Security" stepKey="security" onClose={() => setOpen(null)}>
+          <Lead title={s.prefs.faceId ? 'Locked when\nyou leave' : 'Open to anyone\nholding this phone'} />
+          <SettingRow first title={BIO_NAME} sub="To open the app, and for every send" right={<Toggle label={BIO_NAME} value={s.prefs.faceId} onChange={(v) => s.setPref('faceId', v)} />} />
+          {s.prefs.faceId ? (
+            <View style={{ paddingBottom: 16, gap: 10 }}>
+              <T size={13} tone="soft">
+                Lock again when you leave
+              </T>
+              <Segmented value={s.prefs.autoLock} options={LOCK} onChange={(v) => s.setPref('autoLock', v)} />
+            </View>
+          ) : null}
+          <SettingRow title="Hide amounts on open" sub="The glass is closed when you come in" right={<Toggle label="Hide amounts on open" value={s.prefs.hideOnOpen} onChange={(v) => s.setPref('hideOnOpen', v)} />} />
+          {canSecure ? (
+            <SettingRow
+              title={web ? 'Auto-secure payments to this phone' : 'Auto-secure payments'}
+              sub="While the app is open, it secures payments and collects refunds for you. It turns off when you sign out or restart the app."
+              right={<Toggle label="Auto-secure payments" value={money.autoReceive} onChange={money.setAutoReceive} />}
+            />
+          ) : null}
+        </Tray>
+      ) : null}
+      {open === 'networks' ? (
+        <Tray page title="Networks" stepKey="networks" onClose={() => setOpen(null)}>
+          <Lead title={'Which one\ncomes first?'} sub="Receive and Add money open on it. You can change it there each time." />
+          <NetworkList value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPick={(n) => s.setPref('defaultNetwork', n)} />
+          {liveChains || stellarTest ? (
+            <View style={{ marginTop: 26 }}>
+              <T size={13} weight="medium">
+                With accounts of their own
+              </T>
+              {liveChains ? <SettingRow first title={chainList(chains.open)} sub={chains.accounts.length ? `${chains.accounts.length} open on this phone` : 'None open on this phone'} onPress={() => go('chains')} /> : null}
+              {stellarTest ? <SettingRow first={!liveChains} title="Stellar wallet" sub="Test network" onPress={() => router.push('/stellar')} /> : null}
+            </View>
+          ) : null}
+        </Tray>
+      ) : null}
+      {open === 'notify' ? (
+        <Tray page title="Notifications" stepKey="notify" onClose={() => setOpen(null)}>
+          <Lead title={'Know when\nmoney lands'} sub="We never say how much." />
+          <SettingRow
+            first
             title="Payments in"
+            sub="When someone pays you"
             right={
               <Toggle
                 label="Payment notifications"
@@ -221,36 +292,20 @@ export default function Settings() {
                 }}
               />
             }
-            last={Platform.OS !== 'ios'}
           />
-          {Platform.OS === 'ios' ? <Row icon="clock" title="Live Activities" onPress={() => router.push('/live')} last /> : null}
-        </Section>
-
-        <Section title="Display">
-          <Row icon="contrast" title="Appearance" value={LOOKS.find((l) => l.value === appearance)?.label} onPress={() => setOpen('look')} last />
-        </Section>
-
-        <Section title="About">
-          <Row icon="help" title="Help" onPress={() => void openPage('https://www.gloam.trade/docs')} />
-          <Row icon="eye" title="How privacy works" onPress={() => setOpen('shows')} />
-          <Row icon="doc" title="Terms" onPress={() => void openPage('https://www.gloam.trade/terms')} />
-          <Row icon="doc" title="Privacy" onPress={() => void openPage('https://www.gloam.trade/privacy')} last />
-        </Section>
-
-        <T size={12} tone="faint" style={{ marginTop: 14, paddingHorizontal: 4 }}>
-          Payroll and partner tools live on gloam.trade. {buildLabel()}.
-        </T>
-
-        <View style={{ marginTop: 18, gap: 4 }}>
-          <Button label="Sign out" kind="secondary" onPress={() => setOpen('signout')} />
-          {(!auth.live || auth.deleteAccount) && <Press haptic="select" onPress={() => setOpen('delete')} style={{ alignSelf: 'center', paddingVertical: 12 }}>
-            <T size={14} weight="medium" tone="danger">
-              Delete account
-            </T>
-          </Press>}
-        </View>
-      </ScrollView>
-
+          {Platform.OS === 'ios' ? <SettingRow title="Live Activities" sub="A payment on its way, on your lock screen" onPress={() => router.push('/live')} /> : null}
+        </Tray>
+      ) : null}
+      {open === 'help' ? (
+        <Tray page title="Help" stepKey="help" onClose={() => setOpen(null)}>
+          <View style={{ paddingTop: 8 }}>
+            <SettingRow first away title="Guides" sub="How each part works" onPress={() => void openPage('https://www.gloam.trade/docs')} />
+            <SettingRow away title="Terms" onPress={() => void openPage('https://www.gloam.trade/terms')} />
+            <SettingRow away title="Privacy" onPress={() => void openPage('https://www.gloam.trade/privacy')} />
+          </View>
+        </Tray>
+      ) : null}
+      {open === 'walletname' ? <WalletNameTray onClose={() => setOpen(null)} /> : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
@@ -277,59 +332,24 @@ export default function Settings() {
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
       {open === 'shows' ? <WhatShowsTray start={chainNamed(s.view) ?? 'vaults'} onClose={() => setOpen(null)} /> : null}
       {open === 'look' ? (
-        <Tray title="Appearance" stepKey="look" onClose={() => setOpen(null)}>
-          <Choices
-            value={appearance}
-            options={LOOKS}
-            onPick={(v) => {
-              setAppearance(v);
-              setOpen(null);
-            }}
-          />
-        </Tray>
-      ) : null}
-      {open === 'lock' ? (
-        <Tray title="Lock again" stepKey="lock" onClose={() => setOpen(null)}>
-          <Choices
-            value={s.prefs.autoLock}
-            options={LOCK}
-            onPick={(v) => {
-              s.setPref('autoLock', v);
-              setOpen(null);
-            }}
-          />
-        </Tray>
-      ) : null}
-      {open === 'network' ? (
-        <Tray title="Default network" stepKey="network" onClose={() => setOpen(null)}>
-          <NetworkList
-            value={privateNetworkNamed(s.prefs.defaultNetwork).name}
-            onPick={(n) => {
-              s.setPref('defaultNetwork', n);
-              setOpen(null);
-            }}
-          />
+        <Tray page title="Appearance" stepKey="look" onClose={() => setOpen(null)}>
+          <Lead title={'Light, dark,\nor both'} />
+          <LookCards value={appearance} onPick={setAppearance} />
         </Tray>
       ) : null}
       {open === 'signout' ? (
         <Tray title="Sign out" stepKey="signout" onClose={() => setOpen(null)}>
-          <View style={{ paddingTop: 10, gap: 14 }}>
+          <View style={{ paddingTop: 6, gap: 18 }}>
             <T size={14} tone="soft">
               {s.backedUp || auth.live
                 ? 'Your money stays yours. Sign back in the same way you signed up.'
                 : "You haven't backed up. Without a backup this wallet can't come back on any phone."}
             </T>
-            {s.backedUp || auth.live ? null : (
-              <Button
-                label="Back up first"
-                onPress={() => {
-                  handOff();
-                  setOpen('backup');
-                }}
-              />
-            )}
-            <Press
-              haptic="select"
+            {s.backedUp || auth.live ? null : <Button label="Back up first" large onPress={() => go('backup')} />}
+            <Button
+              label={s.backedUp || auth.live ? 'Sign out' : 'Sign out anyway'}
+              kind={s.backedUp || auth.live ? 'primary' : 'quiet'}
+              large
               onPress={() => {
                 setOpen(null);
                 phone?.cancel();
@@ -337,30 +357,9 @@ export default function Settings() {
                 s.signOut();
                 router.replace('/welcome');
               }}
-              style={{ alignSelf: 'center', paddingVertical: 10 }}>
-              <T size={14} weight="medium" tone="danger">
-                {s.backedUp || auth.live ? 'Sign out' : 'Sign out anyway'}
-              </T>
-            </Press>
+            />
           </View>
         </Tray>
-      ) : null}
-    </View>
-  );
-}
-
-function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  const p = usePalette();
-  return (
-    <View style={{ marginTop: 28 }}>
-      <T size={14} weight="medium" tone="soft" style={{ marginBottom: 8, paddingHorizontal: 4 }}>
-        {title}
-      </T>
-      <View style={{ borderRadius: 20, backgroundColor: p.surface, paddingLeft: 16 }}>{children}</View>
-      {note ? (
-        <T size={13} tone="soft" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          {note}
-        </T>
       ) : null}
     </View>
   );
@@ -375,90 +374,34 @@ function Done() {
   );
 }
 
-/** One line per setting: an icon, the name, and its value or switch on the right. The rule starts at the text, like the phone's own Settings. */
-function Row({ icon, title, value, right, onPress, last }: { icon: IconName; title: string; value?: string; right?: ReactNode; onPress?: () => void; last?: boolean }) {
-  const p = usePalette();
-  const body = (
-    <>
-      <Icon name={icon} size={20} color={p.text} />
-      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingRight: 16, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-        <T size={16} numberOfLines={1} style={{ flex: 1 }}>
-          {title}
-        </T>
-        {value ? (
-          <T size={15} tone="soft" numberOfLines={1}>
-            {value}
-          </T>
-        ) : null}
-        {right ?? (onPress ? <Icon name="chevron" size={16} color={p.textFaint} /> : null)}
-      </View>
-    </>
-  );
-  const style = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 14 };
-  return onPress ? (
-    <Press haptic="select" scaleTo={0.985} onPress={onPress} accessibilityLabel={value ? `${title}, ${value}` : title} style={style}>
-      {body}
-    </Press>
-  ) : (
-    <View style={style}>{body}</View>
-  );
-}
-
-/** A short list to pick one from, with a check on the current choice. */
-function Choices<V extends string>({ value, options, onPick }: { value: V; options: { value: V; label: string }[]; onPick: (v: V) => void }) {
-  const p = usePalette();
-  return (
-    <View style={{ marginTop: 8 }}>
-      {options.map((o, i) => {
-        const on = o.value === value;
-        return (
-          <Press
-            key={o.value}
-            haptic="select"
-            onPress={() => onPick(o.value)}
-            accessibilityLabel={o.label}
-            accessibilityState={{ selected: on }}
-            style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-            <T size={16} weight={on ? 'medium' : 'regular'} style={{ flex: 1 }}>
-              {o.label}
-            </T>
-            {on ? <Icon name="check" size={18} color={p.text} /> : null}
-          </Press>
-        );
-      })}
-    </View>
-  );
-}
-
 /** Shows the words only after a deliberate tap (and Face ID, when it's on). */
 function PhraseTray({ faceId, onClose }: { faceId: boolean; onClose: () => void }) {
   const [shown, setShown] = useState(false);
   if (shown) {
     return (
-      <Tray title="Recovery phrase" stepKey="words" onClose={onClose}>
+      <Tray page title="Recovery phrase" stepKey="words" onClose={onClose} footer={<Button label="Hide" kind="secondary" large onPress={onClose} />}>
         <Words />
-        <View style={{ marginTop: 18 }}>
-          <Button label="Hide" kind="secondary" onPress={onClose} />
-        </View>
       </Tray>
     );
   }
   return (
-    <Tray title="Recovery phrase" stepKey="ask" onClose={onClose}>
-      <View style={{ paddingTop: 10, gap: 14 }}>
-        <T size={14} tone="soft">
-          Anyone who sees these words can take your money. Check nobody is looking, and never type them into a website.
-        </T>
+    <Tray
+      page
+      title="Recovery phrase"
+      stepKey="ask"
+      onClose={onClose}
+      footer={
         <Button
           label={faceId ? `Show with ${BIO_NAME}` : 'Show my words'}
-          icon={faceId ? 'scan' : 'eye'}
+          large
           onPress={async () => {
             if (faceId && !(await confirmWithBiometrics('Show your recovery phrase'))) return;
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             setShown(true);
           }}
         />
-      </View>
+      }>
+      <Lead title={'Is anyone\nlooking?'} sub="Anyone who sees these words can take your money. Never type them into a website." />
     </Tray>
   );
 }
@@ -476,7 +419,22 @@ function FaceTray({ onClose }: { onClose: () => void }) {
   });
   const [face, setFace] = useState<number>(lineup[0]);
   return (
-    <Tray title="Your face" stepKey="face" onClose={onClose}>
+    <Tray
+      page
+      title="Your face"
+      stepKey="face"
+      onClose={onClose}
+      footer={
+        <Button
+          label="Use this"
+          large
+          onPress={() => {
+            setAvatar(face, address);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            onClose();
+          }}
+        />
+      }>
       <View style={{ paddingTop: 14 }}>
         <Segmented<'male' | 'female'>
           value={gender}
@@ -492,19 +450,9 @@ function FaceTray({ onClose }: { onClose: () => void }) {
             { value: 'female', label: 'Female' },
           ]}
         />
-        <Animated.View key={`${gender}-${deal}`} entering={FadeIn.duration(320)} style={{ marginTop: 20, marginHorizontal: -22 }}>
+        <Animated.View key={`${gender}-${deal}`} entering={FadeIn.duration(320)} style={{ marginTop: 56, marginHorizontal: -MARGIN }}>
           <AvatarCarousel faces={lineup} onChange={setFace} />
         </Animated.View>
-        <View style={{ marginTop: 20 }}>
-          <Button
-            label="Use this"
-            onPress={() => {
-              setAvatar(face, address);
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              onClose();
-            }}
-          />
-        </View>
       </View>
     </Tray>
   );

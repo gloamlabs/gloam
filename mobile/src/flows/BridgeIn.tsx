@@ -9,18 +9,20 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { View } from 'react-native';
 
+import { AmountPage } from '@/components/AmountPage';
 import { Button } from '@/components/Button';
+import { FlatPage } from '@/components/EndPage';
+import { Fact } from '@/components/Facts';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { Keypad, nextAmount, placesFor, TypedAmount } from '@/components/Keypad';
-import { Elapsed, Orbit } from '@/components/Loaders';
+import { placesFor } from '@/components/Keypad';
+import { OnItsWay } from '@/components/OnItsWay';
 import { PasteButton } from '@/components/PasteButton';
+import { CoinOn, Pick, Picks } from '@/components/Picks';
 import { Press } from '@/components/Press';
-import { QR } from '@/components/QR';
-import { Seal } from '@/components/Sealing';
+import { QRCard } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { networkNamed } from '@/data/networks';
@@ -48,7 +50,7 @@ import { useSession } from '@/session';
 import { save } from '@/storage';
 import { font, usePalette } from '@/theme';
 
-type Step = 'amount' | 'details' | 'lands' | 'address' | 'tracking';
+type Step = 'amount' | 'coin' | 'details' | 'lands' | 'address' | 'tracking';
 
 const ETHEREUM = require('../../assets/chains/ethereum.png');
 
@@ -88,7 +90,6 @@ export function BridgeInFlow({
   const [step, setStep] = useState<Step>(resume ? 'tracking' : 'amount');
   const [coinAt, setCoinAt] = useState(0);
   const [typed, setTyped] = useState('0');
-  const [shake, setShake] = useState(0);
   const [land, setLand] = useState<BridgeLand>(() => landFor(startNetwork));
   const [refund, setRefund] = useState('');
   const [refundSet, setRefundSet] = useState(0);
@@ -144,64 +145,64 @@ export function BridgeInFlow({
   };
 
   if (step === 'amount') {
-    const shown = c.stable ? 'Dollars' : c.symbol;
+    const why = amountProblem(c, typed);
     return (
-      <Tray title={`From ${from.name}`} stepKey="bridge-amount" onClose={onClose} onBack={onBack}>
-        <View style={{ paddingTop: 18 }}>
-          <TypedAmount value={typed} shakeKey={shake} prefix={c.stable ? '$' : ''} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 6 }}>
-            <Press
-              haptic="select"
-              disabled={from.coins.length < 2}
-              onPress={() => {
-                setCoinAt((i) => (i + 1) % from.coins.length);
-                setTyped('0');
-                setProblem(null);
-              }}
-              accessibilityLabel={`${c.symbol} on ${from.name}${from.coins.length > 1 ? '. Change the coin' : ''}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 10, height: 32, borderRadius: 16, backgroundColor: p.surface }}>
-              <View>
-                <Image source={coinMark(c.symbol, from)} style={{ width: 24, height: 24, borderRadius: 12 }} />
-                <Image source={from.logo} style={{ position: 'absolute', right: -3, bottom: -3, width: 12, height: 12, borderRadius: 4, borderWidth: 1, borderColor: p.surface }} />
-              </View>
-              <T size={14} weight="medium">
-                {c.symbol}
-              </T>
-              {from.coins.length > 1 ? <Icon name="chevron" size={12} color={p.textFaint} /> : null}
-            </Press>
-            <T size={14} tone={problem ? 'danger' : 'faint'}>
-              {problem ?? (c.stable ? `${shown}, $1 to $25,000` : `In ${shown}`)}
-            </T>
-          </View>
-          <Keypad
-            onKey={(k) => {
-              const n = nextAmount(typed, k, placesFor(c.decimals, c.stable));
-              if (n === null) {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                setShake((s) => s + 1);
-              } else {
-                setTyped(n);
-                setProblem(null);
-              }
-            }}
+      <AmountPage
+        title={`From ${from.name}`}
+        stepKey="bridge-amount"
+        onClose={onClose}
+        onBack={onBack}
+        typed={typed}
+        onType={(n) => {
+          setTyped(n);
+          setProblem(null);
+        }}
+        places={placesFor(c.decimals, c.stable)}
+        prefix={c.stable ? '$' : ''}
+        line={(typed !== '0' && why !== 'Enter an amount.' ? why : null) ?? problem ?? (c.stable ? '$1 to $25,000' : `In ${c.symbol}`)}
+        wrong={Boolean(problem || (typed !== '0' && why && why !== 'Enter an amount.'))}
+        ready={!why}
+        onNext={() => {
+          setProblem(null);
+          setStep('details');
+        }}>
+        <Picks>
+          <Pick
+            first
+            picture={<CoinOn logo={coinMark(c.symbol, from)} badge={from.logo} />}
+            title={`${c.symbol} on ${from.name}`}
+            sub={from.coins.length > 1 ? 'Tap to change the coin' : 'What you send'}
+            spoken={`${c.symbol} on ${from.name}`}
+            onPress={from.coins.length > 1 ? () => setStep('coin') : undefined}
           />
-          <View style={{ marginTop: 10 }}>
-            <Button
-              label="Next"
-              kind={amountProblem(c, typed) ? 'secondary' : 'primary'}
+        </Picks>
+      </AmountPage>
+    );
+  }
+
+  if (step === 'coin') {
+    return (
+      <Tray page title={`From ${from.name}`} stepKey="bridge-coin" onClose={onClose} onBack={() => setStep('amount')}>
+        <View style={{ paddingTop: 12 }}>
+          {from.coins.map((x, i) => (
+            <Pick
+              key={x.symbol}
+              first={i === 0}
+              picture={<CoinOn logo={coinMark(x.symbol, from)} badge={from.logo} size={40} on={p.bg} />}
+              title={x.symbol}
+              sub={`On ${from.name}`}
+              spoken={`${x.symbol} on ${from.name}`}
+              chosen={i === coinAt}
               onPress={() => {
-                const why = amountProblem(c, typed);
-                if (why) {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                  setShake((s) => s + 1);
-                  setProblem(why === 'Enter an amount.' ? null : why);
-                  return;
+                if (i !== coinAt) {
+                  setCoinAt(i);
+                  setTyped('0');
+                  setProblem(null);
                 }
-                setProblem(null);
-                setStep('details');
+                setStep('amount');
               }}
             />
-          </View>
+          ))}
         </View>
       </Tray>
     );
@@ -209,31 +210,25 @@ export function BridgeInFlow({
 
   if (step === 'lands') {
     return (
-      <Tray title="Lands on" stepKey="bridge-lands" onClose={onClose} onBack={() => setStep('details')}>
-        <ScrollView style={{ marginTop: 6 }} showsVerticalScrollIndicator={false}>
+      <Tray page title="Lands on" stepKey="bridge-lands" onClose={onClose} onBack={() => setStep('details')}>
+        <View style={{ paddingTop: 12 }}>
           {BRIDGE_LANDS.map((l, i) => (
-            <Press
+            <Pick
               key={l.chainId}
-              haptic="select"
-              accessibilityLabel={`${l.name}, ${l.symbol}`}
-              accessibilityState={{ selected: l.chainId === land.chainId }}
+              first={i === 0}
+              picture={<Image source={networkNamed(l.name).logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
+              title={l.name}
+              sub={l.symbol}
+              spoken={`${l.name}, ${l.symbol}`}
+              chosen={l.chainId === land.chainId}
               onPress={() => {
                 setLand(l);
                 setProblem(null);
                 setStep('details');
               }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-              <Image source={networkNamed(l.name).logo} style={{ width: 34, height: 34, borderRadius: 10 }} />
-              <View style={{ flex: 1 }}>
-                <T size={16}>{l.name}</T>
-                <T size={14} tone="soft">
-                  {l.symbol}
-                </T>
-              </View>
-              {l.chainId === land.chainId ? <Icon name="check" size={20} color={p.text} /> : null}
-            </Press>
+            />
           ))}
-        </ScrollView>
+        </View>
       </Tray>
     );
   }
@@ -241,29 +236,43 @@ export function BridgeInFlow({
   if (step === 'details') {
     const amountShown = c.stable ? `$${typed}` : `${typed} ${c.symbol}`;
     return (
-      <Tray title={`Bring over ${amountShown}`} stepKey="bridge-details" onClose={onClose} onBack={asking ? undefined : () => setStep('amount')} locked={asking}>
-        <View style={{ paddingTop: 16, gap: 14 }}>
-          <Press
-            haptic="select"
-            disabled={asking}
-            onPress={() => setStep('lands')}
-            accessibilityLabel={`Lands on ${land.name} as ${land.symbol}. Change where it lands`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: p.surface }}>
-            <Image source={networkNamed(land.name).logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
-            <View style={{ flex: 1 }}>
-              <T size={12} tone="faint">
-                Lands on
+      <Tray
+        page
+        title="Bring it over"
+        stepKey="bridge-details"
+        onClose={onClose}
+        onBack={asking ? undefined : () => setStep('amount')}
+        locked={asking}
+        footer={
+          <View style={{ gap: 12 }}>
+            {problem ? (
+              <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+                {problem}
               </T>
-              <T size={16} weight="medium">
-                {land.name}
-              </T>
-            </View>
-            {tokenLogo(land.symbol) ? <Image source={tokenLogo(land.symbol)} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
-            <T size={14} tone="soft">
-              {land.symbol}
+            ) : null}
+            <Button label="Get the address" large busy={asking} onPress={() => void ask()} />
+          </View>
+        }>
+        <View style={{ paddingTop: 18, gap: 14 }}>
+          <View style={{ marginBottom: 8 }}>
+            <CoinOn logo={coinMark(c.symbol, from)} badge={from.logo} size={52} on={p.bg} />
+            <T size={46} weight="medium" tight tnum={false} adjustsFontSizeToFit numberOfLines={1} style={{ marginTop: 14, marginLeft: -2, letterSpacing: -1.2 }}>
+              {amountShown}
             </T>
-            <Icon name="chevron" size={16} color={p.textFaint} />
-          </Press>
+            <T size={14} tone="soft" style={{ marginTop: 4 }}>
+              {`${c.symbol} from ${from.name}`}
+            </T>
+          </View>
+          <Picks>
+            <Pick
+              first
+              picture={<CoinOn logo={tokenLogo(land.symbol)} badge={networkNamed(land.name).logo} />}
+              title={`Lands on ${land.name}`}
+              sub={`As ${land.symbol}, in your Gloam wallet`}
+              spoken={`Lands on ${land.name} as ${land.symbol}. Change where it lands`}
+              onPress={asking ? undefined : () => setStep('lands')}
+            />
+          </Picks>
           {needsRefund ? (
             <View style={{ gap: 8 }}>
               <View style={{ height: 52, borderRadius: 16, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 10 }}>
@@ -314,15 +323,9 @@ export function BridgeInFlow({
               </T>
             </View>
           ) : null}
-          <T size={14} tone="soft" style={{ paddingHorizontal: 4 }}>
-            {`It lands in your Gloam wallet on ${land.name} as ${land.symbol}. Then you add it privately.`}
+          <T size={14} tone="soft">
+            Once it lands, you add it privately.
           </T>
-          {problem ? (
-            <T size={14} tone="danger" announce style={{ paddingHorizontal: 4 }}>
-              {problem}
-            </T>
-          ) : null}
-          <Button label="Get the address" busy={asking} onPress={() => void ask()} />
         </View>
       </Tray>
     );
@@ -332,54 +335,36 @@ export function BridgeInFlow({
     const sendShown = `${quote.send.amount} ${quote.send.symbol}`;
     const fee = quote.feeUsd + (quote.appFee?.usd ?? 0);
     return (
-      <Tray title="Send it here" stepKey="bridge-address" onClose={onClose}>
-        <View style={{ paddingTop: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <T size={16} tone="soft">
-              Send exactly
-            </T>
-            <Image source={coinMark(quote.send.symbol, from)} style={{ width: 20, height: 20, borderRadius: 10 }} />
-            <T size={16} weight="medium">
-              {sendShown}
-            </T>
-            <T size={16} tone="soft">
-              on {from.name}
-            </T>
-          </View>
-          <View style={{ alignItems: 'center', marginTop: 16 }}>
-            <View style={{ padding: 14, borderRadius: 24, borderWidth: 1, borderColor: p.line, backgroundColor: '#FFFFFF' }}>
-              <QR value={quote.depositAddress} size={156} ink="#0B0C0E" paper="#FFFFFF" />
-            </View>
-          </View>
-          <Press
-            haptic="select"
-            onPress={async () => {
-              await Clipboard.setStringAsync(quote.depositAddress);
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1200);
-            }}
-            accessibilityLabel="Copy the deposit address"
-            style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: p.surface }}>
-            <T size={14} style={{ flex: 1 }}>
-              {quote.depositAddress}
-            </T>
-            <T size={14} weight="medium">
-              {copied ? 'Copied' : 'Copy'}
-            </T>
-          </Press>
-          <View style={{ marginTop: 12, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-            <Line label="You get about" value={`${two(quote.receive.amount)} ${quote.receive.symbol}`} />
-            <Line label="At least" value={`${two(quote.receive.minimum)} ${quote.receive.symbol}`} />
-            <Line label="Bridge fee" value={fee > 0 && fee < 0.01 ? 'Under $0.01' : `About $${fee.toFixed(2)}`} />
-            <Line label="Arrives" value={arrivesIn(quote)} last />
-          </View>
-          <T size={12} tone="faint" style={{ marginTop: 10, paddingHorizontal: 4 }}>
-            {`Send only ${quote.send.symbol} on ${from.name}, and use this address for this transfer only. Sending from an exchange works too.`}
+      <Tray page title="Send it here" stepKey="bridge-address" onClose={onClose} footer={<Button label="I've sent it" large onPress={() => setStep('tracking')} />}>
+        <T size={28} weight="medium" tight style={{ marginTop: 18 }}>
+          {`Send exactly\n${sendShown}`}
+        </T>
+        <T size={14} tone="soft" style={{ marginTop: 6, marginBottom: 10 }}>
+          {`Only ${quote.send.symbol} on ${from.name}, and this address is for this transfer only. Sending from an exchange works too.`}
+        </T>
+        <QRCard value={quote.depositAddress} share={0.22} label="The deposit address as a QR code" />
+        <Press
+          haptic="select"
+          onPress={async () => {
+            await Clipboard.setStringAsync(quote.depositAddress);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
+          }}
+          accessibilityLabel="Copy the deposit address"
+          style={{ marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, borderRadius: 20, backgroundColor: p.surface }}>
+          <T size={14} style={{ flex: 1 }}>
+            {quote.depositAddress}
           </T>
-          <View style={{ marginTop: 14 }}>
-            <Button label="I've sent it" onPress={() => setStep('tracking')} />
-          </View>
+          <T size={14} weight="medium">
+            {copied ? 'Copied' : 'Copy'}
+          </T>
+        </Press>
+        <View style={{ marginTop: 8 }}>
+          <Fact first label="You get about" value={`${two(quote.receive.amount)} ${quote.receive.symbol}`} />
+          <Fact label="At least" value={`${two(quote.receive.minimum)} ${quote.receive.symbol}`} />
+          <Fact label="Bridge fee" value={fee > 0 && fee < 0.01 ? 'Under $0.01' : `About $${fee.toFixed(2)}`} />
+          <Fact label="Arrives" value={arrivesIn(quote)} />
         </View>
       </Tray>
     );
@@ -418,100 +403,49 @@ function Tracking({
 
   if (stage === 'failed' || stage === 'refunded') {
     return (
-      <Tray bare stepKey="bridge-back" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="close" size={26} color={p.text} />
+      <FlatPage
+        stepKey="bridge-back"
+        title={stage === 'refunded' ? 'Sent back' : "It didn't come over"}
+        sub={
+          stage === 'refunded'
+            ? `The bridge couldn't bring it over, so it went back on ${order.from}.`
+            : `The bridge couldn't bring it over. If ${order.from} took the money, it goes back to where it came from.`
+        }
+        onClose={onClose}
+      />
+    );
+  }
+
+  if (ended) {
+    // Not private yet, so no glass: it is in the wallet, and adding it is the next step.
+    return (
+      <Tray
+        page
+        title="It's here"
+        stepKey="bridge-arrived"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 6 }}>
+            <Button label="Add it privately" large onPress={() => onAddPrivately({ chainId: order.landChainId, token: order.landToken })} />
+            <Button label="Later" kind="quiet" onPress={onClose} />
           </View>
-          <T size={20} weight="bold">
-            {stage === 'refunded' ? 'Sent back' : "It didn't come over"}
+        }>
+        <View style={{ paddingTop: 18 }}>
+          <CoinOn logo={tokenLogo(order.receiveSymbol)} badge={networkNamed(order.land).logo} size={52} on={p.bg} />
+          <T size={28} weight="medium" tight announce style={{ marginTop: 16 }}>
+            {"It's in your\nGloam wallet"}
           </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            {stage === 'refunded'
-              ? `The bridge couldn't bring it over, so it went back on ${order.from}.`
-              : `The bridge couldn't bring it over. If ${order.from} took the money, it goes back to where it came from.`}
+          <T size={14} tone="soft" style={{ marginTop: 6 }}>
+            {`On ${order.land}, as ${order.receiveSymbol}. Add it privately so where it goes next stays hidden.`}
           </T>
-        </View>
-        <View style={{ marginTop: 18 }}>
-          <Button label="Done" onPress={onClose} />
         </View>
       </Tray>
     );
   }
-
   return (
-    <Tray title={ended ? '' : 'On its way'} stepKey={ended ? 'bridge-arrived' : 'bridge-tracking'} onClose={onClose}>
-      <View style={{ paddingTop: ended ? 4 : 16 }}>
-        {ended ? (
-          <View style={{ alignItems: 'center', gap: 14, paddingBottom: 18 }}>
-            <Seal done size={72} />
-            <View style={{ alignItems: 'center', gap: 4 }}>
-              <T size={20} weight="bold">
-                {"It's in your Gloam wallet"}
-              </T>
-              <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-                {`On ${order.land}, as ${order.receiveSymbol}. Add it privately so where it goes next stays hidden.`}
-              </T>
-            </View>
-          </View>
-        ) : (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-            <Image source={logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
-            <T size={14} tone="soft" style={{ flex: 1 }}>
-              {`${order.amount} ${order.symbol} from ${order.from}`}
-            </T>
-            <Elapsed since={order.at} />
-          </View>
-        )}
-        {ended
-          ? null
-          : stages.map((s, i) => {
-              const state = i < at ? 'done' : i === at ? 'now' : 'next';
-              return (
-                <Animated.View key={s} entering={FadeIn.delay(i * 60)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 }}>
-                  <View style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-                    {state === 'done' ? (
-                      <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: p.seal, alignItems: 'center', justifyContent: 'center' }}>
-                        <Icon name="check" size={14} color="#FFFFFF" />
-                      </View>
-                    ) : state === 'now' ? (
-                      <Orbit size={26} />
-                    ) : (
-                      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: p.line }} />
-                    )}
-                  </View>
-                  <T size={16} weight={state === 'now' ? 'medium' : 'regular'} tone={state === 'next' ? 'faint' : 'text'}>
-                    {s}
-                  </T>
-                </Animated.View>
-              );
-            })}
-        <View style={{ marginTop: 14, gap: 10 }}>
-          {ended ? (
-            <>
-              <Button label="Add it privately" onPress={() => onAddPrivately({ chainId: order.landChainId, token: order.landToken })} />
-              <Button label="Later" kind="secondary" onPress={onClose} />
-            </>
-          ) : (
-            <Button label="Keep it in the background" kind="secondary" onPress={onClose} />
-          )}
-        </View>
-      </View>
+    <Tray page title="On its way" stepKey="bridge-tracking" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
+      <OnItsWay logo={logo} from={`${order.amount} ${order.symbol} from ${order.from}`} stages={stages} at={at} since={order.at} />
     </Tray>
-  );
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: p.line }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14} style={{ flexShrink: 1, textAlign: 'right' }}>
-        {value}
-      </T>
-    </View>
   );
 }
 

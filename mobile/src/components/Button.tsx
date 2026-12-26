@@ -18,6 +18,7 @@ export function Button({
   flex,
   busy,
   large,
+  off,
 }: {
   label: string;
   onPress: () => void;
@@ -30,17 +31,20 @@ export function Button({
   busy?: boolean;
   /** The one thing to do on a whole screen. */
   large?: boolean;
+  /** Can't be pressed: something is missing, or it isn't open. Say which beside it. */
+  off?: boolean;
 }) {
   const p = usePalette();
-  const bg = kind === 'primary' ? p.ink : kind === 'secondary' ? p.surface : 'transparent';
-  const tone = kind === 'primary' ? 'onInk' : 'text';
+  const bg = kind === 'primary' && !off ? p.ink : kind === 'quiet' ? 'transparent' : p.surface;
+  const tone = off ? 'faint' : kind === 'primary' ? 'onInk' : 'text';
   return (
     <Press
-      onPress={busy ? undefined : onPress}
+      onPress={busy || off ? undefined : onPress}
+      disabled={off}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={external ? "Opens gloam.trade in your browser" : undefined}
-      accessibilityState={{ busy: !!busy }}
+      accessibilityState={{ busy: !!busy, disabled: !!off }}
       style={{
         flex: flex ? 1 : undefined,
         minHeight: large ? 58 : 50,

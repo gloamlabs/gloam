@@ -1,18 +1,20 @@
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { ScrollView, Share, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
 
-import { BIO_NAME } from '@/data/platform';
-import { Amount } from '@/components/Amount';
+import { AmountPage } from '@/components/AmountPage';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
+import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
+import { Fact } from '@/components/Facts';
+import { LinkCopyShare } from '@/components/LinkCopyShare';
+import { OthersSee } from '@/components/OthersSee';
+import { CoinOn, Pick, PickIcon, Picks } from '@/components/Picks';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
 import { Waiting } from '@/components/Loaders';
-import { Seal } from '@/components/Sealing';
+import { ReviewPage } from '@/components/ReviewPage';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -84,7 +86,6 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
   const c = COPY[mode];
   const [step, setStep] = useState<Step>('amount');
   const [typed, setTyped] = useState('0');
-  const [shake, setShake] = useState(0);
   const [to, setTo] = useState(known ?? '');
   const [asLink, setAsLink] = useState(false);
   const [phase, setPhase] = useState<'proof' | 'send'>('proof');
@@ -97,7 +98,6 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
   const [savedNow, setSavedNow] = useState(false);
   // How many times Face ID said no; the slider resets each time.
   const [denied, setDenied] = useState(0);
-  const [copied, setCopied] = useState(false);
 
   const value = Number(typed) || 0;
   const balance = coinBalance(holdings[coin].symbol);
@@ -145,66 +145,38 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
     };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(t);
-  }, [copied]);
-
   // An empty wallet gets the way to fill it, not a keypad that can't go anywhere.
   if (step === 'amount' && total <= 0) return <NothingToSpend mode={mode} onClose={onClose} onAdd={onAdd} />;
 
   if (step === 'amount') {
     return (
-      <Tray title={c.title} stepKey="amount" onClose={onClose}>
-        <View style={{ paddingTop: 18 }}>
-          <TypedAmount value={typed} shakeKey={shake} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 6 }}>
-            <Press
-              haptic="select"
-              onPress={() => setCoin((c) => (c + 1) % holdings.length)}
-              accessibilityLabel={`Pay in ${holdings[coin].symbol}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 4, paddingRight: 10, height: 32, borderRadius: 16, backgroundColor: p.surface }}>
-              <Image source={holdings[coin].logo} style={{ width: 24, height: 24, borderRadius: 12 }} />
-              <T size={14} weight="medium">
-                {holdings[coin].symbol}
-              </T>
-            </Press>
-            <T size={14} tone={over ? 'danger' : 'faint'}>
-              {over ? 'More than your balance' : hidden ? 'Balance hidden' : `$${usd(balance).whole}.${usd(balance).cents} available`}
-            </T>
-          </View>
-          <Keypad
-            onKey={(k) => {
-              const n = nextAmount(typed, k);
-              if (n === null) {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                setShake((s) => s + 1);
-              } else setTyped(n);
-            }}
+      <AmountPage
+        title={c.title}
+        onClose={onClose}
+        typed={typed}
+        onType={setTyped}
+        line={over ? 'More than your balance' : hidden ? 'Balance hidden' : `$${usd(balance).whole}.${usd(balance).cents} to ${mode === 'send' ? 'send' : 'cash out'}`}
+        wrong={over}
+        ready={value > 0 && !over}
+        onNext={() => setStep('to')}>
+        <Picks>
+          <Pick
+            first
+            picture={<CoinOn logo={holdings[coin].logo} badge={networkNamed(holdings[coin].network).logo} />}
+            title={holdings[coin].symbol}
+            sub={`On ${holdings[coin].network}`}
+            spoken={`Pay in ${holdings[coin].symbol}`}
+            onPress={() => setCoin((n) => (n + 1) % holdings.length)}
           />
-          <View style={{ marginTop: 10 }}>
-            <Button
-              label="Next"
-              kind={value > 0 && !over ? 'primary' : 'secondary'}
-              onPress={() => {
-                if (value <= 0 || over) {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                  setShake((s) => s + 1);
-                  return;
-                }
-                setStep('to');
-              }}
-            />
-          </View>
-        </View>
-      </Tray>
+          <Pick picture={raw ? <Face to={raw} size={36} /> : <PickIcon name={asLink ? 'link' : mode === 'send' ? 'person' : 'wallet'} />} title={asLink ? 'A claim link' : raw ? personLabel(raw) : 'Who to'} sub={raw || asLink ? 'Tap to change' : c.placeholder} spoken={raw ? `To ${personLabel(raw)}` : 'Who to'} onPress={() => setStep('to')} />
+        </Picks>
+      </AmountPage>
     );
   }
 
   if (step === 'scan') {
     return (
-      <Tray title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('to')}>
+      <Tray page title="Scan a code" stepKey="scan" onClose={onClose} onBack={() => setStep('to')}>
         <ScanView
           hint={mode === 'send' ? 'A Gloam address, an @name or a payment request.' : 'A wallet address.'}
           onCode={(text) => {
@@ -220,8 +192,14 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
   if (step === 'to') {
     const ready = asLink || to.trim().length > 1;
     return (
-      <Tray title={`${c.title} $${usd(value).whole}.${usd(value).cents} to`} stepKey="to" onClose={onClose} onBack={() => setStep('amount')}>
-        <View style={{ paddingTop: 16, gap: 18 }}>
+      <Tray
+        page
+        title={value > 0 ? `${c.title} $${usd(value).whole}.${usd(value).cents} to` : `${c.title} to`}
+        stepKey="to"
+        onClose={onClose}
+        onBack={() => setStep('amount')}
+        footer={<Button label="Next" large kind={ready ? 'primary' : 'secondary'} onPress={() => ready && setStep(value > 0 ? 'review' : 'amount')} />}>
+        <View style={{ paddingTop: 14, gap: 16 }}>
           <View
             style={{
               height: 52,
@@ -256,36 +234,23 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
 
           {mode === 'send' ? (
             <>
-              <People title="Saved" list={people.saved} chosen={raw} onPick={pick} />
-              <People title="Recent" list={recent} chosen={raw} onPick={pick} />
-              <Press
-                haptic="select"
+              <Pick
+                first
+                picture={<PickIcon name="link" size={40} on={p.sealSoft} />}
+                title="Send as a link"
+                sub="They don’t need Gloam yet"
+                spoken="Send as a link, They don’t need Gloam yet"
+                chosen={asLink}
                 onPress={() => {
                   setTo('');
                   setAsLink(true);
                 }}
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 14,
-                  padding: 16,
-                  borderRadius: 20,
-                  backgroundColor: p.surface,
-                  borderWidth: 1.5,
-                  borderColor: asLink ? p.ink : 'transparent',
-                }}>
-                <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-                  <Icon name="link" size={20} color={p.text} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <T size={16} weight="medium">
-                    Send as a link
-                  </T>
-                  <T size={14} tone="soft">
-                    Anyone can claim it, no app needed
-                  </T>
-                </View>
-              </Press>
+              />
+              <View style={{ marginTop: -8 }}>
+                {[...people.saved, ...recent].map((r) => (
+                  <Pick key={r} first picture={<Face to={r} size={40} />} title={personLabel(r)} spoken={`Pay ${personLabel(r)}`} chosen={raw.toLowerCase() === r.toLowerCase()} onPress={() => pick(r)} />
+                ))}
+              </View>
             </>
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, height: 52, borderRadius: 16, paddingHorizontal: 14, backgroundColor: p.surface }}>
@@ -299,8 +264,6 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
               </T>
             </View>
           )}
-
-          <Button label="Next" kind={ready ? 'primary' : 'secondary'} onPress={() => ready && setStep('review')} />
         </View>
       </Tray>
     );
@@ -308,88 +271,55 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
 
   if (step === 'review') {
     return (
-      <Tray title="Review" stepKey="review" onClose={onClose} onBack={() => setStep('to')}>
-        <View style={{ paddingTop: 22, alignItems: 'center' }}>
-          <Amount value={value} size={44} />
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
-            <Image source={holdings[coin].logo} style={{ width: 20, height: 20, borderRadius: 10 }} />
-            <T size={16} tone="soft">
-              {holdings[coin].symbol} to {who}
-            </T>
-          </View>
-        </View>
-        <View style={{ marginTop: 22, borderRadius: 20, backgroundColor: p.surface, paddingHorizontal: 16 }}>
-          <Line label="Fee" value={mode === 'cashout' ? `$${usd(cashOutFee(value)).whole}.${usd(cashOutFee(value)).cents} (${CASH_OUT_FEE_PERCENT})` : 'Free'} />
-          {mode === 'cashout' ? <Line label="They get" value={`$${usd(value - cashOutFee(value)).whole}.${usd(value - cashOutFee(value)).cents}`} /> : null}
-          <Line label="Arrives" value={mode === 'cashout' ? 'In about a minute' : 'Instantly'} last />
-        </View>
-        <T size={13} tone="soft" style={{ textAlign: 'center', marginVertical: 16, paddingHorizontal: 12 }}>
-          {mode === 'cashout'
-            ? 'The amount and address are public. Which deposit it came from is not.'
-            : asLink
-              ? 'Only you and whoever opens the link can see it'
-              : `Only you and ${who} can see this payment`}
-        </T>
-        {denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        <SlideToConfirm
-          key={denied}
-          label={c.hold}
-          onDone={async () => {
-            if (prefs.faceId && !(await confirmWithBiometrics(mode === 'cashout' ? 'Confirm this cash out' : 'Confirm this payment'))) {
-              setDenied((d) => d + 1);
-              return;
-            }
-            setStep('sealing');
-          }}
+      <ReviewPage
+        onClose={onClose}
+        onBack={() => setStep('to')}
+        picture={asLink || mode === 'cashout' ? <PickIcon name={asLink ? 'link' : 'up'} size={52} on={p.surface} /> : <Face to={raw} size={52} />}
+        amount={`$${usd(value).whole}.${usd(value).cents}`}
+        sub={`${holdings[coin].symbol} on ${holdings[coin].network}, ${asLink ? 'as' : 'to'} ${who}`}
+        denied={denied}
+        action={
+          <SlideToConfirm
+            key={denied}
+            label={c.hold}
+            onDone={async () => {
+              if (prefs.faceId && !(await confirmWithBiometrics(mode === 'cashout' ? 'Confirm this cash out' : 'Confirm this payment'))) {
+                setDenied((d) => d + 1);
+                return;
+              }
+              setStep('sealing');
+            }}
+          />
+        }>
+        <OthersSee
+          front={mode === 'cashout' ? `$${usd(value).whole}.${usd(value).cents} to ${short(raw)}` : undefined}
+          says={mode === 'cashout' ? 'The amount and address are public. Which deposit it came from is not.' : 'That a payment was made. Not who paid, who was paid, or how much.'}
         />
-      </Tray>
+        <View>
+          <Fact first label="Fee" value={mode === 'cashout' ? `$${usd(cashOutFee(value)).whole}.${usd(cashOutFee(value)).cents} (${CASH_OUT_FEE_PERCENT})` : 'Free'} />
+          {mode === 'cashout' ? <Fact label="They get" value={`$${usd(value - cashOutFee(value)).whole}.${usd(value - cashOutFee(value)).cents}`} /> : null}
+        </View>
+      </ReviewPage>
     );
   }
 
   if (step === 'done') {
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 16 }}>
-          <Seal done size={76} />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={14} tone="soft">
-              {asLink && mode === 'send' ? 'Link ready' : 'Sent'}
-            </T>
-            <Amount value={value} size={44} sealed={hidden} />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 }}>
-              <Image source={holdings[coin].logo} style={{ width: 18, height: 18, borderRadius: 9 }} />
-              <T size={14} tone="soft">
-                {mode === 'cashout' ? (hidden ? `To ${short(raw)}, after the ${CASH_OUT_FEE_PERCENT} fee` : `$${usd(value - cashOutFee(value)).whole}.${usd(value - cashOutFee(value)).cents} to ${short(raw)} after the fee`) : asLink ? 'Anyone with the link can claim it' : `To ${who}, privately`}
-              </T>
-            </View>
+      <EndPage
+        front={asLink ? <EndIcon name="link" /> : mode === 'cashout' ? <EndIcon name="up" /> : <Face to={who} size={92} />}
+        big
+        title={hidden ? '••••' : `$${usd(value).whole}.${usd(value).cents}`}
+        sub={asLink ? 'For whoever opens it. You can take it back until then.' : mode === 'cashout' ? `Sent to ${short(raw)}, after the fee` : `Sent to ${who}, privately`}
+        onClose={onClose}
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button label="Receipt" kind="secondary" large flex onPress={() => made && onReceipt(made)} />
+            <Button label="Done" large flex onPress={onClose} />
           </View>
-        </View>
+        }>
         {asLink && made ? (
-          <View style={{ marginTop: 18, gap: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: p.surface }}>
-              <Icon name="link" size={18} color={p.textSoft} />
-              <T size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
-                {link.replace('https://', '')}
-              </T>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button
-                label={copied ? 'Copied' : 'Copy'}
-                kind="secondary"
-                icon={copied ? 'check' : 'copy'}
-                flex
-                onPress={async () => {
-                  await Clipboard.setStringAsync(link);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  setCopied(true);
-                }}
-              />
-              <Button label="Share" icon="share" flex onPress={() => Share.share({ message: link }).catch(() => {})} />
-            </View>
+          <View style={{ marginTop: 16 }}>
+            <LinkCopyShare link={link} />
           </View>
         ) : null}
         {canSave ? (
@@ -401,47 +331,21 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
               setSavedNow(true);
             }}
             accessibilityLabel={savedNow ? `${who} saved` : `Save ${who}`}
-            style={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, paddingVertical: 8, paddingHorizontal: 12 }}>
-            <Icon name={savedNow ? 'check' : 'plus'} size={16} color={p.textSoft} />
-            <T size={14} weight="medium" tone="soft">
+            style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 14, height: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: p.surface }}>
+            <Icon name={savedNow ? 'check' : 'plus'} size={16} color={p.text} />
+            <T size={14} weight="medium">
               {savedNow ? 'Saved' : `Save ${who}`}
             </T>
           </Press>
         ) : null}
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: asLink ? 10 : canSave ? 8 : 22 }}>
-          <Button label="Receipt" kind="secondary" flex onPress={() => made && onReceipt(made)} />
-          <Button label="Done" kind={asLink ? 'secondary' : 'primary'} flex onPress={onClose} />
-        </View>
-      </Tray>
+      </EndPage>
     );
   }
 
   return (
-    <Tray title={c.title} stepKey={step} onClose={onClose} locked>
+    <Tray page title={c.title} stepKey={step} onClose={onClose} locked>
       <Waiting label={phase === 'proof' ? c.sealing : c.sending} note={phase === 'proof' ? 'On your phone, nowhere else' : 'Almost there'} />
     </Tray>
-  );
-}
-
-/** A row of people to tap: saved ones, or the last few you paid. Hidden when empty. */
-function People({ title, list, chosen, onPick }: { title: string; list: string[]; chosen: string; onPick: (to: string) => void }) {
-  if (list.length === 0) return null;
-  return (
-    <View style={{ gap: 10 }}>
-      <T size={12} weight="medium" tone="faint">
-        {title}
-      </T>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
-        {list.map((r) => (
-          <Press key={r} haptic="select" onPress={() => onPick(r)} accessibilityLabel={`Pay ${personLabel(r)}`} accessibilityState={{ selected: chosen.toLowerCase() === r.toLowerCase() }} style={{ alignItems: 'center', gap: 6, width: 60 }}>
-            <Face to={r} selected={chosen.toLowerCase() === r.toLowerCase()} size={48} />
-            <T size={12} tone="soft" numberOfLines={1}>
-              {personLabel(r)}
-            </T>
-          </Press>
-        ))}
-      </ScrollView>
-    </View>
   );
 }
 
@@ -459,25 +363,6 @@ export function Face({ to, selected, size = 48 }: { to: string; selected?: boole
 function short(a: string) {
   const v = a.trim();
   return v.length > 14 ? `${v.slice(0, 6)}…${v.slice(-4)}` : v;
-}
-
-function Line({ label, value, last }: { label: string; value: string; last?: boolean }) {
-  const p = usePalette();
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        paddingVertical: 14,
-        borderBottomWidth: last ? 0 : 1,
-        borderBottomColor: p.line,
-      }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <T size={14}>{value}</T>
-    </View>
-  );
 }
 
 export function Avatar({ name, selected, size = 52, source }: { name: string; selected?: boolean; size?: number; source?: number }) {
@@ -516,23 +401,23 @@ export function Avatar({ name, selected, size = 52, source }: { name: string; se
  * When money is already on its way in, it says that instead.
  */
 export function NothingToSpend({ mode, onClose, onAdd }: { mode: Mode; onClose: () => void; onAdd?: () => void }) {
-  const p = usePalette();
   const { moves } = useActivity();
   const verb = mode === 'send' ? 'send' : 'cash out';
   const coming = moves.some((m) => m.state === 'arriving' && (m.kind === 'add' || m.kind === 'in'));
   return (
-    <Tray title={COPY[mode].title} stepKey="empty" onClose={onClose}>
-      <View style={{ marginTop: 16, gap: 16 }}>
-        <View style={{ padding: 16, borderRadius: 20, backgroundColor: p.surface, gap: 4 }}>
-          <T size={16} weight="medium">
-            {coming ? 'Your money is on its way' : `Nothing private to ${verb} yet`}
-          </T>
-          <T size={14} tone="soft">
-            {coming ? `You can ${verb} it once it lands.` : onAdd ? `Add money first, then you can ${verb} it.` : 'Add money first, then come back here.'}
-          </T>
-        </View>
-        {onAdd && !coming ? <Button label="Add money" icon="plus" onPress={onAdd} /> : null}
-      </View>
-    </Tray>
+    <FlatPage
+      stepKey="empty"
+      title={coming ? 'Your money is on its way' : `Nothing private to ${verb} yet`}
+      sub={coming ? `You can ${verb} it once it lands.` : onAdd ? `Add money first, then you can ${verb} it.` : 'Add money first, then come back here.'}
+      onClose={onClose}
+      footer={
+        onAdd && !coming ? (
+          <View style={{ gap: 6 }}>
+            <Button label="Add money" large onPress={onAdd} />
+            <Button label="Not now" kind="quiet" onPress={onClose} />
+          </View>
+        ) : undefined
+      }
+    />
   );
 }

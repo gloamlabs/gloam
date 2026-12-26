@@ -2,15 +2,17 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
+import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { CoinStack } from '@/components/Coins';
 import type { Coin } from '@/data/mock';
-import { Icon, type IconName } from '@/components/Icon';
-import { Elapsed, Orbit } from '@/components/Loaders';
-import { Seal } from '@/components/Sealing';
+import { EndPage } from '@/components/EndPage';
+import { Fact } from '@/components/Facts';
+import type { IconName } from '@/components/Icon';
+import { OnItsWay } from '@/components/OnItsWay';
+import { Pick, PickIcon } from '@/components/Picks';
+import { QRCard } from '@/components/QRCard';
 import { NETWORKS } from '@/data/networks';
 import { OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
 import { STABLES_ONLY } from '@/data/flags';
@@ -27,8 +29,6 @@ import { useSession } from '@/session';
 import { useActivity } from '@/activity';
 import { PreviewNotice } from '@/components/PreviewNotice';
 import { endArriving, startArriving, updateArriving } from '@/live/arriving';
-import { Press } from '@/components/Press';
-import { QR } from '@/components/QR';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { usePalette } from '@/theme';
@@ -54,7 +54,7 @@ const AWAY_ALL: Chain[] = [
   { name: 'Unichain', logo: require('../../assets/chains/unichain.png'), asset: 'USDC' },
   { name: 'Linea', logo: require('../../assets/chains/linea.png'), asset: 'USDC' },
   { name: 'World Chain', logo: require('../../assets/chains/world.png'), asset: 'USDC' },
-  { name: 'HyperEVM', logo: require('../../assets/chains/hyperevm.png'), asset: 'USDC' },
+  { name: 'HyperEVM', logo: require('../../assets/chains/hyperliquid.png'), asset: 'USDC' },
   { name: 'Monad', logo: require('../../assets/chains/monad.png'), asset: 'USDC' },
 ];
 /** Stablecoins only unless the build says otherwise (data/flags STABLES_ONLY). */
@@ -72,7 +72,6 @@ const DEPOSIT = '0x7a3f9c2b18e4d5a6f0b3c9e1d2a4b6c8e0f1c21e';
 const DEPOSIT_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 
 export function AddFlow({ onClose }: { onClose: () => void }) {
-  const p = usePalette();
   const [step, setStep] = useState<Step>('choose');
   const { startNetwork } = useSession();
   // Starts on the network Home is on, else your default.
@@ -106,8 +105,20 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
 
   if (step === 'choose') {
     return (
-      <Tray title="Add money" stepKey="choose" onClose={onClose}>
-        <View style={{ paddingTop: 14, gap: 10 }}>
+      <Tray
+        page
+        title="Add money"
+        stepKey="choose"
+        onClose={onClose}
+        footer={
+          <T size={13} tone="soft">
+            This first step is public. After it, your money is private.
+          </T>
+        }>
+        <T size={28} weight="medium" tight style={{ marginTop: 18 }}>
+          {'Where is it\ncoming from?'}
+        </T>
+        <View style={{ marginTop: 18 }}>
           {/* With real money: what already sits in the Gloam wallet is made private from here. */}
           {open ? (
             <Option
@@ -124,7 +135,7 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
           {MONEY_LIVE ? (
             <Option
               icon="seal"
-              title="From your Gloam wallet"
+              title="Your Gloam wallet"
               sub="Make what it holds private"
               onPress={() => {
                 setOwnStart(undefined);
@@ -134,17 +145,17 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
           ) : null}
           <Option
             icon="wallet"
-            title="From a wallet"
+            title="A wallet"
             sub={`Stablecoins on ${HOME.length} networks`}
             onPress={() => {
               setFrom('wallet');
               setStep('wallet');
             }}
           />
-          <Option icon="exchange" title="From another chain" sub={STABLES_ONLY ? (BRIDGE_LIVE ? 'Stablecoins from Solana and more' : 'Stablecoins from Tron and more') : BRIDGE_LIVE ? 'Solana, Bitcoin, Tron and more' : 'Bitcoin, Tron, Zcash and more'} onPress={() => setStep('chain')} />
+          <Option icon="exchange" title="Another chain" sub={STABLES_ONLY ? (BRIDGE_LIVE ? 'Stablecoins from Solana and more' : 'Stablecoins from Tron and more') : BRIDGE_LIVE ? 'Solana, Bitcoin, Tron and more' : 'Bitcoin, Tron, Zcash and more'} onPress={() => setStep('chain')} />
           <Option
             icon="bank"
-            title="From an exchange"
+            title="An exchange"
             sub="Coinbase, Binance, Kraken"
             onPress={() => {
               setFrom('exchange');
@@ -163,16 +174,21 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
     const chosen = step === 'network' ? home : away;
     return (
       <Tray
+        page
         title={step === 'network' ? 'Network' : 'From which chain?'}
         stepKey={step}
         onClose={onClose}
         onBack={() => setStep(step === 'network' ? from : 'choose')}>
-        <ScrollView style={{ maxHeight: 420, marginTop: 8 }} showsVerticalScrollIndicator={false}>
+        <View style={{ marginTop: 12 }}>
           {list.map((c, i) => (
-            <Press
+            <Pick
               key={c.name}
-              haptic="select"
-              accessibilityState={{ selected: step === 'network' && i === chosen }}
+              first={i === 0}
+              picture={<Image source={c.logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
+              title={c.name}
+              sub={c.asset}
+              spoken={c.name}
+              chosen={step === 'network' ? i === chosen : undefined}
               onPress={() => {
                 if (step === 'network' && bridgedIn(c.name)) {
                   // Money on Solana comes over to a Gloam network first.
@@ -186,15 +202,9 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
                   setStep('bridge');
                 }
               }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-              <Image source={c.logo} style={{ width: 34, height: 34, borderRadius: 10 }} />
-              <T size={16} style={{ flex: 1 }}>
-                {c.name}
-              </T>
-              {step === 'network' && i === chosen ? <Icon name="check" size={20} color={p.text} /> : <Icon name="chevron" size={16} color={p.textFaint} />}
-            </Press>
+            />
           ))}
-        </ScrollView>
+        </View>
       </Tray>
     );
   }
@@ -202,8 +212,8 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   if (step === 'wallet' || step === 'exchange') {
     const c = HOME[home];
     return (
-      <Tray title={step === 'exchange' ? 'From an exchange' : 'From a wallet'} stepKey={step} onClose={onClose} onBack={() => setStep('choose')}>
-        <View style={{ paddingTop: 14 }}>
+      <Tray page title={step === 'exchange' ? 'From an exchange' : 'From a wallet'} stepKey={step} onClose={onClose} onBack={() => setStep('choose')}>
+        <View style={{ paddingTop: 8 }}>
           <Picker chain={c} label="Network" onPress={() => setStep('network')} />
           {bridgedIn(c.name) ? (
             <View style={{ marginTop: 16, gap: 12 }}>
@@ -256,8 +266,8 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   if (step === 'bridge') {
     const c = AWAY[away];
     return (
-      <Tray title={`From ${c.name}`} stepKey="bridge" onClose={onClose} onBack={() => setStep('chain')}>
-        <View style={{ paddingTop: 14 }}>
+      <Tray page title={`From ${c.name}`} stepKey="bridge" onClose={onClose} onBack={() => setStep('chain')}>
+        <View style={{ paddingTop: 8 }}>
           <Picker chain={c} label="Chain" onPress={() => setStep('chain')} />
           <Deposit
             // Bringing money over from another chain isn't wired to real money yet: no address shows for it.
@@ -288,7 +298,6 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
 
 /** The long wait, told honestly: where the money is, how long it's been, what's next. */
 function Tracking({ chain, direct, onClose }: { chain: Chain; direct: boolean; onClose: () => void }) {
-  const p = usePalette();
   const { prefs } = useSession();
   const { record } = useActivity();
   const [stage, setStage] = useState(0);
@@ -315,78 +324,29 @@ function Tracking({ chain, direct, onClose }: { chain: Chain; direct: boolean; o
     return () => clearTimeout(t);
   }, [stage, stages.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const done = stage >= stages.length;
+  if (stage >= stages.length) return <EndPage stepKey="arrived" front={<Image source={chain.logo} style={{ width: 96, height: 96, borderRadius: 28 }} />} title="It's private now" sub={`From ${chain.name}. Where it goes next stays hidden.`} onClose={onClose} />;
   return (
-    <Tray title={done ? '' : 'On its way'} stepKey={done ? 'arrived' : 'tracking'} onClose={onClose}>
-      <View style={{ paddingTop: done ? 4 : 16 }}>
-        {done ? (
-          <View style={{ alignItems: 'center', gap: 14, paddingBottom: 18 }}>
-            <Seal done size={72} />
-            <View style={{ alignItems: 'center', gap: 4 }}>
-              <T size={20} weight="bold">
-                {"It's private now"}
-              </T>
-              <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-                From {chain.name}. Where it goes next stays hidden.
-              </T>
-            </View>
-          </View>
-        ) : (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 }}>
-            <Image source={chain.logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
-            <T size={14} tone="soft" style={{ flex: 1 }}>
-              From {chain.name}
-            </T>
-            <Elapsed since={since} />
-          </View>
-        )}
-        {stages.map((s, i) => {
-          const state = i < stage ? 'done' : i === stage ? 'now' : 'next';
-          return (
-            <Animated.View key={s} entering={FadeIn.delay(i * 60)} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 }}>
-              <View style={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}>
-                {state === 'done' ? (
-                  <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: p.seal, alignItems: 'center', justifyContent: 'center' }}>
-                    <Icon name="check" size={14} color="#FFFFFF" />
-                  </View>
-                ) : state === 'now' ? (
-                  <Orbit size={26} />
-                ) : (
-                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: p.line }} />
-                )}
-              </View>
-              <T size={16} weight={state === 'now' ? 'medium' : 'regular'} tone={state === 'next' ? 'faint' : 'text'}>
-                {s}
-              </T>
-            </Animated.View>
-          );
-        })}
-        <View style={{ marginTop: 14 }}>
-          <Button label={done ? 'Done' : 'Keep it in the background'} kind={done ? 'primary' : 'secondary'} onPress={onClose} />
-        </View>
-      </View>
+    <Tray page title="On its way" stepKey="tracking" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
+      <OnItsWay logo={chain.logo} from={`From ${chain.name}`} stages={stages} at={stage} since={since} />
     </Tray>
   );
 }
 
 function Picker({ chain, label, onPress }: { chain: Chain; label: string; onPress: () => void }) {
-  const p = usePalette();
   return (
-    <Press
-      haptic="select"
+    <Fact
+      first
+      label={label}
+      value={
+        <>
+          <Image source={chain.logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
+          <T size={14} weight="medium">
+            {chain.name}
+          </T>
+        </>
+      }
       onPress={onPress}
-      style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 52, borderRadius: 16, paddingHorizontal: 14, backgroundColor: p.surface }}>
-      <T size={14} tone="soft">
-        {label}
-      </T>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Image source={chain.logo} style={{ width: 24, height: 24, borderRadius: 7 }} />
-        <T size={16} weight="medium">
-          {chain.name}
-        </T>
-        <Icon name="chevron" size={16} color={p.textFaint} />
-      </View>
-    </Press>
+    />
   );
 }
 
@@ -396,7 +356,6 @@ function coinsIn(asset: string): Coin[] {
 }
 
 function Deposit({ network, asset, sample, note }: { network: string; asset: string; sample: string; note: string }) {
-  const p = usePalette();
   const [copied, setCopied] = useState(false);
   const address = useDepositAddress(network, sample);
   const coins = coinsIn(asset);
@@ -405,21 +364,19 @@ function Deposit({ network, asset, sample, note }: { network: string; asset: str
   if (!address) return <PreviewNotice title="Not on this network yet" sub="Adding from here comes to the app soon. Use gloam.trade for it today." />;
   return (
     <>
-      <View style={{ alignItems: 'center', marginTop: 18 }}>
-        <View style={{ padding: 14, borderRadius: 24, borderWidth: 1, borderColor: p.line, backgroundColor: '#FFFFFF' }}>
-          <QR value={address} size={156} ink="#0B0C0E" paper="#FFFFFF" />
-        </View>
-        {coins.length ? (
-          <View style={{ marginTop: 14 }}>
-            <CoinStack coins={coins} size={20} />
-          </View>
-        ) : null}
-        <T size={14} tone="soft" style={{ marginTop: 10, textAlign: 'center', paddingHorizontal: 10 }}>
-          {note}
+      <QRCard value={address} share={0.28} label={`Your address on ${network} as a QR code`} />
+      <View style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <T size={15} weight="medium" style={{ flex: 1 }}>
+          {address}
         </T>
+        {coins.length ? <CoinStack coins={coins} size={22} /> : null}
       </View>
+      <T size={14} tone="soft" style={{ marginTop: 8 }}>
+        {note}
+      </T>
       <View style={{ marginTop: 16 }}>
         <Button
+          large
           label={copied ? 'Copied' : 'Copy address'}
           icon={copied ? 'check' : 'copy'}
           onPress={async () => {
@@ -436,20 +393,5 @@ function Deposit({ network, asset, sample, note }: { network: string; asset: str
 
 function Option({ icon, title, sub, onPress }: { icon: IconName; title: string; sub: string; onPress: () => void }) {
   const p = usePalette();
-  return (
-    <Press onPress={onPress} haptic="select" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 20, backgroundColor: p.surface }}>
-      <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: p.surfaceRaised, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={22} color={p.text} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <T size={16} weight="medium">
-          {title}
-        </T>
-        <T size={14} tone="soft">
-          {sub}
-        </T>
-      </View>
-      <Icon name="chevron" size={18} color={p.textFaint} />
-    </Press>
-  );
+  return <Pick first picture={<PickIcon name={icon} size={44} on={p.surface} />} title={title} sub={sub} spoken={`${title}, ${sub}`} onPress={onPress} />;
 }

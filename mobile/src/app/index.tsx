@@ -37,7 +37,7 @@ import { ALL, NetworkTray } from '@/flows/NetworkTray';
 import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
-import { BalanceTray, useRows } from '@/flows/BalanceTray';
+import { CashPage, useCanSwap } from '@/flows/CashPage';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
@@ -54,13 +54,16 @@ import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
 import { tokenLogo } from '@/money/tokenLogo';
-import { EarnTray, InvestTray, PayrollTray } from '@/flows/SoonTrays';
+import { EarnPage } from '@/flows/EarnPage';
+import { InvestPage } from '@/flows/InvestPage';
+import { PayrollPage } from '@/flows/PayrollPage';
+import { useRows } from '@/money/rows';
 import { WalletNameTray } from '@/flows/WalletNameTray';
 import { CoinStacks } from '@/components/CoinStacks';
 import { useEarnRate } from '@/money/earnRate';
 import { MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
 
 /** The balance and its lines take about a quarter of the screen; the tiles share what is left, so Home is one screen. */
 const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, screen * 0.24)));
@@ -69,7 +72,8 @@ const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, scr
 const CASH_LOGOS = [tokenLogo('USDC'), tokenLogo('USDT')].flatMap((l) => l ?? []);
 const COIN_LOGOS = [tokenLogo('ETH'), tokenLogo('BNB')].flatMap((l) => l ?? []);
 
-export default function Home() {
+/** `start` is for the dev screens: a page to open on. */
+export default function Home({ start = null }: { start?: Open }) {
   const phone = usePhone();
   const p = usePalette();
   const { height: screen, fontScale } = useWindowDimensions();
@@ -80,7 +84,7 @@ export default function Home() {
   const barSpace = useBarSpace();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const session = useSession();
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(start);
   const sealed = session.hidden;
   const { moves, record, balanceOn, lineOn } = useActivity();
   const auth = useAuth();
@@ -150,12 +154,9 @@ export default function Home() {
   const rate = useEarnRate();
   const cash = part('cash');
   const coins = part('coins');
-  const [shownPart, setPart] = useState<Kind>('cash');
-  const openPart = (kind: Kind) => {
-    if (!canUse) return money.refresh();
-    setPart(kind);
-    setOpen('balance');
-  };
+  const canSwap = useCanSwap(net === ALL ? undefined : net);
+  /** A page about your money opens on the money; while it can't be read, the tap reads it again. */
+  const look = (page: Open) => (canUse ? setOpen(page) : money.refresh());
   // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
   const oldVault = MONEY_LIVE ? money.holdings.filter((h) => h.vault === 'old' && (net === ALL || h.network === net)).reduce((s, h) => s + h.usd, 0) : 0;
   const chosen = NETWORKS.find((n) => n.name === net);
@@ -356,9 +357,9 @@ export default function Home() {
         ) : null}
         {available && !firstDay ? (
           <Tiles stack={stack}>
-            <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" usd={cash.usd} sealed={sealed} hint="Shows where it sits" onPress={() => openPart('cash')} />
-            <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
-            <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" usd={coins.usd} sealed={sealed} hint="Shows the coins you hold" onPress={() => (coins.usd > 0 ? openPart('coins') : setOpen('invest'))} />
+            <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" usd={cash.usd} sealed={sealed} hint="Shows where it sits" onPress={() => look('cash')} />
+            <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate.says}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
+            <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" usd={coins.usd} sealed={sealed} hint="Shows the coins you hold" onPress={() => look('invest')} />
             <Tile picture={<Faces />} label="Payroll" value="Pay a team" hint="Shows how to pay a team" onPress={() => setOpen('payroll')} />
           </Tiles>
         ) : null}
@@ -423,10 +424,10 @@ export default function Home() {
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
       {open === 'prove' ? <ProveFundsFlow onClose={() => setOpen(null)} /> : null}
       {open === 'move' ? <MoveFlow onClose={() => setOpen(null)} /> : null}
-      {open === 'balance' ? (
-        <BalanceTray
-          kind={shownPart}
+      {open === 'cash' ? (
+        <CashPage
           sealed={sealed}
+          onSeal={session.setHidden}
           network={net === ALL ? undefined : net}
           onNetwork={() => {
             handOff();
@@ -441,6 +442,14 @@ export default function Home() {
             handOff();
             startMove('send');
           }}
+          onAdd={
+            chainView
+              ? undefined
+              : () => {
+                  handOff();
+                  setOpen('add');
+                }
+          }
           onSwap={() => {
             handOff();
             setOpen('swap');
@@ -456,21 +465,28 @@ export default function Home() {
         />
       ) : null}
       {open === 'walletname' ? <WalletNameTray onClose={() => setOpen(null)} /> : null}
-      {open === 'earn' ? <EarnTray rate={rate} onClose={() => setOpen(null)} /> : null}
+      {open === 'earn' ? <EarnPage rate={rate} cash={cash.usd} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'invest' ? (
-        <InvestTray
+        <InvestPage
+          sealed={sealed}
+          onSeal={session.setHidden}
+          network={net === ALL ? undefined : net}
           onClose={() => setOpen(null)}
-          onAdd={
-            canUse && !chainView
+          onSend={() => {
+            handOff();
+            startMove('send');
+          }}
+          onBuy={
+            canSwap
               ? () => {
                   handOff();
-                  setOpen('add');
+                  setOpen('swap');
                 }
               : undefined
           }
         />
       ) : null}
-      {open === 'payroll' ? <PayrollTray onClose={() => setOpen(null)} /> : null}
+      {open === 'payroll' ? <PayrollPage onClose={() => setOpen(null)} /> : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} onAddPhone={() => setOpen('addphone')} /> : null}

@@ -9,12 +9,14 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
-import { Orbit, Waiting } from '@/components/Loaders';
-import { Seal, SuccessMark } from '@/components/Sealing';
+import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
+import { Lines } from '@/components/Lines';
+import { SkeletonRows } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -30,6 +32,8 @@ import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
 type Step = 'reading' | 'review' | 'moving' | 'done';
+
+const FULL = Array.from({ length: 36 }, () => 64);
 
 /** An amount, two decimals at most, cut down. */
 function amount(v: bigint, decimals: number): string {
@@ -108,24 +112,29 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
 
   if (step === 'reading' || !groups) {
     return (
-      <Tray title="Move to the new vault" stepKey="reading" onClose={onClose}>
-        {readError ? (
-          <View style={{ marginTop: 16, gap: 16 }}>
-            <T size={14} tone="danger" announce>
-              {"Couldn't read the old vault. Check your connection and try again."}
-            </T>
+      <Tray
+        page
+        title="Move"
+        stepKey="reading"
+        onClose={onClose}
+        footer={
+          readError ? (
             <Button
               label="Try again"
               kind="secondary"
+              large
               onPress={() => {
                 setReadError(false);
                 setReadTry((n) => n + 1);
               }}
             />
-          </View>
+          ) : undefined
+        }>
+        {readError ? (
+          <Lead title={"Couldn't read\nthe old vault"} sub="Check your connection and try again." />
         ) : (
-          <View style={{ alignItems: 'center', paddingVertical: 28 }}>
-            <Orbit size={36} />
+          <View style={{ paddingTop: 24 }}>
+            <SkeletonRows count={3} />
           </View>
         )}
       </Tray>
@@ -135,71 +144,70 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
   if (step === 'review') {
     if (total === 0) {
       return (
-        <Tray title="Move to the new vault" stepKey="empty" onClose={onClose}>
-          <View style={{ marginTop: 16, padding: 16, borderRadius: 20, backgroundColor: p.surface, gap: 4 }}>
-            <T size={16} weight="medium">
-              Nothing left in the old vault
-            </T>
-            <T size={14} tone="soft">
-              Your balance is in the new vault and ready to use.
-            </T>
-          </View>
+        <Tray page title="Move" stepKey="empty" onClose={onClose} footer={<Button label="Done" large onPress={onClose} />}>
+          <Lead title={'Nothing left in\nthe old vault'} sub="Your balance is in the new vault and ready to use." />
         </Tray>
       );
     }
     const where = names(groups.map((g) => g.net.name));
     const fees = groups.filter((g) => (g.feeBps ?? 0) > 0);
     return (
-      <Tray title="Move to the new vault" stepKey="review" onClose={onClose}>
-        <T size={14} tone="soft" style={{ marginTop: 6 }}>
-          {`Your ${where} balance is in the old vault. Move it once to keep using it. The new vault checks post-quantum proofs.`}
-        </T>
-        <ScrollView style={{ maxHeight: 300, marginTop: 14 }} showsVerticalScrollIndicator={false}>
+      <Tray
+        page
+        title="Move"
+        stepKey="review"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 12 }}>
+            {denied > 0 ? (
+              <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center' }}>
+                {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
+              </T>
+            ) : null}
+            <SlideToConfirm
+              key={denied}
+              label="Slide to move"
+              onDone={async () => {
+                if (prefs.faceId && !(await confirmWithBiometrics('Confirm moving to the new vault'))) {
+                  setDenied((d) => d + 1);
+                  return;
+                }
+                started.current = false;
+                setStep('moving');
+              }}
+            />
+          </View>
+        }>
+        <Lead title={'Move to the\nnew vault'} sub={`Your ${where} balance is in the old vault. Move it once to keep using it. The new vault checks post-quantum proofs.`} />
+        <View>
           {groups.flatMap((g) =>
             g.totals.map((t, i) => {
               const token = tokenOf(g.net, t.asset)?.token;
               return (
                 <View key={`${g.net.chainId}:${t.asset}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-                  <Image source={networkNamed(g.net.name).logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
+                  <Image source={networkNamed(g.net.name).logo} style={{ width: 36, height: 36, borderRadius: 11 }} />
                   <View style={{ flex: 1 }}>
-                    <T size={16}>{token?.symbol ?? 'A coin'}</T>
-                    <T size={14} tone="soft">
+                    <T size={15} weight="medium">{token?.symbol ?? 'A coin'}</T>
+                    <T size={13} tone="soft">
                       {`On ${g.net.name}`}
                     </T>
                   </View>
                   {token ? (
-                    <T size={14}>{`${amount(t.movesWei, token.decimals)} ${token.symbol}`}</T>
+                    <T size={15} weight="medium">{`${amount(t.movesWei, token.decimals)} ${token.symbol}`}</T>
                   ) : null}
                 </View>
               );
             }),
           )}
-        </ScrollView>
+        </View>
         {fees.length ? (
           <T size={13} tone="soft" style={{ marginTop: 10 }}>
             {`The old vault keeps its ${feePercent(fees[0].feeBps!)} cash-out fee on the way out.`}
           </T>
         ) : null}
-        <T size={13} tone="soft" style={{ marginTop: 6, marginBottom: 14 }}>
+        <T size={13} tone="soft" style={{ marginTop: 6 }}>
           {total === 1 ? 'One move, proved on this phone.' : `${total} moves, one after another, each proved on this phone.`}
         </T>
-        {denied > 0 ? (
-          <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center', marginBottom: 10 }}>
-            {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-          </T>
-        ) : null}
-        <SlideToConfirm
-          key={denied}
-          label="Slide to move"
-          onDone={async () => {
-            if (prefs.faceId && !(await confirmWithBiometrics('Confirm moving to the new vault'))) {
-              setDenied((d) => d + 1);
-              return;
-            }
-            started.current = false;
-            setStep('moving');
-          }}
-        />
       </Tray>
     );
   }
@@ -211,8 +219,9 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
 
   if (step === 'moving') {
     return (
-      <Tray title="Move to the new vault" stepKey="moving" onClose={onClose} locked>
-        <Waiting label={`Moving ${Math.min(settled + 1, total)} of ${total}`} note="Keep the app open. A few seconds each." slowAfter={60_000} />
+      <Tray page title="Move" stepKey="moving" onClose={onClose} locked>
+        <Lead title={`Moving ${Math.min(settled + 1, total)} of ${total}`} sub="Keep the app open. A few seconds each." />
+        <Lines heights={FULL} lit={(i) => i < Math.round((FULL.length * settled) / Math.max(total, 1))} height={64} />
         <Rows items={items} groups={groups} />
       </Tray>
     );
@@ -220,38 +229,39 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
 
   // done
   const allMoved = moved > 0 && left.length === 0 && checked === 0;
+  const title = allMoved ? 'Moved to the new vault' : checked > 0 && !MONEY_SEND_LIVE ? 'Checked, not sent' : moved > 0 ? `${moved} of ${total} moved` : 'Not moved yet';
+  const sub = allMoved
+    ? 'Your balance is in the new vault and ready to use.'
+    : checked > 0 && !MONEY_SEND_LIVE
+      ? 'Each move was proved on this phone. Sending is off in this build, so nothing moved.'
+      : 'What is left stays in the old vault. Try again in a minute.';
+  const End = allMoved ? EndPage : FlatPage;
   return (
-    <Tray bare stepKey="done" onClose={onClose}>
-      <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-        {allMoved ? <Seal done size={76} /> : <SuccessMark size={64} tone="plain" haptic={!MONEY_SEND_LIVE} />}
-        <T size={20} weight="bold">
-          {allMoved ? 'Moved to the new vault' : checked > 0 && !MONEY_SEND_LIVE ? 'Checked, not sent' : moved > 0 ? `${moved} of ${total} moved` : 'Not moved yet'}
-        </T>
-        <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-          {allMoved
-            ? 'Your balance is in the new vault and ready to use.'
-            : checked > 0 && !MONEY_SEND_LIVE
-              ? 'Each move was proved on this phone. Sending is off in this build, so nothing moved.'
-              : 'What is left stays in the old vault. Try again in a minute.'}
-        </T>
-      </View>
+    <End
+      title={title}
+      sub={sub}
+      onClose={onClose}
+      {...(allMoved ? { front: <EndIcon name="seal" /> } : {})}
+      footer={
+        <View style={{ gap: 10 }}>
+          {left.length > 0 && MONEY_SEND_LIVE ? (
+            <Button
+              label="Try again"
+              kind="secondary"
+              large
+              onPress={() => {
+                setGroups(null);
+                setItems([]);
+                setStep('reading');
+                setReadTry((n) => n + 1);
+              }}
+            />
+          ) : null}
+          <Button label="Done" large onPress={onClose} />
+        </View>
+      }>
       <Rows items={items} groups={groups} />
-      <View style={{ marginTop: 18, gap: 10 }}>
-        {left.length > 0 && MONEY_SEND_LIVE ? (
-          <Button
-            label="Try again"
-            kind="secondary"
-            onPress={() => {
-              setGroups(null);
-              setItems([]);
-              setStep('reading');
-              setReadTry((n) => n + 1);
-            }}
-          />
-        ) : null}
-        <Button label="Done" onPress={onClose} />
-      </View>
-    </Tray>
+    </End>
   );
 }
 
@@ -260,7 +270,7 @@ function Rows({ items, groups }: { items: MoveItem[]; groups: MoveGroup[] }) {
   const shown = items.filter(Boolean);
   if (!shown.length) return null;
   return (
-    <ScrollView style={{ maxHeight: 220, marginTop: 16 }} showsVerticalScrollIndicator={false}>
+    <View style={{ marginTop: 18 }}>
       {shown.map((it, i) => {
         const net = groups.find((g) => g.net.chainId === it.chainId)?.net;
         const token = net ? tokenOf(net, it.asset)?.token : undefined;
@@ -273,13 +283,13 @@ function Rows({ items, groups }: { items: MoveItem[]; groups: MoveGroup[] }) {
               </T>
             </View>
             {it.reason && it.status !== 'done' ? (
-              <T size={12} tone="soft">
+              <T size={13} tone="soft">
                 {it.reason}
               </T>
             ) : null}
           </View>
         );
       })}
-    </ScrollView>
+    </View>
   );
 }

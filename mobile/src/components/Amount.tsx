@@ -28,12 +28,15 @@ export function Amount({
   sealed,
   sign,
   weight = 'medium',
+  still,
 }: {
   value: number;
   size?: number;
   sealed?: boolean;
   sign?: '+' | '−';
   weight?: 'regular' | 'medium' | 'bold';
+  /** Changing under a finger: the figures swap without a fade. */
+  still?: boolean;
 }) {
   const p = usePalette();
   const { whole, cents } = usd(value);
@@ -65,8 +68,8 @@ export function Amount({
     <Animated.View
       accessible
       accessibilityLabel={spokenAmount(value, false, sign)}
-      entering={FadeIn.duration(220)}
-      exiting={FadeOut.duration(120)}
+      entering={still ? undefined : FadeIn.duration(220)}
+      exiting={still ? undefined : FadeOut.duration(120)}
       style={{ flexDirection: 'row', alignItems: 'baseline' }}>
       <T size={size} weight={weight} tight tnum={false} style={close}>
         {sign ?? ''}${whole}
@@ -88,7 +91,7 @@ export function fitAmount(value: number, width: number, size: number, fontScale 
 
 /** The small inline form for list rows. */
 /** `struck`: money that went out and came back (a claim link taken back): shown, crossed out, not counted. */
-export function SmallAmount({ value, sealed, sign, coin, struck }: { value: number; sealed?: boolean; sign?: '+' | '−'; coin?: Coin; struck?: boolean }) {
+export function SmallAmount({ value, sealed, sign, coin, struck, strong }: { value: number; sealed?: boolean; sign?: '+' | '−'; coin?: Coin; struck?: boolean; /** What is held, not what moved: full ink. */ strong?: boolean }) {
   const p = usePalette();
   if (sealed) {
     return (
@@ -103,7 +106,7 @@ export function SmallAmount({ value, sealed, sign, coin, struck }: { value: numb
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
       {coin ? <Image source={coinLogo[coin]} style={{ width: 18, height: 18, borderRadius: 9 }} accessibilityLabel={coin} /> : null}
-      <T size={15} weight="medium" tone={struck ? 'faint' : sign === '+' ? 'text' : 'soft'} style={struck ? { textDecorationLine: 'line-through' } : undefined}>
+      <T size={15} weight="medium" tone={struck ? 'faint' : sign === '+' || strong ? 'text' : 'soft'} style={struck ? { textDecorationLine: 'line-through' } : undefined}>
         {struck ? '' : (sign ?? '')}${whole}.{cents}
       </T>
     </View>

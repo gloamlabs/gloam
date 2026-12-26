@@ -17,6 +17,7 @@ uniform float night;   // 1 in dark mode
 uniform float v[${lines}];   // each line's height, points
 uniform float3 ink;
 uniform float3 bar;
+uniform float2 lit;    // the first and last line in ink; the others are grey
 
 const float N = ${lines}.0;
 const float LINE = 2.0;
@@ -56,7 +57,7 @@ half4 main(float2 xy) {
       float2 mid = float2(x0 + w / 2.0, (top + size.y) / 2.0);
       float c = cover(box(xy - mid, float2(w / 2.0, (size.y - top) / 2.0), w / 2.0 * (1.0 - wide)));
       if (c > 0.0) {
-        float3 line = i == N - 1.0 ? ink : bar;
+        float3 line = mix(bar, ink, clamp(i - lit.x + 1.0, 0.0, 1.0) * clamp(lit.y - i + 1.0, 0.0, 1.0));
         float3 col = line;
         if (glass > 0.0) {
           float t = clamp((xy.x - x0) / w * 2.0 - 1.0, -1.0, 1.0);

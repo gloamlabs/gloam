@@ -11,13 +11,15 @@
  */
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { ClaimHead } from '@/components/ClaimHead';
 import { FreeInput } from '@/components/FreeInput';
-import { Press } from '@/components/Press';
-import { Seal } from '@/components/Sealing';
+import { EndPage } from '@/components/EndPage';
+import { Explorer } from '@/components/Explorer';
+import { CheckedNotSent } from '@/components/NotConfirmed';
+import { CoinOn } from '@/components/Picks';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -31,6 +33,7 @@ import type { ChainMoveRecord } from '@/money/chains/moves';
 import { useChains } from '@/money/chains/ChainsProvider';
 import type { ChainKey } from '@/money/chains/keys';
 import { unitsText } from '@/money/chains/rules';
+import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
@@ -246,7 +249,8 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   const gets = info?.state === 'ready' && fee !== null && !tooSmall ? holds - fee : null;
   // The amount in a link is only what its maker wrote. Once its account is read, what really comes out of it.
   const comes = gets !== null && gets > 0n ? gets : made;
-  const header = <ClaimHead state={shown} payment={comes === null ? null : { amount: tokens(comes), symbol: asset.symbol, network: net }} />;
+  const header = <ClaimHead
+      short={step === 'phrase' || step === 'opening'} state={shown} payment={comes === null ? null : { amount: tokens(comes), symbol: asset.symbol, network: net }} />;
 
   if (step === 'phrase' || step === 'opening') {
     const opening = step === 'opening';
@@ -256,13 +260,20 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
       setStep('opening');
     };
     return (
-      <Tray title="Claim a link" stepKey="phrase" onClose={onClose} onBack={opening ? undefined : onBack} locked={opening}>
+      <Tray
+        page
+        title="Claim a link"
+        stepKey="phrase"
+        onClose={onClose}
+        onBack={opening ? undefined : onBack}
+        locked={opening}
+        footer={<Button label={opening ? 'Opening' : 'Open the link'} large busy={opening} kind={phrase.trim() ? 'primary' : 'secondary'} onPress={open} />}>
         {header}
-        <View style={{ paddingTop: 18, gap: 14 }}>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
+        <View style={{ paddingTop: 16, gap: 14 }}>
+          <T size={14} tone="soft">
             Ask the person who sent it for the phrase.
           </T>
-          <View style={{ minHeight: 52, borderRadius: 16, backgroundColor: p.surface, paddingHorizontal: 16, justifyContent: 'center' }}>
+          <View style={{ minHeight: 56, borderRadius: 18, backgroundColor: p.surface, paddingHorizontal: 16, justifyContent: 'center' }}>
             <FreeInput
               text={phrase}
               editable={!opening}
@@ -283,11 +294,10 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
             />
           </View>
           {problem ? (
-            <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+            <T size={14} tone="danger" announce>
               {problem}
             </T>
           ) : null}
-          <Button label={opening ? 'Opening' : 'Open the link'} busy={opening} kind={phrase.trim() ? 'primary' : 'secondary'} onPress={open} />
         </View>
       </Tray>
     );
@@ -295,46 +305,16 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
 
   if (step === 'checked') {
     return (
-      <Tray bare stepKey="checked" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 10 }}>
-          <T size={20} weight="bold">
-            Not sent
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
-            Sending is off in this build, so the link still holds the money.
-          </T>
-        </View>
-        <View style={{ marginTop: 18 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      <CheckedNotSent title="Not sent" text="Sending is off in this build, so the link still holds the money." onClose={onClose} />
     );
   }
 
   if (step === 'done' && claimed) {
     const explorer = claimed.explorer;
     return (
-      <Tray bare stepKey="done" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18, gap: 12 }}>
-          <Seal done size={76} />
-          <T size={20} weight="bold">
-            Claimed
-          </T>
-          <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-            {`${tokens(claimed.amount)} is in your private balance on ${net}.`}
-          </T>
-          {explorer ? (
-            <Press haptic="select" onPress={() => void Linking.openURL(explorer)} accessibilityRole="link" style={{ paddingVertical: 6, paddingHorizontal: 12 }}>
-              <T size={13} tone="soft">
-                View the transaction
-              </T>
-            </Press>
-          ) : null}
-        </View>
-        <View style={{ marginTop: 12 }}>
-          <Button label="Done" onPress={onClose} />
-        </View>
-      </Tray>
+      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} size={92} />} big title={tokens(claimed.amount)} sub={`Claimed, and in your private balance on ${net}`} onClose={onClose}>
+        {explorer ? <Explorer url={explorer} /> : null}
+      </EndPage>
     );
   }
 
@@ -367,37 +347,45 @@ export function ChainClaimFlow({ chain, link: start, onClose, onBack }: { chain:
   };
 
   return (
-    <Tray title="Claim a link" stepKey="show" onClose={onClose} onBack={claiming ? undefined : onBack} locked={claiming}>
+    <Tray
+      page
+      title="Claim a link"
+      stepKey="show"
+      onClose={onClose}
+      onBack={claiming ? undefined : onBack}
+      locked={claiming}
+      footer={
+        <View style={{ gap: 12 }}>
+          {line ? (
+            <T size={line.tone === 'danger' ? 14 : 13} tone={line.tone} announce={line.tone === 'danger'} style={{ textAlign: 'center' }}>
+              {line.text}
+            </T>
+          ) : null}
+          {!reading && (!info || info.state === 'empty') ? (
+            <Button label={info ? 'Check again' : 'Try again'} kind="secondary" large onPress={again} />
+          ) : nothing || noAccount || tooSmall ? (
+            <Button label="Done" kind="secondary" large onPress={onClose} />
+          ) : (
+            <SlideToConfirm
+              key={`${denied}-${fails}`}
+              label="Slide to claim"
+              sealing={!ready}
+              working={claiming ? 'Claiming privately' : undefined}
+              onDone={async () => {
+                if (!ready) return;
+                if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
+                  setDenied((d) => d + 1);
+                  return;
+                }
+                setProblem(null);
+                setDenied(0);
+                setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
+              }}
+            />
+          )}
+        </View>
+      }>
       {header}
-      {line ? (
-        <T size={line.tone === 'danger' ? 14 : 13} tone={line.tone} announce={line.tone === 'danger'} style={{ textAlign: 'center', marginTop: 14, paddingHorizontal: 12 }}>
-          {line.text}
-        </T>
-      ) : null}
-      <View style={{ marginTop: 20 }}>
-        {!reading && (!info || info.state === 'empty') ? (
-          <Button label={info ? 'Check again' : 'Try again'} kind="secondary" onPress={again} />
-        ) : nothing || noAccount || tooSmall ? (
-          <Button label="Done" kind="secondary" onPress={onClose} />
-        ) : (
-          <SlideToConfirm
-            key={`${denied}-${fails}`}
-            label="Slide to claim"
-            sealing={!ready}
-            working={claiming ? 'Claiming privately' : undefined}
-            onDone={async () => {
-              if (!ready) return;
-              if (prefs.faceId && !(await confirmWithBiometrics('Confirm this claim'))) {
-                setDenied((d) => d + 1);
-                return;
-              }
-              setProblem(null);
-              setDenied(0);
-              setStep(MONEY_SEND_LIVE ? 'claiming' : 'checked');
-            }}
-          />
-        )}
-      </View>
     </Tray>
   );
 }

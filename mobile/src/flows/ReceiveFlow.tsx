@@ -4,14 +4,13 @@ import { useEffect, useState } from 'react';
 import { Share, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Icon } from '@/components/Icon';
-import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
-import { Press } from '@/components/Press';
-import { QR } from '@/components/QR';
+import { AmountPage } from '@/components/AmountPage';
+import { Fact } from '@/components/Facts';
+import { Skeleton } from '@/components/Loaders';
+import { QRCard, useQRSide } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { sampleCode, usd } from '@/data/mock';
-import { Seal } from '@/components/Sealing';
 import { networkNamed } from '@/data/networks';
 import { NetworkList } from '@/flows/NetworkTray';
 import { useSession } from '@/session';
@@ -19,16 +18,13 @@ import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { useReceiveAddress } from '@/money/addresses';
 import { PreviewNotice } from '@/components/PreviewNotice';
-import { usePalette } from '@/theme';
 import { Image } from 'expo-image';
 
 type Step = 'show' | 'network' | 'request' | 'link';
 
 export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; onAdd: () => void; onClaim?: () => void }) {
-  const p = usePalette();
   const [step, setStep] = useState<Step>('show');
   const [typed, setTyped] = useState('0');
-  const [shake, setShake] = useState(0);
   const [copied, setCopied] = useState(false);
   const { startNetwork } = useSession();
   // Which network you'd like to be paid on; starts on the one Home is on, else your default.
@@ -50,9 +46,9 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
 
   if (step === 'show' && (PREVIEW_MONEY || !tag)) {
     return (
-      <Tray title="Receive" stepKey="show" onClose={onClose}>
+      <Tray page title="Receive" stepKey="show" onClose={onClose}>
         {name ? (
-          <T size={20} weight="medium" style={{ marginTop: 10 }}>
+          <T size={28} weight="medium" tight style={{ marginTop: 18 }}>
             @{name}
           </T>
         ) : null}
@@ -61,8 +57,7 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
         ) : (
           <PreviewNotice title="Receiving opens soon" sub="Your private address shows here once payments are switched on in the app." />
         )}
-        <FromOwnWallet onPress={onAdd} />
-        {MONEY_LIVE && onClaim ? <ClaimRow onPress={onClaim} /> : null}
+        <OtherWays onAdd={onAdd} onClaim={MONEY_LIVE ? onClaim : undefined} />
       </Tray>
     );
   }
@@ -73,61 +68,49 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
     const long = address.startsWith('gloamr2.');
     const qrValue = long ? (name ? `@${name}` : null) : address;
     return (
-      <Tray title="Receive" stepKey="show" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingTop: 18 }}>
-          {!qrValue ? (
-            <T size={15} tone="soft">Copy or share your private address.</T>
-          ) : <Press
-            haptic="none"
-            onLongPress={() => copy(address)}
-            accessibilityRole="image"
-            accessibilityLabel={long ? `@${name} as a QR code` : 'Your private address as a QR code'}
-            accessibilityHint="Long press to copy the address"
-            accessibilityActions={[{ name: 'longpress', label: 'Copy the address' }]}
-            onAccessibilityAction={(e) => {
-              if (e.nativeEvent.actionName === 'longpress') copy(address);
-            }}
-            style={{ padding: 18, borderRadius: 28, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: p.line }}>
-            <QR value={qrValue} size={208} ink="#0B0C0E" paper="#FFFFFF" />
-          </Press>}
-          {name ? (
-            <T size={20} weight="medium" style={{ marginTop: 16 }}>
-              @{name}
-            </T>
-          ) : null}
-          <Press haptic="none" onPress={() => copy(address)} accessibilityLabel={copied ? 'Copied' : 'Copy your private address'} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: name ? 4 : 16, padding: 4 }}>
-            <T size={14} tone="soft">
-              {copied ? 'Copied' : `${address.slice(0, 10)}…${address.slice(-6)}`}
-            </T>
-            <Icon name={copied ? 'check' : 'copy'} size={15} color={p.textSoft} />
-          </Press>
-          <Press
-            haptic="select"
+      <Tray
+        page
+        title="Receive"
+        stepKey="show"
+        onClose={onClose}
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button label={copied ? 'Copied' : 'Copy'} kind="secondary" large flex onPress={() => copy(address)} />
+            <Button label="Share" large flex onPress={() => Share.share({ message: payMe }).catch(() => {})} />
+          </View>
+        }>
+        {qrValue ? <QRCard value={qrValue} share={0.32} label={long ? `@${name} as a QR code` : 'Your private address as a QR code'} hint="Long press to copy the address" onLongPress={() => copy(address)} /> : null}
+        <T size={28} weight="medium" tight style={{ marginTop: qrValue ? 22 : 18 }}>
+          {name ? `@${name}` : 'Your private address'}
+        </T>
+        <T size={14} tone="soft" style={{ marginTop: 6 }}>
+          {name ? 'Anyone on Gloam can pay you here, and nobody can look inside.' : `${address.slice(0, 10)}…${address.slice(-6)}. Anyone on Gloam can pay it, and nobody can look inside.`}
+        </T>
+        <View style={{ marginTop: 14 }}>
+          <Fact
+            first
+            label="They pay you"
+            value={
+              <>
+                <Image source={net.logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
+                <T size={14} weight="medium">
+                  {net.asset} on {net.name}
+                </T>
+              </>
+            }
             onPress={() => setStep('network')}
-            accessibilityLabel={`Network: ${net.name}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, height: 36, paddingLeft: 6, paddingRight: 12, borderRadius: 18, backgroundColor: p.surface }}>
-            <Image source={net.logo} style={{ width: 24, height: 24, borderRadius: 7 }} />
-            <T size={14} weight="medium">
-              {net.asset} on {net.name}
-            </T>
-            <View style={{ transform: [{ rotate: '90deg' }] }}>
-              <Icon name="chevron" size={14} color={p.textSoft} />
-            </View>
-          </Press>
+          />
+          <Fact label="Ask for an amount" value="Request" onPress={() => setStep('request')} />
+          <Fact label="Your own money" value="From a wallet or exchange" onPress={onAdd} />
+          {MONEY_LIVE && onClaim ? <Fact label="Someone sent a link" value="Claim it" onPress={onClaim} /> : null}
         </View>
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
-          <Button label="Request" kind="secondary" flex onPress={() => setStep('request')} />
-          <Button label="Share" icon="share" flex onPress={() => Share.share({ message: payMe }).catch(() => {})} />
-        </View>
-        <FromOwnWallet onPress={onAdd} />
-        {MONEY_LIVE && onClaim ? <ClaimRow onPress={onClaim} /> : null}
       </Tray>
     );
   }
 
   if (step === 'network') {
     return (
-      <Tray title="Network" stepKey="network" onClose={onClose} onBack={() => setStep('show')}>
+      <Tray page title="Network" stepKey="network" onClose={onClose} onBack={() => setStep('show')}>
         <NetworkList
           value={net.name}
           onPick={(n) => {
@@ -141,37 +124,18 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
 
   if (step === 'request') {
     return (
-      <Tray title="Request" stepKey="request" onClose={onClose} onBack={() => setStep('show')}>
-        <View style={{ paddingTop: 18 }}>
-          <TypedAmount value={typed} shakeKey={shake} />
-          <T size={14} tone="faint" style={{ textAlign: 'center', marginTop: 4 }}>
-            They pay in USDC, USDT or USDG
-          </T>
-          <Keypad
-            onKey={(k) => {
-              const n = nextAmount(typed, k);
-              if (n === null) {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                setShake((s) => s + 1);
-              } else setTyped(n);
-            }}
-          />
-          <View style={{ marginTop: 10 }}>
-            <Button
-              label="Make link"
-              kind={value > 0 ? 'primary' : 'secondary'}
-              onPress={() => {
-                if (value <= 0) {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                  setShake((s) => s + 1);
-                  return;
-                }
-                setStep('link');
-              }}
-            />
-          </View>
-        </View>
-      </Tray>
+      <AmountPage
+        title="Request"
+        stepKey="request"
+        onClose={onClose}
+        onBack={() => setStep('show')}
+        typed={typed}
+        onType={setTyped}
+        line={`They pay in ${net.asset} on ${net.name}`}
+        label="Make link"
+        ready={value > 0}
+        onNext={() => setStep('link')}
+      />
     );
   }
 
@@ -179,41 +143,14 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
 
   // The web app's short request link: gloam.trade/r#<letters and digits>, amount inside.
   const reqLink = `gloam.trade/r#${sampleCode(`req:${address}:${value}`, 28)}`;
-  return (
-    <Tray title="" stepKey="link" onClose={onClose} onBack={() => setStep('request')}>
-      <View style={{ alignItems: 'center', paddingTop: 6, gap: 6 }}>
-        <RequestCode link={`https://${reqLink}`} />
-        <T size={14} tone="soft" style={{ marginTop: 10 }}>
-          Request ready
-        </T>
-        <T size={44} weight="medium" tight>
-          ${usd(value).whole}.{usd(value).cents}
-        </T>
-        <Press haptic="none" onPress={() => copy(`https://${reqLink}`)} accessibilityLabel="Copy the request link" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: p.surface, maxWidth: '100%' }}>
-          <Icon name={copied ? 'check' : 'link'} size={16} color={p.textSoft} />
-          <T size={14} tone="soft" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {copied ? 'Copied' : reqLink}
-          </T>
-        </Press>
-      </View>
-      <View style={{ marginTop: 22 }}>
-        <Button label="Share link" icon="share" onPress={() => Share.share({ message: `Pay me $${usd(value).whole}.${usd(value).cents} privately on Gloam: https://${reqLink}` }).catch(() => {})} />
-      </View>
-      <View style={{ marginTop: 10 }}>
-        <Button label="Done" kind="secondary" onPress={onClose} />
-      </View>
-    </Tray>
-  );
+  return <RequestPage link={`https://${reqLink}`} value={value} on={`In ${net.asset} on ${net.name}`} onClose={onClose} onBack={() => setStep('request')} />;
 }
 
-/** Moving your own money in from a wallet or exchange lives here too, so Home needs one button for it. */
 /** A real request link (gloam.trade/r#...) for this account's Gloam address, made by the money engine. */
 function LiveRequestLink({ network, symbol, amount, value, onClose, onBack }: { network: string; symbol: string; amount: string; value: number; onClose: () => void; onBack: () => void }) {
-  const p = usePalette();
   const { makeRequest } = useMoney();
   const [link, setLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!makeRequest) return;
     let live = true;
@@ -225,90 +162,67 @@ function LiveRequestLink({ network, symbol, amount, value, onClose, onBack }: { 
       live = false;
     };
   }, [makeRequest, network, symbol, amount, value]);
-  const shown = link ? link.slice(link.indexOf('//') + 2) : '';
+  return <RequestPage link={link} problem={problem} value={value} on={`In ${symbol} on ${network}`} onClose={onClose} onBack={onBack} />;
+}
+
+/** The request, to show someone standing next to you or send to someone who isn't. */
+function RequestPage({ link, problem, value, on, onClose, onBack }: { /** Null while it is being made. */ link: string | null; problem?: string | null; value: number; on: string; onClose: () => void; onBack: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const side = useQRSide(0.3);
+  const amount = `$${usd(value).whole}.${usd(value).cents}`;
+  // Past this a camera can't read the code; the link itself still works.
+  const scannable = link !== null && link.length <= 1200;
   return (
-    <Tray title="" stepKey="link" onClose={onClose} onBack={onBack}>
-      <View style={{ alignItems: 'center', paddingTop: 6, gap: 6 }}>
-        {link ? <RequestCode link={link} /> : <Seal done={false} size={64} />}
-        <T size={14} tone="soft" style={{ marginTop: 10 }}>
-          {link ? 'Request ready' : problem ? "Couldn't make the request" : 'Making the request'}
-        </T>
-        <T size={44} weight="medium" tight>
-          ${usd(value).whole}.{usd(value).cents}
-        </T>
-        <T size={14} tone="soft">
-          {`In ${symbol} on ${network}`}
-        </T>
-        {problem ? (
-          <T size={14} tone="danger" announce style={{ textAlign: 'center', marginTop: 8 }}>
-            {problem}
-          </T>
-        ) : link ? (
-          <Press
-            haptic="none"
+    <Tray
+      page
+      title="Request"
+      stepKey="link"
+      onClose={onClose}
+      onBack={onBack}
+      footer={
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button
+            label={copied ? 'Copied' : 'Copy'}
+            kind="secondary"
+            large
+            flex
+            off={!link}
             onPress={async () => {
+              if (!link) return;
               await Clipboard.setStringAsync(link);
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               setCopied(true);
             }}
-            accessibilityLabel="Copy the request link"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: p.surface, maxWidth: '100%' }}>
-            <Icon name={copied ? 'check' : 'link'} size={16} color={p.textSoft} />
-            <T size={14} tone="soft" numberOfLines={1} style={{ flexShrink: 1 }}>
-              {copied ? 'Copied' : shown}
-            </T>
-          </Press>
-        ) : null}
-      </View>
-      <View style={{ marginTop: 22 }}>
-        <Button
-          label="Share link"
-          icon="share"
-          kind={link ? 'primary' : 'secondary'}
-          onPress={() => link && Share.share({ message: `Pay me $${usd(value).whole}.${usd(value).cents} privately on Gloam: ${link}` }).catch(() => {})}
-        />
-      </View>
-      <View style={{ marginTop: 10 }}>
-        <Button label="Done" kind="secondary" onPress={onClose} />
-      </View>
+          />
+          <Button label="Share" large flex off={!link} onPress={() => link && Share.share({ message: `Pay me ${amount} privately on Gloam: ${link}` }).catch(() => {})} />
+        </View>
+      }>
+      {problem || (link && !scannable) ? null : (
+        <QRCard value={link ?? undefined} label="QR code for this request" share={0.3}>
+          {link ? undefined : <Skeleton width={side} height={side} radius={12} />}
+        </QRCard>
+      )}
+      <T size={42} weight="medium" tight tnum={false} adjustsFontSizeToFit numberOfLines={1} style={{ marginTop: 22 }}>
+        {amount}
+      </T>
+      <T size={14} tone="soft" style={{ marginTop: 4 }}>
+        {problem ? "Couldn't make the request" : link ? on : 'Making the request'}
+      </T>
+      {problem ? (
+        <T size={14} tone="danger" announce style={{ marginTop: 12 }}>
+          {problem}
+        </T>
+      ) : null}
     </Tray>
   );
 }
 
-/** The request as a code, so someone standing next to you can scan it with Gloam and pay. Always dark on white. */
-function RequestCode({ link }: { link: string }) {
-  const p = usePalette();
-  if (link.length > 1200) return <T size={14} tone="soft">Share the full link to request payment.</T>;
+/** What else brings money in: your own from outside, and a link someone sent. */
+function OtherWays({ onAdd, onClaim }: { onAdd: () => void; onClaim?: () => void }) {
   return (
-    <View accessibilityLabel="QR code for this request" style={{ padding: 14, borderRadius: 24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: p.line }}>
-      <QR value={link} size={156} ink="#0B0C0E" paper="#FFFFFF" />
+    <View style={{ marginTop: 14 }}>
+      <Fact first label="Your own money" value="From a wallet or exchange" onPress={onAdd} />
+      {onClaim ? <Fact label="Someone sent a link" value="Claim it" onPress={onClaim} /> : null}
     </View>
-  );
-}
-
-/** Claiming a link someone sent: it lands in the private balance. */
-function ClaimRow({ onPress }: { onPress: () => void }) {
-  const p = usePalette();
-  return (
-    <Press haptic="select" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-      <Icon name="link" size={20} color={p.text} />
-      <T size={16} weight="medium" style={{ flex: 1 }}>
-        Claim a link
-      </T>
-      <Icon name="chevron" size={14} color={p.textSoft} />
-    </Press>
-  );
-}
-
-function FromOwnWallet({ onPress }: { onPress: () => void }) {
-  const p = usePalette();
-  return (
-    <Press haptic="select" onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-      <Icon name="wallet" size={20} color={p.text} />
-      <T size={16} weight="medium" style={{ flex: 1 }}>
-        From a wallet or exchange
-      </T>
-      <Icon name="chevron" size={14} color={p.textSoft} />
-    </Press>
   );
 }

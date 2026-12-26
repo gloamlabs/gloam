@@ -18,7 +18,7 @@ export function Pane({ width, height, closed }: { width: number; height: number;
   const p = usePalette();
   const night = useTheme().scheme === 'dark';
   const still = useMemo(
-    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 4, corner: 0, night: night ? 1 : 0, v: GROUND, ink: rgb(p.ink), bar: rgb(p.bar) }),
+    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 4, corner: 0, night: night ? 1 : 0, v: GROUND, ink: rgb(p.ink), bar: rgb(p.bar), lit: [PANE_RIBS - 1, PANE_RIBS - 1] }),
     [width, height, night, p.ink, p.bar],
   );
   const uniforms = useDerivedValue(() => ({ ...still, q: closed.value }));

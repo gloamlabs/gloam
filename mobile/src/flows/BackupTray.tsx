@@ -5,12 +5,12 @@ import { PASSKEY_HOME } from '@/data/platform';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { Button } from '@/components/Button';
-import { Icon, type IconName } from '@/components/Icon';
-import { Waiting } from '@/components/Loaders';
-import { Press } from '@/components/Press';
-import { Seal } from '@/components/Sealing';
+import { EndIcon, EndPage } from '@/components/EndPage';
+import { Lead } from '@/components/Lead';
+import { Pick, PickIcon } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WorkPage } from '@/components/WorkPage';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
@@ -21,6 +21,7 @@ type Step = 'choose' | 'words' | 'saving' | 'saved';
 
 /** Back up from home or settings: passkey, email or written words. */
 export function BackupTray({ onClose }: { onClose: () => void }) {
+  const p = usePalette();
   const { setBackedUp } = useSession();
   const [way, setWay] = useState<Way>('passkey');
   const [step, setStep] = useState<Step>('choose');
@@ -37,61 +38,52 @@ export function BackupTray({ onClose }: { onClose: () => void }) {
 
   if (step === 'words') {
     return (
-      <Tray title="Your recovery phrase" stepKey="words" onClose={onClose} onBack={() => setStep('choose')}>
-        <Words />
-        <View style={{ marginTop: 18 }}>
+      <Tray
+        page
+        title="Recovery phrase"
+        stepKey="words"
+        onClose={onClose}
+        onBack={() => setStep('choose')}
+        footer={
           <Button
             label="I wrote them down"
+            large
             onPress={() => {
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
               setBackedUp(true);
               setStep('saved');
             }}
           />
-        </View>
+        }>
+        <Words />
       </Tray>
     );
   }
 
   if (step === 'saving') {
     return (
-      <Tray title="" stepKey="saving" onClose={onClose}>
-        <Waiting label={way === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'} note={way === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'} />
-      </Tray>
+      <WorkPage onClose={onClose} stepKey="saving" label={way === 'passkey' ? 'Saving your passkey' : 'Sealing your backup'} note={way === 'passkey' ? `To your ${PASSKEY_HOME}` : 'Encrypted before it leaves this phone'} />
     );
   }
 
   if (step === 'saved') {
     return (
-      <Tray bare stepKey="saved" onClose={onClose}>
-        <View style={{ alignItems: 'center', paddingVertical: 22, gap: 16 }}>
-          <Seal done />
-          <View style={{ alignItems: 'center', gap: 4 }}>
-            <T size={20} weight="bold">
-              {"You're backed up"}
-            </T>
-            <T size={14} tone="soft">
-              {way === 'passkey' ? 'Your passkey brings it all back' : way === 'email' ? 'Your email and passkey bring it back' : 'Your 12 words bring it all back'}
-            </T>
-          </View>
-        </View>
-        <Button label="Done" onPress={onClose} />
-      </Tray>
+      <EndPage
+        front={<EndIcon name="key" />}
+        title="You're backed up"
+        sub={way === 'passkey' ? 'Your passkey brings it all back' : way === 'email' ? 'Your email and passkey bring it back' : 'Your 12 words bring it all back'}
+        onClose={onClose}
+      />
     );
   }
 
   return (
-    <Tray title="Back it up" stepKey="choose" onClose={onClose}>
-      <View style={{ paddingTop: 10, gap: 10 }}>
-        <T size={14} tone="soft" style={{ marginBottom: 4 }}>
-          So a lost phone never means lost money.
-        </T>
-        <Choice icon="key" title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} picked={way === 'passkey'} tag="Recommended" onPress={() => setWay('passkey')} />
-        <Choice icon="mail" title="Email backup" sub="Encrypted, only you can open it" picked={way === 'email'} onPress={() => setWay('email')} />
-        <Choice icon="words" title="Recovery phrase" sub="12 words you write down" picked={way === 'phrase'} onPress={() => setWay('phrase')} />
-        <View style={{ marginTop: 6 }}>
-          <Button label="Back up now" onPress={() => setStep(way === 'phrase' ? 'words' : 'saving')} />
-        </View>
+    <Tray page title="Back up" stepKey="choose" onClose={onClose} footer={<Button label="Back up now" large onPress={() => setStep(way === 'phrase' ? 'words' : 'saving')} />}>
+      <Lead title={'Lose the phone,\nkeep the money'} />
+      <View>
+        <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} spoken="Passkey, recommended" chosen={way === 'passkey'} onPress={() => setWay('passkey')} />
+        <Pick picture={<PickIcon name="mail" size={44} on={p.surface} />} title="Email backup" sub="Encrypted, only you can open it" spoken="Email backup" chosen={way === 'email'} onPress={() => setWay('email')} />
+        <Pick picture={<PickIcon name="words" size={44} on={p.surface} />} title="Recovery phrase" sub="12 words you write down" spoken="Recovery phrase" chosen={way === 'phrase'} onPress={() => setWay('phrase')} />
       </View>
     </Tray>
   );
@@ -101,11 +93,9 @@ export function BackupTray({ onClose }: { onClose: () => void }) {
 export function Words() {
   const p = usePalette();
   return (
-    <View style={{ paddingTop: 12 }}>
-      <T size={14} tone="soft">
-        Write these down in order. Anyone with them can take your money.
-      </T>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 16, rowGap: 8, columnGap: 8 }}>
+    <View>
+      <Lead title={'Write these down,\nin order'} sub="Anyone with them can take your money." />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, columnGap: 8 }}>
         {WORDS.map((w, i) => (
           <Animated.View key={w} entering={FadeIn.delay(i * 40)} accessible accessibilityLabel={`${i + 1}, ${w}`} style={{ width: '31.5%', flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 11, paddingHorizontal: 10, borderRadius: 14, backgroundColor: p.surface }}>
             <T size={12} tone="faint">
@@ -118,47 +108,5 @@ export function Words() {
         ))}
       </View>
     </View>
-  );
-}
-
-export function Choice({ icon, title, sub, onPress, picked, tag }: { icon: IconName; title: string; sub: string; onPress: () => void; picked?: boolean; tag?: string }) {
-  const p = usePalette();
-  return (
-    <Press
-      haptic="select"
-      onPress={onPress}
-      accessibilityState={picked === undefined ? undefined : { selected: picked }}
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 14,
-        padding: 14,
-        borderRadius: 20,
-        backgroundColor: p.surface,
-        borderWidth: 1.5,
-        borderColor: picked ? p.ink : p.surface,
-      }}>
-      <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: p.surfaceRaised, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={21} color={p.text} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <T size={16} weight="medium">
-            {title}
-          </T>
-          {tag ? (
-            <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, backgroundColor: p.ink }}>
-              <T size={12} weight="medium" tone="onInk">
-                {tag}
-              </T>
-            </View>
-          ) : null}
-        </View>
-        <T size={14} tone="soft">
-          {sub}
-        </T>
-      </View>
-      {picked === undefined ? <Icon name="chevron" size={16} color={p.textFaint} /> : null}
-    </Press>
   );
 }

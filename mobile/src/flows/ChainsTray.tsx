@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { TextInput, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { Lead } from '@/components/Lead';
 import { Skeleton } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
@@ -31,7 +32,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
       <View style={{ flexDirection: 'row', gap: 14 }}>
         <Image source={networkNamed(CHAIN_NETWORK[a.chain]).logo} style={{ width: 36, height: 36, borderRadius: 11 }} accessibilityLabel={CHAIN_NETWORK[a.chain]} />
         <View style={{ flex: 1, gap: 2 }}>
-          <T size={16}>{a.address ? short(a.address) : CHAIN_NETWORK[a.chain]}</T>
+          <T size={15} weight="medium">{a.address ? short(a.address) : CHAIN_NETWORK[a.chain]}</T>
           {a.error && !a.readAt ? (
             <T size={14} tone="soft">{a.error}</T>
           ) : held.length ? (
@@ -44,16 +45,16 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
             <T size={14} tone="soft">Nothing private yet</T>
           )}
           {waiting.map((x) => (
-            <T key={`w-${x.id}`} size={13} tone="faint">
+            <T key={`w-${x.id}`} size={13} tone="soft">
               {hide(amountText(a.waiting?.[x.id] ?? 0n, x.decimals, x.stable))} {x.symbol} at the account, not private yet
             </T>
           ))}
           {incoming.length ? (
-            <T size={13} tone="faint">
+            <T size={13} tone="soft">
               {hide(amountText(incoming.reduce((s, x) => s + x.amount, 0n), dollar.decimals, dollar.stable))} {dollar.symbol} waiting for you to accept
             </T>
           ) : null}
-          {a.error && a.readAt ? <T size={13} tone="faint">Showing the last read. {a.error}</T> : null}
+          {a.error && a.readAt ? <T size={13} tone="soft">Showing the last read. {a.error}</T> : null}
         </View>
       </View>
       {held.length && a.address ? (
@@ -115,9 +116,9 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
 
   if (step === 'code') {
     return (
-      <Tray title="Open with a backup code" stepKey="code" onClose={busy ? () => {} : onClose} onBack={(chains.accounts.length || onAddPhone) && !busy ? () => setStep('list') : undefined} locked={busy}>
-        <View style={{ paddingTop: 10, gap: 14 }}>
-          <T size={15} tone="soft">The 32-character code gloam.trade showed when you made the account. It stays on this phone.</T>
+      <Tray page title="Backup code" stepKey="code" onClose={busy ? () => {} : onClose} onBack={(chains.accounts.length || onAddPhone) && !busy ? () => setStep('list') : undefined} locked={busy} footer={<Button label={busy ? 'Opening' : 'Open account'} large busy={busy} onPress={() => void open()} />}>
+        <Lead title={'Open it with\nyour code'} sub="The 32-character code gloam.trade showed when you made the account. It stays on this phone." />
+        <View style={{ gap: 14 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
             {chains.open.map((c) => (
               <Press
@@ -165,7 +166,6 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
               {problem}
             </T>
           ) : null}
-          <Button label={busy ? 'Opening' : 'Open account'} busy={busy} onPress={() => void open()} />
         </View>
       </Tray>
     );
@@ -177,8 +177,18 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
   const empty = !chains.accounts.length && chains.status !== 'reading';
 
   return (
-    <Tray title={chainList(chains.open)} stepKey="list" onClose={onClose}>
-      <View style={{ paddingTop: 6 }}>
+    <Tray
+      page
+      title={chainList(chains.open)}
+      stepKey="list"
+      onClose={onClose}
+      footer={
+        <View style={{ gap: 10 }}>
+          {onAddPhone ? <Button label="Bring from gloam.trade" large kind={empty ? 'primary' : 'secondary'} onPress={onAddPhone} /> : null}
+          <Button label="Open with a backup code" large kind="secondary" onPress={() => setStep('code')} />
+        </View>
+      }>
+      <View style={{ paddingTop: 8 }}>
         {chains.status === 'reading' && !chains.accounts.length ? (
           <View accessible accessibilityLabel="Loading accounts" style={{ flexDirection: 'row', gap: 14, paddingVertical: 14 }}>
             <Skeleton width={36} height={36} radius={11} />
@@ -192,15 +202,12 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
           <AccountRow key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
         ))}
         {empty ? (
-          <T size={15} tone="soft" style={{ paddingVertical: 6 }}>
-            {onAddPhone ? 'Opened them on gloam.trade? Add this phone brings them here.' : 'Open one with the backup code gloam.trade showed you.'}
+          <Lead title={'No accounts\nhere yet'} sub={onAddPhone ? 'Opened them on gloam.trade? Add this phone brings them here.' : 'Open one with the backup code gloam.trade showed you.'} />
+        ) : (
+          <T size={13} tone="soft" style={{ marginTop: 14 }}>
+            To add from a public wallet, use gloam.trade.
           </T>
-        ) : null}
-      </View>
-      <View style={{ gap: 12, paddingTop: 14 }}>
-        {empty ? null : <T size={13} tone="faint">To add from a public wallet, use gloam.trade.</T>}
-        {onAddPhone ? <Button label="Bring from gloam.trade" kind={empty ? 'primary' : 'secondary'} onPress={onAddPhone} /> : null}
-        <Button label="Open with a backup code" kind="secondary" onPress={() => setStep('code')} />
+        )}
       </View>
     </Tray>
   );

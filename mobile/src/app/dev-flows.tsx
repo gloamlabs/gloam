@@ -6,7 +6,7 @@
  */
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { LogBox, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { parseUnits } from 'viem';
 
@@ -54,6 +54,7 @@ import { PeoplePreview } from '@/people';
 import type { NamePlan, NameQuote } from '@/money/nameClaim';
 import type { Pot } from '@/money/spend';
 import type { SwapPlan, SwapQuoteView } from '@/money/swap';
+import { SessionPreview, useSession } from '@/session';
 import { usePalette } from '@/theme';
 
 // Stand-in accounts with made-up addresses: no keys behind them, nothing reads a chain.
@@ -388,12 +389,16 @@ function fakeMoney(gloamUnits: string) {
   };
 }
 
+// Photographed, like dev-home: the development-only warning bar would cover the buttons.
+LogBox.ignoreAllLogs();
+
 export default function DevFlows() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState<Open>(null);
   // gloam://dev-flows?open=xlm-send goes straight to one.
   const { open: asked } = useLocalSearchParams<{ open?: string }>();
+  const { prefs } = useSession();
   const show = (key: Open) => {
     // Set before the sheet mounts: it asks for prices at once.
     previewEngine(CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
@@ -460,6 +465,8 @@ export default function DevFlows() {
       : []),
   ];
   return (
+    // Sample money only, so the slide works without the phone's own Face ID prompt.
+    <SessionPreview value={{ prefs: { ...prefs, faceId: false } }}>
     <MoneyPreview value={money as never}>
       {/* Pushed over Home, so on iOS 26 a sideways drag anywhere would pop it, the slide to confirm included. Edge swipe only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
@@ -560,6 +567,7 @@ export default function DevFlows() {
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />
       ) : null}
     </MoneyPreview>
+    </SessionPreview>
   );
 }
 

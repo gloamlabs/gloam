@@ -61,7 +61,7 @@ export function Keypad({ onKey }: { onKey: (k: string) => void }) {
 
 /** The amount being typed: each new figure rises into place; a refused key shakes it. */
 /** The amount being typed. `prefix` is "$" for dollars; an empty prefix is for a coin shown by its symbol. */
-export function TypedAmount({ value, shakeKey, prefix = '$' }: { value: string; shakeKey: number; prefix?: string }) {
+export function TypedAmount({ value, shakeKey, prefix = '$', left }: { value: string; shakeKey: number; prefix?: string; /** On a page the amount starts on the margin, like the balance does. */ left?: boolean }) {
   const x = useSharedValue(0);
   // Shake when the key count changes (not on first show), outside render.
   useEffect(() => {
@@ -69,21 +69,21 @@ export function TypedAmount({ value, shakeKey, prefix = '$' }: { value: string; 
     x.set(withSequence(withTiming(-8, { duration: 50 }), withTiming(8, { duration: 50 }), withTiming(-5, { duration: 50 }), withTiming(0, { duration: 50 })));
   }, [shakeKey, x]);
   const anim = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const size = value.length > 7 ? 40 : 44;
+  const size = left ? (value.length > 9 ? 40 : value.length > 7 ? 48 : 56) : value.length > 7 ? 40 : 44;
   return (
     <Animated.View
       accessible
       accessibilityLabel={`Amount, ${prefix}${value || '0'}`}
       accessibilityLiveRegion="polite"
-      style={[{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', height: 62 }, anim]}>
+      style={[{ flexDirection: 'row', alignItems: 'baseline', justifyContent: left ? 'flex-start' : 'center', height: left ? 68 : 62, marginLeft: left ? -2 : 0 }, anim]}>
       {prefix ? (
-        <T size={size} weight="medium" tone="soft" tight tnum={false} style={{ marginRight: Math.round(size * 0.12) }}>
+        <T size={size} weight="medium" tone={left ? (value === '0' ? 'faint' : 'text') : 'soft'} tight tnum={false} style={{ marginRight: left ? 0 : Math.round(size * 0.12) }}>
           {prefix}
         </T>
       ) : null}
       {value.split('').map((c, i) => (
         <Animated.View key={`${i}-${c}`} entering={FadeInDown.duration(160)}>
-          <T size={size} weight="medium" tight tnum={false}>
+          <T size={size} weight="medium" tone={left && value === '0' ? 'faint' : 'text'} tight tnum={false}>
             {c}
           </T>
         </Animated.View>
