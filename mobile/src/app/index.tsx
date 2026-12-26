@@ -3,27 +3,26 @@ import { PairedHome, PairTray } from '@/components/PairedHome';
 import { Redirect } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
-import Animated, { FadeIn, LinearTransition, useAnimatedRef } from 'react-native-reanimated';
+import Animated, { useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { takeAsked, useAsked, type Action } from '@/actions';
 import { BalanceHero, UnderBalance } from '@/components/BalanceHero';
 import { Button } from '@/components/Button';
-import { Icon } from '@/components/Icon';
-import { Skeleton, SkeletonRows } from '@/components/Loaders';
+import { HERO_H } from '@/components/BalanceLines';
+import { Skeleton } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { usePullRefresh } from '@/components/PullRefresh';
 import { T } from '@/components/T';
-import { CAN_SCAN } from '@/components/Scan';
 import { goTab, useBarSpace } from '@/components/TabBar';
-import { Notice, Pictures, Tile, Way } from '@/components/Tile';
+import { Faces, Notice, Pictures, Tile, Tiles, TileSoon, Way } from '@/components/Tile';
 import { HomeHeader } from '@/components/HomeHeader';
 import { lineHeights, NO_LINES, type Span } from '@/data/balanceLine';
+import { kindOf, type Kind } from '@/data/cash';
 import { usd, type Move } from '@/data/mock';
-import { useIdentity } from '@/money/addresses';
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
-import { MoveRow, spokenMove } from '@/components/MoveRow';
+import { spokenMove } from '@/components/MoveRow';
 import { ReceiptTray } from '@/flows/ReceiptTray';
 import { BackupTray } from '@/flows/BackupTray';
 import { WebBackupTray } from '@/flows/WebBackupTray';
@@ -32,7 +31,7 @@ import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 
-import { COIN_NETWORK, NETWORKS, PRIVATE_NETWORKS } from '@/data/networks';
+import { COIN_NETWORK, NETWORKS } from '@/data/networks';
 import { AddFlow } from '@/flows/AddFlow';
 import { ALL, NetworkTray } from '@/flows/NetworkTray';
 import { SavedHome } from '@/components/SavedHome';
@@ -50,28 +49,37 @@ import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
-import { ScanTray } from '@/flows/ScanTray';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
-import { Avatar, SendFlow } from '@/flows/SendFlow';
+import { SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
-import { ease, MARGIN, usePalette } from '@/theme';
+import { tokenLogo } from '@/money/tokenLogo';
+import { EarnTray, InvestTray, PayrollTray } from '@/flows/SoonTrays';
+import { WalletNameTray } from '@/flows/WalletNameTray';
+import { CoinStacks } from '@/components/CoinStacks';
+import { useEarnRate } from '@/money/earnRate';
+import { MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'scan';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
 
-/** Home keeps the last few; the rest live in History. */
-const RECENT = 3;
+/** The balance and its lines take about a quarter of the screen; the tiles share what is left, so Home is one screen. */
+const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, screen * 0.24)));
+
+/** What a tile shows before it holds anything. */
+const CASH_LOGOS = [tokenLogo('USDC'), tokenLogo('USDT')].flatMap((l) => l ?? []);
+const COIN_LOGOS = [tokenLogo('ETH'), tokenLogo('BNB')].flatMap((l) => l ?? []);
 
 export default function Home() {
   const phone = usePhone();
   const p = usePalette();
-  const stack = useWindowDimensions().fontScale >= 1.3;
+  const { height: screen, fontScale } = useWindowDimensions();
+  const stack = fontScale >= 1.3;
+  const hero = heroOn(screen);
   const insets = useSafeAreaInsets();
   const pullRefresh = usePullRefresh(insets.top + 10);
   const barSpace = useBarSpace();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const session = useSession();
-  const who = useIdentity();
   const [open, setOpen] = useState<Open>(null);
   const sealed = session.hidden;
   const { moves, record, balanceOn, lineOn } = useActivity();
@@ -131,11 +139,23 @@ export default function Home() {
   const shown = balanceOn(net);
   // How far back the lines go. The past comes from what this phone already holds (data/balanceLine).
   const [span, setSpan] = useState<Span>('month');
-  const heights = useMemo(() => (shown > 0 || settled.length > 0 ? lineHeights(lineOn(net, span)) : NO_LINES), [lineOn, net, span, shown, settled.length]);
+  const heights = useMemo(() => (shown > 0 || settled.length > 0 ? lineHeights(lineOn(net, span), hero - 100) : NO_LINES), [lineOn, net, span, shown, settled.length, hero]);
   const rows = useRows();
   const held = rows.filter((r) => r.usd > 0 && (net === ALL || r.network === net));
-  const coins = held.filter((r, i) => held.findIndex((x) => x.symbol === r.symbol) === i);
-  const places = NETWORKS.filter((n) => held.some((r) => r.network === n.name));
+  // Cash is dollars and euros; any other coin has a price of its own, and a tile of its own once there is some.
+  const part = (kind: Kind) => {
+    const list = held.filter((r) => kindOf(r.symbol) === kind);
+    return { usd: list.reduce((t, r) => t + r.usd, 0), logos: [...new Set(list.flatMap((r) => r.logo ?? []))].slice(0, 3) };
+  };
+  const rate = useEarnRate();
+  const cash = part('cash');
+  const coins = part('coins');
+  const [shownPart, setPart] = useState<Kind>('cash');
+  const openPart = (kind: Kind) => {
+    if (!canUse) return money.refresh();
+    setPart(kind);
+    setOpen('balance');
+  };
   // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
   const oldVault = MONEY_LIVE ? money.holdings.filter((h) => h.vault === 'old' && (net === ALL || h.network === net)).reduce((s, h) => s + h.usd, 0) : 0;
   const chosen = NETWORKS.find((n) => n.name === net);
@@ -164,7 +184,6 @@ export default function Home() {
 
   // Something picked from the + (which stands above every tab): started here, once nothing else is open.
   const asked = useAsked();
-  const [sendTo, setSendTo] = useState<string | undefined>(undefined);
   const begin = (action: Action) => {
     if (action === 'send' || action === 'cashout') startMove(action);
     else if (action === 'receive') startReceive();
@@ -191,25 +210,23 @@ export default function Home() {
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
-      <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 4, paddingBottom: barSpace + 12, paddingHorizontal: MARGIN }} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 4, paddingBottom: barSpace, paddingHorizontal: MARGIN }} showsVerticalScrollIndicator={false}>
         {pullRefresh.spacer}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
-          <Press haptic="select" hitSlop={6} onPress={() => goTab('/settings')} accessibilityLabel={`You, ${who.label}`} accessibilityHint="Opens your settings">
-            <Avatar name={who.seed} size={38} source={session.avatar ?? undefined} />
+          <Press haptic="select" onPress={() => setOpen('walletname')} accessibilityLabel={`${session.prefs.walletName}, your wallet`} accessibilityHint="Changes its name" style={{ height: 44, justifyContent: 'center', paddingRight: 16, flexShrink: 1 }}>
+            <T size={17} weight="medium" numberOfLines={1}>
+              {session.prefs.walletName}
+            </T>
           </Press>
-          {CAN_SCAN && canUse && !chainView ? (
-            <Press haptic="select" onPress={() => setOpen('scan')} accessibilityLabel="Scan a code" style={{ width: 48, height: 44, alignItems: 'flex-end', justifyContent: 'center', marginRight: -3 }}>
-              <Icon name="scan" size={25} color={p.text} />
-            </Press>
-          ) : null}
         </View>
 
-        <View style={{ marginTop: 12 }}>
+        <View style={{ marginTop: 18 }}>
           <BalanceHero
             title={chosen ? `Private balance on ${net}` : 'Private balance'}
             value={available ? shown : null}
             sealed={sealed}
             heights={heights}
+            height={hero}
             onSeal={session.setHidden}
             instead={
               pending ? (
@@ -240,6 +257,8 @@ export default function Home() {
             </Press>
           ) : available && !firstDay ? (
             <UnderBalance sealed={sealed} span={span} onSpan={setSpan} />
+          ) : pending ? (
+            <View style={{ height: 44 }} />
           ) : null}
         </View>
 
@@ -278,6 +297,12 @@ export default function Home() {
 
         {firstDay ? (
           <View style={{ marginTop: 10 }}>
+            {/* The network is chosen inside Cash, and there is no Cash tile here to choose another from. */}
+            {chosen ? (
+              <View style={{ marginBottom: 6 }}>
+                <Way first title="See all networks" sub={`Nothing on ${net} yet`} onPress={() => session.setView(ALL)} />
+              </View>
+            ) : null}
             {chainView ? (
               // Money for such a chain comes to that chain's own account, never as a Base or Ethereum deposit.
               <>
@@ -322,53 +347,20 @@ export default function Home() {
         {auth.live && ((missing && money.moved) || (stale && !available)) ? <Way first={!missing} title="View a read-only snapshot" onPress={() => setOpen('snapshot')} /> : null}
 
         {pending ? (
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
-            <Skeleton width="48.5%" height={148} radius={28} />
-            <Skeleton width="48.5%" height={148} radius={28} />
-          </View>
+          <Tiles stack={stack}>
+            <TileSoon />
+            <TileSoon />
+            <TileSoon />
+            <TileSoon />
+          </Tiles>
         ) : null}
         {available && !firstDay ? (
-          <View style={{ flexDirection: stack ? 'column' : 'row', gap: 10, marginTop: 10 }}>
-            <Tile
-              picture={<Pictures list={coins.flatMap((c) => c.logo ?? []).slice(0, 3)} />}
-              label="Cash"
-              value={coins.length === 0 ? 'Nothing yet' : coins.length > 2 ? `${coins.length} coins` : coins.map((c) => c.symbol).join(', ')}
-              hint="Shows where it sits"
-              onPress={() => (canUse ? setOpen('balance') : money.refresh())}
-            />
-            <Tile
-              picture={<Pictures square list={chosen ? [chosen.logo] : (places.length ? places : PRIVATE_NETWORKS).slice(0, 3).map((n) => n.logo)} />}
-              label="Network"
-              value={net}
-              hint="Shows one network, or all of them"
-              onPress={() => setOpen('network')}
-            />
-          </View>
-        ) : null}
-
-        {pending || settled.length > 0 ? (
-          <View style={{ marginTop: 28 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
-              <T size={15} weight="medium" accessibilityRole="header">
-                Activity
-              </T>
-              {settled.length > 0 ? (
-                <Press haptic="select" onPress={() => goTab('/history')} accessibilityLabel="See all activity" style={{ minHeight: 44, justifyContent: 'center', paddingLeft: 16 }}>
-                  <T size={13} weight="medium" tone="soft">
-                    See all
-                  </T>
-                </Press>
-              ) : null}
-            </View>
-            {settled.length === 0 ? <SkeletonRows count={2} /> : null}
-            <Animated.View layout={LinearTransition.duration(300).easing(ease)}>
-              {settled.slice(0, RECENT).map((m) => (
-                <Animated.View key={m.id} entering={FadeIn.duration(260)} layout={LinearTransition.duration(300).easing(ease)}>
-                  <MoveRow move={m} sealed={sealed} onPress={() => openReceipt(m)} />
-                </Animated.View>
-              ))}
-            </Animated.View>
-          </View>
+          <Tiles stack={stack}>
+            <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" usd={cash.usd} sealed={sealed} hint="Shows where it sits" onPress={() => openPart('cash')} />
+            <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
+            <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" usd={coins.usd} sealed={sealed} hint="Shows the coins you hold" onPress={() => (coins.usd > 0 ? openPart('coins') : setOpen('invest'))} />
+            <Tile picture={<Faces />} label="Payroll" value="Pay a team" hint="Shows how to pay a team" onPress={() => setOpen('payroll')} />
+          </Tiles>
         ) : null}
         {canUse && canAddPhone && !firstDay ? (
           <Press haptic="select" onPress={() => setOpen('addphone')} style={{ minHeight: 44, justifyContent: 'center', marginTop: 8 }}>
@@ -382,11 +374,7 @@ export default function Home() {
       {open === 'send' || open === 'cashout' ? (
         <SendFlow
           mode={open}
-          to={sendTo}
-          onClose={() => {
-            setSendTo(undefined);
-            setOpen(null);
-          }}
+          onClose={() => setOpen(null)}
           onAdd={() => {
             handOff();
             setOpen('add');
@@ -399,20 +387,6 @@ export default function Home() {
           onReceipt={(m) => {
             handOff();
             openReceipt(m);
-          }}
-        />
-      ) : null}
-      {open === 'scan' ? (
-        <ScanTray
-          onClose={() => setOpen(null)}
-          onTo={(to) => {
-            handOff();
-            setSendTo(to);
-            setOpen('send');
-          }}
-          onCashOut={() => {
-            handOff();
-            setOpen('cashout');
           }}
         />
       ) : null}
@@ -451,12 +425,21 @@ export default function Home() {
       {open === 'move' ? <MoveFlow onClose={() => setOpen(null)} /> : null}
       {open === 'balance' ? (
         <BalanceTray
+          kind={shownPart}
           sealed={sealed}
           network={net === ALL ? undefined : net}
+          onNetwork={() => {
+            handOff();
+            setOpen('network');
+          }}
           onClose={() => setOpen(null)}
           onCashOut={() => {
             handOff();
             startMove('cashout');
+          }}
+          onSend={() => {
+            handOff();
+            startMove('send');
           }}
           onSwap={() => {
             handOff();
@@ -472,6 +455,22 @@ export default function Home() {
           }}
         />
       ) : null}
+      {open === 'walletname' ? <WalletNameTray onClose={() => setOpen(null)} /> : null}
+      {open === 'earn' ? <EarnTray rate={rate} onClose={() => setOpen(null)} /> : null}
+      {open === 'invest' ? (
+        <InvestTray
+          onClose={() => setOpen(null)}
+          onAdd={
+            canUse && !chainView
+              ? () => {
+                  handOff();
+                  setOpen('add');
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {open === 'payroll' ? <PayrollTray onClose={() => setOpen(null)} /> : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} onAddPhone={() => setOpen('addphone')} /> : null}

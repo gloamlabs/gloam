@@ -7,7 +7,7 @@ import { RIBS } from '@/components/ribs';
 import { LINES, NO_LINES } from '@/data/balanceLine';
 import { font, fontFiles, usePalette, useTheme } from '@/theme';
 
-/** Home's lines and glass stand this tall; the lines reach up to 84 of it. */
+/** The least room Home's lines and glass take. The number keeps the top 100 of it, and the lines the rest. */
 export const HERO_H = 184;
 
 /** What the glass is seen to cover. Never the real amount: a picture of the screen holds nothing to undo. */
@@ -54,11 +54,11 @@ const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 
  * hidden. `closed` runs 0 (lines) to 1 (glass) and is the caller's, so the number under
  * it can leave in step. Decoration to a screen reader: the balance is said by its button.
  */
-export function BalanceLines({ width, heights, closed }: { width: number; heights: readonly number[]; closed: SharedValue<number> }) {
+export function BalanceLines({ width, height = HERO_H, heights, closed }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number> }) {
   const p = usePalette();
   const night = useTheme().scheme === 'dark';
   const face = useFont(fontFiles[font.medium], 44);
-  const behind = useMemo(() => behindGlass(width, HERO_H, night, face), [width, night, face]);
+  const behind = useMemo(() => behindGlass(width, height, night, face), [width, height, night, face]);
 
   // New heights grow out of the old ones, from the left. The first ones grow out of the ground.
   const from = useSharedValue<number[]>([...NO_LINES]);
@@ -76,8 +76,8 @@ export function BalanceLines({ width, heights, closed }: { width: number; height
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const still = useMemo(
-    () => ({ size: [width, HERO_H], px: 1 / PixelRatio.get(), spread: 2.6, corner: 28, night: night ? 1 : 0, ink: rgb(p.ink), bar: rgb(p.bar) }),
-    [width, night, p.ink, p.bar],
+    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 2.6, corner: 28, night: night ? 1 : 0, ink: rgb(p.ink), bar: rgb(p.bar) }),
+    [width, height, night, p.ink, p.bar],
   );
   const uniforms = useDerivedValue(() => {
     const a = from.value;
@@ -90,10 +90,10 @@ export function BalanceLines({ width, heights, closed }: { width: number; height
 
   if (!effect || !behind) return null;
   return (
-    <Canvas colorSpace="srgb" highBitDepth style={{ width, height: HERO_H }} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <Canvas colorSpace="srgb" highBitDepth style={{ width, height }} pointerEvents="none" accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <Fill>
         <Shader source={effect} uniforms={uniforms}>
-          <ImageShader image={behind} fit="fill" tx="clamp" ty="clamp" rect={{ x: 0, y: 0, width, height: HERO_H }} />
+          <ImageShader image={behind} fit="fill" tx="clamp" ty="clamp" rect={{ x: 0, y: 0, width, height }} />
         </Shader>
       </Fill>
     </Canvas>

@@ -48,10 +48,14 @@ export type Prefs = {
   autoLock: 'now' | '1m' | '5m';
   /** Where Receive, Add and Send start. */
   defaultNetwork: string;
+  /** What the wallet is called at the top of Home. */
+  walletName: string;
 };
 
+export const WALLET_NAME = 'Wallet';
+
 // Notifications start off: turning them on is what asks the phone.
-const PREFS: Prefs = { faceId: true, hideOnOpen: false, notify: false, autoLock: '1m', defaultNetwork: 'Base' };
+const PREFS: Prefs = { faceId: true, hideOnOpen: false, notify: false, autoLock: '1m', defaultNetwork: 'Base', walletName: WALLET_NAME };
 
 const KEY = 'gloam.session.v1';
 type Saved = { onboarded: boolean; fresh: boolean; backedUp: boolean; face: string | null; prefs: Prefs; faces?: Record<string, string> };

@@ -3,6 +3,8 @@ import { View } from 'react-native';
 
 import { SmallAmount } from '@/components/Amount';
 import { Button } from '@/components/Button';
+import { Icon } from '@/components/Icon';
+import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { useActivity } from '@/activity';
@@ -16,6 +18,7 @@ import { useMoney } from '@/money/MoneyProvider';
 import { PQ_COPY } from '@/money/pq';
 import { SWAPS_ON_PHONE } from '@/money/swap';
 import { tokenLogo } from '@/money/tokenLogo';
+import { kindOf, type Kind } from '@/data/cash';
 import { usePalette } from '@/theme';
 
 type Row = { key: string; symbol: string; name: string; network: string; logo: number | undefined; usd: number; old: boolean };
@@ -63,8 +66,10 @@ function CoinRow({ h, first, sealed }: { h: Row; first: boolean; sealed: boolean
         <Image source={networkNamed(h.network).logo} style={{ position: 'absolute', right: -3, bottom: -3, width: 16, height: 16, borderRadius: 5, borderWidth: 1.5, borderColor: p.bg }} />
       </View>
       <View style={{ flex: 1 }}>
-        <T size={16}>{h.name}</T>
-        <T size={14} tone="soft">
+        <T size={15} weight="medium">
+          {h.name}
+        </T>
+        <T size={13} tone="soft">
           {h.old ? `On ${h.network}, old vault` : `On ${h.network}`}
         </T>
       </View>
@@ -73,29 +78,36 @@ function CoinRow({ h, first, sealed }: { h: Row; first: boolean; sealed: boolean
   );
 }
 
-/** What makes up the private balance, and the way out. */
+/** What makes up one part of the private balance (the cash, or the other coins), and the way out. */
 export function BalanceTray({
+  kind,
   sealed,
   onClose,
   onCashOut,
+  onSend,
   onSwap,
   onProve,
   onMove,
   network,
+  onNetwork,
 }: {
+  /** The part shown. */
+  kind: Kind;
   sealed: boolean;
   onClose: () => void;
   onCashOut: () => void;
+  onSend: () => void;
   onSwap?: () => void;
   onProve?: () => void;
   /** Opens the move to the new vault, offered beside money left in an old vault. */
   onMove?: () => void;
   /** The network Home shows; the tray lists that network's coins, as the balance above it counts them. All when unset. */
   network?: string;
+  /** Opens the choice of one network, or all of them. */
+  onNetwork?: () => void;
 }) {
   const p = usePalette();
-  const all = useRows();
-  const rows = network ? all.filter((r) => r.network === network) : all;
+  const rows = useRows().filter((r) => kindOf(r.symbol) === kind && (!network || r.network === network));
   // Swaps and balance proofs run on the vault networks, never from an account on a chain of its own.
   const vaultNet = !network || !chainNamed(network);
   const current = rows.filter((r) => !r.old);
@@ -104,12 +116,12 @@ export function BalanceTray({
   // Private swaps with real money only (the sample has none), and only while new swaps are switched on (flags PQ_SWAPS).
   const canSwap = MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && vaultNet && Boolean(swapCoins) && Boolean(onSwap);
   return (
-    <Tray title="Private balance" stepKey="balance" onClose={onClose}>
+    <Tray title={kind === 'cash' ? 'Cash' : 'Invest'} stepKey="balance" onClose={onClose}>
       <View style={{ paddingTop: 12 }}>
         <View style={{ marginTop: 6 }}>
           {rows.length === 0 ? (
             <T size={14} tone="soft" style={{ paddingVertical: 14 }}>
-              {network ? `Nothing private on ${network} yet.` : 'Nothing private yet. Add money and it shows here.'}
+              {network ? `No cash on ${network} yet.` : 'No cash yet. Add money and it shows here.'}
             </T>
           ) : null}
           {current.map((h, i) => (
@@ -136,9 +148,27 @@ export function BalanceTray({
             </View>
           ) : null}
         </View>
+        {onNetwork ? (
+          <Press
+            haptic="select"
+            scaleTo={0.985}
+            onPress={onNetwork}
+            accessibilityLabel={`Network, ${network ?? 'All networks'}`}
+            accessibilityHint="Shows one network, or all of them"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, borderTopWidth: 1, borderTopColor: p.line }}>
+            <T size={14} tone="soft" style={{ flex: 1 }}>
+              Network
+            </T>
+            <T size={14} weight="medium">
+              {network ?? 'All networks'}
+            </T>
+            <Icon name="chevron" size={16} color={p.textSoft} />
+          </Press>
+        ) : null}
         <View style={{ marginTop: 10, flexDirection: 'row', gap: 10 }}>
           {rows.length > 0 && canSwap ? <Button label="Swap" kind="secondary" icon="exchange" flex onPress={onSwap!} /> : null}
-          {rows.length > 0 ? <Button label="Cash out" kind="secondary" flex={canSwap} onPress={onCashOut} /> : null}
+          {rows.length > 0 ? <Button label="Cash out" kind="secondary" flex onPress={onCashOut} /> : null}
+          {rows.length > 0 ? <Button label="Send" flex onPress={onSend} /> : null}
         </View>
         {rows.length > 0 && MONEY_LIVE && WEB_TOOLS && vaultNet && proveFunds && onProve ? (
           <View style={{ marginTop: 4 }}>

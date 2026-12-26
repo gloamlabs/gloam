@@ -19,6 +19,7 @@ export function BalanceHero({
   value,
   sealed,
   heights,
+  height = HERO_H,
   instead,
   onSeal,
 }: {
@@ -26,6 +27,7 @@ export function BalanceHero({
   value: number | null;
   sealed: boolean;
   heights: readonly number[];
+  height?: number;
   instead?: ReactNode;
   onSeal: (sealed: boolean) => void;
 }) {
@@ -53,7 +55,7 @@ export function BalanceHero({
         accessible={value !== null}
         accessibilityLabel={value === null ? undefined : `${title}, ${spokenAmount(value, sealed)}`}
         accessibilityHint={sealed ? 'Shows your amounts' : 'Hides your amounts'}
-        style={{ height: HERO_H, marginTop: 6 }}>
+        style={{ height, marginTop: 6 }}>
         <View style={{ position: 'absolute', left: 0, right: 0, top: 4, minHeight: 52, justifyContent: 'center' }}>
           {value === null ? (
             instead
@@ -63,7 +65,7 @@ export function BalanceHero({
             </Animated.View>
           )}
         </View>
-        <BalanceLines width={width} heights={heights} closed={closed} />
+        <BalanceLines width={width} height={height} heights={heights} closed={closed} />
       </Press>
     </View>
   );

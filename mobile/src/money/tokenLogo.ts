@@ -10,6 +10,12 @@ const OWN: Record<string, number> = {
   CLOAK: require('../../assets/tokens/cloak.png'),
   PYUSD: require('../../assets/tokens/pyusd.png'),
   pathUSD: require('../../assets/tokens/pathusd.png'),
+  // A network's own coin wears the network's logo.
+  ETH: require('../../assets/chains/ethereum.png'),
+  BNB: require('../../assets/chains/bnb.png'),
+  HYPE: require('../../assets/chains/hyperevm.png'),
+  SOL: require('../../assets/chains/solana.png'),
+  ZEC: require('../../assets/chains/zcash.png'),
 };
 
 export function tokenLogo(symbol: string): number | undefined {

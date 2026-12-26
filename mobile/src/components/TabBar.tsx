@@ -108,13 +108,17 @@ export function TabBar({ at }: { at?: Place }) {
 
   const foot = barBottom(insets.bottom);
   const rise = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 24 }] }));
+  const gone = useAnimatedStyle(() => ({ opacity: shown.value }));
   const veil = useAnimatedStyle(() => ({ opacity: grown.value * 0.78 }));
 
   if (!onTab) return null;
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityViewIsModal={menu} onAccessibilityEscape={menu ? () => setMenu(false) : undefined}>
-      <Fade height={foot + PLUS + 48} />
+      {/* It leaves with the buttons: this stands above the sheets, and would wash out their last rows. */}
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, gone]}>
+        <Fade height={foot + PLUS + 32} />
+      </Animated.View>
       <Animated.View pointerEvents={show ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, rise]}>
         <View
           accessibilityRole="tablist"
