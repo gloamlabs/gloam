@@ -129,7 +129,7 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: barSpace, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
         <View style={{ flexDirection: 'row', marginTop: 14 }}>
           <Press haptic="select" onPress={() => setOpen('face')} accessibilityLabel="Change your face">
-            <Avatar name={who.seed} size={88} source={s.avatar ?? undefined} />
+            <Avatar name={nameless ? s.prefs.walletName : who.seed} size={88} source={s.avatar ?? undefined} />
             <View style={{ position: 'absolute', right: -2, bottom: -2, width: 30, height: 30, borderRadius: 15, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
               <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="exchange" size={14} color={p.onInk} />
