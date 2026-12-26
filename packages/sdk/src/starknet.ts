@@ -14,8 +14,8 @@
  * a cash out shows where it went and how much. The pool's auditor key can read
  * what an account does (it cannot spend), and the prover sees what it proves.
  *
- * Not open yet: Gloam's Starknet routes are behind a switch until Starknet
- * opens on Gloam, and refuse until then (StarknetOffError). Proofs come from a
+ * Gloam's Starknet routes are behind a switch, and refuse while it is off
+ * (StarknetOffError). Proofs come from a
  * small daily quota (StarknetBusyError, code "quota", when it is used).
  *
  * Needs `starknet` (starknet.js 10.5) and `@starkware-libs/starknet-privacy-sdk`
@@ -96,7 +96,7 @@ export class StarknetError extends Error {
   }
 }
 
-/** Starknet is not open on Gloam (its routes refuse), or the relay sends no moves yet. Nothing was sent. */
+/** Starknet is switched off on that Gloam server (its routes refuse), or its relay sends no moves. Nothing was sent. */
 export class StarknetOffError extends StarknetError {
   override name = "StarknetOffError";
 }
@@ -160,10 +160,10 @@ function relayRefusal(status: number, code: string, message: string): StarknetEr
 }
 
 const OFF_MESSAGE: Record<string, string> = {
-  off: "Starknet is not open on Gloam yet. Nothing was sent.",
-  relay_off: "Gloam's Starknet relay isn't set up yet. Nothing was sent.",
-  fee_unset: "Adding, paying and cashing out on Starknet aren't open yet. Nothing was sent.",
-  moves_off: "Adding, paying and cashing out on Starknet aren't open yet. Nothing was sent.",
+  off: "Starknet is switched off on this Gloam server. Nothing was sent.",
+  relay_off: "Gloam's Starknet relay is off on this server. Nothing was sent.",
+  fee_unset: "Adding, paying and cashing out on Starknet are switched off right now. Nothing was sent.",
+  moves_off: "Adding, paying and cashing out on Starknet are switched off right now. Nothing was sent.",
 };
 
 /**

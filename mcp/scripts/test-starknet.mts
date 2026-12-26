@@ -5,7 +5,7 @@
  *  - the tools are registered with their schemas, and their text says the
  *    first payment shows the payee's account, names the auditor key and the
  *    prover, and never claims more
- *  - gloam_info and gloam_privacy_status list Starknet as not open yet
+ *  - gloam_info and gloam_privacy_status list Starknet as live, without claiming it is closed
  *  - the agent's Starknet account comes from GLOAM_AGENT_PRIVATE_KEY: the same
  *    account the SDK (and so the app) opens for that wallet; no answer carries the key
  *  - while Starknet is off every tool says "not_open" and nothing is built,
@@ -111,7 +111,7 @@ test("the Starknet tools are registered with their schemas and honest descriptio
   assert.match(pay.description!, /Over a channel already open it shows neither side nor the amount/);
   assert.match(tools.find((t) => t.name === "gloam_starknet_add")!.description!, /PUBLIC on chain: the account and the amount/);
   assert.match(cash.description!, /PUBLIC on chain: the destination and the amount/);
-  assert.match(tools.find((t) => t.name === "gloam_starknet_info")!.description!, /not open on Gloam yet/);
+  assert.doesNotMatch(tools.find((t) => t.name === "gloam_starknet_info")!.description!, /not open/i);
   assert.match(starknet.STARKNET_AGENT_PRIVACY, /auditor key/);
   assert.match(starknet.STARKNET_AGENT_PRIVACY, /Starkscan's prover/);
   const all = JSON.stringify(tools) + starknet.STARKNET_AGENT_PRIVACY;
@@ -119,7 +119,7 @@ test("the Starknet tools are registered with their schemas and honest descriptio
   assert.ok(!/—|happy to/i.test(all), "no em dashes or banned phrases");
 });
 
-test("gloam_info and the privacy status list Starknet as not open yet", async () => {
+test("gloam_info and the privacy status list Starknet as live", async () => {
   const server = createGloamServer({ env: baseEnv() });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "0" });
@@ -129,13 +129,12 @@ test("gloam_info and the privacy status list Starknet as not open yet", async ()
   const info = JSON.parse(((await client.callTool({ name: "gloam_info", arguments: {} })).content as { text: string }[])[0]!.text);
   const sn = info.networks.find((n: { key: string }) => n.key === "starknet-mainnet");
   assert.ok(sn, "starknet-mainnet in the network list");
-  assert.match(sn.network, /Not open on Gloam yet/);
-  assert.match(sn.status, /not open on Gloam yet/);
+  assert.doesNotMatch(JSON.stringify(sn), /not open/i);
   assert.match(sn.privacy, /first payment to someone shows their private account/);
-  assert.match(info.starknet, /not open on Gloam yet/);
+  assert.match(info.starknet, /^Starknet is live/);
   assert.ok(info.tools.some((t: string) => t.startsWith("gloam_starknet_pay")));
   const status = JSON.parse(((await client.callTool({ name: "gloam_privacy_status", arguments: {} })).content as { text: string }[])[0]!.text);
-  assert.match(status.starknet, /not open on Gloam yet/);
+  assert.doesNotMatch(status.starknet, /not open/i);
   assert.match(status.starknet, /auditor key/);
 });
 
@@ -165,13 +164,13 @@ test("Starknet off: every tool says not_open, and nothing is built or logged", a
   const sdk = fakeSdk(calls, {
     starknetRelayStatus: (async () => ({ ...relayOn(), on: false, moves: "off" as const })) as Sdk["starknetRelayStatus"],
     registerStarknetAccount: (async () => {
-      throw new real.StarknetOffError("off", "Starknet is not open on Gloam yet. Nothing was sent.");
+      throw new real.StarknetOffError("off", "Starknet is switched off on this Gloam server. Nothing was sent.");
     }) as Sdk["registerStarknetAccount"],
   });
   const { call } = await connect(env, sdk);
   const info = await call("gloam_starknet_info");
   assert.equal(info.status, "not_open");
-  assert.match(info.note, /not open on Gloam yet/);
+  assert.match(info.note, /switched off on this Gloam server/);
   for (const [tool, args] of [
     ["gloam_starknet_add", { amount: "1" }],
     ["gloam_starknet_pay", { to: PAYEE, amount: "1" }],
@@ -180,7 +179,7 @@ test("Starknet off: every tool says not_open, and nothing is built or logged", a
   ] as const) {
     const r = await call(tool, args);
     assert.equal(r.status, "not_open", tool);
-    assert.match(r.error, /not open on Gloam yet/, tool);
+    assert.match(r.error, /switched off on this Gloam server/, tool);
   }
   assert.equal(calls.length, 0);
   let logged = "";

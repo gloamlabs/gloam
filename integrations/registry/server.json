@@ -27,7 +27,7 @@
       "environmentVariables": [
         {
           "name": "GLOAM_NETWORK",
-          "description": "Default network for tools: tempo-mainnet, robinhood-mainnet, base-mainnet, ethereum-mainnet, elysium-mainnet or bnb-mainnet (mainnet; Solana has its own gloam_solana_* tools, and Starknet its gloam_starknet_* tools, not open on Gloam yet); tempo, robinhood, base or ethereum (testnet; elysium for Elysium testnet once its pool is in; robinhood is the default when unset).",
+          "description": "Default network for tools: tempo-mainnet, robinhood-mainnet, base-mainnet, ethereum-mainnet, elysium-mainnet or bnb-mainnet (mainnet; Solana has its own gloam_solana_* tools, and Starknet its gloam_starknet_* tools); tempo, robinhood, base or ethereum (testnet; elysium for Elysium testnet once its pool is in; robinhood is the default when unset).",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
@@ -48,7 +48,7 @@
         },
         {
           "name": "GLOAM_STARKNET_ACCOUNT_INDEX",
-          "description": "Which private Starknet account GLOAM_AGENT_PRIVATE_KEY opens for the gloam_starknet_* tools (default 0): the same account the Gloam app opens for that wallet. Starknet is not open on Gloam yet.",
+          "description": "Which private Starknet account GLOAM_AGENT_PRIVATE_KEY opens for the gloam_starknet_* tools (default 0): the same account the Gloam app opens for that wallet.",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
