@@ -197,6 +197,7 @@ import {
   requoteStillFine,
   type CrossChainQuote,
 } from "@/lib/cashOutCrossChain";
+import { NEAR_CASH_OUT_LINE, NEAR_HIDE_WALLET_LINE } from "@/lib/nearIntents";
 import { checkSweep, sweepVerdict, type SweepCheck, type SweepReader } from "@/lib/sweepCheck";
 import { EMBEDDED_CONNECTOR_ID, EMBEDDED_WALLETS, SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { embeddedAvailability, onEmbeddedAvailability } from "@/lib/turnkeyBridge";
@@ -1340,8 +1341,8 @@ export function MoveView() {
     poolForCashOut != null &&
     poolForCashOut < cashOutAmount;
 
-  // Cash out to another chain (lib/cashOutCrossChain): offered for the stablecoins Relay
-  // takes from this chain. Now and all at once only; picking it turns off later and pieces.
+  // Cash out to another chain (lib/cashOutCrossChain): offered for the stablecoins Relay, or
+  // NEAR Intents while its flag is on, takes from this chain. Now and all at once only; picking it turns off later and pieces.
   const xDestinations = mode === "cashout" && selected && !demoMode ? crossChainDestinations(network.chainId, selected.asset) : [];
   const xDestination = xDestinations.find((d) => d.id === xDestId) ?? null;
   const xActive = xDestination != null;
@@ -1359,11 +1360,11 @@ export function MoveView() {
     xQuote.amountIn === xNet.toString() &&
     address != null &&
     xQuote.refundTo.toLowerCase() === address.toLowerCase() &&
-    (xDestination.kind === "svm" || (cashOutTo != null && xQuote.recipient.toLowerCase() === cashOutTo.toLowerCase()))
+    (xDestination.kind !== "evm" || (cashOutTo != null && xQuote.recipient.toLowerCase() === cashOutTo.toLowerCase()))
       ? xQuote
       : null;
-  /** The person's address on the other chain: the To address for an EVM chain, typed in for Solana (in the quote). */
-  const xRecipient = xDestination?.kind === "svm" ? (xPrice?.recipient ?? null) : cashOutTo;
+  /** The person's address on the other chain: the To address for an EVM chain, typed in for Solana, Zcash and the rest (in the quote). */
+  const xRecipient = xDestination && xDestination.kind !== "evm" ? (xPrice?.recipient ?? null) : cashOutTo;
 
   // Cash out privately (lib/cashOutPrivately): 2 to 4 round pieces, none
   // matching money that came in, each through cash out later. Offered for a
@@ -4188,7 +4189,7 @@ export function MoveView() {
                     />
                   )}
 
-                  {xDestination?.kind !== "svm" && (
+                  {(!xDestination || xDestination.kind === "evm") && (
                   <div>
                     <p id="cashout-to" className="text-[13px] text-mute">{xDestination ? `To, on ${xDestination.chain}` : "To"}</p>
                     <div role="radiogroup" aria-labelledby="cashout-to" className="mt-2 grid grid-cols-2 gap-2">
@@ -4290,6 +4291,7 @@ export function MoveView() {
 
                   {xDestination && selected && (
                     <CrossChainQuoteCard
+                      key={xDestination.id}
                       networkKey={network.key}
                       chainId={network.chainId}
                       asset={selected.asset}
@@ -4320,6 +4322,7 @@ export function MoveView() {
                           setRelayOn(v);
                           setRelayPreferred(v);
                         },
+                        line: xDestination?.via === "near" ? NEAR_HIDE_WALLET_LINE : undefined,
                       }}
                       disabled={working}
                     >
@@ -4455,8 +4458,11 @@ export function MoveView() {
                       />
                     </div>
                   )}
-                  {connectedOk && !privateOn && (
+                  {connectedOk && !privateOn && xDestination?.via !== "near" && (
                     <p className="-mt-1 text-center text-[12.5px] text-mute">{CASH_OUT_LINE}</p>
+                  )}
+                  {connectedOk && xDestination?.via === "near" && (
+                    <p className="-mt-1 text-center text-[12.5px] text-mute">{NEAR_CASH_OUT_LINE}</p>
                   )}
                   {planActive && connectedOk && (
                     <div className="-mt-1 text-center">

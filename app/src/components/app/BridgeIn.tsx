@@ -57,6 +57,7 @@ import { SealedField } from "@/components/ui/SealedField";
 import { Select } from "@/components/ui/Select";
 import { useModalFocus } from "@/hooks/useModalFocus";
 import { useProverWarm } from "@/hooks/useProverWarm";
+import { NearBridgeIn } from "./NearBridgeIn";
 import { useNetwork } from "./NetworkProvider";
 import { useAccountScope } from "./AccountScope";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
@@ -227,9 +228,13 @@ export function BridgeInCard({
           ? "From your own wallet it can land straight in your private balance."
           : `It lands in your wallet on ${dest.chain}, then you add it here privately.`}
       </p>
-      <button type="button" disabled={!recipient} onClick={() => setOpen(true)} className="btn btn-ghost btn-sm mt-4">
-        {recipient ? "Bring money over" : `${SIGN_IN_WORDS} first`}
-      </button>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" disabled={!recipient} onClick={() => setOpen(true)} className="btn btn-ghost btn-sm">
+          {recipient ? "Bring money over" : `${SIGN_IN_WORDS} first`}
+        </button>
+        {/* The second route, through NEAR Intents, where its flag is on and it reaches this chain. */}
+        {recipient && <NearBridgeIn recipient={recipient} onArrived={onArrived} />}
+      </div>
       {recipient && (
         <BridgeSheet
           open={open}

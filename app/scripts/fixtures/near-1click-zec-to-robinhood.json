@@ -1,0 +1,58 @@
+{
+  "asked": {
+    "dry": false,
+    "swapType": "EXACT_INPUT",
+    "slippageTolerance": 100,
+    "originAsset": "nep141:zec.omft.near",
+    "depositType": "ORIGIN_CHAIN",
+    "destinationAsset": "nep141:hood-0x5fc5360d0400a0fd4f2af552add042d716f1d168.omft.near",
+    "amount": "14000000",
+    "recipient": "0x1111111111111111111111111111111111111111",
+    "recipientType": "DESTINATION_CHAIN",
+    "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+    "refundType": "ORIGIN_CHAIN",
+    "deadline": "2026-12-24T00:01:18.759Z",
+    "quoteWaitingTimeMs": 3000,
+    "depositMode": "SIMPLE"
+  },
+  "answer": {
+    "quote": {
+      "amountIn": "14000000",
+      "amountInFormatted": "0.14",
+      "amountInUsd": "100.133600000000",
+      "minAmountIn": "14000000",
+      "amountOut": "99827557",
+      "amountOutFormatted": "99.827557",
+      "amountOutUsd": "99.824362518176",
+      "minAmountOut": "98829281",
+      "timeEstimate": 456,
+      "refundFee": "32000",
+      "withdrawFee": "75000",
+      "deadline": "2026-12-27T00:01:18.759Z",
+      "timeWhenInactive": "2026-12-27T00:01:18.759Z",
+      "depositAddress": "t1bv1gPD6FMvAwfKyV1Cmrqz5XgRgwo8ACH"
+    },
+    "quoteRequest": {
+      "dry": false,
+      "depositMode": "SIMPLE",
+      "swapType": "EXACT_INPUT",
+      "slippageTolerance": 100,
+      "originAsset": "nep141:zec.omft.near",
+      "depositType": "ORIGIN_CHAIN",
+      "destinationAsset": "nep141:hood-0x5fc5360d0400a0fd4f2af552add042d716f1d168.omft.near",
+      "amount": "14000000",
+      "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+      "refundType": "ORIGIN_CHAIN",
+      "recipient": "0x1111111111111111111111111111111111111111",
+      "recipientType": "DESTINATION_CHAIN",
+      "deadline": "2026-12-24T00:01:18.759Z",
+      "confidentiality": "public",
+      "quoteWaitingTimeMs": 3000,
+      "insured": false,
+      "appFees": []
+    },
+    "signature": "ed25519:2p29QnFXK76P9UQbgi8RL7g7Q96aW9CC2ajmcbJvCpWZDvEhBbs1VEEmYqr4c2SKhhRAMBijJP6jj6mAg1xjY8y1",
+    "timestamp": "2026-12-23T22:01:19.301Z",
+    "correlationId": "8947663c-eaa6-45e9-b641-4f70e113869d"
+  }
+}

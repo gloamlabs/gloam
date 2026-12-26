@@ -1,0 +1,102 @@
+[
+  {
+    "assetId": "nep141:wrap.near",
+    "decimals": 24,
+    "blockchain": "near",
+    "symbol": "wNEAR",
+    "contractAddress": "wrap.near"
+  },
+  {
+    "assetId": "nep141:17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1",
+    "decimals": 6,
+    "blockchain": "near",
+    "symbol": "USDC",
+    "contractAddress": "17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1"
+  },
+  {
+    "assetId": "nep141:zec.omft.near",
+    "decimals": 8,
+    "blockchain": "zec",
+    "symbol": "ZEC"
+  },
+  {
+    "assetId": "nep141:eth-0xdac17f958d2ee523a2206206994597c13d831ec7.omft.near",
+    "decimals": 6,
+    "blockchain": "eth",
+    "symbol": "USDT",
+    "contractAddress": "0xdac17f958d2ee523a2206206994597c13d831ec7"
+  },
+  {
+    "assetId": "nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near",
+    "decimals": 6,
+    "blockchain": "eth",
+    "symbol": "USDC",
+    "contractAddress": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+  },
+  {
+    "assetId": "nep141:btc.omft.near",
+    "decimals": 8,
+    "blockchain": "btc",
+    "symbol": "BTC"
+  },
+  {
+    "assetId": "nep141:sol.omft.near",
+    "decimals": 9,
+    "blockchain": "sol",
+    "symbol": "SOL"
+  },
+  {
+    "assetId": "nep141:doge.omft.near",
+    "decimals": 8,
+    "blockchain": "doge",
+    "symbol": "DOGE"
+  },
+  {
+    "assetId": "nep141:ltc.omft.near",
+    "decimals": 8,
+    "blockchain": "ltc",
+    "symbol": "LTC"
+  },
+  {
+    "assetId": "nep141:hood-0x5fc5360d0400a0fd4f2af552add042d716f1d168.omft.near",
+    "decimals": 6,
+    "blockchain": "hood",
+    "symbol": "USDG",
+    "contractAddress": "0x5fc5360d0400a0fd4f2af552add042d716f1d168"
+  },
+  {
+    "assetId": "nep141:tron-d28a265909efecdcee7c5028585214ea0b96f015.omft.near",
+    "decimals": 6,
+    "blockchain": "tron",
+    "symbol": "USDT",
+    "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+  },
+  {
+    "assetId": "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+    "decimals": 6,
+    "blockchain": "base",
+    "symbol": "USDC",
+    "contractAddress": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+  },
+  {
+    "assetId": "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near",
+    "decimals": 6,
+    "blockchain": "sol",
+    "symbol": "USDC",
+    "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+  },
+  {
+    "assetId": "nep141:bnb-0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d.omdep.near",
+    "decimals": 18,
+    "blockchain": "bsc",
+    "symbol": "USDC",
+    "contractAddress": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"
+  },
+  {
+    "assetId": "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near",
+    "decimals": 18,
+    "blockchain": "bsc",
+    "symbol": "USDT",
+    "contractAddress": "0x55d398326f99059ff775485246999027b3197955"
+  }
+]

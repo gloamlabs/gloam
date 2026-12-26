@@ -1,7 +1,8 @@
 /**
  * Server-side screening for /api/screen, the relay, and the bridge and
  * cash-out routes. Every server path that screens a public address goes
- * through screenAddresses (0x addresses), screenOtherChainAddresses (Solana) or
+ * through screenAddresses (0x addresses), screenOtherChainAddresses (Solana),
+ * screenCoinAddress (Bitcoin, Zcash, Litecoin, Dogecoin, Tron, NEAR) or
  * screenStellarAddress (Stellar).
  *
  * 0x addresses, always: the vendored OFAC snapshot (lib/screening.ts), then
@@ -25,11 +26,13 @@ import type { Address } from "viem";
 import { anyListedByOracle, chainalysisOracleEnabled } from "./sanctionsOracle";
 import { anySanctioned, normalizeAddress, type ScreenOptions, type ScreenResult } from "./screening";
 import { screenTip403, tip403Applies } from "./tip403Server";
+import ofacCoins from "./ofacCoins.json";
 import ofacSolana from "./solanaRings/ofacSolana.json";
 
 export { chainalysisOracleEnabled };
 
 const OFAC_SOLANA: ReadonlySet<string> = new Set(ofacSolana.addresses);
+const OFAC_COINS: ReadonlySet<string> = new Set(ofacCoins.addresses);
 
 const CHAINALYSIS_URL = "https://public.chainalysis.com/api/v1/address/";
 const CACHE_MS = 60 * 60_000;
@@ -110,4 +113,16 @@ export async function screenOtherChainAddresses(addresses: readonly string[]): P
  */
 export async function screenStellarAddress(address: string): Promise<boolean> {
   return /^G[A-Z2-7]{55}$/.test(address) && !(await chainalysisHit(address));
+}
+
+/**
+ * Screen one address on a chain NEAR Intents pays or refunds on (lib/nearIntents): OFAC's Bitcoin,
+ * Zcash, Litecoin and Tron entries (vendored in ofacCoins.json), its Solana ones, and for a 0x NEAR
+ * account the full 0x screen; then the Chainalysis sanctions API when it is set up. OFAC lists no
+ * Dogecoin or NEAR addresses, so those have the API alone. True when it isn't flagged.
+ */
+export async function screenCoinAddress(address: string): Promise<boolean> {
+  if (OFAC_COINS.has(address) || OFAC_SOLANA.has(address)) return false;
+  if (normalizeAddress(address)) return (await screenAddresses([address])).allowed;
+  return !(await chainalysisHit(address));
 }
