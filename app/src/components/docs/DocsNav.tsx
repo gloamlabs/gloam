@@ -5,6 +5,7 @@ import { IntentLink } from "@/components/IntentLink";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { FRESH_WALLET_ENABLED } from "@/lib/freshWalletFlag";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 
 /**
  * The docs map: sidebar groups, top tabs, and the helpers that decide what is
@@ -59,6 +60,8 @@ export const DOCS_NAV: DocNavGroup[] = [
       { href: "/docs/chain", label: "Networks" },
       // only while Starknet is on (lib/starknetPrivacy/config); the page answers 404 otherwise
       ...(STARKNET_ENABLED ? [{ href: "/docs/starknet", label: "Starknet" }] : []),
+      // the same for Stellar (lib/stellarLive)
+      ...(STELLAR_LIVE ? [{ href: "/docs/stellar", label: "Stellar" }] : []),
       { href: "/docs/data", label: "Prices & oracles" },
     ],
   },

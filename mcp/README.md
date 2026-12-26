@@ -116,7 +116,7 @@ The server reads its environment, then `~/.gloam/agent.env` (or the file in `GLO
 | `gloam_solana_pay` | execute | **Real private payment** to another Gloam private account on Solana. Hides the asset and the amount, not the two accounts. Limits tool `pay` |
 | `gloam_solana_cash_out` | execute | **Real cash out** to any Solana address (default: the agent's own wallet). Public: destination, asset and amount. Limits tool `pay` |
 | `gloam_solana_tx_status` | read | Landed, failed, dropped (safe to resend) or pending for a Solana send |
-| `gloam_starknet_info` | read | Gloam on Starknet (not open yet): USDC, what it hides and shows, the auditor key and the prover, the relay and its fee, this agent's private Starknet account (see [Starknet](#starknet-not-open-yet)) |
+| `gloam_starknet_info` | read | Gloam on Starknet: USDC, what it hides and shows, the auditor key and the prover, the relay and its fee, this agent's private Starknet account (see [Starknet](#starknet)) |
 | `gloam_starknet_balance` | read | The private USDC balance on Starknet, what waits at the account's address, and whether the account is open |
 | `gloam_starknet_register` | execute | Put the private Starknet account on chain and open it, once. Gloam's relay pays; nothing is spent. Shows the account |
 | `gloam_starknet_add` | execute | **Real add** of USDC that sits at the account's address. Public: the account and the amount. Limits tool `shield` |
@@ -159,9 +159,9 @@ GLOAM_LIMIT_MAX_PER_DAY=25
 GLOAM_LIMIT_RECIPIENTS=any
 ```
 
-## Starknet (not open yet)
+## Starknet
 
-From 0.12.0 the server has Gloam on Starknet mainnet, through Starknet's own privacy pool (STRK20), with the `gloam_starknet_*` tools above. **Starknet is not open on Gloam yet:** until it opens, Gloam's Starknet routes refuse, and every tool that would touch them answers `"status": "not_open"` without sending, reserving or logging anything.
+From 0.12.0 the server has Gloam on Starknet mainnet, through Starknet's own privacy pool (STRK20), with the `gloam_starknet_*` tools above. Starknet is live on Gloam. If its routes are ever switched off, every tool that would touch them answers `"status": "not_open"` without sending, reserving or logging anything.
 
 **What it hides, plainly:** over a channel that is already open, a payment hides who paid, who was paid and the amount. The first payment to someone opens a channel to them, which shows their private account (never who paid or how much). Adding money shows the account and the amount; a cash out shows the destination and the amount, never which private account it came from. The pool has a mandatory auditor key: registering stores the account's viewing key encrypted to it, so its holder can read the account's private activity for authorized inspection; it cannot spend. Proofs are made by Starkscan's prover, which sees what it proves.
 

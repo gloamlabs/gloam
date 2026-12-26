@@ -16,6 +16,8 @@ import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { AppLink } from "@/components/AppLink";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED, starknetConfig } from "@/lib/starknetPrivacy/config";
+import { STELLAR_PRIVACY_NOTE, STELLAR_TEAM_MAX, stellarAsset } from "@gloamtrade/sdk";
+import { STELLAR_LIVE, STELLAR_VAULT } from "@/lib/stellarLive";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
 export const metadata: Metadata = {
@@ -194,6 +196,8 @@ export default function DocsNetworksPage() {
         ...(SOLANA_RINGS_ENABLED ? [{ label: SOLANA_NAME, value: "Privacy Rings" }] : []),
         // Starknet runs through Starknet's own privacy pool, not the vault (lib/starknetPrivacy/config)
         ...(STARKNET_ENABLED ? [{ label: STARKNET_DOCS_NAME, value: "Privacy pool" }] : []),
+        // Stellar names its networks by a passphrase, not a number (lib/stellarLive)
+        ...(STELLAR_LIVE ? [{ label: "Stellar", value: "Gloam's vault" }] : []),
         { label: "Testnets", value: ELYSIUM_TESTNET ? "46630 · 42431 · 84532 · 11155111 · 99801" : "46630 · 42431 · 84532 · 11155111" },
         { label: "Gas", value: `ETH; stablecoins on Tempo${ELYSIUM ? "; HYPE on Elysium" : ""}${BNB ? "; BNB on BNB Chain" : ""}${ARC ? "; USDC on Arc" : ""}` },
       ]}
@@ -223,6 +227,11 @@ export default function DocsNetworksPage() {
           {STARKNET_DOCS_NAME} {SOLANA_RINGS_ENABLED ? "is another" : "is the exception"}: Gloam runs there through
           Starknet&apos;s own privacy pool, not this vault. See{" "}
           <a href="#starknet">{STARKNET_DOCS_NAME}</a>.
+        </p>
+      )}
+      {STELLAR_LIVE && (
+        <p>
+          On Stellar, Gloam runs its own vault too, written for Soroban. See <a href="#stellar">Stellar</a>.
         </p>
       )}
 
@@ -1436,6 +1445,8 @@ export default function DocsNetworksPage() {
 
       {STARKNET_ENABLED && <StarknetSection />}
 
+      {STELLAR_VAULT && <StellarSection vault={STELLAR_VAULT.contract} />}
+
       <h2>Switching networks in the app</h2>
       <p>
         The network selector in the app header lists every Gloam network and
@@ -1474,6 +1485,40 @@ export default function DocsNetworksPage() {
         and what is still ahead.
       </p>
     </DocsLayout>
+  );
+}
+
+/** Gloam on Stellar: its vault, asset and what shows, only while its mainnet is on (lib/stellarLive). */
+function StellarSection({ vault }: { vault: string }) {
+  return (
+    <>
+      <h2 id="stellar">Stellar</h2>
+      <p>
+        Gloam&apos;s own vault, a Soroban contract that checks hash-based proofs made on your device.{" "}
+        {STELLAR_PRIVACY_NOTE}
+      </p>
+      <ul>
+        <li>
+          <strong>Vault</strong>, <code>{vault}</code>
+        </li>
+        <li>
+          <strong>USDC</strong>, <code>{stellarAsset("USDC")?.address}</code>
+        </li>
+        <li>
+          <strong>Fees</strong>, private payments and payroll are free and Gloam&apos;s relay pays the network fee. A
+          cash out costs {CASH_OUT_FEE_PERCENT}.
+        </li>
+        <li>
+          <strong>Payroll</strong>, up to {STELLAR_TEAM_MAX} people in one transaction, all paid or none.
+        </li>
+        <li>
+          <strong>Not on Stellar</strong>, private swaps.
+        </li>
+        <li>
+          <strong>More</strong>, <Link href="/docs/stellar">Stellar in full</Link>
+        </li>
+      </ul>
+    </>
   );
 }
 

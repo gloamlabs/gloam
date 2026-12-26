@@ -30,6 +30,7 @@ import { COINGECKO_MARKED, hasCoingeckoMarks, useCoingeckoMarks } from "@/hooks/
 import { useOpenGated } from "@/hooks/useOpenGatedTokens";
 import { useWalletElsewhere } from "@/hooks/useWalletElsewhere";
 import { homeNudge, nothingToAdd, offerHref, publicMoneyLine } from "@/lib/firstDeposit";
+import { openingVault } from "@/lib/vaultOpening";
 import { AskToBePaid, MoneyElsewhere } from "./FirstDeposit";
 import { useUnifiedBalance } from "@/hooks/useUnifiedBalance";
 import {
@@ -835,7 +836,15 @@ export function PortfolioView() {
       </section>
 
       {/* Nothing to add here, and money on another network: one tap goes there. */}
-      {nudge === "offer" && elsewhere && <MoneyElsewhere offer={elsewhere} onTake={(o) => router.push(offerHref(o))} />}
+      {nudge === "offer" && elsewhere && (
+        <MoneyElsewhere
+          offer={elsewhere}
+          onTake={(o) => {
+            openingVault(offerHref(o));
+            router.push(offerHref(o));
+          }}
+        />
+      )}
 
       {attention && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[14px] border border-line bg-panel px-5 py-2 sm:px-6">

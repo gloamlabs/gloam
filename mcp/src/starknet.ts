@@ -2,9 +2,9 @@
  * Gloam on Starknet for agents: the gloam_starknet_* tools.
  *
  * Starknet runs on Starknet's own privacy pool (STRK20), through
- * @gloamtrade/sdk/starknet and Gloam's routes. NOT OPEN YET: until Starknet
- * opens on Gloam its routes refuse, and every tool that touches them says so
- * (status "not_open") without sending anything.
+ * @gloamtrade/sdk/starknet and Gloam's routes. While those are off on a Gloam
+ * server, every tool that touches them says so (status "not_open") without
+ * sending anything.
  *
  * What it hides, said plainly in every answer: over a channel that is already
  * open, who paid, who was paid and the amount. The first payment to someone
@@ -62,7 +62,7 @@ export const STARKNET_TOOLS = [
 export const STARKNET_AGENT_PRIVACY = `${STARKNET_PRIVACY_NOTE} Registering stores the account's viewing key encrypted to the pool's auditor key, for authorized inspection; it cannot spend.`;
 
 /** What every Starknet answer says while Gloam's Starknet routes are off. */
-export const STARKNET_NOT_OPEN = "Starknet is not open on Gloam yet: its routes refuse until it opens. Nothing was sent.";
+export const STARKNET_NOT_OPEN = "Starknet is switched off on this Gloam server right now, so its routes refuse. Nothing was sent.";
 
 /** Private account index from GLOAM_STARKNET_ACCOUNT_INDEX (default 0). */
 export function starknetAccountIndex(env: Env = process.env): number {
@@ -191,7 +191,7 @@ export function registerStarknetTools(server: McpServer, ctx: StarknetToolContex
     {
       title: "Gloam on Starknet",
       description:
-        "Gloam on Starknet (Starknet's privacy pool, STRK20; not open on Gloam yet): the asset (USDC), what a payment hides there (over an open channel both sides and the amount; the first payment to someone shows their private account; adds show the account and amount; cash outs show the destination and amount), the pool's auditor key and Starkscan's prover, whether Gloam's relay is on and its fee, and this agent's private Starknet account if GLOAM_AGENT_PRIVATE_KEY is set. Read only.",
+        "Gloam on Starknet (Starknet's privacy pool, STRK20): the asset (USDC), what a payment hides there (over an open channel both sides and the amount; the first payment to someone shows their private account; adds show the account and amount; cash outs show the destination and amount), the pool's auditor key and Starkscan's prover, whether Gloam's relay is on and its fee, and this agent's private Starknet account if GLOAM_AGENT_PRIVATE_KEY is set. Read only.",
     },
     async () => {
       const info = starknetNetworkInfo();

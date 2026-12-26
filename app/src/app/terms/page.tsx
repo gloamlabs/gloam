@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { vaultNetworkNames } from "@/lib/stellarLive";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
@@ -47,7 +47,7 @@ export default function TermsPage() {
       <h2>2. Experimental software</h2>
       <p>
         Gloam is early-stage software for interacting with blockchain
-        networks, including {liveMainnetNames()}. Features
+        networks, including {vaultNetworkNames()}. Features
         such as private balances, private payments, payroll, proofs and
         private swaps may be incomplete, unavailable, or change without notice. Stock tokens
         are issued by third parties, not by Gloam: they track a share&apos;s price, they are

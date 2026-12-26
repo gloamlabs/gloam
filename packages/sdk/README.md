@@ -20,7 +20,7 @@ Add shielded balances, private payments, and selective disclosure to any app or 
 - [Install](#install)
 - [Networks: mainnet and testnet](#networks-mainnet-and-testnet)
 - [Solana](#solana)
-- [Starknet (not open yet)](#starknet-not-open-yet)
+- [Starknet](#starknet)
 - [Stellar (not open yet)](#stellar-not-open-yet)
 - [Quickstart: shield your first note](#quickstart-shield-your-first-note)
 - [How it works](#how-it-works)
@@ -224,9 +224,9 @@ paid.fee; // { baseLamports, priorityLamports, totalLamports, paidBy: "relay" }
 
 Runnable: [`examples/solana-agent.mjs`](https://github.com/gloamlabs/gloam/tree/main/packages/sdk/examples/solana-agent.mjs).
 
-## Starknet (not open yet)
+## Starknet
 
-From 0.10.0 the SDK has Gloam on Starknet, at the subpath `@gloamtrade/sdk/starknet`. It runs on Starknet's own privacy pool (STRK20, from `starkware-libs/starknet-privacy`), not the Gloam vault, through Gloam's routes. **Starknet is not open on Gloam yet:** until it opens, Gloam's Starknet routes refuse and every call that touches them throws `StarknetOffError`. The facts, the account derivation and claim links work offline today.
+From 0.10.0 the SDK has Gloam on Starknet, at the subpath `@gloamtrade/sdk/starknet`. It runs on Starknet's own privacy pool (STRK20, from `starkware-libs/starknet-privacy`), not the Gloam vault, through Gloam's routes. Starknet is live on Gloam. If its routes are ever switched off, every call that touches them throws `StarknetOffError`. The facts, the account derivation and claim links work offline.
 
 **What it hides, plainly:** a payment over a channel that is already open hides who paid, who was paid and how much. The first payment to someone opens a channel to them, which shows their private account (never who paid or how much). Adding money shows the account and the amount. A cash out shows where it went and how much, never which private account it came from. The pool has a mandatory auditor key: registering stores the account's viewing key encrypted to it, so its holder can read that account's private activity for authorized inspection; it cannot spend. Proofs come from Starkscan's prover, which runs each transaction to prove it, so it sees it. On mainnet Starknet's discovery service finds an account's notes with its viewing key; the request is sealed to it (OHTTP) and passes through Gloam.
 
@@ -277,13 +277,13 @@ await claimStarknetLink({ link: link.url, to: "0x<the claimer's private account>
 | `starknetPayeeState(account, to)` | `"closed"` (no account: can't be paid), `"first"` (the payment shows them) or `"ready"` | |
 | `starknetRelayStatus()`, `starknetTxStatus(hash)`, `isStarknetAccountOpen()`, `signStarknetOutsideCall()`, `closeStarknetAccount()` | The relay's state and fee, a transaction's state, the account's, a SNIP-9 call only the relay may send, dropping keys | |
 
-- **Typed errors**, each thrown before anything is proven or sent: `StarknetOffError` (Starknet not open on that server, or the relay sends no moves yet), `StarknetBusyError` (`code` `"quota"` when Gloam's proofs for the day are used, `"limited"` or `"rate_limited"` for this caller, `"relay_day_used"`, `"paused"` and the like: try later), `StarknetFeeChangedError` (the relay's fee changed since the account last read it, or is above `maxFee`; call again to pay the new one), `StarknetInsufficientError` (`have` and `need`). All are `StarknetError`s; `maybeSent: true` means check the balance or `starknetTxStatus` before trying again.
+- **Typed errors**, each thrown before anything is proven or sent: `StarknetOffError` (Starknet switched off on that server, or its relay sends no moves), `StarknetBusyError` (`code` `"quota"` when Gloam's proofs for the day are used, `"limited"` or `"rate_limited"` for this caller, `"relay_day_used"`, `"paused"` and the like: try later), `StarknetFeeChangedError` (the relay's fee changed since the account last read it, or is above `maxFee`; call again to pay the new one), `StarknetInsufficientError` (`have` and `need`). All are `StarknetError`s; `maybeSent: true` means check the balance or `starknetTxStatus` before trying again.
 - **Fees:** Gloam's relay pays Starknet's fees, so the account never holds STRK. On mainnet each add, payment and cash out pays Gloam's relay fee (0.25 USDC) inside its proof; read it live with `starknetRelayStatus()` and cap it with `maxFee`. A claim link costs its amount and three fees (its payment, the link's open, its claim), so the claimer gets the amount whole.
 - **Proofs:** from Starkscan's prover through Gloam's server, a few a day for now. A proof is pinned 10 blocks behind the head, so each move waits for Starknet to make them (about 20 seconds on mainnet).
 - **Assets:** USDC on mainnet (`STARKNET_ASSETS`, 6 decimals). On mainnet the SDK proves only into Starknet's canonical pool (`STARKNET_MAINNET_POOL`), whatever a server names.
 - **Endpoints:** `https://www.gloam.trade/api/starknet/{rpc,prove,relay,discovery}`, or `baseUrl`. They answer servers and gloam.trade's own pages.
 - **No dependencies at the root:** `@gloamtrade/sdk` exports the facts (`starknetNetworkInfo()`, `STARKNET_PRIVACY_NOTE`, `STARKNET_PRIVACY`, `STARKNET_ASSETS`), the seed derivation and the claim link format. `starknet` and `@starkware-libs/starknet-privacy-sdk` are optional peer dependencies, needed only for `@gloamtrade/sdk/starknet`.
-- **Bringing money in** from another network (Circle's CCTP) is coming to the app; `addToStarknetPrivate(account, { amount, approved: true })` and `signStarknetOutsideCall` are what it builds on.
+- **Bringing money in** from another network (Circle's CCTP) is in the Gloam app, not in the SDK; `addToStarknetPrivate(account, { amount, approved: true })` and `signStarknetOutsideCall` are what it builds on.
 
 ## Stellar (not open yet)
 

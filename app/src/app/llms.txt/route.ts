@@ -2,8 +2,9 @@ import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { liveMainnetNames } from "@/lib/mainnet";
 import { GLOAM_TOKEN } from "@/lib/buybacks";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
-import { STARKNET_PRIVACY_NOTE } from "@gloamtrade/sdk";
+import { STARKNET_PRIVACY_NOTE, STELLAR_PRIVACY_NOTE } from "@gloamtrade/sdk";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { swapsPausedForMove } from "@/lib/vaultSwap";
 
 /**
@@ -32,6 +33,8 @@ const DOCS: [path: string, title: string, about: string][] = [
   ["/docs/chain", "Networks", "chains, vault addresses, deploy blocks and verified source"],
   // only while Starknet is on (lib/starknetPrivacy/config): the page answers 404 otherwise
   ...(STARKNET_ENABLED ? ([["/docs/starknet", "Starknet", "Gloam on Starknet's privacy pool: what is public and hidden, the auditor key, fees, the SDK and MCP tools"]] as [string, string, string][]) : []),
+  // only while Stellar mainnet is on (lib/stellarLive), the same way
+  ...(STELLAR_LIVE ? ([["/docs/stellar", "Stellar", "Gloam's own vault on Stellar: private USDC payments, payroll in one transaction, what is public and hidden, fees, contracts, the SDK and MCP tools"]] as [string, string, string][]) : []),
   ["/docs/virtuals", "Virtuals agents", "private balances and payments for Virtuals (GAME and ACP) agents"],
 ];
 
@@ -47,6 +50,12 @@ function starknetLine(): string {
   return `- Gloam is on Starknet too, through Starknet's own privacy pool (${SITE}/docs/starknet). ${STARKNET_PRIVACY_NOTE} Gloam's relay pays Starknet's fees. The SDK (@gloamtrade/sdk/starknet) and the local MCP server (gloam_starknet_* tools) cover it.\n`;
 }
 
+/** Gloam on Stellar, only while its mainnet is on: its own line, since its contracts and tools are its own. */
+function stellarLine(): string {
+  if (!STELLAR_LIVE) return "";
+  return `- Gloam is on Stellar too, with its own vault there (${SITE}/docs/stellar). ${STELLAR_PRIVACY_NOTE} Payments and payroll are free, and Gloam's relay pays the network fee. The SDK (@gloamtrade/sdk/stellar) and the local MCP server (gloam_stellar_* tools) cover it.\n`;
+}
+
 function body(): string {
   const chains = liveMainnetNames();
   return `# Gloam
@@ -58,7 +67,7 @@ function body(): string {
 - Depositing wallets are screened. A user can prove a balance, a payment or a payroll total to one person they choose.
 - Gloam names: an @name points to a Gloam address and is paid for in $GLOAM.
 - $GLOAM is on Robinhood Chain at ${GLOAM_TOKEN}. A copycat token uses the same name, so match the address, not the name.
-${solanaLine()}${starknetLine()}
+${solanaLine()}${starknetLine()}${stellarLine()}
 ## For agents
 
 - [Hosted MCP server](${SITE}/mcp): streamable HTTP, no key. Tools: gloam_info, gloam_networks, gloam_vault_stats, gloam_plan_deposit, gloam_swap_quote, gloam_create_payment_request, gloam_verify_proof, gloam_mpp_how_to, gloam_connect_full_agent. Add it with \`claude mcp add --transport http gloam-hosted ${SITE}/mcp\`.

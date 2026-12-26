@@ -8,6 +8,8 @@ import { NAMES_PQ_ADDRESS } from "@/lib/gloamNames";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { liveMainnetNames } from "@/lib/mainnet";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_TEAM_MAX } from "@gloamtrade/sdk";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { PAYROLL_PROOF_MAX } from "@/lib/starknetPrivacy/payroll";
 import { STARKNET_DOCS_NAME } from "../starknet/starknetDocs";
 
@@ -248,6 +250,14 @@ Robin,gloamr2.3mPz...c4Ta,4200`}</code>
           with several first payments shows those accounts together. Payments
           over channels already open show nobody and no amount. See{" "}
           <Link href="/docs/starknet#payroll">{STARKNET_DOCS_NAME}</Link>.
+        </p>
+      )}
+      {STELLAR_LIVE && (
+        <p>
+          <strong>On Stellar</strong> payroll pays up to {STELLAR_TEAM_MAX} people in one transaction: all of them are
+          paid or none is. It is free, and it shows about how many people it paid, never who or how much. Each person
+          accepts their pay in the app, and until then you could take it back. See{" "}
+          <Link href="/docs/stellar#payroll">Stellar</Link>.
         </p>
       )}
 

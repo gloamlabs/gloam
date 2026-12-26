@@ -19,6 +19,7 @@ import { ELYSIUM_FLAG, ELYSIUM_TESTNET_FLAG } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 
 /* ------------------------------------------------------------------ */
 /* Static index: the nav list plus a hand-written description, a few   */
@@ -294,6 +295,7 @@ const PAGE_META: Record<string, PageMeta> = {
       "What the public still sees",
       ...(SOLANA_RINGS_ENABLED ? [`On ${SOLANA_NAME}`] : []),
       ...(STARKNET_ENABLED ? ["On Starknet"] : []),
+      ...(STELLAR_LIVE ? ["On Stellar"] : []),
       "The anonymity set is the whole game",
       "What we will not promise",
       "Private from the public, not from an operator",
@@ -318,7 +320,7 @@ const PAGE_META: Record<string, PageMeta> = {
   },
   "/docs/chain": {
     description: `${liveMainnetNames()} mainnet, and their testnets: chain IDs, RPCs, pools, assets and deposit limits.`,
-    keywords: ["robinhood", "tempo", "base", "base sepolia", "chain id", "rpc", "network", "mainnet", "testnet", "4663", "4217", "8453", "46630", "42431", "84532", "1", "ethereum", "explorer", "pool address", "deposit limits", "deposit limit", "usdg", "usdc.e", "usdt0", "usdc", "eurc", "usdt", "pyusd", "gas", "gloam token", "relayer", "fees", "swap router", "treasury", "ethereum sepolia", "sepolia", "11155111", "post-quantum vault", "old vault", "move router", ...(ELYSIUM_FLAG || ELYSIUM_TESTNET_FLAG ? ["elysium", "hype", "hyperliquid", "99801"] : []), ...(BNB_ENABLED ? ["bnb", "bnb chain", "bsc", "56", "bdx", "beldex"] : []), ...(SOLANA_RINGS_ENABLED ? ["solana", "sol", "privacy rings", "helius"] : []), ...(STARKNET_ENABLED ? ["starknet", "strk20", "strk", "privacy pool"] : [])],
+    keywords: ["robinhood", "tempo", "base", "base sepolia", "chain id", "rpc", "network", "mainnet", "testnet", "4663", "4217", "8453", "46630", "42431", "84532", "1", "ethereum", "explorer", "pool address", "deposit limits", "deposit limit", "usdg", "usdc.e", "usdt0", "usdc", "eurc", "usdt", "pyusd", "gas", "gloam token", "relayer", "fees", "swap router", "treasury", "ethereum sepolia", "sepolia", "11155111", "post-quantum vault", "old vault", "move router", ...(ELYSIUM_FLAG || ELYSIUM_TESTNET_FLAG ? ["elysium", "hype", "hyperliquid", "99801"] : []), ...(BNB_ENABLED ? ["bnb", "bnb chain", "bsc", "56", "bdx", "beldex"] : []), ...(SOLANA_RINGS_ENABLED ? ["solana", "sol", "privacy rings", "helius"] : []), ...(STARKNET_ENABLED ? ["starknet", "strk20", "strk", "privacy pool"] : []), ...(STELLAR_LIVE ? ["stellar", "xlm", "soroban"] : [])],
     headings: [
       `${liveMainnetCountWords().replace(/^./, (c) => c.toUpperCase())}, one shielded pool design`,
       "Mainnet",
@@ -332,6 +334,7 @@ const PAGE_META: Record<string, PageMeta> = {
       ...(BNB_ENABLED ? ["BNB Chain"] : []),
       ...(SOLANA_RINGS_ENABLED ? [SOLANA_NAME] : []),
       ...(STARKNET_ENABLED ? ["Starknet"] : []),
+      ...(STELLAR_LIVE ? ["Stellar"] : []),
       "Switching networks in the app",
       "Honest status",
     ],
@@ -340,6 +343,11 @@ const PAGE_META: Record<string, PageMeta> = {
     description: "Gloam on Starknet's privacy pool: your private account, what is public and hidden, the auditor key, fees, limits, the SDK and MCP tools.",
     keywords: ["starknet", "strk20", "strk", "privacy pool", "auditor", "auditor key", "viewing key", "starkscan", "prover", "channel", "first payment", "usdc", "claim link", "payroll", "relay fee", "voyager"],
     headings: ["What it is", "Your private account", "What is public and what is hidden", "What it costs", "Limits for now", "Payroll and claim links", "Not on Starknet", "SDK", "MCP tools", "Try it"],
+  },
+  "/docs/stellar": {
+    description: "Gloam's own vault on Stellar: private USDC payments, payroll in one transaction, what is public and hidden, fees, contracts, the SDK and MCP tools.",
+    keywords: ["stellar", "xlm", "soroban", "usdc", "accept", "take back", "payroll", "claim link", "freighter", "cctp", "contract", "vault"],
+    headings: ["What it is", "Your private account", "What is public and what is hidden", "Accept what you are paid", "Payroll, claim links and requests", "What it costs", "From and to other networks", "Proofs", "Not on Stellar", "SDK and MCP tools", "Contracts", "Try it"],
   },
   "/docs/data": {
     description: "Where prices in the app come from, and what sets the price you get.",

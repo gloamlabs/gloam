@@ -48,8 +48,8 @@ Settings
                             A mainnet here also puts the Tempo access key on Tempo mainnet.
   GLOAM_AGENT_PRIVATE_KEY   The agent's key. Without it, tools read and plan but never execute.
   GLOAM_AGENT_SOLANA_KEY    The agent's Solana keypair (JSON array or base58) for the gloam_solana_* tools.
-  GLOAM_STARKNET_ACCOUNT_INDEX  Which private Starknet account the agent key opens (default 0). Starknet is
-                            not open on Gloam yet; the gloam_starknet_* tools say so until it opens.
+  GLOAM_STARKNET_ACCOUNT_INDEX  Which private Starknet account the agent key opens (default 0),
+                            for the gloam_starknet_* tools.
   GLOAM_STELLAR_ACCOUNT_INDEX  Which private Stellar account the agent key opens (default 0). Stellar is
                             not open on Gloam yet; the gloam_stellar_* tools say so until it opens.
   GLOAM_STELLAR_NETWORK     mainnet (the default) or testnet, for the gloam_stellar_* tools.

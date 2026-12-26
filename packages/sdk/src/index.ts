@@ -70,8 +70,7 @@
  *             an open channel both sides and the amount; the first payment
  *             shows the payee's private account), the account derivation and
  *             the claim link format. The Starknet client is the subpath
- *             @gloamtrade/sdk/starknet (src/starknet.ts). Not open yet: Gloam's
- *             Starknet routes refuse until it opens
+ *             @gloamtrade/sdk/starknet (src/starknet.ts)
  *   stellarInfo Stellar: its assets, what a payment hides there, addresses. The
  *             Stellar client is the subpath @gloamtrade/sdk/stellar
  *             (src/stellar.ts), with @stellar/stellar-sdk. Not open on mainnet yet
