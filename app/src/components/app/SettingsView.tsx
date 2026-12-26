@@ -313,7 +313,7 @@ function PasskeyCard({ demo }: { demo: boolean }) {
   return (
     <Card
       title="Passkey lock"
-      description="Lock your private balance on this browser with Face ID, Touch ID, or a security key. Gloam asks for it each time the app opens."
+      description="Ask for Face ID, Touch ID or a security key each time Gloam opens."
       flush
     >
       {demo ? (
@@ -635,7 +635,7 @@ export function SettingsView() {
       <Card
         id="backup"
         title="Backup"
-        description="Your private balances live in this browser. Export a backup before you clear site data, and add a passphrase so a stolen file can't be spent."
+        description="A file copy of your private balance. Anyone with the file can spend it, so add a passphrase."
       >
         <div className="flex items-start gap-3 rounded-[14px] bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
           <svg className="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -643,22 +643,16 @@ export function SettingsView() {
             <path d="M12 7.75v5M12 16.25v.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
           <span>
-            If you lose this backup, you lose access to your vault. Nobody can
-            recover it, including us.
+            Clear this browser without a backup and your balance is gone. We can&apos;t recover it.
           </span>
         </div>
         <p className="mt-4 max-w-[62ch] text-[13px] leading-relaxed text-mute">
-          A backup holds your balances themselves, not this browser&apos;s key or
-          your passkey. To restore it on any browser you need only the backup,
-          plus its passphrase if you set one. Each backup holds one network, the one you&apos;re on now: {network.label}.
-          Switch networks to back up the others.
-          {vault.protected && " With the passkey lock on, exporting asks for your passkey."}
+          Each file holds one network. This one is for {network.label}.
+          {vault.protected && " Exporting asks for your passkey."}
         </p>
         {!backupReady && (
           <Status>
-            {SIGN_IN_WORDS} to back up or restore. A backup holds the private balances of the wallet you
-            connect, and a restore adds them to that wallet, so nothing is copied or restored until one is
-            connected.
+            {SIGN_IN_WORDS} to back up or restore.
           </Status>
         )}
 

@@ -74,6 +74,9 @@ function nextTry(ts: number | null): string {
 
 const NO_BACKUP_YET = "Your private balance is only in this browser for now.";
 
+const LOST_TITLE = "This browser can't open your private balance";
+const LOST_TEXT = "It lost the key. A backup brings your balance back.";
+
 /** In UTC, so everyone reads the same day. */
 const OLDER_KEY_ENDS = new Date(VERSION1_SAVES_UNTIL).toLocaleDateString("en-GB", { timeZone: "UTC", dateStyle: "long" });
 const SIGN_THREE_TIMES = "Your wallet asks you to sign three times. It's free and sends nothing.";
@@ -99,7 +102,9 @@ function turnedOn(added: number): Message {
 }
 
 /** What to say after a restore, including where the backup's key ended up. */
-function restored(added: number, key: Awaited<ReturnType<typeof restoreWithWallet>>["key"]): string {
+function restored(added: number, key: Awaited<ReturnType<typeof restoreWithWallet>>["key"]): string | Message {
+  // the balance this browser lost isn't in there: never "this browser already had everything in it"
+  if (!added && recoveryState().unreadable) return { tone: "wait", text: "That backup opened, but it holds no balance." };
   const done = added
     ? `Restored ${plural(added, "balance")}. Recovery is on for this browser too.`
     : "Your backup is connected. This browser already had everything in it.";
@@ -268,19 +273,37 @@ export function RecoverySettingsCard() {
   const [confirmOff, setConfirmOff] = useState(false);
   const { state, busy } = r;
   const noBackup = state.on && !state.savedAt && !state.paused;
+  /** This browser's key no longer opens its notes: saving can't work, and a backup is the way back. */
+  const lost = r.active && state.unreadable;
+
+  const restoreButtons = (
+    <>
+      {r.walletOk && (
+        <button type="button" onClick={() => r.restore("wallet")} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
+          {busy === "restore-wallet" ? "Check your wallet…" : "With your wallet"}
+        </button>
+      )}
+      {r.passkeyOk && (
+        <button type="button" onClick={() => r.restore("passkey")} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
+          {busy === "restore-passkey" ? "Check your passkey…" : "With a passkey"}
+        </button>
+      )}
+    </>
+  );
+  const olderBackup = r.offerOlder && r.walletOk && (
+    <Choice label="Older backup" hint="From before November 2026. Your wallet asks you to sign up to three times.">
+      <button type="button" onClick={r.restoreOlder} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
+        {busy === "restore-older" ? "Check your wallet…" : "I have an older backup"}
+      </button>
+    </Choice>
+  );
 
   return (
     <section id="recovery" className="gl-card scroll-mt-24">
       <header className="max-sm:px-5 max-sm:pt-5 sm:px-6 sm:pt-6">
         <h2 className="text-[17px] text-foreground">Recovery</h2>
         <p className="mt-1 max-w-[62ch] text-[13.5px] leading-relaxed text-mute">
-          Get your private balance back on any device, just by signing in. Your browser encrypts a copy before it leaves,
-          and only your wallet or passkey can open it. We can&apos;t read it.
-        </p>
-        <p className="mt-2 max-w-[62ch] text-[13px] leading-relaxed text-faint">
-          The copy holds your private notes, your receive keys, payment links you sent that haven&apos;t been claimed
-          yet (with their codes) and payroll runs still on their way. It stays until you turn recovery off, which
-          deletes it. Anyone with your recovery signature or passkey could open it, so only sign on gloam.trade.
+          An encrypted copy of your private balance. Only your wallet or passkey can open it.
         </p>
       </header>
       <div className="mt-2 divide-y divide-line pb-1 max-sm:px-5 max-sm:pb-4 sm:px-6 sm:pb-5">
@@ -288,6 +311,18 @@ export function RecoverySettingsCard() {
           <Choice label="Off" hint={signInTo("set up recovery")}>
             {null}
           </Choice>
+        ) : lost ? (
+          <>
+            <Choice label={LOST_TITLE} hint={LOST_TEXT}>
+              {restoreButtons}
+            </Choice>
+            {r.message && (
+              <div className="py-3">
+                <Note message={r.message} />
+              </div>
+            )}
+            {olderBackup}
+          </>
         ) : state.on ? (
           <div className="py-4">
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -333,7 +368,7 @@ export function RecoverySettingsCard() {
             </div>
             {noBackup && (
               <p className="mt-3 max-w-[62ch] text-[13px] leading-relaxed text-mute">
-                {NO_BACKUP_YET} This browser tries again on its own {nextTry(state.retryAt)}, or the next time you open Gloam after that.
+                {NO_BACKUP_YET} It tries again {nextTry(state.retryAt)}.
               </p>
             )}
             {r.embedded && state.source === "wallet" && (
@@ -384,20 +419,8 @@ export function RecoverySettingsCard() {
                 </button>
               )}
             </Choice>
-            <Choice
-              label="Restore from your backup"
-              hint="On a new device? Sign in the same way you did when you turned recovery on."
-            >
-              {r.walletOk && (
-                <button type="button" onClick={() => r.restore("wallet")} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
-                  {busy === "restore-wallet" ? "Check your wallet…" : "With your wallet"}
-                </button>
-              )}
-              {r.passkeyOk && (
-                <button type="button" onClick={() => r.restore("passkey")} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
-                  {busy === "restore-passkey" ? "Check your passkey…" : "With a passkey"}
-                </button>
-              )}
+            <Choice label="Restore from your backup" hint="Use the wallet or passkey you turned recovery on with.">
+              {restoreButtons}
             </Choice>
             {r.walletBrowser && !r.passkeyOk && (
               <p className="py-2 text-[12px] leading-relaxed text-mute">{WALLET_BROWSER_NOTE}</p>
@@ -407,16 +430,7 @@ export function RecoverySettingsCard() {
                 <Note message={r.message} />
               </div>
             )}
-            {r.offerOlder && r.walletOk && (
-              <Choice
-                label="Older backup"
-                hint="If you turned on recovery before November 2026, your backup may use the older key. Your wallet asks you to sign up to three times. It's free and sends nothing."
-              >
-                <button type="button" onClick={r.restoreOlder} disabled={Boolean(busy)} className="btn btn-ghost btn-sm">
-                  {busy === "restore-older" ? "Check your wallet…" : "I have an older backup"}
-                </button>
-              </Choice>
-            )}
+            {olderBackup}
           </>
         )}
         {state.olderKey && r.active && (
@@ -516,6 +530,19 @@ export function RecoveryNudge({ hasBalance, hasDeposits }: { hasBalance: boolean
   const stayUp = noBackup || (older && r.state.paused) || (Boolean(fallback) && failed);
   const done = Boolean(r.message) && r.message?.tone !== "error" && !noBackup;
   if (!r.active || !r.state.ready) return null;
+  if (r.state.unreadable) {
+    return (
+      <section aria-labelledby="recovery-lost-title" className="gl-card flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4 sm:px-6">
+        <div className="min-w-0">
+          <h2 id="recovery-lost-title" className="text-[15px] text-foreground">{LOST_TITLE}</h2>
+          <p className="mt-0.5 max-w-[62ch] text-[13px] leading-relaxed text-mute">{LOST_TEXT}</p>
+        </div>
+        <IntentLink href="/app/settings#recovery" className="btn btn-ink btn-sm">
+          Restore
+        </IntentLink>
+      </section>
+    );
+  }
   if ((r.state.on && !done && !noBackup && !older) || (hidden && !stayUp) || (!hasBalance && !hasDeposits && !older && !done && !fallback)) {
     // A prior save is not evidence that subsequent changes are protected.
     const status = r.state.paused ? "Backups paused"
