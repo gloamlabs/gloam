@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The template asks for Next.js 16.5.3, which patches the 15 December Next.js advisories.
+
 ## 0.2.5 (19 November 2026)
 
 - The template asks for `@gloamtrade/sdk` `^0.8.0` (BNB Chain mainnet) and Next.js 16.4.6, which patches the 3 November Next.js advisories.
