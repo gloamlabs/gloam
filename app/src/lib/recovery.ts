@@ -34,7 +34,7 @@
 import { getAddress, hexToBytes, keccak256, type Address, type Hex } from "viem";
 import { onAccountBound, scopedKey, writableKey } from "./accountSlot";
 import { readDemo } from "./demoFlag";
-import { dataKeyLocked, getAllNotes, onNotesSaved, openJson, sealJson, setAllNotes, storedNotesOpen, syncFromDisk, unlockNoteVault } from "./noteVault";
+import { dataKeyLocked, getAllNotes, notesSettled, onNotesSaved, openJson, sealJson, setAllNotes, storedNotesOpen, syncFromDisk, unlockNoteVault } from "./noteVault";
 import { PROMPT_DID_NOT_OPEN } from "./passkey";
 import type { PayrollBatch } from "./payroll";
 import { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } from "./payrollStore";
@@ -530,12 +530,19 @@ async function readNotesNow(): Promise<void> {
   await syncFromDisk();
 }
 
+/** Whether the notes kept here open, said in the state too: a page can then offer a restore instead of showing 0. */
+async function checkNotesOpen(): Promise<boolean> {
+  const opens = await storedNotesOpen();
+  if (state.unreadable === opens) setState({ unreadable: !opens });
+  return opens;
+}
+
 async function collect(source?: RecoverySource): Promise<Payload> {
   // A save replaces the backup: with no account bound there is nothing here to save, never an empty copy.
   if (scopedKey(CONFIG_KEY) === null) throw new RecoveryError("Sign in to back up your private account.");
   await readNotesNow();
   // A save replaces the backup, so an empty list from notes that didn't open must never be one.
-  if (!(await storedNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
+  if (!(await checkNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
   const links = await stellarLinksForBackup();
   const codes = source === "passkey" ? await STELLAR_CODES.forBackup() : [];
   const starknet = source === "passkey" ? await starknetCodesForBackup() : [];
@@ -804,6 +811,8 @@ export type RecoveryState = {
   gone: boolean;
   /** On with a version 1 wallet key that no longer saves, until it is updated. With savedAt null, it never did. */
   paused: boolean;
+  /** This browser holds notes its key no longer opens (a browser can clear the key and keep the notes). Only a backup brings them back. */
+  unreadable: boolean;
 };
 
 const OFF: RecoveryState = {
@@ -819,6 +828,7 @@ const OFF: RecoveryState = {
   moving: false,
   gone: false,
   paused: false,
+  unreadable: false,
 };
 
 let config: Config | null = null;
@@ -1320,6 +1330,7 @@ if (typeof window !== "undefined") {
     for (const fn of subscribers) fn();
     if (started) {
       void loadConfig().then(() => {
+        void checkNotesOpen();
         resume();
         return catchUp();
       });
@@ -1347,6 +1358,7 @@ export function startRecoverySync() {
     void loadConfig().then(resume);
   });
   void loadConfig().then(() => {
+    void checkNotesOpen();
     resume();
     return catchUp();
   });
@@ -1415,6 +1427,9 @@ export async function connectRecovery(
     const next: Config = { ...keys, n: remote?.n ?? 0, savedAt: remote?.t ?? null, ...(leave ? { leave } : {}) };
     await saveConfig(next);
     markTurnedOff(false);
+    // the notes that came back were saved under this browser's key: say so once they are down
+    if (added) await notesSettled();
+    await checkNotesOpen();
     if (save) {
       try {
         await tracked(upload(next));
