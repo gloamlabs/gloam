@@ -49,6 +49,7 @@ const server = await import("../src/lib/stellarPrivate/relayServer");
 const { addRateCount } = await import("../src/lib/mcpRemote/rateLimit");
 const { httpRelay, RelayRefused } = await import("../src/lib/stellarPrivate/relayClient");
 const { rpcAllowed } = await import("../src/lib/stellarPrivate/rpcPolicy");
+const { askNodes, nodesFor } = await import("../src/lib/stellarPrivate/rpcAsk");
 const { WalletError } = await import("../src/lib/stellarWallet");
 type VaultOp = import("../src/lib/stellarPrivate/ops").VaultOp;
 type History = import("../src/lib/stellarPrivate/history").History;
@@ -461,5 +462,23 @@ await step("the node route reads, and sends only a deposit into the vault", () =
   for (const m of ["getEvents", "getTransactions", "getLedgers", "sendTransaction", "constructor", ""]) assert.ok(!rpcAllowed({ method: m, params: {} }, vault));
   assert.ok(rpcAllowed({ method: "getLedgerEntries", params: { keys: ["a"] } }, vault));
   assert.ok(!rpcAllowed({ method: "getLedgerEntries", params: { keys: Array(201).fill("a") } }, vault));
+});
+
+await step("a read the first node doesn't answer goes to the spare; a deposit and its outcome never do", async () => {
+  const env = { STELLAR_RPC_URL: "https://one.example/rpc", STELLAR_RPC_SPARE_URL: "https://two.example/rpc" };
+  const both = [env.STELLAR_RPC_URL, env.STELLAR_RPC_SPARE_URL];
+  for (const method of ["getLedgerEntries", "simulateTransaction", "getLatestLedger"]) assert.deepEqual(nodesFor({ method }, main, env), both, method);
+  for (const method of ["sendTransaction", "getTransaction"]) assert.deepEqual(nodesFor({ method }, main, env), [both[0]], method);
+  assert.equal(nodesFor({ method: "getHealth" }, vault, env).length, 1, "testnet has one");
+  assert.equal(nodesFor({ method: "getHealth" }, main, { STELLAR_RPC_URL: both[1], STELLAR_RPC_SPARE_URL: both[1] }).length, 1, "never the same one twice");
+  assert.equal(new Set(nodesFor({ method: "getHealth" }, main, {})).size, 2, "two public ones when none is set");
+
+  const asked: string[] = [];
+  const node = (first: () => Promise<Response>) => (async (u: string) => { asked.push(u); return u === both[0] ? first() : new Response("two"); }) as unknown as typeof fetch;
+  assert.equal(await askNodes(both, "{}", node(async () => new Response("one"))), "one");
+  assert.deepEqual(asked.splice(0), [both[0]], "the spare is left alone while the first answers");
+  assert.equal(await askNodes(both, "{}", node(async () => new Response("", { status: 429 }))), "two", "turned away");
+  assert.equal(await askNodes(both, "{}", node(async () => { throw new TypeError("down"); })), "two", "down");
+  assert.equal(await askNodes([both[0]!], "{}", node(async () => new Response("", { status: 503 }))), null, "nobody answers");
 });
 console.log(pass + " passed");
