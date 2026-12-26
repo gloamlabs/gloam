@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
-import { activity as seed, holdings, type Move } from '@/data/mock';
+import { balanceLine, type Span } from '@/data/balanceLine';
+import { activity as seed, holdings, sampleTrack, type Move } from '@/data/mock';
 import type { SavedBalance } from '@/lib/savedBalance';
 import { useAuth } from '@/auth/Auth';
 import { TURNKEY_LIVE } from '@/auth/config';
 import { MONEY_LIVE } from '@/data/mode';
-import { ALL } from '@/data/networks';
+import { ALL, COIN_NETWORK } from '@/data/networks';
 import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { useSession } from '@/session';
@@ -27,13 +28,15 @@ type Activity = {
   coinBalance: (symbol: string) => number;
   /** The balance on one network, or on all of them. */
   balanceOn: (net: string) => number;
+  /** What that balance was at 36 moments up to now (data/balanceLine); null where it can't be told. */
+  lineOn: (net: string, span: Span) => (number | null)[];
   /** A payment made on this phone: shown at the top, and taken off (or added to) its coin. */
   record: (m: Move) => void;
 };
 
 type Book = { moves: Move[]; seeded: boolean; delta: Record<string, number> };
 
-const Ctx = createContext<Activity>({ save: () => {}, moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, record: () => {} });
+const Ctx = createContext<Activity>({ save: () => {}, moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, lineOn: () => [], record: () => {} });
 
 function opening(empty: boolean): Book {
   return { moves: empty ? [] : seed, seeded: !empty, delta: {} };
@@ -83,15 +86,27 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       // and what the Solana and Starknet accounts sent from this phone.
       const ids = new Set(book.moves.map((m) => m.id));
       const moves = [...book.moves, ...money.moves.filter((m) => !ids.has(m.id)), ...chains.moves].sort((a, b) => b.at - a.at);
-      return { saved, save, moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
+      const lineOn = (net: string, span: Span) => {
+        const here = (x: { network?: string }) => net === ALL || x.network === net;
+        return balanceLine({
+          balance: balanceOn(net),
+          track: money.track?.filter(here) ?? null,
+          // The accounts on their own chains keep no such record: their payments, walked back from what they hold.
+          rest: { balance: balanceRows([], chains.holdings).filter(here).reduce((t, h) => t + h.usd, 0), moves: chains.moves.filter(here) },
+          span,
+        });
+      };
+      return { saved, save, moves, balance: balanceOn(ALL), coinBalance, balanceOn, lineOn, record };
     }
     const coinBalance = (symbol: string) => {
       const base = book.seeded ? (holdings.find((h) => h.symbol === symbol)?.usd ?? 0) : 0;
       return Math.max(0, base + (book.delta?.[symbol] ?? 0));
     };
     const balanceOn = (net: string) => holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + coinBalance(h.symbol), 0);
-    return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, record };
-  }, [book, record, saved, money.holdings, money.moves, chains.holdings, chains.moves]);
+    const lineOn = (net: string, span: Span) =>
+      balanceLine({ balance: balanceOn(net), track: book.seeded ? sampleTrack.filter((x) => net === ALL || x.network === net) : [], rest: { balance: 0, moves: book.seeded ? [] : book.moves.filter((m) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net) }, span });
+    return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, lineOn, record };
+  }, [book, record, saved, money.holdings, money.moves, money.track, chains.holdings, chains.moves]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

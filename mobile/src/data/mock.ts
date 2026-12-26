@@ -86,6 +86,29 @@ export const activity: Move[] = [
   { id: '12', kind: 'cashout', who: 'To 0x91be…07d4', at: t - 21 * DAY, usd: 150, coin: 'USDC' },
 ];
 
+/** The sample balance's own history, for Home's chart: what came and went over the last months. */
+export const sampleTrack: { at: number; usd: number; network: string }[] = (
+  [
+    [92, 420, 'Base'],
+    [64, 380, 'BNB Chain'],
+    [47, -150, 'Base'],
+    [29, 340, 'Base'],
+    [27, -60, 'BNB Chain'],
+    [24, 640, 'Robinhood Chain'],
+    [21, -150, 'Base'],
+    [18, 560, 'Base'],
+    [16, -64.5, 'Robinhood Chain'],
+    [15, 640, 'BNB Chain'],
+    [12, 180, 'Base'],
+    [9, -75, 'Base'],
+    [8, 640, 'Base'],
+    [5, -40, 'BNB Chain'],
+    [3, 700, 'Base'],
+    [1, -120, 'BNB Chain'],
+    [0.2, 250, 'Base'],
+  ] as const
+).map(([days, usd, network]) => ({ at: t - days * DAY, usd, network }));
+
 /** Letters and digits from a seed, standing in for a real link body until the SDK makes them. */
 export function sampleCode(seed: string, n: number) {
   const abc = 'abcdefghijkmnpqrstuvwxyz23456789';

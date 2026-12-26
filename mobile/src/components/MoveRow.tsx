@@ -134,10 +134,10 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
         </View>
       </View>
       <View style={{ flex: 1, gap: 3 }}>
-        <T size={16} weight="medium" numberOfLines={stack ? 2 : 1}>
+        <T size={15} weight="medium" numberOfLines={stack ? 2 : 1}>
           {moveTitle(move)}
         </T>
-        <T size={14} tone="soft" numberOfLines={stack ? 3 : 1}>
+        <T size={13} tone="soft" numberOfLines={stack ? 3 : 1}>
           {sub}
         </T>
         {stack ? (

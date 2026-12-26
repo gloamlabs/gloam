@@ -113,6 +113,8 @@ type LiveSendProps = {
   onClose: () => void;
   /** A payment request link to pay: the flow opens on it and reads it once the balance is in. */
   start?: string;
+  /** Who it goes to, already known (a scanned Gloam address or @name): filled in, and checked like a typed one. */
+  to?: string;
   /** Opens Add money, offered when there is nothing to spend. */
   onAdd?: () => void;
   /** Opens the move to the new vault, offered when the only money to send is in an old vault. */
@@ -124,7 +126,7 @@ export function LiveSendFlow(props: LiveSendProps) {
   return <AccountSendFlow key={depositAddress ?? 'closed'} {...props} />;
 }
 
-function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSendProps) {
+function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMove }: LiveSendProps) {
   const p = usePalette();
   // A wallet address typed into Send turns it into a cash out (the button under the field), keeping the amount.
   const [mode, setMode] = useState<Mode>(opened);
@@ -145,7 +147,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
   const [at, setAt] = useState(0);
   const [typed, setTyped] = useState('0');
   const [shake, setShake] = useState(0);
-  const [to, setTo] = useState(start ?? '');
+  const [to, setTo] = useState(start ?? known ?? '');
   // An @name typed into Send, looked up as you type: who it pays, or that no one has it.
   const [named, setNamed] = useState<{ name: string; state: 'checking' | 'found' | 'none' | 'failed'; tag?: string } | null>(null);
   const typedName = (() => {
@@ -836,7 +838,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'sending' ? undefined : () => setStep('to')} locked={step === 'sending'}>
         <View style={{ paddingTop: 22, alignItems: 'center' }}>
-          <T size={44} weight="light">
+          <T size={36} weight="medium">
             {shown}
           </T>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
@@ -1002,7 +1004,7 @@ function AccountSendFlow({ mode: opened, onClose, start, onAdd, onMove }: LiveSe
         <T size={14} tone="soft">
           {c.done}
         </T>
-        <T size={44} weight="light">
+        <T size={36} weight="medium">
           {hidden ? '••••' : shown}
         </T>
         <T size={14} tone="soft">

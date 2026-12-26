@@ -283,7 +283,7 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
     return (
       <Tray title="Add privately" stepKey="review" onClose={onClose} onBack={() => setStep('amount')} locked={step === 'sending'}>
         <View style={{ alignItems: 'center', paddingTop: 14, gap: 4 }}>
-          <T size={44} weight="light">
+          <T size={36} weight="medium">
             {units(plan.amountWei, plan.token.decimals)}
           </T>
           <T size={14} tone="soft">

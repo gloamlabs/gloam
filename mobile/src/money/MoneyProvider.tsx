@@ -26,6 +26,7 @@ import { useSession } from '@/session';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { MONEY_LIVE } from '@/data/mode';
 
+import type { TrackPoint } from '@/data/balanceLine';
 import type { Move } from '@/data/mock';
 
 import type { Address, Hex } from 'viem';
@@ -101,6 +102,7 @@ import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
+import { balanceTrack } from './balanceTrack';
 import { warmVaults } from './vaultState';
 
 /** Whether a vault holds a note (for payments found on the payment boards). */
@@ -118,6 +120,8 @@ export type Money = {
   name: string | null;
   /** Money in from the backup, plus payments on their way, newest first. */
   moves: Move[];
+  /** Every change to the balance in the vaults, for Home's chart (./balanceTrack). Null until it is worked out. */
+  track: TrackPoint[] | null;
   /** The Gloam wallet's public address: where a deposit from a wallet or exchange goes first. */
   depositAddress: string | null;
   /** When the web last saved the backup (ms). */
@@ -237,6 +241,7 @@ const OFF: Money = {
   receiveTag: null,
   name: null,
   moves: [],
+  track: null,
   depositAddress: null,
   savedAt: null,
   readAt: 0,
@@ -319,7 +324,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -349,6 +354,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>({ ...OFF, history: [] });
   const [name, setName] = useState<{ tag: string; name: string | null } | null>(null);
   const [incoming, setIncoming] = useState<Incoming[]>([]);
+  const [track, setTrack] = useState<TrackPoint[] | null>(null);
   const [tick, setTick] = useState(0);
   const keys = useRef<{ address: string; keys: RecoveryKeys; source: 'passkey' | 'signature'; joined?: boolean; from?: string } | null>(null);
   // Deposits and cash outs the vaults show for this account's wallets (./walletActivity), kept between reads.
@@ -546,6 +552,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
         setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') }, backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
+        // How the balance got here, for the chart: after it, never in its way. A pass that can't tell keeps the last one.
+        void balanceTrack(all, prices).then((t) => live() && setTrack(t), () => undefined);
         // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.
         // It moves no money, so it holds no lock; one being sent this moment is left to its own sheet.
         if (MONEY_SEND_LIVE && !phoneProblem && !finishing.current && !spendRunning(address) && AppState.currentState === 'active') {
@@ -716,6 +724,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     setState({ ...OFF, history: [] });
     setName(null);
     setIncoming([]);
+    setTrack(null);
   }
 
   const sendTx = auth.sendTransaction;
@@ -1027,6 +1036,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
       },
       moves,
+      track,
       name: name && name.tag === state.receiveTag ? name.name : null,
       depositAddress: auth.address,
       refresh,
@@ -1075,7 +1085,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             }
           : null,
     };
-  }, [on, autoReceive, state, incoming, name, auth.address, auth.signMessage, refresh, sendTx, sponsorTx, storeFor]);
+  }, [on, autoReceive, state, incoming, track, name, auth.address, auth.signMessage, refresh, sendTx, sponsorTx, storeFor]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

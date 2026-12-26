@@ -101,7 +101,7 @@ export function StellarPrivatePanel(props: PrivateProps) {
         <>
           {p.notes ? (
             <>
-              <T size={30} weight="light">{p.total} {p.symbol}</T>
+              <T size={26} weight="medium">{p.total} {p.symbol}</T>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 {(['XLM', 'USDC'] as const).map(s => (
                   <Button key={s} flex label={s} kind={s === p.symbol ? 'primary' : 'secondary'} onPress={() => p.choose(p.mode, s)} />

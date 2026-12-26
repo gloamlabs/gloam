@@ -17,6 +17,7 @@ export function Button({
   external,
   flex,
   busy,
+  large,
 }: {
   label: string;
   onPress: () => void;
@@ -27,6 +28,8 @@ export function Button({
   flex?: boolean;
   /** Waiting on the network: a small spinner in place of the icon, and taps do nothing. */
   busy?: boolean;
+  /** The one thing to do on a whole screen. */
+  large?: boolean;
 }) {
   const p = usePalette();
   const bg = kind === 'primary' ? p.ink : kind === 'secondary' ? p.surface : 'transparent';
@@ -40,8 +43,8 @@ export function Button({
       accessibilityState={{ busy: !!busy }}
       style={{
         flex: flex ? 1 : undefined,
-        height: 50,
-        borderRadius: 25,
+        minHeight: large ? 58 : 50,
+        borderRadius: large ? 29 : 25,
         backgroundColor: bg,
         flexDirection: 'row',
         alignItems: 'center',
@@ -54,7 +57,7 @@ export function Button({
       ) : leading || icon ? (
         <View>{leading ?? (icon ? <Icon name={icon} size={18} color={kind === 'primary' ? p.onInk : p.text} /> : null)}</View>
       ) : null}
-      <T size={16} weight="medium" tone={tone}>
+      <T size={large ? 16 : 15} weight="medium" tone={tone}>
         {label}
       </T>
       {external && !busy && <Icon name="external" size={15} color={kind === 'primary' ? p.onInk : p.text} />}

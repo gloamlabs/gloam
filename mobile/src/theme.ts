@@ -17,6 +17,10 @@ const light = {
   surface: '#F4F5F6',
   surfaceRaised: '#FFFFFF',
   line: '#E6E8EB',
+  /** The balance's thin lines, before today's. */
+  bar: '#CFD4D4',
+  /** A figure's cents, and a base button for a place you aren't in: 3:1 on the background, no lighter. */
+  off: '#8F949B',
   scrim: 'rgba(11,12,14,0.28)',
   onInk: '#FFFFFF',
   seal: '#2C774F',
@@ -34,6 +38,8 @@ const dark: typeof light = {
   surface: '#16181B',
   surfaceRaised: '#1B1D21',
   line: '#26292E',
+  bar: '#3A3F41',
+  off: '#7D828A',
   scrim: 'rgba(0,0,0,0.55)',
   onInk: '#0B0C0E',
   seal: '#4FA174',
@@ -92,19 +98,26 @@ export function usePalette(): Palette {
   return useContext(ThemeContext).scheme === 'dark' ? dark : light;
 }
 
+/**
+ * Type. One face, and few sizes, so a screen reads at a glance:
+ * 46 the balance, 28 to 32 a title, 15 to 16 medium what a thing is or says,
+ * 13 medium its label, 13 to 14 regular a sentence. Nothing big is ever thin:
+ * size and colour make the order, not hairline weights.
+ */
 export const font = {
-  light: 'Aeonik-Light',
   regular: 'Aeonik-Regular',
   medium: 'Aeonik-Medium',
   bold: 'Aeonik-Bold',
 };
 
 export const fontFiles = {
-  [font.light]: require('../assets/fonts/Aeonik-Light.ttf'),
   [font.regular]: require('../assets/fonts/Aeonik-Regular.ttf'),
   [font.medium]: require('../assets/fonts/Aeonik-Medium.ttf'),
   [font.bold]: require('../assets/fonts/Aeonik-Bold.ttf'),
 };
+
+/** One margin: everything on a screen starts on it and ends on it. */
+export const MARGIN = 22;
 
 /**
  * One curve for everything that moves, so the whole app has one feel: it

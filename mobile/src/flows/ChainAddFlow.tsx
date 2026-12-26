@@ -118,7 +118,7 @@ export function ChainAddFlow({ account, onClose }: { account: ChainAccount; onCl
           <T size={14} tone="soft">
             Added privately
           </T>
-          <T size={44} weight="light">
+          <T size={36} weight="medium">
             {hidden ? '••••' : tokens(done.got)}
           </T>
           <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
@@ -156,7 +156,7 @@ export function ChainAddFlow({ account, onClose }: { account: ChainAccount; onCl
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'adding' ? undefined : () => setStep('form')} locked={step === 'adding'}>
         <View style={{ paddingTop: 22, alignItems: 'center' }}>
-          <T size={44} weight="light">
+          <T size={36} weight="medium">
             {tokens(v)}
           </T>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
@@ -208,7 +208,7 @@ export function ChainAddFlow({ account, onClose }: { account: ChainAccount; onCl
               keyboardType="decimal-pad"
               autoFocus
               accessibilityLabel={`Amount in ${asset.symbol}`}
-              style={{ fontFamily: font.light, fontSize: 44, color: p.text, minWidth: 40, textAlign: 'center' }}
+              style={{ fontFamily: font.medium, fontSize: 36, color: p.text, minWidth: 40, textAlign: 'center' }}
             />
             <T size={20} tone="soft">
               {asset.symbol}

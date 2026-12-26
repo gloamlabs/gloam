@@ -25,7 +25,7 @@ type Row = { key: string; symbol: string; name: string; network: string; logo: n
  * balance with money live, the sample otherwise. Money left in a network's old
  * vault (from before the post-quantum move) is its own row, listed apart.
  */
-function useRows(): Row[] {
+export function useRows(): Row[] {
   const money = useMoney();
   const chains = useChains();
   const { coinBalance } = useActivity();

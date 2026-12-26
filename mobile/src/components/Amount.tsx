@@ -15,13 +15,16 @@ export function spokenAmount(value: number, sealed?: boolean, sign?: '+' | '−'
   return lead + '$' + whole + '.' + cents;
 }
 
+/** The balance's size. */
+export const HERO = 46;
+
 /**
  * A dollar amount that can seal. Sealed, the figures give way to groups of
  * dots (Gloam's mark for "hidden"), so nobody reads it over your shoulder.
  */
 export function Amount({
   value,
-  size = 64,
+  size = HERO,
   sealed,
   sign,
   weight = 'medium',
@@ -30,10 +33,12 @@ export function Amount({
   size?: number;
   sealed?: boolean;
   sign?: '+' | '−';
-  weight?: 'light' | 'regular' | 'medium' | 'bold';
+  weight?: 'regular' | 'medium' | 'bold';
 }) {
   const p = usePalette();
   const { whole, cents } = usd(value);
+  // Big figures sit closer together than words do.
+  const close = size >= 28 ? { letterSpacing: -size * 0.026 } : undefined;
 
   if (sealed) {
     const dot = Math.max(5, Math.round(size * 0.17));
@@ -63,17 +68,22 @@ export function Amount({
       entering={FadeIn.duration(220)}
       exiting={FadeOut.duration(120)}
       style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-      <T size={size} weight={weight} tone="soft" tight tnum={false}>
-        {sign ?? ''}$
+      <T size={size} weight={weight} tight tnum={false} style={close}>
+        {sign ?? ''}${whole}
       </T>
-      <T size={size} weight={weight} tight tnum={false}>
-        {whole}
-      </T>
-      <T size={size} weight={weight} tone="faint" tight tnum={false}>
+      <T size={size} weight={weight} tight tnum={false} style={[close, { color: p.off }]}>
         .{cents}
       </T>
     </Animated.View>
   );
+}
+
+/** The size that keeps a dollar amount on one line of `width`, at the phone's own text size: `size` until it would not fit. */
+export function fitAmount(value: number, width: number, size: number, fontScale = 1): number {
+  const { whole, cents } = usd(value);
+  // Aeonik Medium, set close: a figure is a little over half its size wide, a comma or the point about a quarter.
+  const wide = [...`$${whole}.${cents}`].reduce((w, c) => w + (c === ',' || c === '.' ? 0.26 : 0.57), 0);
+  return Math.min(size, Math.floor(width / (wide * Math.min(fontScale, 1.15))));
 }
 
 /** The small inline form for list rows. */
@@ -93,7 +103,7 @@ export function SmallAmount({ value, sealed, sign, coin, struck }: { value: numb
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
       {coin ? <Image source={coinLogo[coin]} style={{ width: 18, height: 18, borderRadius: 9 }} accessibilityLabel={coin} /> : null}
-      <T size={16} weight="medium" tone={struck ? 'faint' : sign === '+' ? 'text' : 'soft'} style={struck ? { textDecorationLine: 'line-through' } : undefined}>
+      <T size={15} weight="medium" tone={struck ? 'faint' : sign === '+' ? 'text' : 'soft'} style={struck ? { textDecorationLine: 'line-through' } : undefined}>
         {struck ? '' : (sign ?? '')}${whole}.{cents}
       </T>
     </View>

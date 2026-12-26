@@ -539,7 +539,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           <T size={14} tone="soft">
             {result.out ? (arrived ? `Arrived on ${result.out.chain}` : `On its way to ${result.out.chain}`) : result.link && !result.pending ? 'Link ready' : result.pending ? 'Sent, confirming' : 'Sent'}
           </T>
-          <T size={44} weight="light">
+          <T size={36} weight="medium">
             {hidden ? '••••' : result.out ? `${unitsText(result.out.arrives, asset.decimals, asset.stable)} ${asset.symbol}` : shown}
           </T>
           <T size={14} tone="soft" style={{ textAlign: 'center', paddingHorizontal: 12 }}>
@@ -767,7 +767,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               autoFocus={!amount}
               accessibilityLabel={`Amount in ${asset.symbol}`}
               style={{
-                fontFamily: font.light,
+                fontFamily: font.medium,
                 fontSize: 44,
                 color: p.text,
                 minWidth: 40,

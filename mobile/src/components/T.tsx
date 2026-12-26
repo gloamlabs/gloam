@@ -4,7 +4,7 @@ import { AccessibilityInfo, Text, type TextProps, type TextStyle } from 'react-n
 import { font, usePalette } from '@/theme';
 
 type Tone = 'text' | 'soft' | 'faint' | 'seal' | 'onInk' | 'danger';
-type Weight = 'light' | 'regular' | 'medium' | 'bold';
+type Weight = 'regular' | 'medium' | 'bold';
 
 /** The plain words inside a T, for a screen reader. */
 function words(c: ReactNode): string {
@@ -50,7 +50,7 @@ export function T({
     fontFamily: font[weight],
     fontSize: size,
     color,
-    letterSpacing: size >= 32 ? -size * 0.035 : size >= 20 ? -0.3 : 0,
+    letterSpacing: size >= 26 ? -size * 0.03 : size >= 20 ? -0.3 : 0,
     lineHeight: tight ? size * 1.04 : size * 1.35,
     fontVariant: tnum ? ['tabular-nums'] : [],
   };

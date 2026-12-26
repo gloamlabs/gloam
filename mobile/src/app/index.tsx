@@ -1,24 +1,25 @@
 import { usePhone } from '@/components/PhoneLink';
 import { PairedHome, PairTray } from '@/components/PairedHome';
-import * as Haptics from 'expo-haptics';
 import { Redirect } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
-import Animated, { FadeIn, FadeInDown, LinearTransition, useAnimatedRef } from 'react-native-reanimated';
+import Animated, { FadeIn, LinearTransition, useAnimatedRef } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { Amount, SmallAmount, spokenAmount } from '@/components/Amount';
+import { takeAsked, useAsked, type Action } from '@/actions';
+import { BalanceHero, UnderBalance } from '@/components/BalanceHero';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
-import { Orbit, Skeleton, SkeletonRows } from '@/components/Loaders';
+import { Skeleton, SkeletonRows } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { usePullRefresh } from '@/components/PullRefresh';
 import { T } from '@/components/T';
-import { goTab } from '@/components/TabBar';
-import { Glow } from '@/components/Glow';
+import { CAN_SCAN } from '@/components/Scan';
+import { goTab, useBarSpace } from '@/components/TabBar';
+import { Notice, Pictures, Tile, Way } from '@/components/Tile';
 import { HomeHeader } from '@/components/HomeHeader';
-import type { Move } from '@/data/mock';
+import { lineHeights, NO_LINES, type Span } from '@/data/balanceLine';
+import { usd, type Move } from '@/data/mock';
 import { useIdentity } from '@/money/addresses';
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
@@ -30,15 +31,14 @@ import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
-import { Image } from 'expo-image';
 
-import { COIN_NETWORK, NETWORKS } from '@/data/networks';
+import { COIN_NETWORK, NETWORKS, PRIVATE_NETWORKS } from '@/data/networks';
 import { AddFlow } from '@/flows/AddFlow';
-import { ALL, NetworkStack, NetworkTray } from '@/flows/NetworkTray';
+import { ALL, NetworkTray } from '@/flows/NetworkTray';
 import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
-import { BalanceTray } from '@/flows/BalanceTray';
+import { BalanceTray, useRows } from '@/flows/BalanceTray';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
@@ -50,16 +50,17 @@ import { MoveFlow } from '@/flows/MoveFlow';
 import { handOff } from '@/components/Tray';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
+import { ScanTray } from '@/flows/ScanTray';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { Avatar, SendFlow } from '@/flows/SendFlow';
 import { useSession } from '@/session';
-import { ease, usePalette } from '@/theme';
+import { ease, MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'balance' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'scan';
 
 /** Home keeps the last few; the rest live in History. */
-const RECENT = 5;
+const RECENT = 3;
 
 export default function Home() {
   const phone = usePhone();
@@ -67,12 +68,13 @@ export default function Home() {
   const stack = useWindowDimensions().fontScale >= 1.3;
   const insets = useSafeAreaInsets();
   const pullRefresh = usePullRefresh(insets.top + 10);
+  const barSpace = useBarSpace();
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const session = useSession();
   const who = useIdentity();
   const [open, setOpen] = useState<Open>(null);
   const sealed = session.hidden;
-  const { moves, record, balanceOn } = useActivity();
+  const { moves, record, balanceOn, lineOn } = useActivity();
   const auth = useAuth();
   const money = useMoney();
   const [receipt, setReceipt] = useState<Move | null>(null);
@@ -127,6 +129,13 @@ export default function Home() {
     setOpen('receipt');
   };
   const shown = balanceOn(net);
+  // How far back the lines go. The past comes from what this phone already holds (data/balanceLine).
+  const [span, setSpan] = useState<Span>('month');
+  const heights = useMemo(() => (shown > 0 || settled.length > 0 ? lineHeights(lineOn(net, span)) : NO_LINES), [lineOn, net, span, shown, settled.length]);
+  const rows = useRows();
+  const held = rows.filter((r) => r.usd > 0 && (net === ALL || r.network === net));
+  const coins = held.filter((r, i) => held.findIndex((x) => x.symbol === r.symbol) === i);
+  const places = NETWORKS.filter((n) => held.some((r) => r.network === n.name));
   // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
   const oldVault = MONEY_LIVE ? money.holdings.filter((h) => h.vault === 'old' && (net === ALL || h.network === net)).reduce((s, h) => s + h.usd, 0) : 0;
   const chosen = NETWORKS.find((n) => n.name === net);
@@ -145,13 +154,31 @@ export default function Home() {
   // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
   // (joined, or its backup opened) or none yet (Home offers Add this phone), it stops being picked.
   const native = MONEY_LIVE && (!!money.joined || money.status === 'ready' || money.status === 'nobackup');
-  // A phone wallet with nothing in it yet: someone new here, or someone whose wallet is on gloam.trade.
-  // Home leads with Add this phone for them instead of a small link.
-  const empty = MONEY_LIVE && money.status === 'ready' && balanceOn(ALL) === 0 && moves.length === 0;
+  const canAddPhone = canUse && money.backupKey === 'signature' && !money.joined;
+  // Nothing here yet: Home leads with the ways money comes in, not with an empty chart and empty tiles.
+  const firstDay = canUse && shown < 0.005 && settled.length === 0 && inflight.length === 0;
   const unpick = phone?.selected && native ? phone.choose : null;
   useEffect(() => {
     if (unpick) unpick(false);
   }, [unpick]);
+
+  // Something picked from the + (which stands above every tab): started here, once nothing else is open.
+  const asked = useAsked();
+  const [sendTo, setSendTo] = useState<string | undefined>(undefined);
+  const begin = (action: Action) => {
+    if (action === 'send' || action === 'cashout') startMove(action);
+    else if (action === 'receive') startReceive();
+    else setOpen(action);
+  };
+  useEffect(() => {
+    if (!asked || open !== null) return;
+    // A frame later, so the menu is already on its way down when the sheet comes up.
+    const next = requestAnimationFrame(() => {
+      takeAsked();
+      if (canUse) begin(asked);
+    });
+    return () => cancelAnimationFrame(next);
+  }, [asked, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 
@@ -164,301 +191,202 @@ export default function Home() {
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
-      <Glow height={520} />
-      <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }} showsVerticalScrollIndicator={false}>
+      <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ paddingTop: insets.top + 4, paddingBottom: barSpace + 12, paddingHorizontal: MARGIN }} showsVerticalScrollIndicator={false}>
         {pullRefresh.spacer}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
-          <Press
-            haptic="select"
-            onPress={() => setOpen('network')}
-            accessibilityLabel={`Network: ${net}`}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 40, paddingLeft: 8, paddingRight: 12, borderRadius: 20, backgroundColor: p.surface }}>
-            <View>{chosen ? <Image source={chosen.logo} style={{ width: 24, height: 24, borderRadius: 7 }} /> : <NetworkStack size={22} />}</View>
-            <T size={14} weight="medium">
-              {net}
-            </T>
-            <View style={{ transform: [{ rotate: '90deg' }] }}>
-              <Icon name="chevron" size={14} color={p.textSoft} />
-            </View>
+          <Press haptic="select" hitSlop={6} onPress={() => goTab('/settings')} accessibilityLabel={`You, ${who.label}`} accessibilityHint="Opens your settings">
+            <Avatar name={who.seed} size={38} source={session.avatar ?? undefined} />
           </Press>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Press
-              haptic="select"
-              onPress={() => session.setHidden(!sealed)}
-              hitSlop={4}
-              accessibilityLabel={sealed ? 'Show amounts' : 'Hide amounts'}
-              style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: p.surface }}>
-              <View>
-                <Icon name={sealed ? 'eyeOff' : 'eye'} size={20} color={p.text} />
-              </View>
+          {CAN_SCAN && canUse && !chainView ? (
+            <Press haptic="select" onPress={() => setOpen('scan')} accessibilityLabel="Scan a code" style={{ width: 48, height: 44, alignItems: 'flex-end', justifyContent: 'center', marginRight: -3 }}>
+              <Icon name="scan" size={25} color={p.text} />
             </Press>
-            <Press haptic="select" hitSlop={4} onPress={() => goTab('/settings')} accessibilityLabel="Settings">
-              <Avatar name={who.seed} size={40} source={session.avatar ?? undefined} />
-            </Press>
-          </View>
+          ) : null}
         </View>
 
-        <Press
-          haptic="select"
-          scaleTo={0.985}
-          onPress={() => canUse ? setOpen('balance') : missing ? setOpen(money.moved ? 'addphone' : 'start') : money.refresh()}
-          accessibilityLabel={available ? `Private balance, ${spokenAmount(shown, sealed)}${stale ? ', last update' : ''}` : label}
-          accessibilityHint={canUse ? 'Shows your coins' : missing ? (money.moved ? 'Adds this phone' : 'Sets up your private balance') : 'Refresh balance'}
-          // Hold the number to hide or show it, the way you'd cover a screen in a queue.
-          onLongPress={available ? () => { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); session.setHidden(!sealed); } : undefined}
-          delayLongPress={350}
-          accessibilityActions={available ? [{ name: 'longpress', label: sealed ? 'Show balance' : 'Hide balance' }] : undefined}
-          onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'longpress') session.setHidden(!sealed); }}
-          style={{ marginTop: 44 }}>
-          {/* The label leads to the coins behind the number, so it carries the chevron, not a status dot. */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-            <T size={14} tone="soft">
-              Private balance
-            </T>
-            <Icon name="chevron" size={14} color={p.textSoft} />
-          </View>
-          <View style={{ marginTop: 10, minHeight: 56, justifyContent: 'center' }}>
-            {available ? <Amount key={`${sealed ? 's' : 'o'}-${net}`} value={shown} size={48} sealed={sealed} /> : pending ? <Skeleton width={196} height={44} radius={12} style={{ marginVertical: 6 }} /> : <T size={28} weight="medium">{label}</T>}
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 12, rowGap: 4, marginTop: 6 }}>
-            <T size={14} tone="faint">{who.label}</T>
-          </View>
-        </Press>
-
-        {inflight.length > 0 ? (
-          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
+        <View style={{ marginTop: 12 }}>
+          <BalanceHero
+            title={chosen ? `Private balance on ${net}` : 'Private balance'}
+            value={available ? shown : null}
+            sealed={sealed}
+            heights={heights}
+            onSeal={session.setHidden}
+            instead={
+              pending ? (
+                <Skeleton width={196} height={48} radius={14} />
+              ) : (
+                <T size={28} weight="medium" tight>
+                  {label}
+                </T>
+              )
+            }
+          />
+          {inflight.length > 0 ? (
             <Press
               haptic="select"
-              scaleTo={0.97}
+              scaleTo={0.985}
               onPress={() => (inflight.length === 1 ? openReceipt(inflight[0]) : goTab('/history'))}
               accessibilityLabel={inflight.length === 1 ? spokenMove(inflight[0], sealed, inflight[0].kind === 'out' ? (inflight[0].eta ?? 'on its way').toLowerCase() : inflight[0].eta ? `arriving, ${inflight[0].eta.toLowerCase()}` : 'arriving') : `${inflight.length} payments on their way`}
               accessibilityHint={inflight.length === 1 ? 'Opens the receipt' : 'Opens your activity'}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingLeft: 8, paddingRight: 14, borderRadius: 18, backgroundColor: p.surface }}>
-              <Orbit size={20} />
-              {inflight.length === 1 ? (
-                <>
-                  {inflight[0].hiddenAmount ? (
-                    <T size={14} weight="medium" numberOfLines={1}>{inflight[0].who}</T>
-                  ) : (
-                    <SmallAmount value={inflight[0].usd} sealed={sealed} sign={inflight[0].kind === 'cashout' || inflight[0].kind === 'out' ? '−' : '+'} />
-                  )}
-                  <T size={14} tone="soft" numberOfLines={stack ? 2 : 1} style={{ flexShrink: 1 }}>
-                    {inflight[0].eta ?? 'On its way'}
-                  </T>
-                </>
-              ) : (
-                <T size={14} weight="medium">{`${inflight.length} on their way`}</T>
-              )}
+              style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <T size={13} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                {inflight.length > 1 ? `${inflight.length} payments on their way` : sealed || inflight[0].hiddenAmount ? 'A payment on its way' : `$${usd(inflight[0].usd).whole}.${usd(inflight[0].usd).cents} on its way`}
+              </T>
+              {inflight.length === 1 && inflight[0].eta ? (
+                <T size={13} weight="medium" tone="soft" numberOfLines={1}>
+                  {inflight[0].eta}
+                </T>
+              ) : null}
             </Press>
-          </Animated.View>
+          ) : available && !firstDay ? (
+            <UnderBalance sealed={sealed} span={span} onSpan={setSpan} />
+          ) : null}
+        </View>
+
+        {MONEY_LIVE && !MONEY_SEND_LIVE && canUse ? (
+          <T size={14} tone="soft" style={{ marginTop: 6 }}>
+            Preview · Payments won’t be submitted
+          </T>
         ) : null}
-        {waitingOn && waitingAsset ? (
-          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: inflight.length ? 8 : 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
-            <Press
-              haptic="select"
-              scaleTo={0.97}
+
+        {/* What needs you, before what you have. */}
+        <View style={{ gap: 10, marginTop: 10 }}>
+          {stale ? <Notice title={available ? 'Showing the last balance' : 'Couldn’t refresh'} sub="Tap to try again" onPress={money.refresh} announce /> : null}
+          {waitingOn && waitingAsset ? (
+            <Notice
+              title={`${sealed ? 'Some' : unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol} isn’t private yet`}
+              sub="Add it to your balance"
               onPress={() => {
                 setAdding(waitingOn);
                 setOpen('chainadd');
               }}
-              accessibilityRole="button"
-              accessibilityLabel={`${sealed ? 'Some' : unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol} on your account, not private yet`}
-              accessibilityHint="Add it privately"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: p.surface }}>
-              <T size={14} weight="medium" numberOfLines={1}>
-                {sealed ? '••••' : `${unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol}`}
-              </T>
-              <T size={14} tone="soft" numberOfLines={1} style={{ flexShrink: 1 }}>
-                not private yet · Add
-              </T>
-            </Press>
-          </Animated.View>
-        ) : null}
-        {partway ? (
-          <Animated.View entering={FadeInDown.delay(120)} style={{ marginTop: inflight.length || waitingOn ? 8 : 16, alignSelf: 'flex-start', maxWidth: '100%' }}>
-            <Press
-              haptic="select"
-              scaleTo={0.97}
+            />
+          ) : null}
+          {partway ? (
+            <Notice
+              title={unsent.length > 1 ? `${unsent.length} payments not finished` : `Payment to ${partway.recipient} not finished`}
+              sub={unsent.length > 1 ? 'Open them to finish' : `${partway.landed} of ${partway.count} parts sent. Finish it`}
               onPress={() => setOpen('send')}
-              accessibilityRole="button"
-              accessibilityLabel={`Payment to ${partway.recipient} not finished, ${partway.landed} of ${partway.count} parts sent`}
-              accessibilityHint="Opens it to finish"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 6, paddingHorizontal: 14, borderRadius: 18, backgroundColor: p.surface }}>
-              <T size={14} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {unsent.length > 1 ? `${unsent.length} payments` : `Payment to ${partway.recipient}`}
-              </T>
-              <T size={14} tone="soft" numberOfLines={1}>
-                not finished · Finish
-              </T>
-            </Press>
-          </Animated.View>
+            />
+          ) : null}
+          {canUse && oldVault > 0 ? (
+            // Money from before the post-quantum move: counted above, listed apart in the balance, moved here once.
+            <Notice title={sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`} sub="Move it once to keep using it" onPress={() => setOpen('move')} />
+          ) : null}
+          {!session.backedUp && !auth.live && !(canUse && oldVault > 0) ? <Notice title="Back up your wallet" sub="Takes a few seconds" onPress={() => setOpen('backup')} /> : null}
+        </View>
+
+        {firstDay ? (
+          <View style={{ marginTop: 10 }}>
+            {chainView ? (
+              // Money for such a chain comes to that chain's own account, never as a Base or Ethereum deposit.
+              <>
+                <Button label="Receive" large onPress={startReceive} />
+                <T size={14} tone="soft" style={{ marginTop: 16 }}>
+                  {`Share your private address to get paid on ${net}. Only you will see it here.`}
+                </T>
+              </>
+            ) : (
+              <>
+                <Button label="Add money" large onPress={() => setOpen('add')} />
+                <View style={{ marginTop: 12 }}>
+                  <Way first title="Get paid" sub="Share your address or a code" onPress={startReceive} />
+                  <Way title="Open a claim link" sub="Someone sent you money" onPress={() => setOpen('claim')} />
+                  {canAddPhone ? <Way title="Add this phone" sub="Already on Gloam? Bring that wallet here" onPress={() => setOpen('addphone')} /> : null}
+                </View>
+              </>
+            )}
+          </View>
         ) : null}
-        {stale ? (
-          <Press onPress={money.refresh} style={{ paddingVertical: 14 }}>
-            <T size={15} announce>{available ? 'Showing the last balance. Tap to retry.' : 'Couldn’t refresh. Tap to retry.'}</T>
-          </Press>
-        ) : null}
-        {canUse ? (
-          <View style={{ marginTop: 24, gap: 10 }}>
-            {MONEY_LIVE && !MONEY_SEND_LIVE ? <T size={14} tone="soft">Preview · Payments won’t be submitted</T> : null}
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button label="Receive" kind="secondary" flex onPress={startReceive} />
-              <Button label="Send" flex onPress={() => startMove('send')} />
+
+        {missing ? (
+          // Someone new gets one clear start; someone whose wallet lives on gloam.trade gets the way to bring it.
+          <View style={{ marginTop: 10 }}>
+            <Button label={money.moved ? 'Add this phone' : 'Start your private balance'} large onPress={() => setOpen(money.moved ? 'addphone' : 'start')} />
+            <View style={{ marginTop: 12 }}>
+              {money.moved ? (
+                <T size={14} tone="soft" style={{ paddingVertical: 8 }}>
+                  Your wallet is on gloam.trade. Bring it here with a code from Settings there.
+                </T>
+              ) : (
+                <Way first title="Add this phone" sub="Already on Gloam? Bring that wallet here" onPress={() => setOpen('addphone')} />
+              )}
+              {!money.moved && money.passkeyBackup ? <Way title="Open a passkey backup" onPress={() => setOpen('livebackup')} /> : null}
             </View>
           </View>
         ) : null}
         {phone && !native && (missing || stale || phone.linked) ? (
-          <Press onPress={() => phone.linked ? phone.choose(true) : setOpen('pair')} style={{minHeight:44,justifyContent:'center'}}>
-            <T size={15} tone="soft">{phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'}</T>
-          </Press>
+          <Way first={!missing} title={phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair existing wallet'} onPress={() => (phone.linked ? phone.choose(true) : setOpen('pair'))} />
         ) : null}
-        {canUse && money.backupKey === 'signature' && !money.joined && !empty ? (
-          <Press onPress={() => setOpen('addphone')} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <T size={15} tone="soft">Use Gloam on the web? Add this phone</T>
-          </Press>
-        ) : null}
-        {auth.live && ((missing && money.moved) || stale) ? (
-          // Someone new has nothing to look at yet: the read-only view is for a wallet that lives on gloam.trade.
-          <Press onPress={() => setOpen('snapshot')} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <T size={15} tone="soft">View a read-only snapshot</T>
-          </Press>
-        ) : null}
+        {/* Someone new has nothing to look at yet: the read-only view is for a wallet that lives on gloam.trade. */}
+        {auth.live && ((missing && money.moved) || (stale && !available)) ? <Way first={!missing} title="View a read-only snapshot" onPress={() => setOpen('snapshot')} /> : null}
 
-        {canUse && oldVault > 0 ? (
-          // Money from before the post-quantum move: counted above, listed apart in the balance, moved here once.
-          <Press haptic="select" onPress={() => setOpen('move')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="lock" size={20} color={p.text} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium">
-                {sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`}
-              </T>
-              <T size={14} tone="soft">
-                Move it once to keep using it
-              </T>
-            </View>
-            <Icon name="chevron" size={16} color={p.textFaint} />
-          </Press>
-        ) : null}
-
-        {missing && !money.moved ? (
-          // Someone new: one clear start. The tray points web users to Add this phone before anything is made.
-          <Press haptic="select" onPress={() => setOpen('start')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.ink }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.onInk, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="plus" size={20} color={p.ink} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium" style={{ color: p.onInk }}>
-                Start your private balance
-              </T>
-              <T size={14} style={{ color: p.onInk, opacity: 0.7 }}>
-                Takes a few seconds
-              </T>
-            </View>
-            <Icon name="chevron" size={16} color={p.onInk} />
-          </Press>
-        ) : null}
-
-        {money.status === 'nobackup' || (canUse && money.backupKey === 'signature' && !money.joined && empty) ? (
-          <Press haptic="select" onPress={() => setOpen('addphone')} style={{ marginTop: missing && !money.moved ? 12 : 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="phone" size={20} color={p.text} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium">
-                Add this phone
-              </T>
-              <T size={14} tone="soft">
-                {money.moved ? 'Your wallet is on gloam.trade' : 'Already on Gloam? Bring that wallet here'}
-              </T>
-            </View>
-            <Icon name="chevron" size={16} color={p.textFaint} />
-          </Press>
-        ) : null}
-
-        {missing && !money.moved && money.passkeyBackup ? (
-          <Press haptic="select" onPress={() => setOpen('livebackup')} style={{ minHeight: 44, justifyContent: 'center', marginTop: 6, alignSelf: 'center' }}>
-            <T size={14} tone="soft">Open a passkey backup</T>
-          </Press>
-        ) : null}
-
-        {!session.backedUp && !auth.live && !(canUse && oldVault > 0) ? (
-          <Press haptic="select" onPress={() => setOpen('backup')} style={{ marginTop: 28, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 20, backgroundColor: p.surface }}>
-            <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="key" size={20} color={p.text} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <T size={16} weight="medium">
-                Back up your wallet
-              </T>
-              <T size={14} tone="soft">
-                Takes a few seconds
-              </T>
-            </View>
-            <Icon name="chevron" size={16} color={p.textFaint} />
-          </Press>
-        ) : null}
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 34, marginBottom: 6 }}>
-          <T size={18} weight="bold">
-            Activity
-          </T>
-          {settled.length > 0 ? (
-            <Press haptic="select" onPress={() => goTab('/history')} accessibilityLabel="See all activity" style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, paddingLeft: 10 }}>
-              <T size={14} weight="medium" tone="soft">
-                See all
-              </T>
-              <Icon name="chevron" size={14} color={p.textSoft} />
-            </Press>
-          ) : null}
-        </View>
-        {settled.length === 0 && pending ? <SkeletonRows count={3} /> : null}
-        {settled.length === 0 && !pending ? (
-          <View style={{ alignItems: 'center', paddingVertical: 36, gap: 6 }}>
-            <T size={16} weight="medium">
-              {missing ? 'Your activity will show here' : stale ? 'Activity unavailable' : 'No payments yet'}
-            </T>
-            {canUse && <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-              {chainView ? `Share your private address to get paid on ${net}.\nOnly you will see it here.` : 'Add money from any wallet or exchange.\nOnly you will see it here.'}
-            </T>}
-            {canUse && <View style={{ marginTop: 14 }}>
-              {chainView ? (
-                // Adding on such a chain goes to that chain's account, never a Base or Ethereum deposit.
-                <Button label="Receive" kind="secondary" onPress={startReceive} />
-              ) : (
-                <Button label="Add money" icon="plus" kind="secondary" onPress={() => setOpen('add')} />
-              )}
-            </View>}
+        {pending ? (
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+            <Skeleton width="48.5%" height={148} radius={28} />
+            <Skeleton width="48.5%" height={148} radius={28} />
           </View>
         ) : null}
-        <Animated.View layout={LinearTransition.duration(300).easing(ease)}>
-          {settled.slice(0, RECENT).map((m) => (
-            <Animated.View key={m.id} entering={FadeIn.duration(260)} layout={LinearTransition.duration(300).easing(ease)}>
-              <MoveRow move={m} sealed={sealed} onPress={() => openReceipt(m)} />
+        {available && !firstDay ? (
+          <View style={{ flexDirection: stack ? 'column' : 'row', gap: 10, marginTop: 10 }}>
+            <Tile
+              picture={<Pictures list={coins.flatMap((c) => c.logo ?? []).slice(0, 3)} />}
+              label="Cash"
+              value={coins.length === 0 ? 'Nothing yet' : coins.length > 2 ? `${coins.length} coins` : coins.map((c) => c.symbol).join(', ')}
+              hint="Shows where it sits"
+              onPress={() => (canUse ? setOpen('balance') : money.refresh())}
+            />
+            <Tile
+              picture={<Pictures square list={chosen ? [chosen.logo] : (places.length ? places : PRIVATE_NETWORKS).slice(0, 3).map((n) => n.logo)} />}
+              label="Network"
+              value={net}
+              hint="Shows one network, or all of them"
+              onPress={() => setOpen('network')}
+            />
+          </View>
+        ) : null}
+
+        {pending || settled.length > 0 ? (
+          <View style={{ marginTop: 28 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+              <T size={15} weight="medium" accessibilityRole="header">
+                Activity
+              </T>
+              {settled.length > 0 ? (
+                <Press haptic="select" onPress={() => goTab('/history')} accessibilityLabel="See all activity" style={{ minHeight: 44, justifyContent: 'center', paddingLeft: 16 }}>
+                  <T size={13} weight="medium" tone="soft">
+                    See all
+                  </T>
+                </Press>
+              ) : null}
+            </View>
+            {settled.length === 0 ? <SkeletonRows count={2} /> : null}
+            <Animated.View layout={LinearTransition.duration(300).easing(ease)}>
+              {settled.slice(0, RECENT).map((m) => (
+                <Animated.View key={m.id} entering={FadeIn.duration(260)} layout={LinearTransition.duration(300).easing(ease)}>
+                  <MoveRow move={m} sealed={sealed} onPress={() => openReceipt(m)} />
+                </Animated.View>
+              ))}
             </Animated.View>
-          ))}
-        </Animated.View>
+          </View>
+        ) : null}
+        {canUse && canAddPhone && !firstDay ? (
+          <Press haptic="select" onPress={() => setOpen('addphone')} style={{ minHeight: 44, justifyContent: 'center', marginTop: 8 }}>
+            <T size={13} weight="medium" tone="soft">Use Gloam on the web? Add this phone</T>
+          </Press>
+        ) : null}
       </Animated.ScrollView>
       {pullRefresh.indicator}
       <HomeHeader y={pullRefresh.y} value={canUse ? shown : null} sealed={sealed} onTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} />
 
-      <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 150 }}>
-        <Svg width="100%" height="100%">
-          <Defs>
-            <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor={p.bg} stopOpacity={0} />
-              <Stop offset="0.55" stopColor={p.bg} stopOpacity={0.92} />
-              <Stop offset="1" stopColor={p.bg} stopOpacity={1} />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#fade)" />
-        </Svg>
-      </View>
       {open === 'send' || open === 'cashout' ? (
         <SendFlow
           mode={open}
-          onClose={() => setOpen(null)}
+          to={sendTo}
+          onClose={() => {
+            setSendTo(undefined);
+            setOpen(null);
+          }}
           onAdd={() => {
             handOff();
             setOpen('add');
@@ -471,6 +399,20 @@ export default function Home() {
           onReceipt={(m) => {
             handOff();
             openReceipt(m);
+          }}
+        />
+      ) : null}
+      {open === 'scan' ? (
+        <ScanTray
+          onClose={() => setOpen(null)}
+          onTo={(to) => {
+            handOff();
+            setSendTo(to);
+            setOpen('send');
+          }}
+          onCashOut={() => {
+            handOff();
+            setOpen('cashout');
           }}
         />
       ) : null}

@@ -236,7 +236,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
     return (
       <Tray title="Review" stepKey="review" onClose={onClose} onBack={step === 'claiming' ? undefined : () => setStep('pick')} locked={step === 'claiming'}>
         <View style={{ alignItems: 'center', paddingTop: 14, gap: 6 }}>
-          <T size={36} weight="light">{`@${q.name}`}</T>
+          <T size={30} weight="medium">{`@${q.name}`}</T>
           <T size={14} tone="soft">
             {q.years === 1 ? 'Yours for a year' : `Yours for ${q.years} years`}
           </T>

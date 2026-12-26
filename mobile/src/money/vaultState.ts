@@ -412,6 +412,20 @@ export async function spendIn(c: PublicClient, net: MoneyNetwork, nullifier: str
   return { hash, notes: rowsOfLogs(logs.filter((l) => l.transactionHash === hash)).flatMap((r) => r.notes), to: spent.eventName === 'Unshielded' ? spent.args.to : null };
 }
 
+/** For each note asked about, the block its vault took it in and the one it was spent in (null: not there, not spent), up to `head`. */
+export type NoteBlocks = { head: bigint; notes: { taken: bigint | null; spent: bigint | null }[] };
+
+/** When these notes came and went, from what the phone already holds: no read is made. Null for a vault not read yet. */
+export function noteBlocks(net: MoneyNetwork, notes: readonly { commitment: string; nullifier?: string }[]): NoteBlocks | null {
+  const s = states.get(keyOf(net));
+  if (!s || s.at === 0) return null;
+  const has = (n: string | undefined): n is string => Boolean(n && n !== '0x');
+  return {
+    head: s.toBlock,
+    notes: notes.map((n) => ({ taken: (has(n.commitment) && s.notes.get(norm(n.commitment))) || null, spent: (has(n.nullifier) && s.spent.get(norm(n.nullifier))) || null })),
+  };
+}
+
 /** Reads a vault on, to block `at` when named, so that a question about it asks no node anything. */
 export async function readVault(c: PublicClient, net: MoneyNetwork, at?: bigint): Promise<void> {
   await sync(c, net, at);

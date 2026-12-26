@@ -28,7 +28,7 @@ export function ClaimHead({ state, payment }: { state: ClaimShown; payment: Clai
         </T>
       </View>
       {payment ? (
-        <T size={40} weight="light">
+        <T size={34} weight="medium">
           {payment.amount}
         </T>
       ) : (

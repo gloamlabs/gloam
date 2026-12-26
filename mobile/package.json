@@ -11,6 +11,7 @@
     "@noble/post-quantum": "0.7.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@scure/base": "1.2.6",
+    "@shopify/react-native-skia": "2.14.0",
     "@stellar/stellar-sdk": "17.5.0",
     "@turnkey/core": "^2.15.0",
     "@turnkey/react-native-wallet-kit": "^2.7.0",

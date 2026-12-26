@@ -40,7 +40,7 @@ function Wallet({ session }: { session: StellarAccess | null }) {
         <Button kind="quiet" label="Back" onPress={() => router.canGoBack() ? router.back() : router.replace('/settings')} />
       </View>
       <View style={{ gap: 6 }}>
-        <T size={32} weight="light">Stellar testnet</T>
+        <T size={28} weight="medium">Stellar testnet</T>
         <T tone="soft">This public wallet is separate from your private balance. Only use test funds.</T>
       </View>
       {!view ? (

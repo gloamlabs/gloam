@@ -61,6 +61,8 @@ type SendProps = {
   onReceipt: (m: Move) => void;
   /** A payment request link to pay (real money only). */
   start?: string;
+  /** Who it goes to, already known (a scanned Gloam address or @name): filled in, to be checked like a typed one. */
+  to?: string;
   /** Opens Add money, offered when there is nothing to send yet. */
   onAdd?: () => void;
   /** Opens the move to the new vault, offered when the only money to send is in an old vault (real money only). */
@@ -73,17 +75,17 @@ type SendProps = {
  * MONEY_SEND_LIVE on). The sample flow never runs against a real balance.
  */
 export function SendFlow(props: SendProps) {
-  if (MONEY_LIVE) return <LiveSendFlow mode={props.mode} onClose={props.onClose} start={props.start} onAdd={props.onAdd} onMove={props.onMove} />;
+  if (MONEY_LIVE) return <LiveSendFlow mode={props.mode} onClose={props.onClose} start={props.start} to={props.to} onAdd={props.onAdd} onMove={props.onMove} />;
   return <SampleSendFlow {...props} />;
 }
 
-function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd }: SendProps) {
+function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: SendProps) {
   const p = usePalette();
   const c = COPY[mode];
   const [step, setStep] = useState<Step>('amount');
   const [typed, setTyped] = useState('0');
   const [shake, setShake] = useState(0);
-  const [to, setTo] = useState('');
+  const [to, setTo] = useState(known ?? '');
   const [asLink, setAsLink] = useState(false);
   const [phase, setPhase] = useState<'proof' | 'send'>('proof');
   const { prefs, startNetwork, hidden } = useSession();

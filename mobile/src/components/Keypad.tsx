@@ -52,7 +52,7 @@ export function Keypad({ onKey }: { onKey: (k: string) => void }) {
           }}
           accessibilityLabel={k === '<' ? 'Delete' : k === '.' ? 'Decimal point' : k}
           style={{ width: '33.333%', height: 58, alignItems: 'center', justifyContent: 'center' }}>
-          {k === '<' ? <Icon name="back" size={22} color={p.text} /> : <T size={26} weight="light" tnum={false}>{k}</T>}
+          {k === '<' ? <Icon name="back" size={22} color={p.text} /> : <T size={24} weight="medium" tnum={false}>{k}</T>}
         </Press>
       ))}
     </View>
@@ -69,7 +69,7 @@ export function TypedAmount({ value, shakeKey, prefix = '$' }: { value: string; 
     x.set(withSequence(withTiming(-8, { duration: 50 }), withTiming(8, { duration: 50 }), withTiming(-5, { duration: 50 }), withTiming(0, { duration: 50 })));
   }, [shakeKey, x]);
   const anim = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const size = value.length > 7 ? 44 : 48;
+  const size = value.length > 7 ? 40 : 44;
   return (
     <Animated.View
       accessible
@@ -77,13 +77,13 @@ export function TypedAmount({ value, shakeKey, prefix = '$' }: { value: string; 
       accessibilityLiveRegion="polite"
       style={[{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', height: 62 }, anim]}>
       {prefix ? (
-        <T size={size} weight="light" tone="soft" tight tnum={false} style={{ marginRight: Math.round(size * 0.12) }}>
+        <T size={size} weight="medium" tone="soft" tight tnum={false} style={{ marginRight: Math.round(size * 0.12) }}>
           {prefix}
         </T>
       ) : null}
       {value.split('').map((c, i) => (
         <Animated.View key={`${i}-${c}`} entering={FadeInDown.duration(160)}>
-          <T size={size} weight="light" tight tnum={false}>
+          <T size={size} weight="medium" tight tnum={false}>
             {c}
           </T>
         </Animated.View>

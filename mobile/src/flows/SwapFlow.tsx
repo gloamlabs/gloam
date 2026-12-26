@@ -347,7 +347,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           <T size={14} tone="soft">
             You get about
           </T>
-          <T size={36} weight="light">
+          <T size={30} weight="medium">
             {`${two(gets, to.decimals)} ${to.symbol}`}
           </T>
         </View>
