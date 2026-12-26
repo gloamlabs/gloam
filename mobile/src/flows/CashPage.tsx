@@ -26,9 +26,8 @@ type Props = {
   sealed: boolean;
   onSeal: (v: boolean) => void;
   onClose: () => void;
-  onCashOut: () => void;
-  onSend: () => void;
   onAdd?: () => void;
+  onCashOut: () => void;
   onSwap?: () => void;
   onProve?: () => void;
   /** Opens the move to the new vault, offered beside money left in an old vault. */
@@ -47,9 +46,10 @@ export function useCanSwap(network?: string) {
 
 /**
  * Cash: what can be spent, and where it sits. The lines are the split: each coin on each
- * network has its share of them, and tapping one puts its share in ink.
+ * network has its share of them, and tapping one puts its share in ink. Back, Receive
+ * and Send are at its foot, where Home has its base buttons.
  */
-export function CashPage({ sealed, onSeal, onClose, onCashOut, onSend, onAdd, onSwap, onProve, onMove, network, onNetwork }: Props) {
+export function CashPage({ sealed, onSeal, onClose, onAdd, onCashOut, onSwap, onProve, onMove, network, onNetwork }: Props) {
   const p = usePalette();
   const { height: screen } = useWindowDimensions();
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
@@ -83,22 +83,17 @@ export function CashPage({ sealed, onSeal, onClose, onCashOut, onSend, onAdd, on
       title="Cash"
       stepKey="cash"
       onClose={onClose}
-      footer={
-        rows.length > 0 ? (
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {canSwap ? <Button label="Swap" kind="secondary" large flex onPress={onSwap!} /> : null}
-            <Button label="Cash out" kind="secondary" large flex onPress={onCashOut} />
-            <Button label="Send" large flex onPress={onSend} />
-          </View>
-        ) : onAdd ? (
-          <Button label="Add money" large onPress={onAdd} />
-        ) : null
-      }>
+      base>
       <View style={{ paddingTop: 18 }}>
         <BalanceHero title="Ready to spend" value={total} sealed={sealed} height={hero} heights={lines.heights} lit={lit ? [lit.from, lit.to] : undefined} onSeal={onSeal} />
         <T size={13} weight="medium" style={{ marginTop: 26, marginBottom: 4 }}>
           {rows.length ? 'Where it sits' : network ? `No cash on ${network} yet` : 'No cash yet'}
         </T>
+        {rows.length === 0 && onAdd ? (
+          <View style={{ marginTop: 10 }}>
+            <Button label="Add money" large onPress={onAdd} />
+          </View>
+        ) : null}
         {rows.filter((r) => !r.old).map(row)}
         {old.length > 0 ? (
           <View style={{ marginTop: 10, padding: 18, paddingBottom: 8, borderRadius: 20, backgroundColor: p.surface }}>
@@ -117,6 +112,9 @@ export function CashPage({ sealed, onSeal, onClose, onCashOut, onSend, onAdd, on
           </View>
         ) : null}
         <View style={{ marginTop: 10 }}>
+          {rows.length > 0 && onAdd ? <Fact label="Add money" value="From a wallet or exchange" onPress={onAdd} /> : null}
+          {rows.length > 0 ? <Fact label="Cash out" value="To any wallet" onPress={onCashOut} /> : null}
+          {rows.length > 0 && canSwap ? <Fact label="Swap" value="For another coin" onPress={onSwap} /> : null}
           {onNetwork ? <Fact label="Network" value={network ?? 'All networks'} onPress={onNetwork} hint="Shows one network, or all of them" /> : null}
           {rows.length > 0 && MONEY_LIVE && WEB_TOOLS && !(network && chainNamed(network)) && proveFunds && onProve ? <Fact label="Prove your balance" value="" onPress={onProve} /> : null}
         </View>

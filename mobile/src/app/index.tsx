@@ -183,7 +183,7 @@ export default function Home({ start = null }: { start?: Open }) {
     if (unpick) unpick(false);
   }, [unpick]);
 
-  // Something picked from the + (which stands above every tab): started here, once nothing else is open.
+  // Something picked at the foot (which stands above every tab): started here, once nothing else is open.
   const asked = useAsked();
   const begin = (action: Action) => {
     if (action === 'send' || action === 'cashout') startMove(action);
@@ -191,11 +191,14 @@ export default function Home({ start = null }: { start?: Open }) {
     else setOpen(action);
   };
   useEffect(() => {
-    if (!asked || open !== null) return;
+    // Cash has Receive and Send at its own foot, and what they start takes the page's place.
+    if (!asked || (open !== null && open !== 'cash')) return;
     // A frame later, so the menu is already on its way down when the sheet comes up.
     const next = requestAnimationFrame(() => {
       takeAsked();
-      if (canUse) begin(asked);
+      if (!canUse) return;
+      if (open) handOff();
+      begin(asked);
     });
     return () => cancelAnimationFrame(next);
   }, [asked, open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -211,6 +214,8 @@ export default function Home({ start = null }: { start?: Open }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
+      {/* Cash leaves the button at the foot within a screen reader's reach, so what is behind it hides itself. */}
+      <View style={{ flex: 1 }} accessibilityElementsHidden={open === 'cash'} importantForAccessibility={open === 'cash' ? 'no-hide-descendants' : 'auto'}>
       <Animated.ScrollView ref={scrollRef} {...pullRefresh.scroll} contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 4, paddingBottom: barSpace, paddingHorizontal: MARGIN }} showsVerticalScrollIndicator={false}>
         {pullRefresh.spacer}
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
@@ -371,6 +376,7 @@ export default function Home({ start = null }: { start?: Open }) {
       </Animated.ScrollView>
       {pullRefresh.indicator}
       <HomeHeader y={pullRefresh.y} value={canUse ? shown : null} sealed={sealed} onTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} />
+      </View>
 
       {open === 'send' || open === 'cashout' ? (
         <SendFlow
@@ -434,14 +440,6 @@ export default function Home({ start = null }: { start?: Open }) {
             setOpen('network');
           }}
           onClose={() => setOpen(null)}
-          onCashOut={() => {
-            handOff();
-            startMove('cashout');
-          }}
-          onSend={() => {
-            handOff();
-            startMove('send');
-          }}
           onAdd={
             chainView
               ? undefined
@@ -450,6 +448,10 @@ export default function Home({ start = null }: { start?: Open }) {
                   setOpen('add');
                 }
           }
+          onCashOut={() => {
+            handOff();
+            startMove('cashout');
+          }}
           onSwap={() => {
             handOff();
             setOpen('swap');

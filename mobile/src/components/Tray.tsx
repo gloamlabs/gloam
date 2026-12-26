@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { useKeyboardHeight } from '@/components/useKeyboardLift';
 import { Press } from '@/components/Press';
-import { useTrayPresence } from '@/components/TabBar';
+import { useBarSpace, useTrayPresence } from '@/components/TabBar';
 import { T } from '@/components/T';
 import { ease, MARGIN, motion, usePalette } from '@/theme';
 
@@ -89,6 +89,8 @@ type TrayProps = {
   page?: boolean;
   /** What to press, under the content. On a page it stays by the thumb. */
   footer?: ReactNode;
+  /** A page whose foot is the app's own: back at the left, Receive and Send at the right, in place of a footer and of the × above. What they start takes the page's place (app/index). */
+  base?: boolean;
 };
 
 export function Tray(props: TrayProps) {
@@ -110,8 +112,9 @@ function takesOver(): boolean {
 }
 
 /** The same step as a whole screen: close at the left, the name in the middle, what to press at the bottom. */
-function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, footer }: TrayProps) {
-  useTrayPresence();
+function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, footer, base }: TrayProps) {
+  useTrayPresence(base ? (onBack ?? onClose) : undefined);
+  const barSpace = useBarSpace();
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardHeight();
@@ -140,7 +143,8 @@ function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, foo
     return () => sub.remove();
   }, []);
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityViewIsModal onAccessibilityEscape={locked ? undefined : onClose}>
+    // Not modal with the app's button at its foot: that stands outside the page, and VoiceOver has to reach it. The screen behind hides itself then.
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityViewIsModal={!base} onAccessibilityEscape={locked ? undefined : onClose}>
       <Animated.View entering={over ? undefined : from ? FadeIn.duration(web ? 200 : 160) : SlideInDown.duration(380).easing(ease)} exiting={trayOut} style={[StyleSheet.absoluteFill, { backgroundColor: p.bg, paddingTop: insets.top + 4 }]}>
         <View style={{ height: 44, justifyContent: 'center' }}>
           {bare ? null : (
@@ -150,7 +154,7 @@ function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, foo
                   {title ?? ''}
                 </T>
               </Animated.View>
-              {locked ? null : (
+              {locked || base ? null : (
                 <Press onPress={onBack ?? onClose} haptic="select" accessibilityLabel={onBack ? 'Back' : 'Close'} style={{ width: 44, height: 44, marginLeft: MARGIN - (onBack ? 8 : 6), justifyContent: 'center' }}>
                   <Icon name={onBack ? 'back' : 'close'} size={24} color={p.text} />
                 </Press>
@@ -158,14 +162,14 @@ function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, foo
             </>
           )}
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: MARGIN, paddingBottom: 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: MARGIN, paddingBottom: base ? barSpace : 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} alwaysBounceVertical={false}>
           <Animated.View key={stepKey} entering={pageStepIn} style={{ flexGrow: 1 }}>
             {children}
           </Animated.View>
         </ScrollView>
-        <Animated.View key={`f-${stepKey}`} entering={FadeIn.duration(220)} style={{ paddingHorizontal: MARGIN, paddingTop: footer ? 8 : 0, paddingBottom: keyboard > 0 ? keyboard + 10 : Math.max(insets.bottom, 14) + 6 }}>
+        {base ? null : <Animated.View key={`f-${stepKey}`} entering={FadeIn.duration(220)} style={{ paddingHorizontal: MARGIN, paddingTop: footer ? 8 : 0, paddingBottom: keyboard > 0 ? keyboard + 10 : Math.max(insets.bottom, 14) + 6 }}>
           {footer}
-        </Animated.View>
+        </Animated.View>}
       </Animated.View>
     </View>
   );

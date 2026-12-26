@@ -1,5 +1,5 @@
 import { router, usePathname } from 'expo-router';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { interpolate, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,27 +41,41 @@ export function useBarSpace() {
   return barBottom(insets.bottom) + PLUS + 32;
 }
 
-/** Trays count themselves in and out, so the bar can step aside while one is up. */
+/**
+ * Trays count themselves in and out, so the bar can step aside while one is up. A page
+ * about the money itself (Cash) keeps a button at the foot, and hands over its way back.
+ */
 let open = 0;
+let backs: Back[] = [];
+type Back = { go: () => void };
 const listeners = new Set<() => void>();
 function emit() {
   for (const l of listeners) l();
 }
-export function useTrayPresence() {
+export function useTrayPresence(back?: () => void) {
+  const keeps = Boolean(back);
+  const held = useRef<Back>({ go: () => {} });
   useEffect(() => {
-    open += 1;
+    held.current.go = back ?? (() => {});
+  });
+  useEffect(() => {
+    const mine = held.current;
+    if (keeps) backs = [...backs, mine];
+    else open += 1;
     emit();
     return () => {
-      open = Math.max(0, open - 1);
+      if (keeps) backs = backs.filter((b) => b !== mine);
+      else open = Math.max(0, open - 1);
       emit();
     };
-  }, []);
+  }, [keeps]);
 }
 const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
 };
 const trayUp = () => open > 0;
+const backNow = () => backs[backs.length - 1] ?? null;
 
 /** Switches tab without stacking screens: each place is top level. */
 export function goTab(href: Place) {
@@ -70,7 +84,9 @@ export function goTab(href: Place) {
 
 /**
  * The foot of the app: the places on the left margin and a + on the right one, with
- * nothing around them. The + grows from the thumb into the menu and shrinks back.
+ * nothing around them. The + grows from the thumb into the menu and shrinks back. On a page
+ * about the money itself (Cash) the places give way to a way back, and the + widens into the
+ * two things money does there, in words: come in, go out.
  * `at` is for the preview screens, which stand at a route of their own.
  */
 export function TabBar({ at }: { at?: Place }) {
@@ -79,18 +95,24 @@ export function TabBar({ at }: { at?: Place }) {
   const path = usePathname();
   const { onboarded } = useSession();
   const hiddenByTray = useSyncExternalStore(subscribe, trayUp, trayUp);
+  const back = useSyncExternalStore(subscribe, backNow, backNow);
+  const onPage = back !== null;
   const actions = useActions();
   const [menu, setMenu] = useState(false);
   const here = at ?? path;
   const onTab = onboarded && TABS.some((t) => t.href === here);
   const show = onTab && !hiddenByTray;
   // A sheet came up, or the balance went out of reach: the menu has nothing to offer.
-  if (menu && (!show || actions.length === 0)) setMenu(false);
+  if (menu && (!show || onPage || actions.length === 0)) setMenu(false);
 
   const shown = useSharedValue(show ? 1 : 0);
   useEffect(() => {
     shown.set(withTiming(show ? 1 : 0, motion));
   }, [show, shown]);
+  const page = useSharedValue(onPage ? 1 : 0);
+  useEffect(() => {
+    page.set(withTiming(onPage ? 1 : 0, motion));
+  }, [onPage, page]);
   const grown = useSharedValue(0);
   useEffect(() => {
     grown.set(withTiming(menu ? 1 : 0, { duration: menu ? 420 : 260, easing: ease }));
@@ -109,9 +131,17 @@ export function TabBar({ at }: { at?: Place }) {
   const foot = barBottom(insets.bottom);
   const rise = useAnimatedStyle(() => ({ opacity: shown.value, transform: [{ translateY: (1 - shown.value) * 24 }] }));
   const gone = useAnimatedStyle(() => ({ opacity: shown.value }));
+  const places = useAnimatedStyle(() => ({ opacity: 1 - page.value }));
+  const way = useAnimatedStyle(() => ({ opacity: page.value, transform: [{ scale: 0.8 + page.value * 0.2 }] }));
   const veil = useAnimatedStyle(() => ({ opacity: grown.value * 0.78 }));
 
   if (!onTab) return null;
+
+  const start = (a: Action) => {
+    setMenu(false);
+    askFor(a);
+    if (here !== '/') goTab('/');
+  };
 
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityViewIsModal={menu} onAccessibilityEscape={menu ? () => setMenu(false) : undefined}>
@@ -120,11 +150,12 @@ export function TabBar({ at }: { at?: Place }) {
         <Fade height={foot + PLUS + 32} />
       </Animated.View>
       <Animated.View pointerEvents={show ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, rise]}>
-        <View
+        <Animated.View
           accessibilityRole="tablist"
-          accessibilityElementsHidden={menu}
-          importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}
-          style={{ position: 'absolute', left: MARGIN - INSET - (REACH - ICON) / 2, bottom: foot, height: PLUS, flexDirection: 'row' }}>
+          pointerEvents={onPage ? 'none' : 'auto'}
+          accessibilityElementsHidden={menu || onPage}
+          importantForAccessibility={menu || onPage ? 'no-hide-descendants' : 'auto'}
+          style={[{ position: 'absolute', left: MARGIN - INSET - (REACH - ICON) / 2, bottom: foot, height: PLUS, flexDirection: 'row' }, places]}>
           {TABS.map((t) => {
             const active = t.href === here;
             return (
@@ -141,7 +172,18 @@ export function TabBar({ at }: { at?: Place }) {
               </Press>
             );
           })}
-        </View>
+        </Animated.View>
+        <Animated.View
+          pointerEvents={onPage ? 'auto' : 'none'}
+          accessibilityElementsHidden={!onPage}
+          importantForAccessibility={onPage ? 'auto' : 'no-hide-descendants'}
+          style={[{ position: 'absolute', left: MARGIN, bottom: foot }, way]}>
+          <Press haptic="select" scaleTo={0.94} onPress={() => back?.go()} accessibilityLabel="Back" style={{ width: PLUS, height: PLUS, borderRadius: PLUS / 2, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ marginLeft: -2 }}>
+              <Icon name="back" size={24} color={p.text} />
+            </View>
+          </Press>
+        </Animated.View>
         <Animated.View pointerEvents={menu ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { backgroundColor: p.bg }, veil]}>
           {/* Tapping away is for sight; a screen reader has the close button and the escape gesture. */}
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenu(false)} accessible={false} importantForAccessibility="no" />
@@ -152,19 +194,22 @@ export function TabBar({ at }: { at?: Place }) {
           foot={foot}
           actions={actions}
           onToggle={() => setMenu(!menu)}
-          onPick={(a) => {
-            setMenu(false);
-            askFor(a);
-            if (here !== '/') goTab('/');
-          }}
+          page={page}
+          onPage={onPage}
+          onPick={start}
         />
       </Animated.View>
     </View>
   );
 }
 
-/** The + and the menu are one black shape: a circle on the margin that grows up and to the left until it is a sheet. */
-function Menu({ open: up, grown, foot, actions, onToggle, onPick }: { open: boolean; grown: SharedValue<number>; foot: number; actions: Action[]; onToggle: () => void; onPick: (a: Action) => void }) {
+const WAYS: { action: 'receive' | 'send'; icon: IconName }[] = [
+  { action: 'receive', icon: 'down' },
+  { action: 'send', icon: 'up' },
+];
+
+/** The + and the menu are one black shape: a circle on the margin that grows up and to the left until it is a sheet, or only to the left until it holds two words. */
+function Menu({ open: up, grown, page, onPage, foot, actions, onToggle, onPick }: { open: boolean; grown: SharedValue<number>; /** 1 on a page that has the words instead of the +. */ page: SharedValue<number>; onPage: boolean; foot: number; actions: Action[]; onToggle: () => void; onPick: (a: Action) => void }) {
   const p = usePalette();
   const { width, height } = useWindowDimensions();
   const off = actions.length === 0;
@@ -174,22 +219,26 @@ function Menu({ open: up, grown, foot, actions, onToggle, onPick }: { open: bool
   const wide = width - SHEET_SIDE * 2;
   const tall = Math.min(list.length * ROW + 26 + PLUS + 12, height - 120);
 
+  // As wide as its words turn out to be, at the phone's own text size.
+  const words = useSharedValue(PLUS);
   const shape = useAnimatedStyle(() => ({
-    width: interpolate(grown.value, [0, 1], [PLUS, wide]),
+    width: interpolate(grown.value, [0, 1], [PLUS + (words.value - PLUS) * page.value, wide]),
     height: interpolate(grown.value, [0, 1], [PLUS, tall]),
     right: interpolate(grown.value, [0, 1], [MARGIN, SHEET_SIDE]),
     bottom: interpolate(grown.value, [0, 1], [foot, foot - 12]),
     borderRadius: interpolate(grown.value, [0, 1], [PLUS / 2, 44]),
   }));
   // The + never moves on the screen: as the shape grows past it, it keeps its distance from the corner, and turns into the ×.
+  const said = useAnimatedStyle(() => ({ opacity: interpolate(page.value, [0.4, 1], [0, 1], 'clamp') }));
   const plus = useAnimatedStyle(() => ({
+    opacity: interpolate(page.value, [0, 0.4], [1, 0], 'clamp'),
     right: interpolate(grown.value, [0, 1], [0, MARGIN - SHEET_SIDE]),
     bottom: interpolate(grown.value, [0, 1], [0, 12]),
     transform: [{ rotate: `${grown.value * 45}deg` }],
   }));
 
   return (
-    <Animated.View style={[{ position: 'absolute', backgroundColor: p.ink, overflow: 'hidden', borderCurve: 'continuous' }, shape]}>
+    <Animated.View style={[{ position: 'absolute', backgroundColor: p.ink, overflow: 'hidden' }, shape]}>
       <View
         pointerEvents={up ? 'auto' : 'none'}
         accessibilityElementsHidden={!up}
@@ -199,7 +248,24 @@ function Menu({ open: up, grown, foot, actions, onToggle, onPick }: { open: bool
           <Row key={a} label={ACTION_LABEL[a]} grown={grown} after={list.length - 1 - i} onPress={() => onPick(a)} />
         ))}
       </View>
-      <Animated.View style={[{ position: 'absolute' }, plus]}>
+      <Animated.View
+        pointerEvents={onPage ? 'auto' : 'none'}
+        accessibilityElementsHidden={!onPage}
+        importantForAccessibility={onPage ? 'auto' : 'no-hide-descendants'}
+        onLayout={(e) => words.set(e.nativeEvent.layout.width)}
+        style={[{ position: 'absolute', right: 0, bottom: 0, height: PLUS, flexDirection: 'row', paddingHorizontal: 8 }, said]}>
+        {WAYS.map((w) => (
+          <Press key={w.action} scaleTo={0.95} disabled={off} onPress={() => onPick(w.action)} accessibilityLabel={ACTION_LABEL[w.action]} accessibilityState={{ disabled: off }} style={{ height: PLUS, paddingHorizontal: 14, justifyContent: 'center' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, opacity: off ? 0.45 : 1 }}>
+              <Icon name={w.icon} size={17} color={p.onInk} />
+              <T size={15} weight="medium" tone="onInk" numberOfLines={1}>
+                {ACTION_LABEL[w.action]}
+              </T>
+            </View>
+          </Press>
+        ))}
+      </Animated.View>
+      <Animated.View pointerEvents={onPage ? 'none' : 'auto'} accessibilityElementsHidden={onPage} importantForAccessibility={onPage ? 'no-hide-descendants' : 'auto'} style={[{ position: 'absolute' }, plus]}>
         <Press
           onPress={onToggle}
           disabled={off}
