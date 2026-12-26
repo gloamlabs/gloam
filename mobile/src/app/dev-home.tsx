@@ -2,18 +2,23 @@
  * Home, History or Settings on sample money, for looking at them in a debug
  * build: the real screen, with a stand-in session, sign-in and balance
  * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
- * that stopped partway). Nothing here reaches a chain
+ * that stopped partway; ?day=empty, new, moved, opening, stale or arriving for the days that aren't
+ * ordinary; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
 import { Redirect, Stack, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
 
 import { ActivityProvider } from '@/activity';
 import History from '@/app/history';
 import Home from '@/app/index';
 import Settings from '@/app/settings';
 import { AuthPreview } from '@/auth/Auth';
-import { activity } from '@/data/mock';
+import { Button } from '@/components/Button';
+import { GlassCover } from '@/components/GlassCover';
+import { TabBar } from '@/components/TabBar';
+import { activity, sampleTrack } from '@/data/mock';
 import { MoneyPreview } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 import type { SentLink } from '@/money/spend';
@@ -35,17 +40,26 @@ const partwayRun: PaymentRunView = { id: 'e'.repeat(32), recipient: '@yomi', sym
 const listPartway = async () => [partwayRun];
 
 export default function DevHome() {
-  const { screen, partway } = useLocalSearchParams<{ screen?: string; partway?: string }>();
+  const { screen, partway, day, lock } = useLocalSearchParams<{ screen?: string; partway?: string; day?: string; lock?: string }>();
+  const [glass, setGlass] = useState<'shut' | 'lifting' | 'gone'>('shut');
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
-  const moves = activity.map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: m.network ?? NET[m.coin] }));
+  const none = day === 'empty' || day === 'new' || day === 'moved' || day === 'opening';
+  const status = day === 'new' || day === 'moved' ? ('nobackup' as const) : day === 'opening' ? ('opening' as const) : ('ready' as const);
+  const moves = (none ? [] : activity).filter((m) => day === 'arriving' || m.state !== 'arriving').map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: m.network ?? NET[m.coin] }));
   return (
     <SessionPreview value={{ onboarded: true, fresh: false }}>
       <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef' }}>
-        <MoneyPreview value={{ status: 'ready', holdings, moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
+        <MoneyPreview value={{ status, moved: day === 'moved', error: day === 'stale' ? 'Offline' : null, holdings: none ? [] : holdings, track: none ? [] : sampleTrack, passkeyBackup: day === 'new', moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
             <Screen />
+            <TabBar at={screen === 'history' ? '/history' : screen === 'settings' ? '/settings' : '/'} />
+            {lock && glass !== 'gone' ? (
+              <GlassCover lift={glass === 'lifting'} label="Gloam is locked" onGone={() => setGlass('gone')}>
+                <Button label="Unlock" large onPress={() => setGlass('lifting')} />
+              </GlassCover>
+            ) : null}
           </ActivityProvider>
         </MoneyPreview>
       </AuthPreview>

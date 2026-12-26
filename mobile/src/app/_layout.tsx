@@ -19,14 +19,13 @@ import { LockGate } from '@/security/LockGate';
 import { SessionProvider } from '@/session';
 import { fontFiles, ThemeProvider, usePalette, useTheme } from '@/theme';
 
+// The splash stays until fonts, theme and the saved session are all back; LockGate then takes over from it.
 SplashScreen.preventAutoHideAsync();
 
 function Shell() {
   const p = usePalette();
   const { scheme } = useTheme();
-  // Shown only once fonts, theme and the saved session are all back: then the splash can go.
   useEffect(() => {
-    SplashScreen.hideAsync();
     void payReason.start();
   }, []);
   return (

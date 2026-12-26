@@ -1,27 +1,25 @@
+import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Platform, StyleSheet, View } from 'react-native';
-import Animated, { FadeOut } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppState, Platform, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Glow } from '@/components/Glow';
-import { Mark } from '@/components/Mark';
-import { T } from '@/components/T';
+import { GlassCover } from '@/components/GlassCover';
 import { useSession, type Prefs } from '@/session';
-import { usePalette } from '@/theme';
-
 import { confirmWithBiometrics } from './biometrics';
 import { prompting } from './prompting';
 
 const AFTER: Record<Prefs['autoLock'], number> = { now: 0, '1m': 60_000, '5m': 300_000 };
 
+/** The splash picture fades over this long, into the same glass drawn live; only then does the glass move. */
+const SPLASH_FADE = 140;
+SplashScreen.setOptions({ duration: SPLASH_FADE, fade: true });
+
 /**
- * With Face ID on, the app opens locked and locks again after the chosen time
- * in the background. Nothing behind it shows until it opens.
+ * The app opens behind glass, the splash's own. With Face ID on it stays shut until your
+ * face passes, and shuts again after the chosen time in the background; without it, it
+ * lifts as soon as the app is there. It also stands in for the app in the app switcher.
  */
 export function LockGate({ children }: { children: ReactNode }) {
-  const p = usePalette();
-  const insets = useSafeAreaInsets();
   const { onboarded, prefs } = useSession();
   const guard = Platform.OS !== 'web' && onboarded && prefs.faceId;
   // A cold start with Face ID on opens locked.
@@ -37,6 +35,23 @@ export function LockGate({ children }: { children: ReactNode }) {
   const [covered, setCovered] = useState(false);
   const away = useRef<number | null>(null);
   const after = AFTER[prefs.autoLock];
+  // The browser preview has no splash to carry on from.
+  const [opening, setOpening] = useState(Platform.OS !== 'web');
+  useEffect(() => {
+    SplashScreen.hideAsync();
+    const t = setTimeout(() => setOpening(false), SPLASH_FADE + 40);
+    return () => clearTimeout(t);
+  }, []);
+  const shut = opening || covered || (guard && locked);
+  // Shut, it is there in the same frame; lifted, it stays until it has gone.
+  const [glass, setGlass] = useState(shut);
+  // The full lift is for opening the app; coming back from a glance away is quicker.
+  const [brief, setBrief] = useState(false);
+  if (shut && !glass) {
+    setGlass(true);
+    setBrief(true);
+  }
+  if (brief && guard && locked) setBrief(false);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -74,24 +89,13 @@ export function LockGate({ children }: { children: ReactNode }) {
 
   return (
     <View style={{ flex: 1 }}>
-      {children}
-      {guard && locked ? (
-        // No fade in: coming back, it takes over from the app-switcher cover in the same frame, and a fade would let the app show through.
-        <Animated.View exiting={FadeOut.duration(260)} style={[StyleSheet.absoluteFill, { backgroundColor: p.bg, paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: 22 }]}>
-          <Glow height={520} />
-          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 18 }}>
-            <Mark size={64} ink={p.ink} paper={p.bg} />
-            <T size={20} weight="bold">
-              Gloam is locked
-            </T>
-          </View>
-          <Button label={asking ? 'Checking' : 'Unlock'} icon="scan" busy={asking} onPress={unlock} />
-        </Animated.View>
-      ) : null}
-      {covered && !(guard && locked) ? (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }]}>
-          <Mark size={56} ink={p.ink} paper={p.bg} />
-        </View>
+      <View style={{ flex: 1 }} accessibilityElementsHidden={shut} importantForAccessibility={shut ? 'no-hide-descendants' : 'auto'}>
+        {children}
+      </View>
+      {glass ? (
+        <GlassCover lift={!shut} brief={brief} label={guard && locked ? 'Gloam is locked' : undefined} onGone={() => setGlass(false)}>
+          {guard && locked ? <Button label={asking ? 'Checking' : 'Unlock'} large busy={asking} onPress={unlock} /> : null}
+        </GlassCover>
       ) : null}
     </View>
   );

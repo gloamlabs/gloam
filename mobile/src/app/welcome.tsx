@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import { PASSKEY_HOME } from '@/data/platform';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -11,19 +11,18 @@ import { AvatarCarousel } from '@/components/AvatarCarousel';
 import { AppleLogo, GoogleLogo } from '@/components/Brands';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
-import { Glow } from '@/components/Glow';
-import { Intro } from '@/components/Intro';
 import { Segmented } from '@/components/Segmented';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
 import { PRIVATE_NETWORKS } from '@/data/networks';
 import { Icon, type IconName } from '@/components/Icon';
-import { DotMatrix, Waiting } from '@/components/Loaders';
+import { Waiting } from '@/components/Loaders';
 import { Mark } from '@/components/Mark';
 import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { Seal } from '@/components/Sealing';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WelcomeHero } from '@/components/WelcomeHero';
 import { useAuth } from '@/auth/Auth';
 import { METHODS } from '@/auth/config';
 import { testContactBlocked } from '@/auth/testContacts';
@@ -32,7 +31,7 @@ import { emailCode, emailRequestGate } from '@/auth/emailCode';
 import { authMessage, WalletOpenError } from '@/auth/types';
 import { whilePrompting } from '@/security/prompting';
 import { useSession } from '@/session';
-import { font, usePalette } from '@/theme';
+import { font, MARGIN, usePalette } from '@/theme';
 
 type Step =
   | 'start'
@@ -86,12 +85,11 @@ export default function Welcome() {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const { finish, introSeen, seeIntro, setAvatar, faceOf } = useSession();
+  const { finish, setAvatar, faceOf } = useSession();
   const [gender, setGender] = useState<'male' | 'female'>('male');
   const [lineup, setLineup] = useState<number[]>(() => shuffled(MALE));
   const [deal, setDeal] = useState(0);
   const [face, setFace] = useState<number | null>(null);
-  const endIntro = useCallback(() => seeIntro(), [seeIntro]);
   const [step, setStep] = useState<Step>('start');
   const [via, setVia] = useState<'Apple' | 'Google' | 'email'>('Apple');
   const [email, setEmail] = useState('');
@@ -514,24 +512,23 @@ export default function Welcome() {
 
   return (
     <View style={{ flex: 1, backgroundColor: p.bg }}>
-      <Glow height={640} strength={1.2} />
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: 22 }}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + 12, paddingBottom: Math.max(insets.bottom, 16), paddingHorizontal: MARGIN }}
         contentInsetAdjustmentBehavior="never"
         showsVerticalScrollIndicator={false}
         alwaysBounceVertical={false}>
         <Mark size={30} ink={p.ink} paper={p.bg} />
 
-        <View style={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 22 }}>
-          <DotMatrix size={height < 740 ? 144 : 210} n={9} tone="seal" period={2800} />
+        <View style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 20 }}>
+          <WelcomeHero />
         </View>
 
         <Animated.View entering={FadeInDown.delay(100).duration(500)}>
-          <T size={32} weight="bold" tight style={{ letterSpacing: -1.1 }}>
+          <T size={height < 740 ? 28 : 32} weight="medium" tight accessibilityRole="header" style={{ lineHeight: height < 740 ? 33 : 37 }}>
             {'Private money\non public chains.'}
           </T>
-          <T size={16} tone="soft" style={{ marginTop: 12, marginBottom: 28 }}>
-            A multichain, self-custodial privacy wallet. Only you hold the keys.
+          <T size={15} tone="soft" style={{ marginTop: 8, marginBottom: 24 }}>
+            Only you hold the keys.
           </T>
         </Animated.View>
 
@@ -571,7 +568,6 @@ export default function Welcome() {
 
       </ScrollView>
       {sheet()}
-      {!introSeen ? <Intro onDone={endIntro} /> : null}
     </View>
   );
 }
@@ -593,12 +589,13 @@ function SignInButtons({ onSocial, onEmail, quiet }: { onSocial: (which: 'Apple'
             key={which}
             label={`Continue with ${which}`}
             kind={lead ? 'primary' : 'secondary'}
+            large
             leading={which === 'Apple' ? <AppleLogo size={18} color={lead ? p.onInk : p.text} /> : <GoogleLogo size={17} />}
             onPress={() => onSocial(which)}
           />
         );
       })}
-      <Button label="Continue with email" kind={order.length ? 'secondary' : 'primary'} icon="mail" onPress={onEmail} />
+      <Button label="Continue with email" kind={order.length ? 'secondary' : 'primary'} large icon="mail" onPress={onEmail} />
     </>
   );
 }
