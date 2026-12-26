@@ -32,11 +32,11 @@ const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 
  * hidden. `closed` runs 0 (lines) to 1 (glass) and is the caller's, so the number under
  * it can leave in step. Decoration to a screen reader: the balance is said by its button.
  */
-export function BalanceLines({ width, height = HERO_H, heights, closed, lit = TODAY }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; /** The first and last line drawn in ink. Today's alone unless the lines are a split. */ lit?: readonly [number, number] }) {
+export function BalanceLines({ width, height = HERO_H, heights, closed, lit = TODAY, figures = true }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; /** The first and last line drawn in ink. Today's alone unless the lines are a split. */ lit?: readonly [number, number]; /** Whether an amount is seen behind the glass. Not when none is under it. */ figures?: boolean }) {
   const p = usePalette();
   const night = useTheme().scheme === 'dark';
   const face = useFont(fontFiles[font.medium], 44);
-  const behind = useMemo(() => behindGlass(width, height, night, face, [{ text: STANDS_IN, x: -1, y: 52 }]), [width, height, night, face]);
+  const behind = useMemo(() => behindGlass(width, height, night, face, figures ? [{ text: STANDS_IN, x: -1, y: 52 }] : []), [width, height, night, face, figures]);
 
   // New heights grow out of the old ones, from the left. The first ones grow out of the ground.
   const from = useSharedValue<number[]>([...NO_LINES]);

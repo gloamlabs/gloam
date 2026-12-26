@@ -8,9 +8,9 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import type { Coin, Move } from '@/data/mock';
-import { NETWORKS } from '@/data/networks';
 import { time, whenLabel } from '@/data/time';
 import { Avatar } from '@/flows/SendFlow';
+import { tokenLogo } from '@/money/tokenLogo';
 import { usePalette } from '@/theme';
 
 export const KIND: Record<Move['kind'], { icon: IconName; sign?: '+' | '−'; verb: string }> = {
@@ -64,7 +64,7 @@ export function spokenMove(m: Move, sealed: boolean, when: string): string {
   return [what, amount, when, m.note].filter(Boolean).join(', ');
 }
 
-/** One line per payment: who (or what) first, then when. Tap for the receipt. */
+/** One line per payment: who (or what), one thing about it, and the amount. The network and the time are on its receipt. */
 export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: boolean; onPress?: () => void; /** Under a day header: show the time, not the day again. */ clock?: boolean }) {
   const p = usePalette();
   // At the accessibility text sizes the amount moves under the name, so neither gets cut short.
@@ -94,19 +94,23 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   const back = state === 'taken' || Boolean(move.account?.back);
   const sign = back || unpaid ? undefined : k.sign;
   const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : move.account?.accept ? (move.eta ?? 'Arriving') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
-  const sub = usage ? usage + ' · ' + when :
-    move.kind === 'cashout'
-      ? `${move.who.replace(/^To /, '')} · ${when}`
-      : move.kind === 'add'
-        ? `${move.who} · ${when}`
-        : move.kind === 'swap' && move.gave
-          ? `${sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`} · ${when}`
-          : move.note
-            ? `${when} · ${move.note}`
-            : when;
-  const dir: IconName = move.kind === 'swap' ? 'exchange' : move.kind === 'in' || move.kind === 'add' ? 'down' : 'up';
-  // The network it happened on, as a badge; the direction arrow where there is none (samples, older records).
-  const chain = move.network ? NETWORKS.find((n) => n.name === move.network)?.logo : undefined;
+  // One thing under the name: what it still waits for, the other end, or its note. The time only when there is nothing else to say.
+  const sub =
+    usage ||
+    (move.state === 'arriving'
+      ? when
+      : move.kind === 'cashout'
+        ? move.who.replace(/^To /, '')
+        : move.kind === 'add'
+          ? move.who
+          : move.kind === 'swap' && move.gave
+            ? sealed
+              ? 'Hidden'
+              : `For ${move.gave.amount} ${move.gave.symbol}`
+            : move.note || when);
+  const coin = move.kind === 'add' || move.kind === 'swap' ? tokenLogo(move.symbol ?? move.coin) : undefined;
+  const mark: IconName = link ? 'link' : move.claimed ? 'person' : move.kind === 'cashout' ? 'up' : k.icon;
+  const amount = <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={sign} struck={back} strong />;
   return (
     <Press
       haptic="select"
@@ -114,39 +118,26 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
       onPress={onPress}
       accessibilityLabel={spokenMove(move, sealed, usage ? usage + ' · ' + when : when) + (move.network ? `, on ${move.network}` : '')}
       accessibilityHint="Opens the receipt"
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 13 }}>
-      <View>
-        {person ? (
-          <Avatar name={move.who.slice(1)} size={44} />
-        ) : (
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={link ? 'link' : move.claimed ? 'person' : k.icon} size={20} color={p.text} />
-          </View>
-        )}
-        <View style={{ position: 'absolute', right: -3, bottom: -3, width: 22, height: 22, borderRadius: 11, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-          {chain ? (
-            <Image source={chain} style={{ width: 18, height: 18, borderRadius: 9 }} />
-          ) : (
-            <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.ink, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={dir} size={11} color={p.onInk} />
-            </View>
-          )}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingVertical: stack ? 10 : 0 }}>
+      {person ? (
+        <Avatar name={move.who.slice(1)} size={40} />
+      ) : coin ? (
+        <Image source={coin} style={{ width: 40, height: 40, borderRadius: 20 }} />
+      ) : (
+        <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={mark} size={18} color={p.text} />
         </View>
-      </View>
-      <View style={{ flex: 1, gap: 3 }}>
+      )}
+      <View style={{ flex: 1 }}>
         <T size={15} weight="medium" numberOfLines={stack ? 2 : 1}>
           {moveTitle(move)}
         </T>
         <T size={13} tone="soft" numberOfLines={stack ? 3 : 1}>
           {sub}
         </T>
-        {stack ? (
-          <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>
-            <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={sign} struck={back} coin={moveCoin(move)} />
-          </View>
-        ) : null}
+        {stack ? <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{amount}</View> : null}
       </View>
-      {stack ? null : <SmallAmount value={move.usd} sealed={sealed || move.hiddenAmount} sign={sign} struck={back} coin={moveCoin(move)} />}
+      {stack ? null : amount}
     </Press>
   );
 }

@@ -6,7 +6,7 @@ import { usePalette } from '@/theme';
 export const HERO_H = 184;
 
 /** The browser preview's stand-in: the same lines and a plain pane. The ribbed glass is drawn on the phone only. */
-export function BalanceLines({ width, height = HERO_H, heights, closed, lit }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; lit?: readonly [number, number] }) {
+export function BalanceLines({ width, height = HERO_H, heights, closed, lit }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; lit?: readonly [number, number]; figures?: boolean }) {
   const [from, to] = lit ?? [heights.length - 1, heights.length - 1];
   const p = usePalette();
   const lines = useAnimatedStyle(() => ({ opacity: 1 - closed.value }));

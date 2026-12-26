@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useActivity } from '@/activity';
 import { useBarSpace } from '@/components/TabBar';
+import { DayLines } from '@/components/DayLines';
 import { EdgeFade } from '@/components/EdgeFade';
 import { Icon } from '@/components/Icon';
 import { Lead } from '@/components/Lead';
@@ -18,6 +19,7 @@ import { MoveRow } from '@/components/MoveRow';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { WordTabs } from '@/components/WordTabs';
+import { startOfDay } from '@/data/days';
 import type { Move } from '@/data/mock';
 import { dayLabel } from '@/data/time';
 import { ReceiptTray } from '@/flows/ReceiptTray';
@@ -48,6 +50,8 @@ export default function History({ start }: { /** Opens on this payment's receipt
   const issue = PREVIEW_MONEY ? 'Read-only snapshot' : !MONEY_LIVE ? '' : money.error ? 'Activity may be out of date' : money.status === 'nobackup' ? 'Restore your balance on Home' : '';
   const { hidden, setHidden } = useSession();
   const [filter, setFilter] = useState<Filter>('all');
+  // One day alone, picked on the lines.
+  const [day, setDay] = useState<number | null>(null);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [receipt, setReceipt] = useState<Move | null>(() => (start && moves.find((m) => m.id === start)) || null);
@@ -58,21 +62,24 @@ export default function History({ start }: { /** Opens on this payment's receipt
   const current: Filter = chips.some((c) => c.value === filter) ? filter : 'all';
   const loading = MONEY_LIVE && !PREVIEW_MONEY && !money.error && money.status !== 'ready' && money.status !== 'nobackup' && moves.length === 0;
 
-  const sections = useMemo(() => {
+  const listed = useMemo(() => {
     const q = query.trim().toLowerCase().replace(/^@/, '');
-    const shown = moves
+    return moves
       .filter((m) => current === 'all' || m.kind === current)
       .filter((m) => !q || m.who.toLowerCase().includes(q) || (m.note ?? '').toLowerCase().includes(q))
       .sort((a, b) => b.at - a.at);
+  }, [moves, current, query]);
+  const sections = useMemo(() => {
     const out: { title: string; data: Move[] }[] = [];
-    for (const m of shown) {
+    // A hidden wallet's lines are glass, so no day can be picked, and one picked before is let go of.
+    for (const m of day === null || hidden ? listed : listed.filter((x) => startOfDay(x.at) === day)) {
       const title = dayLabel(m.at);
       const last = out[out.length - 1];
       if (last && last.title === title) last.data.push(m);
       else out.push({ title, data: [m] });
     }
     return out;
-  }, [moves, current, query]);
+  }, [listed, day, hidden]);
 
   // Nothing to search or filter until there is a first payment.
   const tools = moves.length > 0;
@@ -91,6 +98,7 @@ export default function History({ start }: { /** Opens on this payment's receipt
               onPress={() => {
                 setSearching(!searching);
                 setQuery('');
+                setDay(null);
               }}
               accessibilityLabel={searching ? 'Stop searching' : 'Search'}
               style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -133,13 +141,6 @@ export default function History({ start }: { /** Opens on this payment's receipt
           </View>
         </Animated.View>
       ) : null}
-      {tools && chips.length > 2 ? (
-        <View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: MARGIN }}>
-            <WordTabs value={current} options={chips} onChange={setFilter} />
-          </ScrollView>
-        </View>
-      ) : null}
 
       <View style={{ flex: 1 }}>
       <SectionList
@@ -148,11 +149,33 @@ export default function History({ start }: { /** Opens on this payment's receipt
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: MARGIN, paddingBottom: barSpace }}
-        renderSectionHeader={({ section }) => (
-          <T size={13} weight="medium" tone="soft" style={{ marginTop: 18, marginBottom: 4 }}>
-            {section.title}
-          </T>
-        )}
+        ListHeaderComponent={
+          tools ? (
+            <View style={{ paddingTop: 14 }}>
+              {searching ? null : <DayLines moves={listed} sealed={hidden} day={hidden ? null : day} onDay={setDay} />}
+              {chips.length > 2 ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -MARGIN }} contentContainerStyle={{ paddingHorizontal: MARGIN }}>
+                  <WordTabs
+                    value={current}
+                    options={chips}
+                    onChange={(v) => {
+                      setFilter(v);
+                      setDay(null);
+                    }}
+                  />
+                </ScrollView>
+              ) : null}
+            </View>
+          ) : undefined
+        }
+        renderSectionHeader={({ section }) =>
+          // One day alone is already named under the lines.
+          day !== null && !hidden ? <View style={{ height: 10 }} /> : (
+            <T size={13} weight="medium" tone="soft" style={{ marginTop: 16, marginBottom: 2 }}>
+              {section.title}
+            </T>
+          )
+        }
         renderItem={({ item }) => (
           <Animated.View entering={FadeIn.duration(220)}>
             <MoveRow move={item} sealed={hidden} clock onPress={() => setReceipt(item)} />
@@ -164,7 +187,7 @@ export default function History({ start }: { /** Opens on this payment's receipt
               <SkeletonRows count={6} />
             </View>
           ) : (
-          <View style={{ paddingTop: 48 }}>
+          <View style={{ paddingTop: tools ? 28 : 48 }}>
             <Lines heights={FLAT} lit={() => false} height={40} />
             <Lead title={issue || (moves.length === 0 ? 'No payments yet' : 'Nothing here')} sub={issue ? 'History needs an open wallet backup.' : moves.length === 0 ? 'Only you will see them here.' : 'Try another kind, or another word.'} />
           </View>

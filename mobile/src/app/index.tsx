@@ -503,10 +503,15 @@ export default function Home({ start = null }: { start?: Open }) {
           balances={canUse ? undefined : {}}
           value={net}
           sealed={sealed}
-          onClose={() => setOpen(null)}
+          // Opened from Cash, so it goes back there: with the network that was picked, or as it was.
+          onClose={() => {
+            handOff();
+            setOpen('cash');
+          }}
           onPick={(n) => {
             session.setView(n);
-            setOpen(null);
+            handOff();
+            setOpen('cash');
           }}
         />
       ) : null}
