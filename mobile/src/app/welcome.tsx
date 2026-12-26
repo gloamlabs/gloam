@@ -83,7 +83,7 @@ const WORDS = ['orbit', 'linen', 'quiet', 'harbor', 'velvet', 'ember', 'cobalt',
  * wallet that only you can use, never held by Gloam), back it up, and land home.
  * People leaving an exchange or another wallet can bring theirs instead.
  */
-export default function Welcome() {
+export default function Welcome({ start = 'start' }: { /** Opens on one of its steps (dev-home). */ start?: Step }) {
   const p = usePalette();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -92,7 +92,7 @@ export default function Welcome() {
   const [lineup, setLineup] = useState<number[]>(() => shuffled(MALE));
   const [deal, setDeal] = useState(0);
   const [face, setFace] = useState<number | null>(null);
-  const [step, setStep] = useState<Step>('start');
+  const [step, setStep] = useState<Step>(start);
   const [via, setVia] = useState<'Apple' | 'Google' | 'email'>('Apple');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');

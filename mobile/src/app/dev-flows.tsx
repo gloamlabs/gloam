@@ -28,6 +28,11 @@ import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { LiveSendFlow } from '@/flows/LiveSendFlow';
 import { NameFlow } from '@/flows/NameFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
+import { EarnRunning, EarnTakingOut } from '@/flows/EarnRunning';
+import { InvestPage } from '@/flows/InvestPage';
+import { SAMPLE_TEAM } from '@/flows/PayrollPage';
+import { PayrollApprove, PayrollPaid } from '@/flows/PayrollRun';
+import { PriceMoved } from '@/flows/PriceMoved';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { cashOutLink } from '@/money/cashOutLink';
 import { previewEngine } from '@/money/chains';
@@ -40,6 +45,7 @@ import type { ChainsRequest, StellarHistoryRow } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
+import { useMarkets } from '@/money/coinMarkets';
 import { MaybeSent } from '@/money/landing';
 import { crossChainDestination } from '@/money/crossChain';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
@@ -62,7 +68,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'pay-approve' | 'pay-paid' | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -440,6 +446,11 @@ export default function DevFlows() {
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
+    { key: 'pay-approve', label: 'Design: approve a payroll' },
+    { key: 'pay-paid', label: 'Design: payroll, paid' },
+    { key: 'earn-on', label: 'Design: earning' },
+    { key: 'earn-out', label: 'Design: taking money out' },
+    { key: 'price-moved', label: 'Design: the price moved' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
     { key: 'receive-stark', label: 'Receive on Starknet' },
     // Only a development build takes the stand-in engine (money/chains previewEngine).
@@ -558,6 +569,14 @@ export default function DevFlows() {
           <SentLinkPanel moveId="pay-preview" />
         </Tray>
       ) : null}
+      {/* Pages for what isn't open yet. Made-up people and numbers, and nothing behind the buttons. */}
+      {open === 'pay-approve' ? <ApproveSample onPaid={() => setOpen('pay-paid')} onClose={close} /> : null}
+      {open === 'pay-paid' ? <PayrollPaid team={SAMPLE_TEAM} unopened={['Romeo']} onShare={() => {}} onExport={() => {}} onProve={() => {}} onClose={close} /> : null}
+      {open === 'earn-on' ? <EarnRunning value={1557.9} made={31.18} rate="3.6" onTakeOut={() => setOpen('earn-out')} onAdd={() => {}} onClose={close} /> : null}
+      {open === 'earn-out' ? <EarnTakingOut total={1500} back={600} onClose={close} /> : null}
+      {open === 'price-moved' ? (
+        <MovedSample onClose={close} />
+      ) : null}
       {open === 'wait' ? (
         <Tray title="" stepKey="wait" onClose={close} locked>
           <Waiting label="Opening your wallet" note="Only you can use it, not even Gloam" slowAfter={4000} slowNote="Taking a while. Closing this won't stop it." action={{ label: 'Close', onPress: close }} />
@@ -569,6 +588,27 @@ export default function DevFlows() {
     </MoneyPreview>
     </SessionPreview>
   );
+}
+
+/** The Buy page with the sheet over it, both on today's price. */
+function MovedSample({ onClose }: { onClose: () => void }) {
+  const eth = useMarkets()?.find((m) => m.symbol === 'ETH');
+  return (
+    <>
+      <InvestPage buy="200" sealed={false} onSeal={() => {}} onSend={() => {}} onClose={onClose} />
+      {eth ? <PriceMoved coin="Ethereum" saw={`${(200 / eth.usd).toPrecision(4)} ETH`} now={`${((200 / eth.usd) * 0.994).toPrecision(4)} ETH`} onAccept={onClose} onClose={onClose} /> : null}
+    </>
+  );
+}
+
+/** The approval, sliding through to the paid page the way a real one would. */
+function ApproveSample({ onPaid, onClose }: { onPaid: () => void; onClose: () => void }) {
+  const [paying, setPaying] = useState(false);
+  const approve = () => {
+    setPaying(true);
+    setTimeout(onPaid, 1800);
+  };
+  return <PayrollApprove by="Duke" team={SAMPLE_TEAM} paying={paying} onApprove={approve} onSendBack={onClose} onClose={onClose} />;
 }
 
 /** The rows a Stellar account's history makes, and the receipt each opens. */

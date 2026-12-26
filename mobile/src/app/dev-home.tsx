@@ -3,7 +3,7 @@
  * build: the real screen, with a stand-in session, sign-in and balance
  * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
  * that stopped partway; ?day=empty, new, moved, opening, stale or arriving for the days that aren't
- * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, and for Settings ?open=security, recovery, look and so on; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
+ * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, for Settings ?open=security, recovery, look and so on, for ?screen=welcome one of its steps, for history a payment's id, which opens its receipt; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
@@ -15,6 +15,7 @@ import { ActivityProvider } from '@/activity';
 import History from '@/app/history';
 import Home from '@/app/index';
 import Settings from '@/app/settings';
+import Welcome from '@/app/welcome';
 import { AuthPreview } from '@/auth/Auth';
 import { Button } from '@/components/Button';
 import { GlassCover } from '@/components/GlassCover';
@@ -49,6 +50,13 @@ export default function DevHome() {
   const [glass, setGlass] = useState<'shut' | 'lifting' | 'gone'>('shut');
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
+  if (screen === 'welcome') {
+    return (
+      <AuthPreview value={{ live: false, signedIn: false }}>
+        <Welcome key={`${open}${n}`} start={(open as Parameters<typeof Welcome>[0]['start']) ?? 'start'} />
+      </AuthPreview>
+    );
+  }
   const none = day === 'empty' || day === 'new' || day === 'moved' || day === 'opening';
   const status = day === 'new' || day === 'moved' ? ('nobackup' as const) : day === 'opening' ? ('opening' as const) : ('ready' as const);
   const moves = (none ? [] : activity).filter((m) => day === 'arriving' || m.state !== 'arriving').map((m) => ({ ...m, id: m.who === 'Claim link' ? `lnk-${m.id}` : m.id, network: m.network ?? NET[m.coin] }));
@@ -58,7 +66,7 @@ export default function DevHome() {
         <MoneyPreview value={{ status, moved: day === 'moved', error: day === 'stale' ? 'Offline' : null, holdings: none ? [] : day === 'cash' ? holdings.filter((h) => h.symbol !== 'ETH') : holdings, track: none ? [] : sampleTrack, passkeyBackup: day === 'new', moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
-            {Screen === Home ? <Home key={`${open}${n}`} start={(open as Parameters<typeof Home>[0]['start']) ?? null} /> : Screen === Settings ? <Settings key={`${open}${n}`} start={(open as Parameters<typeof Settings>[0]['start']) ?? null} /> : <Screen />}
+            {Screen === Home ? <Home key={`${open}${n}`} start={(open as Parameters<typeof Home>[0]['start']) ?? null} /> : Screen === Settings ? <Settings key={`${open}${n}`} start={(open as Parameters<typeof Settings>[0]['start']) ?? null} /> : <History key={`${open}${n}`} start={open} />}
             <TabBar at={screen === 'history' ? '/history' : screen === 'settings' ? '/settings' : '/'} />
             {lock && glass !== 'gone' ? (
               <GlassCover lift={glass === 'lifting'} label="Gloam is locked" onGone={() => setGlass('gone')}>

@@ -33,6 +33,8 @@ type Props = {
   onBuy?: () => void;
   onSend: () => void;
   network?: string;
+  /** Opens on the Buy step with this typed (dev screens). */
+  buy?: string;
 };
 
 /**
@@ -40,7 +42,7 @@ type Props = {
  * seven days: of everything held, or of the coin that is tapped. Prices are read live
  * (money/coinMarkets); when they can't be, the lines lie flat and no price is shown.
  */
-export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network }: Props) {
+export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, buy }: Props) {
   const { height: screen } = useWindowDimensions();
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
   const markets = useMarkets();
@@ -56,8 +58,8 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network }: 
   const total = held.reduce((t, h) => t + h.usd, 0);
   const others = (markets ?? []).filter((m) => !held.some((h) => h.symbol === m.symbol));
   const [picked, setPicked] = useState<string | null>(null);
-  const [step, setStep] = useState<'hold' | 'buy' | 'coin'>('hold');
-  const [typed, setTyped] = useState('0');
+  const [step, setStep] = useState<'hold' | 'buy' | 'coin'>(buy ? 'buy' : 'hold');
+  const [typed, setTyped] = useState(buy ?? '0');
   const [shake, setShake] = useState(0);
 
   const market = (s: string | null) => markets?.find((m) => m.symbol === s);

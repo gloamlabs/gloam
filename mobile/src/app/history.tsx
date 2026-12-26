@@ -38,7 +38,7 @@ const FILTERS: { value: Filter; label: string }[] = [
 const FLAT = Array.from({ length: 36 }, () => 2);
 
 /** Every payment, newest first, a section per day. Tap one for its receipt. */
-export default function History() {
+export default function History({ start }: { /** Opens on this payment's receipt (dev-home). */ start?: string }) {
   const phone = usePhone();
   const barSpace = useBarSpace();
   const p = usePalette();
@@ -50,7 +50,7 @@ export default function History() {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [receipt, setReceipt] = useState<Move | null>(null);
+  const [receipt, setReceipt] = useState<Move | null>(() => (start && moves.find((m) => m.id === start)) || null);
 
   // A chip for each kind the history has: one that would show nothing isn't offered.
   const chips = useMemo(() => FILTERS.filter((f) => f.value === 'all' || moves.some((m) => m.kind === f.value)), [moves]);
