@@ -164,8 +164,8 @@ export interface StarknetNetworkInfo {
   explorer: string | null;
   endpoints: StarknetEndpoints;
   /**
-   * Gloam's Starknet routes are behind a switch until Starknet opens on Gloam.
-   * Until then they refuse, and the client says so (StarknetOffError).
+   * Gloam's Starknet routes are behind a switch. While it is off they refuse,
+   * and the client says so (StarknetOffError): starknetRelayStatus() reads it.
    */
   status: string;
 }
@@ -190,7 +190,7 @@ export function starknetNetworkInfo(network: StarknetNetworkKey = "mainnet", bas
     fees: STARKNET_FEES,
     explorer: network === "mainnet" ? "https://voyager.online" : network === "sepolia" ? "https://sepolia.voyager.online" : null,
     endpoints: starknetEndpoints(base),
-    status: "Not open yet: Gloam's Starknet routes refuse until Starknet opens on Gloam (the client throws StarknetOffError).",
+    status: "Live on Gloam. starknetRelayStatus() reads whether the relay is on; while it is off the client throws StarknetOffError.",
   };
 }
 

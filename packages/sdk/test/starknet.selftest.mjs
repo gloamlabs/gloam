@@ -58,7 +58,7 @@ ok(root.networkName(root.STARKNET_MAINNET_LIST_ID) !== root.networkName(root.SOL
 ok(info.endpoints.relay === "https://www.gloam.trade/api/starknet/relay" && info.endpoints.discovery === "https://www.gloam.trade/api/starknet/discovery", "Gloam's routes");
 ok(sn.starknetEndpoints("http://127.0.0.1:5151/").prove === "http://127.0.0.1:5151/api/starknet/prove", "a configurable base URL");
 assert.throws(() => sn.starknetEndpoints("ftp://x"));
-ok(/Not open yet/.test(info.status) && /StarknetOffError/.test(info.status), "the info says Starknet is not open yet");
+ok(/^Live/.test(info.status) && /StarknetOffError/.test(info.status), "the info says Starknet is live, and what a server with it off answers");
 ok(sn.starknetExplorerTx("0xabc") === "https://voyager.online/tx/0xabc" && sn.starknetExplorerTx("0xabc", "devnet") === null, "Voyager on mainnet, none on a devnet");
 ok(sn.starknetAsset("usdc")?.id === "usdc" && sn.starknetAsset("0x33068f6539f8e6e6b131e6b2b814e6c34a5224bc66947c47dab9dfee93b35fb")?.symbol === "USDC" && sn.starknetAsset("USDT") === null, "assets by id, symbol or address (any padding)");
 ok(sn.isStarknetAddress("0x1") && !sn.isStarknetAddress("0x0") && !sn.isStarknetAddress("0x" + "f".repeat(64)) && !sn.isStarknetAddress("1234"), "a Starknet address is a non-zero felt below 2^251");

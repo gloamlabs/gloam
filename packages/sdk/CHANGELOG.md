@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Starknet is live on Gloam**, and the facts say so now: `starknetNetworkInfo().status`, the README and the messages of `StarknetOffError`. The client already worked with it.
+
 ## 0.18.0 (24 December 2026)
 
 **Solana: `@heliuslabs/spr` 0.10.1-alpha** (was 0.9.0-alpha). It is an exact peer dependency, so install that version next to the SDK. Nothing in this package's own API changes.

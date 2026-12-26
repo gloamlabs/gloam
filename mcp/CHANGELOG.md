@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Starknet is live on Gloam**, and the server says so now. `gloam_info`, `gloam_privacy_status`, the tool list and the README still called it not open. The `gloam_starknet_*` tools already worked: they read the relay before each move, and answer `"status": "not_open"` only while it is switched off.
+
 ## 0.19.0 (24 December 2026)
 
 Built with `@gloamtrade/sdk` 0.18.0.
