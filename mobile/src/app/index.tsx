@@ -45,6 +45,7 @@ import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { CHAIN_ASSETS, chainNamed } from '@/money/chains/assets';
+import { useBringing } from '@/money/chains/BringInProvider';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
 import { MoveFlow } from '@/flows/MoveFlow';
@@ -116,8 +117,9 @@ export default function Home({ start = null }: { start?: Open }) {
   // Funded first, so the account you use is the one shown.
   const receiveOn = [...chainHere].sort((x, y) => Number(Object.values(y.balances).some((u) => u > 0n)) - Number(Object.values(x.balances).some((u) => u > 0n)));
   const startReceive = () => setOpen(!chainView ? 'receive' : receiveOn.length ? 'chainreceive' : 'chains');
+  const bringing = useBringing();
   // USDC that reached a Starknet account's own address (from an exchange or a wallet) and isn't private yet.
-  const waitingOn = chainView === 'starknet' ? chainHere.find((a) => Object.values(a.waiting ?? {}).some((u) => u > 0n)) : undefined;
+  const waitingOn = chainView === 'starknet' ? chainHere.find((a) => !bringing.has(a.id) && Object.values(a.waiting ?? {}).some((u) => u > 0n)) : undefined;
   // The sheet keeps the account as it read when it opened: the add empties what it shows.
   const [adding, setAdding] = useState<ChainAccount | null>(null);
   const waitingAsset = waitingOn ? CHAIN_ASSETS.starknet.find((x) => (waitingOn.waiting?.[x.id] ?? 0n) > 0n) : undefined;

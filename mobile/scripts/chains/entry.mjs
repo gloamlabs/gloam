@@ -43,6 +43,7 @@ import {
   readStarknetClaimBody,
   readStarknetLink,
   sameStarknetAddress,
+  signStarknetOutsideCall,
   starknetBalances,
   starknetClaimLinkUrl,
   starknetEndpoints,
@@ -76,6 +77,7 @@ import { buildTransferTransaction } from '@heliuslabs/spr/wallet';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 
+import { bringIn } from './cctpIn.ts';
 import { cashOutTo, readOutInfo } from './cctpOut.ts';
 import { stellarOps } from './stellar.ts';
 import { sureOrNot } from './unsure.ts';
@@ -609,9 +611,40 @@ async function starknetAdd(req) {
   const asset = starknetAssetOf(account, req.asset);
   const amount = amountOf(req.amount);
   const maxFee = req.maxFee != null ? BigInt(req.maxFee) : undefined;
-  const r = await addToStarknetPrivate(account, { amount, asset, ...(maxFee !== undefined ? { maxFee } : {}) });
+  // `approved`: the pool may already take it (starknet.receive had the account say so).
+  const r = await addToStarknetPrivate(account, { amount, asset, ...(req.approved === true ? { approved: true } : {}), ...(maxFee !== undefined ? { maxFee } : {}) });
   starknetHistories.delete(req.id);
   return { txHash: r.txHash, explorer: r.explorer, fee: big(r.fee) };
+}
+
+/**
+ * Money the Gloam wallet sent here from another network (./cctpIn.ts): Circle's
+ * signed message and this account's say-so, handed to Gloam's relay together.
+ * It lands on the account's own address; starknet.add then makes it private.
+ */
+async function starknetReceive(req) {
+  const account = starknetOf(req.id);
+  const token = starknetAssetOf(account, 'usdc');
+  const { live, checkRelay, confirm } = starknetSteps;
+  const r = await bringIn(
+    {
+      fetcher,
+      origin: location.origin,
+      account: account.address,
+      pool: STARKNET_MAINNET_POOL,
+      relay: async () => {
+        await checkRelay(account, token);
+        const { relay } = live(account);
+        return { relayer: relay.relayer, maxAdd: relay.maxApprove[`0x${BigInt(token.address).toString(16)}`] ?? 0n };
+      },
+      sign: (calls) => signStarknetOutsideCall(account, calls),
+      confirm: (tx) => confirm(account, tx),
+    },
+    { message: String(req.message ?? ''), attestation: String(req.attestation ?? ''), maxFee: BigInt(req.maxFee) },
+  );
+  if (r.state === 'landed') return { state: r.state, txHash: r.txHash, amount: big(r.amount) };
+  if (r.state === 'already') return { state: r.state, minted: big(r.minted) };
+  return r.state === 'fee' ? { state: r.state, fee: big(r.fee) } : { state: r.state };
 }
 
 /** Whether `to` can be paid privately yet: closed, a first payment (it shows their private account), or ready. */
@@ -932,6 +965,7 @@ const ops = {
   'starknet.claimLink': starknetClaimLinkOp,
   'starknet.pay': starknetPay,
   'starknet.add': starknetAdd,
+  'starknet.receive': starknetReceive,
   'starknet.linkStart': starknetLinkStart,
   'starknet.linkGo': starknetLinkGo,
   'starknet.linkStop': starknetLinkStop,

@@ -32,7 +32,7 @@ export const WHAT_SHOWS: Record<Where, { label: string; rows: Shows[]; note: str
   starknet: {
     label: 'Starknet',
     rows: [
-      { action: 'Add money', public: 'Your private account and the amount' },
+      { action: 'Add money', public: 'Your private account, the amount and the wallet it came from' },
       { action: 'Send', public: 'Their private account, the first time you pay them', hidden: 'Who paid and how much' },
       { action: 'Claim link', public: 'The link’s one-time account, and theirs when they claim', hidden: 'Who made it and how much' },
       { action: 'Cash out', public: 'The address and the amount', hidden: 'Which private account it came from' },

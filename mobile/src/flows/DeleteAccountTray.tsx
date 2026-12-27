@@ -13,6 +13,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { checkAccountFunds, deleteBackupOnServer, forgetAccount, type FundsCheck, type Left } from '@/money/accountFunds';
 import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
+import { bringInKey, parseBringIns } from '@/money/chains/bringIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { forgetPhone } from '@/lib/pairedView';
 import { passkeyKeys } from '@/money/passkey';
@@ -32,7 +33,8 @@ import { usePalette } from '@/theme';
 type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 
 /** Only this account's own bring-in holds a deletion back, never one another account left here. */
-const bringInOpen = (wallet: string) => async () => openFor(await load<OpenBridge>(OPEN_BRIDGE_KEY), wallet);
+const bringInOpen = (wallet: string) => async () =>
+  openFor(await load<OpenBridge>(OPEN_BRIDGE_KEY), wallet) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end);
 
 function line(l: Left): string {
   if (l.kind === 'arriving') return l.network ? `A payment waiting for you to accept on ${l.network}` : 'A payment on its way';

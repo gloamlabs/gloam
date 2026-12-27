@@ -608,7 +608,7 @@ export async function readWalletHoldings(wallet: Address, nets: readonly MoneyNe
  * is made: `missing` when it can't and nobody else will (pickGasRoute, the same rule the
  * plan follows), with about how much of the coin to send.
  */
-export type FeeCheck = { net: MoneyNetwork; coin: string; have: bigint; cost: bigint; missing: boolean; ask: bigint };
+export type FeeCheck = { net: MoneyNetwork; coin: string; have: bigint; cost: bigint; missing: boolean; ask: bigint; /** Only the wallet can pay it: Gloam covers deposits into its own vaults, nothing else. */ own?: true };
 
 /** `v` rounded up to two figures, so what to send reads as a number a person would type. */
 export function roundedUp(v: bigint): bigint {
@@ -622,6 +622,12 @@ export function feeFor(net: MoneyNetwork, have: bigint, cost: bigint): FeeCheck 
   const missing = pickGasRoute({ chainId: net.chainId, balance: have, value: 0n, cost, sponsorable: true }).kind === 'none';
   // Half as much again: the price moves between sending the coin and using it.
   return { net, coin: gasCoin(net), have, cost, missing, ask: missing ? roundedUp((cost * 3n) / 2n - have) : 0n };
+}
+
+/** feeFor a call Gloam never pays for (money going to Starknet, ./chains/bringInSend). */
+export function ownFee(net: MoneyNetwork, have: bigint, cost: bigint): FeeCheck {
+  const missing = have < cost;
+  return { net, coin: gasCoin(net), have, cost, missing, ask: missing ? roundedUp((cost * 3n) / 2n - have) : 0n, own: true };
 }
 
 /** feeFor a deposit and its approval at the highest gas price now, before there is a plan to price. */

@@ -14,7 +14,9 @@ import { Ribs } from '@/components/Wave';
 import { WorkPage } from '@/components/WorkPage';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
+import { BRING_ROW } from '@/money/chains/bringIn';
 import { useMoney } from '@/money/MoneyProvider';
+import { BringOnItsWay } from '@/flows/BringToStarknet';
 import { ProvePanel } from '@/flows/ProvePanel';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
@@ -88,7 +90,13 @@ function whoSees(m: Move) {
  * A receipt for one payment, and a way to prove it to someone else: a link
  * that shows that payment and nothing more.
  */
-export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boolean; onClose: () => void }) {
+export function ReceiptTray(props: { move: Move; sealed: boolean; onClose: () => void }) {
+  // Money moving into Starknet has a page of its own: how far it is, and how it ended.
+  if (props.move.id.startsWith(BRING_ROW)) return <BringOnItsWay id={props.move.id.slice(BRING_ROW.length)} onClose={props.onClose} />;
+  return <Receipt {...props} />;
+}
+
+function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClose: () => void }) {
   const p = usePalette();
   const [step, setStep] = useState<Step>('receipt');
   const [copied, setCopied] = useState<'ref' | 'link' | null>(null);

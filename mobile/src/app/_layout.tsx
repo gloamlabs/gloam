@@ -12,6 +12,7 @@ import { TabBar } from '@/components/TabBar';
 import { payReason } from '@/lib/payReason';
 import { MoneyProvider } from '@/money/MoneyProvider';
 import { ChainsHost } from '@/money/chains/ChainsHost';
+import { BringInProvider } from '@/money/chains/BringInProvider';
 import { ChainsProvider } from '@/money/chains/ChainsProvider';
 import { ProverHost } from '@/money/prover/ProverHost';
 import { PayrollProvider } from '@/payroll';
@@ -53,13 +54,13 @@ export default function RootLayout() {
           <SessionProvider>
             <MoneyProvider>
               <ChainsProvider>
-              <PhoneProvider><ActivityProvider>
+              <BringInProvider><PhoneProvider><ActivityProvider>
                 <PayrollProvider><PeopleProvider>
                   <LockGate>
                     <Shell />
                   </LockGate>
                 </PeopleProvider></PayrollProvider>
-              </ActivityProvider></PhoneProvider>
+              </ActivityProvider></PhoneProvider></BringInProvider>
               </ChainsProvider>
             </MoneyProvider>
           </SessionProvider>

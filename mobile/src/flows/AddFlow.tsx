@@ -11,15 +11,18 @@ import { Fact } from '@/components/Facts';
 import type { IconName } from '@/components/Icon';
 import { NetworkPage } from '@/components/NetworkPage';
 import { OnItsWay } from '@/components/OnItsWay';
-import { Pick, PickIcon } from '@/components/Picks';
+import { Pick, PickIcon, Picks } from '@/components/Picks';
 import { QRCard } from '@/components/QRCard';
 import { NETWORKS, networkNamed } from '@/data/networks';
 import { CHAIN_ASSETS, OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
+import { bringSource, bringStage, bringStages, BRING_ENDS } from '@/money/chains/bringIn';
+import { useBringing, useBringIns } from '@/money/chains/BringInProvider';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
 import { STABLES_ONLY } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { BridgeInFlow } from '@/flows/BridgeIn';
+import { BringOnItsWay, BringToStarknet, canGo, type BringApi, type BringStart } from '@/flows/BringToStarknet';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { FeeMissing, FeePage } from '@/flows/FeePage';
@@ -28,8 +31,8 @@ import { useMoney } from '@/money/MoneyProvider';
 import { MONEY_NETWORKS } from '@/money/config';
 import { load } from '@/storage';
 import { useDepositAddress } from '@/money/addresses';
-import { units, type FeeCheck } from '@/money/deposit';
-import { useWalletFunds } from '@/money/walletFunds';
+import { units, type FeeCheck, type WalletHolding } from '@/money/deposit';
+import { readAllHoldings, useWalletFunds } from '@/money/walletFunds';
 import { OwnWalletAdd } from '@/flows/OwnWalletAdd';
 import { notifyArrived } from '@/notify';
 import { useSession } from '@/session';
@@ -40,7 +43,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { usePalette } from '@/theme';
 
-type Step = 'choose' | 'own' | 'wallet' | 'exchange' | 'list' | 'lands' | 'fee' | 'bridge' | 'tracking' | 'starkopen' | 'stark';
+type Step = 'choose' | 'own' | 'tostark' | 'coming' | 'wallet' | 'exchange' | 'list' | 'lands' | 'fee' | 'bridge' | 'tracking' | 'starkopen' | 'stark';
 type Chain = { name: string; logo: number; asset: string };
 
 /** Every network Gloam is open on (Stellar only once it is). */
@@ -78,7 +81,7 @@ const DEPOSIT = '0x7a3f9c2b18e4d5a6f0b3c9e1d2a4b6c8e0f1c21e';
 /** Solana takes its own kind of address, never a 0x one. */
 const DEPOSIT_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 
-export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /** Opens Add this phone, which brings accounts opened on gloam.trade. */ onAddPhone?: () => void; /** The flow check opens on one page. */ start?: { step: Step; network: string } }) {
+export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /** Opens Add this phone, which brings accounts opened on gloam.trade. */ onAddPhone?: () => void; /** The flow check opens on one page. */ start?: { step: Step; network: string; bring?: BringApi } }) {
   const [step, setStep] = useState<Step>(start?.step ?? 'choose');
   const { startNetwork } = useSession();
   // Starts on the network Home is on, else your default.
@@ -92,7 +95,7 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   const [open, setOpen] = useState<OpenBridge | null>(null);
   const [resume, setResume] = useState<OpenBridge | null>(null);
   /** What "Add it privately" opens on after a bridge lands. */
-  const [ownStart, setOwnStart] = useState<{ chainId: number; token: string } | undefined>(undefined);
+  const [ownStart, setOwnStart] = useState<BringStart | undefined>(undefined);
   /** Where the list was opened from, to go back there. */
   const [listFrom, setListFrom] = useState<'choose' | 'wallet' | 'exchange'>('choose');
   /** A Gloam network's money that should land on another one. */
@@ -104,9 +107,28 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   // What has landed on the network whose address is on screen, looked for while it is.
   const showing = MONEY_LIVE && (step === 'wallet' || step === 'exchange');
   const funds = useWalletFunds(showing ? (MONEY_NETWORKS.find((n) => n.name === here.name) ?? null) : null);
-  const stark = here.name === 'Starknet' ? (chains.accounts.find((a) => a.chain === 'starknet' && a.address) ?? null) : null;
+  const starkAccount = chains.accounts.find((a) => a.chain === 'starknet' && a.address) ?? null;
+  const stark = here.name === 'Starknet' ? starkAccount : null;
+  /** Money going from the Gloam wallet into Starknet: what it starts from, and the ones on their way. */
+  const { list: coming } = useBringIns();
+  const bringing = useBringing();
+  const [toStark, setToStark] = useState<BringStart | undefined>(undefined);
+  const [looking, setLooking] = useState<string | null>(null);
   const { refresh } = chains;
   const watchStark = showing && Boolean(stark);
+  /** What the Gloam wallet holds that has a way to Starknet; null until it has been read. */
+  const [movable, setMovable] = useState<WalletHolding[] | null>(null);
+  useEffect(() => {
+    if (!watchStark || !wallet) return;
+    let live = true;
+    readAllHoldings(wallet).then(
+      (all) => live && setMovable(canGo(all)),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [watchStark, wallet]);
   useEffect(() => {
     if (!watchStark) return;
     const id = setInterval(refresh, 15_000);
@@ -162,6 +184,18 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
               }}
             />
           ) : null}
+          {coming.map((r) => (
+            <Option
+              key={r.id}
+              icon="clock"
+              title={r.end ? `${BRING_ENDS[r.end.state]}, from ${bringSource(r).name}` : `On its way from ${bringSource(r).name}`}
+              sub={r.end ? `${r.paid} ${r.symbol}, for Starknet` : `${r.paid} ${r.symbol} · ${bringStages(bringSource(r).name)[bringStage(r)]}`}
+              onPress={() => {
+                setLooking(r.id);
+                setStep('coming');
+              }}
+            />
+          ))}
           {MONEY_LIVE ? (
             <Option
               icon="seal"
@@ -205,7 +239,37 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
     );
   }
 
-  if (step === 'own') return <OwnWalletAdd start={ownStart} onClose={onClose} onBack={() => setStep('choose')} />;
+  if (step === 'own') {
+    return (
+      <OwnWalletAdd
+        start={ownStart}
+        onClose={onClose}
+        onBack={() => setStep('choose')}
+        onStarknet={
+          starkAccount
+            ? (from) => {
+                setOwnStart(from);
+                setToStark(from);
+                setStep('tostark');
+              }
+            : undefined
+        }
+      />
+    );
+  }
+  if (step === 'tostark' && starkAccount) {
+    return (
+      <BringToStarknet
+        account={starkAccount}
+        start={toStark}
+        onClose={onClose}
+        onBack={() => setStep(toStark ? 'own' : from)}
+        onLands={toStark ? () => setStep('own') : undefined}
+        api={start?.bring}
+      />
+    );
+  }
+  if (step === 'coming' && looking) return <BringOnItsWay id={looking} onClose={onClose} />;
 
   if (step === 'list') {
     // Every network in one place. The ones Gloam lives on need no bridge: money sent there is there.
@@ -274,7 +338,7 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
     const fee = funds?.fee?.missing ? funds.fee : null;
     // Money that is there already is one tap from being private: its own network, its own coin.
     const next =
-      starknet && waiting > 0n
+      starknet && waiting > 0n && !bringing.has(stark?.id ?? '')
         ? { says: `${unitsText(waiting, dollar.decimals, dollar.stable)} ${dollar.symbol} is in your account`, label: 'Make it private', go: () => setStep('stark') }
         : landed.length
           ? {
@@ -341,6 +405,21 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
                     setStep('fee');
                   }}
                 />
+              ) : null}
+              {starknet && movable !== null && movable.length ? (
+                <Picks>
+                  <Pick
+                    first
+                    picture={<PickIcon name="seal" />}
+                    title="From your Gloam wallet"
+                    sub={movable.length === 1 ? `${units(movable[0].balance, movable[0].token.decimals)} ${movable[0].token.symbol} on ${movable[0].net.name}` : `${movable.length} coins it holds can go`}
+                    spoken="Move money here from your Gloam wallet"
+                    onPress={() => {
+                      setToStark(undefined);
+                      setStep('tostark');
+                    }}
+                  />
+                </Picks>
               ) : null}
               {BRIDGE_LIVE && bridgeSource(c.name) ? (
                 <Fact

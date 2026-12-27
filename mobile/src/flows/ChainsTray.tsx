@@ -13,12 +13,13 @@ import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { CHAIN_ASSETS, CHAIN_NETWORK, chainList } from '@/money/chains/assets';
+import { useBringing } from '@/money/chains/BringInProvider';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { shortAddress as short, unitsText as amountText } from '@/money/chains/rules';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; onMove: (mode: ChainSendMode | 'add') => void }) {
+function AccountRow({ a, first, sealed, coming, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; /** What landed there is being made private by itself. */ coming: boolean; onMove: (mode: ChainSendMode | 'add') => void }) {
   const p = usePalette();
   const held = CHAIN_ASSETS[a.chain].filter((x) => (a.balances[x.id] ?? 0n) > 0n);
   const waiting = CHAIN_ASSETS[a.chain].filter((x) => (a.waiting?.[x.id] ?? 0n) > 0n);
@@ -44,7 +45,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
           )}
           {waiting.map((x) => (
             <T key={`w-${x.id}`} size={13} tone="soft">
-              {hide(amountText(a.waiting?.[x.id] ?? 0n, x.decimals, x.stable))} {x.symbol} at the account, not private yet
+              {hide(amountText(a.waiting?.[x.id] ?? 0n, x.decimals, x.stable))} {x.symbol} at the account, {coming ? 'being made private' : 'not private yet'}
             </T>
           ))}
           {incoming.length ? (
@@ -66,7 +67,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
           <AcceptPayment key={incoming.map((x) => x.id).join()} account={a.id} payments={incoming.map((x) => x.id)} label={incoming.length > 1 ? `Accept ${incoming.length} payments` : 'Accept'} />
         </View>
       ) : null}
-      {a.chain === 'starknet' && waiting.length && a.address ? (
+      {a.chain === 'starknet' && waiting.length && a.address && !coming ? (
         <View style={{ paddingLeft: 50 }}>
           <Button label="Make it private" kind={held.length ? 'secondary' : 'primary'} onPress={() => onMove('add')} />
         </View>
@@ -83,6 +84,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
  */
 export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAddPhone?: () => void }) {
   const chains = useChains();
+  const bringing = useBringing();
   const { hidden } = useSession();
   const [step, setStep] = useState<'list' | 'open'>(chains.accounts.length || chains.status === 'reading' ? 'list' : 'open');
   // The sheet keeps the account as it read when it opened, until it closes.
@@ -116,7 +118,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
           </View>
         ) : null}
         {chains.accounts.map((a, i) => (
-          <AccountRow key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
+          <AccountRow coming={bringing.has(a.id)} key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
         ))}
         {empty ? <Lead title={'No accounts\nhere yet'} sub="Open one, and it stays on this phone." /> : null}
       </View>

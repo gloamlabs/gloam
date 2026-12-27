@@ -36,7 +36,7 @@ export function attach(fn: (js: string) => void) {
   for (const q of queue.splice(0)) send(q.id, q.req);
 }
 
-/** What moves money when it runs. Claiming a link isn't here: a second claim of the same link pays nothing twice. */
+/** What moves money when it runs. Claiming a link and starknet.receive aren't here: done a second time, neither pays anything twice. */
 const MOVES_MONEY: ReadonlySet<ChainsRequest['op']> = new Set<ChainsRequest['op']>([
   'solana.pay',
   'solana.cashOut',

@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -65,8 +65,11 @@ export const chains = {
     /** Claim an unlocked link into account `id`. */
     claimLink: (id: string, link: string) => ask<StarknetClaimed>({ op: 'starknet.claimLink', id, link }),
     /** Add `amount` of what sits at the account's own address to its private balance (Gloam's fee comes from it). */
-    add: (id: string, asset: string, amount: bigint, maxFee?: bigint) =>
-      ask<StarknetSent>({ op: 'starknet.add', id, asset, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
+    add: (id: string, asset: string, amount: bigint, maxFee?: bigint, approved = false) =>
+      ask<StarknetSent>({ op: 'starknet.add', id, asset, amount: amount.toString(), ...(approved ? { approved } : {}), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),
+    /** Hand over money sent here from another network. It lands on the account's own address: add it next. Safe to ask twice. */
+    receive: (id: string, p: { message: string; attestation: string; maxFee: bigint }) =>
+      ask<StarknetReceived>({ op: 'starknet.receive', id, message: p.message, attestation: p.attestation, maxFee: p.maxFee.toString() }),
     /** Start a claim link of `amount`: the link, before anything is sent. Keep it, then linkGo (or linkStop). */
     linkStart: (id: string, amount: bigint, maxFee?: bigint) =>
       ask<StarknetLinkStarted>({ op: 'starknet.linkStart', id, amount: amount.toString(), ...(maxFee !== undefined ? { maxFee: maxFee.toString() } : {}) }),

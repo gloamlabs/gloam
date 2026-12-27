@@ -33,6 +33,7 @@ import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { EarnRunning, EarnTakingOut } from '@/flows/EarnRunning';
 import { InvestPage } from '@/flows/InvestPage';
 import { PayrollApprove } from '@/flows/PayrollRun';
+import { BRING_LOOKS, bringFunds, BringPreview, isBring, type BringLook } from '@/dev/bringPreview';
 import { PAYROLL_LOOKS, PayrollPreview, type PayrollLook } from '@/dev/payrollPreview';
 import { PriceMoved } from '@/flows/PriceMoved';
 import { SwapFlow } from '@/flows/SwapFlow';
@@ -74,7 +75,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -435,8 +436,8 @@ export default function DevFlows() {
   const { prefs } = useSession();
   const show = (key: Open) => {
     // Set before the sheet mounts: it asks for prices at once.
-    previewEngine(CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
-    previewFunds(isAdd(key) ? fakeFunds(key) : null);
+    previewEngine(isBring(key) || CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
+    previewFunds(isAdd(key) ? fakeFunds(key) : isBring(key) ? bringFunds : null);
     setOpen(key);
   };
   useEffect(() => {
@@ -482,6 +483,7 @@ export default function DevFlows() {
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
     ...(Object.keys(ADD_LOOKS) as AddLook[]).map((key) => ({ key, label: ADD_LOOKS[key].label })),
+    ...BRING_LOOKS,
     { key: 'pay-approve', label: 'Approve a payday, each payment shown' },
     { key: 'pay-approve-total', label: 'Approve a payday, the total only' },
     ...PAYROLL_LOOKS,
@@ -628,6 +630,7 @@ export default function DevFlows() {
           <AddFlow key={open} start={ADD_LOOKS[open]} onAddPhone={close} onClose={close} />
         </ChainsPreview>
       ) : null}
+      {isBring(open) ? <BringPreview key={open} look={open} account={SAMPLE_STARK[0]!} onClose={close} /> : null}
       {open === 'bridge-arb' || open === 'bridge-sol' ? (
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />
       ) : null}

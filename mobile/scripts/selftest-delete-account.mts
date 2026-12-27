@@ -167,6 +167,9 @@ const paid = phoneStore([`gloam.payroll.v1:${me.toLowerCase()}`, `gloam.payroll.
 await forgetAccount(me, paid.store, async () => void cleared++);
 ok(![...paid.held.keys()].some((k) => k.includes(me.toLowerCase())), "the account's team, paydays and payments go");
 ok(paid.held.has('gloam.payroll.v1:0xother') && paid.held.has('gloam.payment-runs.v1:0xother') && cleared === 1, "another account's team and payments stay");
+const moving = phoneStore([`gloam.bring-in.v1:${me.toLowerCase()}`, 'gloam.bring-in.v1:0xother', 'gloam.phone-notes.v1:0xother']);
+await forgetAccount(me, moving.store, async () => void cleared++);
+ok([...moving.held.keys()].join() === 'gloam.bring-in.v1:0xother,gloam.phone-notes.v1:0xother', "the account's moves into Starknet go, another account's stay");
 const two = phoneStore([`gloam.phone-notes.v1:${me.toLowerCase()}`, 'gloam.phone-notes.v1:0xother']);
 await forgetAccount(me, two.store, async () => void cleared++);
 ok(cleared === 1 && two.held.has('gloam.phone-notes.v1:0xother'), "another account's notes and the shared key stay");

@@ -93,7 +93,7 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
   // Nor a plus on a payment its sender took back before it was accepted.
   const back = state === 'taken' || Boolean(move.account?.back);
   const sign = back || unpaid ? undefined : k.sign;
-  const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : move.account?.accept ? (move.eta ?? 'Arriving') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
+  const when = move.state === 'arriving' ? (move.kind === 'out' && !move.parts ? (move.eta ?? 'Sending') : move.account?.accept || move.kind === 'add' ? (move.eta ?? 'Arriving') : 'Arriving') : clock ? time(move.at) : whenLabel(move.at);
   // One thing under the name: what it still waits for, the other end, or its note. The time only when there is nothing else to say.
   const sub =
     usage ||

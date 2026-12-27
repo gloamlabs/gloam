@@ -23,7 +23,8 @@ export type ChainsRequest =
   | { op: 'solana.claimLink'; id: string; link: string }
   | { op: 'solana.linkStart'; id: string; asset: string; amount: string }
   | { op: 'solana.linkGo'; id: string; link: string }
-  | { op: 'starknet.add'; id: string; asset: string; amount: string; maxFee?: string }
+  | { op: 'starknet.add'; id: string; asset: string; amount: string; approved?: true; maxFee?: string }
+  | { op: 'starknet.receive'; id: string; message: string; attestation: string; maxFee: string }
   | { op: 'starknet.linkStart'; id: string; amount: string; maxFee?: string }
   | { op: 'starknet.linkGo'; id: string; pending: string }
   | { op: 'starknet.linkStop'; pending: string }
@@ -176,6 +177,8 @@ export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending'
 export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
 /** Gloam's relay on Starknet: whether it sends moves now, and its fee per move per listed token (null when unpriced). */
 export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null>; maxAdd?: Record<string, string | null> };
+/** Money sent to the account from another network, handed to Starknet: arrived (what the pool may take now), there already, its signature too old, or a fee past what was agreed. */
+export type StarknetReceived = { state: 'landed'; txHash: string; amount: string } | { state: 'already'; minted: string } | { state: 'expired' } | { state: 'fee'; fee: string };
 /** Other networks a Starknet cash out can go to now (./cashOutTo OutInfo), base units as text. */
 export type StarknetOutFees = { on: boolean; burnFee: string; prices: Record<string, { fastBps: number; deliver: string }> };
 /** A cash out to another network, landed on Starknet: what arrives there and every fee together. */

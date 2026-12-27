@@ -16,7 +16,7 @@ import { Press } from '@/components/Press';
 import { QRCard } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
-import { units, type FeeCheck } from '@/money/deposit';
+import { ownFee, units, type FeeCheck } from '@/money/deposit';
 import { useMoney } from '@/money/MoneyProvider';
 import { usdPrices } from '@/money/prices';
 import { tokenLogo } from '@/money/tokenLogo';
@@ -47,7 +47,9 @@ export function FeeMissing({ fee, onPress }: { fee: FeeCheck; onPress: () => voi
 
 export function FeePage({ fee: first, onReady, onClose, onBack }: { fee: FeeCheck; /** The coin landed: the fee can be paid now. */ onReady: () => void; onClose: () => void; onBack: () => void }) {
   const wallet = useMoney().depositAddress;
-  const fee = useWalletFunds(first.net)?.fee ?? first;
+  const read = useWalletFunds(first.net)?.fee ?? null;
+  // What Gloam would cover for a deposit doesn't count where the wallet pays for itself.
+  const fee = read && first.own ? ownFee(first.net, read.have, first.cost) : (read ?? first);
   const [price, setPrice] = useState<number | null>(null);
   const { net, coin } = first;
 

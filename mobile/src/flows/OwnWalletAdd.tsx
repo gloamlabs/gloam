@@ -23,6 +23,7 @@ import { HoldingRow } from '@/components/HoldingRow';
 import { Icon } from '@/components/Icon';
 import { placesFor, typedOf } from '@/components/Keypad';
 import { SkeletonRows, Waiting } from '@/components/Loaders';
+import { NetworkPage } from '@/components/NetworkPage';
 import { OthersSee } from '@/components/OthersSee';
 import { CoinOn, Pick, Picks } from '@/components/Picks';
 import { ReviewPage } from '@/components/ReviewPage';
@@ -32,7 +33,9 @@ import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
+import type { BringStart } from '@/flows/BringToStarknet';
 import { FeeMissing, FeePage } from '@/flows/FeePage';
+import { bringFrom } from '@/money/chains/bringIn';
 import { feeFor, units, type DepositPlan, type FeeCheck, type WalletHolding } from '@/money/deposit';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
@@ -42,7 +45,7 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-type Step = 'pick' | 'amount' | 'fee' | 'checking' | 'review' | 'sending' | 'done' | 'checked' | 'unsure';
+type Step = 'pick' | 'amount' | 'lands' | 'fee' | 'checking' | 'review' | 'sending' | 'done' | 'checked' | 'unsure';
 
 /** Decimals a holding can be typed to: cents for the network's stablecoins, more for a coin like ETH. */
 function placesOf(h: WalletHolding): number {
@@ -50,7 +53,7 @@ function placesOf(h: WalletHolding): number {
 }
 
 
-export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; onBack: () => void; start?: { chainId: number; token: string } }) {
+export function OwnWalletAdd({ onClose, onBack, start, onStarknet }: { onClose: () => void; onBack: () => void; start?: BringStart; /** There is a private account on Starknet: what can go there may land there instead. */ onStarknet?: (from: BringStart) => void }) {
   const p = usePalette();
   const money = useMoney();
   const { prefs } = useSession();
@@ -87,7 +90,7 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
         const h = start && sorted.find((x) => x.net.chainId === start.chainId && x.token.address.toLowerCase() === start.token.toLowerCase());
         if (h) {
           setPick(h);
-          setTyped(typedOf(h.balance, h.token.decimals, placesOf(h)));
+          setTyped(start.typed ?? typedOf(h.balance, h.token.decimals, placesOf(h)));
           setStep('amount');
         }
       },
@@ -212,6 +215,26 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
   const spendable = pick.balance > pick.reserve ? pick.balance - pick.reserve : 0n;
   const over = amount > spendable;
   const places = placesOf(pick);
+  const canLand = Boolean(onStarknet) && bringFrom(pick.net.chainId, pick.token.address) !== null;
+
+  if (step === 'lands' && onStarknet) {
+    const here = pick.net.name;
+    return (
+      <NetworkPage
+        title="Lands on"
+        ask={'Where should\nit be private?'}
+        stepKey="own-lands"
+        groups={[
+          { label: 'Stays there, no bridge', rows: [{ id: here, name: here, logo: networkNamed(here).logo, coin: pick.token.symbol }] },
+          { label: 'Brought over for you', rows: [{ id: 'Starknet', name: 'Starknet', logo: networkNamed('Starknet').logo, coin: 'USDC' }] },
+        ]}
+        value={here}
+        onPick={(name) => (name === here ? setStep('amount') : onStarknet({ chainId: pick.net.chainId, token: pick.token.address, typed }))}
+        onClose={onClose}
+        onBack={() => setStep('amount')}
+      />
+    );
+  }
 
   if (step === 'amount' || step === 'checking') {
     return (
@@ -251,6 +274,22 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
             spoken={`${pick.token.symbol} on ${pick.net.name}, from your Gloam wallet`}
             onPress={step === 'checking' ? undefined : () => setStep('pick')}
           />
+          {canLand ? (
+            <Pick
+              picture={<CoinOn logo={networkNamed(pick.net.name).logo} />}
+              title={`Lands on ${pick.net.name}`}
+              sub="Stays there, private"
+              spoken={`Lands on ${pick.net.name}. Change where it lands`}
+              onPress={
+                step === 'checking'
+                  ? undefined
+                  : () => {
+                      setProblem(null);
+                      setStep('lands');
+                    }
+              }
+            />
+          ) : null}
         </Picks>
         {missing ? <FeeMissing fee={missing} onPress={() => toFee(missing)} /> : null}
       </AmountPage>
