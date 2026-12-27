@@ -416,7 +416,19 @@ export default function Home({ start = null }: { start?: Open }) {
           }}
         />
       ) : null}
-      {open === 'add' ? <AddFlow onClose={() => setOpen(null)} /> : null}
+      {open === 'add' ? (
+        <AddFlow
+          onClose={() => setOpen(null)}
+          onAddPhone={
+            auth.live
+              ? () => {
+                  handOff();
+                  setOpen('addphone');
+                }
+              : undefined
+          }
+        />
+      ) : null}
       {open === 'claim' ? <ClaimFlow onClose={() => setOpen(null)} /> : null}
       {fromLink?.kind === 'request' ? (
         <SendFlow

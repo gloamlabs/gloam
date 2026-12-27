@@ -25,9 +25,8 @@ import { PaymentRecovery } from './PaymentRecovery';
 
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Share, View } from 'react-native';
+import { Share, View } from 'react-native';
 import { formatUnits, isAddress, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
@@ -46,6 +45,7 @@ import { DoneGlass } from '@/components/DoneGlass';
 import { FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import { HoldingRow } from '@/components/HoldingRow';
+import { NetworkPage } from '@/components/NetworkPage';
 import { CoinOn, Pick, PickIcon, Picks } from '@/components/Picks';
 import { OthersSee } from '@/components/OthersSee';
 import { SlideToConfirm } from '@/components/Slide';
@@ -613,43 +613,27 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
 
   if (step === 'lands') {
     // This chain first, then every chain Relay can take it to.
-    const options = [
-      { id: null, chain: pot.net.name, logo: networkNamed(pot.net.name).logo, symbol: sym },
-      ...dests.map((d) => ({ id: d.id, chain: d.chain, logo: d.logo, symbol: d.token.symbol })),
-    ];
     return (
-      <Tray page title="Lands on" stepKey="lands" onClose={onClose} onBack={() => setStep('to')}>
-        <ScrollView style={{ maxHeight: 440, marginTop: 8 }} showsVerticalScrollIndicator={false}>
-          {options.map((o, i) => {
-            const picked = o.id === (dest?.id ?? null);
-            return (
-              <Press
-                key={o.id ?? 'here'}
-                haptic="select"
-                accessibilityLabel={`${o.chain}, ${o.symbol}`}
-                accessibilityState={{ selected: picked }}
-                onPress={() => {
-                  // A Solana address can't stay when the money goes to a 0x chain, and the reverse.
-                  const next = dests.find((d) => d.id === o.id) ?? null;
-                  if ((next?.kind === 'svm') !== (dest?.kind === 'svm')) putTo('');
-                  setLand(o.id);
-                  setProblem(null);
-                  setStep('to');
-                }}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line }}>
-                <Image source={o.logo} style={{ width: 34, height: 34, borderRadius: 10 }} />
-                <View style={{ flex: 1 }}>
-                  <T size={16}>{o.chain}</T>
-                  <T size={14} tone="soft">
-                    {o.symbol}
-                  </T>
-                </View>
-                {picked ? <Icon name="check" size={20} color={p.text} /> : null}
-              </Press>
-            );
-          })}
-        </ScrollView>
-      </Tray>
+      <NetworkPage<string | null>
+        title="Lands on"
+        ask={'Where should\nit land?'}
+        stepKey="lands"
+        groups={[
+          { label: 'Where it is now', rows: [{ id: null, name: pot.net.name, logo: networkNamed(pot.net.name).logo, coin: sym }] },
+          { label: 'Brought over for you', rows: dests.map((d) => ({ id: d.id, name: d.chain, logo: d.logo, coin: d.token.symbol })) },
+        ]}
+        value={dest?.id ?? null}
+        onPick={(id) => {
+          // A Solana address can't stay when the money goes to a 0x chain, and the reverse.
+          const next = dests.find((d) => d.id === id) ?? null;
+          if ((next?.kind === 'svm') !== (dest?.kind === 'svm')) putTo('');
+          setLand(id);
+          setProblem(null);
+          setStep('to');
+        }}
+        onClose={onClose}
+        onBack={() => setStep('to')}
+      />
     );
   }
 
@@ -852,27 +836,16 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               <People list={[...people.saved, ...recent]} chosen={raw} onPick={(r) => { setAsLink(false); setProblem(null); putTo(r); }} />
             </>
           ) : mode === 'cashout' ? (
-            <Press
-              haptic="select"
-              disabled={dests.length === 0}
-              onPress={() => setStep('lands')}
-              accessibilityLabel={`Lands on ${dest?.chain ?? pot.net.name} as ${dest?.token.symbol ?? sym}${dests.length ? '. Change where it lands' : ''}`}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: p.surface }}>
-              <Image source={dest?.logo ?? networkNamed(pot.net.name).logo} style={{ width: 28, height: 28, borderRadius: 8 }} />
-              <View style={{ flex: 1 }}>
-                <T size={12} tone="faint">
-                  Lands on
-                </T>
-                <T size={16} weight="medium" numberOfLines={1}>
-                  {dest?.chain ?? pot.net.name}
-                </T>
-              </View>
-              {(dest ? tokenLogo(dest.token.symbol) : logo) ? <Image source={dest ? tokenLogo(dest.token.symbol) : logo} style={{ width: 20, height: 20, borderRadius: 10 }} /> : null}
-              <T size={14} tone="soft">
-                {dest?.token.symbol ?? sym}
-              </T>
-              {dests.length ? <Icon name="chevron" size={14} color={p.textFaint} /> : null}
-            </Press>
+            <Picks>
+              <Pick
+                first
+                picture={<CoinOn logo={dest ? tokenLogo(dest.token.symbol) : logo} badge={dest?.logo ?? networkNamed(pot.net.name).logo} />}
+                title={dest?.chain ?? pot.net.name}
+                sub={`Lands there as ${dest?.token.symbol ?? sym}`}
+                spoken={`Lands on ${dest?.chain ?? pot.net.name} as ${dest?.token.symbol ?? sym}`}
+                onPress={dests.length ? () => setStep('lands') : undefined}
+              />
+            </Picks>
           ) : null}
           {isRequest && !problem ? (
             <T size={14} tone="soft">

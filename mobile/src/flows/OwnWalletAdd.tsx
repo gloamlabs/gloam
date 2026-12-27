@@ -13,7 +13,7 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { parseUnits, type Address } from 'viem';
+import { parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { AmountPage } from '@/components/AmountPage';
@@ -32,15 +32,17 @@ import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
-import { readWalletHoldings, units, type DepositPlan, type WalletHolding } from '@/money/deposit';
+import { FeeMissing, FeePage } from '@/flows/FeePage';
+import { feeFor, units, type DepositPlan, type FeeCheck, type WalletHolding } from '@/money/deposit';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import { tokenLogo } from '@/money/tokenLogo';
+import { readAllHoldings, useWalletFunds } from '@/money/walletFunds';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
 
-type Step = 'pick' | 'amount' | 'checking' | 'review' | 'sending' | 'done' | 'checked' | 'unsure';
+type Step = 'pick' | 'amount' | 'fee' | 'checking' | 'review' | 'sending' | 'done' | 'checked' | 'unsure';
 
 /** Decimals a holding can be typed to: cents for the network's stablecoins, more for a coin like ETH. */
 function placesOf(h: WalletHolding): number {
@@ -61,12 +63,22 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
   const [problem, setProblem] = useState<string | null>(null);
   const [denied, setDenied] = useState(0);
   const { planAdd, sendAdd } = money;
+  // Whether the wallet can pay the network's own fee, known before a proof is made for nothing.
+  // The coin that pays it needs no line of its own: what an add of it keeps back is the fee (reserve).
+  const watched = useWalletFunds(pick && !pick.token.native && step === 'amount' ? pick.net : null)?.fee ?? null;
+  const missing = watched?.missing ? watched : null;
+  const [short, setShort] = useState<FeeCheck | null>(null);
+  const toFee = (fee: FeeCheck) => {
+    setShort(fee);
+    setProblem(null);
+    setStep('fee');
+  };
 
   // What the wallet holds, read once when the flow opens.
   useEffect(() => {
     if (!money.depositAddress) return;
     let live = true;
-    readWalletHoldings(money.depositAddress as Address).then(
+    readAllHoldings(money.depositAddress).then(
       (l) => {
         if (!live) return;
         const sorted = l.sort((a, b) => a.net.name.localeCompare(b.net.name));
@@ -218,9 +230,11 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
         line={over ? 'More than your wallet holds' : (problem ?? `${units(spendable, pick.token.decimals)} ${pick.token.symbol} to add`)}
         wrong={over || Boolean(problem)}
         onMax={() => setTyped(typedOf(spendable, pick.token.decimals, places))}
-        ready={amount > 0n && !over}
+        label={missing ? `Add ${missing.coin} for the fee` : 'Next'}
+        ready={missing !== null || (amount > 0n && !over)}
         waiting={step === 'checking' ? <Waiting inline label={`Checking with ${pick.net.name}`} /> : undefined}
         onNext={() => {
+          if (missing) return toFee(missing);
           if (!planAdd) {
             setProblem("Adding needs your private balance, and it isn't open on this phone yet.");
             return;
@@ -238,19 +252,26 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
             onPress={step === 'checking' ? undefined : () => setStep('pick')}
           />
         </Picks>
+        {missing ? <FeeMissing fee={missing} onPress={() => toFee(missing)} /> : null}
       </AmountPage>
     );
   }
 
+  if (step === 'fee' && short) {
+    // Paid for: on to the checks when an amount is typed, else back to typing one.
+    return <FeePage fee={short} onClose={onClose} onBack={() => setStep('amount')} onReady={() => setStep(amount > 0n && !over && planAdd ? 'checking' : 'amount')} />;
+  }
+
   if ((step === 'review' || step === 'sending') && plan) {
     const r = plan.fee.route;
+    const noGas = r.kind === 'none' && r.why === 'no-gas';
     const fee =
       r.kind === 'stablecoin'
         ? 'Paid in a USD stablecoin'
         : r.kind === 'sponsored'
           ? 'Covered by Gloam'
           : r.kind === 'none'
-            ? `Needs a little ${plan.fee.coin}`
+            ? `No ${plan.fee.coin} to pay it`
             : plan.fee.cost !== null
               ? `Up to ${units(plan.fee.cost, 18)} ${plan.fee.coin}`
               : 'Set by the network';
@@ -281,6 +302,8 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
                 setStep(MONEY_SEND_LIVE ? 'sending' : 'checked');
               }}
             />
+          ) : noGas ? (
+            <Button label={`Add ${plan.fee.coin} for the fee`} large onPress={() => toFee(feeFor(plan.net, plan.reads.gasBalance ?? 0n, plan.fee.cost ?? 0n))} />
           ) : (
             <Button label="Back" kind="secondary" large onPress={() => setStep('amount')} />
           )
@@ -288,9 +311,9 @@ export function OwnWalletAdd({ onClose, onBack, start }: { onClose: () => void; 
         <OthersSee front={`${units(plan.amountWei, plan.token.decimals)} ${plan.token.symbol} from your wallet`} says="Your wallet and the amount. Not where it goes next." />
         <View>
           <Fact first label="Gloam fee" value="Free" />
-          <Fact label="Network fee" value={fee} />
+          <Fact label="Network fee" value={fee} tone={r.kind === 'none' ? 'danger' : undefined} />
           <Fact label="Steps" value={approvals ? `${approvals === 2 ? 'Two approvals' : 'An approval'}, then the deposit` : 'One deposit'} />
-          <Fact label="Checked" value={plan.simulation.ok ? `Goes through on ${plan.net.name}` : 'Would fail'} />
+          <Fact label="Checked" value={plan.simulation.ok ? `Goes through on ${plan.net.name}` : 'Would fail'} tone={plan.simulation.ok ? undefined : 'danger'} />
         </View>
       </ReviewPage>
     );

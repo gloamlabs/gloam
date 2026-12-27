@@ -1,24 +1,22 @@
-import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Lead } from '@/components/Lead';
 import { Skeleton } from '@/components/Loaders';
-import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { networkNamed } from '@/data/networks';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { AcceptPayment } from '@/flows/AcceptPayment';
+import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { CHAIN_ASSETS, CHAIN_NETWORK, chainList } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
-import type { ChainKey } from '@/money/chains/keys';
 import { shortAddress as short, unitsText as amountText } from '@/money/chains/rules';
 import { useSession } from '@/session';
-import { font, usePalette } from '@/theme';
+import { usePalette } from '@/theme';
 
 function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: boolean; sealed: boolean; onMove: (mode: ChainSendMode | 'add') => void }) {
   const p = usePalette();
@@ -70,7 +68,7 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
       ) : null}
       {a.chain === 'starknet' && waiting.length && a.address ? (
         <View style={{ paddingLeft: 50 }}>
-          <Button label="Add privately" kind={held.length ? 'secondary' : 'primary'} onPress={() => onMove('add')} />
+          <Button label="Make it private" kind={held.length ? 'secondary' : 'primary'} onPress={() => onMove('add')} />
         </View>
       ) : null}
     </View>
@@ -78,97 +76,21 @@ function AccountRow({ a, first, sealed, onMove }: { a: ChainAccount; first: bool
 }
 
 /**
- * The private accounts open on this phone on chains of their own (Solana, Starknet, Stellar), a way to open
- * one with its backup code, and Send and Cash out from each one that holds
- * something (ChainSendFlow), and Add privately for USDC that sits on a Starknet
- * account's own address (ChainAddFlow). Adding from a public wallet is on gloam.trade;
- * accounts open there come with Add this phone (`onAddPhone`, money/chains/codes
- * keptSeeds), which this offers before a code.
+ * The private accounts open on this phone on chains of their own (Solana, Starknet, Stellar), a way
+ * to open one more (OpenChainAccount), Send and Cash out from each one that holds something
+ * (ChainSendFlow), and Make it private for USDC that sits on a Starknet account's own address
+ * (ChainAddFlow).
  */
 export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAddPhone?: () => void }) {
-  const p = usePalette();
   const chains = useChains();
   const { hidden } = useSession();
-  const [step, setStep] = useState<'list' | 'code'>(chains.accounts.length || chains.status === 'reading' || onAddPhone ? 'list' : 'code');
-  const [chain, setChain] = useState<ChainKey>('solana');
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [step, setStep] = useState<'list' | 'open'>(chains.accounts.length || chains.status === 'reading' ? 'list' : 'open');
   // The sheet keeps the account as it read when it opened, until it closes.
   const [moving, setMoving] = useState<{ account: ChainAccount; mode: ChainSendMode | 'add' } | null>(null);
 
-  const open = async () => {
-    if (busy) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      await chains.addCode(chain, code);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setCode('');
-      setStep('list');
-    } catch (e) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      setProblem(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (step === 'code') {
-    return (
-      <Tray page title="Backup code" stepKey="code" onClose={busy ? () => {} : onClose} onBack={(chains.accounts.length || onAddPhone) && !busy ? () => setStep('list') : undefined} locked={busy} footer={<Button label={busy ? 'Opening' : 'Open account'} large busy={busy} onPress={() => void open()} />}>
-        <Lead title={'Open it with\nyour code'} sub="The 32-character code gloam.trade showed when you made the account. It stays on this phone." />
-        <View style={{ gap: 14 }}>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {chains.open.map((c) => (
-              <Press
-                key={c}
-                haptic="select"
-                disabled={busy}
-                onPress={() => {
-                  setChain(c);
-                  setProblem(null);
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: chain === c }}
-                style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44, borderRadius: 14, backgroundColor: chain === c ? p.surface : 'transparent', borderWidth: 1, borderColor: chain === c ? p.surface : p.line }}>
-                <Image source={networkNamed(CHAIN_NETWORK[c]).logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
-                <T size={14} weight={chain === c ? 'medium' : 'regular'}>{CHAIN_NETWORK[c]}</T>
-              </Press>
-            ))}
-          </View>
-          <View style={{ minHeight: 56, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 }}>
-            <TextInput
-              maxFontSizeMultiplier={1.4}
-              value={code}
-              editable={!busy}
-              onChangeText={(v) => {
-                setCode(v.toUpperCase());
-                setProblem(null);
-              }}
-              placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-              placeholderTextColor={p.textFaint}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              autoComplete="off"
-              importantForAutofill="no"
-              spellCheck={false}
-              multiline
-              returnKeyType="done"
-              blurOnSubmit
-              onSubmitEditing={() => void open()}
-              accessibilityLabel={`${CHAIN_NETWORK[chain]} backup code`}
-              style={{ fontFamily: font.regular, fontSize: 16, letterSpacing: 0.5, color: p.text }}
-            />
-          </View>
-          {problem ? (
-            <T size={14} accessibilityRole="alert">
-              {problem}
-            </T>
-          ) : null}
-        </View>
-      </Tray>
-    );
+  if (step === 'open') {
+    const listed = chains.accounts.length > 0 || chains.status === 'reading';
+    return <OpenChainAccount onClose={onClose} onBack={listed ? () => setStep('list') : undefined} onAddPhone={onAddPhone} onOpened={() => setStep('list')} />;
   }
 
   if (moving?.mode === 'add') return <ChainAddFlow account={moving.account} onClose={() => setMoving(null)} />;
@@ -182,12 +104,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
       title={chainList(chains.open)}
       stepKey="list"
       onClose={onClose}
-      footer={
-        <View style={{ gap: 10 }}>
-          {onAddPhone ? <Button label="Bring from gloam.trade" large kind={empty ? 'primary' : 'secondary'} onPress={onAddPhone} /> : null}
-          <Button label="Open with a backup code" large kind="secondary" onPress={() => setStep('code')} />
-        </View>
-      }>
+      footer={<Button label="Open another" large kind="secondary" onPress={() => setStep('open')} />}>
       <View style={{ paddingTop: 8 }}>
         {chains.status === 'reading' && !chains.accounts.length ? (
           <View accessible accessibilityLabel="Loading accounts" style={{ flexDirection: 'row', gap: 14, paddingVertical: 14 }}>
@@ -201,13 +118,7 @@ export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAdd
         {chains.accounts.map((a, i) => (
           <AccountRow key={a.id} a={a} first={i === 0} sealed={hidden} onMove={(mode) => setMoving({ account: a, mode })} />
         ))}
-        {empty ? (
-          <Lead title={'No accounts\nhere yet'} sub={onAddPhone ? 'Opened them on gloam.trade? Add this phone brings them here.' : 'Open one with the backup code gloam.trade showed you.'} />
-        ) : (
-          <T size={13} tone="soft" style={{ marginTop: 14 }}>
-            To add from a public wallet, use gloam.trade.
-          </T>
-        )}
+        {empty ? <Lead title={'No accounts\nhere yet'} sub="Open one, and it stays on this phone." /> : null}
       </View>
     </Tray>
   );

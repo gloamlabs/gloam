@@ -1,32 +1,20 @@
 import { useEffect, useState } from 'react';
 import { View, type DimensionValue, type ViewStyle } from 'react-native';
-import Animated, { Easing, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
-import Svg, { Circle } from 'react-native-svg';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { Button } from '@/components/Button';
 import { T } from '@/components/T';
+import { Ribs, useWave, WaveTrack } from '@/components/Wave';
 import { usePalette } from '@/theme';
 
 /**
  * Loaders, picked by how long the wait is:
  *  - under half a second: nothing;
  *  - a screen's first read (balance, activity): Skeleton shapes where the content will sit, no words;
- *  - a few seconds (a proof, a sign-in, a backup): Waiting, the seal turning beside one short line;
- *    where a button or a slider was, SealPill: the slider's shape, a seal turning in the knob;
- *  - minutes (money crossing chains): Orbit with an Elapsed clock.
- * DotMatrix stays for the welcome screen, where it is the picture, not a wait.
+ *  - a few seconds (a proof, a sign-in, a backup): Waiting, five of the app's lines waving beside one
+ *    short line; where a button or a slider was, WavePill: the slider's shape and lines, waving;
+ *  - minutes (money crossing chains): OnItsWay, the lines filling a stage at a time, with an Elapsed clock.
  */
-
-function MatrixDot({ t, i, j, n, size, on, off }: { t: SharedValue<number>; i: number; j: number; n: number; size: number; on: string; off: string }) {
-  const c = (n - 1) / 2;
-  const d = Math.hypot(i - c, j - c) / Math.hypot(c, c); // 0 at centre, 1 at the corners
-  const s = useAnimatedStyle(() => {
-    const phase = (t.value - d * 0.55 + 1) % 1;
-    const lit = phase < 0.28 ? Math.sin((phase / 0.28) * Math.PI) : 0;
-    return { opacity: 0.18 + lit * 0.82, transform: [{ scale: 0.7 + lit * 0.35 }], backgroundColor: lit > 0.5 ? on : off };
-  });
-  return <Animated.View style={[{ width: size, height: size, borderRadius: size }, s]} />;
-}
 
 /** A quiet block that breathes where content is about to appear: the shape of what loads, no words. Still with Reduce Motion on. */
 export function Skeleton({ width, height, radius = 8, style }: { width: DimensionValue; height: number; radius?: number; style?: ViewStyle }) {
@@ -58,72 +46,37 @@ export function SkeletonRows({ count = 3 }: { count?: number }) {
   );
 }
 
-/** The seal: one green arc turning, small enough to sit in a slider's knob. Still with Reduce Motion on. */
-export function KnobSeal({ color }: { color: string }) {
-  const turn = useSharedValue(0);
-  const still = useReducedMotion();
-  useEffect(() => {
-    if (still) return;
-    turn.set(withRepeat(withTiming(360, { duration: 1100, easing: Easing.linear }), -1));
-  }, [still, turn]);
-  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }));
-  const r = 9;
-  return (
-    <Animated.View style={[{ width: 22, height: 22 }, spin]}>
-      <Svg width={22} height={22}>
-        <Circle cx={11} cy={11} r={r} stroke={color} strokeOpacity={0.25} strokeWidth={2.5} fill="none" />
-        <Circle cx={11} cy={11} r={r} stroke={color} strokeWidth={2.5} fill="none" strokeDasharray={`${r * 1.9} ${r * 4.4}`} strokeLinecap="round" />
-      </Svg>
-    </Animated.View>
-  );
-}
-
 export const PILL_H = 56;
 export const PILL_KNOB = 48;
-const PILL_PAD = (PILL_H - PILL_KNOB) / 2;
-const SWEEP = 140;
 
 /**
- * Work happening where a button or a slider stood: the slider's own shape, the
- * seal turning in its knob, the words in the track and a soft light sweeping
- * across. Same size as the slider and the buttons, so nothing jumps.
+ * Work happening where a button or a slider stood: the slider's own shape and its
+ * own lines either side of the words, with a wave running through them. Same size
+ * as the slider and the buttons, so nothing jumps.
  */
-export function SealPill({ label }: { label: string }) {
+export function WavePill({ label }: { label: string }) {
   const p = usePalette();
-  const still = useReducedMotion();
-  const [w, setW] = useState(0);
-  const sweep = useSharedValue(0);
-  useEffect(() => {
-    if (!still) sweep.set(withRepeat(withTiming(1, { duration: 1500, easing: Easing.inOut(Easing.quad) }), -1));
-  }, [still, sweep]);
-  const light = useAnimatedStyle(() => ({ transform: [{ translateX: interpolate(sweep.value, [0, 1], [-SWEEP, w]) }] }));
+  const t = useWave();
   return (
     <View
-      onLayout={(e) => setW(e.nativeEvent.layout.width)}
       accessible
       accessibilityRole="progressbar"
       accessibilityLabel={label}
       accessibilityState={{ busy: true }}
-      style={{ height: PILL_H, borderRadius: PILL_H / 2, backgroundColor: p.surface, justifyContent: 'center', overflow: 'hidden' }}>
-      {w && !still ? (
-        <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, width: SWEEP, borderRadius: PILL_H / 2, backgroundColor: p.sealSoft, opacity: 0.9 }, light]} />
-      ) : null}
-      <View pointerEvents="none" style={{ position: 'absolute', left: PILL_KNOB + PILL_PAD * 2, right: PILL_PAD * 4, alignItems: 'center' }}>
-        <T size={16} weight="medium" tone="soft" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} announce>
-          {label}
-        </T>
-      </View>
-      <View style={{ position: 'absolute', left: PILL_PAD, width: PILL_KNOB, height: PILL_KNOB, borderRadius: PILL_KNOB / 2, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-        <KnobSeal color={p.seal} />
-      </View>
+      style={{ height: PILL_H, borderRadius: PILL_H / 2, backgroundColor: p.surface, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 24 }}>
+      <WaveTrack t={t} from={0} to={0.32} />
+      <T size={15} weight="medium" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} announce style={{ flexShrink: 1 }}>
+        {label}
+      </T>
+      <WaveTrack t={t} from={0.68} to={1} />
     </View>
   );
 }
 
 /**
- * The wait: what is happening in one short line, the seal turning beside it. Past `slowAfter` it says
+ * The wait: what is happening in one short line, five lines waving beside it. Past `slowAfter` it says
  * the wait is long, so nothing looks stuck, and offers `action` (a way out) when there is one.
- * `inline` is the small form that stands where a button or a slider was: the SealPill.
+ * `inline` is the small form that stands where a button or a slider was: the WavePill.
  */
 export function Waiting({
   label,
@@ -155,7 +108,7 @@ export function Waiting({
   if (inline) {
     return (
       <View style={{ gap: 10 }}>
-        <SealPill label={label} />
+        <WavePill label={label} />
         {slow ? (
           <T size={13} tone="faint" style={{ textAlign: 'center' }} announce>
             {slowNote}
@@ -167,7 +120,7 @@ export function Waiting({
   return (
     <View style={{ paddingTop: 6, paddingBottom: 14, gap: 12 }}>
       <View accessibilityRole="progressbar" accessibilityState={{ busy: true }} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <KnobSeal color={p.seal} />
+        <Ribs size={22} color={p.text} />
         <T size={17} weight="medium" announce style={{ flex: 1 }}>
           {label}
         </T>
@@ -183,52 +136,6 @@ export function Waiting({
         </T>
       ) : null}
       {slow && action ? <Button label={action.label} kind="secondary" onPress={action.onPress} /> : null}
-    </View>
-  );
-}
-
-/** A 5 x 5 grid of dots with a ripple running out from the centre: Gloam's dots, at work. */
-export function DotMatrix({ size = 88, n = 5, tone = 'seal', period = 1300 }: { size?: number; n?: number; tone?: 'seal' | 'ink'; period?: number }) {
-  const p = usePalette();
-  const N = n;
-  const still = useReducedMotion();
-  const t = useSharedValue(0);
-  useEffect(() => {
-    if (!still) t.set(withRepeat(withTiming(1, { duration: period, easing: Easing.linear }), -1));
-  }, [t, period, still]);
-  const dot = size / (N * 1.9);
-  const gap = (size - dot * N) / (N - 1);
-  return (
-    <View style={{ width: size, height: size, gap }}>
-      {Array.from({ length: N }).map((_, i) => (
-        <View key={i} style={{ flexDirection: 'row', gap }}>
-          {Array.from({ length: N }).map((__, j) => (
-            <MatrixDot key={j} t={t} i={i} j={j} n={N} size={dot} on={tone === 'seal' ? p.seal : p.text} off={p.text} />
-          ))}
-        </View>
-      ))}
-    </View>
-  );
-}
-
-/** A thin ring with one dot travelling round it. For waits measured in minutes. */
-export function Orbit({ size = 40 }: { size?: number }) {
-  const p = usePalette();
-  const still = useReducedMotion();
-  const r = useSharedValue(0);
-  useEffect(() => {
-    if (!still) r.set(withRepeat(withTiming(360, { duration: 1600, easing: Easing.inOut(Easing.cubic) }), -1));
-  }, [r, still]);
-  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
-  const rad = size / 2 - 3;
-  return (
-    <View style={{ width: size, height: size }}>
-      <Svg width={size} height={size} style={{ position: 'absolute' }}>
-        <Circle cx={size / 2} cy={size / 2} r={rad} stroke={p.line} strokeWidth={1.5} fill="none" />
-      </Svg>
-      <Animated.View style={[{ position: 'absolute', width: size, height: size }, spin]}>
-        <View style={{ position: 'absolute', left: size / 2 - 3.5, top: 0, width: 7, height: 7, borderRadius: 4, backgroundColor: p.seal }} />
-      </Animated.View>
     </View>
   );
 }

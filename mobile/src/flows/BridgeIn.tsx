@@ -7,7 +7,6 @@
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
@@ -18,6 +17,7 @@ import { Fact } from '@/components/Facts';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
 import { placesFor } from '@/components/Keypad';
+import { NetworkPage } from '@/components/NetworkPage';
 import { OnItsWay } from '@/components/OnItsWay';
 import { PasteButton } from '@/components/PasteButton';
 import { CoinOn, Pick, Picks } from '@/components/Picks';
@@ -31,10 +31,10 @@ import {
   ADDRESS_NAME,
   amountProblem,
   arrivesIn,
-  BRIDGE_LANDS,
   bridgeSource,
   bridgeStatus,
   landFor,
+  landsFrom,
   OPEN_BRIDGE_KEY,
   requestBridgeQuote,
   validSourceAddress,
@@ -70,6 +70,7 @@ const REAL: BridgeApi = { quote: requestBridgeQuote, status: bridgeStatus };
 
 export function BridgeInFlow({
   from,
+  lands,
   resume,
   onClose,
   onBack,
@@ -78,6 +79,8 @@ export function BridgeInFlow({
 }: {
   api?: BridgeApi;
   from: BridgeSource;
+  /** Where it should land, when that is already chosen. */
+  lands?: BridgeLand;
   /** An order already on its way, picked up where it was left. */
   resume?: OpenBridge;
   onClose: () => void;
@@ -90,7 +93,7 @@ export function BridgeInFlow({
   const [step, setStep] = useState<Step>(resume ? 'tracking' : 'amount');
   const [coinAt, setCoinAt] = useState(0);
   const [typed, setTyped] = useState('0');
-  const [land, setLand] = useState<BridgeLand>(() => landFor(startNetwork));
+  const [land, setLand] = useState<BridgeLand>(() => lands ?? landFor(startNetwork, from));
   const [refund, setRefund] = useState('');
   const [refundSet, setRefundSet] = useState(0);
   const [asking, setAsking] = useState(false);
@@ -210,26 +213,21 @@ export function BridgeInFlow({
 
   if (step === 'lands') {
     return (
-      <Tray page title="Lands on" stepKey="bridge-lands" onClose={onClose} onBack={() => setStep('details')}>
-        <View style={{ paddingTop: 12 }}>
-          {BRIDGE_LANDS.map((l, i) => (
-            <Pick
-              key={l.chainId}
-              first={i === 0}
-              picture={<Image source={networkNamed(l.name).logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
-              title={l.name}
-              sub={l.symbol}
-              spoken={`${l.name}, ${l.symbol}`}
-              chosen={l.chainId === land.chainId}
-              onPress={() => {
-                setLand(l);
-                setProblem(null);
-                setStep('details');
-              }}
-            />
-          ))}
-        </View>
-      </Tray>
+      <NetworkPage
+        title="Lands on"
+        ask={'Where should\nit land?'}
+        say="It arrives in your Gloam wallet there."
+        stepKey="bridge-lands"
+        groups={[{ rows: landsFrom(from).map((l) => ({ id: l.chainId, name: l.name, logo: networkNamed(l.name).logo, coin: l.symbol })) }]}
+        value={land.chainId}
+        onPick={(id) => {
+          setLand(landsFrom(from).find((l) => l.chainId === id)!);
+          setProblem(null);
+          setStep('details');
+        }}
+        onClose={onClose}
+        onBack={() => setStep('details')}
+      />
     );
   }
 

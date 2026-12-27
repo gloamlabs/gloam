@@ -9,6 +9,7 @@ import { BalanceHero } from '@/components/BalanceHero';
 import { HERO_H } from '@/components/BalanceLines';
 import { HoldingRow } from '@/components/HoldingRow';
 import { Icon } from '@/components/Icon';
+import { NetworkLogo } from '@/components/NetworkLogo';
 import { Pick } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -46,23 +47,14 @@ export function NetworkList({ value, onPick }: { value: string; onPick: (n: stri
   );
 }
 
-/** A network's logo as a tile. Base's is a small square in an empty picture, so it is drawn larger to fill its own. */
-function Logo({ name, logo, size, radius }: { name: string; logo: number; size: number; radius: number }) {
-  const drawn = name === 'Base' ? size * 1.56 : size;
-  return (
-    <View style={{ width: size, height: size, borderRadius: radius, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-      <Image source={logo} style={{ width: drawn, height: drawn }} />
-    </View>
-  );
-}
-const square = (n: { name: string; logo: number }) => <Logo name={n.name} logo={n.logo} size={40} radius={12} />;
+const square = (n: { name: string; logo: number }) => <NetworkLogo name={n.name} logo={n.logo} />;
 
 /** The four networks people know best, as one picture the size of a logo. */
 function Every() {
   return (
     <View style={{ width: 40, height: 40, flexDirection: 'row', flexWrap: 'wrap', gap: 4 }}>
       {PRIVATE_NETWORKS.slice(0, 4).map((n) => (
-        <Logo key={n.name} name={n.name} logo={n.logo} size={18} radius={5.5} />
+        <NetworkLogo key={n.name} name={n.name} logo={n.logo} size={18} radius={5.5} />
       ))}
     </View>
   );

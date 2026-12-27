@@ -1,11 +1,12 @@
 import * as Haptics from 'expo-haptics';
 import { useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, Easing } from 'react-native-reanimated';
 
 import { Icon, type IconName } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { Ribs } from '@/components/Wave';
 import { quick, usePalette } from '@/theme';
 
 export function Button({
@@ -27,7 +28,7 @@ export function Button({
   leading?: ReactNode;
   external?: boolean;
   flex?: boolean;
-  /** Waiting on the network: a small spinner in place of the icon, and taps do nothing. */
+  /** Waiting on the network: five lines waving in place of the icon, and taps do nothing. */
   busy?: boolean;
   /** The one thing to do on a whole screen. */
   large?: boolean;
@@ -57,7 +58,7 @@ export function Button({
         paddingHorizontal: 20,
       }}>
       {busy ? (
-        <ActivityIndicator size="small" color={kind === 'primary' ? p.onInk : p.text} />
+        <Ribs size={18} color={kind === 'primary' ? p.onInk : p.text} />
       ) : leading || icon ? (
         <View>{leading ?? (icon ? <Icon name={icon} size={18} color={kind === 'primary' ? p.onInk : p.text} /> : null)}</View>
       ) : null}

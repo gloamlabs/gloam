@@ -7,7 +7,7 @@ import { T } from '@/components/T';
 import { usePalette } from '@/theme';
 
 /** One plain fact: its name on the left, what it is on the right. Rows share one hairline between them. */
-export function Fact({ label, value, first, onPress, hint }: { label: string; value: ReactNode; first?: boolean; onPress?: () => void; hint?: string }) {
+export function Fact({ label, value, first, onPress, hint, tone }: { label: string; value: ReactNode; first?: boolean; onPress?: () => void; hint?: string; /** `danger`: this one stops it. */ tone?: 'danger' }) {
   const p = usePalette();
   const row = { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 50, paddingVertical: 12, borderTopWidth: first ? 0 : 1, borderTopColor: p.line } as const;
   const words = (
@@ -17,7 +17,7 @@ export function Fact({ label, value, first, onPress, hint }: { label: string; va
       </T>
       <View style={{ flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         {typeof value === 'string' ? (
-          <T size={14} weight="medium" style={{ flexShrink: 1, textAlign: 'right' }}>
+          <T size={14} weight="medium" tone={tone} style={{ flexShrink: 1, textAlign: 'right' }}>
             {value}
           </T>
         ) : (

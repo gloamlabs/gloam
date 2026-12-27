@@ -1,28 +1,35 @@
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { CoinStack } from '@/components/Coins';
+import { CopyLine } from '@/components/CopyLine';
 import type { Coin } from '@/data/mock';
 import { EndPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import type { IconName } from '@/components/Icon';
+import { NetworkPage } from '@/components/NetworkPage';
 import { OnItsWay } from '@/components/OnItsWay';
 import { Pick, PickIcon } from '@/components/Picks';
 import { QRCard } from '@/components/QRCard';
-import { NETWORKS } from '@/data/networks';
-import { OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
+import { NETWORKS, networkNamed } from '@/data/networks';
+import { CHAIN_ASSETS, OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
+import { useChains } from '@/money/chains/ChainsProvider';
+import { unitsText } from '@/money/chains/rules';
 import { STABLES_ONLY } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { BridgeInFlow } from '@/flows/BridgeIn';
-import { BRIDGE_SOURCES, bridgeSource, OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
+import { ChainAddFlow } from '@/flows/ChainAddFlow';
+import { OpenChainAccount } from '@/flows/OpenChainAccount';
+import { FeeMissing, FeePage } from '@/flows/FeePage';
+import { BRIDGE_SOURCES, bridgeSource, landsFrom, onGloam, OPEN_BRIDGE_KEY, openFor, type BridgeLand, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { MONEY_NETWORKS } from '@/money/config';
 import { load } from '@/storage';
 import { useDepositAddress } from '@/money/addresses';
+import { units, type FeeCheck } from '@/money/deposit';
+import { useWalletFunds } from '@/money/walletFunds';
 import { OwnWalletAdd } from '@/flows/OwnWalletAdd';
 import { notifyArrived } from '@/notify';
 import { useSession } from '@/session';
@@ -33,7 +40,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { usePalette } from '@/theme';
 
-type Step = 'choose' | 'own' | 'wallet' | 'exchange' | 'network' | 'chain' | 'bridge' | 'tracking';
+type Step = 'choose' | 'own' | 'wallet' | 'exchange' | 'list' | 'lands' | 'fee' | 'bridge' | 'tracking' | 'starkopen' | 'stark';
 type Chain = { name: string; logo: number; asset: string };
 
 /** Every network Gloam is open on (Stellar only once it is). */
@@ -60,8 +67,8 @@ const AWAY_ALL: Chain[] = [
 /** Stablecoins only unless the build says otherwise (data/flags STABLES_ONLY). */
 const AWAY: Chain[] = STABLES_ONLY ? AWAY_ALL.filter((c) => c.asset === 'USDC' || c.asset === 'USDT') : AWAY_ALL;
 
-/** With real money: the chains a deposit address can come from (money/bridgeIn), Solana included. */
-const AWAY_LIVE: Chain[] = BRIDGE_SOURCES.map((s) => ({ name: s.name, logo: s.logo, asset: s.coins[0].symbol }));
+/** With real money: the chains a deposit address can come from (money/bridgeIn), Solana included. The ones Gloam lives on take money straight in. */
+const AWAY_LIVE: Chain[] = BRIDGE_SOURCES.filter((s) => !onGloam(s)).map((s) => ({ name: s.name, logo: s.logo, asset: s.coins.map((c) => c.symbol).join(' or ') }));
 /** Real money, real addresses: never in a build that only signs in for real. */
 const BRIDGE_LIVE = MONEY_LIVE && !PREVIEW_MONEY;
 /** A network the app lists but whose money comes over to a Gloam network first (Solana). */
@@ -71,11 +78,11 @@ const DEPOSIT = '0x7a3f9c2b18e4d5a6f0b3c9e1d2a4b6c8e0f1c21e';
 /** Solana takes its own kind of address, never a 0x one. */
 const DEPOSIT_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 
-export function AddFlow({ onClose }: { onClose: () => void }) {
-  const [step, setStep] = useState<Step>('choose');
+export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /** Opens Add this phone, which brings accounts opened on gloam.trade. */ onAddPhone?: () => void; /** The flow check opens on one page. */ start?: { step: Step; network: string } }) {
+  const [step, setStep] = useState<Step>(start?.step ?? 'choose');
   const { startNetwork } = useSession();
   // Starts on the network Home is on, else your default.
-  const [home, setHome] = useState(() => Math.max(0, HOME.findIndex((n) => n.name === startNetwork)));
+  const [home, setHome] = useState(() => Math.max(0, HOME.findIndex((n) => n.name === (start?.network ?? startNetwork))));
   const [away, setAway] = useState(0);
   const [from, setFrom] = useState<'wallet' | 'exchange'>('wallet');
   /** Where the tracked deposit comes from: a Gloam network directly, or another chain bridged in. */
@@ -86,7 +93,25 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   const [resume, setResume] = useState<OpenBridge | null>(null);
   /** What "Add it privately" opens on after a bridge lands. */
   const [ownStart, setOwnStart] = useState<{ chainId: number; token: string } | undefined>(undefined);
+  /** Where the list was opened from, to go back there. */
+  const [listFrom, setListFrom] = useState<'choose' | 'wallet' | 'exchange'>('choose');
+  /** A Gloam network's money that should land on another one. */
+  const [over, setOver] = useState<BridgeLand | null>(null);
+  const [short, setShort] = useState<FeeCheck | null>(null);
+  const chains = useChains();
   const wallet = useMoney().depositAddress;
+  const here = HOME[home];
+  // What has landed on the network whose address is on screen, looked for while it is.
+  const showing = MONEY_LIVE && (step === 'wallet' || step === 'exchange');
+  const funds = useWalletFunds(showing ? (MONEY_NETWORKS.find((n) => n.name === here.name) ?? null) : null);
+  const stark = here.name === 'Starknet' ? (chains.accounts.find((a) => a.chain === 'starknet' && a.address) ?? null) : null;
+  const { refresh } = chains;
+  const watchStark = showing && Boolean(stark);
+  useEffect(() => {
+    if (!watchStark) return;
+    const id = setInterval(refresh, 15_000);
+    return () => clearInterval(id);
+  }, [watchStark, refresh]);
   useEffect(() => {
     if (!BRIDGE_LIVE || !wallet) return;
     let live = true;
@@ -100,7 +125,12 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   const toBridge = (name: string) => {
     setAway(Math.max(0, away$.findIndex((c) => c.name === name)));
     setResume(null);
+    setOver(null);
     setStep('bridge');
+  };
+  const toList = (back: 'choose' | 'wallet' | 'exchange') => {
+    setListFrom(back);
+    setStep('list');
   };
 
   if (step === 'choose') {
@@ -152,7 +182,15 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
               setStep('wallet');
             }}
           />
-          <Option icon="exchange" title="Another chain" sub={STABLES_ONLY ? (BRIDGE_LIVE ? 'Stablecoins from Solana and more' : 'Stablecoins from Tron and more') : BRIDGE_LIVE ? 'Solana, Bitcoin, Tron and more' : 'Bitcoin, Tron, Zcash and more'} onPress={() => setStep('chain')} />
+          <Option
+            icon="exchange"
+            title="Another chain"
+            sub={BRIDGE_LIVE ? `Robinhood Chain, Solana, Tron and ${HOME.length + away$.filter((c) => !HOME.some((h) => h.name === c.name)).length - 3} more` : STABLES_ONLY ? 'Stablecoins from Tron and more' : 'Bitcoin, Tron, Zcash and more'}
+            onPress={() => {
+              setFrom('wallet');
+              toList('choose');
+            }}
+          />
           <Option
             icon="bank"
             title="An exchange"
@@ -169,52 +207,104 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
 
   if (step === 'own') return <OwnWalletAdd start={ownStart} onClose={onClose} onBack={() => setStep('choose')} />;
 
-  if (step === 'network' || step === 'chain') {
-    const list = step === 'network' ? HOME : away$;
-    const chosen = step === 'network' ? home : away;
+  if (step === 'list') {
+    // Every network in one place. The ones Gloam lives on need no bridge: money sent there is there.
+    const coins = (asset: string) => asset.split(/, | or /);
+    const straight = HOME.filter((c) => !bridgedIn(c.name));
+    const brought = away$.filter((c) => !straight.some((h) => h.name === c.name));
     return (
-      <Tray
-        page
-        title={step === 'network' ? 'Network' : 'From which chain?'}
-        stepKey={step}
+      <NetworkPage
+        title="Network"
+        ask={'Which network\nis it on?'}
+        stepKey="list"
+        groups={[
+          { label: 'Straight in, no bridge', rows: straight.map((c) => ({ id: c.name, name: c.name, logo: c.logo, coin: coins(c.asset) })) },
+          { label: 'Brought over for you', rows: brought.map((c) => ({ id: c.name, name: c.name, logo: c.logo, coin: coins(c.asset) })) },
+        ]}
+        value={listFrom === 'choose' ? undefined : here.name}
+        onPick={(name) => {
+          const at = straight.some((c) => c.name === name) ? HOME.findIndex((c) => c.name === name) : -1;
+          if (at < 0) return toBridge(name);
+          setHome(at);
+          setStep(from);
+        }}
         onClose={onClose}
-        onBack={() => setStep(step === 'network' ? from : 'choose')}>
-        <View style={{ marginTop: 12 }}>
-          {list.map((c, i) => (
-            <Pick
-              key={c.name}
-              first={i === 0}
-              picture={<Image source={c.logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
-              title={c.name}
-              sub={c.asset}
-              spoken={c.name}
-              chosen={step === 'network' ? i === chosen : undefined}
-              onPress={() => {
-                if (step === 'network' && bridgedIn(c.name)) {
-                  // Money on Solana comes over to a Gloam network first.
-                  setHome(i);
-                  toBridge(c.name);
-                } else if (step === 'network') {
-                  setHome(i);
-                  setStep(from);
-                } else {
-                  setAway(i);
-                  setStep('bridge');
-                }
-              }}
-            />
-          ))}
-        </View>
-      </Tray>
+        onBack={() => setStep(listFrom)}
+      />
+    );
+  }
+
+  if (step === 'fee' && short) return <FeePage fee={short} onClose={onClose} onBack={() => setStep(from)} onReady={() => setStep(from)} />;
+
+  if (step === 'starkopen') return <OpenChainAccount only="starknet" onAddPhone={onAddPhone} onClose={onClose} onBack={() => setStep(from)} onOpened={() => setStep(from)} />;
+  if (step === 'stark' && stark) return <ChainAddFlow account={stark} onClose={onClose} />;
+
+  if (step === 'lands') {
+    const src = bridgeSource(here.name);
+    return (
+      <NetworkPage
+        title="Lands on"
+        ask={'Where should\nit land?'}
+        stepKey="lands"
+        groups={[
+          { label: 'Stays there, no bridge', rows: [{ id: here.name, name: here.name, logo: here.logo, coin: here.asset.split(/, | or /) }] },
+          { label: 'Brought over for you', rows: src ? landsFrom(src).map((l) => ({ id: l.name, name: l.name, logo: networkNamed(l.name).logo, coin: l.symbol })) : [] },
+        ]}
+        value={here.name}
+        onPick={(name) => {
+          const land = src ? landsFrom(src).find((l) => l.name === name) : undefined;
+          if (!land) return setStep(from);
+          setOver(land);
+          setResume(null);
+          setStep('bridge');
+        }}
+        onClose={onClose}
+        onBack={() => setStep(from)}
+      />
     );
   }
 
   if (step === 'wallet' || step === 'exchange') {
-    const c = HOME[home];
+    const c = here;
+    const title = step === 'exchange' ? 'From an exchange' : 'From a wallet';
+    const starknet = MONEY_LIVE && c.name === 'Starknet';
+    const dollar = CHAIN_ASSETS.starknet[0];
+    const waiting = stark?.waiting?.[dollar.id] ?? 0n;
+    const landed = funds?.holdings ?? [];
+    const fee = funds?.fee?.missing ? funds.fee : null;
+    // Money that is there already is one tap from being private: its own network, its own coin.
+    const next =
+      starknet && waiting > 0n
+        ? { says: `${unitsText(waiting, dollar.decimals, dollar.stable)} ${dollar.symbol} is in your account`, label: 'Make it private', go: () => setStep('stark') }
+        : landed.length
+          ? {
+              says: `${landed.map((h) => `${units(h.balance, h.token.decimals)} ${h.token.symbol}`).join(' and ')} ${landed.length > 1 ? 'are' : 'is'} in your Gloam wallet`,
+              label: 'Make it private',
+              go: () => {
+                setOwnStart(landed.length === 1 ? { chainId: landed[0].net.chainId, token: landed[0].token.address } : undefined);
+                setStep('own');
+              },
+            }
+          : null;
     return (
-      <Tray page title={step === 'exchange' ? 'From an exchange' : 'From a wallet'} stepKey={step} onClose={onClose} onBack={() => setStep('choose')}>
+      <Tray
+        page
+        title={title}
+        stepKey={step}
+        onClose={onClose}
+        onBack={() => setStep('choose')}
+        footer={
+          next ? (
+            <View style={{ gap: 12 }}>
+              <T size={14} weight="medium" announce style={{ textAlign: 'center' }}>
+                {next.says}
+              </T>
+              <Button label={next.label} large onPress={next.go} />
+            </View>
+          ) : undefined
+        }>
         <View style={{ paddingTop: 8 }}>
-          <Picker chain={c} label="Network" onPress={() => setStep('network')} />
+          <Picker chain={c} label="Network" onPress={() => toList(step)} />
           {bridgedIn(c.name) ? (
             <View style={{ marginTop: 16, gap: 12 }}>
               <T size={14} tone="soft" style={{ paddingHorizontal: 4 }}>
@@ -222,8 +312,46 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
               </T>
               <Button label={`Bring it over from ${c.name}`} onPress={() => toBridge(c.name)} />
             </View>
+          ) : starknet && !stark ? (
+            <View style={{ marginTop: 26 }}>
+              <T size={28} weight="medium" tight>
+                {'Starknet has an\naccount of its own'}
+              </T>
+              <T size={14} tone="soft" style={{ marginTop: 6, marginBottom: 22 }}>
+                {chains.status === 'reading' ? 'Looking for yours.' : 'Open it once on this phone, and money can come in here.'}
+              </T>
+              <Button label="Open it" large busy={chains.status === 'reading'} onPress={() => setStep('starkopen')} />
+            </View>
           ) : (
-            <Deposit network={c.name} asset={c.asset} sample={c.name === 'Solana' ? DEPOSIT_SOLANA : DEPOSIT} note={`Send ${c.asset} on ${c.name}. The deposit is public; once it lands, where it goes next is not.`} />
+            <Deposit
+              network={c.name}
+              asset={c.asset}
+              own={starknet ? stark!.address : undefined}
+              sample={c.name === 'Solana' ? DEPOSIT_SOLANA : DEPOSIT}
+              note={
+                starknet
+                  ? 'Send only USDC, only on Starknet. It lands in your own account there, in the open, and then you make it private.'
+                  : `Send ${c.asset} on ${c.name}. It lands in your Gloam wallet, in the open, and then you make it private.`
+              }>
+              {fee ? (
+                <FeeMissing
+                  fee={fee}
+                  onPress={() => {
+                    setShort(fee);
+                    setStep('fee');
+                  }}
+                />
+              ) : null}
+              {BRIDGE_LIVE && bridgeSource(c.name) ? (
+                <Fact
+                  first
+                  label="Lands on"
+                  value={c.name}
+                  hint="Changes where it lands"
+                  onPress={() => setStep('lands')}
+                />
+              ) : null}
+            </Deposit>
           )}
           {/* With real money the balance updates by itself; the sample walks through the wait. */}
           {PREVIEW_MONEY || MONEY_LIVE ? null : (
@@ -244,15 +372,16 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   }
 
   if (step === 'bridge' && BRIDGE_LIVE) {
-    const src = bridgeSource(resume?.from ?? away$[away].name);
+    const src = bridgeSource(resume?.from ?? (over ? here.name : away$[away].name));
     if (src) {
       return (
         <BridgeInFlow
           key={resume?.requestId ?? src.name}
           from={src}
+          lands={over ?? undefined}
           resume={resume ?? undefined}
           onClose={onClose}
-          onBack={() => setStep(resume ? 'choose' : 'chain')}
+          onBack={() => setStep(resume ? 'choose' : over ? 'lands' : 'list')}
           onAddPrivately={(start) => {
             setOpen(null);
             setOwnStart(start);
@@ -266,9 +395,9 @@ export function AddFlow({ onClose }: { onClose: () => void }) {
   if (step === 'bridge') {
     const c = AWAY[away];
     return (
-      <Tray page title={`From ${c.name}`} stepKey="bridge" onClose={onClose} onBack={() => setStep('chain')}>
+      <Tray page title={`From ${c.name}`} stepKey="bridge" onClose={onClose} onBack={() => setStep('list')}>
         <View style={{ paddingTop: 8 }}>
-          <Picker chain={c} label="Chain" onPress={() => setStep('chain')} />
+          <Picker chain={c} label="Chain" onPress={() => setStep('list')} />
           <Deposit
             // Bringing money over from another chain isn't wired to real money yet: no address shows for it.
             network={MONEY_LIVE ? '' : c.name}
@@ -355,39 +484,23 @@ function coinsIn(asset: string): Coin[] {
   return (['USDC', 'USDT', 'USDG'] as Coin[]).filter((c) => asset.includes(c)).sort((a, b) => asset.indexOf(a) - asset.indexOf(b));
 }
 
-function Deposit({ network, asset, sample, note }: { network: string; asset: string; sample: string; note: string }) {
-  const [copied, setCopied] = useState(false);
-  const address = useDepositAddress(network, sample);
-  const coins = coinsIn(asset);
+function Deposit({ network, asset, sample, note, own, children }: { network: string; asset: string; sample: string; note: string; /** The address when it isn't the Gloam wallet's (Starknet's own account). */ own?: string; children?: ReactNode }) {
+  const wallet = useDepositAddress(network, sample);
+  const address = own ?? wallet;
   // A sample address must never reach someone signed in for real: they could send money to it.
   if (PREVIEW_MONEY) return <PreviewNotice title="Deposits open soon" sub="This build signs you in for real, but balances are samples. Don't send money to it yet." />;
-  if (!address) return <PreviewNotice title="Not on this network yet" sub="Adding from here comes to the app soon. Use gloam.trade for it today." />;
+  if (!address) return <PreviewNotice title="Your wallet isn't open yet" sub="Give it a moment, then try again." />;
   return (
-    <>
-      <QRCard value={address} share={0.28} label={`Your address on ${network} as a QR code`} />
-      <View style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <T size={15} weight="medium" style={{ flex: 1 }}>
-          {address}
-        </T>
-        {coins.length ? <CoinStack coins={coins} size={22} /> : null}
+    <View>
+      <QRCard value={address} share={0.26} label={`Your address on ${network} as a QR code`} />
+      <View style={{ marginTop: 14 }}>
+        <CopyLine text={address} spoken={`Copy your address on ${network}`} />
       </View>
-      <T size={14} tone="soft" style={{ marginTop: 8 }}>
+      <T size={14} tone="soft" style={{ marginTop: 12, marginBottom: 14 }}>
         {note}
       </T>
-      <View style={{ marginTop: 16 }}>
-        <Button
-          large
-          label={copied ? 'Copied' : 'Copy address'}
-          icon={copied ? 'check' : 'copy'}
-          onPress={async () => {
-            await Clipboard.setStringAsync(address);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
-          }}
-        />
-      </View>
-    </>
+      <View style={{ gap: 8 }}>{children}</View>
+    </View>
   );
 }
 

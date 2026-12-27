@@ -45,6 +45,7 @@ import { Explorer } from '@/components/Explorer';
 import { Fact } from '@/components/Facts';
 import { NotConfirmed } from '@/components/NotConfirmed';
 import { OthersSee } from '@/components/OthersSee';
+import { NetworkPage } from '@/components/NetworkPage';
 import { Pick, PickIcon, Picks } from '@/components/Picks';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -584,29 +585,26 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   if (step === 'unsure') return <NotConfirmed text={problem ?? 'It may still go through. Check the balance before sending again.'} onClose={onClose} />;
 
   if (step === 'lands') {
-    const options = [{ id: null as number | null, name: net as string, logo }, ...dests.map((c) => ({ id: c.chainId, name: c.name, logo: OUT_LOGO[c.chainId]! }))];
     return (
-      <Tray page title="Lands on" stepKey="lands" onClose={onClose} onBack={() => setStep('form')}>
-        <View style={{ paddingTop: 12 }}>
-          {options.map((o, i) => (
-            <Pick
-              key={o.name}
-              first={i === 0}
-              picture={<Image source={o.logo} style={{ width: 40, height: 40, borderRadius: 12 }} />}
-              title={o.name}
-              spoken={o.name}
-              chosen={o.id === (dest?.chainId ?? null)}
-              onPress={() => {
-                // An address for the other kind of network can't stay.
-                if (toText && looksEvm(toText) !== (o.id !== null)) putTo('');
-                setLand(o.id);
-                setProblem(null);
-                setStep('form');
-              }}
-            />
-          ))}
-        </View>
-      </Tray>
+      <NetworkPage<number | null>
+        title="Lands on"
+        ask={'Where should\nit land?'}
+        stepKey="lands"
+        groups={[
+          { label: 'Where it is now', rows: [{ id: null, name: net, logo, coin: asset.symbol }] },
+          { label: 'Brought over for you', rows: dests.map((c) => ({ id: c.chainId, name: c.name, logo: OUT_LOGO[c.chainId]!, coin: asset.symbol })) },
+        ]}
+        value={dest?.chainId ?? null}
+        onPick={(id) => {
+          // An address for the other kind of network can't stay.
+          if (toText && looksEvm(toText) !== (id !== null)) putTo('');
+          setLand(id);
+          setProblem(null);
+          setStep('form');
+        }}
+        onClose={onClose}
+        onBack={() => setStep('form')}
+      />
     );
   }
 
@@ -694,7 +692,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         : dest
           ? `Any address on ${dest.name}.`
           : dests.length
-            ? 'Any Starknet address. For another network, change Lands on.'
+            ? 'Any Starknet address. For another network, change where it lands.'
             : 'Any Starknet address, not an Ethereum or Base one.';
   // With the keyboard up there is no room for the costs and the slide: Next puts it away, or goes to what is missing.
   const sliding = sending || (gate.complete && !keyboardUp);

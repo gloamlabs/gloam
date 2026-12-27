@@ -24,18 +24,25 @@ export type BridgeKind = 'evm' | 'svm' | 'tvm' | 'bvm';
 export type BridgeCoin = { symbol: string; decimals: number; stable: boolean };
 export type BridgeSource = { id: number; name: string; kind: BridgeKind; logo: number; coins: BridgeCoin[] };
 
-const usd = (symbol: string): BridgeCoin => ({ symbol, decimals: 6, stable: true });
+const usd = (symbol: string, decimals = 6): BridgeCoin => ({ symbol, decimals, stable: true });
 const coin = (symbol: string, decimals: number): BridgeCoin => ({ symbol, decimals, stable: false });
 
 /** Relay's id for Solana (its own, not an EVM chain id). */
 export const SOLANA_ID = 792703809;
 
 /**
- * Chains money can come over from with a deposit address (web BRIDGE_CHAINS),
- * less the ones Gloam lives on (they take a deposit straight from a wallet) and
- * the ones the app has no logo for yet. Stablecoins first.
+ * Chains money can come over from with a deposit address (web BRIDGE_CHAINS).
+ * Stablecoins first. The ones Gloam lives on are here too, for money that should
+ * land on another of them; money that stays needs no bridge (onGloam). Elysium
+ * isn't one the bridge takes money from. The web's chains that only send ETH
+ * (zkSync Era, Scroll, Ink, Blast) wait until a coin other than a dollar can come in.
  */
 const ALL_SOURCES: readonly BridgeSource[] = [
+  { id: 8453, name: 'Base', kind: 'evm', logo: require('../../assets/chains/base.png'), coins: [usd('USDC'), usd('USDT'), coin('ETH', 18)] },
+  { id: 1, name: 'Ethereum', kind: 'evm', logo: require('../../assets/chains/ethereum.png'), coins: [usd('USDC'), usd('USDT'), usd('USDG'), usd('PYUSD'), coin('ETH', 18)] },
+  { id: 56, name: 'BNB Chain', kind: 'evm', logo: require('../../assets/chains/bnb.png'), coins: [usd('USDT', 18), usd('USDC', 18), coin('BNB', 18)] },
+  { id: 4663, name: 'Robinhood Chain', kind: 'evm', logo: require('../../assets/chains/robinhood.png'), coins: [usd('USDG'), coin('ETH', 18)] },
+  { id: 4217, name: 'Tempo', kind: 'evm', logo: require('../../assets/chains/tempo.png'), coins: [usd('USDC.e')] },
   { id: SOLANA_ID, name: 'Solana', kind: 'svm', logo: require('../../assets/chains/solana.png'), coins: [usd('USDC'), usd('USDT'), usd('USDG'), usd('PYUSD'), coin('SOL', 9)] },
   { id: 42161, name: 'Arbitrum', kind: 'evm', logo: require('../../assets/chains/arbitrum.png'), coins: [usd('USDC'), usd('USDT'), coin('ETH', 18)] },
   { id: 10, name: 'Optimism', kind: 'evm', logo: require('../../assets/chains/optimism.png'), coins: [usd('USDC'), usd('USDT'), coin('ETH', 18)] },
@@ -48,6 +55,12 @@ const ALL_SOURCES: readonly BridgeSource[] = [
   { id: 480, name: 'World Chain', kind: 'evm', logo: require('../../assets/chains/world.png'), coins: [usd('USDC'), coin('ETH', 18)] },
   { id: 999, name: 'HyperEVM', kind: 'evm', logo: require('../../assets/chains/hyperliquid.png'), coins: [usd('USDC'), coin('HYPE', 18)] },
   { id: 143, name: 'Monad', kind: 'evm', logo: require('../../assets/chains/monad.png'), coins: [usd('USDC'), usd('USDT0'), coin('MON', 18)] },
+  { id: 146, name: 'Sonic', kind: 'evm', logo: require('../../assets/chains/sonic.png'), coins: [usd('USDC')] },
+  { id: 5000, name: 'Mantle', kind: 'evm', logo: require('../../assets/chains/mantle.png'), coins: [usd('USDC'), usd('USDT0')] },
+  { id: 196, name: 'X Layer', kind: 'evm', logo: require('../../assets/chains/xlayer.png'), coins: [usd('USDC'), usd('USDG')] },
+  { id: 42220, name: 'Celo', kind: 'evm', logo: require('../../assets/chains/celo.png'), coins: [usd('USDC')] },
+  { id: 100, name: 'Gnosis', kind: 'evm', logo: require('../../assets/chains/gnosis.png'), coins: [usd('USDC')] },
+  { id: 80094, name: 'Berachain', kind: 'evm', logo: require('../../assets/chains/berachain.png'), coins: [usd('USDC')] },
 ];
 
 /** What the app offers: stablecoins only unless the build says otherwise (data/flags STABLES_ONLY). */
@@ -74,9 +87,16 @@ export const BRIDGE_LANDS: readonly BridgeLand[] = [
   { chainId: 99901, name: 'Elysium', key: 'elysium-mainnet', symbol: 'USDC', token: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65' },
 ];
 
-/** The network Home is on when money can land there, else Base. */
-export function landFor(network: string): BridgeLand {
-  return BRIDGE_LANDS.find((l) => l.name === network) ?? BRIDGE_LANDS[0];
+/** Whether a source is a network Gloam lives on, where money sent to the Gloam wallet needs no bridge. */
+export const onGloam = (s: Pick<BridgeSource, 'id'>): boolean => BRIDGE_LANDS.some((l) => l.chainId === s.id);
+
+/** Where money from `from` can land: every Gloam network but the one it is already on. */
+export const landsFrom = (from: Pick<BridgeSource, 'id'>): readonly BridgeLand[] => BRIDGE_LANDS.filter((l) => l.chainId !== from.id);
+
+/** The network Home is on when money can land there, else the first it can. */
+export function landFor(network: string, from?: Pick<BridgeSource, 'id'>): BridgeLand {
+  const lands = from ? landsFrom(from) : BRIDGE_LANDS;
+  return lands.find((l) => l.name === network) ?? lands[0];
 }
 
 /** The dollar bounds on one transfer (web BRIDGE_MIN_USD, BRIDGE_MAX_USD). */

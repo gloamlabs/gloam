@@ -17,7 +17,6 @@ import { formatUnits } from 'viem';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { KnobSeal } from '@/components/Loaders';
 import { EndPage, FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import { OthersSee } from '@/components/OthersSee';
@@ -27,6 +26,7 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
+import { Ribs } from '@/components/Wave';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { Avatar } from '@/flows/SendFlow';
 import { notConfirmed } from '@/money/landing';
@@ -192,7 +192,7 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
               onSubmitEditing={next}
               style={{ flex: 1, fontFamily: font.regular, fontSize: 20, color: p.text, paddingVertical: 12 }}
             />
-            {checking ? <KnobSeal color={p.seal} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
+            {checking ? <Ribs size={18} color={p.text} /> : quote ? <Icon name="check" size={18} color={p.seal} /> : null}
           </View>
           <Segmented<Years>
             value={years}

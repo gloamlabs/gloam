@@ -7,9 +7,9 @@ import { ease } from '@/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon } from '@/components/Icon';
-import { Orbit } from '@/components/Loaders';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { Ribs } from '@/components/Wave';
 
 /**
  * A look at the Live Activity before it runs on a phone (it needs a native
@@ -92,7 +92,7 @@ export default function LivePreview() {
         <View style={{ marginTop: 'auto', paddingTop: 220, width: '100%', paddingHorizontal: 12 }}>
           <View style={{ borderRadius: 26, backgroundColor: 'rgba(28,30,33,0.92)', padding: 16, gap: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              {done ? <Shield size={28} /> : <Orbit size={30} />}
+              {done ? <Shield size={28} /> : <Ribs size={26} color="#F4F5F6" />}
               <View style={{ flex: 1 }}>
                 <T size={16} weight="medium" style={{ color: '#F4F5F6' }}>
                   {done ? 'Arrived from Arbitrum' : 'Arriving from Arbitrum'}

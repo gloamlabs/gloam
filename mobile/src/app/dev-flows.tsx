@@ -15,6 +15,7 @@ import { Waiting } from '@/components/Loaders';
 import { NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
+import { AddFlow } from '@/flows/AddFlow';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { ReceiptTray } from '@/flows/ReceiptTray';
@@ -37,6 +38,7 @@ import { PriceMoved } from '@/flows/PriceMoved';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { cashOutLink } from '@/money/cashOutLink';
 import { previewEngine } from '@/money/chains';
+import { CHAIN_ASSETS } from '@/money/chains/assets';
 import { ChainsPreview } from '@/money/chains/ChainsProvider';
 import { outCosts } from '@/money/chains/cashOutTo';
 import { stellarHistoryMoves } from '@/money/chains/history';
@@ -53,7 +55,9 @@ import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { AuthPreview } from '@/auth/Auth';
 import { randomBytes } from '@/money/vault/random';
+import { feeCheck } from '@/money/deposit';
 import { MoneyPreview } from '@/money/MoneyProvider';
+import { previewFunds, type WalletFunds } from '@/money/walletFunds';
 import type { SavedPayee, SentTo } from '@/money/payees';
 import { PeopleTray } from '@/flows/PeopleTray';
 import { SavePayee } from '@/components/Payees';
@@ -69,7 +73,29 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+
+/** Add money, on one page of it, with a made-up wallet. */
+const ADD_LOOKS = {
+  'add-list': { label: 'Add money: every network', step: 'list', network: 'Robinhood Chain' },
+  'add-rh': { label: 'Add money: Robinhood Chain, waiting', step: 'wallet', network: 'Robinhood Chain' },
+  'add-rh-in': { label: 'Add money: Robinhood Chain, it landed', step: 'wallet', network: 'Robinhood Chain' },
+  'add-lands': { label: 'Add money: lands on', step: 'lands', network: 'Robinhood Chain' },
+  'add-bnb': { label: 'Add money: BNB Chain, no fee money', step: 'wallet', network: 'BNB Chain' },
+  'add-own': { label: 'Add money: your wallet, no fee money', step: 'own', network: 'BNB Chain' },
+  'add-stark': { label: 'Add money: Starknet, no account', step: 'wallet', network: 'Starknet' },
+  'add-stark-on': { label: 'Add money: Starknet, waiting', step: 'wallet', network: 'Starknet' },
+  'add-stark-in': { label: 'Add money: Starknet, it landed', step: 'wallet', network: 'Starknet' },
+} as const;
+type AddLook = keyof typeof ADD_LOOKS;
+const isAdd = (key: Open): key is AddLook => key !== null && key in ADD_LOOKS;
+
+/** What the made-up wallet holds: 25 on the network that asks, and no coin for its fee on BNB Chain. */
+const fakeFunds = (key: AddLook) => (net: typeof rh): WalletFunds => {
+  const holds = (key === 'add-rh-in' && net.chainId === 4663) || ((key === 'add-bnb' || key === 'add-own') && net.chainId === 56);
+  const token = net.stables[0];
+  return { holdings: holds ? [{ net, token: { ...token, native: false, resetFirst: false }, balance: parseUnits('25', token.decimals), reserve: 0n }] : [], fee: feeCheck(net, 0n, 50_000_000n) };
+};
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -409,6 +435,7 @@ export default function DevFlows() {
   const show = (key: Open) => {
     // Set before the sheet mounts: it asks for prices at once.
     previewEngine(CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
+    previewFunds(isAdd(key) ? fakeFunds(key) : null);
     setOpen(key);
   };
   useEffect(() => {
@@ -420,7 +447,13 @@ export default function DevFlows() {
   const money = useMemo(() => fakeMoney(short ? '2' : '1200'), [short]);
   const claimLink = open ? CHAIN_CLAIMS[open] : undefined;
   const chainFlow = open && CHAIN_FLOWS.includes(open) ? open : null;
-  useEffect(() => () => previewEngine(null), []);
+  useEffect(
+    () => () => {
+      previewEngine(null);
+      previewFunds(null);
+    },
+    [],
+  );
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const close = () => setOpen(null);
   const rows: { key: Open; label: string }[] = [
@@ -447,6 +480,7 @@ export default function DevFlows() {
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
+    ...(Object.keys(ADD_LOOKS) as AddLook[]).map((key) => ({ key, label: ADD_LOOKS[key].label })),
     { key: 'pay-approve', label: 'Design: approve a payroll' },
     ...PAYROLL_LOOKS,
     { key: 'earn-on', label: 'Design: earning' },
@@ -582,6 +616,15 @@ export default function DevFlows() {
         <Tray title="" stepKey="wait" onClose={close} locked>
           <Waiting label="Opening your wallet" note="Only you can use it, not even Gloam" slowAfter={4000} slowNote="Taking a while. Closing this won't stop it." action={{ label: 'Close', onPress: close }} />
         </Tray>
+      ) : null}
+      {isAdd(open) ? (
+        <ChainsPreview
+          value={{
+            accounts: open === 'add-stark-on' || open === 'add-stark-in' ? [{ ...SAMPLE_STARK[0], waiting: open === 'add-stark-in' ? { [CHAIN_ASSETS.starknet[0].id]: 25_000_000n } : {} }] : [],
+            addCode: async () => (await wait(1500), SAMPLE_STARK[0].address),
+          }}>
+          <AddFlow key={open} start={ADD_LOOKS[open]} onAddPhone={close} onClose={close} />
+        </ChainsPreview>
       ) : null}
       {open === 'bridge-arb' || open === 'bridge-sol' ? (
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />

@@ -10,7 +10,8 @@ import { EndIcon, EndPage } from '@/components/EndPage';
 import { Explorer } from '@/components/Explorer';
 import { Fact } from '@/components/Facts';
 import { Icon } from '@/components/Icon';
-import { Orbit, Waiting } from '@/components/Loaders';
+import { Ribs } from '@/components/Wave';
+import { WorkPage } from '@/components/WorkPage';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
@@ -141,11 +142,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
   }
 
   if (step === 'proving') {
-    return (
-      <Tray page title="" stepKey="proving" onClose={onClose} locked>
-        <Waiting label="Making the proof" note="On this phone, a few seconds" />
-      </Tray>
-    );
+    return <WorkPage stepKey="proving" onClose={onClose} label="Making the proof" note="On this phone, a few seconds" />;
   }
 
   if (step === 'proved') {
@@ -209,7 +206,7 @@ export function ReceiptTray({ move, sealed, onClose }: { move: Move; sealed: boo
           <Amount value={move.usd} size={46} sealed={sealed || move.hiddenAmount} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
-          {arriving ? <Orbit size={16} /> : null}
+          {arriving ? <Ribs size={14} color={p.text} /> : null}
           <T size={14} tone="soft" style={{ flexShrink: 1 }}>
             {`${linkTaken ? 'Claim link taken back' : headline(move)}${arriving ? `. ${move.eta ?? 'On its way'}` : move.account?.back ? '. Never yours' : ''}`}
           </T>

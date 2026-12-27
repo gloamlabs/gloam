@@ -581,10 +581,10 @@ export async function addableTokens(net: MoneyNetwork, c: PublicClient = clientF
 }
 
 /** What the Gloam wallet holds publicly that could be added, on every network, read only. */
-export async function readWalletHoldings(wallet: Address): Promise<WalletHolding[]> {
+export async function readWalletHoldings(wallet: Address, nets: readonly MoneyNetwork[] = MONEY_NETWORKS): Promise<WalletHolding[]> {
   const out: WalletHolding[] = [];
   await Promise.all(
-    MONEY_NETWORKS.map(async (net) => {
+    nets.map(async (net) => {
       const c = clientFor(net);
       const tokens = await addableTokens(net, c).catch(() => depositTokens(net).filter((t) => ![...net.stables, ...net.priced].find((x) => x.address === t.address)?.opensWithLimit));
       const [got, gasPrice] = await Promise.all([
@@ -601,6 +601,40 @@ export async function readWalletHoldings(wallet: Address): Promise<WalletHolding
     }),
   );
   return out;
+}
+
+/**
+ * Whether the wallet can pay a network's own fee for a deposit, known before any proof
+ * is made: `missing` when it can't and nobody else will (pickGasRoute, the same rule the
+ * plan follows), with about how much of the coin to send.
+ */
+export type FeeCheck = { net: MoneyNetwork; coin: string; have: bigint; cost: bigint; missing: boolean; ask: bigint };
+
+/** `v` rounded up to two figures, so what to send reads as a number a person would type. */
+export function roundedUp(v: bigint): bigint {
+  if (v <= 0n) return 0n;
+  const unit = 10n ** BigInt(Math.max(0, v.toString().length - 2));
+  return ((v + unit - 1n) / unit) * unit;
+}
+
+/** The answer for a fee of at most `cost`, from what the wallet has of the coin that pays it. */
+export function feeFor(net: MoneyNetwork, have: bigint, cost: bigint): FeeCheck {
+  const missing = pickGasRoute({ chainId: net.chainId, balance: have, value: 0n, cost, sponsorable: true }).kind === 'none';
+  // Half as much again: the price moves between sending the coin and using it.
+  return { net, coin: gasCoin(net), have, cost, missing, ask: missing ? roundedUp((cost * 3n) / 2n - have) : 0n };
+}
+
+/** feeFor a deposit and its approval at the highest gas price now, before there is a plan to price. */
+export function feeCheck(net: MoneyNetwork, have: bigint, maxFeePerGas: bigint): FeeCheck {
+  return feeFor(net, have, gasBudget(net.chainId, depositGas(net.chainId, net.proofSystem === 'pq') + APPROVE_GAS_LIMIT, maxFeePerGas));
+}
+
+/** feeCheck with a read of the network now; null when it couldn't be read (the plan still checks before anything is sent). */
+export async function readFeeCheck(net: MoneyNetwork, wallet: Address, client: PublicClient = clientFor(net)): Promise<FeeCheck | null> {
+  if (net.chainId === TEMPO) return null;
+  const [have, fees] = await Promise.all([client.getBalance({ address: wallet }).catch(() => null), client.estimateFeesPerGas().catch(() => null)]);
+  if (have === null || !fees?.maxFeePerGas) return null;
+  return feeCheck(net, have, fees.maxFeePerGas);
 }
 
 /** A token amount as people read it: up to 6 decimals, never rounded up. */
