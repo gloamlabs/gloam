@@ -176,7 +176,8 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
           <SettingRow title="Security" sub={s.prefs.faceId ? `${BIO_NAME}, ${lock}` : `${BIO_NAME} is off`} onPress={() => setOpen('security')} />
           <SettingRow title="People" sub={saved ? `${saved} saved` : 'Nobody saved yet'} onPress={() => setOpen('people')} />
           <SettingRow title="Networks" sub={`${privateNetworkNamed(s.prefs.defaultNetwork).name} first`} onPress={() => setOpen('networks')} />
-          {phone ? <SettingRow title="Wallet connection" sub={web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} /> : null}
+          {/* With real money the wallet itself comes over (Add this phone), so a new read-only link has nothing to show: only one made before is here, to end it. */}
+          {phone && (!MONEY_LIVE || phone.linked || phone.pending) ? <SettingRow title="Wallet connection" sub={MONEY_LIVE ? 'An older read-only link' : web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} /> : null}
           <SettingRow title="Notifications" sub={s.prefs.notify ? 'When money lands' : 'Off'} onPress={() => setOpen('notify')} />
           <SettingRow title="What others see" sub="For every kind of payment" onPress={() => setOpen('shows')} />
           <SettingRow title="Appearance" sub={LOOK[appearance]} onPress={() => setOpen('look')} />

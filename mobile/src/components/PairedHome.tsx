@@ -13,6 +13,7 @@ import { T } from './T';
 import { goTab, useBarSpace } from './TabBar';
 import { usePhone } from './PhoneLink';
 import { Button } from './Button';
+import { Lead } from './Lead';
 import { Tray } from './Tray';
 import { Segmented } from './Segmented';
 import {
@@ -52,68 +53,69 @@ export function PairTray({ onClose }: { onClose: () => void }) {
     onClose();
   };
   return (
-    <Tray title="Wallet connection" stepKey="phone" onClose={close}>
-      <View style={{ gap: 14, paddingTop: 12 }}>
-        {phone.linked ? (
-          <>
-            <T>
-              {MONEY_LIVE
-                ? 'An older read-only connection to your web wallet. To use that wallet here, with sending, add this phone from Home.'
-                : 'This connection is read only. Your separate phone wallet has a different address and history.'}
+    <Tray
+      page
+      title="Wallet connection"
+      stepKey={phone.linked ? 'phone-on' : phone.pending ? 'phone-code' : 'phone'}
+      onClose={close}
+      footer={
+        <View style={{ gap: 12 }}>
+          {phone.issue ? (
+            <T size={14} tone="danger" announce>
+              {phone.issue}
             </T>
-            {!MONEY_LIVE ? (
-              <Button
-                label="Show paired wallet"
-                onPress={() => {
-                  phone.choose(true);
-                  close();
-                  goTab('/');
-                }}
-              />
-            ) : null}
-            <Button
-              kind="quiet"
-              label="Use separate phone wallet"
-              onPress={() => {
-                phone.choose(false);
-                close();
-                goTab('/');
-              }}
-            />
-            <Button label="Disconnect paired wallet" kind="secondary" busy={phone.busy} onPress={phone.stop} />
-          </>
-        ) : phone.pending ? (
-          <>
-            <T>
-              Open gloam.trade with your existing wallet. Enter this code there, check the wallet, sign the pairing
-              message and return here.
-            </T>
-            <T size={32} weight="medium">
-              {phone.pending.code}
-            </T>
-            <T tone="soft" size={14}>
-              Expires in five minutes. Never send this code to anyone.
-            </T>
-            <Button label="Open gloam.trade" onPress={phone.open} />
-            <Button label="Cancel" kind="quiet" busy={phone.busy} onPress={close} />
-          </>
-        ) : (
-          <>
-            <T>
-              Pair once to see your balance and activity. Updates arrive while gloam.trade is open and unlocked.
-            </T>
-            <T tone="soft" size={15}>
-              Read only. Your phone wallet stays separate. You won’t need to import a backup.
-            </T>
-            <Button label="Pair this phone" busy={phone.busy} onPress={phone.begin} />
-          </>
-        )}
-        {!!phone.issue && (
-          <T size={14} accessibilityRole="alert">
-            {phone.issue}
+          ) : null}
+          {phone.linked ? (
+            <View style={{ gap: 6 }}>
+              {!MONEY_LIVE ? (
+                <Button
+                  label="Show that wallet"
+                  large
+                  onPress={() => {
+                    phone.choose(true);
+                    close();
+                    goTab('/');
+                  }}
+                />
+              ) : null}
+              <Button label="Disconnect" kind="secondary" large busy={phone.busy} onPress={phone.stop} />
+              {!MONEY_LIVE ? (
+                <Button
+                  kind="quiet"
+                  label="Use this phone's own wallet"
+                  onPress={() => {
+                    phone.choose(false);
+                    close();
+                    goTab('/');
+                  }}
+                />
+              ) : null}
+            </View>
+          ) : phone.pending ? (
+            <View style={{ gap: 6 }}>
+              <Button label="Open gloam.trade" large external onPress={phone.open} />
+              <Button label="Cancel" kind="quiet" busy={phone.busy} onPress={close} />
+            </View>
+          ) : (
+            <Button label="Pair this phone" large busy={phone.busy} onPress={phone.begin} />
+          )}
+        </View>
+      }>
+      {phone.linked ? (
+        <Lead
+          title={'An older link\nto your web wallet'}
+          sub={MONEY_LIVE ? 'It could only show that wallet, never send. To use it here, disconnect this and add the phone from Home.' : 'It is read only. This phone has a wallet of its own, with another address and history.'}
+        />
+      ) : phone.pending ? (
+        <>
+          <Lead title={'Type this code\nin your browser'} sub="On gloam.trade, check the wallet, sign the message, and come back here. It works for five minutes. Never send it to anyone." />
+          <T size={46} weight="medium" tight selectable>
+            {phone.pending.code}
           </T>
-        )}
-      </View>
+        </>
+      ) : (
+        <Lead title={'See your web\nwallet here'} sub="Its balance and activity, read only, while gloam.trade is open in your browser. This phone keeps its own wallet." />
+      )}
     </Tray>
   );
 }

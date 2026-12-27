@@ -117,3 +117,9 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 export function useActivity() {
   return useContext(Ctx);
 }
+
+/** The development screens' stand-in: this in place of parts of the real one. */
+export function ActivityPreview({ value, children }: { value: Partial<Activity>; children: ReactNode }) {
+  const real = useContext(Ctx);
+  return <Ctx.Provider value={{ ...real, ...value }}>{children}</Ctx.Provider>;
+}

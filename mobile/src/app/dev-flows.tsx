@@ -19,6 +19,9 @@ import { T } from '@/components/T';
 import { AddFlow } from '@/flows/AddFlow';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
+import { ActivityPreview } from '@/activity';
+import { SavedHome } from '@/components/SavedHome';
+import type { SavedBalance } from '@/lib/savedBalance';
 import { ReceiptTray } from '@/flows/ReceiptTray';
 import { WhatShowsTray } from '@/flows/WhatShowsTray';
 import { MoveRow } from '@/components/MoveRow';
@@ -74,7 +77,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -481,6 +484,7 @@ export default function DevFlows() {
     { key: 'link-empty', label: 'Claim link, nothing in it' },
     { key: 'takeback', label: 'Take back a link' },
     { key: 'rcpt-prove', label: 'Receipt: prove a payment' },
+    { key: 'snapshot', label: 'Read-only view of a web wallet' },
     { key: 'rcpt-secure', label: 'Receipt: not secured yet' },
     { key: 'xlm-accept', label: 'Receipt: accept a payment' },
     { key: 'backup', label: 'Back up, with a passkey' },
@@ -623,6 +627,7 @@ export default function DevFlows() {
           onClose={close}
         />
       ) : null}
+      {open === 'snapshot' ? <SnapshotSample onClose={close} /> : null}
       {open === 'takeback' ? (
         <ReceiptTray move={{ id: 'pay-preview', kind: 'out', who: 'Claim link', at: Date.parse('2026-12-26T18:20:00Z'), usd: 25, coin: 'USDC', symbol: 'USDG', network: 'Robinhood Chain', note: 'Lunch on me' }} sealed={false} onClose={close} />
       ) : null}
@@ -654,6 +659,24 @@ export default function DevFlows() {
       ) : null}
     </MoneyPreview>
     </SessionPreview>
+  );
+}
+
+/** A web wallet looked at from here: a made-up backup, kept only while this is open. */
+function SnapshotSample({ onClose }: { onClose: () => void }) {
+  const owner = '0x00000000000000000000000000000000DeadBeef';
+  const [saved, save] = useState<SavedBalance | undefined>(undefined);
+  const lines = [
+    { network: 'Base', symbol: 'USDC', quantity: '120.5', usd: 120.5 },
+    { network: 'Robinhood Chain', symbol: 'USDG', quantity: '25', usd: 25 },
+    { network: 'Elysium', symbol: 'HYPE', quantity: '0.4', usd: null },
+  ];
+  return (
+    <AuthPreview value={{ live: true, signedIn: true, address: owner, createView: (() => wait(60_000)) as never, readBalance: async () => (await wait(1500), { owner, savedAt: Date.parse('2026-12-26T18:20:00Z'), partial: false, lines }) }}>
+      <ActivityPreview value={{ saved, save }}>
+        <SavedHome onClose={onClose} />
+      </ActivityPreview>
+    </AuthPreview>
   );
 }
 

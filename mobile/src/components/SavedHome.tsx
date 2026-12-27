@@ -1,32 +1,35 @@
-import { Image } from 'expo-image';
-import { router } from 'expo-router';
+/**
+ * A read-only look at a wallet that lives on gloam.trade: the amounts as they
+ * were when the browser sent them here, or as the saved backup has them.
+ * Nothing on it can be sent, and it never says more than it knows.
+ */
 import { useEffect, useRef, useState } from 'react';
-import { Linking, ScrollView, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Linking, View } from 'react-native';
 
-import { useAuth } from '@/auth/Auth';
-import { NETWORKS } from '@/data/networks';
-import { ALL, NetworkStack, NetworkTray } from '@/flows/NetworkTray';
 import { useActivity } from '@/activity';
+import { useAuth } from '@/auth/Auth';
+import { Button } from '@/components/Button';
+import { HoldingRow } from '@/components/HoldingRow';
+import { Lead } from '@/components/Lead';
+import { Waiting } from '@/components/Loaders';
+import { Tray } from '@/components/Tray';
+import { LINES } from '@/data/balanceLine';
+import { NETWORKS } from '@/data/networks';
+import { split } from '@/data/split';
+import { fullDate } from '@/data/time';
+import { tokenLogo } from '@/money/tokenLogo';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
-import { usePalette } from '@/theme';
-import { Amount, SmallAmount } from './Amount';
-import { Button } from './Button';
-import { Glow } from './Glow';
-import { Icon } from './Icon';
-import { Press } from './Press';
+import { SmallAmount, spokenAmount } from './Amount';
+import { BalanceHero } from './BalanceHero';
+import { HERO_H } from './BalanceLines';
 import { T } from './T';
 import { goTab } from './TabBar';
 
 // Mounted per authenticated wallet. Cancel pending reads when leaving Home.
 export function SavedHome({ onClose }: { onClose?: () => void }) {
-  const p = usePalette();
-  const insets = useSafeAreaInsets();
   const { address, readBalance, createView } = useAuth();
   const { hidden, setHidden, prefs } = useSession();
-  const [net, choose] = useState(ALL);
-  const [picker, show] = useState(false);
   const { saved, save } = useActivity();
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
@@ -50,7 +53,7 @@ export function SavedHome({ onClose }: { onClose?: () => void }) {
       setSyncing(false);
       report(message);
     };
-    const timer = setTimeout(() => finish('Sync timed out. Start again from this phone.'), 180000);
+    const timer = setTimeout(() => finish('Nothing came back from your browser. Start again from this phone.'), 180000);
     stop.current = () => {
       closed = true;
       clearTimeout(timer);
@@ -68,14 +71,13 @@ export function SavedHome({ onClose }: { onClose?: () => void }) {
           const snapshot = view?.receive(url.replace('gloam://balance-sync/#', 'gloam://balance-sync#'));
           if (!snapshot || closed) return;
           save(snapshot);
-          choose(ALL);
           finish();
         } catch {
-          finish('Couldn’t verify this view. Make sure both wallets match and start again.');
+          finish('Couldn’t verify it. Check that both are the same wallet, and start again.');
         }
       });
       await Linking.openURL(view.url);
-    } catch { finish('Couldn’t start sync. Check your sign-in and connection.'); }
+    } catch { finish('Couldn’t start. Check your sign-in and connection.'); }
   }
 
   async function load() {
@@ -89,7 +91,7 @@ export function SavedHome({ onClose }: { onClose?: () => void }) {
       task.abort();
       request.current = null;
       wait(false);
-      report('The backup took too long to open. Please retry.');
+      report('The backup took too long to open. Try again.');
     }, 45000);
     try {
       if (prefs.faceId && !(await confirmWithBiometrics('View your private balance'))) return;
@@ -98,12 +100,12 @@ export function SavedHome({ onClose }: { onClose?: () => void }) {
       if (task.signal.aborted) return;
       if (!result) {
         save(undefined);
-        report('No wallet backup found. Use Sync from web in the browser that shows your balance.');
+        report('No backup found. Sync from the browser that shows your balance.');
       } else if (result.owner === address) {
         save(result);
       }
     } catch {
-      if (!task.signal.aborted) report('Couldn’t open your latest backup. Check your connection or sign in again.');
+      if (!task.signal.aborted) report('Couldn’t open your backup. Check your connection, or sign in again.');
     } finally {
       clearTimeout(timeout);
       if (request.current === task) {
@@ -113,76 +115,91 @@ export function SavedHome({ onClose }: { onClose?: () => void }) {
     }
   }
 
-  const totals: Partial<Record<string, number>> = {};
-  for (const line of saved?.lines ?? []) {
-    if (line.usd == null) continue;
-    for (const name of [ALL, line.network]) totals[name] = (totals[name] ?? 0) + line.usd;
-  }
-  const amount = totals[net];
-  const rows = saved?.lines.filter(line => net === ALL || net === line.network) ?? [];
-  const selected = NETWORKS.find(n => n.name === net);
-  const unsupported = net === 'Starknet' || net === 'Solana';
-  const circle = { width: 44, height: 44, borderRadius: 22, backgroundColor: p.surface, alignItems: 'center', justifyContent: 'center' } as const;
+  const lines = saved?.lines ?? [];
+  const priced = lines.filter((l) => l.usd != null);
+  // The lines are the split, as on Cash: the largest holding's share in ink.
+  const shares = split(priced.map((l) => l.usd ?? 0), LINES, HERO_H - 100);
+  const most = priced.reduce((m, l, i) => ((l.usd ?? 0) > (priced[m]?.usd ?? 0) ? i : m), 0);
+  const lit = shares.parts[most];
+  const canLoad = Boolean(readBalance) && !saved?.fromWeb;
+
   return (
-    <View style={{ flex: 1, backgroundColor: p.bg }}>
-      <Glow height={520} />
-      <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingBottom: 140, paddingHorizontal: 22 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {onClose && <Press onPress={onClose} accessibilityLabel="Back to wallet" style={{ minHeight: 44, justifyContent: 'center', paddingRight: 8 }}><T size={15} weight="medium">Back</T></Press>}
-          <Press onPress={() => show(true)} accessibilityLabel={'Choose network, ' + net}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, minHeight: 44, borderRadius: 22, backgroundColor: p.surface, flexShrink: 1 }}>
-            {selected ? <Image source={selected.logo} style={{ width: 24, height: 24 }} /> : <NetworkStack size={22} />}
-            <T size={14} weight="medium" style={{ flexShrink: 1 }}>{net}</T>
-            <View style={{ transform: [{ rotate: '90deg' }] }}><Icon name="chevron" size={14} color={p.textSoft} /></View>
-          </Press>
-          <View style={{ flex: 1 }} />
-          <Press style={circle} onPress={() => setHidden(!hidden)} accessibilityLabel={hidden ? 'Show amounts' : 'Hide amounts'}>
-            <Icon name={hidden ? 'eyeOff' : 'eye'} color={p.text} />
-          </Press>
-          <Press style={circle} onPress={() => goTab('/settings')} accessibilityLabel="Settings"><Icon name="gear" color={p.text} /></Press>
-        </View>
-        <View style={{ marginTop: 40, gap: 10 }}>
-          <T size={15} tone="soft">{saved?.partial ? 'Private balance · partial estimate' : 'Private balance'}</T>
-          {amount != null ? <Amount value={amount} sealed={hidden} size={amount >= 100000 ? 38 : 52} /> :
-            <T size={28} weight="medium">{unsupported ? 'Available on web' : busy ? 'Opening backup…' : saved ? rows.length ? 'Price unavailable' : 'No saved holdings' : error ? 'Balance unavailable' : 'Sync your balance'}</T>}
-          {address && <T size={14} tone="soft">{address.slice(0, 8)}…{address.slice(-6)}</T>}
-          {saved && <T size={14} tone="soft">{saved.fromWeb ? 'Synced' : 'Saved'} {new Date(saved.savedAt).toLocaleString()} · Read only</T>}
-          {error && <T announce size={15}>{error}</T>}
-          <T tone="soft" size={15}>
-            {unsupported ? net + ' balances aren’t included in this backup.' : saved
-              ? saved.fromWeb ? 'This is your web balance at the time of sync. Sync again after payments.' : 'Based on saved notes. Recent payments may be missing. Check gloam.trade before spending.'
-              : !readBalance ? 'Waiting for your signed-in wallet. If this persists, sign in again.'
-              : 'Sync the amounts you see on gloam.trade. Your app and browser each sign a one-time message. No funds move.'}
-          </T>
-        </View>
-        <View style={{ marginTop: 24, gap: 8 }}>
-          {!unsupported && createView && !busy && (syncing ? <>
-            <T size={15} announce>In your browser, tap Send balance to my app. This request expires in 3 minutes.</T>
-            <Button kind="secondary" label="Cancel sync" onPress={() => { stop.current?.(); setSyncing(false); }} />
-          </> : <Button label="Sync from web" onPress={sync} />)}
-          {!unsupported && !syncing && readBalance && !saved?.fromWeb && <Button kind="secondary" label={busy ? 'Loading balance…' : saved ? 'Refresh wallet backup' : 'Load wallet backup'} busy={busy} onPress={load} />}
-          <Button kind="quiet" label="Open gloam.trade" onPress={() => void Linking.openURL('https://gloam.trade/app')} />
-        </View>
-        {saved && !unsupported && <View style={{ marginTop: 26, gap: 12 }}>
-          <T size={19} weight="medium">{saved.fromWeb ? 'Holdings' : 'Saved holdings'}</T>
-          {rows.map(line => (
-            <View key={line.network + '/' + line.symbol} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: p.line }}>
-              <Image source={NETWORKS.find(n => n.name === line.network)?.logo} style={{ width: 32, height: 32, borderRadius: 8 }} />
-              <View style={{ flex: 1, gap: 3 }}>
-                <T weight="medium">{hidden ? line.symbol : line.quantity + ' ' + line.symbol}</T>
-                <T tone="soft" size={14}>{line.network}</T>
-              </View>
-              {line.usd != null ? <SmallAmount value={line.usd} sealed={hidden} /> : <T size={13} tone="soft">Unpriced</T>}
+    <Tray
+      page
+      title="Read only"
+      stepKey="snapshot"
+      onClose={onClose ?? (() => goTab('/settings'))}
+      footer={
+        <View style={{ gap: 12 }}>
+          {error ? (
+            <T size={14} tone="danger" announce>
+              {error}
+            </T>
+          ) : null}
+          {syncing ? (
+            <>
+              <Waiting inline label="Tap Send balance in your browser" />
+              <Button label="Cancel" kind="quiet" onPress={() => { stop.current?.(); setSyncing(false); }} />
+            </>
+          ) : busy ? (
+            <Waiting inline label="Opening your backup" />
+          ) : (
+            <View style={{ gap: 6 }}>
+              {createView ? <Button label="Sync from gloam.trade" large onPress={() => void sync()} /> : null}
+              {canLoad ? <Button label={saved ? 'Read the backup again' : 'Use my saved backup'} kind="quiet" onPress={() => void load()} /> : null}
             </View>
+          )}
+        </View>
+      }>
+      {saved ? (
+        <View style={{ paddingTop: 18 }}>
+          <BalanceHero
+            title={saved.partial ? 'Private balance, in part' : 'Private balance'}
+            value={lines.length && !priced.length ? null : priced.reduce((n, l) => n + (l.usd ?? 0), 0)}
+            sealed={hidden}
+            heights={shares.heights}
+            lit={lit ? [lit.from, lit.to] : undefined}
+            onSeal={setHidden}
+            instead={
+              <T size={28} weight="medium" tight>
+                No prices for it now
+              </T>
+            }
+          />
+          <T size={13} tone="soft" style={{ marginTop: 14 }}>
+            {`${saved.fromWeb ? 'As it was' : 'From your backup of'} ${fullDate(saved.savedAt)}. Payments since then are not in it.`}
+          </T>
+          <T size={13} weight="medium" style={{ marginTop: 26, marginBottom: 4 }}>
+            {lines.length ? 'Where it sits' : 'Nothing in it'}
+          </T>
+          {lines.map((l) => (
+            <HoldingRow
+              key={`${l.network}/${l.symbol}`}
+              logo={tokenLogo(l.symbol)}
+              badge={NETWORKS.find((n) => n.name === l.network)?.logo}
+              name={hidden ? l.symbol : `${l.quantity} ${l.symbol}`}
+              sub={`On ${l.network}`}
+              spoken={l.usd != null ? spokenAmount(l.usd, hidden) : 'No price'}
+              right={
+                l.usd != null ? (
+                  <SmallAmount value={l.usd} sealed={hidden} strong />
+                ) : (
+                  <T size={13} tone="soft">
+                    No price
+                  </T>
+                )
+              }
+            />
           ))}
-          {saved.partial && <T size={14} tone="soft">Some assets couldn’t be identified or priced and are excluded from the estimate.</T>}
-          <T size={14} tone="soft">Solana and Starknet balances are separate on the web.</T>
-        </View>}
-        {process.env.EXPO_PUBLIC_STELLAR_TESTNET === '1' && (
-          <View style={{ marginTop: 20 }}><Button icon="globe" kind="quiet" label="Stellar testnet wallet" onPress={() => router.push('/stellar')} /></View>
-        )}
-      </ScrollView>
-      {picker && <NetworkTray balances={totals} value={net} sealed={hidden} onClose={() => show(false)} onPick={name => { choose(name); show(false); }} />}
-    </View>
+          {saved.partial ? (
+            <T size={13} tone="soft" style={{ marginTop: 14 }}>
+              Some of it couldn’t be read or priced, and is left out.
+            </T>
+          ) : null}
+        </View>
+      ) : (
+        <Lead title={'See your web\nbalance here'} sub="Your browser and this phone each sign a message. No money moves, and nothing can be sent from it." />
+      )}
+    </Tray>
   );
 }
