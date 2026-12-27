@@ -7,14 +7,26 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { MONEY_NETWORKS } from '@/money/config';
+import { clientFor } from '@/money/deposit';
+import { lookupName } from '@/money/names';
 import { useMoney } from '@/money/MoneyProvider';
 import { sentId } from '@/money/multiSend';
-import { draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, resolvePeople, runPayroll, weiOf, type PayOrder, type PayrollStage } from '@/money/payroll';
+import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, resolvePeople, runPayroll, runShape, weiOf, type PayOrder, type PayrollStage } from '@/money/payroll';
+import { approverKey, approverLabel, approversNext, approversNow, approverWallet, MAX_APPROVERS, parseApproverInput, readReply, requestLink, runSummary, type ApprovalPolicy, type Approver, type ContractCheck } from '@/money/payrollApproval';
 import { finished, NO_TEAM, PayrollGone, type Payroll, type PayrollHead, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { sentLinkState, type SentLinkState } from '@/money/spend';
 
 /** Whether the balance covers everyone: null while there is nothing to ask. */
 export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string };
+
+/** Where the unfinished payday stands with the person who approves it. */
+export type ApprovalState =
+  /** Not sent to anyone yet, or it has to be asked again. `why` in words. */
+  | { k: 'ask'; why: string | null; back?: boolean }
+  | { k: 'waiting'; since: number }
+  | { k: 'approved'; by: string; until: number }
+  /** Their answer is here and couldn't be checked just now. */
+  | { k: 'unread'; why: string };
 
 export type PayrollApi = {
   /** This account can pay a team from this phone. */
@@ -43,6 +55,23 @@ export type PayrollApi = {
   stop: () => void;
   /** Leaves one person out of the unfinished payday, or ends it for everyone left. */
   leave: (who: string | 'rest') => Promise<void>;
+  /** Who approves a payday before it is paid. Nobody: the payer alone. */
+  approvers: { now: Approver[]; next: Approver[]; changesAt: number | null };
+  /** Adds someone by @name or wallet. Resolves to why not, or null. */
+  addApprover: (typed: string) => Promise<string | null>;
+  removeApprover: (a: Approver) => Promise<void>;
+  /** Drops a change that waits. */
+  keepApprovers: () => Promise<void>;
+  /** The unfinished payday's approval. Null when nobody has to approve it, or while that is read. */
+  approval: ApprovalState | null;
+  /** The link to send the approver. With `each`, it shows every payment. */
+  approvalLink: (each: boolean) => string | null;
+  /** Asks again, from new: no earlier answer counts. */
+  askAgain: () => Promise<void>;
+  /** Looks at their answer again, after it couldn't be checked. */
+  recheck: () => void;
+  /** Takes the answer they sent back. */
+  takeAnswer: (text: string) => Promise<{ ok: boolean; message: string }>;
   open: (id: string) => Promise<Payroll | null>;
   /** The claim link one person was paid with, and whether it was used. Null until it is known here. */
   link: (row: PayrollRow) => Promise<{ url: string; state: SentLinkState } | null>;
@@ -52,12 +81,20 @@ const no = () => Promise.reject(new Error('Your private balance is still opening
 const OFF: PayrollApi = {
   on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, running: false, stopping: false,
   saveTeam: no, startOver: no, cover: no, check: no, start: no, carryOn: () => {}, stop: () => {}, leave: no, open: async () => null, link: async () => null,
+  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no,
 };
 export const PayrollCtx = createContext<PayrollApi>(OFF);
 export const usePayroll = () => useContext(PayrollCtx);
 
-type Loaded = { account: string; team: Team; heads: PayrollHead[]; current: Payroll | null; problem: string | null; gone: boolean };
+type Loaded = { account: string; team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; current: Payroll | null; problem: string | null; gone: boolean };
 const AWAKE = 'gloam-payday';
+/** A smart wallet's signature (a Safe, say), checked on the payday's own network. */
+const contractCheck: ContractCheck = async ({ typed, text, signature, signer, chainId }) => {
+  const net = MONEY_NETWORKS.find((n) => n.chainId === chainId);
+  if (!net) return false;
+  const c = clientFor(net);
+  return (await c.verifyTypedData({ address: signer, ...typed, signature }).catch(() => false)) || c.verifyMessage({ address: signer, message: text, signature }).catch(() => false);
+};
 const say = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
 
 export function PayrollProvider({ children }: { children: ReactNode }) {
@@ -92,6 +129,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         for (let i = 0; i < 120 && payrollRunning(at.account); i++) await new Promise((r) => setTimeout(r, 500));
         const out = await runPayroll(id, {
           ...at.deps,
+          contractCheck,
           book: at.book,
           runs: at.runs,
           notes: () => at.notes(),
@@ -112,7 +150,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         setStopping(false);
         void deactivateKeepAwake(AWAKE).catch(() => undefined);
         const f = await at.book.read().catch(() => null);
-        if (f) patch(at.account, (k) => ({ ...k, team: f.team, heads: f.heads }));
+        if (f) patch(at.account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy }));
         latest.current?.refresh();
       }
     },
@@ -127,19 +165,53 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     let live = true;
     (async () => {
       const current = await at.book.current();
-      const { team, heads } = await at.book.read();
+      const { team, heads, policy } = await at.book.read();
       if (!live) return;
-      setKept({ account, team, heads, current, problem: null, gone: false });
+      setKept({ account, team, heads, policy, current, problem: null, gone: false });
       // Someone paid whose message didn't get through: sent now, quietly. It moves no money.
       const owed = (await at.runs.list()).find((r) => r.payroll && !r.settled && !r.cancelled && heads.some((h) => h.id === r.payroll!.id && finished(h.status)));
       if (live && owed?.payroll && !going.current) await runPayroll(owed.payroll.id, { ...at.deps, book: at.book, runs: at.runs, notes: () => at.notes() }).catch(() => undefined);
     })().catch((e: unknown) => {
-      if (live) setKept({ account, team: NO_TEAM, heads: [], current: null, problem: say(e), gone: e instanceof PayrollGone });
+      if (live) setKept({ account, team: NO_TEAM, heads: [], policy: null, current: null, problem: say(e), gone: e instanceof PayrollGone });
     });
     return () => {
       live = false;
     };
   }, [account]);
+
+  // What the approver's word is worth right now: read again when the payday, the rule or the hour changes.
+  const [clock, setClock] = useState(() => Date.now());
+  const unpaid = kept?.account === account && kept.current && !finished(kept.current.status) ? kept.current : null;
+  const policy = kept?.account === account ? kept.policy : null;
+  useEffect(() => {
+    if (!policy) return;
+    const id = setInterval(() => setClock(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, [policy]);
+  const [judged, setJudged] = useState<{ of: Payroll; policy: ApprovalPolicy | null; state: ApprovalState | null } | null>(null);
+  useEffect(() => {
+    if (!unpaid || !account) return;
+    let live = true;
+    void approvalOf(unpaid, account, policy, { contractCheck }).then((got) => {
+      if (!live) return;
+      const state: ApprovalState | null = !got
+        ? null
+        : got.ok
+          ? { k: 'approved', by: approverLabel(got.approver), until: got.reply.expiresAt * 1000 }
+          : got.code === 'missing'
+            ? unpaid.approval
+              ? { k: 'waiting', since: unpaid.approval.askedAt }
+              : { k: 'ask', why: null }
+            : got.code === 'name_failed'
+              ? { k: 'unread', why: got.message }
+              : { k: 'ask', why: got.message, back: got.code === 'rejected' };
+      setJudged({ of: unpaid, policy, state });
+    });
+    return () => {
+      live = false;
+    };
+  }, [unpaid, policy, account, clock]);
+  const approval = judged && judged.of === unpaid && judged.policy === policy ? judged.state : null;
 
   const value = useMemo<PayrollApi>(() => {
     if (!port || !account) return OFF;
@@ -147,7 +219,20 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     const running = busy === account;
     const again = async () => {
       const f = await port.book.read();
-      patch(account, (k) => ({ ...k, team: f.team, heads: f.heads, problem: null, gone: false }));
+      patch(account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy, problem: null, gone: false }));
+    };
+    const rule = mine?.policy ?? null;
+    const inForce = approversNow(rule, clock);
+    /** The payday that isn't finished, as it is written down now. */
+    const unfinishedNow = async () => {
+      if (running || going.current) throw new Error('This payday is running. Stop it first.');
+      const p = await port.book.current();
+      if (!p || finished(p.status)) throw new Error('That payday is over.');
+      return p;
+    };
+    const keep = async (p: Payroll) => {
+      await port.book.put(p);
+      patch(account, (k) => ({ ...k, current: p }));
     };
     return {
       on: true,
@@ -181,10 +266,13 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         const last = await port.book.current();
         if (last && !finished(last.status)) throw new Error('The last payday isn’t finished. Carry on with it, or end it first.');
         const { net, token } = port.find(chainId, symbol);
-        const p = draftPayroll({ people, tags, net, token, notes: await port.notes() });
+        const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes() });
+        // Someone has to approve it: written down and waiting, with nothing of it made.
+        const asks = approversNow((await port.book.read()).policy, Date.now()).length > 0;
+        const p = asks ? askApproval(drawn) : drawn;
         await port.book.put(p);
         patch(account, (k) => ({ ...k, current: p, problem: null }));
-        void run(p.id);
+        if (!asks) void run(p.id);
         return p.id;
       },
       carryOn: () => {
@@ -202,13 +290,64 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         port.refresh();
       },
       open: (id) => port.book.get(id),
+      approvers: { now: inForce, next: approversNext(rule, clock), changesAt: rule?.pending && clock < rule.pending.at ? rule.pending.at : null },
+      addApprover: async (typed) => {
+        const got = parseApproverInput(typed);
+        if ('error' in got) return got.error;
+        let a: Approver;
+        if (got.kind === 'name') {
+          const r = await lookupName(got.name);
+          if (r === 'failed') return `Couldn't read @${got.name}. Try again in a moment.`;
+          if (!r) return `Nobody holds @${got.name}.`;
+          a = { kind: 'name', name: got.name, holder: r.holder as `0x${string}` };
+        } else a = got;
+        const wallet = approverWallet(a).toLowerCase();
+        if (wallet === account) return 'That is you. It has to be someone else.';
+        let why: string | null = null;
+        await port.book.saveApprovers((was) => {
+          const list = approversNext(was, Date.now());
+          why = list.some((x) => approverWallet(x).toLowerCase() === wallet) ? `${approverLabel(a)} is already on the list.` : list.length >= MAX_APPROVERS ? `Up to ${MAX_APPROVERS} people can approve.` : null;
+          return why ? null : [...list, a];
+        });
+        await again();
+        return why;
+      },
+      removeApprover: async (a) => {
+        await port.book.saveApprovers((was) => approversNext(was, Date.now()).filter((x) => approverKey(x) !== approverKey(a)));
+        await again();
+      },
+      keepApprovers: async () => {
+        await port.book.saveApprovers((was) => approversNow(was, Date.now()));
+        await again();
+      },
+      approval: inForce.length ? approval : null,
+      approvalLink: (each) => {
+        const p = mine?.current;
+        if (!p?.approval) return null;
+        const shape = runShape(p, account);
+        return requestLink({ v: 1, run: runSummary(shape, p.approval.salt), ...(each ? { lines: [...shape.rows], salt: p.approval.salt } : {}) });
+      },
+      recheck: () => setClock(Date.now()),
+      askAgain: async () => keep(askApproval(await unfinishedNow())),
+      takeAnswer: async (text) => {
+        const reply = readReply(text);
+        if (!reply) return { ok: false, message: 'That isn’t an answer to an approval. Copy the whole link they sent.' };
+        const p = await unfinishedNow().catch(() => null);
+        if (!p?.approval || p.id !== reply.run.id) return { ok: false, message: 'That answer is for a payday that isn’t waiting on this phone.' };
+        const next: Payroll = { ...p, why: undefined, approval: { ...p.approval, reply } };
+        const got = await approvalOf(next, account, (await port.book.read()).policy, { contractCheck });
+        if (got && !got.ok && got.code === 'changed') return { ok: false, message: 'That answer is for an earlier request. Send them the new link.' };
+        if (got && !got.ok && got.code !== 'rejected') return { ok: false, message: got.message };
+        await keep(next);
+        return got && !got.ok ? { ok: false, message: got.message } : { ok: true, message: got ? `Approved by ${approverLabel(got.approver)}.` : 'Approved.' };
+      },
       link: async (row) => {
         const note = (await port.notes()).find((n) => n.id === sentId(row.runId, 0) && n.link);
         const got = note ? await sentLinkState(note) : null;
         return got ? { url: got.url, state: got.state } : null;
       },
     };
-  }, [port, account, kept, busy, now, stopping, patch, run]);
+  }, [port, account, kept, busy, now, stopping, patch, run, clock, approval]);
 
   return <PayrollCtx.Provider value={value}>{children}</PayrollCtx.Provider>;
 }

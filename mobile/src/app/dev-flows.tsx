@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { LogBox, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { parseUnits } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
 
 import { Button } from '@/components/Button';
 import { Waiting } from '@/components/Loaders';
@@ -31,7 +32,6 @@ import { NameFlow } from '@/flows/NameFlow';
 import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { EarnRunning, EarnTakingOut } from '@/flows/EarnRunning';
 import { InvestPage } from '@/flows/InvestPage';
-import { SAMPLE_TEAM } from '@/flows/PayrollPage';
 import { PayrollApprove } from '@/flows/PayrollRun';
 import { PAYROLL_LOOKS, PayrollPreview, type PayrollLook } from '@/dev/payrollPreview';
 import { PriceMoved } from '@/flows/PriceMoved';
@@ -57,6 +57,7 @@ import { AuthPreview } from '@/auth/Auth';
 import { randomBytes } from '@/money/vault/random';
 import { feeCheck } from '@/money/deposit';
 import { MoneyPreview } from '@/money/MoneyProvider';
+import { requestLink, runSummary } from '@/money/payrollApproval';
 import { previewFunds, type WalletFunds } from '@/money/walletFunds';
 import type { SavedPayee, SentTo } from '@/money/payees';
 import { PeopleTray } from '@/flows/PeopleTray';
@@ -73,7 +74,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -481,7 +482,8 @@ export default function DevFlows() {
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
     ...(Object.keys(ADD_LOOKS) as AddLook[]).map((key) => ({ key, label: ADD_LOOKS[key].label })),
-    { key: 'pay-approve', label: 'Design: approve a payroll' },
+    { key: 'pay-approve', label: 'Approve a payday, each payment shown' },
+    { key: 'pay-approve-total', label: 'Approve a payday, the total only' },
     ...PAYROLL_LOOKS,
     { key: 'earn-on', label: 'Design: earning' },
     { key: 'earn-out', label: 'Design: taking money out' },
@@ -605,7 +607,7 @@ export default function DevFlows() {
         </Tray>
       ) : null}
       {/* Pages for what isn't open yet. Made-up people and numbers, and nothing behind the buttons. */}
-      {open === 'pay-approve' ? <ApproveSample onPaid={() => setOpen('pay-over')} onClose={close} /> : null}
+      {open === 'pay-approve' || open === 'pay-approve-total' ? <ApproveSample key={open} each={open === 'pay-approve'} onClose={close} /> : null}
       {PAYROLL_LOOKS.some((l) => l.key === open) ? <PayrollPreview key={open} look={open as PayrollLook} onClose={close} /> : null}
       {open === 'earn-on' ? <EarnRunning value={1557.9} made={31.18} rate="3.6" onTakeOut={() => setOpen('earn-out')} onAdd={() => {}} onClose={close} /> : null}
       {open === 'earn-out' ? <EarnTakingOut total={1500} back={600} onClose={close} /> : null}
@@ -645,14 +647,30 @@ function MovedSample({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** The approval, sliding through to the paid page the way a real one would. */
-function ApproveSample({ onPaid, onClose }: { onPaid: () => void; onClose: () => void }) {
-  const [paying, setPaying] = useState(false);
-  const approve = () => {
-    setPaying(true);
-    setTimeout(onPaid, 1800);
+/** A payday someone else drew up. The key is a well-known test one, so the answer really is signed and can be read back. */
+function ApproveSample({ each, onClose }: { each: boolean; onClose: () => void }) {
+  const [{ link, signer }] = useState(() => {
+    const base = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+    const rows = [
+      { name: 'Yomi', kind: 'gloam' as const, payName: 'yomi', recipient: 'gloamr3.sample', amount: '1400000000', note: 'December' },
+      { name: 'Robin', kind: 'gloam' as const, payName: 'robin', recipient: 'gloamr3.sample', amount: '1800000000' },
+      { name: 'Kris', kind: 'link' as const, recipient: '', amount: '900000000' },
+      { name: 'Romeo', kind: 'gloam' as const, recipient: 'gloamr3.sample', amount: '1100000000' },
+    ];
+    const salt = `0x${'5a'.repeat(32)}` as const;
+    const run = runSummary({ id: '1'.repeat(32), title: 'Payday, 27 December 2026', employer: STAND_IN, chainId: base.chainId, pool: base.pool, asset: base.stables[0].address, rows }, salt);
+    return { link: requestLink({ v: 1, run, ...(each ? { lines: rows, salt } : {}) }), signer: privateKeyToAccount(`0x${'11'.repeat(32)}`) };
+  });
+  const signMessage = async (message: string) => {
+    const s = await signer.signMessage({ message });
+    await wait(900);
+    return { r: s.slice(2, 66), s: s.slice(66, 130) };
   };
-  return <PayrollApprove by="Duke" team={SAMPLE_TEAM} paying={paying} onApprove={approve} onSendBack={onClose} onClose={onClose} />;
+  return (
+    <AuthPreview value={{ live: true, signedIn: true, address: signer.address, signMessage }}>
+      <PayrollApprove link={link} onClose={onClose} />
+    </AuthPreview>
+  );
 }
 
 /** The rows a Stellar account's history makes, and the receipt each opens. */

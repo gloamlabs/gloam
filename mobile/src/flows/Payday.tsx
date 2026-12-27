@@ -1,12 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { Share, View } from 'react-native';
+import { Share, useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import { Lines } from '@/components/Lines';
 import { dollars, PayList, type Payee } from '@/components/PayList';
+import { PasteButton } from '@/components/PasteButton';
 import { Press } from '@/components/Press';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -15,9 +16,11 @@ import { BIO_NAME } from '@/data/platform';
 import { dayLabel } from '@/data/time';
 import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
+import { approverLabel } from '@/money/payrollApproval';
 import { finished, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
 import type { SentLinkState } from '@/money/spend';
-import { usePayroll } from '@/payroll';
+import { whenOf } from '@/flows/PayrollApprovers';
+import { usePayroll, type ApprovalState } from '@/payroll';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 
@@ -40,7 +43,10 @@ function Problem({ text }: { text: string | null }) {
 
 /** The last look: everyone, what they get, and one slide for all of it. Every address is checked while it is read. */
 export function PaydayReview({ people, from, sealed, onBack, onClose }: { people: PayrollPerson[]; from: { chainId: number; symbol: string; network: string }; sealed?: boolean; onBack: () => void; onClose: () => void }) {
-  const { check, start, heads, open } = usePayroll();
+  const { check, start, heads, open, approvers } = usePayroll();
+  // Someone else has to say yes first: this slide only asks them.
+  const asks = approvers.now.length > 0;
+  const them = approvers.now.length === 1 ? approverLabel(approvers.now[0]) : 'an approver';
   const { prefs } = useSession();
   const [tags, setTags] = useState<Map<string, string> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -76,7 +82,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
   const pay = async () => {
     if (!tags || working) return;
     setProblem(null);
-    if (prefs.faceId && !(await confirmWithBiometrics(`Pay ${howMany(people.length)}`))) {
+    if (prefs.faceId && !(await confirmWithBiometrics(asks ? `Ask ${them} to approve` : `Pay ${howMany(people.length)}`))) {
       setDenied((d) => d + 1);
       return;
     }
@@ -109,7 +115,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
               }}
             />
           ) : (
-            <SlideToConfirm key={denied} label={`Slide to pay ${people.length === 1 ? people[0].name : howMany(people.length)}`} sealing={tags ? false : 'Checking where they are paid'} working={working ? 'Starting' : undefined} onDone={() => void pay()} />
+            <SlideToConfirm key={denied} label={asks ? `Slide to ask ${them}` : `Slide to pay ${people.length === 1 ? people[0].name : howMany(people.length)}`} sealing={tags ? false : 'Checking where they are paid'} working={working ? 'Starting' : undefined} onDone={() => void pay()} />
           )}
         </View>
       }>
@@ -117,7 +123,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
         title={`${howMany(people.length)}, from ${from.symbol} on ${from.network}`}
         team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${day(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
         sealed={sealed}
-        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
+        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
       />
     </Tray>
   );
@@ -134,6 +140,77 @@ function shares(rows: readonly { pay: number }[]): number[] {
 
 const STAGE = { names: 'Checking their name', proof: 'Making it private', sending: 'Sending', checking: 'Checking it landed' } as const;
 const LINK: Partial<Record<SentLinkState, string>> = { open: 'Link not opened yet', claimed: 'Claimed', taken: 'You took it back' };
+
+/** A second person's yes: the link to them, their answer back, and only then the slide that pays. */
+function Approval({ state, why, people, onEnd }: { state: ApprovalState; /** Why it stopped, when that wasn't the approval. */ why?: string; people: number; onEnd: () => void }) {
+  const api = usePayroll();
+  const { prefs } = useSession();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [each, setEach] = useState(false);
+  const [turn, setTurn] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const act = async (job: () => Promise<string | null>) => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    setProblem(await job().catch((e: unknown) => (e instanceof Error ? e.message : 'That did not work. Try again.')));
+    setBusy(false);
+  };
+  const link = state.k === 'waiting' ? api.approvalLink(each) : null;
+  // Very large text: one button above the other.
+  const stack = useWindowDimensions().fontScale >= 1.3;
+  const pay = async () => {
+    setProblem(null);
+    if (prefs.faceId && !(await confirmWithBiometrics(`Pay ${howMany(people)}`))) {
+      setProblem(`Not confirmed with ${BIO_NAME}. Slide again to try.`);
+      setTurn((t) => t + 1);
+      return;
+    }
+    api.carryOn();
+  };
+  return (
+    <View style={{ gap: 10 }}>
+      <Problem text={problem ?? (state.k === 'ask' || state.k === 'unread' ? state.why : state.k === 'approved' ? (why ?? null) : null) ?? api.problem} />
+      {state.k === 'waiting' ? (
+        <>
+          <Fact label="They see" value={each ? 'Each payment' : 'The total'} hint="Changes what the link shows them" onPress={() => setEach((v) => !v)} />
+          {link && link.length > 4000 ? (
+            <T size={13} tone="soft">
+              A long link. Some chat apps cut it short; an email doesn’t.
+            </T>
+          ) : null}
+        </>
+      ) : null}
+      {state.k === 'approved' ? (
+        <T size={13} tone="soft" style={{ textAlign: 'center' }}>
+          {`Good until ${whenOf(state.until)}.`}
+        </T>
+      ) : null}
+      <Button label="End it here" kind="quiet" onPress={onEnd} />
+      {state.k === 'approved' ? (
+        <SlideToConfirm key={turn} label={`Slide to pay ${howMany(people)}`} onDone={() => void pay()} />
+      ) : state.k === 'waiting' ? (
+        <View style={stack ? { gap: 10 } : { flexDirection: 'row', gap: 10 }}>
+          <PasteButton
+            look="button"
+            label="Paste answer"
+            onText={(t) =>
+              void act(async () => {
+                const got = await api.takeAnswer(t);
+                return got.ok ? null : got.message;
+              })
+            }
+          />
+          <Button label="Send the link" flex={!stack} onPress={() => link && void Share.share({ message: link }).catch(() => {})} />
+        </View>
+      ) : state.k === 'unread' ? (
+        <Button label="Check again" large onPress={api.recheck} />
+      ) : (
+        <Button label={state.why ? 'Ask again' : 'Ask for approval'} large busy={busy} onPress={() => void act(async () => (await api.askAgain(), null))} />
+      )}
+    </View>
+  );
+}
 
 /** A payday: being paid, stopped partway, or over. */
 export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Payroll; sealed?: boolean; /** Leaves a finished one. */ onDone: () => void; onClose: () => void }) {
@@ -227,8 +304,8 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
     setWorking(false);
   };
 
+  const left = p.rows.filter((r) => r.state === 'waiting' || r.state === 'paying').length;
   if (asking) {
-    const left = p.rows.filter((r) => r.state === 'waiting' || r.state === 'paying').length;
     const one = asking !== 'rest';
     return (
       <FlatPage
@@ -247,7 +324,16 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
     );
   }
 
-  const title = running
+  // Someone has to approve what is left of it, so the page is about that until they have.
+  const held = live && !running && !over ? api.approval : null;
+  const started = p.rows.some((r) => r.state === 'paying');
+  const title = held && !paid
+    ? held.k === 'approved'
+      ? `Approved by ${held.by}, ${howMany(counted.length)}`
+      : held.k === 'waiting'
+        ? `Waiting for ${api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : 'an approver'}, ${howMany(counted.length)}`
+        : `Not approved yet, ${howMany(counted.length)}`
+    : running
     ? `Paying ${Math.min(paid + 1, counted.length)} of ${counted.length}`
     : p.status === 'done'
       ? `Paid, ${paid === p.rows.length && paid > 1 ? `all ${howMany(paid)}` : howMany(paid)}`
@@ -270,6 +356,8 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
             </T>
             <Button label={api.stopping ? 'Stopping after this one' : 'Stop after this one'} large kind="secondary" off={api.stopping} onPress={api.stop} />
           </View>
+        ) : held ? (
+          <Approval state={held} why={p.why} people={left} onEnd={() => setAsking('rest')} />
         ) : (
           <View style={{ gap: 8 }}>
             <Problem text={p.why ?? api.problem} />
@@ -294,6 +382,11 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
         can={(x) => rowOf(x).state === 'waiting' || rowOf(x).state === 'paying'}
         hint="Leaves them out"
       />
+      {held && started ? (
+        <View style={{ marginTop: 10 }}>
+          <Fact label="One payment had started" value="Check it" onPress={api.carryOn} />
+        </View>
+      ) : null}
       {over ? (
         <View style={{ marginTop: 10 }}>
           <Fact label="From" value={`${p.symbol} on ${net?.name ?? 'another network'}`} />

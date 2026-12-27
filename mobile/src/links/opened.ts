@@ -1,15 +1,17 @@
 /**
- * Links that open the app: a payment request (gloam.trade/r#...) or a claim link
- * (gloam.trade/c#..., or the older #claim= form). The system hands the URL to
+ * Links that open the app: a payment request (gloam.trade/r#...), a claim link
+ * (gloam.trade/c#..., or the older #claim= form), a payday to approve or the
+ * answer to one (gloam.trade/app/payroll...). The system hands the URL to
  * app/+native-intent, which keeps it here and sends the app Home. Home opens Send
  * or Claim with it once nothing else is open, so a link that arrives before
  * sign-in or Face ID waits for them. Kept in memory only: a link is never saved.
  */
 import { useSyncExternalStore } from 'react';
 
+import { approvalLinkKind } from '@/money/payrollApproval';
 import { readScanned } from '@/money/scanned';
 
-export type Incoming = { kind: 'request' | 'claim'; text: string };
+export type Incoming = { kind: 'request' | 'claim' | 'approve' | 'approval'; text: string };
 
 const SITE = /^https:\/\/(www\.)?gloam\.trade(\/|$)/i;
 
@@ -19,10 +21,14 @@ export function asSiteUrl(url: string): string | null {
   return SITE.test(t) ? t : null;
 }
 
-/** The request or claim link in an incoming URL, or null for anything else. */
+/** The request, claim or payday link in an incoming URL, or null for anything else. */
 export function readIncoming(url: string): Incoming | null {
   const t = asSiteUrl(url);
   if (!t) return null;
+  // Some apps hand the # over encoded.
+  const whole = t.replace(/%23(?=(r|approval)=)/i, '#');
+  const payday = approvalLinkKind(whole);
+  if (payday) return { kind: payday, text: whole };
   const s = readScanned(t);
   return s.kind === 'request' || s.kind === 'claim' ? { kind: s.kind, text: s.text } : null;
 }

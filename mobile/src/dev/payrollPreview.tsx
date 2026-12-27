@@ -3,11 +3,12 @@ import { useRef, useState } from 'react';
 
 import { PayrollPage } from '@/flows/PayrollPage';
 import { MoneyPreview, useMoney } from '@/money/MoneyProvider';
+import type { Approver } from '@/money/payrollApproval';
 import { headOf, NO_TEAM, type Payroll, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { PeoplePreview } from '@/people';
-import { PayrollCtx, type PayrollApi } from '@/payroll';
+import { PayrollCtx, type ApprovalState, type PayrollApi } from '@/payroll';
 
-export type PayrollLook = 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone';
+export type PayrollLook = 'pay-ask' | 'pay-yes' | 'pay-no' | 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone';
 export const PAYROLL_LOOKS: { key: PayrollLook; label: string }[] = [
   { key: 'pay-empty', label: 'Payroll, nobody yet' },
   { key: 'pay-team', label: 'Payroll, a team' },
@@ -16,9 +17,13 @@ export const PAYROLL_LOOKS: { key: PayrollLook; label: string }[] = [
   { key: 'pay-stop', label: 'Payroll, stopped' },
   { key: 'pay-over', label: 'Payroll, paid' },
   { key: 'pay-gone', label: 'Payroll, saved team lost' },
+  { key: 'pay-ask', label: 'Payroll, waiting for a yes' },
+  { key: 'pay-yes', label: 'Payroll, approved' },
+  { key: 'pay-no', label: 'Payroll, sent back' },
 ];
 
 const KNOWN = ['@ada', '@ben'];
+const ADA: Approver = { kind: 'name', name: 'ada', holder: '0x00000000000000000000000000000000000000Ad' };
 const PEOPLE: PayrollPerson[] = [
   { id: 'a', name: 'Yomi', to: '@yomi', amount: '1400', note: 'December' },
   { id: 'b', name: 'Robin', to: '@robin', amount: '1800' },
@@ -41,7 +46,13 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
         ? payday(PEOPLE, ['paid', 'waiting'], 'paused', Date.now(), '@robin points to a different Gloam address than when you approved this. Check with Robin, or tap their name to leave them out.')
         : look === 'pay-over'
           ? payday(PEOPLE, ['paid', 'paid', 'paid', 'paid'], 'done')
-          : null,
+          : look === 'pay-ask' || look === 'pay-yes' || look === 'pay-no'
+            ? payday(PEOPLE, [], 'paused')
+            : null,
+  );
+  const [approvers, setApprovers] = useState<Approver[]>(look === 'pay-ask' || look === 'pay-yes' || look === 'pay-no' ? [ADA] : []);
+  const [approval, setApproval] = useState<ApprovalState | null>(() =>
+    look === 'pay-ask' ? { k: 'waiting', since: Date.now() } : look === 'pay-yes' ? { k: 'approved', by: '@ada', until: Date.now() + 3 * 24 * 60 * 60_000 } : look === 'pay-no' ? { k: 'ask', why: 'Sent back by @ada: Robin’s pay looks too high', back: true } : null,
   );
   const [now, setNow] = useState<PayrollApi['now']>(look === 'pay-run' ? { row: 'b', stage: 'proof' } : null);
   const [running, setRunning] = useState(look === 'pay-run');
@@ -75,7 +86,23 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     startOver: async () => { setGone(false); setTeam(NO_TEAM); },
     cover: async () => (look === 'pay-short' ? { ok: false, short: 1240 } : { ok: true }),
     check: async (people) => { await wait(900); return new Map(people.map((x) => [x.id, x.to])); },
-    start: async (people) => { await wait(400); void play(payday(people, [], 'running')); return ''; },
+    start: async (people) => {
+      await wait(400);
+      if (approvers.length) {
+        setApproval({ k: 'waiting', since: Date.now() });
+        setCurrent(payday(people, [], 'paused'));
+      } else void play(payday(people, [], 'running'));
+      return '';
+    },
+    approvers: { now: approvers, next: approvers, changesAt: null },
+    addApprover: async (typed) => { await wait(500); if (!/^(@|0x)/.test(typed)) return 'Enter their @name or a wallet address (0x…).'; setApprovers((a) => [...a, { kind: 'name', name: typed.replace('@', ''), holder: '0x00000000000000000000000000000000000000Bb' }]); return null; },
+    removeApprover: async (a) => setApprovers((all) => all.filter((x) => x !== a)),
+    keepApprovers: async () => {},
+    approval: approvers.length ? approval : null,
+    approvalLink: (each) => `https://www.gloam.trade/app/payroll/approve#r=${'sample'.repeat(each ? 900 : 60)}`,
+    askAgain: async () => { await wait(300); setApproval({ k: 'waiting', since: Date.now() }); },
+    recheck: () => {},
+    takeAnswer: async () => { await wait(300); setApproval({ k: 'approved', by: '@ada', until: Date.now() + 3 * 24 * 60 * 60_000 }); return { ok: true, message: '' }; },
     carryOn: () => { if (current) void play(current); },
     stop: () => { stop.current = true; setStopping(true); },
     leave: async (who) => {

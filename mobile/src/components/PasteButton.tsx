@@ -17,9 +17,11 @@ type Props = {
   onText: (text: string) => void;
   /** 'pill' sits inside a field; 'button' matches a secondary Button. */
   look?: 'pill' | 'button';
+  /** What a button says is pasted. */
+  label?: string;
 };
 
-export function PasteButton({ onText, look = 'pill' }: Props) {
+export function PasteButton({ onText, look = 'pill', label = 'Paste' }: Props) {
   const p = usePalette();
   const paste = async () => {
     const text = (await Clipboard.getStringAsync().catch(() => '')).trim();
@@ -28,8 +30,8 @@ export function PasteButton({ onText, look = 'pill' }: Props) {
 
   if (look === 'button') {
     return (
-      <View style={{ flex: 1 }}>
-        <Button label="Paste" kind="secondary" icon="paste" onPress={() => void paste()} />
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 'auto' }}>
+        <Button label={label} kind="secondary" icon="paste" onPress={() => void paste()} />
       </View>
     );
   }

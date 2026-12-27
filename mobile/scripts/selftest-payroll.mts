@@ -8,6 +8,7 @@
  *  - the app killed at every single write and every post, then opened again
  *  - lost answers, refusals, a balance spent elsewhere, names that moved
  *  - stopping, leaving someone out, ending early
+ *  - a second person's approval: before it, after it, and when it runs out
  *  - what is stored says nothing without its key
  *
  * Run: EXPO_PUBLIC_MONEY_LIVE=1 EXPO_PUBLIC_MONEY_SEND_LIVE=1 npx tsx scripts/selftest-payroll.mts
@@ -504,6 +505,100 @@ await test('a message that doesn’t get through never holds up the pay, and goe
   assert.equal((await untold(x.open().runs, p.id)).size, 0);
 });
 
+// ---------------------------------------------------------------- a second person
+
+const { privateKeyToAccount, generatePrivateKey } = await import('viem/accounts');
+const { approvalMessage, replyLink, readReply, runSummary, signDecision } = await import('../src/money/payrollApproval');
+const { askApproval, runShape } = await import('../src/money/payroll');
+const boss = privateKeyToAccount(generatePrivateKey());
+/** What the approver's phone does with the payday as it is written down now. */
+async function answer(x: World, id: string, decision: 'approve' | 'reject' = 'approve', now = Date.now()) {
+  const book = x.open().book;
+  const p = (await book.get(id))!;
+  const m = approvalMessage({ run: runSummary(runShape(p, owner), p.approval!.salt), decision, reason: 'too much', approver: boss.address, now });
+  const signed = await signDecision(m, async (message) => {
+    const s = await boss.signMessage({ message });
+    return { r: s.slice(2, 66), s: s.slice(66, 130) };
+  });
+  await book.put({ ...p, approval: { ...p.approval!, reply: readReply(replyLink(signed))! } });
+}
+const withRule = async (x: World) => {
+  const p = await x.begin();
+  const book = x.open().book;
+  await book.saveApprovers(() => [{ kind: 'wallet', address: boss.address }]);
+  await book.put(askApproval(p));
+  return p;
+};
+
+await test('with an approver, nothing is made until they sign, and then everyone is paid once', async () => {
+  const x = world();
+  const p = await withRule(x);
+  for (const why of [/needs an approval/, /needs an approval/]) {
+    const out = await runPayroll(p.id, x.deps());
+    assert.equal(out.status, 'paused');
+    assert.match(out.why!, why);
+    assert.equal(x.made.size, 0, 'not even a proof');
+    assert.equal((await x.open().runs.list()).length, 0);
+  }
+  await answer(x, p.id, 'reject');
+  assert.match((await runPayroll(p.id, x.deps())).why!, /Sent back by .*: too much/);
+  assert.equal(x.made.size, 0);
+  await answer(x, p.id);
+  await allPaidOnce(x, await runPayroll(p.id, x.deps()), 'approved');
+});
+
+await test('an approval that runs out, or a rule that comes in, stops a payday partway; what is out is still settled', async () => {
+  const x = world();
+  const p = await withRule(x);
+  await answer(x, p.id);
+  const clock = Date.now();
+  // It runs out while the second person is being paid: their payment is made and must land.
+  let made = 0;
+  const out = await runPayroll(p.id, x.deps({ now: () => (made++ < 2 ? clock : clock + 4 * 86_400_000) }));
+  assert.equal(out.status, 'paused');
+  assert.match(out.why!, /ran out/);
+  assert.equal(out.rows.filter((r) => r.state === 'paid').length, 2);
+  const book = x.open().book;
+  await book.put(askApproval((await book.get(p.id))!));
+  assert.match((await runPayroll(p.id, x.deps())).why!, /needs an approval/);
+  await answer(x, p.id);
+  await allPaidOnce(x, await runPayroll(p.id, x.deps()), 'approved again');
+
+  const y = world();
+  const q = await y.begin();
+  let asked = 0;
+  await runPayroll(q.id, y.deps({ shouldStop: () => ++asked > 1 }));
+  await y.open().book.saveApprovers(() => [{ kind: 'wallet', address: boss.address }]);
+  const held = await runPayroll(q.id, y.deps());
+  assert.equal(held.rows.filter((r) => r.state === 'paid').length, 1, 'a rule set midway counts for the rest');
+});
+
+await test('a payment already made goes on being checked without asking anyone again', async () => {
+  const x = world();
+  const p = await withRule(x);
+  await answer(x, p.id);
+  x.plans.lose = 1;
+  x.plans.slow = 1;
+  // Its answer is lost and the approval has run out by the time it is looked at again: the same payment, not a new one.
+  let asked = 0;
+  const out = await runPayroll(p.id, x.deps({ now: () => (asked++ ? Date.now() + 9 * 86_400_000 : Date.now()) }));
+  assert.match(out.why!, /ran out/);
+  assert.equal(out.rows.filter((r) => r.state === 'paid').length, 1);
+  assert.equal(x.got()[out.rows.find((r) => r.state === 'paid')!.tag ?? 'link'], BigInt(out.rows.find((r) => r.state === 'paid')!.amountWei));
+});
+
+await test('dropping the rule waits a day, and a change that is no change moves nothing', async () => {
+  const x = world();
+  const p = await withRule(x);
+  const book = x.open().book;
+  await book.saveApprovers(() => []);
+  assert.match((await runPayroll(p.id, x.deps())).why!, /needs an approval/);
+  const at = (await book.read()).policy!.pending!.at;
+  await book.saveApprovers(() => null, Date.now() + 5000);
+  assert.equal((await book.read()).policy!.pending!.at, at, 'the wait is not started again');
+  await allPaidOnce(x, await runPayroll(p.id, x.deps({ now: () => at + 1 })), 'a day later');
+});
+
 // ---------------------------------------------------------------- names, stopping, leaving out
 
 await test('a name that moved stops it before anyone is paid; leaving them out pays the rest', async () => {
@@ -599,7 +694,7 @@ await test('what is stored says nothing without its key, and a lost key is never
   await assert.rejects(x.open().book.read(), PayrollGone);
   await assert.rejects(x.open().book.saveTeam({ people: [] }), PayrollGone);
   await x.open().book.startOver();
-  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [] });
+  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [], policy: null });
   await x.open().book.saveTeam({ people: [TEAM[0]] });
   assert.equal((await x.open().book.read()).team.people.length, 1);
   await x.open().book.startOver();

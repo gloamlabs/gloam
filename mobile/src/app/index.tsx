@@ -60,6 +60,7 @@ import { EarnPage } from '@/flows/EarnPage';
 import { InvestPage } from '@/flows/InvestPage';
 import { howMany } from '@/flows/Payday';
 import { PayrollPage } from '@/flows/PayrollPage';
+import { PayrollApprove } from '@/flows/PayrollRun';
 import { useRows } from '@/money/rows';
 import { WalletNameTray } from '@/flows/WalletNameTray';
 import { CoinStacks } from '@/components/CoinStacks';
@@ -89,9 +90,9 @@ export default function Home({ start = null }: { start?: Open }) {
   const session = useSession();
   const [open, setOpen] = useState<Open>(start);
   const sealed = session.hidden;
-  const { team, current: paying, running: isPaying } = usePayroll();
+  const { team, current: paying, running: isPaying, approval: approving } = usePayroll();
   const paidSoFar = paying?.rows.filter((r) => r.state === 'paid').length ?? 0;
-  const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : 'Not finished') : team.people.length ? howMany(team.people.length) : 'Pay a team';
+  const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : approving && approving.k !== 'approved' ? 'Not approved yet' : 'Not finished') : team.people.length ? howMany(team.people.length) : 'Pay a team';
   const { moves, record, balanceOn, lineOn } = useActivity();
   const auth = useAuth();
   const money = useMoney();
@@ -444,6 +445,8 @@ export default function Home({ start = null }: { start?: Open }) {
           }}
         />
       ) : null}
+      {fromLink?.kind === 'approve' ? <PayrollApprove key={fromLink.text} link={fromLink.text} onClose={() => takeIncoming()} /> : null}
+      {fromLink?.kind === 'approval' ? <PayrollPage key={fromLink.text} sealed={sealed} answer={fromLink.text} onClose={() => takeIncoming()} /> : null}
       {fromLink?.kind === 'claim' ? <ClaimFlow key={fromLink.text} start={fromLink.text} onClose={() => takeIncoming()} /> : null}
       {open === 'swap' ? <SwapFlow onClose={() => setOpen(null)} /> : null}
       {open === 'prove' ? <ProveFundsFlow onClose={() => setOpen(null)} /> : null}

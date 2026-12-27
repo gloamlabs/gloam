@@ -10,6 +10,7 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
 
+import { changePolicy, type ApprovalPolicy, type Approver, type RunApproval } from './payrollApproval';
 import type { KeyStore } from './vault/keyStore';
 import type { BlobStore } from './vault/notes';
 import { fromB64, randomBytes, toB64 } from './vault/seal';
@@ -71,6 +72,8 @@ export type Payroll = {
   status: PayrollStatus;
   /** Why it is paused, in words for the person. */
   why?: string;
+  /** Sent to a second person to approve: the salt of that request, and their answer once it is back. */
+  approval?: { title: string; salt: `0x${string}`; askedAt: number; reply?: RunApproval };
 };
 /** What the list of paydays shows without opening each. */
 export type PayrollHead = { id: string; createdAt: number; symbol: string; decimals: number; people: number; paid: number; totalWei: string; status: PayrollStatus };
@@ -92,7 +95,9 @@ export class PayrollGone extends Error {
 
 export type PayrollBook = {
   account: string;
-  read: () => Promise<{ team: Team; heads: PayrollHead[] }>;
+  read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null }>;
+  /** Who has to approve a payday: at once from nobody, else after the wait (./payrollApproval changePolicy). `next` is given the rule as it is, and null leaves it so. */
+  saveApprovers: (next: (policy: ApprovalPolicy | null) => readonly Approver[] | null, now?: number) => Promise<void>;
   saveTeam: (team: Team) => Promise<void>;
   get: (id: string) => Promise<Payroll | null>;
   /** The whole payday, in place of what was kept. */
@@ -149,7 +154,7 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     bytes.set(ct, iv.length);
     await blobs.set(at, toB64(bytes));
   }
-  type Front = { v: 1; team: Team; heads: PayrollHead[] };
+  type Front = { v: 1; team: Team; heads: PayrollHead[]; policy?: ApprovalPolicy };
   const front = async (): Promise<Front> => {
     const f = await open<Front>(slot);
     if (!f) return { v: 1, team: NO_TEAM, heads: [] };
@@ -162,7 +167,13 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     read: () =>
       serial(slot, async () => {
         const f = await front();
-        return { team: f.team, heads: f.heads };
+        return { team: f.team, heads: f.heads, policy: f.policy ?? null };
+      }),
+    saveApprovers: (next, now = Date.now()) =>
+      serial(slot, async () => {
+        const f = await front();
+        const list = next(f.policy ?? null);
+        if (list) await seal(slot, { ...f, policy: changePolicy(f.policy, list, now) });
       }),
     saveTeam: (team) => serial(slot, async () => seal(slot, { ...(await front()), team })),
     get: (id) =>

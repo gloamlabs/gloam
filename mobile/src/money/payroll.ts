@@ -13,6 +13,8 @@
  *    has not reached them
  *  - an @name is looked up when the payday is approved and again each time it
  *    starts. One that points somewhere else by then stops it
+ *  - with approvers set, a second person's signature over this very payday is
+ *    checked before each new payment is made (./payrollApproval)
  *
  * All storage and network come in from outside: scripts/selftest-payroll.mts.
  */
@@ -22,8 +24,9 @@ import { MULTI_SEND } from '@/data/flags';
 
 import { spendable } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
-import { lookupName, type NameRecord } from './names';
+import { lookupName, nameFromPayInput, type NameRecord } from './names';
 import { endSavedPayment, newRunId, planPrivateSend, resumeSavedPayment, savePayrollPayment, sentId } from './multiSend';
+import { approversNow, checkRunApproval, newSalt, type ApprovalCheck, type ApprovalLine, type ApprovalPolicy, type ContractCheck, type RunShape } from './payrollApproval';
 import { unfinished, type PaymentRun, type PaymentRunStore } from './paymentRuns';
 import { finished, type Payroll, type PayrollBook, type PayrollPerson, type PayrollRow } from './payrollBook';
 import { planMultiNotePayment } from './prover/multiNote.generated';
@@ -143,6 +146,50 @@ export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, str
 }
 export const tooManyPieces = (name: string, symbol: string) => `Your ${symbol} is in too many small pieces to pay ${name} in one go. Send yourself a larger amount first, or lower theirs.`;
 
+// ---------------------------------------------------------------- a second person
+
+/** The payday as an approver signs it: everyone it was drawn up for, whoever was left out since. */
+export function runShape(p: Payroll, payer: string): RunShape {
+  return {
+    id: p.id,
+    title: p.approval?.title ?? 'Payday',
+    employer: payer,
+    chainId: p.chainId,
+    pool: p.pool,
+    asset: p.asset,
+    rows: p.rows.map((r): ApprovalLine => {
+      const name = nameFromPayInput(r.to);
+      return { name: r.name, kind: r.tag ? 'gloam' : 'link', recipient: r.tag ?? '', amount: r.amountWei, ...(name ? { payName: name } : {}), ...(r.note ? { note: r.note } : {}) };
+    }),
+  };
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** Asks for an approval of this payday, or a fresh one: with a new salt, no earlier answer counts for it. */
+export function askApproval(p: Payroll, now = Date.now()): Payroll {
+  const d = new Date(p.createdAt);
+  return { ...p, why: undefined, approval: { title: `Payday, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`, salt: newSalt(), askedAt: now } };
+}
+
+/** Whether this payday may pay now. Null: nobody has to approve it. */
+export async function approvalOf(p: Payroll, payer: string, policy: ApprovalPolicy | null, d: { read?: ReadName; contractCheck?: ContractCheck; now?: number } = {}): Promise<ApprovalCheck | null> {
+  const now = d.now ?? Date.now();
+  const approvers = approversNow(policy, now);
+  if (!approvers.length) return null;
+  const read = d.read ?? lookupName;
+  return checkRunApproval({
+    run: runShape(p, payer),
+    approval: p.approval?.reply ? { salt: p.approval.salt, reply: p.approval.reply } : undefined,
+    approvers,
+    now,
+    contractCheck: d.contractCheck,
+    readHolder: async (name) => {
+      const r = await read(name);
+      return r === 'failed' ? 'failed' : (r?.holder ?? null);
+    },
+  });
+}
+
 // ---------------------------------------------------------------- paying
 
 export type PayrollStage = 'names' | 'proof' | 'sending' | 'checking';
@@ -162,6 +209,9 @@ export type PayrollDeps = {
   shouldStop?: () => boolean;
   onChange?: (p: Payroll, now: { row: string; stage: PayrollStage } | null) => void;
   read?: ReadName;
+  /** A smart wallet's approval, asked of its chain. */
+  contractCheck?: ContractCheck;
+  now?: () => number;
   spent?: (net: MoneyNetwork, notes: PhoneNote[]) => Promise<Set<string>>;
   client?: PublicClient;
   sleep?: (ms: number) => Promise<void>;
@@ -240,6 +290,13 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
     }
   }
 
+  /** A second person's word, where one is asked for: read again each time, so one that ran out or a new rule counts at once. */
+  async function checkApproval() {
+    const { policy } = await d.book.read();
+    const got = await approvalOf(p, d.owner, policy, { read: d.read, contractCheck: d.contractCheck, now: d.now?.() });
+    if (got && !got.ok) throw new Pause(got.message);
+  }
+
   /** Makes this person's payment and writes it in the journal. Nothing is sent. */
   async function prepare(r: PayrollRow) {
     const { net, token } = homeOf(p);
@@ -286,6 +343,7 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
           // The journal keeps a payday's entries until they are written down here, so this is belt and braces.
           const kept = (await d.spend(r.runId).store.list()).filter((n) => n.id.startsWith(sentId(r.runId, 0).slice(0, -1)));
           if (kept.some((n) => n.txHash)) throw new Pause(`${r.name} looks paid already in Activity. Check there before you pay them again.`);
+          await checkApproval();
           stage(rowId, 'proof');
           await d.lock(() => prepare(r));
         }

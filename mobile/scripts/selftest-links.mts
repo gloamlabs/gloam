@@ -16,11 +16,11 @@ function check(name: string, ok: boolean, detail?: unknown) {
     console.log(`FAIL ${name}`, detail ?? '');
   }
 }
-const reads = (name: string, url: string, kind: 'request' | 'claim' | null) => {
+const reads = (name: string, url: string, kind: 'request' | 'claim' | 'approve' | 'approval' | null) => {
   const got = readIncoming(url);
   check(name, (got?.kind ?? null) === kind, got);
 };
-const goes = (name: string, url: string, to: string, kept: 'request' | 'claim' | null) => {
+const goes = (name: string, url: string, to: string, kept: 'request' | 'claim' | 'approve' | 'approval' | null) => {
   takeIncoming();
   const out = redirectSystemPath({ path: url, initial: true });
   const k = takeIncoming();
@@ -36,11 +36,18 @@ reads('older claim form', 'https://www.gloam.trade/#claim=gloam1=abcdef', 'claim
 reads('scheme request', 'gloam://r#a8Kd93LmQ2', 'request');
 reads('scheme request, three slashes', 'gloam:///r#a8Kd93LmQ2', 'request');
 reads('scheme claim', 'gloam://c#gloam1=abc', 'claim');
+reads('payday to approve', 'https://www.gloam.trade/app/payroll/approve#r=abc', 'approve');
+reads('payday to approve, # encoded', 'https://www.gloam.trade/app/payroll/approve%23r=abc', 'approve');
+reads('payday to approve, scheme', 'gloam://app/payroll/approve#r=abc', 'approve');
+reads('an answer', 'https://gloam.trade/app/payroll#approval=abc', 'approval');
+reads('an answer, scheme', 'gloam://app/payroll#approval=abc', 'approval');
 
 // What never opens one
 reads('another site with the same path', 'https://evil.example/r#a8Kd93LmQ2', null);
 reads('gloam.trade inside another host', 'https://gloam.trade.evil.example/r#a8Kd93LmQ2', null);
 reads('plain http', 'http://www.gloam.trade/r#a8Kd93LmQ2', null);
+reads('a payday on another site', 'https://evil.example/app/payroll/approve#r=abc', null);
+reads('the payroll page by itself', 'https://www.gloam.trade/app/payroll', null);
 reads('site page', 'https://www.gloam.trade/docs', null);
 reads('request code too short', 'https://www.gloam.trade/r#abc', null);
 reads('app screen', 'gloam:///dev-flows', null);
@@ -48,6 +55,7 @@ reads('a bare address', '0x4c1D000000000000000000000000000000007e1a', null);
 
 // Where the app goes
 goes('request goes Home, kept', 'https://www.gloam.trade/r#a8Kd93LmQ2', '/', 'request');
+goes('payday goes Home, kept', 'gloam://app/payroll/approve#r=abc', '/', 'approve');
 goes('claim goes Home, kept', 'gloam://c#gloam1=abc', '/', 'claim');
 goes('other gloam.trade page goes Home', 'https://www.gloam.trade/docs', '/', null);
 goes('app screen left alone', 'gloam:///settings', 'gloam:///settings', null);

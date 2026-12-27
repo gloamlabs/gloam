@@ -14,11 +14,14 @@ import { MONEY_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { dayLabel } from '@/data/time';
 import { howMany, PaydayPage, PaydayReview, paidTo } from '@/flows/Payday';
+import { PayrollApprovers } from '@/flows/PayrollApprovers';
 import { PayrollPersonPage } from '@/flows/PayrollPerson';
+import { ApproveEntry, PayrollApprove } from '@/flows/PayrollRun';
 import { openPage } from '@/links/page';
 import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
 import { PAYROLL_MAX } from '@/money/payroll';
+import { approverLabel } from '@/money/payrollApproval';
 import { finished, type Payroll, type PayrollPerson, type Team } from '@/money/payrollBook';
 import { tokenLogo } from '@/money/tokenLogo';
 import { payFrom, usePayroll, type Cover } from '@/payroll';
@@ -33,10 +36,10 @@ export const SAMPLE_TEAM: Payee[] = [
 ];
 const web = () => void openPage('https://www.gloam.trade/app/payroll');
 
-type Step = 'home' | 'person' | 'from' | 'review' | 'past';
+type Step = 'home' | 'person' | 'from' | 'review' | 'past' | 'approvers' | 'approve';
 
 /** Payroll: the team, and paying all of them privately with one slide. */
-export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onClose: () => void; /** Adds money. */ onAdd?: () => void }) {
+export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boolean; /** An approver's answer the app was opened with. */ answer?: string; onClose: () => void; /** Adds money. */ onAdd?: () => void }) {
   const p = usePalette();
   const api = usePayroll();
   const { holdings, readAt } = useMoney();
@@ -47,6 +50,8 @@ export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onCl
   const [seen, setSeen] = useState<string | null>(null);
   const [cover, setCover] = useState<{ key: string; got: Cover } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The payday someone else asked this person to approve. */
+  const [theirs, setTheirs] = useState<string | null>(null);
   const { team, heads, current } = api;
 
   // Dollars that can pay: what was picked before, else where the most is.
@@ -82,6 +87,23 @@ export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onCl
     }
   };
 
+  // Taken once, when the payday it answers has been read.
+  const take = useRef(api.takeAnswer);
+  useEffect(() => {
+    take.current = api.takeAnswer;
+  });
+  const ready = api.on && !api.loading;
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => {
+    if (!answer || !ready) return;
+    let live = true;
+    take.current(answer).then((got) => live && !got.ok && setRefused(got.message), () => {});
+    return () => {
+      live = false;
+    };
+  }, [answer, ready]);
+  if (refused) return <FlatPage stepKey="answer-no" title="That answer doesn’t pay this" sub={refused} onClose={() => setRefused(null)} />;
+
   if (api.gone) {
     return (
       <FlatPage
@@ -92,6 +114,16 @@ export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onCl
       />
     );
   }
+
+  // Someone else's payday comes before this person's own: it has nothing to do with it.
+  if (step === 'approve') {
+    const back = () => {
+      setTheirs(null);
+      setStep('home');
+    };
+    return theirs ? <PayrollApprove link={theirs} onClose={back} onBack={() => setTheirs(null)} /> : <ApproveEntry onLink={setTheirs} onBack={back} onClose={onClose} />;
+  }
+  if (step === 'approvers') return <PayrollApprovers onBack={() => setStep('home')} onClose={onClose} />;
 
   if (step === 'past' && past) return <PaydayPage payday={past} sealed={sealed} onDone={() => setStep('home')} onClose={() => setStep('home')} />;
   if (current && (!finished(current.status) || seen !== current.id)) {
@@ -176,6 +208,7 @@ export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onCl
                 {api.on || MONEY_LIVE ? 'An example team.' : 'An example team. Payroll runs in the full app.'}
               </T>
             )}
+            {MONEY_LIVE ? <Button label="Approve someone else’s" kind="quiet" onPress={() => setStep('approve')} /> : null}
             {api.on ? <Button label="Add your first person" large off={api.loading} onPress={add} /> : <Button label={MONEY_LIVE ? 'Your balance is still opening' : 'Open payroll'} large external={!MONEY_LIVE} off={MONEY_LIVE} onPress={web} />}
           </View>
         }>
@@ -217,6 +250,8 @@ export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onCl
       {team.people.length < PAYROLL_MAX ? <Pick first picture={<PickIcon name="plus" size={40} on={p.surface} />} title="Add a person" spoken="Add a person" onPress={add} right={<View />} /> : null}
       <View style={{ marginTop: 10 }}>
         {from ? <Fact label="Pay from" value={`${from.symbol} on ${from.network}`} onPress={pots.length ? () => setStep('from') : undefined} /> : null}
+        <Fact label="Second approval" value={api.approvers.now.length === 0 ? 'Off' : api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : howMany(api.approvers.now.length)} hint="Someone else signs each payday first" onPress={() => setStep('approvers')} />
+        <Fact label="Approve someone else’s" value="Paste" hint="Opens where you paste the link they sent" onPress={() => setStep('approve')} />
         <Fact label="From a spreadsheet" value="On gloam.trade" onPress={web} />
       </View>
       {before.length ? (
