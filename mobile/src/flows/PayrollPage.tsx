@@ -1,11 +1,28 @@
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { PayList, type Payee } from '@/components/PayList';
+import { FlatPage } from '@/components/EndPage';
+import { Fact } from '@/components/Facts';
+import { HoldingRow } from '@/components/HoldingRow';
+import { dollars, PayList, type Payee } from '@/components/PayList';
+import { Pick, PickIcon } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { avatars } from '@/data/avatars';
+import { MONEY_LIVE } from '@/data/flags';
+import { networkNamed } from '@/data/networks';
+import { dayLabel } from '@/data/time';
+import { howMany, PaydayPage, PaydayReview, paidTo } from '@/flows/Payday';
+import { PayrollPersonPage } from '@/flows/PayrollPerson';
 import { openPage } from '@/links/page';
+import { MONEY_NETWORKS } from '@/money/config';
+import { useMoney } from '@/money/MoneyProvider';
+import { PAYROLL_MAX } from '@/money/payroll';
+import { finished, type Payroll, type PayrollPerson, type Team } from '@/money/payrollBook';
+import { tokenLogo } from '@/money/tokenLogo';
+import { payFrom, usePayroll, type Cover } from '@/payroll';
+import { usePalette } from '@/theme';
 
 /** A made-up team, said to be one on the page. The faces are the app's own drawings. */
 export const SAMPLE_TEAM: Payee[] = [
@@ -14,27 +31,217 @@ export const SAMPLE_TEAM: Payee[] = [
   { face: avatars.kris, name: 'Kris', job: 'Support', pay: 900 },
   { face: avatars.romeo, name: 'Romeo', job: 'Growth', pay: 1100 },
 ];
+const web = () => void openPage('https://www.gloam.trade/app/payroll');
 
-/**
- * Payroll, from both sides: the list you see, and the glass everyone else does. Runs are made
- * on gloam.trade for now, so the button goes there; this page shows how one looks.
- */
-export function PayrollPage({ onClose }: { onClose: () => void }) {
+type Step = 'home' | 'person' | 'from' | 'review' | 'past';
+
+/** Payroll: the team, and paying all of them privately with one slide. */
+export function PayrollPage({ sealed, onClose, onAdd }: { sealed?: boolean; onClose: () => void; /** Adds money. */ onAdd?: () => void }) {
+  const p = usePalette();
+  const api = usePayroll();
+  const { holdings, readAt } = useMoney();
+  const [step, setStep] = useState<Step>('home');
+  const [editing, setEditing] = useState<PayrollPerson | null>(null);
+  const [past, setPast] = useState<Payroll | null>(null);
+  /** A finished payday the person has seen: the team shows again. */
+  const [seen, setSeen] = useState<string | null>(null);
+  const [cover, setCover] = useState<{ key: string; got: Cover } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { team, heads, current } = api;
+
+  // Dollars that can pay: what was picked before, else where the most is.
+  const pots = holdings.filter((h) => h.vault === 'new' && payFrom(h.chainId, h.symbol)).sort((a, b) => b.usd - a.usd);
+  const picked = team.chainId && team.symbol && payFrom(team.chainId, team.symbol) ? { chainId: team.chainId, symbol: team.symbol } : pots[0] ? { chainId: pots[0].chainId, symbol: pots[0].symbol } : null;
+  const from = picked ? { ...picked, network: MONEY_NETWORKS.find((n) => n.chainId === picked.chainId)!.name } : null;
+  const total = team.people.reduce((s, x) => s + Number(x.amount), 0);
+
+  const key = JSON.stringify([from?.chainId, from?.symbol, readAt, team.people.map((x) => [x.id, x.amount, Boolean(x.to)])]);
+  const asked = useRef({ cover: api.cover, people: team.people, from });
+  useEffect(() => {
+    asked.current = { cover: api.cover, people: team.people, from };
+  });
+  useEffect(() => {
+    const q = asked.current;
+    if (!q.from || !q.people.length) return;
+    let live = true;
+    q.cover(q.people, q.from.chainId, q.from.symbol).then((got) => live && setCover({ key, got }), () => {});
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  const covered = cover?.key === key ? cover.got : null;
+
+  const save = async (next: Team) => {
+    setProblem(null);
+    try {
+      await api.saveTeam(next);
+      setStep('home');
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : 'The team could not be saved.');
+      setStep('home');
+    }
+  };
+
+  if (api.gone) {
+    return (
+      <FlatPage
+        title="Your team can’t be opened here"
+        sub="It was saved on this phone with a key that is gone, which happens when a phone is restored. Your money is not affected."
+        onClose={onClose}
+        footer={<Button label="Start a new team" large onPress={() => void api.startOver().catch(() => {})} />}
+      />
+    );
+  }
+
+  if (step === 'past' && past) return <PaydayPage payday={past} sealed={sealed} onDone={() => setStep('home')} onClose={() => setStep('home')} />;
+  if (current && (!finished(current.status) || seen !== current.id)) {
+    return (
+      <PaydayPage
+        payday={current}
+        sealed={sealed}
+        onClose={onClose}
+        onDone={() => {
+          setSeen(current.id);
+          setStep('home');
+        }}
+      />
+    );
+  }
+
+  if (step === 'person') {
+    const others = team.people.filter((x) => x.id !== editing?.id);
+    return (
+      <PayrollPersonPage
+        key={editing?.id ?? 'new'}
+        person={editing}
+        taken={others.map((x) => x.to).filter(Boolean)}
+        onClose={() => setStep('home')}
+        onBack={() => setStep('home')}
+        onRemove={editing ? () => void save({ ...team, people: others }) : undefined}
+        onSave={(x) => void save({ ...team, people: editing ? team.people.map((o) => (o.id === x.id ? x : o)) : [...team.people, x] })}
+      />
+    );
+  }
+
+  if (step === 'from') {
+    return (
+      <Tray page title="Pay from" stepKey="pay-from" onClose={onClose} onBack={() => setStep('home')}>
+        <View style={{ paddingTop: 12 }}>
+          {pots.map((h) => (
+            <HoldingRow
+              key={`${h.chainId}:${h.symbol}`}
+              logo={tokenLogo(h.symbol)}
+              badge={networkNamed(h.network).logo}
+              name={h.symbol}
+              sub={`On ${h.network}`}
+              on={h.chainId === from?.chainId && h.symbol === from?.symbol}
+              spoken={sealed ? undefined : dollars(h.usd)}
+              right={sealed ? undefined : (
+                <T size={15} weight="medium">
+                  {dollars(h.usd)}
+                </T>
+              )}
+              onPress={() => void save({ ...team, chainId: h.chainId, symbol: h.symbol })}
+            />
+          ))}
+          <T size={13} tone="soft" style={{ marginTop: 14 }}>
+            A payday is paid from one coin on one network. Everyone gets that coin.
+          </T>
+        </View>
+      </Tray>
+    );
+  }
+
+  if (step === 'review' && from) return <PaydayReview people={team.people} from={from} sealed={sealed} onBack={() => setStep('home')} onClose={onClose} />;
+
+  const add = () => {
+    setEditing(null);
+    setStep('person');
+  };
+  if (!team.people.length) {
+    return (
+      <Tray
+        page
+        title="Payroll"
+        stepKey="payroll"
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 14 }}>
+            {problem ?? api.problem ? (
+              <T size={14} tone="danger" announce style={{ textAlign: 'center' }}>
+                {problem ?? api.problem}
+              </T>
+            ) : (
+              <T size={13} tone="soft" style={{ textAlign: 'center' }}>
+                {api.on || MONEY_LIVE ? 'An example team.' : 'An example team. Payroll runs in the full app.'}
+              </T>
+            )}
+            {api.on ? <Button label="Add your first person" large off={api.loading} onPress={add} /> : <Button label={MONEY_LIVE ? 'Your balance is still opening' : 'Open payroll'} large external={!MONEY_LIVE} off={MONEY_LIVE} onPress={web} />}
+          </View>
+        }>
+        <PayList title="Friday, 4 people" team={SAMPLE_TEAM} sealed={sealed} note="One slide pays everyone, each with a private payment of their own." />
+      </Tray>
+    );
+  }
+
+  const short = covered && !covered.ok ? (covered.short > 0 ? `You are ${dollars(covered.short)} short on ${from?.network}.` : 'name' in covered ? `Your ${from?.symbol} is in too many small pieces to pay ${covered.name} in one go.` : null) : null;
+  const before = heads.filter((h) => finished(h.status) && h.people > 0).slice(0, 12);
+  const needs = !from || (covered && !covered.ok && covered.short > 0);
   return (
     <Tray
       page
       title="Payroll"
-      stepKey="payroll"
+      stepKey="payroll-team"
       onClose={onClose}
       footer={
-        <View style={{ gap: 14 }}>
-          <T size={13} tone="soft" style={{ textAlign: 'center' }}>
-            An example team. For now, payroll runs on gloam.trade.
-          </T>
-          <Button label="Open payroll" large external onPress={() => void openPage('https://www.gloam.trade/app/payroll')} />
+        <View style={{ gap: 12 }}>
+          {problem ?? api.problem ?? short ?? (from ? null : 'You have no private dollars to pay from yet.') ? (
+            <T size={14} tone={problem ?? api.problem ? 'danger' : 'soft'} announce style={{ textAlign: 'center' }}>
+              {problem ?? api.problem ?? short ?? 'You have no private dollars to pay from yet.'}
+            </T>
+          ) : null}
+          {needs && onAdd ? <Button label="Add money" large onPress={onAdd} /> : <Button label="Review payday" large off={!covered?.ok} onPress={() => setStep('review')} />}
         </View>
       }>
-      <PayList title="Friday, 4 people" team={SAMPLE_TEAM} note="Paid in one go, each person privately. Someone else can approve it first." />
+      <PayList
+        title={`Your team, ${howMany(team.people.length)}`}
+        team={team.people.map((x) => ({ id: x.id, name: x.name, job: paidTo(x.to), pay: Number(x.amount) }))}
+        total={total}
+        sealed={sealed}
+        onPress={(x) => {
+          setEditing(team.people.find((o) => o.id === x.id) ?? null);
+          setStep('person');
+        }}
+        hint="Changes who they are or what they get"
+      />
+      {team.people.length < PAYROLL_MAX ? <Pick first picture={<PickIcon name="plus" size={40} on={p.surface} />} title="Add a person" spoken="Add a person" onPress={add} right={<View />} /> : null}
+      <View style={{ marginTop: 10 }}>
+        {from ? <Fact label="Pay from" value={`${from.symbol} on ${from.network}`} onPress={pots.length ? () => setStep('from') : undefined} /> : null}
+        <Fact label="From a spreadsheet" value="On gloam.trade" onPress={web} />
+      </View>
+      {before.length ? (
+        <View style={{ marginTop: 26, paddingBottom: 12 }}>
+          <T size={13} weight="medium" style={{ marginBottom: 4 }}>
+            Paid before
+          </T>
+          {before.map((h, i) => (
+            <Fact
+              key={h.id}
+              first={i === 0}
+              label={dayLabel(h.createdAt)}
+              value={sealed ? howMany(h.people) : `${dollars(Number(BigInt(h.totalWei)) / 10 ** h.decimals)} to ${howMany(h.people)}`}
+              hint="Opens that payday"
+              onPress={() =>
+                void api.open(h.id).then((got) => {
+                  if (!got) return;
+                  setPast(got);
+                  setStep('past');
+                }, () => {})
+              }
+            />
+          ))}
+        </View>
+      ) : null}
     </Tray>
   );
 }

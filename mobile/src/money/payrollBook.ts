@@ -1,0 +1,210 @@
+/**
+ * The team a person pays and their paydays, on this phone only: sealed at rest
+ * under a key of its own in the Keychain or Keystore, per account. Who works for
+ * someone and what they earn is as private as the money itself.
+ *
+ * A payday is written down before anything in it is paid and after every step
+ * (./payroll). It never holds a proof or a note: those are in the payments
+ * journal (./paymentRuns), which says what really went out.
+ */
+import { gcm } from '@noble/ciphers/aes.js';
+import { Buffer } from 'buffer';
+
+import type { KeyStore } from './vault/keyStore';
+import type { BlobStore } from './vault/notes';
+import { fromB64, randomBytes, toB64 } from './vault/seal';
+
+export type PayrollPerson = {
+  id: string;
+  name: string;
+  /** Their @name or Gloam address. Empty: they are paid with a claim link. */
+  to: string;
+  /** What they get each time, as typed ("1400.50"). */
+  amount: string;
+  /** Goes with their payment, for their eyes only. */
+  note?: string;
+};
+export type Team = {
+  people: PayrollPerson[];
+  /** Where the money comes from. Unset until it was picked. */
+  chainId?: number;
+  symbol?: string;
+};
+export const NO_TEAM: Team = { people: [] };
+
+/**
+ *  - waiting: nothing has been made for them yet
+ *  - paying: a payment was started, and the journal says how far it got
+ *  - paid: all of it is in the vault for them
+ *  - left: left out, or the payday ended before their turn
+ */
+export type PayrollRowState = 'waiting' | 'paying' | 'paid' | 'left';
+export type PayrollRow = {
+  id: string;
+  person: string;
+  name: string;
+  to: string;
+  /** The Gloam address `to` stood for when this payday was approved. Not there for a claim link. */
+  tag?: string;
+  amountWei: string;
+  note?: string;
+  state: PayrollRowState;
+  /** The journal's entry for this person. A new one only when the last can never land. */
+  runId: string;
+  /** Already in the vault for them from an entry that could not finish. */
+  doneWei?: string;
+  paidAt?: number;
+};
+export type PayrollStatus = 'running' | 'paused' | 'done' | 'ended';
+export type Payroll = {
+  v: 1;
+  id: string;
+  createdAt: number;
+  chainId: number;
+  pool: string;
+  asset: string;
+  symbol: string;
+  decimals: number;
+  rows: PayrollRow[];
+  /** The order they are paid in: chosen so that the pieces the money is in cover everyone. */
+  order: string[];
+  status: PayrollStatus;
+  /** Why it is paused, in words for the person. */
+  why?: string;
+};
+/** What the list of paydays shows without opening each. */
+export type PayrollHead = { id: string; createdAt: number; symbol: string; decimals: number; people: number; paid: number; totalWei: string; status: PayrollStatus };
+
+export const finished = (s: PayrollStatus) => s === 'done' || s === 'ended';
+export function headOf(p: Payroll): PayrollHead {
+  const paid = p.rows.filter((r) => r.state === 'paid');
+  const counted = p.status === 'ended' ? paid : p.rows.filter((r) => r.state !== 'left');
+  return { id: p.id, createdAt: p.createdAt, symbol: p.symbol, decimals: p.decimals, people: counted.length, paid: paid.length, totalWei: counted.reduce((s, r) => s + BigInt(r.amountWei), 0n).toString(), status: p.status };
+}
+
+/** The saved list is there and its key is not (a phone restored from a copy). Nothing here can open it. */
+export class PayrollGone extends Error {
+  constructor() {
+    super("This phone can't open the team saved here before.");
+    this.name = 'PayrollGone';
+  }
+}
+
+export type PayrollBook = {
+  account: string;
+  read: () => Promise<{ team: Team; heads: PayrollHead[] }>;
+  saveTeam: (team: Team) => Promise<void>;
+  get: (id: string) => Promise<Payroll | null>;
+  /** The whole payday, in place of what was kept. */
+  put: (p: Payroll) => Promise<void>;
+  /** The payday that isn't finished, or one that finished just as the app closed and nobody has seen. */
+  current: () => Promise<Payroll | null>;
+  /** Starts an empty list, only when the old one can't be opened. */
+  startOver: () => Promise<void>;
+};
+
+const HEX32 = /^[0-9a-f]{32}$/;
+/** Finished paydays kept on the phone; the oldest go. An unfinished one always stays. */
+const KEEP = 36;
+
+/** Where an account's team is kept; its paydays are under the same name with their id. */
+export const payrollSlot = (owner: string) => `gloam.payroll.v1:${owner.toLowerCase()}`;
+
+const queues = new Map<string, Promise<unknown>>();
+function serial<T>(slot: string, job: () => Promise<T>): Promise<T> {
+  const result = (queues.get(slot) ?? Promise.resolve()).then(job, job);
+  queues.set(slot, result.catch(() => undefined));
+  return result;
+}
+
+export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStore): PayrollBook {
+  const account = owner.toLowerCase();
+  const slot = payrollSlot(account);
+  const paydaySlot = (id: string) => {
+    if (!HEX32.test(id)) throw new Error('Unknown payday');
+    return `${slot}:${id}`;
+  };
+  const aad = (at: string) => new TextEncoder().encode(at);
+
+  async function open<T>(at: string): Promise<T | null> {
+    const blob = await blobs.get(at);
+    if (!blob) return null;
+    const key = await keys.get();
+    if (!key) throw new PayrollGone();
+    const raw = fromB64(blob);
+    return JSON.parse(Buffer.from(gcm(key, raw.slice(0, 12), aad(at)).decrypt(raw.slice(12))).toString('utf8')) as T;
+  }
+  async function seal(at: string, value: unknown): Promise<void> {
+    let key = await keys.get();
+    if (!key) {
+      // Never a new key over a list the old one sealed.
+      if (await blobs.get(slot)) throw new PayrollGone();
+      key = randomBytes(32);
+      await keys.set(key);
+    }
+    const iv = randomBytes(12);
+    const ct = gcm(key, iv, aad(at)).encrypt(new TextEncoder().encode(JSON.stringify(value)));
+    const bytes = new Uint8Array(iv.length + ct.length);
+    bytes.set(iv);
+    bytes.set(ct, iv.length);
+    await blobs.set(at, toB64(bytes));
+  }
+  type Front = { v: 1; team: Team; heads: PayrollHead[] };
+  const front = async (): Promise<Front> => {
+    const f = await open<Front>(slot);
+    if (!f) return { v: 1, team: NO_TEAM, heads: [] };
+    if (f.v !== 1 || !Array.isArray(f.team?.people) || !Array.isArray(f.heads)) throw new Error("The saved team isn't readable by this version of the app.");
+    return f;
+  };
+
+  return {
+    account,
+    read: () =>
+      serial(slot, async () => {
+        const f = await front();
+        return { team: f.team, heads: f.heads };
+      }),
+    saveTeam: (team) => serial(slot, async () => seal(slot, { ...(await front()), team })),
+    get: (id) =>
+      serial(slot, async () => {
+        const p = await open<Payroll>(paydaySlot(id));
+        if (p && (p.v !== 1 || p.id !== id || !Array.isArray(p.rows))) throw new Error("This payday isn't readable by this version of the app.");
+        return p;
+      }),
+    put: (p) =>
+      serial(slot, async () => {
+        const f = await front();
+        // The payday first, then the list that points at it.
+        await seal(paydaySlot(p.id), p);
+        const head = headOf(p);
+        const was = f.heads.find((h) => h.id === p.id);
+        if (was && JSON.stringify(was) === JSON.stringify(head)) return;
+        const all = was ? f.heads.map((h) => (h.id === p.id ? head : h)) : [head, ...f.heads];
+        const old = all.filter((h) => finished(h.status)).slice(KEEP);
+        await seal(slot, { ...f, heads: all.filter((h) => !old.includes(h)) });
+        for (const h of old) await blobs.remove(paydaySlot(h.id)).catch(() => undefined);
+      }),
+    current: () =>
+      serial(slot, async () => {
+        const f = await front();
+        for (const h of f.heads.filter((x) => !finished(x.status))) {
+          const p = await open<Payroll>(paydaySlot(h.id));
+          if (p && !finished(p.status)) return p;
+          // The payday is written before the list: closed in between, the list is behind. Put right here, or no other could start.
+          await seal(slot, { ...f, heads: p ? f.heads.map((x) => (x.id === h.id ? headOf(p) : x)) : f.heads.filter((x) => x.id !== h.id) });
+          return p;
+        }
+        return null;
+      }),
+    startOver: () =>
+      serial(slot, async () => {
+        try {
+          await front();
+          return;
+        } catch (e) {
+          if (!(e instanceof PayrollGone)) throw e;
+        }
+        await blobs.remove(slot);
+      }),
+  };
+}

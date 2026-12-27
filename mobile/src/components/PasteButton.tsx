@@ -1,13 +1,14 @@
 /**
- * Paste without the "Allow Paste" prompt. On iOS 16 and later this is Apple's own
- * paste control, which reads the clipboard only when tapped and never asks. Where
- * that control isn't there (Android, older iOS) it falls back to reading the
- * clipboard on tap, which those systems allow without a prompt.
+ * Paste, in the app's own type and icon. The clipboard is read only when this is
+ * pressed. iOS asks "Allow Paste" the first time something copied in another app
+ * is read; Apple's own control skips that question, but its lettering and icon
+ * can't be changed, and nothing may be drawn over it.
  */
 import * as Clipboard from 'expo-clipboard';
 import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { Icon } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { usePalette } from '@/theme';
@@ -18,39 +19,17 @@ type Props = {
   look?: 'pill' | 'button';
 };
 
-const readText = async () => (await Clipboard.getStringAsync().catch(() => '')).trim();
-
 export function PasteButton({ onText, look = 'pill' }: Props) {
   const p = usePalette();
-  const take = (text: string | undefined) => {
-    const t = (text ?? '').trim();
-    if (t) onText(t);
+  const paste = async () => {
+    const text = (await Clipboard.getStringAsync().catch(() => '')).trim();
+    if (text) onText(text);
   };
-
-  if (Clipboard.isPasteButtonAvailable) {
-    const pill = look === 'pill';
-    return (
-      <View style={pill ? undefined : { flex: 1 }}>
-        <Clipboard.ClipboardPasteButton
-          acceptedContentTypes={['plain-text']}
-          displayMode={pill ? 'labelOnly' : 'iconAndLabel'}
-          cornerStyle="capsule"
-          backgroundColor={pill ? p.bg : p.surface}
-          foregroundColor={p.text}
-          onPress={(data) => {
-            if (data.type === 'text') take(data.text);
-          }}
-          // Apple's control draws nothing (a blank tinted box) when its label doesn't fit; 72x32 was too small.
-          style={pill ? { width: 90, height: 36 } : { width: '100%', height: 50 }}
-        />
-      </View>
-    );
-  }
 
   if (look === 'button') {
     return (
       <View style={{ flex: 1 }}>
-        <Button label="Paste" kind="secondary" icon="copy" onPress={async () => take(await readText())} />
+        <Button label="Paste" kind="secondary" icon="paste" onPress={() => void paste()} />
       </View>
     );
   }
@@ -58,9 +37,11 @@ export function PasteButton({ onText, look = 'pill' }: Props) {
     <Press
       haptic="select"
       hitSlop={8}
-      onPress={async () => take(await readText())}
-      style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, justifyContent: 'center', backgroundColor: p.bg }}>
-      <T size={13} weight="medium">
+      onPress={() => void paste()}
+      accessibilityLabel="Paste"
+      style={{ height: 36, paddingLeft: 11, paddingRight: 14, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: p.bg }}>
+      <Icon name="paste" size={16} color={p.text} />
+      <T size={14} weight="medium">
         Paste
       </T>
     </Press>

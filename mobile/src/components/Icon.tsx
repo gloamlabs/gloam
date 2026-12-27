@@ -10,6 +10,7 @@ export type IconName =
   | 'eye'
   | 'eyeOff'
   | 'copy'
+  | 'paste'
   | 'share'
   | 'scan'
   | 'link'
@@ -91,6 +92,13 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
       {name === 'eyeOff' && (
         <>
           <Path d="M4 4l16 16M10.6 6.1A9 9 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.6 3.3M6.6 7.6C4 9.3 2.5 12 2.5 12S6 18 12 18c1.6 0 3-.4 4.2-1" {...s} />
+        </>
+      )}
+      {name === 'paste' && (
+        <>
+          <Path d="M8.25 5H7.5A3 3 0 0 0 4.5 8v9.5a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3h-.75" {...s} />
+          <Rect x={8.25} y={2.9} width={7.5} height={4.2} rx={2.1} fill={color} />
+          <Path d="M9 12h6M9 15.75h3.5" {...s} />
         </>
       )}
       {name === 'copy' && (

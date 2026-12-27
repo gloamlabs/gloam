@@ -25,6 +25,7 @@ import { spendable, tokenOf, usdOf, pricesFor } from './balance';
 import { MONEY_NETWORKS, GLOAM_ORIGIN, type MoneyNetwork, type MoneyToken } from './config';
 import { isOwnersMovesKey } from './chains/moves';
 import { passkeyKeys } from './passkey';
+import { payrollSlot } from './payrollBook';
 import { fetchBackup, keysFromSecret, openBackup, recoveryMessageV2, secretFromSignature, type RecoveryKeys } from './recovery';
 import { combineNotes, createNoteStore, type BlobStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -218,10 +219,11 @@ type Keys = BlobStore & { all: () => Promise<readonly string[]> };
 /** Keys that belong to whoever is signed in, not to the phone. */
 export const ACCOUNT_KEYS = ['gloam.people.v1', 'gloam.people.paid.v1', 'gloam.bridge.open'] as const;
 const NOTES_SLOT = 'gloam.phone-notes.v1:';
+const PAYMENTS_SLOT = 'gloam.payment-runs.v1:';
 
 /**
- * The phone's copy of a deleted account: its sealed notes, its people, an open
- * bring-in. The notes key is the phone's, shared by every account signed in
+ * The phone's copy of a deleted account: its sealed notes and payments, its
+ * people, its team and paydays, an open bring-in. The notes key is the phone's, shared by every account signed in
  * here, so it goes only when no other account's notes remain.
  */
 export async function forgetAccount(address: string, store: Keys, clearNotesKey: () => Promise<void>): Promise<void> {
@@ -229,6 +231,8 @@ export async function forgetAccount(address: string, store: Keys, clearNotesKey:
   for (const k of ACCOUNT_KEYS) await store.remove(k);
   // What its Solana and Starknet accounts sent from this phone (money/chains/moves).
   for (const k of await store.all()) if (isOwnersMovesKey(k, address)) await store.remove(k);
+  const mine = [PAYMENTS_SLOT + address.toLowerCase(), payrollSlot(address)];
+  for (const k of await store.all()) if (mine.some((m) => k === m || k.startsWith(`${m}:`))) await store.remove(k);
   const rest = await store.all();
   if (!rest.some((k) => k.startsWith(NOTES_SLOT))) await clearNotesKey();
 }

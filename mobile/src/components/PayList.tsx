@@ -4,13 +4,15 @@ import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 
 import { Amount } from '@/components/Amount';
+import { Press } from '@/components/Press';
 import { RibGlass } from '@/components/RibGlass';
 import { T } from '@/components/T';
 import { WordTabs } from '@/components/WordTabs';
 import { usd } from '@/data/mock';
+import { Avatar } from '@/flows/SendFlow';
 import { ease, MARGIN, usePalette } from '@/theme';
 
-export type Payee = { face: number; name: string; job: string; pay: number };
+export type Payee = { id?: string; /** A picture. Without one, their letter. */ face?: number; name: string; job: string; pay: number };
 
 const ROW = 64;
 const VIEWS = [
@@ -18,10 +20,41 @@ const VIEWS = [
   { value: 'others', label: 'Others see' },
 ] as const;
 
-const dollars = (v: number) => {
+export const dollars = (v: number) => {
   const { whole, cents } = usd(v);
   return `$${whole}.${cents}`;
 };
+
+/** Their picture, their name and one thing about them. A button only where pressing it does something. */
+function Who({ x, sub, pay, onPress, hint }: { x: Payee; sub: string; pay: string | null; onPress?: (x: Payee) => void; hint?: string }) {
+  const p = usePalette();
+  const style = { flex: 1, height: ROW, flexDirection: 'row', alignItems: 'center', gap: 14 } as const;
+  const said = [x.name, sub, pay].filter(Boolean).join(', ');
+  const inside = (
+    <>
+      {x.face ? <Image source={x.face} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.line }} /> : <Avatar name={x.name} size={40} />}
+      <View style={{ flex: 1 }}>
+        <T size={15} weight="medium" numberOfLines={1}>
+          {x.name}
+        </T>
+        <T size={13} tone="soft" numberOfLines={1}>
+          {sub}
+        </T>
+      </View>
+    </>
+  );
+  if (!onPress)
+    return (
+      <View accessible accessibilityLabel={said} style={style}>
+        {inside}
+      </View>
+    );
+  return (
+    <Press haptic="select" scaleTo={0.985} onPress={() => onPress(x)} accessibilityLabel={said} accessibilityHint={hint} style={style}>
+      {inside}
+    </Press>
+  );
+}
 
 /** A payday from both sides: the total and the list you see, and the glass everyone else does. */
 export function PayList({
@@ -30,6 +63,12 @@ export function PayList({
   note,
   sub,
   right,
+  total: said,
+  under,
+  sealed,
+  onPress,
+  can,
+  hint,
 }: {
   title: string;
   team: readonly Payee[];
@@ -39,12 +78,21 @@ export function PayList({
   sub?: (x: Payee) => string;
   /** In place of a person's pay. */
   right?: (x: Payee) => ReactNode;
+  /** In place of everyone's pay added up. */
+  total?: number;
+  /** Between the total and the names. */
+  under?: ReactNode;
+  /** Amounts are hidden on Home: this opens on what others see. */
+  sealed?: boolean;
+  onPress?: (x: Payee) => void;
+  /** Who can be pressed, when not everyone can. */
+  can?: (x: Payee) => boolean;
+  hint?: string;
 }) {
-  const p = usePalette();
   const width = useWindowDimensions().width - MARGIN * 2;
-  const [view, setView] = useState<'you' | 'others'>('you');
+  const [view, setView] = useState<'you' | 'others'>(sealed ? 'others' : 'you');
   const mine = view === 'you';
-  const total = team.reduce((t, x) => t + x.pay, 0);
+  const total = said ?? team.reduce((t, x) => t + x.pay, 0);
   return (
     <View style={{ paddingTop: 18 }}>
       <T size={13} weight="medium" tone="soft">
@@ -61,24 +109,17 @@ export function PayList({
           </Animated.View>
         )}
       </View>
+      {under}
       <View style={{ marginTop: 6 }}>
         <WordTabs options={VIEWS} value={view} onChange={setView} />
       </View>
       <View style={{ marginTop: 8, height: ROW * team.length }}>
         {mine ? (
           team.map((x, i) => (
-            <Animated.View key={x.name} entering={FadeInDown.delay(i * 40).duration(260).easing(ease)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-              <Image source={x.face} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: p.line }} />
-              <View style={{ flex: 1 }}>
-                <T size={15} weight="medium" numberOfLines={1}>
-                  {x.name}
-                </T>
-                <T size={13} tone="soft" numberOfLines={1}>
-                  {sub?.(x) ?? x.job}
-                </T>
-              </View>
+            <Animated.View key={x.id ?? x.name} entering={FadeInDown.delay(Math.min(i, 10) * 40).duration(260).easing(ease)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+              <Who x={x} sub={sub?.(x) ?? x.job} pay={right?.(x) ? null : dollars(x.pay)} onPress={can && !can(x) ? undefined : onPress} hint={hint} />
               {right?.(x) ?? (
-                <T size={15} weight="medium">
+                <T size={15} weight="medium" accessible={false} importantForAccessibility="no">
                   {dollars(x.pay)}
                 </T>
               )}

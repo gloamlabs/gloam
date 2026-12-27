@@ -162,18 +162,19 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
 /** Forget everyone an account paid or saved (deleting the account). */
 export const forgetPeople = (owner: string) => Promise.all([kept.clear(owner), known.clear(owner)]);
 
-/** Saved addresses handed in, kept in memory only (app/dev-flows). */
-export function PeoplePreview({ list, children }: { list: SavedPayee[]; children: ReactNode }) {
+/** Saved people and addresses handed in, kept in memory only (app/dev-flows). */
+export function PeoplePreview({ list, saved, children }: { list: SavedPayee[]; saved?: string[]; children: ReactNode }) {
   const base = useContext(Ctx);
   const [wallets, setWallets] = useState(list);
   const value = useMemo<People>(
     () => ({
       ...base,
+      ...(saved ? { saved } : {}),
       wallets,
       saveWallet: async (kind, to, name) => setWallets(withPayee(wallets, kind, to, name, Date.now())),
       removeWallet: async (kind, to) => setWallets(withoutPayee(wallets, kind, to)),
     }),
-    [base, wallets],
+    [base, saved, wallets],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

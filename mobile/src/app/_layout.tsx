@@ -14,6 +14,7 @@ import { MoneyProvider } from '@/money/MoneyProvider';
 import { ChainsHost } from '@/money/chains/ChainsHost';
 import { ChainsProvider } from '@/money/chains/ChainsProvider';
 import { ProverHost } from '@/money/prover/ProverHost';
+import { PayrollProvider } from '@/payroll';
 import { PeopleProvider } from '@/people';
 import { LockGate } from '@/security/LockGate';
 import { SessionProvider } from '@/session';
@@ -53,11 +54,11 @@ export default function RootLayout() {
             <MoneyProvider>
               <ChainsProvider>
               <PhoneProvider><ActivityProvider>
-                <PeopleProvider>
+                <PayrollProvider><PeopleProvider>
                   <LockGate>
                     <Shell />
                   </LockGate>
-                </PeopleProvider>
+                </PeopleProvider></PayrollProvider>
               </ActivityProvider></PhoneProvider>
               </ChainsProvider>
             </MoneyProvider>

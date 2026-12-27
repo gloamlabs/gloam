@@ -31,7 +31,8 @@ import { ProveFundsFlow } from '@/flows/ProveFundsFlow';
 import { EarnRunning, EarnTakingOut } from '@/flows/EarnRunning';
 import { InvestPage } from '@/flows/InvestPage';
 import { SAMPLE_TEAM } from '@/flows/PayrollPage';
-import { PayrollApprove, PayrollPaid } from '@/flows/PayrollRun';
+import { PayrollApprove } from '@/flows/PayrollRun';
+import { PAYROLL_LOOKS, PayrollPreview, type PayrollLook } from '@/dev/payrollPreview';
 import { PriceMoved } from '@/flows/PriceMoved';
 import { SwapFlow } from '@/flows/SwapFlow';
 import { cashOutLink } from '@/money/cashOutLink';
@@ -68,7 +69,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'pay-approve' | 'pay-paid' | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hex = (n: number) => Array.from(randomBytes(n), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -447,7 +448,7 @@ export default function DevFlows() {
     { key: 'addphone', label: 'Add this phone' },
     { key: 'wait', label: 'A long wait' },
     { key: 'pay-approve', label: 'Design: approve a payroll' },
-    { key: 'pay-paid', label: 'Design: payroll, paid' },
+    ...PAYROLL_LOOKS,
     { key: 'earn-on', label: 'Design: earning' },
     { key: 'earn-out', label: 'Design: taking money out' },
     { key: 'price-moved', label: 'Design: the price moved' },
@@ -570,8 +571,8 @@ export default function DevFlows() {
         </Tray>
       ) : null}
       {/* Pages for what isn't open yet. Made-up people and numbers, and nothing behind the buttons. */}
-      {open === 'pay-approve' ? <ApproveSample onPaid={() => setOpen('pay-paid')} onClose={close} /> : null}
-      {open === 'pay-paid' ? <PayrollPaid team={SAMPLE_TEAM} unopened={['Romeo']} onShare={() => {}} onExport={() => {}} onProve={() => {}} onClose={close} /> : null}
+      {open === 'pay-approve' ? <ApproveSample onPaid={() => setOpen('pay-over')} onClose={close} /> : null}
+      {PAYROLL_LOOKS.some((l) => l.key === open) ? <PayrollPreview key={open} look={open as PayrollLook} onClose={close} /> : null}
       {open === 'earn-on' ? <EarnRunning value={1557.9} made={31.18} rate="3.6" onTakeOut={() => setOpen('earn-out')} onAdd={() => {}} onClose={close} /> : null}
       {open === 'earn-out' ? <EarnTakingOut total={1500} back={600} onClose={close} /> : null}
       {open === 'price-moved' ? (

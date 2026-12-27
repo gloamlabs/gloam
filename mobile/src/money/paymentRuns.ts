@@ -45,14 +45,20 @@ export type PaymentRun = {
   cancelled: boolean; parts: PaymentPartState[];
   /** Ended partway by the person: what landed stays sent, the balances of the other parts are free again. */
   stopped?: boolean;
+  /** One person of a payday (./payroll): one to five parts. It stays here until the payday has written down how it ended. */
+  payroll?: { id: string; row: string };
+  /** The payday wrote it down: this entry can go. */
+  settled?: boolean;
+  /** Paid as a claim link: one part and no message, since the link itself is how they get it. */
+  link?: string;
 };
-export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'stopped' | 'parts'> & { parts: PreparedPaymentPart[] };
+export type NewPaymentRun = Omit<PaymentRun, 'v' | 'revision' | 'cancelled' | 'stopped' | 'settled' | 'parts'> & { parts: PreparedPaymentPart[] };
 export type MemoChange = { kind: 'memo-start'; block: string } | { kind: 'memo-hash'; hash: Hex } | { kind: 'memo-reverted' }
   | { kind: 'memo-scan'; block: string; hash: Hex } | { kind: 'memo-scan-reset' };
 type Change = (MemoChange & { part: number })
   | { kind: 'submit' | 'refused' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
   | { kind: 'hash'; part: number; hash: Hex; memoTicket?: string }
-  | { kind: 'cancel' } | { kind: 'stop' };
+  | { kind: 'cancel' } | { kind: 'stop' } | { kind: 'settled' };
 export type PaymentRunStore = {
   account: string;
   list(): Promise<PaymentRun[]>;
@@ -70,6 +76,10 @@ export const unfinished = (r: PaymentRun): boolean =>
   !r.cancelled && r.parts.some(p => p.state === 'landed' ? !p.finalized || p.memoPending : !r.stopped);
 /** How long a finished payment stays in the journal (a plan still open on screen can't be saved a second time). */
 const KEEP_FINISHED_MS = 60 * 60_000;
+/** Nothing needs this entry any more. A payday's is never dropped by age: until it is settled it is the proof that this person was paid. */
+const spare = (r: PaymentRun): boolean =>
+  r.payroll ? r.cancelled || Boolean(r.settled) : !unfinished(r) && Date.now() - r.createdAt > KEEP_FINISHED_MS;
+const claimLink = /^https:\/\/[^\s#]+\/c#\S+$/;
 const word = /^0x[0-9a-fA-F]{64}$/;
 const address = /^0x[0-9a-fA-F]{40}$/;
 const hexBytes = /^0x(?:[0-9a-fA-F]{2})+$/;
@@ -86,7 +96,9 @@ function validate(r: NewPaymentRun, single: boolean, saved = false) {
   requireThat(r.recipientTag === undefined || (typeof r.recipientTag === 'string' && /^gloamr[123]\./.test(r.recipientTag)), 'Invalid saved recipient');
   if (single) requireThat(r.chainId === 84532 && same(r.pool, '0xe5449fdd96072c44fca678bcc5cc3733ba4a8e7c') &&
     same(r.asset, '0x036cbd53842c5426634e7929541ec2318f3dcf7e'), 'Wrong device test vault');
-  requireThat((single && r.parts.length === 1) || (r.parts.length >= 2 && r.parts.length <= 5), 'A split payment needs two to five parts');
+  if (r.payroll !== undefined) requireThat(!single && /^[0-9a-f]{32}$/.test(r.payroll.id) && /^[0-9a-f]{16}$/.test(r.payroll.row), 'Invalid payday');
+  if (r.link !== undefined) requireThat(r.payroll && r.parts.length === 1 && claimLink.test(r.link), 'Invalid claim link payment');
+  requireThat(((single || r.payroll) && r.parts.length === 1) || (r.parts.length >= 2 && r.parts.length <= 5), 'A split payment needs two to five parts');
   const seen = new Set<string>();
   const commitments = new Set<string>();
   let sum = 0n;
@@ -100,7 +112,7 @@ function validate(r: NewPaymentRun, single: boolean, saved = false) {
     const pages = saved ? (p as PaymentPartState).proofPages : undefined;
     const proofOk = pages === undefined ? hexBytes.test(p.relay.proof) : p.relay.proof === '0x' && Number.isSafeInteger(pages) && pages > 0 && pages <= 100;
     requireThat(same(p.relay.nullifier, p.input.nullifier) && word.test(p.relay.root) && proofOk, 'Wrong payment proof');
-    requireThat(hexBytes.test(p.memo), 'A private payment needs an encrypted memo');
+    requireThat(r.link !== undefined ? p.memo === '0x' : hexBytes.test(p.memo), 'A private payment needs an encrypted memo');
     const amount = positive(p.amountWei); sum += amount;
     requireThat(amount === positive(p.payment.amountWei), 'Wrong payment amount');
     requireThat(/^(0|[1-9][0-9]*)$/.test(p.change.amountWei), 'Invalid change');
@@ -260,11 +272,11 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
       try {
         for (const [i, p] of r.parts.entries()) {
           const proofPages = await saveProof(r.id, i, p.relay.proof, wrote);
-          run.parts.push({ ...p, relay: { ...p.relay, proof: '0x' }, proofPages, state: 'ready', attempted: false, finalized: false, memoPending: true });
+          run.parts.push({ ...p, relay: { ...p.relay, proof: '0x' }, proofPages, state: 'ready', attempted: false, finalized: false, memoPending: r.link === undefined });
         }
       } catch (e) { await undo(); throw e; }
       // Finished payments leave the journal once no open screen can still hold their plan. The lab's journal is its outbox: kept whole.
-      const old = single ? [] : held.filter(x => !unfinished(x) && Date.now() - x.createdAt > KEEP_FINISHED_MS);
+      const old = single ? [] : held.filter(spare);
       try { await write([...held.filter(x => !old.includes(x)), run]); }
       catch (e) {
         // A failed write can still have persisted: the proofs go only when the journal surely stayed as it was.
@@ -287,6 +299,9 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
         requireThat(run.parts.every(p => p.state !== 'uncertain'), 'A part is still being checked. Resume it first');
         requireThat(run.parts.some(p => p.state !== 'landed'), 'Every part already went through');
         run.stopped = true;
+      } else if (event.kind === 'settled') {
+        requireThat(run.payroll && !unfinished(run), 'This payment is not finished');
+        run.settled = true;
       } else {
         const p = run.parts[event.part]; requireThat(p, 'Unknown payment part');
         requireThat(!run.stopped || p.state === 'landed', 'Payment was stopped');

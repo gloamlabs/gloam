@@ -96,7 +96,7 @@ export async function proveFundsFor(
     const all = fundsNotesFor(p.notes, p.net, p.token, 1n, spent);
     const most = (all ?? []).reduce((s, n) => s + BigInt(n.amountWei), 0n);
     throw new SpendRefused(
-      most > 0n ? `Up to ${show(most, p.token)} ${p.token.symbol} can be proven at once on ${p.net.name}.` : `No private ${p.token.symbol} on ${p.net.name} to prove.`,
+      most > 0n ? `Up to ${show(most, p.token)} can be proven at once on ${p.net.name}.` : `No private ${p.token.symbol} on ${p.net.name} to prove.`,
     );
   }
   const out = await deps.engine.proveFunds(poolOf(p.net), backing.map(spendNoteOf), p.token.address, p.threshold, { verifier: p.verifier, expiresAt: p.expiresAt });

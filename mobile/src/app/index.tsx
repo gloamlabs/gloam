@@ -28,6 +28,8 @@ import { BackupTray } from '@/flows/BackupTray';
 import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
+import { finished } from '@/money/payrollBook';
+import { usePayroll } from '@/payroll';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 
@@ -56,6 +58,7 @@ import { useSession } from '@/session';
 import { tokenLogo } from '@/money/tokenLogo';
 import { EarnPage } from '@/flows/EarnPage';
 import { InvestPage } from '@/flows/InvestPage';
+import { howMany } from '@/flows/Payday';
 import { PayrollPage } from '@/flows/PayrollPage';
 import { useRows } from '@/money/rows';
 import { WalletNameTray } from '@/flows/WalletNameTray';
@@ -86,6 +89,9 @@ export default function Home({ start = null }: { start?: Open }) {
   const session = useSession();
   const [open, setOpen] = useState<Open>(start);
   const sealed = session.hidden;
+  const { team, current: paying, running: isPaying } = usePayroll();
+  const paidSoFar = paying?.rows.filter((r) => r.state === 'paid').length ?? 0;
+  const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : 'Not finished') : team.people.length ? howMany(team.people.length) : 'Pay a team';
   const { moves, record, balanceOn, lineOn } = useActivity();
   const auth = useAuth();
   const money = useMoney();
@@ -365,7 +371,7 @@ export default function Home({ start = null }: { start?: Open }) {
             <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" usd={cash.usd} sealed={sealed} hint="Shows where it sits" onPress={() => look('cash')} />
             <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate.says}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
             <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" usd={coins.usd} sealed={sealed} hint="Shows the coins you hold" onPress={() => look('invest')} />
-            <Tile picture={<Faces />} label="Payroll" value="Pay a team" hint="Shows how to pay a team" onPress={() => setOpen('payroll')} />
+            <Tile picture={<Faces />} label="Payroll" value={payday} hint="Opens your team" onPress={() => setOpen('payroll')} />
           </Tiles>
         ) : null}
         {canUse && canAddPhone && !firstDay ? (
@@ -488,7 +494,16 @@ export default function Home({ start = null }: { start?: Open }) {
           }
         />
       ) : null}
-      {open === 'payroll' ? <PayrollPage onClose={() => setOpen(null)} /> : null}
+      {open === 'payroll' ? (
+        <PayrollPage
+          sealed={sealed}
+          onClose={() => setOpen(null)}
+          onAdd={() => {
+            handOff();
+            setOpen('add');
+          }}
+        />
+      ) : null}
       {open === 'backup' ? <BackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'pair' && <PairTray onClose={() => setOpen(null)} />}
       {open === 'webbackup' ? <WebBackupTray key={auth.address} onClose={() => setOpen(null)} onSnapshot={() => setOpen('snapshot')} onAddPhone={() => setOpen('addphone')} /> : null}

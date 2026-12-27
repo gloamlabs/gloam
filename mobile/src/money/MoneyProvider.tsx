@@ -83,6 +83,9 @@ import {
   type SentLink,
   type PaymentRequestInfo,
 } from './spend';
+import type { PayrollPort } from './payrollPort';
+import { createPayrollBook } from './payrollBook';
+import { payrollKeyStore } from './walletKeyStore';
 import { proveFundsFor, provePaymentFor, type FundsProofOut, type PaymentProofOut } from './proofs';
 import {
   executeSwap,
@@ -100,7 +103,7 @@ import type { BackupCodes } from './chains/sources';
 import type { SavedPayee } from './payees';
 import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
-import { combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
+import { asyncStorage, combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 import { balanceTrack } from './balanceTrack';
 import { warmVaults } from './vaultState';
@@ -160,6 +163,8 @@ export type Money = {
   /** Lets the rest of a payment sent partway go: what landed stays sent, the other balances are free again. */
   stopPayment: ((id: string) => Promise<void>) | null;
   cancelPayment: ((id: string) => Promise<void>) | null;
+  /** What a payday needs of this account (./payroll, run by @/payroll). Null until the account is open. */
+  payroll: PayrollPort | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
   /** `land`: to another chain through Relay (money/crossChain), with `to` the address there. */
   /** `vault`: 'old' for money left in the vault the network moved from (the only cash out the phone can prove now). */
@@ -257,6 +262,7 @@ const OFF: Money = {
   resumePayment: null,
   stopPayment: null,
   cancelPayment: null,
+  payroll: null,
   planCashOut: null,
   cashOutLink: null,
   cashOut: null,
@@ -324,7 +330,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -799,6 +805,28 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
     });
     const cancelPayment = ready ? endPayment('cancel') : null;
     const stopPayment = ready ? endPayment('stop') : null;
+    const payroll: PayrollPort | null = ready
+      ? {
+          account: address.toLowerCase(),
+          book: createPayrollBook(address, payrollKeyStore(address), asyncStorage()),
+          runs,
+          find: (chainId, symbol) => tokenOn(chainId, symbol),
+          // Read from the phone each time: the change of the payment before is among them.
+          notes: async () => availableNotes(runs, combineNotes(notes.current, await storeFor(address).list())),
+          deps: {
+            owner: address,
+            engine,
+            currentAccount: () => activeAccount.current,
+            spend: (runId) => deps(runId),
+            // Money coming in is moved between two people's payments: a payday waits for that, it doesn't fail on it.
+            lock: async (job) => {
+              for (let i = 0; i < 240 && spendRunning(address); i++) await new Promise((r) => setTimeout(r, 500));
+              return withSpendLock(address, job);
+            },
+          },
+          refresh,
+        }
+      : null;
     const planCashOutFn = ready
       ? async (q: { chainId: number; symbol: string; amountWei: bigint; to: string; land?: string; vault?: 'new' | 'old' }) => {
           const { net, token } = tokenOn(q.chainId, q.symbol, q.vault);
@@ -1050,6 +1078,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       resumePayment,
       stopPayment,
       cancelPayment,
+      payroll,
       planCashOut: planCashOutFn,
       cashOutLink: cashOutLinkFn,
       cashOut,

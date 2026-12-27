@@ -7,7 +7,7 @@ import { createPaymentRunStore, resumePaymentRun, unfinished, type PaymentRun, t
 import { asyncStorage, markNote } from './vault/notes';
 import { keyStore } from './vault/keyStore';
 import { randomBytes, type PhoneNote } from './vault/seal';
-import { classifyRecipient, resolvePayee, needsSecuring, planSend, planSendParts, keepNote, maybeSent, postMemo, mustSend, relayServer, saveFirst, show, waitLanded, type SendPlan, type SpendDeps } from './spend';
+import { addFresh, classifyRecipient, resolvePayee, needsSecuring, planSend, planSendParts, keepNote, maybeSent, postMemo, mustSend, relayServer, saveFirst, show, waitLanded, type SendPlan, type SpendDeps } from './spend';
 import { MONEY_NETWORKS } from './config';
 import { MEMO_HISTORY_RANGES, scanMemoHistory } from './memoHistory';
 
@@ -16,7 +16,10 @@ export type MultiSendPlan = Omit<SendPlan, 'spends' | 'proof' | 'change'> & { ru
 export type PrivateSendPlan = SendPlan | MultiSendPlan;
 export const isMultiSend = (plan: PrivateSendPlan): plan is MultiSendPlan => 'runId' in plan;
 
-export async function planPrivateSend(p: Parameters<typeof planSend>[0]): Promise<PrivateSendPlan> {
+export const newRunId = () => Array.from(randomBytes(16), b => b.toString(16).padStart(2, '0')).join('');
+
+/** `runId`: the id a payment in parts is to carry, when whoever asks has already written one down (./payroll). */
+export async function planPrivateSend(p: Parameters<typeof planSend>[0] & { runId?: string }): Promise<PrivateSendPlan> {
   if (p.amountWei <= 0n) throw new Error('Enter an amount above zero.');
   const candidates = p.notes.filter(n => n.chainId === p.net.chainId && n.pool.toLowerCase() === p.net.pool.toLowerCase()
     && n.asset.toLowerCase() === p.token.address.toLowerCase() && spendable(n) && !n.sweepPending && !needsSecuring(n));
@@ -35,9 +38,9 @@ export async function planPrivateSend(p: Parameters<typeof planSend>[0]): Promis
     return resolved ? { ...plan, payee: resolved } : plan;
   }
   if (chosen.kind === 'short') throw new Error(`Not enough private ${p.token.symbol} on ${p.net.name}.`);
-  if (chosen.kind === 'too_many') throw new Error(`One send can take up to ${show(chosen.most, p.token)} ${p.token.symbol} from this balance. Send the rest after.`);
+  if (chosen.kind === 'too_many') throw new Error(`One send can take up to ${show(chosen.most, p.token)} from this balance. Send the rest after.`);
   const payee = resolved ?? await resolvePayee(recipient, p.read);
-  const runId = Array.from(randomBytes(16), b => b.toString(16).padStart(2, '0')).join('');
+  const runId = p.runId ?? newRunId();
   const parts = await planSendParts(chosen.parts.map((part, index) => ({
     ...p, notes: [part.note], spent, to: payee.tag, amountWei: part.amount,
     part: { id: runId.slice(0, 8), index: index + 1, count: chosen.parts.length },
@@ -94,8 +97,25 @@ export function paymentView(run: PaymentRun): PaymentRunView {
     stoppable: !run.stopped && run.parts.every(p => p.state !== 'uncertain') && run.parts.some(p => p.state !== 'landed') && run.parts.some(p => p.attempted || p.state !== 'ready'),
     stopped: Boolean(run.stopped) };
 }
-/** Payments with something left to do, newest first. */
-export const openPayments = (runs: PaymentRun[]): PaymentRunView[] => runs.filter(unfinished).sort((a, b) => b.createdAt - a.createdAt).map(paymentView);
+/** Payments with something left to do, newest first. A payday's own are on its page, never here as well. */
+export const openPayments = (runs: PaymentRun[]): PaymentRunView[] => runs.filter(r => unfinished(r) && !r.payroll).sort((a, b) => b.createdAt - a.createdAt).map(paymentView);
+/** A planned payment as the journal keeps it. */
+function preparedPart(p: SendPlan) {
+  if (p.proof.relay.action !== 'transfer' || (!p.link && !p.proof.memo)) throw new Error('Missing private payment proof or memo.');
+  return { input: { id: p.spends.id, commitment: p.spends.commitment as Hex, nullifier: p.proof.nullifier, amountWei: p.spends.amountWei },
+    amountWei: p.amountWei.toString(), relay: p.proof.relay, payment: p.proof.payment, change: p.proof.change, memo: p.link ? '0x' as Hex : p.proof.memo! };
+}
+/** Saves one person's payment of a payday under the id the payday already holds for it. Nothing is sent here. */
+export async function savePayrollPayment(plan: PrivateSendPlan, at: { runId: string; payroll: { id: string; row: string } }, store: PaymentRunStore, deps: SpendDeps): Promise<void> {
+  mustSend();
+  const parts = isMultiSend(plan) ? plan.parts : [plan];
+  if (plan.owner.toLowerCase() !== store.account) throw new Error('The active account changed.');
+  if (!plan.dryRun.ok) throw new Error(plan.dryRun.detail ?? 'The payment would fail.');
+  await deps.store.add(parts.map(p => p.spends));
+  await store.create({ id: at.runId, account: plan.owner, chainId: plan.net.chainId, pool: plan.net.pool, asset: plan.token.address,
+    recipient: plan.payee.label, ...(plan.link ? { link: plan.link.url } : { recipientTag: plan.payee.tag }),
+    totalWei: plan.amountWei.toString(), createdAt: Date.now(), payroll: at.payroll, parts: parts.map(preparedPart) });
+}
 export async function savePayment(plan: MultiSendPlan, store: PaymentRunStore, deps: SpendDeps): Promise<string> {
   mustSend();
   if (plan.owner.toLowerCase() !== store.account || !plan.dryRun.ok) throw new Error('Reopen and check this payment before sending.');
@@ -104,16 +124,13 @@ export async function savePayment(plan: MultiSendPlan, store: PaymentRunStore, d
   await deps.store.add(plan.parts.map(p => p.spends)); // Initializes the existing device notes key, if needed.
   await store.create({ id: plan.runId, account: plan.owner, chainId: plan.net.chainId, pool: plan.net.pool,
     asset: plan.token.address, recipient: plan.payee.label, recipientTag: plan.payee.tag, totalWei: plan.amountWei.toString(), createdAt: Date.now(),
-    parts: plan.parts.map(p => {
-      if (p.proof.relay.action !== 'transfer' || !p.proof.memo) throw new Error('Missing private payment proof or memo.');
-      return { input: { id: p.spends.id, commitment: p.spends.commitment as Hex, nullifier: p.proof.nullifier, amountWei: p.spends.amountWei },
-        amountWei: p.amountWei.toString(), relay: p.proof.relay, payment: p.proof.payment, change: p.proof.change, memo: p.proof.memo };
-    }),
+    parts: plan.parts.map(preparedPart),
   });
   return plan.runId;
 }
 
 const changeId = (r: PaymentRun, p: PaymentPartState) => `chg-${r.id}-${p.input.nullifier}`;
+export const sentId = (runId: string, index: number) => `pay-${runId}-${index}`;
 
 /**
  * Cancels a payment nothing of which was sent, or stops one partway. The change
@@ -124,7 +141,10 @@ export async function endSavedPayment(store: PaymentRunStore, id: string, kind: 
   const run = (await store.list()).find(r => r.id === id);
   if (!run) throw new Error('Saved payment not found.');
   const ended = await store.change(id, run.revision, { kind });
-  for (const p of ended.parts) if (p.state !== 'landed') await notes.remove(changeId(ended, p)).catch(() => undefined);
+  for (const [i, p] of ended.parts.entries()) if (p.state !== 'landed') {
+    await notes.remove(changeId(ended, p)).catch(() => undefined);
+    if (ended.link) await notes.remove(sentId(ended.id, i)).catch(() => undefined);
+  }
 }
 
 /** A node can be a block or two behind the one that had the receipt: how often to look again, and how long between. */
@@ -143,6 +163,9 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
   const relay = deps.relay ?? relayServer;
   const assertAccount = () => { if (currentAccount()?.toLowerCase() !== store.account) throw new Error('The active account changed.'); };
   const changeNote = (r: PaymentRun, p: PaymentPartState) => keepNote(p.change, netFor(r), changeId(r, p), r.account as Address, r.createdAt, { sweepPending: true });
+  /** A claim link's own record, kept before it is sent: it holds the money until someone opens it. */
+  const linkNote = (r: PaymentRun, p: PaymentPartState): PhoneNote =>
+    ({ ...keepNote(p.payment, netFor(r), sentId(r.id, 0), r.account as Address, r.createdAt), sent: { kind: 'out', to: 'Claim link' }, link: r.link! });
   const memoBudget = { remaining: MEMO_HISTORY_RANGES }; // Shared across all parts in this explicit resume.
   // The relay hash starts a read, never a second submission. Reuse that
   // read only in this resume and only after the journal has saved the hash.
@@ -164,7 +187,11 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       }
     },
     // A balance paid out whole leaves no change to keep.
-    backUp: async (r, p) => { assertAccount(); if (BigInt(p.change.amountWei) > 0n) await saveFirst(deps, [changeNote(r, p)]); },
+    backUp: async (r, p) => {
+      assertAccount();
+      if (r.link) await addFresh(deps.store, [linkNote(r, p)]);
+      if (BigInt(p.change.amountWei) > 0n) await saveFirst(deps, [changeNote(r, p)]);
+    },
     submit: async (r, p) => {
       assertAccount();
       const result = await relay.post(p.relay);
@@ -182,14 +209,17 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
     finalize: async (r, p) => {
       assertAccount();
       const index = r.parts.findIndex(x => x.input.nullifier === p.input.nullifier);
-      const sent: PhoneNote = keepNote(p.payment, netFor(r), `pay-${r.id}-${index}`, r.account as Address, r.createdAt,
+      const sent: PhoneNote = r.link ? { ...linkNote(r, p), ...(p.hash ? { txHash: p.hash } : {}) } : keepNote(p.payment, netFor(r), sentId(r.id, index), r.account as Address, r.createdAt,
         { status: 'recovered', sent: { kind: 'out', to: r.recipient.startsWith('@') ? r.recipient : (r.recipientTag ?? r.recipient) }, ...(p.hash ? { txHash: p.hash } : {}),
           ...(r.parts.length > 1 ? { part: { id: r.id.slice(0, 8), index: index + 1, count: r.parts.length } } : {}) });
       if (deps.store.settlePayment) {
         const change = BigInt(p.change.amountWei) > 0n
           ? { ...changeNote(r, p), sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }
           : null;
-        return deps.store.settlePayment(p.input.commitment, sent, change);
+        await deps.store.settlePayment(p.input.commitment, sent, change);
+        // The link's record was there already, so it is not written again: only what it lacked.
+        if (r.link && p.hash) await deps.store.update(sent.id, { txHash: p.hash });
+        return;
       }
       const notes = await deps.store.list();
       const input = notes.find(n => n.chainId === r.chainId && n.commitment.toLowerCase() === p.input.commitment.toLowerCase());
@@ -197,6 +227,7 @@ export async function resumeSavedPayment(store: PaymentRunStore, id: string, dep
       await markNote(deps.store, input, { status: 'recovered' }); assertAccount();
       if (BigInt(p.change.amountWei) > 0n) { await markNote(deps.store, changeNote(r, p), { sweepPending: false, ...(p.hash ? { txHash: p.hash } : {}) }); assertAccount(); }
       await deps.store.add([sent]);
+      if (r.link && p.hash) await deps.store.update(sent.id, { txHash: p.hash });
     },
     deliverMemo: async (r, p, save) => {
       assertAccount();
