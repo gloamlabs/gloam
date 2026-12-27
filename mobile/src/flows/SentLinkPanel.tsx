@@ -1,194 +1,59 @@
 /**
- * On the receipt of a claim link this phone sent (real money): the link again,
- * whether anyone claimed it, and taking it back while nobody has. Taking back
- * moves the whole payment to a fresh note only this account knows; sending it
- * happens only with MONEY_SEND_LIVE on. Take back brings the slider up at once,
- * locked with the seal turning while the proof is made; the taking back itself
- * shows in the slider too.
+ * On the receipt of a claim link sent from a Gloam vault (real money): the link
+ * again, whether anyone used it, and the way to take it back (./TakeBackPage).
  */
-import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { Share, View } from 'react-native';
 
-import { Button } from '@/components/Button';
-import { Icon } from '@/components/Icon';
-import { OnTheWebNotice } from '@/components/OnTheWebNotice';
-import { SlideToConfirm } from '@/components/Slide';
-import { T } from '@/components/T';
-import { MONEY_SEND_LIVE } from '@/data/flags';
-import { BIO_NAME } from '@/data/platform';
+import { LinkCard } from '@/components/LinkCard';
 import { provesOnPhone } from '@/money/config';
-import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
-import type { SecurePlan, SentLink } from '@/money/spend';
-import { confirmWithBiometrics } from '@/security/biometrics';
-import { useSession } from '@/session';
-import { usePalette } from '@/theme';
+import type { SentLink } from '@/money/spend';
 
-type Step = 'idle' | 'checking' | 'confirm' | 'taking' | 'checked' | 'unsure' | 'done';
-
-const STATE_TEXT: Record<SentLink['state'], string> = {
+const STATE: Record<SentLink['state'], string> = {
   open: 'Not used yet',
   claimed: 'Used',
-  unknown: 'Status unknown',
+  unknown: "Couldn't check it",
   taken: 'You took it back',
   pending: 'On its way',
 };
+const NOTE: Partial<Record<SentLink['state'], string>> = {
+  claimed: 'Nothing is left in it',
+  unknown: 'Open this again in a moment',
+};
 
-export function SentLinkPanel({ moveId, onBusy, onState }: { moveId: string; onBusy?: (busy: boolean) => void; onState?: (state: SentLink['state']) => void }) {
-  const p = usePalette();
-  const { prefs } = useSession();
-  const { sentLink, planTakeBack, claim } = useMoney();
-  const [link, setLink] = useState<SentLink | null>(null);
-  const [step, setStep] = useState<Step>('idle');
-  const [plan, setPlan] = useState<SecurePlan | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [denied, setDenied] = useState(0);
-  // Bumped when taking back fails, so the slider comes back to the start.
-  const [fails, setFails] = useState(0);
+export function SentLinkPanel({ moveId, onState, onTake }: { moveId: string; onState: (state: SentLink['state']) => void; onTake: (link: SentLink) => void }) {
+  const { sentLink } = useMoney();
+  // Undefined while it is read; null when this phone has no such link.
+  const [link, setLink] = useState<SentLink | null | undefined>(undefined);
 
   useEffect(() => {
     if (!sentLink) return;
     let live = true;
-    sentLink(moveId).then((l) => live && setLink(l), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [moveId, sentLink]);
-
-  useEffect(() => {
-    if (step !== 'checking' || !link || !planTakeBack) return;
-    let live = true;
-    planTakeBack(link).then(
-      (made) => {
+    sentLink(moveId).then(
+      (l) => {
         if (!live) return;
-        setPlan(made);
-        setProblem(made.dryRun.ok ? null : (made.dryRun.detail ?? 'The network says this would fail.'));
-        setStep(made.dryRun.ok ? 'confirm' : 'idle');
+        setLink(l);
+        // The receipt's headline follows the link: taken back reads as such.
+        if (l) onState(l.state);
       },
-      (e) => {
-        if (!live) return;
-        setProblem(e instanceof Error ? e.message : String(e));
-        setStep('idle');
-      },
+      () => live && setLink(null),
     );
     return () => {
       live = false;
     };
-  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [moveId, sentLink]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (step !== 'taking' || !plan || !claim) return;
-    let live = true;
-    claim(plan).then(
-      () => {
-        if (!live) return;
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        setLink((l) => (l ? { ...l, state: 'taken' } : l));
-        setStep('done');
-      },
-      (e) => {
-        if (!live) return;
-        setProblem(e instanceof Error ? e.message : String(e));
-        setFails((n) => n + 1);
-        // It may be on its way back already: nothing here to slide or press again.
-        setStep(notConfirmed(e) ? 'unsure' : 'confirm');
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The receipt's headline follows the link: taken back reads as such.
-  const state = link?.state;
-  useEffect(() => {
-    if (state) onState?.(state);
-  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const busy = step === 'checking' || step === 'taking';
-  // The receipt tray stays shut while it works: closed midway, the result would be lost and a second try could follow.
-  useEffect(() => onBusy?.(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!sentLink) return null;
+  if (link === undefined) return <LinkCard state="Checking the link" note="Whether anyone has used it" url="" share={false} />;
   // Taken back, the link is dead: the receipt above says so, and there is nothing left to copy or share.
   if (!link || link.state === 'taken') return null;
-  const sliding = link.state === 'open' && (step === 'checking' || step === 'confirm' || step === 'taking');
-
   return (
-    <View style={{ marginTop: 16, gap: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: p.surface }}>
-        <Icon name="link" size={18} color={p.textSoft} />
-        <T size={14} tone="soft" numberOfLines={1} style={{ flex: 1 }}>
-          {link.url.replace(/^https:\/\//, '')}
-        </T>
-        <T size={12} weight="medium" tone={link.state === 'open' ? 'seal' : 'soft'}>
-          {STATE_TEXT[link.state]}
-        </T>
-      </View>
-      {link.state === 'unknown' && <T tone="soft" size={14}>Couldn’t verify this link. Refresh History and check again.</T>}
-      {link.state === 'open' || link.state === 'pending' ? (
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button
-            label={copied ? 'Copied' : 'Copy'}
-            kind="secondary"
-            icon={copied ? 'check' : 'copy'}
-            flex
-            onPress={async () => {
-              await Clipboard.setStringAsync(link.url);
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              setCopied(true);
-            }}
-          />
-          <Button label="Share" icon="share" kind="secondary" flex onPress={() => Share.share({ message: link.url }).catch(() => {})} />
-        </View>
-      ) : null}
-      {problem ? (
-        <T size={14} tone={step === 'unsure' ? 'soft' : 'danger'} announce style={{ textAlign: 'center' }}>
-          {problem}
-        </T>
-      ) : denied > 0 ? (
-        <T size={14} tone="danger" announce key={denied} style={{ textAlign: 'center' }}>
-          {`Not confirmed with ${BIO_NAME}. Slide again to try.`}
-        </T>
-      ) : null}
-      {sliding ? (
-        <SlideToConfirm
-          key={`${denied}-${fails}`}
-          label="Slide to take it back"
-          sealing={step === 'checking'}
-          working={step === 'taking' ? 'Taking it back privately' : undefined}
-          onDone={async () => {
-            if (prefs.faceId && !(await confirmWithBiometrics('Take back this link'))) {
-              setDenied((d) => d + 1);
-              return;
-            }
-            setProblem(null);
-            setStep(MONEY_SEND_LIVE ? 'taking' : 'checked');
-          }}
-        />
-      ) : step === 'checked' ? (
-        <T size={14} tone="soft" style={{ textAlign: 'center' }}>
-          {`Checked, not sent: ${link.net.name} accepted taking it back in a dry run. Sending is off in this build, so the link still holds the money.`}
-        </T>
-      ) : step === 'done' ? (
-        <T size={14} tone="seal" style={{ textAlign: 'center' }}>
-          {"It's back in your private balance. The link holds nothing now."}
-        </T>
-      ) : link.state === 'open' && !provesOnPhone(link.net) ? (
-        // A vault whose proofs the phone can't make (none today): taken back on gloam.trade.
-        <OnTheWebNotice title="Take it back on gloam.trade" sub="Open gloam.trade to take this link back." />
-      ) : link.state === 'open' && step !== 'unsure' ? (
-        <Button
-          label="Take back"
-          kind="secondary"
-          icon="back"
-          onPress={() => {
-            setProblem(null);
-            setStep('checking');
-          }}
-        />
-      ) : null}
-    </View>
+    <LinkCard
+      state={STATE[link.state]}
+      note={NOTE[link.state]}
+      url={link.url}
+      share={link.state === 'open' || link.state === 'pending'}
+      onTake={link.state === 'open' && provesOnPhone(link.net) ? () => onTake(link) : undefined}
+    />
   );
 }

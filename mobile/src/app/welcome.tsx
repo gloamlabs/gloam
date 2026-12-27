@@ -614,10 +614,9 @@ function Field({ editable = true, value, onChange, label, placeholder, keyboard,
   const p = usePalette();
   const ref = useFocusSoon();
   return (
-    <TextInput
-      maxFontSizeMultiplier={1.5}
+    <FreeInput
       ref={ref}
-      value={value}
+      text={value}
       onChangeText={onChange}
       editable={editable}
       placeholder={placeholder}

@@ -3,7 +3,7 @@ import { PairedHome } from '@/components/PairedHome';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
 import { useMemo, useState } from 'react';
-import { ScrollView, SectionList, TextInput, View } from 'react-native';
+import { ScrollView, SectionList, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,6 +11,7 @@ import { useActivity } from '@/activity';
 import { useBarSpace } from '@/components/TabBar';
 import { DayLines } from '@/components/DayLines';
 import { EdgeFade } from '@/components/EdgeFade';
+import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
 import { Lead } from '@/components/Lead';
 import { Lines } from '@/components/Lines';
@@ -126,10 +127,9 @@ export default function History({ start }: { /** Opens on this payment's receipt
       {tools && searching ? (
         <Animated.View entering={FadeIn.duration(200)} style={{ paddingHorizontal: MARGIN, marginTop: 8 }}>
           <View style={{ height: 48, borderRadius: 18, paddingHorizontal: 16, justifyContent: 'center', backgroundColor: p.surface }}>
-            <TextInput
-              maxFontSizeMultiplier={1.5}
+            <FreeInput
               autoFocus
-              value={query}
+              text={query}
               onChangeText={setQuery}
               placeholder="Names or notes"
               placeholderTextColor={p.textFaint}

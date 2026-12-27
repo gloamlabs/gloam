@@ -17,12 +17,14 @@ import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { BRING_ROW } from '@/money/chains/bringIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { BringOnItsWay } from '@/flows/BringToStarknet';
-import { ProvePanel } from '@/flows/ProvePanel';
+import { ProvePaymentPage } from '@/flows/ProvePaymentPage';
 import { AcceptPayment } from '@/flows/AcceptPayment';
-import { ChainLinkPanel } from '@/flows/ChainLinkPanel';
+import { ChainLinkPanel, linkChain } from '@/flows/ChainLinkPanel';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
+import { ChainTakeBack, VaultTakeBack, type TakeLook } from '@/flows/TakeBackPage';
 import { OthersSee } from '@/components/OthersSee';
-import { PickIcon } from '@/components/Picks';
+import { CoinOn, PickIcon } from '@/components/Picks';
+import type { SentLink } from '@/money/spend';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -34,7 +36,7 @@ import { usd } from '@/data/mock';
 import { Avatar } from '@/flows/SendFlow';
 import { usePalette } from '@/theme';
 
-type Step = 'receipt' | 'prove' | 'proving' | 'proved';
+type Step = 'receipt' | 'prove' | 'proving' | 'proved' | 'provepage' | 'takeback' | 'accepted';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
@@ -100,8 +102,9 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
   const p = usePalette();
   const [step, setStep] = useState<Step>('receipt');
   const [copied, setCopied] = useState<'ref' | 'link' | null>(null);
-  const [linkBusy, setLinkBusy] = useState(false);
   const [linkTaken, setLinkTaken] = useState(false);
+  const [taking, setTaking] = useState<SentLink | null>(null);
+  const money = useMoney();
   const k = KIND[move.kind];
   const net = NETWORKS.find((n) => n.name === (move.network ?? COIN_NETWORK[move.coin]));
   const logo = moveCoin(move);
@@ -171,7 +174,21 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
     );
   }
 
+  const amountShown = sealed || move.hiddenAmount ? '••••' : `$${usd(move.usd).whole}.${usd(move.usd).cents}`;
+  const coinPicture = (size: number, on: string) => (logo ? <CoinOn logo={coinLogo[logo]} badge={net?.logo} size={size} on={on} /> : <PickIcon name="link" size={size} on={p.surface} />);
+  const back = () => setStep('receipt');
+  if (step === 'provepage') return <ProvePaymentPage moveId={move.id} onClose={onClose} onBack={back} />;
+  if (step === 'takeback') {
+    const look: TakeLook = { amount: amountShown, picture: coinPicture(52, p.bg), front: coinPicture(92, p.bg) };
+    if (taking) return <VaultTakeBack link={taking} look={look} onClose={onClose} onBack={back} />;
+    const l = move.account?.link;
+    if (l) return <ChainTakeBack chain={linkChain(l.url)} account={l.account} url={l.url} look={look} onClose={onClose} onBack={back} />;
+  }
+  if (step === 'accepted') return <EndPage front={coinPicture(92, p.bg)} big title={amountShown} sub="Yours now, in your private balance" onClose={onClose} />;
+
   const arriving = move.state === 'arriving';
+  /** Received, and its payer could still spend it back: the app secures it while open once Auto-secure is on (Settings). */
+  const unsecured = MONEY_SEND_LIVE && arriving && move.kind === 'in' && move.who === UNKNOWN_PAYER && !move.account?.accept;
   // The part of it anyone can read, in front of the glass. Nothing there when all of it is private.
   const cents = `$${usd(move.usd).whole}.${usd(move.usd).cents}`;
   const covered = sealed || move.hiddenAmount;
@@ -205,7 +222,18 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
             : `$${usd(cashOutFee(move.usd)).whole}.${usd(cashOutFee(move.usd)).cents} (${CASH_OUT_FEE_PERCENT})`
           : 'Free';
   return (
-    <Tray page title="Receipt" stepKey="receipt" onClose={onClose} locked={linkBusy}>
+    <Tray
+      page
+      title="Receipt"
+      stepKey="receipt"
+      onClose={onClose}
+      footer={
+        move.account?.accept ? (
+          <AcceptPayment large account={move.account.accept.account} payments={[move.account.accept.payment]} onDone={() => setStep('accepted')} />
+        ) : unsecured && !money.autoReceive ? (
+          <Button label="Secure it now" large onPress={() => money.setAutoReceive(true)} />
+        ) : undefined
+      }>
       <View style={{ paddingTop: 18 }}>
         <View style={{ flexDirection: 'row' }}>
           {person ? <Avatar name={move.who.slice(1)} size={52} /> : <PickIcon name={move.who === 'Claim link' ? 'link' : k.icon} size={52} on={p.surface} />}
@@ -220,6 +248,19 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
           </T>
         </View>
       </View>
+
+      {/* A link's receipt is opened for the link: how it stands comes first. */}
+      {move.account?.link ? <ChainLinkPanel link={move.account.link} onTake={() => setStep('takeback')} /> : null}
+      {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? (
+        <SentLinkPanel
+          moveId={move.id}
+          onState={(state) => setLinkTaken(state === 'taken')}
+          onTake={(l) => {
+            setTaking(l);
+            setStep('takeback');
+          }}
+        />
+      ) : null}
 
       <View style={{ marginTop: 26 }}>
         <OthersSee title={linkTaken ? 'What happened' : 'What others see'} front={front} says={linkTaken ? "You took it back, so it's in your private balance again. The link holds nothing now." : whoSees(move)} height={112} />
@@ -256,45 +297,15 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
             </Press>
           }
         />
+        {canProve(move) && (!MONEY_LIVE || money.provePayment) ? <Fact label="Prove this payment" value="" hint="Makes a link that shows this payment and nothing else" onPress={() => setStep(MONEY_LIVE ? 'provepage' : 'prove')} /> : null}
       </View>
 
       {move.account?.explorer ? <Explorer url={move.account.explorer} /> : null}
-
-      {move.account?.accept ? (
-        <View style={{ marginTop: 16 }}>
-          <AcceptPayment account={move.account.accept.account} payments={[move.account.accept.payment]} />
-        </View>
-      ) : MONEY_SEND_LIVE && move.state === 'arriving' && move.kind === 'in' && move.who === UNKNOWN_PAYER ? (
-        <SecureNow />
-      ) : null}
-
-      {move.account?.link ? <ChainLinkPanel link={move.account.link} onBusy={setLinkBusy} /> : null}
-      {MONEY_LIVE && move.who === 'Claim link' && (move.id.startsWith('pay-') || move.id.startsWith('lnk-')) ? <SentLinkPanel moveId={move.id} onBusy={setLinkBusy} onState={(s) => setLinkTaken(s === 'taken')} /> : null}
-
-      {canProve(move) && MONEY_LIVE ? (
-        <ProvePanel moveId={move.id} />
-      ) : canProve(move) ? (
-        <View style={{ marginTop: 16 }}>
-          <Button label="Prove this payment" kind="secondary" icon="seal" onPress={() => setStep('prove')} />
-        </View>
+      {unsecured && money.autoReceive ? (
+        <T size={13} tone="soft" style={{ marginTop: 16 }}>
+          Securing it while the app is open.
+        </T>
       ) : null}
     </Tray>
-  );
-}
-
-/** A payment waiting to be secured: the app secures it while open once Auto-secure is on (Settings), so turn that on here. */
-function SecureNow() {
-  const money = useMoney();
-  if (money.autoReceive) {
-    return (
-      <T size={14} tone="soft" style={{ marginTop: 16, textAlign: 'center' }}>
-        Securing it while the app is open.
-      </T>
-    );
-  }
-  return (
-    <View style={{ marginTop: 16 }}>
-      <Button label="Secure it now" icon="seal" onPress={() => money.setAutoReceive(true)} />
-    </View>
   );
 }

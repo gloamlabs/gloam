@@ -9,9 +9,10 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { FreeInput } from '@/components/FreeInput';
 import { Lead } from '@/components/Lead';
 import { Pick, PickIcon } from '@/components/Picks';
 import { Press } from '@/components/Press';
@@ -141,9 +142,9 @@ export function OpenChainAccount({
         <View style={{ gap: 14 }}>
           {which}
           <View style={{ minHeight: 56, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 }}>
-            <TextInput
+            <FreeInput
               maxFontSizeMultiplier={1.4}
-              value={code}
+              text={code}
               editable={!busy}
               onChangeText={(v) => {
                 setCode(v.toUpperCase());
@@ -232,10 +233,10 @@ export function OpenChainAccount({
       <Lead title={'Type its last\nfour characters'} sub="Group 8, from where you saved it." />
       <View style={{ gap: 14 }}>
         <View style={{ height: 64, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
-          <TextInput
+          <FreeInput
             maxFontSizeMultiplier={1.3}
             autoFocus
-            value={typed}
+            text={typed}
             editable={!busy}
             maxLength={4}
             onChangeText={(v) => {

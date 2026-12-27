@@ -4,18 +4,18 @@
  * time. Made on this phone and shared as a gloam.trade/verify link anyone can check
  * without an account. It never shows the balance, the notes or who.
  */
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { Share, TextInput, View } from 'react-native';
+import { TextInput, View } from 'react-native';
 import { formatUnits, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
-import { EndIcon, EndPage } from '@/components/EndPage';
+import { FreeInput } from '@/components/FreeInput';
 import { Lead } from '@/components/Lead';
 import { SkeletonRows, Waiting } from '@/components/Loaders';
 import { Press } from '@/components/Press';
+import { ProofReady } from '@/components/ProofReady';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -49,7 +49,6 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [made, setMade] = useState<FundsProofOut | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!readPots) return;
@@ -65,37 +64,7 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
 
   const pot = pots?.[at] ?? null;
 
-  if (made) {
-    const share = made.url ?? made.text;
-    return (
-      <EndPage
-        stepKey="made"
-        front={<EndIcon name="check" />}
-        title="Proof ready"
-        sub={`For ${made.verifier}. Anyone with it can check it at gloam.trade/verify.${made.url ? '' : ' It is too long for a link: copy it and paste it there.'}`}
-        onClose={onClose}
-        footer={
-          <View style={{ gap: 6 }}>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button
-                label={copied ? 'Copied' : 'Copy'}
-                kind="secondary"
-                large
-                flex
-                onPress={async () => {
-                  await Clipboard.setStringAsync(share);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  setCopied(true);
-                }}
-              />
-              <Button label="Share" large flex onPress={() => Share.share({ message: share }).catch(() => {})} />
-            </View>
-            <Button label="Done" kind="quiet" onPress={onClose} />
-          </View>
-        }
-      />
-    );
-  }
+  if (made) return <ProofReady proof={made} onClose={onClose} />;
 
   if (!pots || !pot) {
     return (
@@ -200,9 +169,8 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
           {hidden ? `On ${pot.net.name}` : `Up to ${two(pot.totalWei, pot.token.decimals)} ${pot.token.symbol} on ${pot.net.name}`}
         </T>
         <View style={{ height: 56, borderRadius: 18, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
-          <TextInput
-            maxFontSizeMultiplier={1.5}
-            value={label}
+          <FreeInput
+            text={label}
             editable={!busy}
             onChangeText={(v) => {
               setLabel(v);

@@ -10,7 +10,7 @@ import { useChains } from '@/money/chains/ChainsProvider';
  * Stellar: accept payments that wait (one, or all of an account's, one after the other).
  * It goes on if the sheet closes; opened again, it shows what is still under way.
  */
-export function AcceptPayment({ account, payments, label = 'Accept' }: { account: string; payments: readonly string[]; label?: string }) {
+export function AcceptPayment({ account, payments, label = 'Accept', large, onDone }: { account: string; payments: readonly string[]; label?: string; /** At the foot of a page. */ large?: boolean; /** Says it itself, in place of the line here. */ onDone?: () => void }) {
   const { accept, accepting } = useChains();
   const [asked, setAsked] = useState(false);
   const [done, setDone] = useState(false);
@@ -25,6 +25,7 @@ export function AcceptPayment({ account, payments, label = 'Accept' }: { account
       for (const x of payments) await accept(account, x);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setDone(true);
+      onDone?.();
     } catch (e) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setProblem(e instanceof Error ? e.message : String(e));
@@ -35,19 +36,19 @@ export function AcceptPayment({ account, payments, label = 'Accept' }: { account
 
   if (done) {
     return (
-      <T size={14} tone="seal" announce style={{ textAlign: 'center', paddingVertical: 8 }}>
+      <T size={14} announce style={{ paddingVertical: 8 }}>
         Accepted. It’s in your private balance.
       </T>
     );
   }
   return (
-    <View style={{ gap: 8 }}>
-      <Button label={busy ? 'Accepting' : label} icon="seal" busy={busy} onPress={() => void run()} />
+    <View style={{ gap: large ? 12 : 8 }}>
       {problem ? (
-        <T size={13} tone="danger" announce style={{ textAlign: 'center' }}>
+        <T size={large ? 14 : 13} tone="danger" announce>
           {problem}
         </T>
       ) : null}
+      <Button label={busy ? 'Accepting' : label} large={large} busy={busy} onPress={() => void run()} />
     </View>
   );
 }

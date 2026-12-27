@@ -6,13 +6,14 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
-import { Share, TextInput, View } from 'react-native';
+import { Share, View } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
 import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
+import { FreeInput } from '@/components/FreeInput';
 import { Lead } from '@/components/Lead';
 import { PasteButton } from '@/components/PasteButton';
 import { amountIn, PayList } from '@/components/PayList';
@@ -213,11 +214,10 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
         }>
         <Lead title="What is wrong?" sub="They see this with your answer." />
         <View style={{ minHeight: 96, borderRadius: 18, backgroundColor: p.surface, paddingHorizontal: 16, paddingVertical: 12 }}>
-          <TextInput
-            maxFontSizeMultiplier={1.5}
+          <FreeInput
             autoFocus
             multiline
-            value={reason}
+            text={reason}
             maxLength={REASON_MAX}
             onChangeText={setReason}
             placeholder="Robin’s pay looks too high"

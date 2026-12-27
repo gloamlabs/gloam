@@ -29,7 +29,7 @@ export function Fact({ label, value, first, onPress, hint, tone }: { label: stri
   );
   if (!onPress) return <View style={row}>{words}</View>;
   return (
-    <Press haptic="select" scaleTo={0.985} onPress={onPress} accessibilityLabel={typeof value === 'string' ? `${label}, ${value}` : label} accessibilityHint={hint} style={row}>
+    <Press haptic="select" scaleTo={0.985} onPress={onPress} accessibilityLabel={typeof value === 'string' && value ? `${label}, ${value}` : label} accessibilityHint={hint} style={row}>
       {words}
     </Press>
   );

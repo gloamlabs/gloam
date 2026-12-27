@@ -18,6 +18,7 @@ export function Pick({
   title,
   sub,
   spoken,
+  hint = 'Changes it',
   onPress,
   right,
   first,
@@ -27,6 +28,8 @@ export function Pick({
   title: string;
   sub?: string;
   spoken: string;
+  /** What pressing it does, when it is not a choice to change. */
+  hint?: string;
   onPress?: () => void;
   /** Its own button beside the choice (Scan a code), or a word. */
   right?: ReactNode;
@@ -43,7 +46,7 @@ export function Pick({
         disabled={!onPress}
         onPress={onPress}
         accessibilityLabel={spoken}
-        accessibilityHint={onPress && chosen === undefined ? 'Changes it' : undefined}
+        accessibilityHint={onPress && chosen === undefined ? hint : undefined}
         accessibilityState={{ selected: chosen }}
         style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64 }}>
         {picture}
