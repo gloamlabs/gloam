@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import { vaultNetworkNames } from "@/lib/stellarLive";
 import Link from "next/link";
@@ -153,8 +154,8 @@ export default function TermsPage() {
       <h2>15. Contact</h2>
       <p>
         Questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> or{" "}
-        <a href="https://x.com/gloamtrade">
-          @gloamtrade
+        <a href={X_URL}>
+          {X_HANDLE}
         </a>
         .
       </p>

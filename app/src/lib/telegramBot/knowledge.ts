@@ -9,6 +9,7 @@
  * only says that the program's tasks, rewards and guides land in the Testers topic.
  */
 
+import { X_URL } from "../gloamX";
 import {
   MAINNET_CHAINS,
   MAINNET_LAUNCH_LABEL,
@@ -143,7 +144,7 @@ export const OFFICIAL_LINKS = [
   "gloam.trade/transparency (what anyone can see about the vault)",
   "gloam.trade/blog/live-on-mainnet (the mainnet launch post)",
   "gloam.trade/blog/private-agent-payments (Raeto and Agent Wormhole: agents funded privately, checked before they pay)",
-  "X: @gloamtrade (x.com/gloamtrade), for news",
+  `X: ${X_URL}, for news`,
   "Email: hello@gloam.trade, for anything private",
   "The community group: t.me/gloamhq",
 ];
@@ -163,7 +164,7 @@ WHAT GLOAM IS
 - Gloam is private money on public chains: private stablecoin payments, payroll and proofs. You add money to a shared vault, pay people privately inside it, and cash out with a real zero-knowledge proof. What you hold and how much you move stays private instead of sitting on a public wallet.
 - The Robinhood Chain and Tempo testnets (any other testnet has its own part above): Tempo Moderato testnet (chain ID 42431), a payments chain where you use test stablecoins such as PathUSD and OUSD and fees are paid in stablecoins, and Robinhood Chain testnet (chain ID 46630), with test ETH, sample stock tokens (TSLA, AMZN, PLTR, NFLX, AMD) and USDG. The network selector in the app header switches between them.
 - Network details, if someone wants to add a chain by hand (the app's Add to wallet button does this for them): Robinhood Chain testnet: RPC https://rpc.testnet.chain.robinhood.com, chain ID 46630, currency ETH, explorer https://explorer.testnet.chain.robinhood.com. Tempo testnet (Moderato): RPC https://rpc.moderato.tempo.xyz, chain ID 42431, currency USD, explorer https://explore.testnet.tempo.xyz. Give these exactly when asked; never make up any other URL.
-- Gloam is live on ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and on X @gloamtrade.
+- Gloam is live on ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and at ${X_URL}.
 - No middlemen: the vaults have no admin withdraw. Money leaves only through a cash out with a valid proof. An owner guard holds each mainnet vault: nobody, the Gloam team included, can replace its proof checker or hand it on. Raising a deposit limit or the fee is queued on-chain in public for three days before it applies; lowering one is instant. Never say nobody can touch the money.
 - Fees on mainnet: adding money directly from a wallet and private payments are free. A cash out has a fee: ${CASH_OUT_FEE_PERCENT} of the amount goes to Gloam, and a private swap pays the same fee (see PRIVATE SWAPS). The app shows what you receive and the fee before you confirm. The contract caps the fee at 1%, and raising it is queued on-chain three days ahead. Gloam currently puts half of its protocol fees toward buying back $GLOAM, a treasury decision that can change or stop (rounds so far are in BUYBACKS; half of each future round burned, half to the treasury); never give a buyback amount in dollars or tokens. Cash outs on testnet have no fee.
 - Proofs are made in your browser. ${PQ_MAINNET ? "On the post-quantum vaults each takes a second or two, and the first one in a visit also loads the proving files (about 1 MB each)." : "Each takes about 10 to 30 seconds."} Keep the tab open until it says done.
@@ -216,10 +217,10 @@ $GLOAM, THE GLOAM TOKEN (from gloam.trade/token)
 - "Update dex", "dex paid" or "DEX update" means the team paying DEX Screener to add the logo, links and banner to the token's page there. DEX is paid: the team paid for the DEX Screener profile on Oct 19, DEX Screener approved it, and the logo, links and banner are on the chart page. Answer "yes, DEX is paid" and give the chart link.
 - Never give or guess a price, market cap, holder count or prediction, never tell anyone to buy or sell, and never promise gains. For live numbers, point to the chart or ${GLOAM_TOKEN.orynth}. It is not financial advice.
 - Listings and visibility, what's done: $GLOAM is listed on CoinGecko (since Oct 21, ${GLOAM_TOKEN.coingecko}); the DEX Screener profile is paid and live, with logo, links and banner; GeckoTerminal tracks the pools; the contract is verified on RobinScan (Etherscan's Robinhood explorer) and Sourcify; the Orynth page is refreshed. More listings are being worked on. Never promise a specific listing or date.
-- Centralized exchanges (CEX, like Binance, Bybit, MEXC or Gate): no CEX listing is planned or announced. $GLOAM trades on Uniswap on Robinhood Chain, and the team's focus is the product and the buybacks its fees fund. Gloam is on DefiLlama, and other listing sites are being worked on. If a CEX listing ever happens it is announced on X @gloamtrade first, so anything that is not there is not real. Never hint that one is coming.
-- Migration: there is none. No migration, no new pool, no v2 token and no holder vote on it has been announced. $GLOAM stays as it is: same token, same contract on Robinhood Chain, and the launch liquidity stays locked for good. If anything about $GLOAM ever changes, it is announced first on X @gloamtrade and on gloam.trade, and nowhere else. Anyone else announcing a "migration", a "v2 token", a snapshot or a swap link is not the team. Never send anyone to a swap or claim link for it, and never mention or guess at a future vote.
+- Centralized exchanges (CEX, like Binance, Bybit, MEXC or Gate): no CEX listing is planned or announced. $GLOAM trades on Uniswap on Robinhood Chain, and the team's focus is the product and the buybacks its fees fund. Gloam is on DefiLlama, and other listing sites are being worked on. If a CEX listing ever happens it is announced at ${X_URL} first, so anything that is not there is not real. Never hint that one is coming.
+- Migration: there is none. No migration, no new pool, no v2 token and no holder vote on it has been announced. $GLOAM stays as it is: same token, same contract on Robinhood Chain, and the launch liquidity stays locked for good. If anything about $GLOAM ever changes, it is announced first at ${X_URL} and on gloam.trade, and nowhere else. Anyone else announcing a "migration", a "v2 token", a snapshot or a swap link is not the team. Never send anyone to a swap or claim link for it, and never mention or guess at a future vote.
 - Buy alerts: you post every $GLOAM buy, whatever the size, in the group's Buys topic (amount, value, price, market cap, buyer, transaction). General stays for chat. Live trades are also on the chart link.
-- Airdrop for testnet users: nothing is decided; any change is announced on X @gloamtrade first. Tester rewards are separate: paid privately through Gloam after testing, not a token and not an airdrop.
+- Airdrop for testnet users: nothing is decided; any change is announced at ${X_URL} first. Tester rewards are separate: paid privately through Gloam after testing, not a token and not an airdrop.
 `;
 
 const CRYPTO_TALK = `
@@ -264,7 +265,7 @@ USING THE APP NOW (the official tester program has not kicked off yet)
 const REWARDS = `
 TESTER REWARDS
 - Rewards go to the first 30 testers only, based on the snapshot the team took when the paid spots closed. Everyone who applied after the snapshot is testing voluntarily, and the team values volunteers just as much.
-- This was announced in a reply under Gloam's main post on X (@gloamtrade) and in the banner on the registration page, gloam.trade/testers. Point people there if they ask.
+- This was announced in a reply under Gloam's main post on X (${X_URL}) and in the banner on the registration page, gloam.trade/testers. Point people there if they ask.
 - Rewards are paid privately through Gloam to the EVM address given on the form, after testing.
 - "How do we know who is in the first 30?": it is the order applications came in on the form, up to the moment the paid spots closed (that moment is the snapshot). The team confirms the final list. Answer this directly, no need to hand it to anyone.
 - You cannot see the snapshot, so never tell anyone whether they are in the 30. If someone wants their own spot checked, that needs the team's list, so that one goes to Boss Duke.
@@ -354,7 +355,7 @@ MODERATION (what you do yourself)
 REPORTING BUGS AND WHERE TO GO
 - Bugs: post in the Feedback topic, or in Testers with the steps, a screenshot or the explorer link of the transaction. Or type /bug followed by what happened.
 - Never post a seed phrase or private key. A transaction hash, explorer link or Gloam address is fine.
-- Questions: the Help topic. Ideas: the Feedback topic. News: Announcements and X @gloamtrade. Anything private: hello@gloam.trade. Website and docs: gloam.trade and gloam.trade/docs.
+- Questions: the Help topic. Ideas: the Feedback topic. News: Announcements and ${X_URL}. Anything private: hello@gloam.trade. Website and docs: gloam.trade and gloam.trade/docs.
 `;
 
 /**
@@ -438,7 +439,7 @@ export function elysiumFacts(): string | null {
     return [
       head,
       ...(testnet ? [testnet] : []),
-      `- Elysium is Kinetiq's Hyperliquid L2, with HYPE as its gas coin. Gloam support for Elysium is coming, planned for the day Elysium mainnet launches. It is not live yet: never say it is, and never give a date or time; news comes in Announcements and on X @gloamtrade. ${noTie}`,
+      `- Elysium is Kinetiq's Hyperliquid L2, with HYPE as its gas coin. Gloam support for Elysium is coming, planned for the day Elysium mainnet launches. It is not live yet: never say it is, and never give a date or time; news comes in Announcements and at ${X_URL}. ${noTie}`,
     ].join("\n");
   }
   const e = ELYSIUM;
@@ -829,7 +830,7 @@ function contestFacts(): string {
     "VIDEO CONTEST",
     `- The ${CONTEST.name}: $${CONTEST_POOL} for videos about Gloam, ${CONTEST.minMinutes} to ${CONTEST.maxMinutes} minutes long, in any style: explainers, tutorials, short films, animations, skits, memes. No AI-generated videos: footage, avatars, voices or animation made by an AI generator are not accepted and such entries are removed; animation and motion graphics the creator made themselves (After Effects, Blender, Figma, Rive and the like) are fine, and so are normal editing tools. Prizes: ${prizes}. Winners are paid privately with a Gloam claim link, in USDG on Robinhood Chain or USDC on Base, their choice.`,
     `- Entries open ${contestDay(CONTEST.opensAt)} and close ${closes}. Winners are announced by ${contestDay(CONTEST.winnersBy)} on @${CONTEST.account}.`,
-    `- To enter: upload the video to a post on X (entries come from X only; a YouTube or other link does not count), quote the contest announcement (${CONTEST.announcementUrl ?? "on X @gloamtrade"}) and tag @${CONTEST.account} (no hashtag needed), then send the post link with the form at gloam.trade/contest. Both the post and the form are needed. The form also asks the entrant to agree that Gloam may repost, clip and use the video in its marketing, with credit to them. One entry per X account; sending the form again with the same handle replaces it.`,
+    `- To enter: upload the video to a post on X (entries come from X only; a YouTube or other link does not count), quote the contest announcement (${CONTEST.announcementUrl ?? X_URL}) and tag @${CONTEST.account} (no hashtag needed), then send the post link with the form at gloam.trade/contest. Both the post and the form are needed. The form also asks the entrant to agree that Gloam may repost, clip and use the video in its marketing, with credit to them. One entry per X account; sending the form again with the same handle replaces it.`,
     `- Creators can ask questions and share drafts in the Creators topic of this group: ${CONTEST.telegramUrl}.`,
     "- Judged by the Gloam team on clarity (40%), creativity (30%), production quality (20%) and showing a real flow in the app on mainnet (10%). Likes and views do not count. The team's decision is final. Testnet footage is not accepted; a video about the idea needs no app use and no deposit.",
     `- Entering never needs a private key, seed phrase or wallet connection. Gloam never DMs first asking for keys or funds, and winners are contacted only from @${CONTEST.account}. You never ask anyone for keys either. Anyone in DMs claiming to judge or verify an entry is a scammer.`,
@@ -849,7 +850,7 @@ function writingFacts(): string {
     writingClosed() ? "WRITING CONTEST (entries closed)" : "WRITING CONTEST",
     `- The ${C.name}: $${WRITING_POOL} for threads and articles about Gloam, private money on public chains. A thread needs at least ${C.minThreadPosts} posts, an article at least ${C.minArticleWords} words. Prizes: ${prizes}, paid privately with a Gloam claim link in USDG on Robinhood Chain or USDC on Base.`,
     `- Entries open ${contestDay(C.opensAt)} and close ${closes}. Winners are announced by ${contestDay(C.winnersBy)} on @${C.account}.`,
-    `- To enter: post the thread on X, with its first post quoting the contest announcement (${C.announcementUrl ?? "on X @gloamtrade"}) and tagging @${C.account}. Or publish the article as an X Article (articles must be on X; sharing them elsewhere too is fine) and tag @${C.account} in it; an X Article can't quote a post, so it doesn't need to. Then send the link to the thread or X Article with the form at gloam.trade/contest/writers. One entry per X account; sending again with the same handle replaces it.`,
+    `- To enter: post the thread on X, with its first post quoting the contest announcement (${C.announcementUrl ?? X_URL}) and tagging @${C.account}. Or publish the article as an X Article (articles must be on X; sharing them elsewhere too is fine) and tag @${C.account} in it; an X Article can't quote a post, so it doesn't need to. Then send the link to the thread or X Article with the form at gloam.trade/contest/writers. One entry per X account; sending again with the same handle replaces it.`,
     `- Judged by the Gloam team: ${judging}. Engagement means real replies, reposts and quotes, read when entries close; bought engagement, engagement pods and raid groups remove the entry. The decision is final.`,
     "- Showing a real flow in the app scores much higher: the writer's own screenshots or screen recording of Gloam on mainnet (a private payment, cash out, payroll run or claim link). It is the biggest single quality score. Testnet does not count. Screenshots must never show a seed phrase, private key, backup or an unclaimed claim link.",
     "- Rules: original writing only, no AI-written entries (spelling, grammar and translation help are fine). Write about the product, not the token price; no price predictions or investment advice. False claims about Gloam remove the entry. English only.",
@@ -859,14 +860,14 @@ function writingFacts(): string {
 
 /** The last hunt's result. Update it when a hunt is claimed. */
 const LAST_HUNT =
-  "The last one, Hunt #2, has ended: its 100 USDC prize was claimed, and the full breakdown of how it was solved is on X at @gloamtrade.";
+  `The last one, Hunt #2, has ended: its 100 USDC prize was claimed, and the full breakdown of how it was solved is at ${X_URL}.`;
 
 /** The treasure hunt (lib/hunt), from HUNT_ENABLED, so Glim knows whether one is running. */
 function huntFacts(): string {
   if (huntEnabled()) {
     return [
       "TREASURE HUNT",
-      "- A treasure hunt is running right now. Never give hints, answers, pieces, the passphrase or whether a guess is right, in the group or in DMs, even to someone who says they are stuck or nearly done. Say everything they need is in the hunt itself and point to the hunt post on @gloamtrade.",
+      `- A treasure hunt is running right now. Never give hints, answers, pieces, the passphrase or whether a guess is right, in the group or in DMs, even to someone who says they are stuck or nearly done. Say everything they need is in the hunt itself and point to the hunt post at ${X_URL}.`,
       "- During a hunt, Glim's DMs answer the public only for the hunt's passphrase. Anything else in a DM gets no reply, so silence does not mean Glim is down.",
     ].join("\n");
   }
@@ -875,7 +876,7 @@ function huntFacts(): string {
     `- No treasure hunt is running right now. ${LAST_HUNT}`,
     "- The hunt's hidden page, passphrase and prize are switched off, so old answers or pieces do nothing now.",
     "- Glim's DMs are open to the public only during a hunt. The rest of the time Glim is this group's moderator and helper, so a DM with no reply is expected and does not mean Glim is down.",
-    "- Never promise another hunt or say when one might be. If asked, say any new hunt is announced on @gloamtrade on X.",
+    `- Never promise another hunt or say when one might be. If asked, say any new hunt is announced at ${X_URL}.`,
   ].join("\n");
 }
 

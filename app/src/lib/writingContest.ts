@@ -7,6 +7,7 @@
  * Change prizes and dates in WRITING_CONTEST only. The page, the form, the API
  * route, the link preview and Glim all read them from here.
  */
+import { GLOAM_X, X_URL } from "./gloamX";
 import { CONTEST_LIMITS, HANDLE_RE, bareXHandle, clean, normalizeXArticle, normalizeXPost, type ContestPlace } from "./contest";
 import { normalizeEmail } from "./updatesEmail";
 
@@ -19,20 +20,20 @@ export const WRITING_CONTEST = {
   opensAt: "2026-11-20T00:00:00Z",
   /** The last moment an entry is taken (UTC). After it the form is closed. */
   closesAt: "2026-11-27T23:00:00Z",
-  /** Winners are announced on @gloamtrade by this day (UTC). */
+  /** Winners are announced on X by this day (UTC). */
   winnersBy: "2026-11-30T00:00:00Z",
   /** The shortest thread, in posts, and the shortest article, in words. */
   minThreadPosts: 5,
   minArticleWords: 600,
-  account: "gloamtrade",
-  /** The contest post on X that entries quote. Until it is set, the page points at @gloamtrade. */
-  announcementUrl: "https://x.com/gloamtrade/status/2123787797555249268" as string | null,
+  account: GLOAM_X,
+  /** The contest post on X that entries quote. Until it is set, the page links to Gloam’s X profile. */
+  announcementUrl: `${X_URL}/status/2123787797555249268` as string | null,
   /** The Creators topic in the Telegram community, for questions and drafts. */
   telegramUrl: "https://t.me/gloamhq/28002",
 } as const;
 
 /**
- * The results. Null until they are announced on @gloamtrade: honourable mentions
+ * The results. Null until they are announced on X: honourable mentions
  * are a surprise for that day, so nothing about them is written here before
  * then (the repository is public). Once set, the entries page
  * (/contest/writers/entries) marks the winners and leads with them.

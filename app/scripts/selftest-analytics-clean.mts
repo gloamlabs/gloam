@@ -90,7 +90,7 @@ assert.ok(cleanPath("/" + "abc-".repeat(80))!.length <= 120);
 n++;
 
 // referrers: origin plus a cleaned path
-eq(cleanRef("https://x.com/gloamtrade/status/2113178545514246260?s=20"), "https://x.com/gloamtrade/status/:redacted");
+eq(cleanRef("https://x.com/gloam01/status/2113178545514246260?s=20"), "https://x.com/gloam01/status/:redacted");
 eq(cleanRef("https://www.gloam.trade/claim?net=robinhood-mainnet#claim=gloam1=eyJ2"), "https://www.gloam.trade/claim");
 eq(cleanRef("https://t.me/gloamtrade"), "https://t.me/gloamtrade");
 eq(cleanRef("data:text/html,hi"), null);

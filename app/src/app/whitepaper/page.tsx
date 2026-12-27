@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import { liveSwapMainnets, pqSwapsLiveAnywhere, swapMainnets, swapNewestLive, swapsPausedForMove } from "@/lib/vaultSwap";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -599,8 +600,8 @@ export default function WhitepaperPage() {
               </p>
               <p className="wp-sign">
                 gloam.trade · <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> ·{" "}
-                <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer">
-                  @gloamtrade
+                <a href={X_URL} target="_blank" rel="noreferrer">
+                  {X_HANDLE}
                 </a>
               </p>
             </Section>

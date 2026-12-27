@@ -674,12 +674,7 @@ export default function PrivacyPage() {
       </p>
       <h2>23. Contact</h2>
       <p>
-        Privacy questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>{" "}
-        or{" "}
-        <a href="https://x.com/gloamtrade">
-          @gloamtrade
-        </a>
-        .
+        Privacy questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>.
       </p>
     </LegalLayout>
   );

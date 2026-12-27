@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -37,7 +38,7 @@ export async function generateMetadata({ params }: { params: Promise<{ n: string
       type: "article",
       ...(e.article?.cover ? { images: [{ url: e.article.cover }] } : {}),
     },
-    twitter: { card: "summary_large_image", title, description, site: "@gloamtrade" },
+    twitter: { card: "summary_large_image", title, description, site: X_HANDLE },
   };
 }
 

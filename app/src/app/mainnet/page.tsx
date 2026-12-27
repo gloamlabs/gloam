@@ -1,3 +1,4 @@
+import { X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
@@ -55,7 +56,7 @@ export default function MainnetPage() {
                 <AppLink href="/app" className="btn btn-ink btn-lg">
                   Open the app
                 </AppLink>
-                <a href="https://x.com/gloamtrade" target="_blank" rel="noopener noreferrer" className="btn btn-quiet btn-lg">
+                <a href={X_URL} target="_blank" rel="noopener noreferrer" className="btn btn-quiet btn-lg">
                   Follow on X <span aria-hidden>→</span>
                 </a>
               </div>

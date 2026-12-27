@@ -1,5 +1,6 @@
 "use client";
 
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import { useState } from "react";
 import { KIT, ThemedImage } from "@/components/brand/KitAsset";
 
@@ -14,7 +15,7 @@ export function XProfilePreview() {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[13px] text-mute">@gloamtrade, as X draws it</p>
+        <p className="text-[13px] text-mute">{X_HANDLE}, as X draws it</p>
         <button
           type="button"
           role="switch"
@@ -75,7 +76,7 @@ export function XProfilePreview() {
               />
             </div>
             <a
-              href="https://x.com/gloamtrade"
+              href={X_URL}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-3 inline-flex h-9 items-center rounded-full bg-foreground px-4 text-[13.5px] font-medium text-background transition-opacity hover:opacity-85"
@@ -84,7 +85,7 @@ export function XProfilePreview() {
             </a>
           </div>
           <p className="mt-2.5 text-[18px] font-medium leading-tight tracking-[-0.01em]">Gloam</p>
-          <p className="text-[14px] text-mute">@gloamtrade</p>
+          <p className="text-[14px] text-mute">{X_HANDLE}</p>
           <p className="mt-2.5 text-[14.5px]">Private money on public chains.</p>
           <p className="mt-1 text-[14px] text-mute">gloam.trade</p>
         </div>

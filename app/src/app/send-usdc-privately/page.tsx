@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -27,7 +28,7 @@ export const metadata: Metadata = {
   description,
   alternates: { canonical: "/send-usdc-privately" },
   openGraph: { title, description, url: "/send-usdc-privately", siteName: "Gloam", type: "article" },
-  twitter: { card: "summary_large_image", title, description, site: "@gloamtrade" },
+  twitter: { card: "summary_large_image", title, description, site: X_HANDLE },
 };
 
 /**

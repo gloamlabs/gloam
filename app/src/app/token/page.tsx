@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -129,7 +130,7 @@ const QUESTIONS: Question[] = [
   },
   {
     q: "Is there an airdrop for testnet users?",
-    a: "Nothing is decided. If that changes, you will hear it from @gloamtrade on X first.",
+    a: `Nothing is decided. If that changes, you will hear it from ${X_HANDLE} on X first.`,
   },
 ];
 
@@ -642,8 +643,7 @@ function GetSection() {
           Copy the contract from{" "}
           <a href="#contract" className={LINK}>
             below
-          </a>{" "}
-          or from @gloamtrade on X. Anything else claiming to be $GLOAM is not ours.
+          </a>. Anything else claiming to be $GLOAM is not ours.
         </>
       ),
     },
@@ -820,7 +820,7 @@ export default async function TokenPage() {
               <p className="text-[14px] text-mute">Contract</p>
               <h2 className="t-display-l mt-4 max-w-[14ch]">Check it yourself</h2>
               <p className="mt-5 max-w-[42ch] text-[15px] leading-relaxed text-mute">
-                Always copy the address from here or from @gloamtrade on X. Anything
+                Always copy the address from this page. Anything
                 else claiming to be $GLOAM is not ours.
               </p>
             </div>

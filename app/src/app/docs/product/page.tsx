@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
@@ -33,12 +34,12 @@ export default function DocsProductPage() {
         { label: "App", value: "gloam.trade/app" },
         { label: "Docs", value: "/docs" },
         { label: "Paper", value: "/whitepaper" },
-        { label: "X", value: "@gloamtrade" },
+        { label: "X", value: X_HANDLE },
       ]}
       quickLinks={[
         { href: "/app", label: "Open the app" },
         { href: "/whitepaper", label: "Whitepaper" },
-        { href: "https://x.com/gloamtrade", label: "@gloamtrade" },
+        { href: X_URL, label: X_HANDLE },
       ]}
     >
       <h2>Where things live</h2>
@@ -207,8 +208,8 @@ export default function DocsProductPage() {
         <Link href="/docs/production">Production gate</Link> ·{" "}
         <Link href="/docs/private-swaps">Private swaps</Link> ·{" "}
         <Link href="/docs/compare">How Gloam compares</Link>. Follow{" "}
-        <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer">
-          @gloamtrade
+        <a href={X_URL} target="_blank" rel="noreferrer">
+          {X_HANDLE}
         </a>{" "}
         for release notes.
       </p>

@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
   description: DESCRIPTION,
   alternates: { canonical: "/vote" },
   openGraph: { title: TITLE, description: DESCRIPTION, url: "/vote", siteName: "Gloam", type: "website" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, site: "@gloamtrade" },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, site: X_HANDLE },
 };
 
 export default async function VotesPage() {

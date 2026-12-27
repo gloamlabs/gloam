@@ -454,8 +454,7 @@ export default function DocsThreatModelPage() {
       <h2 id="report">How to report</h2>
       <p>
         Email <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> with
-        &quot;Security&quot; in the subject, or DM{" "}
-        <a href="https://x.com/gloamtrade">@gloamtrade</a>. Include the contract, route or
+        &quot;Security&quot; in the subject. Include the contract, route or
         page, exact steps or a proof of concept, and the impact. Tests on a fork or a
         local chain are ideal. Please do not attack the live service or touch other
         people&apos;s notes.

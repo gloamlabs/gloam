@@ -4,6 +4,7 @@
  * contain, and the welcome text. Kept pure so scripts/selftest-telegram.mts
  * can check every rule, including the false positives.
  */
+import { GLOAM_X } from "../gloamX";
 import { createHash, timingSafeEqual } from "crypto";
 import { english } from "viem/accounts";
 import { baseSepoliaPool, ethereumSepoliaPool, liveMainnetNames, mainnetPool } from "@/lib/mainnet";
@@ -1249,7 +1250,7 @@ export type ReplyPolicy = {
 export function linkAllowed(link: string): boolean {
   const { host, path } = hostOf(link);
   if (host === "gloam.trade") return true;
-  if (host === "x.com" || host === "twitter.com") return /^\/gloamtrade(?:[/?#]|$)/i.test(path);
+  if (host === "x.com" || host === "twitter.com") return path.split(/[/?#]/, 2)[1]?.toLowerCase() === GLOAM_X;
   if (host === "orynth.dev") return /^\/projects\/gloam(?:[/?#]|$)/i.test(path);
   if (host === "dexscreener.com") return path.toLowerCase().startsWith(`/robinhood/${GLOAM_TOKEN.address.toLowerCase()}`);
   if (host === "coingecko.com") return /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?coins\/gloam(?:[/?#]|$)/i.test(path);

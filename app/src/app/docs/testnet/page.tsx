@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
@@ -47,7 +48,7 @@ export default function DocsTestnetPage() {
         { href: "/docs/chain", label: "Mainnet networks" },
         { href: "/docs/payroll", label: "Private payroll" },
         { href: "/docs/privacy-model", label: "Privacy model" },
-        { href: "https://x.com/gloamtrade", label: "@gloamtrade" },
+        { href: X_URL, label: X_HANDLE },
         { href: "mailto:hello@gloam.trade", label: "hello@gloam.trade" },
       ]}
     >
@@ -100,11 +101,11 @@ export default function DocsTestnetPage() {
       <p>
         Also follow{" "}
         <a
-          href="https://x.com/gloamtrade"
+          href={X_URL}
           target="_blank"
           rel="noreferrer"
         >
-          @gloamtrade
+          {X_HANDLE}
         </a>{" "}
         for updates.
       </p>
@@ -157,11 +158,11 @@ export default function DocsTestnetPage() {
         <li>
           Follow{" "}
           <a
-            href="https://x.com/gloamtrade"
+            href={X_URL}
             target="_blank"
             rel="noreferrer"
           >
-            @gloamtrade
+            {X_HANDLE}
           </a>{" "}
           for incidents and demo clips.
         </li>
@@ -507,11 +508,11 @@ export default function DocsTestnetPage() {
         <li>
           Report bugs to <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> or{" "}
           <a
-            href="https://x.com/gloamtrade"
+            href={X_URL}
             target="_blank"
             rel="noreferrer"
           >
-            @gloamtrade
+            {X_HANDLE}
           </a>{" "}
           (include explorer tx hash, not seed phrases)
         </li>

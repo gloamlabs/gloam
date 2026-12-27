@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArticleLayout } from "@/components/blog/ArticleLayout";
@@ -84,8 +85,8 @@ export default function AgentsShouldNotDoBusinessInPublicPost() {
           >
             Plugin source <ArrowUpRight />
           </a>
-          <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className="btn btn-quiet">
-            Follow @gloamtrade <ArrowUpRight />
+          <a href={X_URL} target="_blank" rel="noreferrer" className="btn btn-quiet">
+            Follow {X_HANDLE} <ArrowUpRight />
           </a>
         </>
       }

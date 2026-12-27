@@ -1,3 +1,4 @@
+import { X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Image from "next/image";
 import { Header } from "@/components/Header";
@@ -1039,12 +1040,12 @@ export default function BrandPage() {
                   <p className="mt-2 text-[14px] leading-relaxed text-mute">
                     Logos and the partner lockup, social headers and post templates, slides, wallpapers, press screenshots, the etching and an email signature.
                   </p>
-                  <p className="tnum mt-4 text-[12.5px] text-faint">57 files in seven folders, about 10 MB</p>
+                  <p className="tnum mt-4 text-[12.5px] text-faint">57 files in seven folders, about 13 MB</p>
                   <a href={`${KIT}/gloam-brand-kit.zip`} download className="btn btn-ink mt-6">
                     Download .zip
                   </a>
                   <a
-                    href="https://x.com/gloamtrade"
+                    href={X_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="gl-arrowlink mt-6 flex w-fit items-center gap-1 text-[13px] text-mute hover:text-foreground"

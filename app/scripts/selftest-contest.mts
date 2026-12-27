@@ -44,6 +44,23 @@ const submit = await import("../src/app/api/contest/submit/route");
 const { parseContestInput, ContestInputError, normalizeXPost, contestClosed, CONTEST } = contest;
 let n = 0;
 
+// Archived posts keep their IDs and query strings. Other authors keep their own links.
+{
+  const { currentGloamLink, currentGloamText, X_URL } = await import("../src/lib/gloamX");
+  const { WRITING_CONTEST } = await import("../src/lib/writingContest");
+  assert.equal(X_URL, "https://x.com/gloam01");
+  assert.equal(CONTEST.announcementUrl, X_URL + "/status/2119693757138317348");
+  assert.equal(WRITING_CONTEST.announcementUrl, X_URL + "/status/2123787797555249268");
+  assert.equal(currentGloamLink("https://x.com/GloamTrade"), X_URL);
+  assert.equal(currentGloamLink("https://twitter.com/gloamtrade/status/12?s=20"), X_URL + "/status/12?s=20");
+  for (const href of ["https://x.com/gloamtrader", "https://example.org/x.com/gloamtrade", "https://t.me/gloamtrade"]) {
+    assert.equal(currentGloamLink(href), href);
+  }
+  assert.equal(currentGloamText("GloamTrade at @GloamTrade"), "Gloam at @gloam01");
+  assert.equal(currentGloamText("@gloamtrade/sdk and @gloamtrader"), "@gloamtrade/sdk and @gloamtrader");
+  n += 10;
+}
+
 const GOOD = {
   name: "Ada Lovelace",
   handle: "@Ada_L",

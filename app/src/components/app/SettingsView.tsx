@@ -1,5 +1,6 @@
 "use client";
 
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useDisconnect } from "wagmi";
 import { walletParamsForChain } from "@/lib/chain";
@@ -928,8 +929,8 @@ export function SettingsView() {
             Write to us
           </a>
         </Row>
-        <Row label="X" hint="Updates and releases from @gloamtrade.">
-          <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className="btn btn-quiet btn-sm h-10">
+        <Row label="X" hint={`Updates and releases from ${X_HANDLE}.`}>
+          <a href={X_URL} target="_blank" rel="noreferrer" className="btn btn-quiet btn-sm h-10">
             Follow
           </a>
         </Row>

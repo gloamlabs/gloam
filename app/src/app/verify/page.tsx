@@ -619,12 +619,6 @@ export default function VerifyPage() {
                   </a>
                 </li>
                 <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3">
-                  <span className="text-mute">Direct message</span>
-                  <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-1 text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground">
-                    @gloamtrade on X <ArrowUpRight />
-                  </a>
-                </li>
-                <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3">
                   <span className="text-mute">Policy</span>
                   <a href={`${GITHUB}/blob/main/SECURITY.md#reporting-a-vulnerability`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-1 text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground">
                     SECURITY.md <ArrowUpRight />

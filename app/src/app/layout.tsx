@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@/components/Analytics";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
@@ -59,8 +60,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@gloamtrade",
-    creator: "@gloamtrade",
+    site: X_HANDLE,
+    creator: X_HANDLE,
   },
   robots: { index: true, follow: true },
 };

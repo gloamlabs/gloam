@@ -8,6 +8,7 @@
  * Next.js refuses extra exports from a page file, and the route needs the
  * close time too.)
  */
+import { GLOAM_X, X_URL } from "./gloamX";
 import { normalizeEmail } from "./updatesEmail";
 
 export const CONTEST = {
@@ -18,14 +19,14 @@ export const CONTEST = {
   opensAt: "2026-11-09T00:00:00Z",
   /** The last moment an entry is taken (UTC). After it the form is closed. */
   closesAt: "2026-11-16T23:00:00Z",
-  /** Winners are announced on @gloamtrade by this day (UTC). */
+  /** Winners are announced on X by this day (UTC). */
   winnersBy: "2026-11-19T00:00:00Z",
   /** Video length, in minutes. */
   minMinutes: 1,
   maxMinutes: 3,
-  account: "gloamtrade",
-  /** The contest post on X that entries quote. Until it is set, the page points at @gloamtrade. */
-  announcementUrl: "https://x.com/gloamtrade/status/2119693757138317348" as string | null,
+  account: GLOAM_X,
+  /** The contest post on X that entries quote. Until it is set, the page links to Gloam’s X profile. */
+  announcementUrl: `${X_URL}/status/2119693757138317348` as string | null,
   /** The Creators topic in the Telegram community, for questions and drafts. */
   telegramUrl: "https://t.me/gloamhq/28002",
 } as const;

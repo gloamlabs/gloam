@@ -1,5 +1,6 @@
 "use client";
 
+import { X_URL } from "@/lib/gloamX";
 import { IntentLink } from "@/components/IntentLink";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -681,7 +682,7 @@ export function AppShell({
               <a href="https://t.me/gloamhq" target="_blank" rel="noreferrer" className={FOOT_LINK}>
                 Telegram
               </a>
-              <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className={FOOT_LINK}>
+              <a href={X_URL} target="_blank" rel="noreferrer" className={FOOT_LINK}>
                 X
               </a>
             </div>

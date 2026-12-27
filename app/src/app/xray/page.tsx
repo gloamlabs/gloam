@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
@@ -8,7 +9,7 @@ export const metadata: Metadata = {
   description: "Your wallet is a public receipt. Paste any address and see everything anyone can read about it.",
   alternates: { canonical: "/xray" },
   openGraph: { title: "Your wallet is a public receipt.", url: "/xray", siteName: "Gloam", type: "website" },
-  twitter: { card: "summary_large_image", title: "Your wallet is a public receipt.", site: "@gloamtrade" },
+  twitter: { card: "summary_large_image", title: "Your wallet is a public receipt.", site: X_HANDLE },
 };
 
 export default function XrayPage() {

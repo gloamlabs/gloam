@@ -478,12 +478,6 @@ export default function SecurityPage() {
               </a>
             </li>
             <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3">
-              <span className="text-mute">Direct message</span>
-              <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className={rowLink}>
-                @gloamtrade on X
-              </a>
-            </li>
-            <li className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3">
               <span className="text-mute">Policy</span>
               <a
                 href={`${REPO}/blob/main/SECURITY.md#reporting-a-vulnerability`}

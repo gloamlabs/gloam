@@ -1,3 +1,4 @@
+import { X_URL } from "@/lib/gloamX";
 import Image from "next/image";
 import Link from "next/link";
 import { AppLink } from "./AppLink";
@@ -117,7 +118,7 @@ export function Footer() {
               <FooterUpdates />
               <div className="-ml-2.5 mt-6 flex items-center gap-1">
                 <a
-                  href="https://x.com/gloamtrade"
+                  href={X_URL}
                   target="_blank"
                   rel="noreferrer"
                   aria-label="Gloam on X"
