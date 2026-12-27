@@ -193,6 +193,7 @@ function Approval({ state, why, people, onEnd }: { state: ApprovalState; /** Why
         <View style={stack ? { gap: 10 } : { flexDirection: 'row', gap: 10 }}>
           <PasteButton
             look="button"
+            flex={!stack}
             label="Paste answer"
             onText={(t) =>
               void act(async () => {

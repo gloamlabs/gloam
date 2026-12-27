@@ -12,6 +12,7 @@ export type IconName =
   | 'copy'
   | 'paste'
   | 'share'
+  | 'upload'
   | 'scan'
   | 'link'
   | 'check'
@@ -51,6 +52,7 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
       {name === 'external' && <Path d="M14 4h6v6M20 4 10 14M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4" {...s} />}
       {name === 'up' && <Path d="M7 17 17 7M9 7h8v8" {...s} />}
       {name === 'down' && <Path d="M17 7 7 17M15 17H7V9" {...s} />}
+      {name === 'upload' && <Path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M5 19.5h14" {...s} />}
       {name === 'plus' && <Path d="M12 5v14M5 12h14" {...s} />}
       {name === 'close' && <Path d="M6 6l12 12M18 6 6 18" {...s} />}
       {name === 'back' && <Path d="M15 5l-7 7 7 7" {...s} />}

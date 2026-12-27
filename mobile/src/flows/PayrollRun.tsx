@@ -5,7 +5,7 @@
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Share, TextInput, View } from 'react-native';
 
 import { useAuth } from '@/auth/Auth';
@@ -15,14 +15,15 @@ import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import { Lead } from '@/components/Lead';
 import { PasteButton } from '@/components/PasteButton';
-import { PayList } from '@/components/PayList';
+import { amountIn, PayList } from '@/components/PayList';
+import { Waiting } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { BIO_NAME } from '@/data/platform';
 import { whenOf } from '@/flows/PayrollApprovers';
-import { openPage } from '@/links/page';
-import { MONEY_NETWORKS } from '@/money/config';
+import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
+import { clientFor } from '@/money/deposit';
 import { approvalLinkKind, approvalMessage, cleanReason, readRequest, REASON_MAX, replyLink, shortAddr, signDecision, type RunApproval } from '@/money/payrollApproval';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -84,6 +85,35 @@ export function ApproveEntry({ onLink, onBack, onClose }: { onLink: (text: strin
   );
 }
 
+type Coin = { symbol: string; decimals: number; /** Worth a dollar each, so it is shown as one. */ dollar: boolean };
+const coinAbi = [
+  { type: 'function', name: 'symbol', stateMutability: 'view', inputs: [], outputs: [{ type: 'string' }] },
+  { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
+] as const;
+
+/** What a payday is paid in: a coin the app lists, else what the coin says of itself. Undefined while it is read, null when it can't be. */
+function useCoin(net: MoneyNetwork | undefined, asset: string | undefined): Coin | null | undefined {
+  const same = (t: { address: string }) => t.address.toLowerCase() === asset?.toLowerCase();
+  const dollar = net?.stables.find(same);
+  const known = dollar ?? net?.priced.find(same);
+  const [read, setRead] = useState<Coin | null | undefined>(undefined);
+  const ask = Boolean(net && asset && !known);
+  useEffect(() => {
+    if (!ask || !net) return;
+    let live = true;
+    const client = clientFor(net);
+    const address = asset as `0x${string}`;
+    Promise.all([client.readContract({ address, abi: coinAbi, functionName: 'symbol' }), client.readContract({ address, abi: coinAbi, functionName: 'decimals' })]).then(
+      ([symbol, decimals]) => live && setRead({ symbol: symbol.replace(/[^\x21-\x7e]/g, '').slice(0, 12) || 'coins', decimals, dollar: false }),
+      () => live && setRead(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ask, net, asset]);
+  return known ? { symbol: known.symbol, decimals: known.decimals, dollar: Boolean(dollar) } : read;
+}
+
 export function PayrollApprove({ link, onClose, onBack }: { link: string; onClose: () => void; onBack?: () => void }) {
   const p = usePalette();
   const { address, signMessage } = useAuth();
@@ -95,23 +125,29 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
   const [turn, setTurn] = useState(0);
   const [problem, setProblem] = useState<string | null>(null);
   const [answer, setAnswer] = useState<RunApproval | null>(null);
+  const run = read.ok ? read.request.run : null;
+  const net = MONEY_NETWORKS.find((n) => n.chainId === run?.chainId);
+  const token = useCoin(net, run?.asset);
 
-  if (!read.ok) return <FlatPage stepKey="approve-bad" title="This link can’t be read" sub={read.message} onClose={onClose} />;
-  const { run } = read.request;
-  const net = MONEY_NETWORKS.find((n) => n.chainId === run.chainId);
-  const token = net?.stables.find((t) => t.address.toLowerCase() === run.asset.toLowerCase());
-  const known = net && token && net.pool.toLowerCase() === run.vault.toLowerCase();
-  if (!known) {
+  if (!read.ok || !run) return <FlatPage stepKey="approve-bad" title="This link can’t be read" sub={read.ok ? '' : read.message} onClose={onClose} />;
+  if (net && token === undefined) {
+    return (
+      <Tray page title="Approve a payday" stepKey="approve-wait" onClose={onClose}>
+        <Waiting label="Reading the coin it is paid in" />
+      </Tray>
+    );
+  }
+  if (!net || !token) {
     return (
       <FlatPage
-        stepKey="approve-web"
-        title="Open this one on gloam.trade"
-        sub="It is paid from a vault or in a coin this app doesn’t show."
+        stepKey="approve-unknown"
+        title="This payday can’t be shown"
+        sub={net ? `The coin it is paid in couldn’t be read on ${net.name}. Try the link again in a moment.` : 'It is on a network this app doesn’t have. Don’t approve what you can’t see: ask them to pay it from another one.'}
         onClose={onClose}
-        footer={<Button label="Open it there" large external onPress={() => void openPage(link)} />}
       />
     );
   }
+  const strange = net.pool.toLowerCase() !== run.vault.toLowerCase();
   if (address?.toLowerCase() === run.payer.toLowerCase()) return <FlatPage stepKey="approve-self" title="You are the one paying this" sub="Send the link to whoever approves your paydays. The wallet that pays can’t approve it." onClose={onClose} />;
 
   const worth = (wei: string) => Number(BigInt(wei)) / 10 ** token.decimals;
@@ -213,6 +249,7 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
       {read.lines ? (
         <PayList
           title={title}
+          unit={token.dollar ? undefined : token.symbol}
           team={read.lines.map((l, i) => ({ id: `${i}`, name: l.name || 'No name', job: [l.payName ? `@${l.payName}` : l.kind === 'link' ? 'Paid with a link' : 'Gloam address', l.note].filter(Boolean).join(', '), pay: worth(l.amount) }))}
         />
       ) : (
@@ -221,7 +258,13 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
             {title}
           </T>
           <View style={{ height: 54, justifyContent: 'center', marginTop: 4, marginLeft: -2 }}>
-            <Amount value={worth(run.total)} size={42} />
+            {token.dollar ? (
+              <Amount value={worth(run.total)} size={42} />
+            ) : (
+              <T size={42} weight="medium" tight numberOfLines={1} adjustsFontSizeToFit>
+                {`${amountIn(worth(run.total))} ${token.symbol}`}
+              </T>
+            )}
           </View>
           <T size={14} tone="soft" style={{ marginTop: 4 }}>
             You see the total, not each payment. Ask them for the list if you want to check it.
@@ -231,6 +274,7 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
       <View style={{ marginTop: 14 }}>
         <Address first label="Paid by" value={run.payer} />
         <Fact label="From" value={`${token.symbol} on ${net.name}`} />
+        {strange ? <Address label="A vault this app doesn’t use" value={run.vault} /> : null}
         {address ? <Address label="You sign as" value={address} /> : null}
       </View>
       <T size={13} tone="soft" style={{ marginTop: 12 }}>

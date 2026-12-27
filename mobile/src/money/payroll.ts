@@ -33,8 +33,10 @@ import { planMultiNotePayment } from './prover/multiNote.generated';
 import { SpendRefused, classifyRecipient, needsSecuring, planLink, planSend, resolvePayee, show, type SpendDeps, type SpendEngine } from './spend';
 import { randomBytes, type PhoneNote } from './vault/seal';
 
-/** One at a time and a proof each: past this a phone is the wrong place to do it. */
-export const PAYROLL_MAX = 50;
+/** As many as a payday on the web. One at a time and a proof each, so a long one takes a while; it carries on where it stopped. */
+export const PAYROLL_MAX = 200;
+/** Names looked up at once: a long list would otherwise be a long wait. */
+const AT_ONCE = 6;
 
 const hex = (bytes: number) => Array.from(randomBytes(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 export const newPersonId = () => hex(8);
@@ -112,13 +114,14 @@ export function payOrder(rows: { id: string; amountWei: bigint; link: boolean }[
 /** The Gloam address each person is paid at, by person id. Throws with their name when one can't be paid. */
 export async function resolvePeople(people: PayrollPerson[], read: ReadName = lookupName): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  for (const p of people) {
-    const r = classifyRecipient(p.to);
-    if (r.kind === 'empty') continue;
-    try {
-      out.set(p.id, (await resolvePayee(r, read)).tag);
-    } catch (e) {
-      throw new SpendRefused(`${p.name}: ${e instanceof Error ? e.message : 'could not be checked'}`);
+  const asked = people.map((p) => ({ p, r: classifyRecipient(p.to) })).filter((x) => x.r.kind !== 'empty');
+  for (let i = 0; i < asked.length; i += AT_ONCE) {
+    const batch = asked.slice(i, i + AT_ONCE);
+    const got = await Promise.allSettled(batch.map(({ r }) => resolvePayee(r, read)));
+    // The first that can't be paid, in the order of the list.
+    for (const [j, g] of got.entries()) {
+      if (g.status === 'rejected') throw new SpendRefused(`${batch[j].p.name}: ${g.reason instanceof Error ? g.reason.message : 'could not be checked'}`);
+      out.set(batch[j].p.id, g.value.tag);
     }
   }
   return out;
@@ -127,7 +130,7 @@ export async function resolvePeople(people: PayrollPerson[], read: ReadName = lo
 /** A payday as approved: everyone in it, what they get and where. Nothing is made or sent. */
 export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, string>; net: MoneyNetwork; token: MoneyToken; notes: PhoneNote[]; now?: number }): Payroll {
   if (!p.people.length) throw new SpendRefused('Add someone to pay first.');
-  if (p.people.length > PAYROLL_MAX) throw new SpendRefused(`Up to ${PAYROLL_MAX} people can be paid from the phone. gloam.trade takes more.`);
+  if (p.people.length > PAYROLL_MAX) throw new SpendRefused(`A payday takes up to ${PAYROLL_MAX} people.`);
   const rows = p.people.map((x): PayrollRow => {
     const wrong = personProblem(x);
     const wei = weiOf(x.amount, p.token.decimals);

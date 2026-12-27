@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { FlatPage } from '@/components/EndPage';
@@ -15,9 +15,9 @@ import { networkNamed } from '@/data/networks';
 import { dayLabel } from '@/data/time';
 import { howMany, PaydayPage, PaydayReview, paidTo } from '@/flows/Payday';
 import { PayrollApprovers } from '@/flows/PayrollApprovers';
+import { PayrollFilePage } from '@/flows/PayrollFile';
 import { PayrollPersonPage } from '@/flows/PayrollPerson';
 import { ApproveEntry, PayrollApprove } from '@/flows/PayrollRun';
-import { openPage } from '@/links/page';
 import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
 import { PAYROLL_MAX } from '@/money/payroll';
@@ -34,13 +34,14 @@ export const SAMPLE_TEAM: Payee[] = [
   { face: avatars.kris, name: 'Kris', job: 'Support', pay: 900 },
   { face: avatars.romeo, name: 'Romeo', job: 'Growth', pay: 1100 },
 ];
-const web = () => void openPage('https://www.gloam.trade/app/payroll');
 
-type Step = 'home' | 'person' | 'from' | 'review' | 'past' | 'approvers' | 'approve';
+type Step = 'home' | 'person' | 'file' | 'from' | 'review' | 'past' | 'approvers' | 'approve';
 
 /** Payroll: the team, and paying all of them privately with one slide. */
 export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boolean; /** An approver's answer the app was opened with. */ answer?: string; onClose: () => void; /** Adds money. */ onAdd?: () => void }) {
   const p = usePalette();
+  // Very large text: one button above the other.
+  const stack = useWindowDimensions().fontScale >= 1.3;
   const api = usePayroll();
   const { holdings, readAt } = useMoney();
   const [step, setStep] = useState<Step>('home');
@@ -155,6 +156,8 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
     );
   }
 
+  if (step === 'file') return <PayrollFilePage team={team.people} onSave={(people) => void save({ ...team, people })} onBack={() => setStep('home')} onClose={onClose} />;
+
   if (step === 'from') {
     return (
       <Tray page title="Pay from" stepKey="pay-from" onClose={onClose} onBack={() => setStep('home')}>
@@ -205,11 +208,18 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
               </T>
             ) : (
               <T size={13} tone="soft" style={{ textAlign: 'center' }}>
-                {api.on || MONEY_LIVE ? 'An example team.' : 'An example team. Payroll runs in the full app.'}
+                An example team.
               </T>
             )}
             {MONEY_LIVE ? <Button label="Approve someone else’s" kind="quiet" onPress={() => setStep('approve')} /> : null}
-            {api.on ? <Button label="Add your first person" large off={api.loading} onPress={add} /> : <Button label={MONEY_LIVE ? 'Your balance is still opening' : 'Open payroll'} large external={!MONEY_LIVE} off={MONEY_LIVE} onPress={web} />}
+            {api.on ? (
+              <View style={stack ? { gap: 10 } : { flexDirection: 'row', gap: 10 }}>
+                <Button label="Upload a file" kind="secondary" flex={!stack} off={api.loading} onPress={() => setStep('file')} />
+                <Button label="Add a person" flex={!stack} off={api.loading} onPress={add} />
+              </View>
+            ) : (
+              <Button label={MONEY_LIVE ? 'Your balance is still opening' : 'Runs in the full app'} large off onPress={() => {}} />
+            )}
           </View>
         }>
         <PayList title="Friday, 4 people" team={SAMPLE_TEAM} sealed={sealed} note="One slide pays everyone, each with a private payment of their own." />
@@ -248,11 +258,11 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
         hint="Changes who they are or what they get"
       />
       {team.people.length < PAYROLL_MAX ? <Pick first picture={<PickIcon name="plus" size={40} on={p.surface} />} title="Add a person" spoken="Add a person" onPress={add} right={<View />} /> : null}
+      <Pick picture={<PickIcon name="upload" size={40} on={p.surface} />} title="Upload a file" spoken="Upload a file" onPress={() => setStep('file')} right={<View />} />
       <View style={{ marginTop: 10 }}>
         {from ? <Fact label="Pay from" value={`${from.symbol} on ${from.network}`} onPress={pots.length ? () => setStep('from') : undefined} /> : null}
         <Fact label="Second approval" value={api.approvers.now.length === 0 ? 'Off' : api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : howMany(api.approvers.now.length)} hint="Someone else signs each payday first" onPress={() => setStep('approvers')} />
         <Fact label="Approve someone else’s" value="Paste" hint="Opens where you paste the link they sent" onPress={() => setStep('approve')} />
-        <Fact label="From a spreadsheet" value="On gloam.trade" onPress={web} />
       </View>
       {before.length ? (
         <View style={{ marginTop: 26, paddingBottom: 12 }}>

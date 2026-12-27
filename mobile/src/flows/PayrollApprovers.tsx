@@ -127,7 +127,7 @@ export function PayrollApprovers({ onBack, onClose }: { onBack: () => void; onCl
         )}
       </View>
       <T size={13} tone="soft" style={{ marginTop: 14 }}>
-        This phone keeps the rule. It isn’t a lock on the money, and gloam.trade keeps a list of its own.
+        This phone keeps the rule. It isn’t a lock on the money itself.
       </T>
     </Tray>
   );

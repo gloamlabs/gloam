@@ -15,6 +15,10 @@ import { ease, MARGIN, usePalette } from '@/theme';
 export type Payee = { id?: string; /** A picture. Without one, their letter. */ face?: number; name: string; job: string; pay: number };
 
 const ROW = 64;
+/** Past this the glass goes on saying the same thing, and a very tall one is more than a phone will draw. */
+const GLASS_ROWS = 10;
+/** A longer list opens on its first ten, so what is under it stays in reach. */
+const FOLD = 12;
 const VIEWS = [
   { value: 'you', label: 'You see' },
   { value: 'others', label: 'Others see' },
@@ -24,6 +28,9 @@ export const dollars = (v: number) => {
   const { whole, cents } = usd(v);
   return `$${whole}.${cents}`;
 };
+
+/** An amount in a coin of its own, to as many places as it needs. */
+export const amountIn = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 
 /** Their picture, their name and one thing about them. A button only where pressing it does something. */
 function Who({ x, sub, pay, onPress, hint }: { x: Payee; sub: string; pay: string | null; onPress?: (x: Payee) => void; hint?: string }) {
@@ -63,6 +70,7 @@ export function PayList({
   note,
   sub,
   right,
+  unit,
   total: said,
   under,
   sealed,
@@ -78,6 +86,8 @@ export function PayList({
   sub?: (x: Payee) => string;
   /** In place of a person's pay. */
   right?: (x: Payee) => ReactNode;
+  /** The coin, when it isn't a dollar: amounts are then in it, without the $. */
+  unit?: string;
   /** In place of everyone's pay added up. */
   total?: number;
   /** Between the total and the names. */
@@ -92,6 +102,11 @@ export function PayList({
   const width = useWindowDimensions().width - MARGIN * 2;
   const [view, setView] = useState<'you' | 'others'>(sealed ? 'others' : 'you');
   const mine = view === 'you';
+  const glass = Math.min(team.length, GLASS_ROWS);
+  const [open, setOpen] = useState(false);
+  const folded = !open && team.length > FOLD;
+  const shown = folded ? team.slice(0, 10) : team;
+  const pays = (v: number) => (unit ? `${amountIn(v)} ${unit}` : dollars(v));
   const total = said ?? team.reduce((t, x) => t + x.pay, 0);
   return (
     <View style={{ paddingTop: 18 }}>
@@ -99,7 +114,11 @@ export function PayList({
         {title}
       </T>
       <View style={{ height: 54, justifyContent: 'center', marginTop: 4, marginLeft: mine ? -2 : 0 }}>
-        {mine ? (
+        {mine && unit ? (
+          <T size={42} weight="medium" tight numberOfLines={1} adjustsFontSizeToFit>
+            {pays(total)}
+          </T>
+        ) : mine ? (
           <Amount value={total} size={42} />
         ) : (
           <Animated.View entering={FadeIn.duration(260)}>
@@ -113,14 +132,14 @@ export function PayList({
       <View style={{ marginTop: 6 }}>
         <WordTabs options={VIEWS} value={view} onChange={setView} />
       </View>
-      <View style={{ marginTop: 8, height: ROW * team.length }}>
+      <View style={{ marginTop: 8, height: ROW * (mine ? shown.length : glass) }}>
         {mine ? (
-          team.map((x, i) => (
+          shown.map((x, i) => (
             <Animated.View key={x.id ?? x.name} entering={FadeInDown.delay(Math.min(i, 10) * 40).duration(260).easing(ease)} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-              <Who x={x} sub={sub?.(x) ?? x.job} pay={right?.(x) ? null : dollars(x.pay)} onPress={can && !can(x) ? undefined : onPress} hint={hint} />
+              <Who x={x} sub={sub?.(x) ?? x.job} pay={right?.(x) ? null : pays(x.pay)} onPress={can && !can(x) ? undefined : onPress} hint={hint} />
               {right?.(x) ?? (
                 <T size={15} weight="medium" accessible={false} importantForAccessibility="no">
-                  {dollars(x.pay)}
+                  {pays(x.pay)}
                 </T>
               )}
             </Animated.View>
@@ -128,16 +147,23 @@ export function PayList({
         ) : (
           <RibGlass
             width={width}
-            height={ROW * team.length}
+            height={ROW * glass}
             size={22}
             delay={0}
-            shapes={team.flatMap((_, i) => [
+            shapes={team.slice(0, glass).flatMap((_, i) => [
               { text: '000000', x: 14, y: ROW * i + ROW / 2 + 8 },
               { text: '$0,000', x: 'end' as const, y: ROW * i + ROW / 2 + 8 },
             ])}
           />
         )}
       </View>
+      {mine && folded ? (
+        <Press haptic="select" onPress={() => setOpen(true)} accessibilityLabel={`Show all ${team.length} people`} style={{ minHeight: 48, justifyContent: 'center' }}>
+          <T size={15} weight="medium">
+            {`Show all ${team.length}`}
+          </T>
+        </Press>
+      ) : null}
       {mine && !note ? null : (
         <T size={13} tone="soft" style={{ marginTop: 14 }}>
           {mine ? note : 'No names, no amounts, and nothing that says who paid.'}
