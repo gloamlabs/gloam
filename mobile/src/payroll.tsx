@@ -73,6 +73,9 @@ export type PayrollApi = {
   /** Takes the answer they sent back. */
   takeAnswer: (text: string) => Promise<{ ok: boolean; message: string }>;
   open: (id: string) => Promise<Payroll | null>;
+  /** How the file for the books was set last time, and where a change is kept (money/payrollBooks). */
+  books: string | null;
+  saveBooks: (next: (raw: string | null) => string) => Promise<void>;
   /** The claim link one person was paid with, and whether it was used. Null until it is known here. */
   link: (row: PayrollRow) => Promise<{ url: string; state: SentLinkState } | null>;
 };
@@ -81,12 +84,12 @@ const no = () => Promise.reject(new Error('Your private balance is still opening
 const OFF: PayrollApi = {
   on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, running: false, stopping: false,
   saveTeam: no, startOver: no, cover: no, check: no, start: no, carryOn: () => {}, stop: () => {}, leave: no, open: async () => null, link: async () => null,
-  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no,
+  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no,
 };
 export const PayrollCtx = createContext<PayrollApi>(OFF);
 export const usePayroll = () => useContext(PayrollCtx);
 
-type Loaded = { account: string; team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; current: Payroll | null; problem: string | null; gone: boolean };
+type Loaded = { account: string; team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null; current: Payroll | null; problem: string | null; gone: boolean };
 const AWAKE = 'gloam-payday';
 /** A smart wallet's signature (a Safe, say), checked on the payday's own network. */
 const contractCheck: ContractCheck = async ({ typed, text, signature, signer, chainId }) => {
@@ -165,14 +168,14 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     let live = true;
     (async () => {
       const current = await at.book.current();
-      const { team, heads, policy } = await at.book.read();
+      const { team, heads, policy, books } = await at.book.read();
       if (!live) return;
-      setKept({ account, team, heads, policy, current, problem: null, gone: false });
+      setKept({ account, team, heads, policy, books, current, problem: null, gone: false });
       // Someone paid whose message didn't get through: sent now, quietly. It moves no money.
       const owed = (await at.runs.list()).find((r) => r.payroll && !r.settled && !r.cancelled && heads.some((h) => h.id === r.payroll!.id && finished(h.status)));
       if (live && owed?.payroll && !going.current) await runPayroll(owed.payroll.id, { ...at.deps, book: at.book, runs: at.runs, notes: () => at.notes() }).catch(() => undefined);
     })().catch((e: unknown) => {
-      if (live) setKept({ account, team: NO_TEAM, heads: [], policy: null, current: null, problem: say(e), gone: e instanceof PayrollGone });
+      if (live) setKept({ account, team: NO_TEAM, heads: [], policy: null, books: null, current: null, problem: say(e), gone: e instanceof PayrollGone });
     });
     return () => {
       live = false;
@@ -219,7 +222,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     const running = busy === account;
     const again = async () => {
       const f = await port.book.read();
-      patch(account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy, problem: null, gone: false }));
+      patch(account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy, books: f.books, problem: null, gone: false }));
     };
     const rule = mine?.policy ?? null;
     const inForce = approversNow(rule, clock);
@@ -290,6 +293,12 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         port.refresh();
       },
       open: (id) => port.book.get(id),
+      books: mine?.books ?? null,
+      saveBooks: async (next) => {
+        await port.book.saveBooks(next);
+        const f = await port.book.read();
+        patch(account, (k) => ({ ...k, books: f.books }));
+      },
       approvers: { now: inForce, next: approversNext(rule, clock), changesAt: rule?.pending && clock < rule.pending.at ? rule.pending.at : null },
       addApprover: async (typed) => {
         const got = parseApproverInput(typed);

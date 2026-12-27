@@ -28,7 +28,7 @@ import { lookupName, nameFromPayInput, type NameRecord } from './names';
 import { endSavedPayment, newRunId, planPrivateSend, resumeSavedPayment, savePayrollPayment, sentId } from './multiSend';
 import { approversNow, checkRunApproval, newSalt, type ApprovalCheck, type ApprovalLine, type ApprovalPolicy, type ContractCheck, type RunShape } from './payrollApproval';
 import { unfinished, type PaymentRun, type PaymentRunStore } from './paymentRuns';
-import { finished, type Payroll, type PayrollBook, type PayrollPerson, type PayrollRow } from './payrollBook';
+import { finished, paydayTitle, type Payroll, type PayrollBook, type PayrollPerson, type PayrollRow } from './payrollBook';
 import { planMultiNotePayment } from './prover/multiNote.generated';
 import { SpendRefused, classifyRecipient, needsSecuring, planLink, planSend, resolvePayee, show, type SpendDeps, type SpendEngine } from './spend';
 import { randomBytes, type PhoneNote } from './vault/seal';
@@ -167,11 +167,9 @@ export function runShape(p: Payroll, payer: string): RunShape {
   };
 }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** Asks for an approval of this payday, or a fresh one: with a new salt, no earlier answer counts for it. */
 export function askApproval(p: Payroll, now = Date.now()): Payroll {
-  const d = new Date(p.createdAt);
-  return { ...p, why: undefined, approval: { title: `Payday, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`, salt: newSalt(), askedAt: now } };
+  return { ...p, why: undefined, approval: { title: paydayTitle(p.createdAt), salt: newSalt(), askedAt: now } };
 }
 
 /** Whether this payday may pay now. Null: nobody has to approve it. */

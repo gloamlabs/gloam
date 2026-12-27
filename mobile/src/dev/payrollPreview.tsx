@@ -59,6 +59,7 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
   const [stopping, setStopping] = useState(false);
   const [gone, setGone] = useState(look === 'pay-gone');
   const stop = useRef(false);
+  const [books, setBooks] = useState<string | null>(null);
   const [old] = useState(() => payday(PEOPLE, ['paid', 'paid', 'paid', 'paid'], 'done', Date.now() - 9 * 24 * 60 * 60_000));
   const play = async (from: Payroll) => {
     let p: Payroll = { ...from, status: 'running', why: undefined };
@@ -84,6 +85,8 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     on: true, loading: false, gone, problem: null, team, heads: look === 'pay-empty' ? [] : [headOf(old)], current, now, running, stopping,
     saveTeam: async (t) => setTeam(t),
     startOver: async () => { setGone(false); setTeam(NO_TEAM); },
+    books,
+    saveBooks: async (next) => setBooks(next),
     cover: async () => (look === 'pay-short' ? { ok: false, short: 1240 } : { ok: true }),
     check: async (people) => { await wait(900); return new Map(people.map((x) => [x.id, x.to])); },
     start: async (people) => {

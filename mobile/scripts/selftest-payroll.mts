@@ -694,7 +694,7 @@ await test('what is stored says nothing without its key, and a lost key is never
   await assert.rejects(x.open().book.read(), PayrollGone);
   await assert.rejects(x.open().book.saveTeam({ people: [] }), PayrollGone);
   await x.open().book.startOver();
-  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [], policy: null });
+  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [], policy: null, books: null });
   await x.open().book.saveTeam({ people: [TEAM[0]] });
   assert.equal((await x.open().book.read()).team.people.length, 1);
   await x.open().book.startOver();

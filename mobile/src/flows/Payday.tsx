@@ -17,8 +17,9 @@ import { dayLabel } from '@/data/time';
 import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
 import { approverLabel } from '@/money/payrollApproval';
-import { finished, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
+import { finished, wentOut, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
 import type { SentLinkState } from '@/money/spend';
+import { BooksPage } from '@/flows/BooksPage';
 import { whenOf } from '@/flows/PayrollApprovers';
 import { usePayroll, type ApprovalState } from '@/payroll';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -221,6 +222,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
   const running = live && api.running;
   const over = finished(p.status);
   const [asking, setAsking] = useState<null | 'rest' | PayrollRow>(null);
+  const [books, setBooks] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [links, setLinks] = useState<Map<string, { url: string; state: SentLinkState }>>(new Map());
@@ -288,11 +290,6 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       </Press>
     );
   };
-  const list = () => {
-    const cell = (v: string) => `"${(/^[=+\-@]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
-    const lines = p.rows.filter((r) => r.state === 'paid').map((r) => [r.name, r.to || 'Claim link', valueOf(r.amountWei, p.decimals).toFixed(2), p.symbol, net?.name ?? '', new Date(r.paidAt ?? p.createdAt).toISOString().slice(0, 10)].map(cell).join(','));
-    return ['Name,Paid to,Amount,Coin,Network,Date', ...lines].join('\n');
-  };
   const leave = async (who: 'rest' | PayrollRow) => {
     setWorking(true);
     setProblem(null);
@@ -324,6 +321,8 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       />
     );
   }
+
+  if (books) return <BooksPage payday={p} sealed={sealed} onBack={() => setBooks(false)} onClose={onDone} />;
 
   // Someone has to approve what is left of it, so the page is about that until they have.
   const held = live && !running && !over ? api.approval : null;
@@ -369,7 +368,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       }>
       <PayList
         title={title}
-        total={counted.reduce((s, r) => s + valueOf(r.amountWei, p.decimals), 0)}
+        total={over ? valueOf(p.rows.reduce((s, r) => s + wentOut(r), 0n).toString(), p.decimals) : counted.reduce((s, r) => s + valueOf(r.amountWei, p.decimals), 0)}
         team={shown}
         sealed={sealed}
         sub={status}
@@ -391,7 +390,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       {over ? (
         <View style={{ marginTop: 10 }}>
           <Fact label="From" value={`${p.symbol} on ${net?.name ?? 'another network'}`} />
-          {paid ? <Fact label="For your accountant" value="Share the list" onPress={() => void Share.share({ message: list() }).catch(() => {})} /> : null}
+          {p.rows.some((r) => wentOut(r) > 0n) ? <Fact label="For your books" value="Get the file" onPress={() => setBooks(true)} /> : null}
         </View>
       ) : null}
     </Tray>

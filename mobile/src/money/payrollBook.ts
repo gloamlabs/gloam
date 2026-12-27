@@ -79,10 +79,20 @@ export type Payroll = {
 export type PayrollHead = { id: string; createdAt: number; symbol: string; decimals: number; people: number; paid: number; totalWei: string; status: PayrollStatus };
 
 export const finished = (s: PayrollStatus) => s === 'done' || s === 'ended';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** What a payday is called wherever it needs a name. */
+export function paydayTitle(createdAt: number): string {
+  const d = new Date(createdAt);
+  return `Payday, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+/** What a person really got: all of it, or the part that had landed before they were left out. */
+export const wentOut = (r: Pick<PayrollRow, 'state' | 'amountWei' | 'doneWei'>): bigint => (r.state === 'paid' ? BigInt(r.amountWei) : r.state === 'left' ? BigInt(r.doneWei ?? '0') : 0n);
 export function headOf(p: Payroll): PayrollHead {
   const paid = p.rows.filter((r) => r.state === 'paid');
   const counted = p.status === 'ended' ? paid : p.rows.filter((r) => r.state !== 'left');
-  return { id: p.id, createdAt: p.createdAt, symbol: p.symbol, decimals: p.decimals, people: counted.length, paid: paid.length, totalWei: counted.reduce((s, r) => s + BigInt(r.amountWei), 0n).toString(), status: p.status };
+  // Over: what went out. Before that: what it comes to.
+  const total = finished(p.status) ? p.rows.reduce((s, r) => s + wentOut(r), 0n) : counted.reduce((s, r) => s + BigInt(r.amountWei), 0n);
+  return { id: p.id, createdAt: p.createdAt, symbol: p.symbol, decimals: p.decimals, people: counted.length, paid: paid.length, totalWei: total.toString(), status: p.status };
 }
 
 /** The saved list is there and its key is not (a phone restored from a copy). Nothing here can open it. */
@@ -95,7 +105,9 @@ export class PayrollGone extends Error {
 
 export type PayrollBook = {
   account: string;
-  read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null }>;
+  read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null }>;
+  /** How the file for the books was set last time (./payrollBooks), given as it is and kept as returned. */
+  saveBooks: (next: (raw: string | null) => string) => Promise<void>;
   /** Who has to approve a payday: at once from nobody, else after the wait (./payrollApproval changePolicy). `next` is given the rule as it is, and null leaves it so. */
   saveApprovers: (next: (policy: ApprovalPolicy | null) => readonly Approver[] | null, now?: number) => Promise<void>;
   saveTeam: (team: Team) => Promise<void>;
@@ -154,7 +166,7 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     bytes.set(ct, iv.length);
     await blobs.set(at, toB64(bytes));
   }
-  type Front = { v: 1; team: Team; heads: PayrollHead[]; policy?: ApprovalPolicy };
+  type Front = { v: 1; team: Team; heads: PayrollHead[]; policy?: ApprovalPolicy; books?: string };
   const front = async (): Promise<Front> => {
     const f = await open<Front>(slot);
     if (!f) return { v: 1, team: NO_TEAM, heads: [] };
@@ -167,7 +179,12 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     read: () =>
       serial(slot, async () => {
         const f = await front();
-        return { team: f.team, heads: f.heads, policy: f.policy ?? null };
+        return { team: f.team, heads: f.heads, policy: f.policy ?? null, books: f.books ?? null };
+      }),
+    saveBooks: (next) =>
+      serial(slot, async () => {
+        const f = await front();
+        await seal(slot, { ...f, books: next(f.books ?? null) });
       }),
     saveApprovers: (next, now = Date.now()) =>
       serial(slot, async () => {

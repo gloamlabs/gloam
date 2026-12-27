@@ -278,7 +278,7 @@ function Rows({ items, groups }: { items: MoveItem[]; groups: MoveGroup[] }) {
           <View key={it.id} style={{ paddingVertical: 10, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line, gap: 2 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
               <T size={14}>{token ? `${amount(BigInt(it.amountWei), token.decimals)} ${token.symbol} on ${net!.name}` : (net?.name ?? 'A note')}</T>
-              <T size={14} tone={it.status === 'failed' ? 'danger' : it.status === 'done' ? 'seal' : 'soft'}>
+              <T size={14} tone={it.status === 'failed' ? 'danger' : it.status === 'done' ? undefined : 'soft'}>
                 {LABEL[it.status]}
               </T>
             </View>
