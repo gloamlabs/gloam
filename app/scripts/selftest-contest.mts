@@ -58,7 +58,12 @@ let n = 0;
   }
   assert.equal(currentGloamText("GloamTrade at @GloamTrade"), "Gloam at @gloam01");
   assert.equal(currentGloamText("@gloamtrade/sdk and @gloamtrader"), "@gloamtrade/sdk and @gloamtrader");
-  n += 10;
+  assert.equal(currentGloamLink("http://github.com/gloamtrade/gloam"), "https://github.com/gloamlabs/gloam");
+  assert.equal(currentGloamLink("https://github.com/gloamtrade/glo…"), "https://github.com/gloamlabs/gloam");
+  assert.equal(currentGloamLink("https://x.com/@gloamtrade"), X_URL);
+  assert.equal(currentGloamLink("https://x.com/hashtag/gloamtrade"), "https://x.com/hashtag/Gloam");
+  assert.equal(currentGloamLink("https://github.com/gloamtrade/gloam\u2063"), "https://github.com/gloamlabs/gloam");
+  n += 15;
 }
 
 const GOOD = {
