@@ -25,13 +25,14 @@
  * The wallet goes nowhere but the network's own RPC; on BNB Chain, where old
  * logs come through gloam.trade's proxy, a read names only the vault.
  */
-import { createPublicClient, fallback, getAddress, http, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
+import { createPublicClient, getAddress, parseAbiItem, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem';
 
 import type { Coin, Move } from '@/data/mock';
 
 import { usdOf } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork } from './config';
 import { logClient, logParallel, RANGE_ERROR } from './logReads';
+import { nodesOf } from './nodes';
 import { addr, digits, vaultCopy, word, type VaultCopy } from './vaultCopy';
 
 const SHIELDED = parseAbiItem('event Shielded(bytes32 indexed commitment, address indexed asset, uint256 amount, uint256 leafIndex, address indexed from)');
@@ -117,7 +118,7 @@ async function logsIn(c: PublicClient, read: (from: bigint, to: bigint) => Promi
 }
 
 function clientFor(net: MoneyNetwork): PublicClient {
-  return createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 15_000, retryCount: 1 }))) }) as PublicClient;
+  return createPublicClient({ transport: nodesOf(net, { timeout: 15_000, retryCount: 1 }) }) as PublicClient;
 }
 
 async function firstBlock(c: PublicClient, net: MoneyNetwork, head: bigint, deploy: bigint): Promise<bigint> {

@@ -39,12 +39,13 @@ import { p256 } from '@noble/curves/nist.js';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
-import { createPublicClient, fallback, http, type Hex, type PublicClient } from 'viem';
+import { createPublicClient, type Hex, type PublicClient } from 'viem';
 
 import { blockClock } from './blockClock';
 import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } from './config';
 import { logClient, logParallel, RANGE_ERROR } from './logReads';
 import { b64urlDecode } from './names';
+import { nodesOf } from './nodes';
 import type { BackupIdentity } from './recovery';
 import { digits, vaultCopy, word } from './vaultCopy';
 import { asyncStorage, type BlobStore } from './vault/notes';
@@ -287,7 +288,7 @@ async function memoLogs(c: PublicClient, board: `0x${string}`, from: bigint, to:
 }
 
 function clientFor(net: MoneyNetwork): PublicClient {
-  return createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 15_000, retryCount: 1 }))) }) as PublicClient;
+  return createPublicClient({ transport: nodesOf(net, { timeout: 15_000, retryCount: 1 }) }) as PublicClient;
 }
 
 /** The first block to read: the network's lookback from the head, never before the board existed. */

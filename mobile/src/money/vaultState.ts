@@ -28,10 +28,11 @@
  * A read that fails throws. It never falls back to asking a node about a note, and
  * never answers "not spent" for want of an answer.
  */
-import { createPublicClient, fallback, http, parseAbi, parseEventLogs, toFunctionSelector, type Address, type Chain, type EIP1193RequestFn, type Hex, type Log, type PublicClient, type Transport } from 'viem';
+import { createPublicClient, parseAbi, parseEventLogs, toFunctionSelector, type Address, type Chain, type EIP1193RequestFn, type Hex, type Log, type PublicClient, type Transport } from 'viem';
 
 import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } from './config';
 import { readLogs } from './logReads';
+import { bundled, nodesOf } from './nodes';
 import { answerVaultAsks } from './prover/vaultAsk';
 import { ask } from './prover/run';
 import { asyncStorage, type BlobStore } from './vault/notes';
@@ -490,7 +491,7 @@ function receiptInterval(chainId: number) {
  */
 export function vaultClient(net: MoneyNetwork, opts: { timeout?: number; retryCount?: number; chain?: Chain } = {}): PublicClient {
   const { timeout = 15_000, retryCount = 1, chain } = opts;
-  const plain = createPublicClient({ ...(chain ? { chain } : {}), transport: guarded(net, fallback(net.rpc.map((u) => http(u, { timeout, retryCount })))) }) as PublicClient;
+  const plain = createPublicClient({ ...bundled(net, chain), transport: guarded(net, nodesOf(net, { timeout, retryCount })) }) as PublicClient;
   const landed = <R extends { blockNumber: bigint }>(r: R): R => {
     if (r.blockNumber > (landedAt.get(net.chainId) ?? 0n)) landedAt.set(net.chainId, r.blockNumber);
     return r;

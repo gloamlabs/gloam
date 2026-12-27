@@ -6,9 +6,10 @@
  * on chains that keep an even pace. A block's time never changes, so each grid
  * block is read once and kept.
  */
-import { createPublicClient, fallback, http, type PublicClient } from 'viem';
+import { createPublicClient, type PublicClient } from 'viem';
 
 import type { MoneyNetwork } from './config';
+import { nodesOf } from './nodes';
 import { asyncStorage, type BlobStore } from './vault/notes';
 
 /** At most this many grid blocks from the first payment board to the head (days apart). */
@@ -57,7 +58,7 @@ export async function blockClock(net: MoneyNetwork, head: bigint): Promise<(bloc
     let c = readers.get(url);
     if (!c) {
       // One request for the whole grid.
-      c = createPublicClient({ transport: fallback(net.rpc.map((u) => http(u, { timeout: 15_000, retryCount: 1, batch: { batchSize: 40, wait: 5 } }))) }) as PublicClient;
+      c = createPublicClient({ transport: nodesOf(net, { timeout: 15_000, retryCount: 1, batch: { batchSize: 40, wait: 5 } }) }) as PublicClient;
       readers.set(url, c);
     }
     const got = await Promise.allSettled(missing.map((blockNumber) => c.getBlock({ blockNumber })));

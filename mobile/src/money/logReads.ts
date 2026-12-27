@@ -58,9 +58,9 @@ export function logParallel(net: MoneyNetwork, usual: number): number {
   return net.oldLogs ? BATCHED : usual;
 }
 
-/** The node refusing a span as too wide or too big (the SDK's list, plus BNB Chain public nodes' "invalid parameters"). */
+/** The node refusing a span as too wide or too big (the SDK's list, plus BNB Chain public nodes' "invalid parameters"). "Rate limit exceeded" is not that: asking for less, twice, makes it worse. */
 export const RANGE_ERROR =
-  /invalid parameters|block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|limit exceeded|exceeds limit of \d+|logs matched by query/i;
+  /invalid parameters|block range|range (is )?too|exceeds? (the )?max|max(imum)? block|only \d+ are allowed|more than \d+ (results|logs)|too many (results|logs)|response size|query timeout|(?<!rate )limit exceeded|exceeds limit of \d+|logs matched by query/i;
 
 async function logsBetween(net: MoneyNetwork, c: PublicClient, address: Address, from: bigint, to: bigint, head: bigint, depth = 0): Promise<Log[]> {
   try {
