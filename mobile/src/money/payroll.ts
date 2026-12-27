@@ -128,7 +128,7 @@ export async function resolvePeople(people: PayrollPerson[], read: ReadName = lo
 }
 
 /** A payday as approved: everyone in it, what they get and where. Nothing is made or sent. */
-export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, string>; net: MoneyNetwork; token: MoneyToken; notes: PhoneNote[]; now?: number }): Payroll {
+export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, string>; net: MoneyNetwork; token: MoneyToken; notes: PhoneNote[]; now?: number; /** The day of the calendar it is for. */ covers?: string }): Payroll {
   if (!p.people.length) throw new SpendRefused('Add someone to pay first.');
   if (p.people.length > PAYROLL_MAX) throw new SpendRefused(`A payday takes up to ${PAYROLL_MAX} people.`);
   const rows = p.people.map((x): PayrollRow => {
@@ -145,7 +145,7 @@ export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, str
     if ('row' in plan) throw new SpendRefused(tooManyPieces(rows.find((r) => r.id === plan.row)!.name, p.token.symbol));
     throw new SpendRefused(`You are ${show(plan.shortWei, p.token)} short on ${p.net.name}.`);
   }
-  return { v: 1, id: hex(16), createdAt: p.now ?? Date.now(), chainId: p.net.chainId, pool: p.net.pool, asset: p.token.address, symbol: p.token.symbol, decimals: p.token.decimals, rows, order: plan.order, status: 'paused' };
+  return { v: 1, id: hex(16), createdAt: p.now ?? Date.now(), chainId: p.net.chainId, pool: p.net.pool, asset: p.token.address, symbol: p.token.symbol, decimals: p.token.decimals, rows, order: plan.order, status: 'paused', ...(p.covers ? { covers: p.covers } : {}) };
 }
 export const tooManyPieces = (name: string, symbol: string) => `Your ${symbol} is in too many small pieces to pay ${name} in one go. Send yourself a larger amount first, or lower theirs.`;
 

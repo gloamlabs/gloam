@@ -1,17 +1,22 @@
 /** Payroll with a made-up team and a payday that only pretends, for looking at the pages (app/dev-flows). Nothing here reaches a chain or the phone's storage. */
 import { useRef, useState } from 'react';
 
+import { PaydayDays } from '@/flows/PaydayDays';
 import { PayrollPage } from '@/flows/PayrollPage';
 import { MoneyPreview, useMoney } from '@/money/MoneyProvider';
 import type { Approver } from '@/money/payrollApproval';
+import { addDays, isoDay, withPaid, type PaydayCalendar } from '@/money/paydayCalendar';
 import { headOf, NO_TEAM, type Payroll, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { PeoplePreview } from '@/people';
 import { PayrollCtx, type ApprovalState, type PayrollApi } from '@/payroll';
 
-export type PayrollLook = 'pay-ask' | 'pay-yes' | 'pay-no' | 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone';
+export type PayrollLook = 'pay-ask' | 'pay-yes' | 'pay-no' | 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone' | 'pay-due' | 'pay-late' | 'pay-when';
 export const PAYROLL_LOOKS: { key: PayrollLook; label: string }[] = [
   { key: 'pay-empty', label: 'Payroll, nobody yet' },
   { key: 'pay-team', label: 'Payroll, a team' },
+  { key: 'pay-due', label: 'Payroll, payday is today' },
+  { key: 'pay-late', label: 'Payroll, paydays missed' },
+  { key: 'pay-when', label: 'Payroll, which day' },
   { key: 'pay-short', label: 'Payroll, not enough' },
   { key: 'pay-run', label: 'Payroll, being paid' },
   { key: 'pay-stop', label: 'Payroll, stopped' },
@@ -60,6 +65,8 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
   const [gone, setGone] = useState(look === 'pay-gone');
   const stop = useRef(false);
   const [books, setBooks] = useState<string | null>(null);
+  const [at] = useState(() => Date.now());
+  const [calendar, setCalendar] = useState<PaydayCalendar | null>(() => (look === 'pay-due' || look === 'pay-when' ? { cadence: { kind: 'monthly', day: Number(isoDay(Date.now()).slice(8)) }, startsOn: isoDay(Date.now()), remind: true } : look === 'pay-late' ? { cadence: { kind: 'weekly', weekday: 5 }, startsOn: addDays(isoDay(Date.now()), -9), remind: false } : look === 'pay-over' ? { cadence: { kind: 'monthly', day: Number(isoDay(Date.now()).slice(8)) }, startsOn: isoDay(Date.now()), paidThrough: isoDay(Date.now()), remind: true } : null));
   const [old] = useState(() => payday(PEOPLE, ['paid', 'paid', 'paid', 'paid'], 'done', Date.now() - 9 * 24 * 60 * 60_000));
   const play = async (from: Payroll) => {
     let p: Payroll = { ...from, status: 'running', why: undefined };
@@ -86,10 +93,14 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     saveTeam: async (t) => setTeam(t),
     startOver: async () => { setGone(false); setTeam(NO_TEAM); },
     books,
+    calendar,
+    today: isoDay(at),
+    saveCalendar: async (next) => setCalendar(next),
     saveBooks: async (next) => setBooks(next),
     cover: async () => (look === 'pay-short' ? { ok: false, short: 1240 } : { ok: true }),
     check: async (people) => { await wait(900); return new Map(people.map((x) => [x.id, x.to])); },
-    start: async (people) => {
+    start: async (people, _tags, _chain, _symbol, covers) => {
+      if (covers) setCalendar((c) => c && withPaid(c, covers));
       await wait(400);
       if (approvers.length) {
         setApproval({ k: 'waiting', since: Date.now() });
@@ -127,7 +138,7 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     <MoneyPreview value={{ ...money, holdings } as never}>
       <PayrollCtx.Provider value={api}>
         <PeoplePreview list={[]} saved={KNOWN}>
-          <PayrollPage onClose={onClose} onAdd={() => {}} />
+          {look === 'pay-when' ? <PaydayDays onBack={onClose} onClose={onClose} /> : <PayrollPage onClose={onClose} onAdd={() => {}} />}
         </PeoplePreview>
       </PayrollCtx.Provider>
     </MoneyPreview>

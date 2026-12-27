@@ -29,6 +29,7 @@ import { WebBackupTray } from '@/flows/WebBackupTray';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
 import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { finished } from '@/money/payrollBook';
+import { dueShort } from '@/money/paydayCalendar';
 import { usePayroll } from '@/payroll';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
@@ -91,9 +92,9 @@ export default function Home({ start = null }: { start?: Open }) {
   const session = useSession();
   const [open, setOpen] = useState<Open>(start);
   const sealed = session.hidden;
-  const { team, current: paying, running: isPaying, approval: approving } = usePayroll();
+  const { team, current: paying, running: isPaying, approval: approving, calendar: paydays, today } = usePayroll();
   const paidSoFar = paying?.rows.filter((r) => r.state === 'paid').length ?? 0;
-  const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : approving && approving.k !== 'approved' ? 'Not approved yet' : 'Not finished') : team.people.length ? howMany(team.people.length) : 'Pay a team';
+  const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : approving && approving.k !== 'approved' ? 'Not approved yet' : 'Not finished') : team.people.length ? (paydays && dueShort(paydays, today)) ?? howMany(team.people.length) : 'Pay a team';
   const { moves, record, balanceOn, lineOn } = useActivity();
   const auth = useAuth();
   const money = useMoney();
@@ -194,7 +195,7 @@ export default function Home({ start = null }: { start?: Open }) {
 
   // Something picked at the foot (which stands above every tab): started here, once nothing else is open.
   const asked = useAsked();
-  const begin = (action: Action) => {
+  const begin = (action: Action | 'payroll') => {
     if (action === 'send' || action === 'cashout') startMove(action);
     else if (action === 'receive') startReceive();
     else setOpen(action);
@@ -202,6 +203,8 @@ export default function Home({ start = null }: { start?: Open }) {
   useEffect(() => {
     // Cash has Receive and Send at its own foot, and what they start takes the page's place.
     if (!asked || (open !== null && open !== 'cash')) return;
+    // Asked for as the app opened, from a reminder: it waits for the balance.
+    if (asked === 'payroll' && !canUse) return;
     // A frame later, so the menu is already on its way down when the sheet comes up.
     const next = requestAnimationFrame(() => {
       takeAsked();
@@ -210,7 +213,7 @@ export default function Home({ start = null }: { start?: Open }) {
       begin(asked);
     });
     return () => cancelAnimationFrame(next);
-  }, [asked, open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asked, open, canUse]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!session.onboarded) return <Redirect href="/welcome" />;
 

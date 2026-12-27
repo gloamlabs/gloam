@@ -23,17 +23,19 @@ export const ACTION_LABEL: Record<Action, string> = {
   cashout: 'Cash out',
 };
 
-let asked: Action | null = null;
+/** What Home can be asked for: anything on the menu, and Payroll from a reminder (notify/usePaydayTap). */
+type Asked = Action | 'payroll';
+let asked: Asked | null = null;
 const listeners = new Set<() => void>();
 const tell = () => listeners.forEach((l) => l());
 
-export function askFor(action: Action) {
+export function askFor(action: Asked) {
   asked = action;
   tell();
 }
 
 /** Hands the choice over once, and forgets it. */
-export function takeAsked(): Action | null {
+export function takeAsked(): Asked | null {
   const action = asked;
   asked = null;
   if (action) tell();
@@ -47,7 +49,7 @@ const subscribe = (l: () => void) => {
   };
 };
 
-export function useAsked(): Action | null {
+export function useAsked(): Asked | null {
   return useSyncExternalStore(subscribe, () => asked, () => asked);
 }
 

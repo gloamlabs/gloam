@@ -15,6 +15,7 @@ import { ChainsHost } from '@/money/chains/ChainsHost';
 import { BringInProvider } from '@/money/chains/BringInProvider';
 import { ChainsProvider } from '@/money/chains/ChainsProvider';
 import { ProverHost } from '@/money/prover/ProverHost';
+import { usePaydayTap } from '@/notify/usePaydayTap';
 import { PayrollProvider } from '@/payroll';
 import { PeopleProvider } from '@/people';
 import { LockGate } from '@/security/LockGate';
@@ -27,6 +28,7 @@ SplashScreen.preventAutoHideAsync();
 function Shell() {
   const p = usePalette();
   const { scheme } = useTheme();
+  usePaydayTap();
   useEffect(() => {
     void payReason.start();
   }, []);

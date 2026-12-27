@@ -17,6 +17,7 @@ import { dayLabel } from '@/data/time';
 import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
 import { approverLabel } from '@/money/payrollApproval';
+import { dayWords, likelyFor, paydayState } from '@/money/paydayCalendar';
 import { finished, wentOut, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
 import type { SentLinkState } from '@/money/spend';
 import { BooksPage } from '@/flows/BooksPage';
@@ -28,7 +29,7 @@ import { useSession } from '@/session';
 export const howMany = (n: number) => (n === 1 ? '1 person' : `${n} people`);
 export const paidTo = (to: string) => (!to.trim() ? 'Paid with a link' : to.startsWith('@') ? to : 'Gloam address');
 const valueOf = (wei: string, decimals: number) => Number(BigInt(wei)) / 10 ** decimals;
-const day = (at: number) => {
+const onDay = (at: number) => {
   const d = dayLabel(at);
   return d === 'Today' || d === 'Yesterday' ? d.toLowerCase() : `on ${d}`;
 };
@@ -44,7 +45,10 @@ function Problem({ text }: { text: string | null }) {
 
 /** The last look: everyone, what they get, and one slide for all of it. Every address is checked while it is read. */
 export function PaydayReview({ people, from, sealed, onBack, onClose }: { people: PayrollPerson[]; from: { chainId: number; symbol: string; network: string }; sealed?: boolean; onBack: () => void; onClose: () => void }) {
-  const { check, start, heads, open, approvers } = usePayroll();
+  const { check, start, heads, open, approvers, calendar, today } = usePayroll();
+  // The day of the calendar this one is for, unless the person says it is an extra.
+  const day = calendar ? paydayState(calendar, today).payday : null;
+  const [extra, setExtra] = useState(() => !calendar || !likelyFor(calendar, today));
   // Someone else has to say yes first: this slide only asks them.
   const asks = approvers.now.length > 0;
   const them = approvers.now.length === 1 ? approverLabel(approvers.now[0]) : 'an approver';
@@ -89,7 +93,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
     }
     setWorking(true);
     try {
-      await start(people, tags, from.chainId, from.symbol);
+      await start(people, tags, from.chainId, from.symbol, day && !extra ? day : undefined);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'This payday could not start.');
       setWorking(false);
@@ -122,10 +126,15 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
       }>
       <PayList
         title={`${howMany(people.length)}, from ${from.symbol} on ${from.network}`}
-        team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${day(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
+        team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${onDay(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
         sealed={sealed}
         note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
       />
+      {day ? (
+        <View style={{ marginTop: 10 }}>
+          <Fact label="Payday" value={extra ? 'An extra one' : dayWords(day, today)} hint={extra ? `Counts it as ${dayWords(day, today)}` : 'Leaves that payday still to pay'} onPress={() => setExtra((v) => !v)} />
+        </View>
+      ) : null}
     </Tray>
   );
 }
@@ -390,6 +399,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       {over ? (
         <View style={{ marginTop: 10 }}>
           <Fact label="From" value={`${p.symbol} on ${net?.name ?? 'another network'}`} />
+          {live && api.calendar ? <Fact label="Next payday" value={dayWords(paydayState(api.calendar, api.today).payday, api.today)} /> : null}
           {p.rows.some((r) => wentOut(r) > 0n) ? <Fact label="For your books" value="Get the file" onPress={() => setBooks(true)} /> : null}
         </View>
       ) : null}

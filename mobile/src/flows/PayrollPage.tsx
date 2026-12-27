@@ -15,6 +15,7 @@ import { networkNamed } from '@/data/networks';
 import { dayLabel } from '@/data/time';
 import { howMany, PaydayPage, PaydayReview, paidTo } from '@/flows/Payday';
 import { PayrollApprovers } from '@/flows/PayrollApprovers';
+import { PaydayDays } from '@/flows/PaydayDays';
 import { PayrollFilePage } from '@/flows/PayrollFile';
 import { PayrollPersonPage } from '@/flows/PayrollPerson';
 import { ApproveEntry, PayrollApprove } from '@/flows/PayrollRun';
@@ -22,6 +23,7 @@ import { MONEY_NETWORKS } from '@/money/config';
 import { useMoney } from '@/money/MoneyProvider';
 import { PAYROLL_MAX } from '@/money/payroll';
 import { approverLabel } from '@/money/payrollApproval';
+import { cadenceShort, dueWords } from '@/money/paydayCalendar';
 import { finished, type Payroll, type PayrollPerson, type Team } from '@/money/payrollBook';
 import { tokenLogo } from '@/money/tokenLogo';
 import { payFrom, usePayroll, type Cover } from '@/payroll';
@@ -35,7 +37,7 @@ export const SAMPLE_TEAM: Payee[] = [
   { face: avatars.romeo, name: 'Romeo', job: 'Growth', pay: 1100 },
 ];
 
-type Step = 'home' | 'person' | 'file' | 'from' | 'review' | 'past' | 'approvers' | 'approve';
+type Step = 'home' | 'person' | 'file' | 'from' | 'review' | 'past' | 'approvers' | 'approve' | 'when';
 
 /** Payroll: the team, and paying all of them privately with one slide. */
 export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boolean; /** An approver's answer the app was opened with. */ answer?: string; onClose: () => void; /** Adds money. */ onAdd?: () => void }) {
@@ -124,6 +126,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
     };
     return theirs ? <PayrollApprove link={theirs} onClose={back} onBack={() => setTheirs(null)} /> : <ApproveEntry onLink={setTheirs} onBack={back} onClose={onClose} />;
   }
+  if (step === 'when') return <PaydayDays onBack={() => setStep('home')} onClose={onClose} />;
   if (step === 'approvers') return <PayrollApprovers onBack={() => setStep('home')} onClose={onClose} />;
 
   if (step === 'past' && past) return <PaydayPage payday={past} sealed={sealed} onDone={() => setStep('home')} onClose={() => setStep('home')} />;
@@ -247,7 +250,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
         </View>
       }>
       <PayList
-        title={`Your team, ${howMany(team.people.length)}`}
+        title={`${(api.calendar && dueWords(api.calendar, api.today)) ?? 'Your team'}, ${howMany(team.people.length)}`}
         team={team.people.map((x) => ({ id: x.id, name: x.name, job: paidTo(x.to), pay: Number(x.amount) }))}
         total={total}
         sealed={sealed}
@@ -261,6 +264,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
       <Pick picture={<PickIcon name="upload" size={40} on={p.surface} />} title="Upload a file" spoken="Upload a file" onPress={() => setStep('file')} right={<View />} />
       <View style={{ marginTop: 10 }}>
         {from ? <Fact label="Pay from" value={`${from.symbol} on ${from.network}`} onPress={pots.length ? () => setStep('from') : undefined} /> : null}
+        <Fact label="Payday" value={api.calendar ? cadenceShort(api.calendar.cadence) : 'Set a day'} hint="When your team is paid, and a reminder" onPress={() => setStep('when')} />
         <Fact label="Second approval" value={api.approvers.now.length === 0 ? 'Off' : api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : howMany(api.approvers.now.length)} hint="Someone else signs each payday first" onPress={() => setStep('approvers')} />
         <Fact label="Approve someone else’s" value="Paste" hint="Opens where you paste the link they sent" onPress={() => setStep('approve')} />
       </View>

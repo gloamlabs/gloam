@@ -10,6 +10,7 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
 
+import { withPaid, type PaydayCalendar } from './paydayCalendar';
 import { changePolicy, type ApprovalPolicy, type Approver, type RunApproval } from './payrollApproval';
 import type { KeyStore } from './vault/keyStore';
 import type { BlobStore } from './vault/notes';
@@ -72,6 +73,8 @@ export type Payroll = {
   status: PayrollStatus;
   /** Why it is paused, in words for the person. */
   why?: string;
+  /** The day of the calendar it is for (./paydayCalendar). None: an extra one. */
+  covers?: string;
   /** Sent to a second person to approve: the salt of that request, and their answer once it is back. */
   approval?: { title: string; salt: `0x${string}`; askedAt: number; reply?: RunApproval };
 };
@@ -105,7 +108,9 @@ export class PayrollGone extends Error {
 
 export type PayrollBook = {
   account: string;
-  read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null }>;
+  read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null; calendar: PaydayCalendar | null }>;
+  /** When the team is paid. Null: whenever the person likes. */
+  saveCalendar: (calendar: PaydayCalendar | null) => Promise<void>;
   /** How the file for the books was set last time (./payrollBooks), given as it is and kept as returned. */
   saveBooks: (next: (raw: string | null) => string) => Promise<void>;
   /** Who has to approve a payday: at once from nobody, else after the wait (./payrollApproval changePolicy). `next` is given the rule as it is, and null leaves it so. */
@@ -166,7 +171,9 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     bytes.set(ct, iv.length);
     await blobs.set(at, toB64(bytes));
   }
-  type Front = { v: 1; team: Team; heads: PayrollHead[]; policy?: ApprovalPolicy; books?: string };
+  type Front = { v: 1; team: Team; heads: PayrollHead[]; policy?: ApprovalPolicy; books?: string; calendar?: PaydayCalendar };
+  /** A payday that is over ticks its day off the calendar, unless nobody was paid in it. */
+  const ticked = (f: Front, p: Payroll): Front => (f.calendar && p.covers && finished(p.status) && p.rows.some((r) => wentOut(r) > 0n) ? { ...f, calendar: withPaid(f.calendar, p.covers) } : f);
   const front = async (): Promise<Front> => {
     const f = await open<Front>(slot);
     if (!f) return { v: 1, team: NO_TEAM, heads: [] };
@@ -179,8 +186,9 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     read: () =>
       serial(slot, async () => {
         const f = await front();
-        return { team: f.team, heads: f.heads, policy: f.policy ?? null, books: f.books ?? null };
+        return { team: f.team, heads: f.heads, policy: f.policy ?? null, books: f.books ?? null, calendar: f.calendar ?? null };
       }),
+    saveCalendar: (calendar) => serial(slot, async () => seal(slot, { ...(await front()), calendar: calendar ?? undefined })),
     saveBooks: (next) =>
       serial(slot, async () => {
         const f = await front();
@@ -201,12 +209,13 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
       }),
     put: (p) =>
       serial(slot, async () => {
-        const f = await front();
-        // The payday first, then the list that points at it.
+        const kept = await front();
+        // The payday first, then the list that points at it and the day it was for.
         await seal(paydaySlot(p.id), p);
+        const f = ticked(kept, p);
         const head = headOf(p);
         const was = f.heads.find((h) => h.id === p.id);
-        if (was && JSON.stringify(was) === JSON.stringify(head)) return;
+        if (was && JSON.stringify(was) === JSON.stringify(head) && f.calendar === kept.calendar) return;
         const all = was ? f.heads.map((h) => (h.id === p.id ? head : h)) : [head, ...f.heads];
         const old = all.filter((h) => finished(h.status)).slice(KEEP);
         await seal(slot, { ...f, heads: all.filter((h) => !old.includes(h)) });
@@ -219,7 +228,7 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
           const p = await open<Payroll>(paydaySlot(h.id));
           if (p && !finished(p.status)) return p;
           // The payday is written before the list: closed in between, the list is behind. Put right here, or no other could start.
-          await seal(slot, { ...f, heads: p ? f.heads.map((x) => (x.id === h.id ? headOf(p) : x)) : f.heads.filter((x) => x.id !== h.id) });
+          await seal(slot, { ...(p ? ticked(f, p) : f), heads: p ? f.heads.map((x) => (x.id === h.id ? headOf(p) : x)) : f.heads.filter((x) => x.id !== h.id) });
           return p;
         }
         return null;

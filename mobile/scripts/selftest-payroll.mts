@@ -364,6 +364,9 @@ await test(`the app dies at each of its ${ops} writes and posts, and nobody is p
   for (let at = 1; at <= ops; at++) {
     const x = world();
     const p = await x.begin();
+    // It is for the 25th: ticked off once it is over, wherever the app died, and never before.
+    await x.open().book.saveCalendar({ cadence: { kind: 'monthly', day: 25 }, startsOn: '2026-12-01', remind: true });
+    await x.open().book.put({ ...p, covers: '2026-12-25' });
     x.kill(at);
     await runPayroll(p.id, x.deps()).catch(() => undefined);
     x.revive();
@@ -371,12 +374,14 @@ await test(`the app dies at each of its ${ops} writes and posts, and nobody is p
     const book = x.open().book;
     const found = await book.current();
     if (found) assert.equal(found.id, p.id);
+    if (found && !finished(found.status)) assert.equal((await book.read()).calendar!.paidThrough, undefined, `killed at ${at}: still to pay`);
     else assert.equal((await book.get(p.id))!.status, 'done', `killed at ${at}: it isn't lost sight of`);
     if (found && finished(found.status)) behind++;
     if (!found || finished(found.status)) assert.equal(await book.current(), null, `killed at ${at}: a payday that is over is out of the way`);
     let out = await runPayroll(p.id, x.deps());
     for (let i = 0; i < 3 && out.status !== 'done'; i++) out = await runPayroll(p.id, x.deps());
     assert.equal(await book.current(), null, `killed at ${at}: nothing is unfinished at the end`);
+    assert.equal((await book.read()).calendar!.paidThrough, '2026-12-25', `killed at ${at}: its day is ticked off`);
     if (x.messages.length < x.made.size) await runPayroll(p.id, x.deps());
     await allPaidOnce(x, out, `killed at ${at}`);
     resumed++;
@@ -694,7 +699,7 @@ await test('what is stored says nothing without its key, and a lost key is never
   await assert.rejects(x.open().book.read(), PayrollGone);
   await assert.rejects(x.open().book.saveTeam({ people: [] }), PayrollGone);
   await x.open().book.startOver();
-  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [], policy: null, books: null });
+  assert.deepEqual(await x.open().book.read(), { team: { people: [] }, heads: [], policy: null, books: null, calendar: null });
   await x.open().book.saveTeam({ people: [TEAM[0]] });
   assert.equal((await x.open().book.read()).team.people.length, 1);
   await x.open().book.startOver();

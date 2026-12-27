@@ -5,16 +5,19 @@
  */
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 
 import { MONEY_NETWORKS } from '@/money/config';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
 import { useMoney } from '@/money/MoneyProvider';
+import { isoDay, reminders, type PaydayCalendar } from '@/money/paydayCalendar';
 import { sentId } from '@/money/multiSend';
 import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, resolvePeople, runPayroll, runShape, weiOf, type PayOrder, type PayrollStage } from '@/money/payroll';
 import { approverKey, approverLabel, approversNext, approversNow, approverWallet, MAX_APPROVERS, parseApproverInput, readReply, requestLink, runSummary, type ApprovalPolicy, type Approver, type ContractCheck } from '@/money/payrollApproval';
 import { finished, NO_TEAM, PayrollGone, type Payroll, type PayrollHead, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { sentLinkState, type SentLinkState } from '@/money/spend';
+import { remindPaydays } from '@/notify';
 
 /** Whether the balance covers everyone: null while there is nothing to ask. */
 export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string };
@@ -50,7 +53,7 @@ export type PayrollApi = {
   /** Where each person is paid, checked now. Throws in words, with their name. */
   check: (people: PayrollPerson[]) => Promise<Map<string, string>>;
   /** Writes the payday down and starts paying. Resolves once it is written. */
-  start: (people: PayrollPerson[], tags: Map<string, string>, chainId: number, symbol: string) => Promise<string>;
+  start: (people: PayrollPerson[], tags: Map<string, string>, chainId: number, symbol: string, /** The day of the calendar it is for. */ covers?: string) => Promise<string>;
   carryOn: () => void;
   stop: () => void;
   /** Leaves one person out of the unfinished payday, or ends it for everyone left. */
@@ -76,6 +79,10 @@ export type PayrollApi = {
   /** How the file for the books was set last time, and where a change is kept (money/payrollBooks). */
   books: string | null;
   saveBooks: (next: (raw: string | null) => string) => Promise<void>;
+  /** When the team is paid, and what day it is now. */
+  calendar: PaydayCalendar | null;
+  today: string;
+  saveCalendar: (calendar: PaydayCalendar | null) => Promise<void>;
   /** The claim link one person was paid with, and whether it was used. Null until it is known here. */
   link: (row: PayrollRow) => Promise<{ url: string; state: SentLinkState } | null>;
 };
@@ -84,12 +91,12 @@ const no = () => Promise.reject(new Error('Your private balance is still opening
 const OFF: PayrollApi = {
   on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, running: false, stopping: false,
   saveTeam: no, startOver: no, cover: no, check: no, start: no, carryOn: () => {}, stop: () => {}, leave: no, open: async () => null, link: async () => null,
-  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no,
+  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no, calendar: null, today: '2026-01-01', saveCalendar: no,
 };
 export const PayrollCtx = createContext<PayrollApi>(OFF);
 export const usePayroll = () => useContext(PayrollCtx);
 
-type Loaded = { account: string; team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null; current: Payroll | null; problem: string | null; gone: boolean };
+type Loaded = { account: string; team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null; calendar: PaydayCalendar | null; current: Payroll | null; problem: string | null; gone: boolean };
 const AWAKE = 'gloam-payday';
 /** A smart wallet's signature (a Safe, say), checked on the payday's own network. */
 const contractCheck: ContractCheck = async ({ typed, text, signature, signer, chainId }) => {
@@ -153,7 +160,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         setStopping(false);
         void deactivateKeepAwake(AWAKE).catch(() => undefined);
         const f = await at.book.read().catch(() => null);
-        if (f) patch(at.account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy }));
+        if (f) patch(at.account, (k) => ({ ...k, ...f }));
         latest.current?.refresh();
       }
     },
@@ -168,14 +175,15 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     let live = true;
     (async () => {
       const current = await at.book.current();
-      const { team, heads, policy, books } = await at.book.read();
+      const f = await at.book.read();
+      const { heads } = f;
       if (!live) return;
-      setKept({ account, team, heads, policy, books, current, problem: null, gone: false });
+      setKept({ account, ...f, current, problem: null, gone: false });
       // Someone paid whose message didn't get through: sent now, quietly. It moves no money.
       const owed = (await at.runs.list()).find((r) => r.payroll && !r.settled && !r.cancelled && heads.some((h) => h.id === r.payroll!.id && finished(h.status)));
       if (live && owed?.payroll && !going.current) await runPayroll(owed.payroll.id, { ...at.deps, book: at.book, runs: at.runs, notes: () => at.notes() }).catch(() => undefined);
     })().catch((e: unknown) => {
-      if (live) setKept({ account, team: NO_TEAM, heads: [], policy: null, books: null, current: null, problem: say(e), gone: e instanceof PayrollGone });
+      if (live) setKept({ account, team: NO_TEAM, heads: [], policy: null, books: null, calendar: null, current: null, problem: say(e), gone: e instanceof PayrollGone });
     });
     return () => {
       live = false;
@@ -186,11 +194,26 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
   const [clock, setClock] = useState(() => Date.now());
   const unpaid = kept?.account === account && kept.current && !finished(kept.current.status) ? kept.current : null;
   const policy = kept?.account === account ? kept.policy : null;
+  const calendar = kept?.account === account ? kept.calendar : null;
+  const dated = Boolean(policy || calendar);
   useEffect(() => {
-    if (!policy) return;
+    if (!dated) return;
     const id = setInterval(() => setClock(Date.now()), 60_000);
-    return () => clearInterval(id);
-  }, [policy]);
+    // Opened again after a night away: the day may be another one.
+    const back = AppState.addEventListener('change', (s) => s === 'active' && setClock(Date.now()));
+    return () => {
+      clearInterval(id);
+      back.remove();
+    };
+  }, [dated]);
+  const today = isoDay(clock);
+  // The phone's reminders are what the calendar says, put right whenever it is read or the day turns.
+  // A team that couldn't be read says nothing about them, so they stay.
+  const known = Boolean(kept && kept.account === account && (calendar || !kept.problem));
+  const someone = Boolean(kept?.team.people.length);
+  useEffect(() => {
+    if (known) void remindPaydays(reminders(someone ? calendar : null, Date.now()));
+  }, [known, someone, calendar, today]);
   const [judged, setJudged] = useState<{ of: Payroll; policy: ApprovalPolicy | null; state: ApprovalState | null } | null>(null);
   useEffect(() => {
     if (!unpaid || !account) return;
@@ -222,7 +245,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
     const running = busy === account;
     const again = async () => {
       const f = await port.book.read();
-      patch(account, (k) => ({ ...k, team: f.team, heads: f.heads, policy: f.policy, books: f.books, problem: null, gone: false }));
+      patch(account, (k) => ({ ...k, ...f, problem: null, gone: false }));
     };
     const rule = mine?.policy ?? null;
     const inForce = approversNow(rule, clock);
@@ -264,12 +287,12 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         return 'row' in got ? { ok: false, short: 0, name: people.find((x) => x.id === got.row)?.name ?? 'someone' } : { ok: false, short: Number(got.shortWei) / 10 ** token.decimals };
       },
       check: (people) => resolvePeople(people),
-      start: async (people, tags, chainId, symbol) => {
+      start: async (people, tags, chainId, symbol, covers) => {
         if (going.current) throw new Error('A payday is already running.');
         const last = await port.book.current();
         if (last && !finished(last.status)) throw new Error('The last payday isn’t finished. Carry on with it, or end it first.');
         const { net, token } = port.find(chainId, symbol);
-        const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes() });
+        const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes(), covers });
         // Someone has to approve it: written down and waiting, with nothing of it made.
         const asks = approversNow((await port.book.read()).policy, Date.now()).length > 0;
         const p = asks ? askApproval(drawn) : drawn;
@@ -289,10 +312,16 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         if (!mine?.current) return;
         const out = await leaveOut(mine.current.id, who, { ...port.deps, book: port.book, runs: port.runs });
         const f = await port.book.read();
-        patch(account, (k) => ({ ...k, current: out, heads: f.heads }));
+        patch(account, (k) => ({ ...k, ...f, current: out }));
         port.refresh();
       },
       open: (id) => port.book.get(id),
+      calendar: mine?.calendar ?? null,
+      today,
+      saveCalendar: async (next) => {
+        await port.book.saveCalendar(next);
+        await again();
+      },
       books: mine?.books ?? null,
       saveBooks: async (next) => {
         await port.book.saveBooks(next);
@@ -356,7 +385,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         return got ? { url: got.url, state: got.state } : null;
       },
     };
-  }, [port, account, kept, busy, now, stopping, patch, run, clock, approval]);
+  }, [port, account, kept, busy, now, stopping, patch, run, clock, today, approval]);
 
   return <PayrollCtx.Provider value={value}>{children}</PayrollCtx.Provider>;
 }
