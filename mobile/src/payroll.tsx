@@ -7,6 +7,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import type { BookPorts } from '@/money/accountBook';
 import { MONEY_NETWORKS } from '@/money/config';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
@@ -83,6 +84,8 @@ export type PayrollApi = {
   calendar: PaydayCalendar | null;
   today: string;
   saveCalendar: (calendar: PaydayCalendar | null) => Promise<void>;
+  /** All of it that a copy carries (money/accountBook). Null while the account is still opening. */
+  book: BookPorts['payroll'] | null;
   /** The claim link one person was paid with, and whether it was used. Null until it is known here. */
   link: (row: PayrollRow) => Promise<{ url: string; state: SentLinkState } | null>;
 };
@@ -91,7 +94,7 @@ const no = () => Promise.reject(new Error('Your private balance is still opening
 const OFF: PayrollApi = {
   on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, running: false, stopping: false,
   saveTeam: no, startOver: no, cover: no, check: no, start: no, carryOn: () => {}, stop: () => {}, leave: no, open: async () => null, link: async () => null,
-  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no, calendar: null, today: '2026-01-01', saveCalendar: no,
+  approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no, calendar: null, today: '2026-01-01', saveCalendar: no, book: null,
 };
 export const PayrollCtx = createContext<PayrollApi>(OFF);
 export const usePayroll = () => useContext(PayrollCtx);
@@ -322,6 +325,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         await port.book.saveCalendar(next);
         await again();
       },
+      book: mine ? { read: () => port.book.kept(), put: (f) => port.book.takeIn(f).then(again) } : null,
       books: mine?.books ?? null,
       saveBooks: async (next) => {
         await port.book.saveBooks(next);

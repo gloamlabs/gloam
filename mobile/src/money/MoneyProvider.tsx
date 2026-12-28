@@ -101,6 +101,7 @@ import {
 import { ownerCodesIn, solanaCodesIn } from './chains/keys';
 import type { BackupCodes } from './chains/sources';
 import type { SavedPayee } from './payees';
+import { bookSlot, syncBook, type BookPorts } from './accountBook';
 import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
 import { asyncStorage, combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
@@ -138,6 +139,8 @@ export type Money = {
   backupPayees?: { owner: string; mark: string; list: SavedPayee[] };
   /** Writes saved addresses changed on this phone to that same backup. Null while none is open, or sending is off. */
   filePayees: ((to: { owner: string; mark: string }, owed: Owed) => Promise<void>) | null;
+  /** One round with the copy of everything besides the money (./accountBook), filed beside that same backup. Null as above. */
+  syncAccountBook: ((to: { owner: string; mark: string }, ports: BookPorts) => Promise<void>) | null;
   /** When this phone last finished reading the balance (ms), success or not; 0 before the first read. */
   readAt: number;
   error: string | null;
@@ -291,6 +294,7 @@ const OFF: Money = {
   backUpWithPasskey: null,
   backUpWithSignature: null,
   filePayees: null,
+  syncAccountBook: null,
 };
 
 /** Writes notes to the backup when sending is on; otherwise they wait on the phone (sealed) for the next pass. */
@@ -330,7 +334,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -1111,6 +1115,15 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               const k = keys.current;
               if (!k || k.address.toLowerCase() !== to.owner || markOf(k.keys) !== to.mark) throw new Error('Account changed');
               await filePayees(k.keys, owed);
+            }
+          : null,
+      syncAccountBook:
+        ready && MONEY_SEND_LIVE
+          ? async (to: { owner: string; mark: string }, ports: BookPorts) => {
+              const k = keys.current;
+              if (!k || k.address.toLowerCase() !== to.owner || markOf(k.keys) !== to.mark) throw new Error('Account changed');
+              const at = bookSlot(to.owner);
+              await syncBook({ keys: k.keys, ports, memory: { get: () => asyncStorage().get(at), set: (v) => asyncStorage().set(at, v) } });
             }
           : null,
     };

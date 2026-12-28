@@ -5,6 +5,7 @@ import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { shortAddress } from '@/money/chains/rules';
+import type { BookPorts } from '@/money/accountBook';
 import { useMoney } from '@/money/MoneyProvider';
 import { savedPayeesIn, withPayee, withoutPayee, type PayeeKind, type SavedPayee, type SentTo } from '@/money/payees';
 import { filed, owedTo, takeIn } from '@/money/payeesBackup';
@@ -13,8 +14,9 @@ import { peopleStore, savedPayeeStore } from '@/money/walletKeyStore';
 import { load } from '@/storage';
 
 /**
- * People you've saved to pay again: an @name or a full address each. Kept on
- * this phone, for each account in the Keychain or Keystore (money/peopleStore):
+ * People you've saved to pay again: an @name or a full address each. Kept for
+ * each account in the Keychain or Keystore (money/peopleStore), and in the copy
+ * a new phone reads (money/accountBook):
  * the next person to sign in here never sees who you pay, and they are here
  * again when you sign back in.
  *
@@ -35,6 +37,8 @@ type People = {
   /** Rejects with why, in words. */
   saveWallet: (kind: PayeeKind, to: string, name: string) => Promise<void>;
   removeWallet: (kind: PayeeKind, to: string) => Promise<void>;
+  /** The people of the account signed in, whole, for its copy (accountBook). Null while there is none. */
+  book: BookPorts['people'] | null;
 };
 
 const kept = savedPayeesIn(savedPayeeStore);
@@ -44,7 +48,7 @@ const known = peopleIn(peopleStore);
 /** Where both lists were before, for whoever was signed in: taken into that account once, then removed. */
 const EARLIER = ['gloam.people.v1', 'gloam.people.paid.v1'];
 
-const Ctx = createContext<People>({ saved: [], has: () => false, add: () => {}, remove: () => {}, paidTo: () => false, markPaid: () => {}, wallets: [], saveWallet: signIn, removeWallet: signIn });
+const Ctx = createContext<People>({ saved: [], has: () => false, add: () => {}, remove: () => {}, paidTo: () => false, markPaid: () => {}, wallets: [], saveWallet: signIn, removeWallet: signIn, book: null });
 
 export function PeopleProvider({ children }: { children: ReactNode }) {
   // Each account's own, read again whenever the account changes; the last one's never show for the next.
@@ -86,6 +90,11 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
     [owner],
   );
   const mine = people.owner === owner ? people.book : NO_PEOPLE;
+  const ready = people.owner === owner;
+  const whole = useMemo<BookPorts['people'] | null>(
+    () => (owner && ready ? { read: () => known.read(owner), put: (f) => known.put(owner, f).then((b) => setPeople((p) => (p.owner === owner ? { owner, book: b } : p))) } : null),
+    [owner, ready],
+  );
 
   // What the backup carries comes in after each read, and what changed here goes to it once: one at a time.
   // Offline, or with the backup closed, it stays owed until the next read.
@@ -153,8 +162,9 @@ export function PeopleProvider({ children }: { children: ReactNode }) {
       wallets,
       saveWallet,
       removeWallet,
+      book: whole,
     }),
-    [mine, change, wallets, saveWallet, removeWallet],
+    [mine, change, wallets, saveWallet, removeWallet, whole],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

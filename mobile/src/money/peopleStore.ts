@@ -17,8 +17,8 @@ export type PeopleBook = { saved: string[]; paid: string[] };
 export const NO_PEOPLE: PeopleBook = { saved: [], paid: [] };
 
 /** Enough to recognise everyone you pay; the oldest drop off. */
-const MAX_PAID = 300;
-const MAX_PEOPLE = 100;
+export const MAX_PAID = 300;
+export const MAX_PEOPLE = 100;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const PAID = /^[0-9a-f]{32}$/;
@@ -45,31 +45,43 @@ export function withEarlier(b: PeopleBook, saved: unknown, paid: unknown): Peopl
 export const encodePeople = (b: PeopleBook) => new Uint8Array(Buffer.from(JSON.stringify({ v: 1, ...b }), 'utf8'));
 
 /** What was kept; anything malformed is left out. */
-export function decodePeople(raw: Uint8Array | null): PeopleBook {
-  if (!raw) return NO_PEOPLE;
+export const decodePeople = (raw: Uint8Array | null): PeopleBook => readable(raw) ?? NO_PEOPLE;
+function readable(raw: Uint8Array | null): PeopleBook | null {
+  if (!raw) return null;
   try {
     const p = JSON.parse(Buffer.from(raw).toString('utf8')) as { v?: unknown; saved?: unknown; paid?: unknown };
-    if (p?.v !== 1) return NO_PEOPLE;
+    if (p?.v !== 1) return null;
     return { saved: texts(p.saved).slice(0, MAX_PEOPLE), paid: texts(p.paid).filter((x) => PAID.test(x)).slice(0, MAX_PAID) };
   } catch {
-    return NO_PEOPLE;
+    return null;
   }
 }
 
 /** Each account's own. One change at a time, each read from what is kept; one that alters nothing (the same book back) writes nothing. */
 export function peopleIn(store: (owner: string) => KeyStore) {
   let turn: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
+    const run = turn.then(job);
+    turn = run.catch(() => {});
+    return run;
+  };
   return {
-    change: (owner: string, f: (b: PeopleBook) => PeopleBook): Promise<PeopleBook> => {
-      const run = turn.then(async () => {
+    change: (owner: string, f: (b: PeopleBook) => PeopleBook): Promise<PeopleBook> =>
+      inTurn(async () => {
         const b = decodePeople(await store(owner).get());
         const next = f(b);
         if (next !== b) await store(owner).set(encodePeople(next));
         return next;
-      });
-      turn = run.catch(() => {});
-      return run;
-    },
+      }),
+    /** Null when nothing was ever kept here, or it can't be read: not the same as an empty list (./accountBook). */
+    read: (owner: string): Promise<PeopleBook | null> => inTurn(async () => readable(await store(owner).get())),
+    /** The same, given and put back whole. */
+    put: (owner: string, f: (b: PeopleBook | null) => PeopleBook): Promise<PeopleBook> =>
+      inTurn(async () => {
+        const next = f(readable(await store(owner).get()));
+        await store(owner).set(encodePeople(next));
+        return next;
+      }),
     clear: (owner: string) => store(owner).clear(),
   };
 }

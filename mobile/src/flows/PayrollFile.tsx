@@ -1,6 +1,6 @@
 /**
  * The team from a file: pick an Excel or CSV sheet, or paste rows copied from one, check
- * what was read, save. Read on this phone and sent nowhere (money/payrollFile). Nothing is
+ * what was read, save. Read on this phone; the file itself goes nowhere (money/payrollFile). Nothing is
  * paid here: the payday is reviewed and approved as always.
  */
 import { useState } from 'react';
@@ -97,7 +97,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, pick = pickList
           </View>
         </View>
       }>
-      <Lead title={'Everyone at once,\nfrom a spreadsheet'} sub="Excel or CSV, or the file your payroll app exports. It is read on this phone and sent nowhere." />
+      <Lead title={'Everyone at once,\nfrom a spreadsheet'} sub="Excel or CSV, or the file your payroll app exports. It is read on this phone, and only you can see it." />
       <Sample />
       <T size={13} tone="soft" style={{ marginTop: 14 }}>
         Paid to is an @name or a Gloam address. Leave it empty and you get a link to send them.

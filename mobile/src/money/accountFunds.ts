@@ -21,6 +21,7 @@
  */
 import { erc20Abi, formatUnits, type Hex } from 'viem';
 
+import { bookKeys, bookSlot } from './accountBook';
 import { spendable, tokenOf, usdOf, pricesFor } from './balance';
 import { MONEY_NETWORKS, GLOAM_ORIGIN, type MoneyNetwork, type MoneyToken } from './config';
 import { isOwnersMovesKey } from './chains/moves';
@@ -43,7 +44,7 @@ export type Left = {
 };
 
 export type FundsCheck =
-  | { kind: 'empty'; backup: Pick<RecoveryKeys, 'id' | 'write'> | null }
+  | { kind: 'empty'; backup: Pick<RecoveryKeys, 'id' | 'write'> | null; /** The copy of its people, name and payroll (./accountBook). */ book?: Pick<RecoveryKeys, 'id' | 'write'> | null }
   | { kind: 'left'; left: Left[] }
   | { kind: 'unread' };
 
@@ -197,7 +198,8 @@ export async function checkAccountFunds(p: {
     bringInOpen: p.bringInOpen,
   });
   if (verdict.kind !== 'empty') return verdict;
-  return { kind: 'empty', backup: hasBackup ? { id: keys.id, write: keys.write } : null };
+  const book = bookKeys(keys);
+  return { kind: 'empty', backup: hasBackup ? { id: keys.id, write: keys.write } : null, book: hasBackup ? { id: book.id, write: book.write } : null };
 }
 
 /** Removes the account's encrypted backup from gloam.trade, whichever key opened it; the funds check found nothing left in it. */
@@ -232,7 +234,7 @@ export async function forgetAccount(address: string, store: Keys, clearNotesKey:
   for (const k of ACCOUNT_KEYS) await store.remove(k);
   // What its Solana and Starknet accounts sent from this phone (money/chains/moves).
   for (const k of await store.all()) if (isOwnersMovesKey(k, address)) await store.remove(k);
-  const mine = [PAYMENTS_SLOT + address.toLowerCase(), payrollSlot(address), bringInKey(address)];
+  const mine = [PAYMENTS_SLOT + address.toLowerCase(), payrollSlot(address), bringInKey(address), bookSlot(address)];
   for (const k of await store.all()) if (mine.some((m) => k === m || k.startsWith(`${m}:`))) await store.remove(k);
   const rest = await store.all();
   if (!rest.some((k) => k.startsWith(NOTES_SLOT))) await clearNotesKey();

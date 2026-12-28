@@ -93,6 +93,7 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     saveTeam: async (t) => setTeam(t),
     startOver: async () => { setGone(false); setTeam(NO_TEAM); },
     books,
+    book: null,
     calendar,
     today: isoDay(at),
     saveCalendar: async (next) => setCalendar(next),

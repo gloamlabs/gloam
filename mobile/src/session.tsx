@@ -35,6 +35,12 @@ type Session = {
   setAvatar: (a: number, account?: string | null) => void;
   /** The face this phone remembers for an account, or null. */
   faceOf: (account: string | null | undefined) => number | null;
+  /** Names the wallet, and remembers it for `account`: signing out and back in keeps it. */
+  nameWallet: (name: string, account?: string | null) => void;
+  /** The name this phone remembers for an account, or null when it was never given one. */
+  nameOf: (account: string | null | undefined) => string | null;
+  /** Forgets both for an account that was deleted. */
+  forget: (account: string) => void;
   signOut: () => void;
 };
 
@@ -59,7 +65,7 @@ export const WALLET_NAME = 'Wallet';
 const PREFS: Prefs = { faceId: true, hideOnOpen: false, notify: false, autoLock: '1m', defaultNetwork: 'Base', walletName: WALLET_NAME };
 
 const KEY = 'gloam.session.v1';
-type Saved = { onboarded: boolean; fresh: boolean; backedUp: boolean; face: string | null; prefs: Prefs; faces?: Record<string, string> };
+type Saved = { onboarded: boolean; fresh: boolean; backedUp: boolean; face: string | null; prefs: Prefs; faces?: Record<string, string>; names?: Record<string, string> };
 
 const Ctx = createContext<Session>({
   onboarded: false,
@@ -77,6 +83,9 @@ const Ctx = createContext<Session>({
   setBackedUp: () => {},
   setAvatar: () => {},
   faceOf: () => null,
+  nameWallet: () => {},
+  nameOf: () => null,
+  forget: () => {},
   signOut: () => {},
 });
 
@@ -87,6 +96,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [avatar, setAvatar] = useState<number | null>(null);
   /** Each account's face on this phone, kept through sign-out. */
   const [faces, setFaces] = useState<Record<string, string>>({});
+  /** Each account's wallet name, the same way. */
+  const [names, setNames] = useState<Record<string, string>>({});
   const [hidden, setHidden] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(PREFS);
   const [view, setView] = useState(ALL);
@@ -102,6 +113,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setBackedUp(!!s.backedUp);
         setAvatar(faceFrom(s.face));
         if (s.faces && typeof s.faces === 'object') setFaces(s.faces);
+        if (s.names && typeof s.names === 'object') setNames(s.names);
         setPrefs(p);
         setHidden(p.hideOnOpen);
       }
@@ -110,8 +122,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (ready) save(KEY, { onboarded, fresh, backedUp, face: faceKey(avatar), prefs, faces } satisfies Saved);
-  }, [ready, onboarded, fresh, backedUp, avatar, prefs, faces]);
+    if (ready) save(KEY, { onboarded, fresh, backedUp, face: faceKey(avatar), prefs, faces, names } satisfies Saved);
+  }, [ready, onboarded, fresh, backedUp, avatar, prefs, faces, names]);
   const value = useMemo<Session>(
     () => ({
       onboarded,
@@ -139,6 +151,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (account && k) setFaces((f) => ({ ...f, [account.toLowerCase()]: k }));
       },
       faceOf: (account) => (account ? faceFrom(faces[account.toLowerCase()]) : null),
+      nameWallet: (name, account) => {
+        setPrefs((x) => ({ ...x, walletName: name }));
+        if (account) setNames((n) => ({ ...n, [account.toLowerCase()]: name }));
+      },
+      nameOf: (account) => (account ? (names[account.toLowerCase()] ?? null) : null),
+      forget: (account) => {
+        const without = (all: Record<string, string>) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== account.toLowerCase()));
+        setFaces(without);
+        setNames(without);
+      },
       signOut: () => {
         // A bring-in still on the Lock Screen belongs to this account: it goes too.
         stopFollowingBridge();
@@ -153,7 +175,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setView(ALL);
       },
     }),
-    [onboarded, fresh, backedUp, avatar, hidden, prefs, view, faces],
+    [onboarded, fresh, backedUp, avatar, hidden, prefs, view, faces, names],
   );
   // Nothing renders until the saved state is back, so the app never flashes the wrong screen.
   if (!ready) return null;

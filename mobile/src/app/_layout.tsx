@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AccountBookSync } from '@/AccountBookSync';
 import { PhoneProvider } from '@/components/PhoneLink';
 import { ActivityProvider } from '@/activity';
 import { AuthProvider } from '@/auth/Auth';
@@ -35,6 +36,8 @@ function Shell() {
   return (
     <>
       <AuthSync />
+      <AccountBookSync />
+      <AccountBookSync />
       {/* The stack owns the status bar on iOS (view-controller based), so its style is set here, from the app's appearance. */}
       <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: p.bg }, statusBarStyle: scheme === 'dark' ? 'light' : 'dark' }} />
       <TabBar />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { useAuth } from '@/auth/Auth';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { T } from '@/components/T';
@@ -8,13 +9,14 @@ import { Tray } from '@/components/Tray';
 import { useSession, WALLET_NAME } from '@/session';
 import { font, usePalette } from '@/theme';
 
-/** What this wallet is called at the top of Home. Kept on this phone; nobody you pay sees it. */
+/** What this wallet is called at the top of Home. Kept for the account, on its other phones too; nobody you pay sees it. */
 export function WalletNameTray({ onClose }: { onClose: () => void }) {
   const p = usePalette();
-  const { prefs, setPref } = useSession();
+  const { prefs, nameWallet } = useSession();
+  const { address } = useAuth();
   const [name, setName] = useState(prefs.walletName);
   const save = () => {
-    setPref('walletName', name.replace(/\s+/g, ' ').trim() || WALLET_NAME);
+    nameWallet(name.replace(/\s+/g, ' ').trim() || WALLET_NAME, address);
     onClose();
   };
   return (

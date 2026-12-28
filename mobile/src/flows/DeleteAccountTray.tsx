@@ -124,6 +124,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
       }
       // The account is gone; its backup can't be opened any more, so failing to remove it is not a stop.
       if (r.backup) await deleteBackupOnServer(r.backup);
+      if (r.book) await deleteBackupOnServer(r.book);
     }
     if (address) {
       await forgetAccount(
@@ -143,6 +144,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
       await keptSeeds.clear(address).catch(() => undefined);
       await forgetPeople(address).catch(() => undefined);
       await payrollKeyStore(address).clear().catch(() => undefined);
+      s.forget(address);
     }
     onClose();
     if (!auth.live) await auth.signOut().catch(() => undefined);

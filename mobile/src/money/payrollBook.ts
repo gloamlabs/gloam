@@ -106,8 +106,17 @@ export class PayrollGone extends Error {
   }
 }
 
+/** What of it another phone gets too (./accountBook): never a payday that isn't over. */
+export type PayrollKept = { team?: Team; policy?: ApprovalPolicy; books?: string; calendar?: PaydayCalendar; paydays?: Payroll[] };
+/** A finished payday as a copy keeps it: who, how much and when, not the address each was sent to. */
+export const slim = (p: Payroll): Payroll => ({ ...p, why: undefined, rows: p.rows.map((r) => ({ ...r, tag: undefined })) });
+
 export type PayrollBook = {
   account: string;
+  /** For a copy: null when there is nothing here, or it can't be opened. */
+  kept: () => Promise<PayrollKept | null>;
+  /** The same, given and put back whole. What can't be opened makes way for what comes in. A payday kept here stays as it is. */
+  takeIn: (f: (kept: PayrollKept | null) => PayrollKept) => Promise<void>;
   read: () => Promise<{ team: Team; heads: PayrollHead[]; policy: ApprovalPolicy | null; books: string | null; calendar: PaydayCalendar | null }>;
   /** When the team is paid. Null: whenever the person likes. */
   saveCalendar: (calendar: PaydayCalendar | null) => Promise<void>;
@@ -127,7 +136,7 @@ export type PayrollBook = {
 
 const HEX32 = /^[0-9a-f]{32}$/;
 /** Finished paydays kept on the phone; the oldest go. An unfinished one always stays. */
-const KEEP = 36;
+export const KEEP_PAYDAYS = 36;
 
 /** Where an account's team is kept; its paydays are under the same name with their id. */
 export const payrollSlot = (owner: string) => `gloam.payroll.v1:${owner.toLowerCase()}`;
@@ -181,8 +190,41 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
     return f;
   };
 
+  const keptNow = async (): Promise<{ front: Front | null; kept: PayrollKept | null; gone: boolean }> => {
+    try {
+      if (!(await blobs.get(slot))) return { front: null, kept: null, gone: false };
+      const f = await front();
+      const paydays: Payroll[] = [];
+      for (const h of f.heads.filter((x) => finished(x.status))) {
+        const p = await open<Payroll>(paydaySlot(h.id));
+        if (p?.v === 1 && Array.isArray(p.rows) && finished(p.status)) paydays.push(slim(p));
+      }
+      const someone = f.team.people.length > 0 || f.team.chainId !== undefined;
+      return { front: f, kept: { team: someone ? f.team : undefined, policy: f.policy, books: f.books, calendar: f.calendar, paydays: paydays.length ? paydays : undefined }, gone: false };
+    } catch (e) {
+      if (e instanceof PayrollGone) return { front: null, kept: null, gone: true };
+      throw e;
+    }
+  };
+
   return {
     account,
+    kept: () => serial(slot, async () => (await keptNow()).kept),
+    takeIn: (f) =>
+      serial(slot, async () => {
+        const was = await keptNow();
+        const next = f(was.kept);
+        if (!Object.values(next).some((x) => x !== undefined)) return;
+        // Sealed under a key that is gone: nobody can open it again.
+        if (was.gone) await blobs.remove(slot);
+        const heads = was.front?.heads ?? [];
+        const fresh = (next.paydays ?? []).filter((p) => HEX32.test(p.id) && !heads.some((h) => h.id === p.id));
+        for (const p of fresh) await seal(paydaySlot(p.id), p);
+        const all = [...heads, ...fresh.map(headOf)].sort((a, b) => b.createdAt - a.createdAt);
+        const old = all.filter((h) => finished(h.status)).slice(KEEP_PAYDAYS);
+        await seal(slot, { v: 1, team: next.team ?? NO_TEAM, policy: next.policy, books: next.books, calendar: next.calendar, heads: all.filter((h) => !old.includes(h)) } satisfies Front);
+        for (const h of old) await blobs.remove(paydaySlot(h.id)).catch(() => undefined);
+      }),
     read: () =>
       serial(slot, async () => {
         const f = await front();
@@ -217,7 +259,7 @@ export function createPayrollBook(owner: string, keys: KeyStore, blobs: BlobStor
         const was = f.heads.find((h) => h.id === p.id);
         if (was && JSON.stringify(was) === JSON.stringify(head) && f.calendar === kept.calendar) return;
         const all = was ? f.heads.map((h) => (h.id === p.id ? head : h)) : [head, ...f.heads];
-        const old = all.filter((h) => finished(h.status)).slice(KEEP);
+        const old = all.filter((h) => finished(h.status)).slice(KEEP_PAYDAYS);
         await seal(slot, { ...f, heads: all.filter((h) => !old.includes(h)) });
         for (const h of old) await blobs.remove(paydaySlot(h.id)).catch(() => undefined);
       }),
