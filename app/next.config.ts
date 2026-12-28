@@ -2,29 +2,27 @@ import type { NextConfig } from "next";
 import path from "node:path";
 import {
   CLAIM_PAGE_SOURCES,
-  CSP_APP_ENFORCED,
+  CSP_BANNER,
   CSP_CLAIM_ENFORCED,
   CSP_REPORT_ONLY,
   CSP_SITE_ENFORCED,
   REPORTING_ENDPOINTS,
-  embeddedWalletsBuild,
 } from "./csp.config.mjs";
 
 /** The status page's own host (app/status). */
 const STATUS_HOST = [{ type: "host" as const, value: "status.gloam.trade" }];
 
 /**
- * The bare domain. Phones read /.well-known there with no redirect (Apple follows
- * none), for the app's passkeys and links, so the move to www is made here, around
- * /.well-known, instead of by the domain setting.
- */
-const APEX_HOST = [{ type: "host" as const, value: "gloam.trade" }];
-
-/**
  * When this package is the Vercel Root Directory (`app`), keep tracing
  * inside the monorepo without pointing output at a broken `.next` path.
  */
 const nextConfig: NextConfig = {
+  // Compile the same public RPC allowlists into the proxy. Its runtime need
+  // not have the SDK source files that csp.config.mjs reads at build time.
+  env: {
+    GLOAM_SITE_POLICY: CSP_SITE_ENFORCED,
+    GLOAM_CLAIM_POLICY: CSP_CLAIM_ENFORCED,
+  },
   outputFileTracingRoot: path.join(__dirname, ".."),
   // Compile the workspace SDK from source so there is no build-order dependency
   // (Vercel builds only `app`). @gloamtrade/sdk exports TS source; Next transpiles it.
@@ -41,21 +39,14 @@ const nextConfig: NextConfig = {
   images: {
     formats: ["image/avif", "image/webp"],
   },
-  // Every response gets the basics. Framing is refused everywhere but the pitch
-  // deck (a static page that may be embedded). Production also restricts
-  // script and worker sources. The fuller policy (including connect and frame
-  // sources, csp.config.mjs) is sent Report-Only first:
-  // browsers report what it would block without blocking anything, so wallet
-  // connectors, the prover's WebAssembly and analytics keep working while it is
-  // checked. Reports go to /api/csp-report (Reporting-Endpoints names it for
-  // report-to). The claim, request and verify pages, and /app with Gloam
-  // wallets on, enforce their own policy (below).
+  // Static documents keep the full allowlist. Dynamic wallet documents
+  // get a fresh script nonce from src/proxy.ts in addition to these rules.
   async headers() {
     return [
       {
         source: "/:path*",
         headers: [
-          { key: "Strict-Transport-Security", value: "max-age=63072000" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), browsing-topics=(), accelerometer=(), gyroscope=(), magnetometer=()" },
@@ -112,32 +103,18 @@ const nextConfig: NextConfig = {
           ...(process.env.NODE_ENV === "production" ? [{ key: "Reporting-Endpoints", value: REPORTING_ENDPOINTS }] : []),
         ],
       },
-      // The pages that read a claim code, a payment request or a proof from the
-      // address enforce the claim policy (csp.config.mjs CSP_CLAIM_ENFORCED): a
-      // claim code is the payment itself, and any script on the page can read it.
-      // Production builds only, Gloam wallets or not. After the framing policy, so
-      // it replaces it on these pages.
+      ...(process.env.NODE_ENV === "production"
+        ? [{ source: "/marketing/testnet-banner.html", headers: [{ key: "Content-Security-Policy", value: CSP_BANNER }] }]
+        : []),
+      // Claims and proofs have a smaller allowlist, even with embedded wallets off.
       ...(process.env.NODE_ENV === "production"
         ? CLAIM_PAGE_SOURCES.map((source) => ({ source, headers: [{ key: "Content-Security-Policy", value: CSP_CLAIM_ENFORCED }] }))
-        : []),
-      // Gloam wallets sign with no prompt: with them on, /app and the partner portal
-      // (email sign-in) enforce where scripts, frames, workers and connections may
-      // come from (csp.config.mjs). Last, so it replaces the site policy above
-      // on these pages.
-      ...(process.env.NODE_ENV === "production" && embeddedWalletsBuild()
-        ? [
-            { source: "/app/:path*", headers: [{ key: "Content-Security-Policy", value: CSP_APP_ENFORCED }] },
-            { source: "/partners/dashboard/:path*", headers: [{ key: "Content-Security-Policy", value: CSP_APP_ENFORCED }] },
-          ]
         : []),
     ];
   },
   async redirects() {
     return [
-      // gloam.trade opens on www, except the files phones read from /.well-known.
-      { source: "/:path((?!\\.well-known/).*)", has: APEX_HOST, destination: "https://www.gloam.trade/:path", permanent: true },
-      // The sealed trade is retired; its page now lives as a section of Private swaps.
-      { source: "/docs/sealed-trade", destination: "/docs/private-swaps#sealed-trade", permanent: true },
+      // Apex and retired page redirects depend on the method (src/proxy.ts).
       // status.gloam.trade is the status page alone: its root shows it (rewrites, below),
       // and any other page asked for there opens on www. Files the page itself loads,
       // the API and Next's own paths stay.

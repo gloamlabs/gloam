@@ -1,20 +1,10 @@
 import { readFileSync } from "node:fs";
 
 /**
- * The Content-Security-Policy Gloam is moving towards. It is sent as
- * Content-Security-Policy-Report-Only (next.config.ts): browsers report what it
- * would block but block nothing, so wallets, WalletConnect, the RPCs, the
- * prover's WebAssembly and analytics keep working while the list is checked
- * against real use. Once the reports stay clean it can be enforced.
- *
- * CSP_SITE_ENFORCED restricts scripts and workers in production.
- * Two groups of pages enforce tighter policies: /app and the partner portal
- * with Gloam wallets on (CSP_APP_ENFORCED), and the pages that read a claim
- * code, a payment request or a proof from the address (CSP_CLAIM_ENFORCED).
- *
- * Every policy names a report endpoint (/api/csp-report, through both
- * report-uri and report-to), so violations reach the server's log instead of
- * only the visitor's console.
+ * Production pages restrict resource sources, including RPCs, frames and workers.
+ * Claims and proofs have a smaller allowlist. The proxy also binds Next's inline
+ * scripts to the response on dynamically rendered wallet and verification pages.
+ * Keep the endpoint on every policy so blocked resources are observable.
  *
  * connect-src must cover every RPC the app or a wallet connector calls from the
  * browser: scripts/selftest-csp.mts and scripts/selftest-claim-csp.mts fail if
@@ -320,23 +310,11 @@ const SCRIPT_SOURCES = "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' htt
 const NO_HANDLERS = "script-src-attr 'none'";
 const WORKERS = "worker-src 'self' blob:";
 const SITE_RULES = [
+  "default-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "object-src 'none'",
   "form-action 'self'",
-  SCRIPT_SOURCES,
-  NO_HANDLERS,
-  WORKERS,
-  "manifest-src 'self'",
-];
-
-// Leave connect-src and frame-src in report-only mode on general pages.
-// A wallet extension may supply its own RPC or open a sign-in frame.
-export const CSP_SITE_ENFORCED = [...SITE_RULES, ...REPORTING].join("; ");
-
-export const CSP_REPORT_ONLY = [
-  "default-src 'self'",
-  // Next's inline bootstrap scripts need 'unsafe-inline' until nonces are wired; the prover needs WebAssembly
   SCRIPT_SOURCES,
   NO_HANDLERS,
   "style-src 'self' 'unsafe-inline'",
@@ -345,32 +323,20 @@ export const CSP_REPORT_ONLY = [
   `connect-src ${CSP_CONNECT_SOURCES.join(" ")}`,
   `frame-src ${FRAMES.join(" ")}`,
   WORKERS,
-  // contest entry videos play from X's video host (app/contest/.../entries)
+  // Contest entries play videos from X.
   "media-src 'self' data: blob: https://video.twimg.com",
   "manifest-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
   ...REPORTING,
-].join("; ");
+];
 
-/**
- * Enforced on /app while Gloam wallets are on (NEXT_PUBLIC_TURNKEY_ENABLED with both
- * ids, production builds only: dev reloads code with eval). A Gloam wallet signs with
- * no prompt, so a script that got into the page could send from it; this policy
- * stops the page loading scripts, frames or workers from any host not listed, and
- * talking to any host not listed.
- *
- * Still open, until Next's inline scripts carry nonces: 'unsafe-inline' for scripts,
- * so markup injected into the page could still run inline code. Styles, images and
- * fonts stay as they are (the Report-Only policy covers them).
- */
-export const CSP_APP_ENFORCED = [
-  ...SITE_RULES,
-  `connect-src ${CSP_CONNECT_SOURCES.join(" ")}`,
-  `frame-src ${FRAMES.join(" ")}`,
-  ...REPORTING,
-].join("; ");
+export const CSP_SITE_ENFORCED = SITE_RULES.join("; ");
+// Observe a tighter image policy before restricting external pictures on the site.
+export const CSP_REPORT_ONLY = CSP_SITE_ENFORCED.replace("img-src 'self' data: blob: https:", "img-src 'self' data: blob: https://pbs.twimg.com");
+
+// Only the downloadable legacy banner uses external fonts.
+export const CSP_BANNER = CSP_SITE_ENFORCED
+  .replace("style-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://fonts.cdnfonts.com")
+  .replace("font-src 'self' data:", "font-src 'self' data: https://fonts.gstatic.com https://fonts.cdnfonts.com");
 
 /**
  * The pages that read a bearer secret, or something close to one, from their
@@ -393,14 +359,8 @@ export const CSP_APP_ENFORCED = [
  * no RPC today; they keep the list so a check added to the claim page later
  * (is this payment still unclaimed?) does not break a claim.
  *
- * Still open, as on /app: 'unsafe-inline' for scripts. Next's App Router
- * writes its bootstrap and page data as inline scripts, and they would need a
- * nonce on every request (dynamic rendering, through a proxy). What the policy
- * does stop: a script from any other host, a connection to any host not
- * listed, an image, font or stylesheet from another host (CSS can read an
- * attribute such as the Claim link's href and send it out as an image
- * request), framing, plugins, <base> and form posts elsewhere. No policy stops
- * a script that already runs from sending the tab to another site.
+ * The fallback covers static files and error pages. On the actual pages
+ * src/proxy.ts replaces script unsafe-inline with the per-request nonce.
  */
 export function claimPagesCsp(env = process.env) {
   const connect = unique([
@@ -436,12 +396,3 @@ export const CSP_CLAIM_ENFORCED = claimPagesCsp();
 
 /** The pages CSP_CLAIM_ENFORCED covers, each with everything under it (next.config.ts). */
 export const CLAIM_PAGE_SOURCES = ["/c/:path*", "/claim/:path*", "/r/:path*", "/verify/:path*"];
-
-/** Gloam wallets are switched on for this build (the same rule as lib/embeddedWallet). */
-export function embeddedWalletsBuild(env = process.env) {
-  return (
-    env.NEXT_PUBLIC_TURNKEY_ENABLED?.trim() === "true" &&
-    Boolean(env.NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID?.trim()) &&
-    Boolean(env.NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID?.trim())
-  );
-}

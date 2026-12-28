@@ -7,6 +7,9 @@ import { StrictPolicyEntry } from "@/components/StrictPolicyEntry";
 import { SITE_MAINNET_COUNT } from "@/lib/siteMainnets";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 
+// A CSP nonce is valid for one HTML response only (src/proxy.ts).
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: {
     default: "App",
