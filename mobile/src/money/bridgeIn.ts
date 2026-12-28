@@ -18,6 +18,7 @@ import { isAddress } from 'viem';
 
 import { STABLES_ONLY } from '@/data/flags';
 
+import { SOLANA_ID } from './chains/assets';
 import { GLOAM_ORIGIN } from './config';
 import { timedFetch, type TimedReply } from './timedFetch';
 
@@ -28,8 +29,7 @@ export type BridgeSource = { id: number; name: string; kind: BridgeKind; logo: n
 const usd = (symbol: string, decimals = 6): BridgeCoin => ({ symbol, decimals, stable: true });
 const coin = (symbol: string, decimals: number): BridgeCoin => ({ symbol, decimals, stable: false });
 
-/** Relay's id for Solana (its own, not an EVM chain id). */
-export const SOLANA_ID = 792703809;
+export { SOLANA_ID };
 
 /**
  * Chains money can come over from with a deposit address (web BRIDGE_CHAINS).

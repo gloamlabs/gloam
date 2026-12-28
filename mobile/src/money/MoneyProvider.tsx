@@ -103,7 +103,7 @@ import {
   type SwapResult,
 } from './swap';
 import type { BridgeLand } from './bridgeIn';
-import { planFar, quoteFar, type FarPlan, type FarPort } from './farBuyPlan';
+import { planFar, quoteFar, type FarAsk, type FarPlan, type FarPort, type SolanaCash } from './farBuyPlan';
 import { ownerCodesIn, solanaCodesIn } from './chains/keys';
 import type { BackupCodes } from './chains/sources';
 import type { SavedPayee } from './payees';
@@ -235,9 +235,9 @@ export type Money = {
   /** Sends a planned swap. Refuses while MONEY_SEND_LIVE is off. */
   swap: ((plan: SwapPlan) => Promise<SwapResult>) | null;
   /** About what cash on another network buys, or why it would stop, read only (./farBuyPlan). */
-  quoteFar: ((q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => ReturnType<typeof quoteFar>) | null;
+  quoteFar: ((q: FarRequest) => ReturnType<typeof quoteFar>) | null;
   /** The same, priced for real and proved up to the slide. The bridge opens an address for it; nothing is sent. */
-  planFar: ((q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => Promise<FarPlan>) | null;
+  planFar: ((q: FarRequest) => Promise<FarPlan>) | null;
   /** What such a buy does with this account, one step at a time (./FarBuyProvider). */
   far: FarPort | null;
   /** Whether a @name is free for this account and what it takes, read only. */
@@ -377,6 +377,9 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
+
+/** A buy whose cash is on another network: in a vault there, or in a private account on Solana. */
+type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ chainId: number; symbol: string } | { solana: SolanaCash });
 
 type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
@@ -981,10 +984,11 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return quoteSwapOf({ net: from.net, from: from.token, to: to.token, amountWei: q.amountWei }, engine);
         }
       : null;
-    const quoteFarFn = ready ? (q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => quoteFar({ ...tokenOn(q.chainId, q.symbol), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name }, engine) : null;
+    const farAsk = (q: FarRequest): FarAsk => ({ ...('solana' in q ? { solana: q.solana } : tokenOn(q.chainId, q.symbol)), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name });
+    const quoteFarFn = ready ? (q: FarRequest) => quoteFar(farAsk(q), engine) : null;
     const planFarFn = ready
-      ? async (q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) =>
-          planFar({ ...tokenOn(q.chainId, q.symbol), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name }, { notes: await usableNotes(), owner: address, engine })
+      ? async (q: FarRequest) =>
+          planFar(farAsk(q), { notes: await usableNotes(), owner: address, engine })
       : null;
     const farPort: FarPort | null =
       ready && sendAdd

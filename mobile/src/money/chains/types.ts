@@ -11,6 +11,8 @@ export type ChainsRequest =
   | { op: 'solana.history'; id: string }
   | { op: 'solana.pay'; id: string; to: string; asset: string; amount: string }
   | { op: 'solana.cashOut'; id: string; to: string; asset: string; amount: string }
+  | { op: 'solana.at'; address: string; asset: string }
+  | { op: 'solana.putBack'; id: string; asset: string }
   | { op: 'solana.status'; signature: string; blockhash: string }
   | { op: 'solana.close'; id: string }
   | { op: 'starknet.open'; id: string; seed: string }
@@ -175,6 +177,8 @@ export type SolanaLinkPaid = SolanaSent | { state: 'not_sent'; message: string; 
 export type SolanaTxState = { state: 'landed' | 'failed' | 'dropped' | 'pending' };
 /** A Solana cash out: what went to the address and Gloam's fee (0 when none went out). */
 export type SolanaCashedOut = SolanaSent & { out: string; fee: string };
+/** Money at a Solana account's own address made private: sent, or `none` when nothing is there (any more). */
+export type SolanaPutBack = (SolanaSent & { amount: string }) | { state: 'none'; snapshot: string | null };
 /** Gloam's relay on Starknet: whether it sends moves now, and its fee per move per listed token (null when unpriced). */
 export type StarknetRelay = { on: boolean; funded: boolean; fees: Record<string, string | null>; maxAdd?: Record<string, string | null> };
 /** Money sent to the account from another network, handed to Starknet: arrived (what the pool may take now), there already, its signature too old, or a fee past what was agreed. */

@@ -49,7 +49,7 @@ export function FarBuyPage({ id, onClose }: { id: string; onClose: () => void })
   }
   if (end) {
     // The money is somewhere it can be used from: the next thing to do with it is one tap.
-    const act = end.state === 'cash' ? { label: `Buy ${r.to.coin} now`, go: () => setNext('buy') } : end.state === 'wallet' || end.state === 'back' ? { label: 'Make it private', go: () => setNext('add') } : null;
+    const act = end.state === 'cash' ? { label: `Buy ${r.to.coin} now`, go: () => setNext('buy') } : end.state === 'address' ? { label: 'Make it private', go: () => far.again(r.id) } : end.state === 'wallet' || end.state === 'back' ? { label: 'Make it private', go: () => setNext('add') } : null;
     return (
       <FlatPage
         title={FAR_ENDS[end.state]}
@@ -69,10 +69,10 @@ export function FarBuyPage({ id, onClose }: { id: string; onClose: () => void })
 
   const stuck = far.stuck[r.id];
   return (
-    <Tray page title={`Buying ${r.to.name}`} stepKey="far-way" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
+    <Tray page title={r.stage === 'returning' ? 'Not bought' : `Buying ${r.to.name}`} stepKey="far-way" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
       <OnItsWay logo={networkNamed(r.from.network).logo} from={`${hidden ? '••••' : ofCoin(BigInt(r.from.amount), r.from.decimals, r.from.symbol)} ${r.from.symbol} from ${r.from.network}`} stages={farSteps(r)} at={farAt(r.stage)} since={r.at} />
       <T size={13} tone="soft" announce={Boolean(stuck)} style={{ marginTop: 18 }}>
-        {stuck ?? 'You can close this page. Keep Gloam open until it’s done. If you leave, it carries on when you come back.'}
+        {stuck ?? (r.stage === 'returning' ? `The bridge couldn’t take it. Your ${r.from.symbol} is going back to your private balance on ${r.from.network}.` : null) ?? 'You can close this page. Keep Gloam open until it’s done. If you leave, it carries on when you come back.'}
       </T>
     </Tray>
   );

@@ -17,11 +17,12 @@ import { ofCoin } from '@/data/amounts';
 import { kindOf } from '@/data/cash';
 import type { Coin, Move } from '@/data/mock';
 
-import { moneyNetwork, networkOfNote } from './config';
+import { networkOfNote } from './config';
 import type { CrossingRecord } from './crossing';
 import { usdOf } from './balance';
 import type { TripPaid } from './farBuy';
 import type { BackupNote } from './recovery';
+import { tripCash } from './tripCash';
 
 export type InKind = 'deposit' | 'received';
 
@@ -97,10 +98,8 @@ const tradeName = (gave: string, got: string) => (kindOf(gave) === 'cash' && kin
 
 /** What left another network for a buy, as its receipt says it. */
 function farPaid(t: TripPaid | undefined): Move['gave'] | null {
-  const net = t ? moneyNetwork(t.chainId) : undefined;
-  const token = net?.stables.find((x) => x.address.toLowerCase() === t!.asset.toLowerCase());
-  if (!t || !net || !token || !/^\d+$/.test(t.wei)) return null;
-  return { symbol: token.symbol, amount: ofCoin(BigInt(t.wei), token.decimals, token.symbol), network: net.name };
+  const cash = tripCash(t);
+  return t && cash ? { symbol: cash.symbol, amount: ofCoin(BigInt(t.wei), cash.decimals, cash.symbol), network: cash.network } : null;
 }
 
 /** Swaps made from this phone (its own sealed swap- records), newest first: what came in, and what it gave. */

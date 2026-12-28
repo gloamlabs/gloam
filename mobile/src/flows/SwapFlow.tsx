@@ -16,7 +16,7 @@
  * of the same buy (money/farBuy), and FarBuyPage follows it.
  */
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { formatUnits, parseUnits } from 'viem';
 
@@ -38,11 +38,13 @@ import { asCash, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { FarBuyPage } from '@/flows/FarBuyPage';
 import type { BridgeLand } from '@/money/bridgeIn';
+import { CHAIN_ASSETS, SOLANA_ID } from '@/money/chains/assets';
+import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { bridgeable, homeFor, PRICE_ROOM_PERCENT } from '@/money/farBuy';
-import { homeOf, type FarPlan } from '@/money/farBuyPlan';
+import { homeOf, type FarPlan, type SolanaCash } from '@/money/farBuyPlan';
 import { useFarBuys } from '@/money/FarBuyProvider';
 import { networkNamed } from '@/data/networks';
-import { type MoneyToken } from '@/money/config';
+import { moneyNetwork, type MoneyToken } from '@/money/config';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
 import type { SwapStop } from '@/money/prover/types';
@@ -57,7 +59,25 @@ import { usePalette } from '@/theme';
 type Step = 'amount' | 'from' | 'to' | 'checking' | 'review' | 'swapping' | 'checked' | 'unsure' | 'ended' | 'done';
 
 /** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. `land`: cash that crosses to the coin's own network first. */
-type From = { pot: Pot; to: MoneyToken[]; land?: BridgeLand };
+type From = { pot: Spend; to: MoneyToken[]; land?: BridgeLand; solana?: SolanaCash };
+/** What it is paid with: a vault's pot, or the same shape for the cash in a private account on Solana. */
+type Spend = Pick<Pot, 'stable' | 'totalWei' | 'largestWei'> & { net: Pick<Pot['net'], 'chainId' | 'name' | 'stables'>; token: Pick<MoneyToken, 'symbol' | 'address' | 'decimals'> };
+
+/** The dollars in private accounts on Solana that can cross to `land` and buy `symbol` there, always in the same order. */
+function onSolana(accounts: readonly ChainAccount[], land: BridgeLand, symbol: string): From[] {
+  const coin = moneyNetwork(land.chainId)?.priced.find((t) => t.symbol === symbol);
+  if (!coin) return [];
+  return accounts
+    .filter((a) => a.chain === 'solana' && a.address)
+    .flatMap((a) => CHAIN_ASSETS.solana.map((t) => ({ a, t, units: a.balances[t.id] ?? 0n })))
+    .filter(({ t, units }) => units > 0n && bridgeable(SOLANA_ID, t.symbol))
+    .map(({ a, t, units }) => ({
+      pot: { net: { chainId: SOLANA_ID, name: 'Solana', stables: [] }, token: { symbol: t.symbol, address: `${a.id}:${t.id}`, decimals: t.decimals }, stable: true, totalWei: units, largestWei: units } as unknown as Spend,
+      to: [coin],
+      land,
+      solana: { id: a.id, address: a.address, asset: t.id, symbol: t.symbol, decimals: t.decimals },
+    }));
+}
 
 /** Cash already on the coin's network is used first when there is this much of it: nothing has to cross. */
 const ENOUGH_HERE = 10;
@@ -66,7 +86,7 @@ const ENOUGH_HERE = 10;
 export type Trade = { side: 'buy' | 'sell'; coin: string; name: string; on: string[] };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-const isCash = (x: Pot, t: MoneyToken) => x.net.stables.some((s) => same(s.address, t.address));
+const isCash = (x: Spend, t: MoneyToken) => x.net.stables.some((s) => same(s.address, t.address));
 /** "Base", "Base or Tempo", "Base, Tempo or BNB Chain". */
 const orList = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`);
 
@@ -85,10 +105,12 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const { prefs, startNetwork, hidden } = useSession();
   const { pots: readPots, swapCoins, quoteSwap, planSwap, swap, quoteFar, planFar } = useMoney();
   const { start: startFar } = useFarBuys();
+  const chains = useChains();
   const [step, setStep] = useState<Step>('amount');
-  const [froms, setFroms] = useState<From[] | null>(null);
+  const [vaults, setVaults] = useState<From[] | null>(null);
   const [readError, setReadError] = useState(false);
-  const [at, setAt] = useState(0);
+  /** The one picked, or the one offered first until then. */
+  const [picked, setAt] = useState<number | null>(null);
   const [toAt, setToAt] = useState(0);
   const [typed, setTyped] = useState('0');
   /** The last quote's answer, for the inputs it was asked with. */
@@ -133,9 +155,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     })().then(
       (usable) => {
         if (!live) return;
-        setFroms(usable);
-        const i = usable.findIndex((x) => x.pot.net.name === startNetwork && !(trade && (x.land || lastResort(x.pot.net.chainId))));
-        setAt(Math.max(0, i));
+        setVaults(usable);
       },
       () => live && setReadError(true),
     );
@@ -144,9 +164,22 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     };
   }, [canRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Solana's private accounts open in their own time, so what they hold joins the end of the list when it is read.
+  const { accounts, known, status } = chains;
+  const froms = useMemo<From[] | null>(() => {
+    const over = trade?.side === 'buy' ? homeFor(trade.on) : null;
+    if (!vaults || !over) return vaults;
+    return [...vaults, ...onSolana(accounts, over, trade!.coin)];
+  }, [vaults, accounts, trade]);
+  // First offered: Home's network, else the first with enough to be worth it, else the first there is.
+  const home = froms?.findIndex((x) => x.pot.net.name === startNetwork && !(trade && (x.land || lastResort(x.pot.net.chainId)))) ?? -1;
+  const enough = trade ? (froms?.findIndex((x) => Number(formatUnits(x.pot.largestWei, x.pot.token.decimals)) >= ENOUGH_HERE) ?? -1) : -1;
+  const at = picked ?? (home >= 0 ? home : Math.max(0, enough));
+  const waiting = froms?.length === 0 && trade?.side === 'buy' && known > accounts.length && status === 'reading';
   const from = froms?.[at] ?? null;
   const pot = from?.pot ?? null;
   const land = from?.land ?? null;
+  const paying = from?.solana ? { solana: from.solana } : { chainId: pot?.net.chainId ?? 0, symbol: pot?.token.symbol ?? '' };
   const to = from ? (from.to[toAt % from.to.length] ?? null) : null;
   const amount = (() => {
     if (!pot) return 0n;
@@ -169,7 +202,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     if (step !== 'amount' || !quoteSwap || !pot || !to || !key) return;
     let live = true;
     const t = setTimeout(() => {
-      const asked = land && trade && quoteFar ? quoteFar({ chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, land, coin: trade.coin, name: trade.name }) : quoteSwap({ chainId: pot.net.chainId, from: pot.token.symbol, to: to.symbol, amountWei: amount });
+      const asked = land && trade && quoteFar ? quoteFar({ ...paying, amountWei: amount, land, coin: trade.coin, name: trade.name }) : quoteSwap({ chainId: pot.net.chainId, from: pot.token.symbol, to: to.symbol, amountWei: amount });
       asked.then(
         (q) => live && setGot({ key, quote: q.quote, stop: q.stop }),
         (e) => live && setGot({ key, quote: null, stop: { code: 'quote_failed', message: e instanceof Error ? e.message : String(e) } }),
@@ -186,7 +219,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     let live = true;
     if (land && trade) {
       if (!planFar) return;
-      planFar({ chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, land, coin: trade.coin, name: trade.name }).then(
+      planFar({ ...paying, amountWei: amount, land, coin: trade.coin, name: trade.name }).then(
         (made) => {
           if (!live) return;
           setFarPlan(made);
@@ -263,7 +296,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
 
   const page = trade ? `${trade.side === 'buy' ? 'Buy' : 'Sell'} ${trade.name}` : 'Swap';
   if (!froms || !pot || !to) {
-    if (froms && !readError) {
+    if (froms && !readError && !waiting) {
       const where = trade ? orList(trade.on) : '';
       return trade?.side === 'sell' ? (
         <FlatPage stepKey="nothing" title={`No ${trade.coin} to sell`} sub="It shows here once some is in your private balance." onClose={onBack ?? onClose} />
@@ -377,6 +410,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         ready={ready}
         onNext={() => {
           setProblem(null);
+          setAt(at);
           setStep('checking');
         }}>
         <Picks>
@@ -404,7 +438,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     const made = step === 'checking' ? null : farPlan;
     const gets = made?.quote.amountOut ?? quote!.amountOut;
     const gives = `${exact(amount, pot.token.decimals, sym)} ${sym}`;
-    const lost = made ? Number(formatUnits(made.cash.fee.receives, pot.token.decimals)) - Number(formatUnits(made.lands, made.home.cash.decimals)) : null;
+    const lost = made ? Number(formatUnits(made.fee.receives, pot.token.decimals)) - Number(formatUnits(made.lands, made.home.cash.decimals)) : null;
     return (
       <ReviewPage
         onClose={onClose}
@@ -443,10 +477,10 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
             <Button label="Back" kind="secondary" large onPress={() => setStep('amount')} />
           )
         }>
-        <OthersSee front={`${gives} moves to ${land.name}`} says={`They see your Gloam wallet add it there. The buy has no name on it, but its size and time could hint at you.`} />
+        <OthersSee front={`${gives} moves to ${land.name}`} says={`${from?.solana ? `They see your Solana account send it and your Gloam wallet add it on ${land.name}, so the two can be linked.` : 'They see your Gloam wallet add it there.'} The buy has no name on it, but its size and time could hint at you.`} />
         <View>
           <Fact first label="You pay" value={gives} />
-          <Fact label="Gloam's fees" value={made ? `${feePercent(made.cash.fee.bps)} to leave, ${feePercent(made.quote.feeBps)} to buy` : 'Working it out'} />
+          <Fact label="Gloam's fees" value={made ? `${feePercent(made.fee.bps)} to leave, ${feePercent(made.quote.feeBps)} to buy` : 'Working it out'} />
           <Fact label="Moving it" value={lost === null ? 'Working it out' : lost < 0.01 ? 'Under $0.01' : `About $${lost.toFixed(2)}`} />
           <Fact label="Takes" value="About 2 min" />
           <T size={13} tone="soft" style={{ marginTop: 6 }}>

@@ -35,8 +35,9 @@ ok("a coin's amount is written out in full");
 assert.deepEqual([ofCoin(15_840_700_000_000_000n, 18, 'ETH'), ofCoin(1_234_567_891n, 6, 'USDC'), ofCoin(261_185_883_687_240_891_072n, 18, 'GLOAM'), ofCoin(12_345n * W, 18, 'GLOAM'), ofCoin(1n, 18, 'ETH'), ofCoin(0n, 18, 'ETH')], ['0.01584', '1,234.56', '261.1', '12,345', '0.000000000000000001', '0']);
 ok('cash to the cent, any other coin to four figures, so 0.0158 ETH never reads 0.01');
 
-assert.deepEqual([exact(15_837_400_000_000_000n, 18, 'ETH'), exact(1_234_500_000n, 6, 'USDC'), exact(100n, 18, 'ETH'), exact(W, 18, 'GLOAM')], ['0.015837', '1,234.5', '0.0000000000000001', '1']);
-ok('what is about to be sent is written as typed');
+assert.deepEqual([exact(15_837_400_000_000_000n, 18, 'ETH'), exact(1_234_500_000n, 6, 'USDC'), exact(100n, 18, 'ETH'), exact(W, 18, 'GLOAM')], ['0.015837', '1,234.50', '0.0000000000000001', '1']);
+assert.deepEqual([ofCoin(48_200_000n, 6, 'USDC'), ofCoin(48_000_000n, 6, 'USDC'), ofCoin(4_000n, 6, 'USDC'), ofCoin(48_200_000_000_000_000_000n, 18, 'GLOAM')], ['48.20', '48', '<0.01', '48.2']);
+ok('what is about to be sent is written as typed, and money has both its cents or none');
 
 assert.deepEqual([asCash(60_000_000n, 6), asCash(182_400_000n, 6), asCash(1_234_567_891n, 6), asCash(4_000n, 6), asCash(0n, 6)], ['$60', '$182.40', '$1,234.56', '<$0.01', '$0']);
 ok('dollars keep both cents');

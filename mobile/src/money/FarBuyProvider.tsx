@@ -10,9 +10,10 @@ import { useAuth } from '@/auth/Auth';
 import type { Move } from '@/data/mock';
 import { MONEY_LIVE } from '@/data/mode';
 
+import { chains as engine } from './chains';
+import { useChains, type Chains } from './chains/ChainsProvider';
 import { farBuyKey, farMove, followFar, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
-import { farBuyOf, farDeps, type FarPlan, type FarPort } from './farBuyPlan';
-import { notConfirmed } from './landing';
+import { farBuyOf, farDeps, maybeWent, type FarPlan, type FarPort, type SolanaPort } from './farBuyPlan';
 import { useMoney } from './MoneyProvider';
 
 export type FarBuys = {
@@ -27,23 +28,46 @@ export type FarBuys = {
   open: ReadonlySet<string>;
   /** Sends the cash off and takes it from there. Null while the account can't. Throws only when nothing left the balance. */
   start: ((plan: FarPlan) => Promise<string>) | null;
-  /** The person has seen how it ended. */
+  /** Tries again to make money private that a bridge gave back to a Solana address. */
+  again: (id: string) => void;
+  /** The person has seen how it ended. One whose money still waits at a Solana address stays. */
   seen: (id: string) => void;
 };
 
 const NONE: ReadonlySet<string> = new Set();
-const OFF: FarBuys = { list: [], stuck: {}, ended: {}, moves: [], open: NONE, start: null, seen: () => {} };
+const OFF: FarBuys = { list: [], stuck: {}, ended: {}, moves: [], open: NONE, start: null, again: () => {}, seen: () => {} };
 const Ctx = createContext<FarBuys>(OFF);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The Solana side of a trip, done by the account it leaves from. */
+const solanaPort = (chains: Chains): SolanaPort => ({
+  at: engine.solana.at,
+  putBack: async (id, asset) => void (await chains.act(id, () => engine.solana.putBack(id, asset))),
+});
+
+/** Sends it from the Solana account, and writes the cash out down with the buy it belongs to. */
+async function leaveSolana(chains: Chains, plan: FarPlan, r: FarBuy): Promise<void> {
+  const from = plan.solana!;
+  const got = await chains.act(from.id, () => engine.solana.cashOut(from.id, from.to, from.asset, from.amount));
+  const [out, fee] = [BigInt(got.out), BigInt(got.fee)];
+  await chains
+    .remember(from.id, { v: 1, chain: 'solana', kind: 'cashout', tx: got.signature, asset: from.asset, amount: (out + fee).toString(), got: out.toString(), fee: fee.toString(), to: from.to, at: Date.now(), explorer: got.explorer, usd: null, trip: { id: r.id, land: r.to.network }, ...(got.state === 'landed' ? {} : { pending: { blockhash: got.blockhash } }) })
+    .catch(() => {});
+}
 
 export function FarBuyProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const { far: port, refresh } = useMoney();
+  const chains = useChains();
   const owner = MONEY_LIVE && auth.signedIn === true && auth.address ? auth.address.toLowerCase() : null;
   const [list, setList] = useState<readonly FarBuy[]>([]);
   const [stuck, setStuck] = useState<Record<string, string>>({});
   const [ended, setEnded] = useState<Record<string, { r: FarBuy; end: FarDone }>>({});
   const now = useRef<{ owner: string | null; port: FarPort | null }>({ owner: null, port: null });
+  const solana = useRef(chains);
+  useEffect(() => {
+    solana.current = chains;
+  }, [chains]);
   const writing = useRef<Promise<unknown>>(Promise.resolve());
   const running = useRef(new Map<string, { stop: () => void }>());
   /** Being sent right now: nothing else may follow them yet. */
@@ -101,7 +125,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
           return why ? { ...rest, [id]: why } : rest;
         });
       void (async () => {
-        const done = await followFar(r, farDeps(at, (x) => change(who, (l) => withFarBuy(l, x))), { live: () => live && now.current.owner === who, changed: (x, why) => say(x.id, why), sleep: pause });
+        const done = await followFar(r, farDeps(at, (x) => change(who, (l) => withFarBuy(l, x)), () => solanaPort(solana.current)), { live: () => live && now.current.owner === who, changed: (x, why) => say(x.id, why), sleep: pause });
         if (running.current.get(r.id) === mine) running.current.delete(r.id);
         if (!done || now.current.owner !== who) return;
         const { end } = done;
@@ -131,9 +155,9 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
         // Written down before anything leaves, so the money is never on its way with nobody following it.
         await change(owner, (l) => withFarBuy(l, r));
         try {
-          await port.leave(plan.cash);
+          await (plan.solana ? leaveSolana(solana.current, plan, r) : port.leave(plan.cash!));
         } catch (e) {
-          if (!notConfirmed(e)) {
+          if (!maybeWent(e)) {
             await change(owner, (l) => l.filter((x) => x.id !== r.id)).catch(() => {});
             throw e;
           }
@@ -149,12 +173,22 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
   const seen = useCallback(
     (id: string) => {
       const who = now.current.owner;
-      if (who) change(who, (l) => l.filter((x) => x.id !== id || !x.end)).catch(() => {});
+      if (who) change(who, (l) => l.filter((x) => x.id !== id || !x.end || x.end.state === 'address')).catch(() => {});
+    },
+    [change],
+  );
+  const again = useCallback(
+    (id: string) => {
+      const who = now.current.owner;
+      if (!who) return;
+      setEnded(({ [id]: _, ...rest }) => rest);
+      // Without its end it is picked up again from there.
+      change(who, (l) => l.map((x) => (x.id === id && x.end?.state === 'address' ? { ...x, end: undefined, stage: 'returning' as const, since: Date.now() } : x))).catch(() => {});
     },
     [change],
   );
 
-  const value = useMemo<FarBuys>(() => (owner ? { list, stuck, ended, moves: list.map(farMove), open: new Set(list.filter((r) => !r.end).map((r) => r.id)), start, seen } : OFF), [owner, list, stuck, ended, start, seen]);
+  const value = useMemo<FarBuys>(() => (owner ? { list, stuck, ended, moves: list.map(farMove), open: new Set(list.filter((r) => !r.end).map((r) => r.id)), start, again, seen } : OFF), [owner, list, stuck, ended, start, again, seen]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

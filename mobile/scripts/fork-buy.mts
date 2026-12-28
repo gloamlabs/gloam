@@ -427,7 +427,7 @@ if (what === 'far') {
   const told = await quoteFar(ask, engine);
   ok(told.quote, `50 USDC from another network buys about ${told.quote ? fmt(told.quote.amountOut, 18) : '?'} ETH, as told while typing`);
   const p = await planFar(ask, { notes: store.kept, owner: OWNER, engine });
-  ok(p.dryRun.ok && p.cash.fee.receives === asked && p.cash.to.toLowerCase() === drop, 'the proof pays the bridge’s address exactly what its order asks, and Base says it would go through');
+  ok(p.dryRun.ok && p.cash!.fee.receives === asked && p.cash!.to.toLowerCase() === drop, 'the proof pays the bridge’s address exactly what its order asks, and Base says it would go through');
   ok(p.quote.amountOut >= told.quote!.amountOut, 'and the real price is no worse than what was told');
 
   const sponsored: string[] = [];
@@ -456,10 +456,10 @@ if (what === 'far') {
     swap: (s: SwapPlan) => executeSwap(s, deps),
   };
   let written = '[]';
-  const d = farDeps(() => port as never, async (r) => void (written = JSON.stringify([r])));
+  const d = farDeps(() => port as never, async (r) => void (written = JSON.stringify([r])), () => { throw new Error('Solana is not in this one.'); });
   let r: FarBuy = farBuyOf(p, OWNER);
   await d.keep(r);
-  const { hash } = await port.leave(p.cash);
+  const { hash } = await port.leave(p.cash!);
   ok((await usdcOf(drop)) === asked && Boolean(hash), `${fmt(asked, 6)} USDC left the vault for the bridge`);
   const stages: string[] = [];
   const follow = (stop: string | null) => followFar(r, d, { live: () => !stop || stages.at(-1) !== stop, changed: (x) => void (stages.at(-1) !== x.stage && stages.push(x.stage)), sleep: () => new Promise((n) => setTimeout(n, 200)) });

@@ -92,7 +92,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       // History from the backup (and payments on their way), with anything made on this phone on top,
       // and what the Solana and Starknet accounts sent from this phone.
       const ids = new Set(book.moves.map((m) => m.id));
-      const moves = [...book.moves, ...foldTrips(money.moves.filter((m) => !ids.has(m.id)), trips), ...chains.moves, ...coming, ...buying].sort((a, b) => b.at - a.at);
+      const moves = [...book.moves, ...foldTrips([...money.moves.filter((m) => !ids.has(m.id)), ...chains.moves], trips), ...coming, ...buying].sort((a, b) => b.at - a.at);
       const lineOn = (net: string, span: Span) => {
         const here = (x: { network?: string }) => net === ALL || x.network === net;
         return balanceLine({

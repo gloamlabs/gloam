@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -49,6 +49,10 @@ export const chains = {
     linkGo: (id: string, link: string) => ask<SolanaLinkPaid>({ op: 'solana.linkGo', id, link }),
     pay: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaSent>({ op: 'solana.pay', id, to, asset, amount: amount.toString() }),
     cashOut: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaCashedOut>({ op: 'solana.cashOut', id, to, asset, amount: amount.toString() }),
+    /** How much of a listed token sits at an address, in the open (base units; dust and frozen money left out). */
+    at: (address: string, asset: string) => ask<{ amount: string }>({ op: 'solana.at', address, asset }).then((r) => BigInt(r.amount)),
+    /** Make what sits at account `id`'s own address private. Gloam pays the fee. */
+    putBack: (id: string, asset: string) => ask<SolanaPutBack>({ op: 'solana.putBack', id, asset }),
     status: (signature: string, blockhash: string) => ask<SolanaTxState>({ op: 'solana.status', signature, blockhash }),
     close: (id: string) => ask<{ closed: true }>({ op: 'solana.close', id }),
   },

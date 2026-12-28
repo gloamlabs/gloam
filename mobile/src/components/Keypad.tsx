@@ -20,11 +20,11 @@ export function placesFor(decimals: number, stable: boolean): number {
   return stable ? 2 : Math.min(decimals, 6);
 }
 
-/** A balance as a typed amount, cut down to `places` so it never asks for more than is there. */
+/** A balance as a typed amount, cut down to `places` so it never asks for more than is there. To the cent, it has both cents. */
 export function typedOf(v: bigint, decimals: number, places: number): string {
   const [whole, frac = ''] = formatUnits(v, decimals).split('.');
   const cut = frac.slice(0, places).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
+  return cut ? `${whole}.${places === 2 ? cut.padEnd(2, '0') : cut}` : whole;
 }
 
 /** Turns a key press into the next amount string, or null if it isn't allowed. */

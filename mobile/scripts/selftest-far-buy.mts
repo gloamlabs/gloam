@@ -50,6 +50,8 @@ function world(change: Partial<FarDeps> = {}) {
   const deps: FarDeps = {
     order: async () => (++w.looks < 3 ? { stage: 'moving', outTx: null } : ((w.wallet = w.wallet || 49_700_000n), { stage: 'done', outTx: `0x${'cd'.repeat(32)}` })),
     atAddress: async () => 0n,
+    atHome: async () => 0n,
+    putBack: async () => void w.log.push('put back'),
     paid: async () => 49_700_000n,
     inWallet: async () => w.wallet,
     add: async (_r, amount, began) => {
@@ -263,5 +265,69 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
   assert.equal(trade!.usd, 50);
   assert.equal(trade!.units, 1000);
   ok('one row in Activity once bought, and what was paid is what left the first network');
+}
+{
+  // From a private account on Solana. What the bridge gives back lands at that account's own address, in the open.
+  const HOME = '4Nd1mYqLh6Zr8Q6rXbN1m2C3v4B5n6M7k8J9h1G2f3Dx';
+  const sol: FarBuy = { ...base, address: 'BHbhLC7QgBfvUCTywjJi72dhBsHkuyfVSzvxh8nWJASP', from: { chainId: 792703809, network: 'Solana', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '50000000', solana: { id: 'solana:aa', address: HOME } } };
+  assert.deepEqual(parseFarBuys(JSON.stringify([sol]), WALLET), [sol]);
+  assert.deepEqual(parseFarBuys(JSON.stringify([{ ...sol, address: base.address }]), WALLET), [], 'a 0x address taken for a Solana one');
+  assert.deepEqual(parseFarBuys(JSON.stringify([{ ...base, address: sol.address }]), WALLET), [], 'a Solana address taken for a 0x one');
+  assert.ok(bridgeable(792703809, 'USDC') && bridgeable(792703809, 'USDT') && !bridgeable(792703809, 'SOL') && !bridgeable(792703809, 'ZEC'));
+
+  const whole = world();
+  assert.deepEqual((await whole.run(sol)).end, { state: 'bought', got: 1_001n });
+  assert.deepEqual(whole.w.log, ['add 49700000', 'buy 49700000']);
+
+  let there = 49_750_000n;
+  const refunded = { order: async () => ({ stage: 'refunded' as const, outTx: null }) };
+  const back = world({ ...refunded, atHome: async () => there, putBack: async () => void (back.w.log.push('put back'), (there = 0n)) });
+  const one = await back.run(sol);
+  assert.equal(one.end.state, 'home');
+  assert.match((one.end as { why: string }).why, /private balance on Solana again/);
+  assert.deepEqual(back.w.log, ['put back'], 'put back more than once, or something was bought');
+  assert.ok(back.w.kept.some((r) => r.stage === 'returning' && r.back), 'not written down before it was sent');
+
+  // The app closed, or lost the answer, after it went: nothing there means it is private again.
+  const late = world({ ...refunded, atHome: async () => 0n });
+  assert.equal((await late.run({ ...sol, stage: 'returning', back: true })).end.state, 'home');
+  assert.deepEqual(late.w.log, []);
+  let left = 49_750_000n;
+  const lost = world({ ...refunded, atHome: async () => left, putBack: async () => { lost.w.log.push('put back'); left = 0n; throw named('MaybeSent', 'no answer'); } });
+  assert.equal((await lost.run(sol)).end.state, 'home');
+  assert.deepEqual(lost.w.log, ['put back']);
+
+  // Not there yet is never called private.
+  const slow = await world({ ...refunded, atHome: async () => 0n }).run(sol);
+  assert.equal(slow.end.state, 'address');
+  assert.match((slow.end as { why: string }).why, /isn't there yet/);
+  let tried = 0;
+  const no = await world({ ...refunded, atHome: async () => 49_750_000n, putBack: async () => { tried++; throw new Error('The relay is paused.'); } }).run(sol);
+  assert.equal(no.end.state, 'address');
+  assert.match((no.end as { why: string }).why, /not private yet\. The relay is paused\./);
+  assert.equal(tried, 4);
+  const blind = world({ ...refunded, atHome: async () => null });
+  let steps = 0;
+  assert.equal(await followFar(sol, blind.deps, { live: () => steps++ < 100, changed: () => {}, sleep: async (ms) => void (blind.w.clock += ms) }), null, 'an unread address was taken for an answer');
+  ok('from Solana it buys the same, and what a bridge gives back is made private once, never called so before it is');
+}
+{
+  const cash = { v: 1 as const, chain: 'solana' as const, kind: 'cashout' as const, tx: '5'.repeat(88), asset: 'usdc', amount: '50000000', got: '49750000', fee: '250000', to: 'BHbhLC7QgBfvUCTywjJi72dhBsHkuyfVSzvxh8nWJASP', at: 2_000_000_000_000, explorer: null, usd: null, trip: { id: ID, land: 'Robinhood Chain' } };
+  const { isMoveRecord, recordMove, recordPayee } = await import('../src/money/chains/moves');
+  assert.ok(isMoveRecord(cash));
+  assert.ok(!isMoveRecord({ ...cash, trip: { id: 'x', land: 'Robinhood Chain' } }) && !isMoveRecord({ ...cash, kind: 'out' }));
+  assert.equal(recordPayee(cash), null, 'the bridge’s address was offered to pay again');
+  const row = recordMove(cash);
+  assert.equal(row.who, 'To your Gloam wallet on Robinhood Chain');
+  assert.equal(row.trip, ID);
+  const home = MONEY_NETWORKS.find((n) => n.chainId === 4663)!;
+  const swap = swapRecord({ net: home, from: home.stables[0]!, to: home.priced.find((t) => t.symbol === 'GLOAM')!, amountWei: 49_700_000n, trip: { id: ID, chainId: 792703809, asset: 'usdc', wei: '50000000' } }, { amountWei: (1000n * 10n ** 18n).toString(), refunded: false }, `0x${'03'.repeat(32)}`, 2_000_000_090_000);
+  const told = foldTrips([row, ...swapMoves([swap] as never[], { GLOAM: 0.05, gloam: 0.05 })], new Set());
+  assert.equal(told.length, 1);
+  assert.deepEqual(told[0]!.gave, { symbol: 'USDC', amount: '50', network: 'Solana' });
+  assert.equal(foldTrips([row], new Set([ID])).length, 0);
+  assert.equal(foldTrips([row], new Set()).length, 1);
+  assert.equal(tradesOf([swap] as never[])[0]!.usd, 50);
+  ok('one row for it in Activity too, paid from Solana, for what left there');
 }
 console.log(`selftest-far-buy: ${done} passed`);

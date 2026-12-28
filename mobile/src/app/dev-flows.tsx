@@ -85,7 +85,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'link-ready' | 'buy-far' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -133,6 +133,10 @@ const FAR_LOOKS = {
   'far-cash': { end: { state: 'cash', why: 'Gloam went up more than 3% while your money was on its way, so it wasn’t bought. Your USDG is in your private balance on Robinhood Chain.' } },
   'far-wallet': { end: { state: 'wallet', why: 'Your USDG is in your Gloam wallet on Robinhood Chain. The fee service is busy.' } },
   'far-back': { end: { state: 'back', why: 'The bridge couldn’t take it, so your USDC is in your Gloam wallet on Base. Add it to your private balance from there.' } },
+  'far-sol': { from: { chainId: 792703809, network: 'Solana', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '50000000', solana: { id: 'solana:0', address: 'x' } } },
+  'far-returning': { stage: 'returning', from: { chainId: 792703809, network: 'Solana', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '50000000', solana: { id: 'solana:0', address: 'x' } } },
+  'far-home': { end: { state: 'home', why: 'The bridge couldn’t take it, so your USDC is in your private balance on Solana again.' } },
+  'far-address': { end: { state: 'address', why: 'Your USDC is back on Solana, at your own address, and not private yet. Gloam’s Solana relay is paused for a moment.' } },
 } satisfies Record<string, Partial<FarBuy>>;
 
 function pot(net: typeof rh, token: typeof usdg, units: string, largest?: string): Pot {
@@ -349,7 +353,7 @@ function fakeMoney(gloamUnits: string) {
       await wait(2600);
       const receives = (q.amountWei * 995n) / 1000n;
       const lands = (receives * 9965n) / 10_000n;
-      return { home: { cash: usdg }, cash: { fee: { receives, bps: 50 } }, lands, quote: { amountOut: (q.amountWei * 2_585_000n * 10n ** 12n) / 1_000_000n, feeBps: 50 }, dryRun: { ok: true, detail: null } } as never;
+      return { home: { cash: usdg }, fee: { receives, bps: 50 }, lands, quote: { amountOut: (q.amountWei * 2_585_000n * 10n ** 12n) / 1_000_000n, feeBps: 50 }, dryRun: { ok: true, detail: null } } as never;
     },
     planSwap: async (q: { chainId: number; from: string; to: string; amountWei: bigint; quote: SwapQuoteView }) => {
       await wait(1600);
@@ -717,12 +721,14 @@ export default function DevFlows() {
         </ChainsPreview>
       ) : null}
       {open === 'link-ready' ? <LinkReady amount="$60" coins="60 USDC" symbol="USDC" network="Base" link="https://www.gloam.trade/c#preview" onClose={close} /> : null}
-      {open === 'buy-far' ? (
-        <FarBuyPreview value={{ list: [FAR], start: async () => (await wait(1800), FAR.id) }}>
-          <MoneyPreview value={{ ...(money as object), pots: async () => (await wait(300), [pot(base, base.stables[0], '182.4'), pot(bnb, bnb.stables[0], '64.1'), pot(tempo, usdce, '40')]) } as never}>
+      {open === 'buy-far' || open === 'buy-sol' ? (
+        <ChainsPreview value={{ accounts: [{ ...HELD_SOL, balances: { usdc: 48_200_000n, usdt: 12_000_000n, sol: 1_250_000_000n } }], act: (_id, run) => run() }}>
+        <FarBuyPreview key={open} value={{ list: [open === 'buy-sol' ? { ...FAR, ...FAR_LOOKS['far-sol'] } : FAR], start: async () => (await wait(1800), FAR.id) }}>
+          <MoneyPreview value={{ ...(money as object), pots: async () => (await wait(300), open === 'buy-sol' ? [] : [pot(base, base.stables[0], '182.4'), pot(bnb, bnb.stables[0], '64.1'), pot(tempo, usdce, '40')]) } as never}>
             <InvestPage coin="GLOAM" side="buy" sealed={false} onSeal={() => {}} onSend={() => {}} onAdd={close} onClose={() => setOpen(null)} />
           </MoneyPreview>
         </FarBuyPreview>
+        </ChainsPreview>
       ) : null}
       {open !== null && open in FAR_LOOKS ? (
         <FarBuyPreview key={open} value={{ list: [{ ...FAR, ...FAR_LOOKS[open as keyof typeof FAR_LOOKS] }], stuck: open === 'far-slow' ? { [FAR.id]: 'This is taking longer than usual. It carries on by itself.' } : {} }}>

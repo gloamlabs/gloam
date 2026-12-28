@@ -35,7 +35,7 @@ type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 
 /** Only this account's own bring-in holds a deletion back, never one another account left here. */
 const bringInOpen = (wallet: string) => async () =>
-  (await openBridges()).some((o) => !o.dropped && openFor(o, wallet)) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end) || parseFarBuys(await AsyncStorage.getItem(farBuyKey(wallet)), wallet).some((r) => !r.end);
+  (await openBridges()).some((o) => !o.dropped && openFor(o, wallet)) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end) || parseFarBuys(await AsyncStorage.getItem(farBuyKey(wallet)), wallet).some((r) => !r.end || r.end.state === 'address');
 
 function line(l: Left): string {
   if (l.kind === 'arriving') return l.network ? `A payment waiting for you to accept on ${l.network}` : 'A payment on its way';

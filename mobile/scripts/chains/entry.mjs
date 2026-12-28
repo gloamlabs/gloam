@@ -71,9 +71,10 @@ import {
   starknetLinkBody as linkBodyOf,
 } from '../../src/money/chains/claimLinks.ts';
 import { outDeliveryFrom } from '../../src/money/chains/cashOutTo.ts';
+import { readTokenAccount, tokensAt } from '../../src/money/chains/solanaPublic.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
-import { buildTransferTransaction } from '@heliuslabs/spr/wallet';
+import { buildDepositTransaction, buildTransferTransaction } from '@heliuslabs/spr/wallet';
 import { getSplAssetRegistryAddress } from '@heliuslabs/spr/addresses';
 import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 
@@ -308,6 +309,79 @@ async function solanaCashOut(req) {
     }
   }
   return { ...sent(e, r), out: big(out), fee: big(feeSent ? fee : 0n) };
+}
+
+/* ------------------------------------------------------------ public money at a Solana address */
+
+/** The token accounts `owner` has for one listed token, as Solana holds them now. Public, not private. */
+async function solanaTokensAt(owner, asset) {
+  let value;
+  try {
+    const res = await fetch(solanaEndpoints(location.origin).rpc, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner', params: [owner, { programId: tokenProgramOf(asset) }, { encoding: 'base64', commitment: 'confirmed' }] }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    value = (await res.json())?.result?.value;
+  } catch {
+    value = undefined;
+  }
+  if (!Array.isArray(value)) throw new Error('Solana is slow to answer. Try again.');
+  return tokensAt(
+    value.map((v) => ({ account: v.pubkey, data: readTokenAccount(Uint8Array.from(atob(v.account.data[0]), (c) => c.charCodeAt(0))) })),
+    { owner, mint: asset.mint },
+  );
+}
+
+const tokenProgramOf = (a) => TOKEN_PROGRAMS[a.tokenProgram === 'token-2022' ? 1 : 0];
+
+/** How much of a listed token sits at an address, in the open. */
+async function solanaAt(req) {
+  const address = String(req.address ?? '').trim();
+  if (!isSolanaAddress(address)) throw new Error('Not a Solana address');
+  const asset = SOLANA_ASSETS.mainnet.find((x) => x.id === req.asset);
+  if (!asset?.mint) throw new Error('Gloam does not list that token on Solana.');
+  return { amount: big((await solanaTokensAt(address, asset)).reduce((t, x) => t + x.amount, 0n)) };
+}
+
+/**
+ * Money at the account's own address (sent back by a bridge, say) made private,
+ * as gloam.trade does it (lib/solanaRings/arrivals): the account deposits all of
+ * it into its own private balance and Gloam's relay pays the fee. Safe to ask
+ * for twice: a deposit that landed leaves nothing there to deposit again, so
+ * `none` is what the second one says.
+ */
+async function solanaPutBack(req) {
+  const e = solanaOf(req.id);
+  const asset = solanaAssetOf(e.account, req.asset);
+  if (!asset.mint) throw new Error('Only a token can be put back.');
+  e.changed = false;
+  let amount = 0n;
+  let nothing = false;
+  const got = await solanaRelayedSend(e.account, {}, 'deposit', async (feePayer) => {
+    const [most] = await solanaTokensAt(e.account.address, asset);
+    if (!most) {
+      nothing = true;
+      throw new Error('Nothing is there.');
+    }
+    amount = most.amount;
+    return buildDepositTransaction({
+      client: e.account._.client,
+      feePayer,
+      depositor: e.account.address,
+      recipient: e.account._.keypair.shieldedAddress(),
+      amount,
+      asset: asset.mint,
+      splTokenAccount: most.account,
+      splTokenProgram: tokenProgramOf(asset),
+      createSplInterface: false,
+    });
+  }).catch((err) => {
+    if (nothing) return null;
+    return maybeSent(err);
+  });
+  return got ? { ...sent(e, got), amount: big(amount) } : { state: 'none', snapshot: e.changed ? e.snapshot : null };
 }
 
 /* ------------------------------------------------------------ Solana claim links */
@@ -948,6 +1022,8 @@ const ops = {
   'solana.history': solanaHistory,
   'solana.pay': solanaPay,
   'solana.cashOut': solanaCashOut,
+  'solana.at': solanaAt,
+  'solana.putBack': solanaPutBack,
   'solana.status': solanaStatus,
   'solana.close': closeSolana,
   'starknet.open': openStarknet,

@@ -14,10 +14,11 @@ import { formatUnits } from 'viem';
 import type { TrackPoint } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
 
-import { moneyNetwork, networkOfNote } from './config';
+import { networkOfNote } from './config';
 import type { Candle, Market, Span } from './coinMarkets';
 import type { TripPaid } from './farBuy';
 import type { BackupNote } from './recovery';
+import { tripCash } from './tripCash';
 
 /** One buy (units above zero) or sale (below) of a coin made here, and the dollars it cost or brought in. */
 export type Trade = { at: number; symbol: string; network: string; units: number; usd: number };
@@ -26,8 +27,8 @@ type Swapped = { fromAsset: string; fromWei: string; toAsset: string; toWei: str
 
 /** What a buy paid for from another network cost there, the trip's fees and all. */
 function paidThere(t: TripPaid | undefined): number | null {
-  const token = t ? moneyNetwork(t.chainId)?.stables.find((x) => x.address.toLowerCase() === t.asset.toLowerCase()) : undefined;
-  return t && token ? Number(formatUnits(BigInt(t.wei), token.decimals)) : null;
+  const cash = tripCash(t);
+  return t && cash ? Number(formatUnits(BigInt(t.wei), cash.decimals)) : null;
 }
 
 /** The trades among the app's own swap records: dollars into a coin, or a coin into dollars. A swap that was refunded is not one. */

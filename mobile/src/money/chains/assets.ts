@@ -6,6 +6,9 @@
  */
 import { CHAIN_KEYS, type ChainKey } from './keys';
 
+/** Relay's id for Solana (its own, not an EVM chain id). */
+export const SOLANA_ID = 792703809;
+
 export type ChainAsset = { id: string; symbol: string; decimals: number; stable: boolean; coingecko?: string };
 
 export const CHAIN_ASSETS: Record<ChainKey, readonly ChainAsset[]> = {
