@@ -97,7 +97,7 @@ export default function PrivateYieldPaperPage() {
 
       <main className="mx-auto max-w-[1240px] px-6">
         <section className="pb-20 pt-14 sm:pb-28 sm:pt-24">
-          <p className="text-[14px] text-mute">Paper · Version 0.1, public draft · 28 December 2026</p>
+          <p className="text-[14px] text-mute">Paper · The first step of private finance · Version 0.1, public draft · 28 December 2026</p>
           <h1 className="t-display-xl mt-6 max-w-[16ch] text-balance">Private yield.</h1>
           <p className="mt-7 max-w-[46ch] text-pretty text-[19px] leading-relaxed text-soft sm:text-[21px]">
             Dollars that earn while nobody watches them grow. How it works, what still shows, and what comes after.
