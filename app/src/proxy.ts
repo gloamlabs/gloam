@@ -52,9 +52,9 @@ export const config = {
     "/docs/sealed-trade",
     // Match page routes only. Unknown URLs use the prerendered 404, whose
     // bootstrap has no per-request nonce. selftest-claim-csp checks coverage.
-    "/app", "/app/disclose", "/app/fresh-wallet", "/app/markets", "/app/montra",
-    "/app/move", "/app/payroll", "/app/payroll/approve", "/app/send", "/app/settings",
-    "/app/shield", "/app/solana", "/app/stellar", "/app/trade", "/app/vault",
+    "/app",
+    "/app/:section(disclose|fresh-wallet|markets|montra|move|payroll|send|settings|shield|solana|stellar|trade|vault)",
+    "/app/payroll/approve",
     "/partners/dashboard",
     "/c", "/claim", "/r", "/verify",
     "/admin", "/testers", "/unsubscribe", "/updates", "/updates/:id", "/vote", "/vote/:id", "/xray/:address",
