@@ -85,7 +85,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -308,6 +308,7 @@ function fakeChainsEngine() {
   };
 }
 
+const ANY_SEND: Open[] = ['send-any', 'cashout-any', 'send-chain'];
 const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout', 'xlm-send', 'xlm-cashout'];
 const XLM_SHEETS: Open[] = ['receive-xlm', 'xlm-accounts', 'xlm-activity', 'xlm-shows', 'xlm-link', 'xlm-accept'];
 const XLM_MADE: ChainMoveRecord = { v: 1, chain: 'stellar', tx: 'f8'.repeat(32), kind: 'link', asset: 'usdc', amount: '125000000', got: '125000000', fee: '0', to: 'xlm-link-0a1b2c3d4e5f', at: Date.now() - 3_600_000, explorer: 'https://stellar.expert/', usd: null, link: 'https://www.gloam.trade/c#xlm=6nfHFeJAzyVVw44NRhVgWN29MkU19F8uwy7ubesKPSE6ySY' };
@@ -486,7 +487,7 @@ export default function DevFlows() {
   const { prefs } = useSession();
   const show = (key: Open) => {
     // Set before the sheet mounts: it asks for prices at once.
-    previewEngine(isBring(key) || CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
+    previewEngine(isBring(key) || ANY_SEND.includes(key) || CHAIN_FLOWS.includes(key) || XLM_SHEETS.includes(key) || (key && CHAIN_CLAIMS[key]) ? fakeChainsEngine() : null);
     previewFunds(isAdd(key) ? fakeFunds(key) : isBring(key) ? bringFunds : null);
     setOpen(key);
   };
@@ -511,6 +512,11 @@ export default function DevFlows() {
   const rows: { key: Open; label: string }[] = [
     { key: 'send', label: 'Send' },
     { key: 'cashout', label: 'Cash out' },
+    { key: 'send-any', label: 'Send, with Solana and Starknet money' },
+    { key: 'cashout-any', label: 'Cash out, with Solana and Starknet money' },
+    { key: 'send-chain', label: 'Send, only Solana and Starknet money' },
+    { key: 'send-loading', label: 'Send, nothing yet and Solana loading' },
+    { key: 'send-failed', label: 'Send, nothing and Solana didn’t load' },
     { key: 'people', label: 'People' },
     { key: 'save-address', label: 'Save an address' },
     { key: 'unsure', label: 'Not confirmed yet' },
@@ -620,6 +626,22 @@ export default function DevFlows() {
                 <SavePayee kind="evm" to="0xdAC17F958D2ee523a2206206994597C13D831ec7" />
               </Tray>
             )}
+          </PeoplePreview>
+        </ChainsPreview>
+      ) : null}
+      {open === 'send-any' || open === 'cashout-any' || open === 'send-chain' || open === 'send-loading' || open === 'send-failed' ? (
+        <ChainsPreview
+          value={
+            open === 'send-loading'
+              ? { unread: ['solana'], settled: false }
+              : open === 'send-failed'
+                ? { failed: [{ chain: 'solana', counted: false }] }
+                : { accounts: [HELD_SOL, HELD_STARK], act: (_id, run) => run(), remember: async () => {}, edit: async () => {}, sent: SENT }
+          }>
+          <PeoplePreview list={SAVED}>
+            <MoneyPreview key={open} value={{ ...(money as object), ...(open === 'send-any' || open === 'cashout-any' ? {} : { pots: async () => [] }) } as never}>
+              <LiveSendFlow key={open} mode={open === 'cashout-any' ? 'cashout' : 'send'} onClose={close} />
+            </MoneyPreview>
           </PeoplePreview>
         </ChainsPreview>
       ) : null}

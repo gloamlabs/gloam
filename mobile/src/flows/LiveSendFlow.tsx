@@ -15,6 +15,10 @@
  * Relay takes from its chain can land on another chain instead (Solana, Base,
  * Ethereum, Arbitrum, BNB Chain), priced by gloam.trade (money/crossChain).
  *
+ * The money can also come from a private account on Solana or Starknet: it is on
+ * the same list, and an address only such an account can pay moves the payment to
+ * it. Those pages are ./ChainSendFlow, the same steps on that chain's own engine.
+ *
  * Since the post-quantum move (money/pq) a send or cash out from the new vault
  * takes a post-quantum proof, which the phone makes (a few seconds, the first
  * time longer while the files load). Money left in an old vault cashes out from
@@ -24,7 +28,7 @@ import { isMultiSend, type PrivateSendPlan, type PaymentRunView } from '@/money/
 import { PaymentRecovery } from './PaymentRecovery';
 
 import * as Haptics from 'expo-haptics';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { formatUnits, isAddress, parseUnits } from 'viem';
 
@@ -45,7 +49,6 @@ import { FlatPage } from '@/components/EndPage';
 import { CoinLine, LinkReady } from '@/components/LinkReady';
 import { CrossingCard } from '@/flows/CrossingCard';
 import { Fact } from '@/components/Facts';
-import { HoldingRow } from '@/components/HoldingRow';
 import { NetworkPage } from '@/components/NetworkPage';
 import { CoinOn, Pick, PickIcon, Picks } from '@/components/Picks';
 import { OthersSee } from '@/components/OthersSee';
@@ -59,7 +62,7 @@ import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
 import { useActivity } from '@/activity';
 import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@/money/crossChain';
-import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
+import { MONEY_NETWORKS } from '@/money/config';
 import { engine } from '@/money/engine';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
 import { useMoney } from '@/money/MoneyProvider';
@@ -67,6 +70,9 @@ import { notConfirmed } from '@/money/landing';
 import { classifyRecipient, feePercent, poolOf, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
+import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
+import { useChains } from '@/money/chains/ChainsProvider';
+import { bestOn, carryTo, chainOfAddress, chainPotKey, chainPots, potKey, type Carry } from '@/money/sources';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
 import { personLabel, usePeople } from '@/people';
@@ -74,6 +80,8 @@ import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
+import { ChainSendFlow } from './ChainSendFlow';
+import { FromPage, where, type AccountPot } from './FromPage';
 import { Face, NothingToSpend } from './SendFlow';
 
 type Mode = 'send' | 'cashout';
@@ -104,9 +112,6 @@ type Early = { key: string; job: Promise<PrivateSendPlan | CashOutPlan>; done: n
 /** An early proof still usable for this payment: same inputs, didn't fail, still sealing or sealed recently. */
 const usable = (e: Early | null, key: string): e is Early => e !== null && e.key === key && !e.failed && (e.done === null || Date.now() - e.done < EARLY_FRESH_MS);
 
-/** A pot's network as people read it: "Base", or "Base, old vault" for money from before the post-quantum move. */
-const where = (net: MoneyNetwork) => (net.vault === 'old' ? `${net.name}, old vault` : net.name);
-
 type LiveSendProps = {
   mode: Mode;
   onClose: () => void;
@@ -122,10 +127,81 @@ type LiveSendProps = {
 
 export function LiveSendFlow(props: LiveSendProps) {
   const { depositAddress } = useMoney();
-  return <AccountSendFlow key={depositAddress ?? 'closed'} {...props} />;
+  return <AnySendFlow key={depositAddress ?? 'closed'} {...props} />;
 }
 
-function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMove }: LiveSendProps) {
+/** A private send goes from the new vault only: the old one's money moves first. */
+const spendableIn = (mode: Mode, list: Pot[]) => {
+  const ready = list.filter((x) => x.largestWei > 0n);
+  return mode === 'cashout' ? ready : ready.filter((x) => x.net.vault === 'new');
+};
+
+type Place = { chain: AccountPot | null; mode: Mode; vaults: Pot[] | null; carry?: Carry; at?: string };
+
+/** One Send for all the money there is: the vaults' pages, or the same ones on a chain of its own, whichever the money sits on. */
+function AnySendFlow(props: LiveSendProps) {
+  const { pots: readPots } = useMoney();
+  const { view } = useSession();
+  const { accounts } = useChains();
+  const others = useMemo(() => chainPots(accounts), [accounts]);
+  // Home on Solana or Starknet starts there; a request link or a known Gloam payee is paid from the vaults.
+  const home = chainNamed(view);
+  const [place, setPlace] = useState<Place>(() => ({ chain: home && !props.start && !props.to ? bestOn(others, home, '0') : null, mode: props.mode, vaults: null }));
+  const { chain, mode, vaults } = place;
+  const unread = chain !== null && vaults === null;
+  useEffect(() => {
+    if (!unread || !readPots) return;
+    let live = true;
+    // Without them the list still has every account.
+    readPots().then((list) => live && setPlace((was) => (was.vaults ? was : { ...was, vaults: spendableIn(was.mode, list) })), () => {});
+    return () => {
+      live = false;
+    };
+  }, [unread]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!chain) {
+    return (
+      <AccountSendFlow
+        {...props}
+        // Once the money was picked elsewhere, what was filled in since is what counts.
+        start={place.carry ? undefined : props.start}
+        to={place.carry ? undefined : props.to}
+        mode={mode}
+        others={others}
+        have={vaults}
+        at={place.at}
+        carry={place.carry}
+        onOther={(pot, carry, from, m, list) => setPlace({ chain: pot, mode: m, vaults: list, carry: from ? carryTo(carry, from, pot.asset) : carry })}
+      />
+    );
+  }
+  return (
+    <ChainSendFlow
+      key={chainPotKey(chain)}
+      account={chain.account}
+      coin={chain.asset.id}
+      mode={mode}
+      carry={place.carry}
+      pots={others}
+      vaults={vaults ?? undefined}
+      onClose={props.onClose}
+      onAccount={(pot, carry, from) => setPlace({ ...place, chain: pot, carry: carryTo(carry, from, pot.asset) })}
+      onVault={(pot, carry, from) => setPlace({ ...place, chain: null, at: potKey(pot), carry: carryTo(carry, from, { symbol: pot.token.symbol, stable: pot.stable }) })}
+    />
+  );
+}
+
+type FromVaults = LiveSendProps & {
+  /** The private accounts' money, on the same list. */
+  others: readonly AccountPot[];
+  /** Already read (the money was picked from an account's pages), with the one picked and what was filled in. */
+  have: Pot[] | null;
+  at?: string;
+  carry?: Carry;
+  onOther: (pot: AccountPot, carry: Carry, from: { symbol: string; stable: boolean } | null, mode: Mode, vaults: Pot[]) => void;
+};
+
+function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMove, others, have, at: picked, carry, onOther }: FromVaults) {
   const p = usePalette();
   // A wallet address typed into Send turns it into a cash out (the button under the field), keeping the amount.
   const [mode, setMode] = useState<Mode>(opened);
@@ -134,8 +210,9 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   const { prefs, startNetwork, hidden } = useSession();
   const { moves } = useActivity();
   const people = usePeople();
-  const [step, setStep] = useState<Step>(start ? 'to' : 'amount');
-  const [pots, setPots] = useState<Pot[] | null>(null);
+  const [step, setStep] = useState<Step>(start || (carry && carry.step !== 'amount') ? 'to' : 'amount');
+  const [pots, setPots] = useState<Pot[] | null>(have);
+  const chains = useChains();
   // A private send goes from the new vault only: money left in an old vault is moved first, so the flow can say so.
   const [oldOnly, setOldOnly] = useState(false);
   // The words of a refusal that has to happen on gloam.trade: shown with the way there while it is the problem shown.
@@ -143,10 +220,10 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   const [readError, setReadError] = useState(false);
   // Bumped by Try again, so the balance is read once more.
   const [readTry, setReadTry] = useState(0);
-  const [at, setAt] = useState(0);
-  const [typed, setTyped] = useState('0');
+  const [at, setAt] = useState(() => Math.max(0, have?.findIndex((x) => potKey(x) === picked) ?? 0));
+  const [typed, setTyped] = useState(carry?.typed ?? '0');
   const [shake, setShake] = useState(0);
-  const [to, setTo] = useState(start ?? known ?? '');
+  const [to, setTo] = useState(start ?? carry?.to ?? known ?? '');
   // An @name typed into Send, looked up as you type: who it pays, or that no one has it.
   const [named, setNamed] = useState<{ name: string; state: 'checking' | 'found' | 'none' | 'failed'; tag?: string } | null>(null);
   const typedName = (() => {
@@ -202,7 +279,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   // A payment from several balances: how many of its parts have landed so far.
   const [partsLanded, setPartsLanded] = useState(0);
   const [savedNow, setSavedNow] = useState(false);
-  const [asLink, setAsLink] = useState(false);
+  const [asLink, setAsLink] = useState(carry?.asLink ?? false);
   /** Its row in history, and when it left: a cash out to another network is followed from there. */
   const [sentId, setSentId] = useState<string | undefined>(undefined);
   const [sentAt, setSentAt] = useState(0);
@@ -210,6 +287,8 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   const [readingRequest, setReadingRequest] = useState(false);
   // Cash out only: the destination id when it lands on another chain, null for this chain.
   const [land, setLand] = useState<string | null>(null);
+  // Set from the address rather than picked, so another address takes it back.
+  const [landedBy, setLandedBy] = useState<'address' | 'pick'>('pick');
   const { pots: readPots, planSend, planLink, planCashOut, send, cashOut, readRequest } = money;
 
   // What there is to spend, read once when the flow opens. `pots` is rebuilt on every balance refresh
@@ -217,15 +296,13 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   // a pick made here stays, and the done screen isn't replaced once the last note is spent.
   const canReadPots = Boolean(readPots);
   useEffect(() => {
-    if (!readPots) return;
+    if (!readPots || (have && !readTry)) return;
     let live = true;
     readPots().then(
       (list) => {
         if (!live) return;
-        const ready = list.filter((x) => x.largestWei > 0n);
-        // A cash out goes from either vault; a private send from the new vault only (the old one's money moves first).
-        const usable = mode === 'cashout' ? ready : ready.filter((x) => x.net.vault === 'new');
-        setOldOnly(ready.length > usable.length);
+        const usable = spendableIn(mode, list);
+        setOldOnly(spendableIn('cashout', list).length > usable.length);
         setPots(usable);
         // Starts on the network Home is on (else your default) when there is money there.
         const i = usable.findIndex((x) => x.net.name === startNetwork);
@@ -239,6 +316,11 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   }, [canReadPots, readTry]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pot = pots?.[at] ?? null;
+  // Nothing in the vaults, and money on Solana or Starknet: the same pages, on that.
+  const only = pots && !pots.length && !start ? (others[0] ?? null) : null;
+  useEffect(() => {
+    if (only) onOther(only, { typed, to: to.trim(), asLink, step: 'amount' }, null, mode, []);
+  }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
   // The vault's cash out fee, read when a cash out opens on a network, so the amount screen can say it up front.
   const [cashBps, setCashBps] = useState<{ pool: string; bps: number } | null>(null);
   const feePool = mode === 'cashout' ? pot?.net.pool : undefined;
@@ -420,7 +502,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   if (mode === 'send' && recovery) return <PaymentRecovery key={money.depositAddress} runs={savedRuns} initialProblem={problem} reload={loadRuns} onClose={onClose} onNew={() => { setRecovery(false); setStep('amount'); setPlan(null); setReadTry(n => n + 1); }} />;
 
   // Money there, but all of it in an old vault: it moves to the new vault before it can be sent privately.
-  if (pots && !pot && oldOnly) {
+  if (pots && !pot && oldOnly && !only && !chains.unread.length) {
     return (
       <FlatPage
         stepKey="old"
@@ -438,19 +520,22 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
       />
     );
   }
-  if (pots && !pot) return <NothingToSpend mode={mode} onClose={onClose} onAdd={onAdd} />;
+  // An account that couldn't be read may hold money: that isn't nothing.
+  const missed = pots && !pot && !only ? chains.failed.map((f) => f.chain) : [];
+  if (pots && !pot && !only && !chains.unread.length && !missed.length) return <NothingToSpend mode={mode} onClose={onClose} onAdd={onAdd} />;
   if (!pots || !pot) {
     return (
       <Tray page title={c.title} stepKey="amount" onClose={onClose}>
-        {readError ? (
+        {readError || (missed.length && !chains.unread.length) ? (
           <View style={{ marginTop: 26, gap: 16 }}>
             <T size={14} tone="danger" announce>
-              {"Couldn't read your balance. Check your connection and try again."}
+              {readError ? "Couldn't read your balance. Check your connection and try again." : `Couldn't read your ${chainList(missed)} balance. Check your connection and try again.`}
             </T>
             <Button
               label="Try again"
               kind="secondary"
               onPress={() => {
+                if (missed.length) chains.refresh();
                 setReadError(false);
                 setReadTry((n) => n + 1);
               }}
@@ -542,7 +627,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               title={sym}
               sub={hidden ? `On ${where(pot.net)}` : `${ofCoin(pot.totalWei, pot.token.decimals, pot.token.symbol)} on ${where(pot.net)}`}
               spoken={`From ${sym} on ${where(pot.net)}`}
-              onPress={pots.length > 1 ? () => setStep('from') : undefined}
+              onPress={pots.length + (payNote || start ? 0 : others.length) > 1 ? () => setStep('from') : undefined}
             />
             <Pick
               picture={
@@ -574,35 +659,40 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     );
   }
 
+  const from = { symbol: sym, stable: pot.stable };
+  // Someone's request names a Gloam address, which only the vaults can pay.
+  const elsewhere = payNote || start ? [] : others;
+  /** The account money that can pay `text` when no vault can: a Solana or Starknet address. */
+  const otherFor = (text: string): AccountPot | null => {
+    const chain = chainOfAddress(text);
+    // A cash out from a vault lands on Solana by itself.
+    if (!chain || (mode === 'cashout' && dests.some((d) => d.kind === 'svm') && chain === 'solana')) return null;
+    return bestOn(elsewhere, chain, typed);
+  };
+  /** Cashing out to a Solana address lands there, with nothing to pick first; a 0x address after it is this network again. */
+  const landOn = (text: string) => {
+    const sol = dests.find((d) => d.kind === 'svm');
+    if (sol && dest?.kind !== 'svm' && validCrossChainRecipient(sol, text.trim())) {
+      setLand(sol.id);
+      setLandedBy('address');
+    } else if (dest?.kind === 'svm' && landedBy === 'address' && /^0x/i.test(text.trim())) setLand(null);
+  };
+
   if (step === 'from') {
     return (
-      <Tray page title={mode === 'send' ? 'Send from' : 'Cash out from'} stepKey="from" onClose={onClose} onBack={() => setStep('amount')}>
-        <View style={{ paddingTop: 12 }}>
-          {pots.map((x, i) => (
-            <HoldingRow
-              key={`${x.net.chainId}:${x.net.vault}:${x.token.symbol}`}
-              logo={tokenLogo(x.token.symbol)}
-              badge={networkNamed(x.net.name).logo}
-              name={x.token.symbol}
-              sub={`On ${where(x.net)}`}
-              spoken={hidden ? 'Hidden' : ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}
-              on={i === at}
-              onPress={() => {
-                setAt(i);
-                setStep('amount');
-              }}
-              right={
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <T size={15} weight="medium">
-                    {hidden ? '••••' : x.stable ? asCash(x.totalWei, x.token.decimals) : ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}
-                  </T>
-                  {i === at ? <Icon name="check" size={18} color={p.text} /> : null}
-                </View>
-              }
-            />
-          ))}
-        </View>
-      </Tray>
+      <FromPage
+        title={mode === 'send' ? 'Send from' : 'Cash out from'}
+        vaults={pots}
+        accounts={elsewhere}
+        chosen={potKey(pot)}
+        onVault={(x) => {
+          setAt(pots.indexOf(x));
+          setStep('amount');
+        }}
+        onAccount={(x) => onOther(x, { typed, to: chainOfAddress(to) === x.account.chain ? to.trim() : '', asLink, step: 'amount' }, from, mode, pots)}
+        onClose={onClose}
+        onBack={() => setStep('amount')}
+      />
     );
   }
 
@@ -627,6 +717,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
           const next = dests.find((d) => d.id === id) ?? null;
           if ((next?.kind === 'svm') !== (dest?.kind === 'svm')) putTo('');
           setLand(id);
+          setLandedBy('pick');
           setProblem(null);
           setStep('to');
         }}
@@ -655,7 +746,10 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             ? `That code is for ${named}, and this cash out lands on ${here}.${dests.some((d) => d.chainId === s.chainId) ? ` Pick ${named} under Lands on, then scan again.` : ''}`
             : `That code is for another network, and this cash out lands on ${here}.`,
         );
-      } else putTo(s.text);
+      } else {
+        landOn(s.text);
+        putTo(s.text);
+      }
       setStep('to');
     };
     return (
@@ -671,8 +765,26 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   if (step === 'to') {
     // What the field holds, checked as you type: a wallet address belongs in Cash out, and the reverse.
     const r = mode === 'send' ? classifyRecipient(raw) : null;
-    const hint =
-      mode === 'send'
+    // A Solana or Starknet address: paid from the account there, when there is money in one.
+    const other = raw && !asLink ? otherFor(raw) : null;
+    const theirs = raw && !other ? chainOfAddress(raw) : null;
+    const lone = theirs && (mode === 'send' || theirs !== 'solana') ? CHAIN_NETWORK[theirs] : null;
+    // With none there, a Solana address can still be cashed out to from here.
+    const toSolana = mode === 'send' && theirs === 'solana' ? crossChainDestinations(pot.net.chainId, pot.token.address).find((d) => d.kind === 'svm') : undefined;
+    const loneWhy = !lone
+      ? null
+      : elsewhere !== others
+        ? `That is a ${lone} address. This request is paid to a Gloam address.`
+        : chains.unread.includes(theirs!)
+          ? `That is a ${lone} address. Your ${lone} balance is still loading.`
+          : chains.failed.some((f) => f.chain === theirs)
+            ? `That is a ${lone} address, and your ${lone} balance didn’t load.`
+            : `That is a ${lone} address, and you have no private money on ${lone}.${toSolana ? ' You can cash out to it, which is public.' : ''}`;
+    const hint = other
+      ? null
+      : loneWhy
+        ? loneWhy
+        : mode === 'send'
         ? r?.kind === 'address'
           ? 'That is a wallet address. Sending there is a cash out, which is public.'
           : r?.kind === 'bad' && raw.length > 3
@@ -696,7 +808,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     // A payment request link (gloam.trade/r#...) pasted here fills in who, the coin and the amount.
     const isRequest = mode === 'send' && /\/r(#|%23)[0-9A-Za-z]{8,}/.test(raw);
     const nameNow = r?.kind === 'name' && named?.name === r.name ? named : null;
-    const ready = mode === 'send' ? asLink || isRequest || r?.kind === 'gloam' || (r?.kind === 'name' && nameNow?.state !== 'none' && nameNow?.state !== 'checking') : dest ? validCrossChainRecipient(dest, raw) : isAddress(raw);
+    const ready = other ? true : mode === 'send' ? asLink || isRequest || r?.kind === 'gloam' || (r?.kind === 'name' && nameNow?.state !== 'none' && nameNow?.state !== 'checking') : dest ? validCrossChainRecipient(dest, raw) : isAddress(raw);
     const recent: string[] = [];
     for (const m of moves) {
       if (recent.length >= 5) break;
@@ -715,6 +827,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     const alike = cashAddressOk ? payees.alike(raw) : null;
     const next = () => {
       if (!ready || readingRequest) return;
+      if (other) return onOther(other, { typed, to: raw, asLink: false, step: amount > 0n ? 'review' : 'amount' }, from, mode, pots);
       if (isRequest) {
         void fillFromRequest(raw);
         return;
@@ -738,6 +851,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               text={to}
               onChangeText={(v) => {
                 setTo(v);
+                landOn(v);
                 setAsLink(false);
                 setPayNote(undefined);
                 setProblem(null);
@@ -755,10 +869,11 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             {!raw ? (
               <PasteButton
                 onText={(got) => {
-                  putTo(got);
                   setAsLink(false);
                   setPayNote(undefined);
                   setProblem(null);
+                  landOn(got);
+                  putTo(got);
                 }}
               />
             ) : null}
@@ -788,6 +903,10 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             <T size={14} tone="danger" announce>
               {problem ?? hint}
             </T>
+          ) : other ? (
+            <T size={14} tone="soft" announce>
+              {`${mode === 'send' ? 'Paid' : 'Cashed out'} from your ${other.asset.symbol} on ${CHAIN_NETWORK[other.account.chain]}.`}
+            </T>
           ) : r?.kind === 'name' && !asLink ? (
             nameNow?.state === 'found' && nameNow.tag ? (
               <T size={14} tone="soft" announce>{`@${r.name} · ${nameNow.tag.slice(0, 14)}…${nameNow.tag.slice(-4)}${paidBefore ? ' · Paid before' : nameUsedBefore ? '' : ' · First time'}`}</T>
@@ -804,6 +923,19 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             </T>
           ) : null}
           {mode === 'cashout' && !raw ? <PayeePicks payees={payees} onPick={(picked) => { setProblem(null); putTo(picked); }} /> : null}
+          {toSolana && !other ? (
+            <Button
+              kind="secondary"
+              label="Cash out to this address"
+              onPress={() => {
+                setProblem(null);
+                setAsLink(false);
+                setMode('cashout');
+                setLand(toSolana.id);
+                setLandedBy('address');
+              }}
+            />
+          ) : null}
           {mode === 'send' && r?.kind === 'address' ? (
             <Button kind="secondary" label="Cash out to this address" onPress={() => { setProblem(null); setAsLink(false); setMode('cashout'); }} />
           ) : null}

@@ -44,7 +44,7 @@ import { takeIncoming, useIncoming } from '@/links/opened';
 import { CashPage } from '@/flows/CashPage';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
-import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
+import type { ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { CHAIN_ASSETS, CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
 import { useBringing } from '@/money/chains/BringInProvider';
@@ -70,7 +70,7 @@ import { CoinStacks } from '@/components/CoinStacks';
 import { useEarnRate } from '@/money/earnRate';
 import { MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainmove' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
 
 /** The balance and its lines take about a quarter of the screen; the tiles share what is left, so Home is one screen. */
 const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, screen * 0.24)));
@@ -103,16 +103,11 @@ export default function Home({ start = null }: { start?: Open }) {
   // Kept in the session, so it holds across tabs and Receive, Add and Send start on it.
   const net = session.view;
   const chains = useChains();
-  // Home on a chain with accounts of its own (Solana, Starknet, Stellar): Send and Cash out go from that chain's account, never from a vault elsewhere.
+  // Home on a chain with accounts of its own (Solana, Starknet, Stellar): Send and Cash out start on that chain's money.
   const chainView = chainNamed(net);
-  const [chainMove, setChainMove] = useState<{ account: ChainAccount; mode: ChainSendMode } | null>(null);
   const startMove = (mode: ChainSendMode) => {
-    if (!chainView) return setOpen(mode);
-    const funded = chains.accounts.filter((a) => a.chain === chainView && a.address && Object.values(a.balances).some((u) => u > 0n));
-    if (funded.length === 1) {
-      setChainMove({ account: funded[0], mode });
-      setOpen('chainmove');
-    } else setOpen('chains');
+    const funded = chains.accounts.some((a) => a.chain === chainView && a.address && Object.values(a.balances).some((u) => u > 0n));
+    setOpen(!chainView || funded ? mode : 'chains');
   };
   // Receive there shows that chain's private account; with none on this phone yet, how to bring one.
   const chainHere = chainView ? chains.accounts.filter((a) => a.chain === chainView && a.address) : [];
@@ -543,7 +538,6 @@ export default function Home({ start = null }: { start?: Open }) {
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
       {open === 'chainreceive' && receiveOn.length ? <ChainReceiveFlow accounts={receiveOn} onClose={() => setOpen(null)} /> : null}
-      {open === 'chainmove' && chainMove ? <ChainSendFlow account={chainMove.account} mode={chainMove.mode} onClose={() => setOpen(null)} /> : null}
       {open === 'chainadd' && adding ? <ChainAddFlow account={adding} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (
