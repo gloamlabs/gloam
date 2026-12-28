@@ -15,8 +15,9 @@
  *    person's device (the Gloam account itself signs no message at all:
  *    scripts/selftest-turnkey-solana.mts)
  *  - the code is kept sealed in this browser and never replaced; a recovery backup
- *    keyed by a passkey carries it and brings it back on a new device, one keyed by
- *    a wallet signature (Turnkey's, for a Gloam wallet) never does
+ *    carries it and brings it back on a new device, whether a passkey keys it or a
+ *    wallet signature (Turnkey's, for a Gloam wallet, and the app says who could
+ *    open that one: lib/embeddedRecovery TURNKEY_CAN_OPEN_TEXT)
  *  - a browser that keeps one code (made there by mistake, or brought in by a
  *    backup) never locks the person out: a code they type opens its own account
  *    and the kept one stays, and the setup card still offers the passkey and
@@ -246,20 +247,25 @@ async function backupPayload(keys: { id: string; key: string }): Promise<{ solan
   return JSON.parse(new TextDecoder().decode(plain));
 }
 
-await test("a passkey backup carries the code and brings it back on a new device; a wallet-signature backup never carries it", async () => {
+await test("a backup carries the code and brings it back on a new device, keyed by a wallet signature or by a passkey", async () => {
   const secret = (await codes.keptCodeSecret(OWNER))!;
   const opened = await accountAddress(await root.accountSeedFromRoot(secret, "code", 0));
-  // keyed by a wallet signature (for a Gloam wallet, Turnkey's): no code in it
+  const held = [{ owner: OWNER, secret: Buffer.from(secret).toString("hex") }];
+  // keyed by a wallet signature (for a Gloam wallet, Turnkey's), so signing in brings the account back
   // version 2 wallet keys name the wallet that signed (version 1 ones no longer save)
   const walletKeys = { ...(await recovery.keysFromSecret("wallet", new Uint8Array(randomBytes(32)))), wallet: "0x1111111111111111111111111111111111111111" };
   await recovery.connectRecovery(walletKeys, null);
   assert.ok(backups.has(walletKeys.id));
-  assert.equal((await backupPayload(walletKeys)).solana, undefined, "a wallet-signature backup carries no code");
+  assert.deepEqual((await backupPayload(walletKeys)).solana, held, "a wallet-signature backup carries the code");
+  resetBrowser();
+  await recovery.connectRecovery(walletKeys, null, { mustExist: true, save: false });
+  const signed = await codes.keptCodeSecret(OWNER);
+  assert.ok(signed && same(signed, secret), "and brings it back on a new device");
   await recovery.turnOffRecovery({ deleteBackup: true });
   // keyed by a passkey: the code goes in
   const passkeyKeys = await recovery.keysFromSecret("passkey", new Uint8Array(randomBytes(32)));
   await recovery.connectRecovery(passkeyKeys, null);
-  assert.deepEqual((await backupPayload(passkeyKeys)).solana, [{ owner: OWNER, secret: Buffer.from(secret).toString("hex") }]);
+  assert.deepEqual((await backupPayload(passkeyKeys)).solana, held);
   // a new device: nothing kept, then the passkey backup restores it
   resetBrowser();
   assert.equal(await codes.keptCodeSecret(OWNER), null, "a new device keeps nothing");
