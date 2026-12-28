@@ -1,7 +1,7 @@
 /**
  * Delete account's look at the Solana, Starknet and Stellar accounts on this phone: what
- * they still hold, private, waiting at the account's own address (Starknet) or waiting
- * to be accepted (Stellar).
+ * they still hold, private, waiting at the account's own address (Solana, Starknet) or
+ * waiting to be accepted (Stellar).
  * Deleting the account deletes the keys those accounts come from, so a balance
  * that couldn't be read never counts as empty.
  */
@@ -14,14 +14,14 @@ import { unitsInput, unitsText } from './rules';
 export type ChainsLeft =
   /** Not every account has been read since `since` yet. */
   | { kind: 'reading' }
-  /** An account's read since `since` failed. */
+  /** An account's read since `since` failed, or couldn't look at its own address. */
   | { kind: 'failed' }
   | { kind: 'read'; left: Left[] };
 
 export function chainsLeft(c: Pick<Chains, 'status' | 'accounts' | 'known'>, since: number): ChainsLeft {
   if (c.known === 0) return { kind: 'read', left: [] };
   const fresh = c.accounts.filter((a) => a.readAt >= since);
-  if (fresh.some((a) => a.error)) return { kind: 'failed' };
+  if (fresh.some((a) => a.error || a.unlooked)) return { kind: 'failed' };
   if (c.status !== 'ready' || fresh.length < c.known) return { kind: 'reading' };
   const left: Left[] = [];
   for (const a of fresh) {

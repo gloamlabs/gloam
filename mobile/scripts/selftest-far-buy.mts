@@ -13,7 +13,7 @@ process.env.EXPO_PUBLIC_MONEY_LIVE = '1';
 process.env.EXPO_PUBLIC_MONEY_SEND_LIVE = '1';
 process.env.EXPO_PUBLIC_PQ_SWAPS = '1';
 
-const { aboutLands, bridgeable, farMove, followFar, homeFor, nextFarStep, parseFarBuys, priceHolds, withFarBuy } = await import('../src/money/farBuy');
+const { aboutLands, backByHand, bridgeable, farMove, followFar, homeFor, nextFarStep, parseFarBuys, priceHolds, withFarBuy } = await import('../src/money/farBuy');
 const { paidTo } = await import('../src/money/farBuyPlan');
 const { cashOutRecord } = await import('../src/money/spend');
 const { swapRecord } = await import('../src/money/swap');
@@ -329,5 +329,17 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
   assert.equal(foldTrips([row], new Set()).length, 1);
   assert.equal(tradesOf([swap] as never[])[0]!.usd, 50);
   ok('one row for it in Activity too, paid from Solana, for what left there');
+}
+{
+  const id = 'solana:aa';
+  const sol: FarBuy = { ...base, stage: 'returning', end: { state: 'address', why: '' }, from: { chainId: 792703809, network: 'Solana', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '50000000', solana: { id, address: 'x' } } };
+  assert.equal(backByHand({ ...sol, back: true }, id, 'usdc', 3_000_000n), true, 'it was seen there, and all of it went');
+  assert.equal(backByHand(sol, id, 'usdc', 49_800_000n), true, 'about what a refund would be');
+  assert.equal(backByHand(sol, id, 'usdc', 10_000_000n), false, 'other money: the refund is still to come');
+  assert.equal(backByHand(sol, id, 'usdc', 80_000_000n), false);
+  assert.equal(backByHand(sol, 'solana:bb', 'usdc', 49_800_000n), false);
+  assert.equal(backByHand(sol, id, 'usdt', 49_800_000n), false);
+  assert.equal(backByHand({ ...sol, end: undefined }, id, 'usdc', 49_800_000n), false, 'one still going looks after itself');
+  ok('money given back to a Solana address and made private by hand ends its buy, and other money does not');
 }
 console.log(`selftest-far-buy: ${done} passed`);

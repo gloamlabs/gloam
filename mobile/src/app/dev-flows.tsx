@@ -18,6 +18,7 @@ import { TabBar } from '@/components/TabBar';
 import { Tray } from '@/components/Tray';
 import { T } from '@/components/T';
 import { AddFlow } from '@/flows/AddFlow';
+import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
 import { OpenChainAccount } from '@/flows/OpenChainAccount';
@@ -86,7 +87,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'receive-on-sol' | 'receive-new' | 'receive-wait' | 'receive-down' | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'sol-add' | 'accounts-in' | 'receive-on-sol' | 'receive-new' | 'receive-wait' | 'receive-down' | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -96,6 +97,9 @@ const ADD_LOOKS = {
   'add-lands': { label: 'Add money: lands on', step: 'lands', network: 'Robinhood Chain' },
   'add-bnb': { label: 'Add money: BNB Chain, no fee money', step: 'wallet', network: 'BNB Chain' },
   'add-own': { label: 'Add money: your wallet, no fee money', step: 'own', network: 'BNB Chain' },
+  'add-sol': { label: 'Add money: Solana, no account', step: 'wallet', network: 'Solana' },
+  'add-sol-on': { label: 'Add money: Solana, waiting', step: 'wallet', network: 'Solana' },
+  'add-sol-in': { label: 'Add money: Solana, it landed', step: 'wallet', network: 'Solana' },
   'add-stark': { label: 'Add money: Starknet, no account', step: 'wallet', network: 'Starknet' },
   'add-stark-on': { label: 'Add money: Starknet, waiting', step: 'wallet', network: 'Starknet' },
   'add-stark-in': { label: 'Add money: Starknet, it landed', step: 'wallet', network: 'Starknet' },
@@ -577,6 +581,8 @@ export default function DevFlows() {
     { key: 'open-fail', label: 'Open an account, the backup fails' },
     { key: 'open-hand', label: 'Open an account, a code to save' },
     { key: 'accounts', label: 'Accounts, one in the backup' },
+    { key: 'accounts-in', label: 'Accounts, money to make private' },
+    { key: 'sol-add', label: 'Make it private on Solana' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
     { key: 'receive-stark', label: 'Receive on Starknet' },
     // Only a development build takes the stand-in engine (money/chains previewEngine).
@@ -780,10 +786,26 @@ export default function DevFlows() {
       {isAdd(open) ? (
         <ChainsPreview
           value={{
-            accounts: open === 'add-stark-on' || open === 'add-stark-in' ? [{ ...SAMPLE_STARK[0], waiting: open === 'add-stark-in' ? { [CHAIN_ASSETS.starknet[0].id]: 25_000_000n } : {} }] : [],
+            accounts:
+              open === 'add-stark-on' || open === 'add-stark-in'
+                ? [{ ...SAMPLE_STARK[0], waiting: open === 'add-stark-in' ? { [CHAIN_ASSETS.starknet[0].id]: 25_000_000n } : {} }]
+                : open === 'add-sol-on' || open === 'add-sol-in'
+                  ? [{ ...HELD_SOL, waiting: open === 'add-sol-in' ? { usdc: 25_000_000n } : {} }]
+                  : [],
+            act: () => wait(2500).then(() => Promise.reject(new Error('This is a preview, so nothing moved.'))),
             addCode: async () => (await wait(1500), SAMPLE_STARK[0].address),
           }}>
           <AddFlow key={open} start={ADD_LOOKS[open]} onAddPhone={close} onClose={close} />
+        </ChainsPreview>
+      ) : null}
+      {open === 'sol-add' ? (
+        <ChainsPreview value={{ act: async <T,>() => (await wait(2500), { state: 'landed', amount: '25000000', explorer: 'https://solscan.io/', signature: '', blockhash: '', snapshot: null } as T) }}>
+          <ChainAddFlow account={{ ...HELD_SOL, waiting: { usdc: 25_000_000n, sol: 420_000_000n } }} onClose={close} />
+        </ChainsPreview>
+      ) : null}
+      {open === 'accounts-in' ? (
+        <ChainsPreview value={{ accounts: [{ ...HELD_SOL, source: 'backup', waiting: { usdc: 25_000_000n, sol: 420_000_000n } }, { ...HELD_STARK, source: 'code' }], act: (_id, run) => run() }}>
+          <ChainsTray onClose={close} />
         </ChainsPreview>
       ) : null}
       {open === 'link-ready' ? <LinkReady amount="$60" coins="60 USDC" symbol="USDC" network="Base" link="https://www.gloam.trade/c#preview" onClose={close} /> : null}

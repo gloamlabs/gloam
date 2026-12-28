@@ -22,7 +22,7 @@ export const WHAT_SHOWS: Record<Where, { label: string; rows: Shows[]; note: str
   solana: {
     label: 'Solana',
     rows: [
-      { action: 'Add money', public: 'The account it came from and the amount' },
+      { action: 'Add money', public: 'Your private account, the amount and the wallet it came from' },
       { action: 'Send', public: 'Your private account and theirs', hidden: 'The coin and the amount' },
       { action: 'Claim link', public: 'Every private account it passes through', hidden: 'The coin and the amount' },
       { action: 'Cash out', public: 'Your private account, the address and the amount' },

@@ -51,6 +51,8 @@ export const chains = {
     cashOut: (id: string, to: string, asset: string, amount: bigint) => ask<SolanaCashedOut>({ op: 'solana.cashOut', id, to, asset, amount: amount.toString() }),
     /** How much of a listed token sits at an address, in the open (base units; dust and frozen money left out). */
     at: (address: string, asset: string) => ask<{ amount: string }>({ op: 'solana.at', address, asset }).then((r) => BigInt(r.amount)),
+    /** What sits at account `id`'s own address, not private yet: each listed asset, base units (what one putBack of it moves). */
+    waiting: (id: string) => ask<{ waiting: Record<string, string> }>({ op: 'solana.waiting', id }).then((r) => r.waiting),
     /** Make what sits at account `id`'s own address private. Gloam pays the fee. */
     putBack: (id: string, asset: string) => ask<SolanaPutBack>({ op: 'solana.putBack', id, asset }),
     status: (signature: string, blockhash: string) => ask<SolanaTxState>({ op: 'solana.status', signature, blockhash }),

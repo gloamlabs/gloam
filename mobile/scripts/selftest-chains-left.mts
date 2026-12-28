@@ -5,7 +5,7 @@
  * 1. No accounts on the phone: nothing left, at once.
  * 2. Accounts not read since the check began, or not all read: still reading.
  * 3. A read that failed since the check began: failed, never empty.
- * 4. Private balances and Starknet money waiting at the address are listed;
+ * 4. Private balances and money waiting at a Solana or Starknet address are listed;
  *    a dollar coin under a cent isn't; any SOL is.
  *
  * Run: npx tsx scripts/selftest-chains-left.mts
@@ -45,6 +45,10 @@ ok(dust.kind === 'read' && dust.left.length === 0, 'under a cent of USDC does no
 
 const lamport = chainsLeft({ status: 'ready', accounts: [acct({ balances: { sol: 1n } })], known: 1 }, since);
 ok(lamport.kind === 'read' && lamport.left.length === 1 && lamport.left[0].amount === '0.000000001' && lamport.left[0].symbol === 'SOL', 'any SOL holds it back, shown in full');
+
+const sent = chainsLeft({ status: 'ready', accounts: [acct({ balances: { usdc: 0n }, waiting: { usdc: 7_000_000n } })], known: 1 }, since);
+ok(sent.kind === 'read' && sent.left.length === 1 && sent.left[0].kind === 'wallet' && sent.left[0].network === 'Solana', 'USDC at a Solana address holds it back');
+ok(chainsLeft({ status: 'ready', accounts: [acct({ unlooked: true })], known: 1 }, since).kind === 'failed', 'an address nobody could look at is not empty');
 
 const both = chainsLeft(
   {

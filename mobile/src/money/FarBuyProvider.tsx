@@ -12,7 +12,7 @@ import { MONEY_LIVE } from '@/data/mode';
 
 import { chains as engine } from './chains';
 import { useChains, type Chains } from './chains/ChainsProvider';
-import { farBuyKey, farMove, followFar, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
+import { backByHand, farBuyKey, farMove, followFar, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
 import { farBuyOf, farDeps, maybeWent, type FarPlan, type FarPort, type SolanaPort } from './farBuyPlan';
 import { useMoney } from './MoneyProvider';
 
@@ -30,12 +30,14 @@ export type FarBuys = {
   start: ((plan: FarPlan) => Promise<string>) | null;
   /** Tries again to make money private that a bridge gave back to a Solana address. */
   again: (id: string) => void;
+  /** All of a coin at a Solana account's own address was made private by hand, so a buy whose money waited there has it back. */
+  cameHome: (account: string, asset: string, amount: bigint) => void;
   /** The person has seen how it ended. One whose money still waits at a Solana address stays. */
   seen: (id: string) => void;
 };
 
 const NONE: ReadonlySet<string> = new Set();
-const OFF: FarBuys = { list: [], stuck: {}, ended: {}, moves: [], open: NONE, start: null, again: () => {}, seen: () => {} };
+const OFF: FarBuys = { list: [], stuck: {}, ended: {}, moves: [], open: NONE, start: null, again: () => {}, cameHome: () => {}, seen: () => {} };
 const Ctx = createContext<FarBuys>(OFF);
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -64,6 +66,10 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
   const [stuck, setStuck] = useState<Record<string, string>>({});
   const [ended, setEnded] = useState<Record<string, { r: FarBuy; end: FarDone }>>({});
   const now = useRef<{ owner: string | null; port: FarPort | null }>({ owner: null, port: null });
+  const listRef = useRef(list);
+  useEffect(() => {
+    listRef.current = list;
+  }, [list]);
   const solana = useRef(chains);
   useEffect(() => {
     solana.current = chains;
@@ -188,7 +194,19 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
     [change],
   );
 
-  const value = useMemo<FarBuys>(() => (owner ? { list, stuck, ended, moves: list.map(farMove), open: new Set(list.filter((r) => !r.end).map((r) => r.id)), start, again, seen } : OFF), [owner, list, stuck, ended, start, again, seen]);
+  const cameHome = useCallback(
+    (account: string, asset: string, amount: bigint) => {
+      const who = now.current.owner;
+      if (!who) return;
+      const ids = new Set(listRef.current.filter((x) => backByHand(x, account, asset, amount)).map((x) => x.id));
+      if (!ids.size) return;
+      setEnded((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !ids.has(id))));
+      change(who, (l) => l.map((x) => (ids.has(x.id) ? { ...x, back: true, end: { state: 'home' as const, why: `Your ${x.from.symbol} is in your private balance on ${x.from.network} again.` } } : x))).catch(() => {});
+    },
+    [change],
+  );
+
+  const value = useMemo<FarBuys>(() => (owner ? { list, stuck, ended, moves: list.map(farMove), open: new Set(list.filter((r) => !r.end).map((r) => r.id)), start, again, cameHome, seen } : OFF), [owner, list, stuck, ended, start, again, cameHome, seen]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

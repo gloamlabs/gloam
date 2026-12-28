@@ -12,6 +12,7 @@ export type ChainsRequest =
   | { op: 'solana.pay'; id: string; to: string; asset: string; amount: string }
   | { op: 'solana.cashOut'; id: string; to: string; asset: string; amount: string }
   | { op: 'solana.at'; address: string; asset: string }
+  | { op: 'solana.waiting'; id: string }
   | { op: 'solana.putBack'; id: string; asset: string }
   | { op: 'solana.status'; signature: string; blockhash: string }
   | { op: 'solana.close'; id: string }

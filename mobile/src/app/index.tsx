@@ -45,8 +45,8 @@ import { CashPage } from '@/flows/CashPage';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import type { ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
-import { CHAIN_ASSETS, CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
-import { useBringing } from '@/money/chains/BringInProvider';
+import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
+import { toAdd, useBeingAdded } from '@/money/chains/beingAdded';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
 import { MoveFlow } from '@/flows/MoveFlow';
@@ -110,12 +110,12 @@ export default function Home({ start = null }: { start?: Open }) {
   };
   const chainHere = chainView ? chains.accounts.filter((a) => a.chain === chainView && a.address) : [];
   const startReceive = () => setOpen('receive');
-  const bringing = useBringing();
-  // USDC that reached a Starknet account's own address (from an exchange or a wallet) and isn't private yet.
-  const waitingOn = chainView === 'starknet' ? chainHere.find((a) => !bringing.has(a.id) && Object.values(a.waiting ?? {}).some((u) => u > 0n)) : undefined;
+  const bringing = useBeingAdded();
+  // Money that reached a Solana or Starknet account's own address (from an exchange or a wallet) and isn't private yet.
+  const waitingOn = (chainView ? chainHere : net === ALL ? chains.accounts : []).find((a) => a.address && !bringing.has(a.id) && toAdd(a).length > 0);
   // The sheet keeps the account as it read when it opened: the add empties what it shows.
   const [adding, setAdding] = useState<ChainAccount | null>(null);
-  const waitingAsset = waitingOn ? CHAIN_ASSETS.starknet.find((x) => (waitingOn.waiting?.[x.id] ?? 0n) > 0n) : undefined;
+  const waitingAsset = waitingOn ? toAdd(waitingOn)[0] : undefined;
 
   // A payment from several balances that stopped partway: Home says so, whatever network it shows.
   const { listPayments, readAt } = money;
@@ -298,7 +298,7 @@ export default function Home({ start = null }: { start?: Open }) {
           {waitingOn && waitingAsset ? (
             <Notice
               title={`${sealed ? 'Some' : unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol} isn’t private yet`}
-              sub="Add it to your balance"
+              sub={`On ${CHAIN_NETWORK[waitingOn.chain]}. Add it to your balance`}
               onPress={() => {
                 setAdding(waitingOn);
                 setOpen('chainadd');
@@ -334,6 +334,11 @@ export default function Home({ start = null }: { start?: Open }) {
                 <T size={14} tone="soft" style={{ marginTop: 16 }}>
                   {`Share your private address to get paid on ${net}. Only you will see it here.`}
                 </T>
+                {chainView === 'stellar' ? null : (
+                  <View style={{ marginTop: 12 }}>
+                    <Way first title="Add money" sub="From a wallet or an exchange" onPress={() => setOpen('add')} />
+                  </View>
+                )}
               </>
             ) : (
               <>

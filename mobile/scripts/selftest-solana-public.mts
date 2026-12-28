@@ -1,7 +1,8 @@
 /**
  * Money in the open at a Solana address (src/money/chains/solanaPublic, and the
- * engine's solana.at and solana.putBack), run with the phone's own engine:
+ * engine's solana.at, solana.waiting and solana.putBack), run with the phone's own engine:
  *
+ *  - what waits at the account's own address is each listed coin, by the relay's own minimums
  *  - only the token asked for, only the address's own, never frozen, never dust
  *  - putting it back builds one deposit the relay's own rules accept
  *    (app/src/lib/solanaRings/relayPolicy), for all of it, into this account
@@ -19,7 +20,7 @@ import vm from 'node:vm';
 
 import { base58 } from '@scure/base';
 
-import { readTokenAccount, tokensAt } from '../src/money/chains/solanaPublic.ts';
+import { LEAST_PUT_BACK, LEAST_SOL_PUT_BACK, readTokenAccount, tokensAt, waitingAt } from '../src/money/chains/solanaPublic.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const need = createRequire(import.meta.url);
@@ -65,6 +66,17 @@ await ok('only that token, only theirs, never frozen, never dust, most first', (
   assert.deepEqual(tokensAt(list, { owner: someone, mint: USDC }), [{ account: 'big', amount: 9_000_000n }, { account: 'small', amount: 200_000n }]);
 });
 
+await ok('what waits is told by coin, as much as one go moves, and never what the relay leaves', () => {
+  const assets = [{ id: 'sol', mint: null }, { id: 'usdc', mint: USDC }, { id: 'usdt', mint: USDT }];
+  const list = [
+    { account: 'a', data: readTokenAccount(bytesOf(USDC, someone, 2_000_000n)) },
+    { account: 'b', data: readTokenAccount(bytesOf(USDC, someone, 5_000_000n)) },
+    { account: 'c', data: readTokenAccount(bytesOf(USDT, someone, 99_999n)) },
+  ];
+  assert.deepEqual(waitingAt(someone, 1_000_000n, list, assets), { sol: 1_000_000n, usdc: 5_000_000n, usdt: 0n });
+  assert.deepEqual(waitingAt(someone, 999_999n, [], assets), { sol: 0n, usdc: 0n, usdt: 0n });
+});
+
 /* ------------------------------------------------------------------ the phone's engine */
 
 // The web's own rules for what the relay pays for, read where they live. Their packages are the phone's.
@@ -76,12 +88,12 @@ const mine = { id: here, filename: path.join(here, 'x.js'), paths: [path.join(he
   if (request.startsWith('@solana/') || request.startsWith('@heliuslabs/')) return resolve.call(this, request, mine, false);
   return resolve.call(this, request, ...rest);
 };
-const { checkSponsoredTransaction } = need('../../app/src/lib/solanaRings/relayPolicy.ts') as { checkSponsoredTransaction: (wire: Uint8Array, relayer: string) => { ok: boolean; reason?: string; kind?: string; depositor?: string } };
+const { checkSponsoredTransaction, RELAYED_DEPOSIT_MIN } = need('../../app/src/lib/solanaRings/relayPolicy.ts') as { RELAYED_DEPOSIT_MIN: Record<string, bigint>; checkSponsoredTransaction: (wire: Uint8Array, relayer: string) => { ok: boolean; reason?: string; kind?: string; depositor?: string } };
 const { getTransactionDecoder } = need('@solana/kit') as typeof import('@solana/kit');
 
 const RELAYER = '8kvtHN7Ygt53MQPSvhcKMWBVtkrV57qsxMV68oSdRWkd';
 const ORIGIN = 'https://www.gloam.trade';
-const w = { at: new Map<string, bigint>(), sent: [] as Uint8Array[], me: '' };
+const w = { down: false, sol: new Map<string, number>(), at: new Map<string, bigint>(), sent: [] as Uint8Array[], me: '' };
 const real = globalThis.fetch;
 const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 const stand: typeof fetch = async (input, init) => {
@@ -94,6 +106,7 @@ const stand: typeof fetch = async (input, init) => {
     // Refused before anything is sent: this test never lets one out.
     return new Response(JSON.stringify({ ok: false, error: { message: 'Stopped here by the test.' }, maybeSent: false }), { status: 400, headers: { 'content-type': 'application/json' } });
   }
+  if (text.includes('"getBalance"')) return w.down ? new Response('', { status: 503 }) : reply({ jsonrpc: '2.0', id: 1, result: { value: w.sol.get((JSON.parse(text) as { params: [string] }).params[0]) ?? 0 } });
   if (text.includes('getTokenAccountsByOwner')) {
     const [owner, { programId }] = (JSON.parse(text) as { params: [string, { programId: string }] }).params;
     const has = w.at.get(owner) ?? 0n;
@@ -142,6 +155,36 @@ await ok('all of it goes back in one deposit the relay’s own rules accept', as
   const amount = new Uint8Array(8);
   new DataView(amount.buffer).setBigUint64(0, 49_750_000n, true);
   assert.ok(Buffer.from(getTransactionDecoder().decode(w.sent[0]!).messageBytes).includes(Buffer.from(amount)), 'the deposit is for another amount');
+});
+
+await ok('the least of each coin is the least the relay moves', () => {
+  assert.deepEqual({ sol: LEAST_SOL_PUT_BACK, usdc: LEAST_PUT_BACK, usdt: LEAST_PUT_BACK, zec: LEAST_PUT_BACK }, { ...RELAYED_DEPOSIT_MIN });
+});
+
+await ok('the engine tells what waits at the account, and says when it could not look', async () => {
+  w.sol.set(address, 420_000_000);
+  assert.deepEqual(await engine({ op: 'solana.waiting', id: 'solana:test' }), { waiting: { sol: '420000000', usdc: '49750000', usdt: '0', zec: '0' } });
+  w.down = true;
+  await assert.rejects(engine({ op: 'solana.waiting', id: 'solana:test' }), /slow to answer/);
+  w.down = false;
+  await assert.rejects(engine({ op: 'solana.waiting', id: 'solana:other' }), /not open/);
+});
+
+await ok('SOL goes in by the same rules, all of it, and none under the least', async () => {
+  const before = w.sent.length;
+  const said = await engine({ op: 'solana.putBack', id: 'solana:test', asset: 'sol' }).then(() => 'sent', (e: Error) => e.message);
+  assert.equal(w.sent.length, before + 1, said);
+  const wire = w.sent[before]!;
+  const verdict = checkSponsoredTransaction(wire, RELAYER);
+  assert.ok(verdict.ok, verdict.reason);
+  assert.equal(verdict.kind, 'deposit');
+  assert.equal(verdict.depositor, address);
+  const amount = new Uint8Array(8);
+  new DataView(amount.buffer).setBigUint64(0, 420_000_000n, true);
+  assert.ok(Buffer.from(getTransactionDecoder().decode(wire).messageBytes).includes(Buffer.from(amount)), 'the deposit is for another amount');
+  w.sol.set(address, 999_999);
+  assert.equal((await engine({ op: 'solana.putBack', id: 'solana:test', asset: 'sol' })).state, 'none');
+  assert.equal(w.sent.length, before + 1);
 });
 
 console.log(`selftest-solana-public: ${n} passed`);

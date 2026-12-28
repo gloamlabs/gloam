@@ -15,9 +15,10 @@ import { Pick, PickIcon, Picks } from '@/components/Picks';
 import { QRCard } from '@/components/QRCard';
 import { NETWORKS, networkNamed } from '@/data/networks';
 import { CHAIN_ASSETS, OPEN_CHAINS, chainNamed } from '@/money/chains/assets';
+import { toAdd, useBeingAdded } from '@/money/chains/beingAdded';
 import { bringSource, bringStage, bringStages, BRING_ENDS } from '@/money/chains/bringIn';
-import { useBringing, useBringIns } from '@/money/chains/BringInProvider';
-import { useChains } from '@/money/chains/ChainsProvider';
+import { useBringIns } from '@/money/chains/BringInProvider';
+import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
 import { STABLES_ONLY } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
@@ -44,7 +45,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { usePalette } from '@/theme';
 
-type Step = 'choose' | 'own' | 'tostark' | 'coming' | 'wallet' | 'exchange' | 'list' | 'lands' | 'fee' | 'bridge' | 'tracking' | 'starkopen' | 'stark';
+type Step = 'choose' | 'own' | 'tostark' | 'coming' | 'wallet' | 'exchange' | 'list' | 'lands' | 'fee' | 'bridge' | 'tracking' | 'open' | 'private';
 type Chain = { name: string; logo: number; asset: string };
 
 /** Every network Gloam is open on (Stellar only once it is). */
@@ -71,12 +72,15 @@ const AWAY_ALL: Chain[] = [
 /** Stablecoins only unless the build says otherwise (data/flags STABLES_ONLY). */
 const AWAY: Chain[] = STABLES_ONLY ? AWAY_ALL.filter((c) => c.asset === 'USDC' || c.asset === 'USDT') : AWAY_ALL;
 
-/** With real money: the chains a deposit address can come from (money/bridgeIn), Solana included. The ones Gloam lives on take money straight in. */
-const AWAY_LIVE: Chain[] = BRIDGE_SOURCES.filter((s) => !onGloam(s)).map((s) => ({ name: s.name, logo: s.logo, asset: s.coins.map((c) => c.symbol).join(' or ') }));
+/** With real money: the chains a deposit address can come from (money/bridgeIn). The ones Gloam lives on, Solana included, take money straight in. */
+const AWAY_LIVE: Chain[] = BRIDGE_SOURCES.filter((s) => !onGloam(s) && !chainNamed(s.name)).map((s) => ({ name: s.name, logo: s.logo, asset: s.coins.map((c) => c.symbol).join(' or ') }));
 /** Real money, real addresses: never in a build that only signs in for real. */
 const BRIDGE_LIVE = MONEY_LIVE && !PREVIEW_MONEY;
-/** A network the app lists but whose money comes over to a Gloam network first (Solana). */
-const bridgedIn = (name: string) => BRIDGE_LIVE && !MONEY_NETWORKS.some((n) => n.name === name) && bridgeSource(name) !== null;
+/** Solana and Starknet: money sent there lands in the private account's own address, in the open, then goes private (ChainAddFlow). */
+const ownAccount = (name: string) => {
+  const chain = MONEY_LIVE ? chainNamed(name) : null;
+  return chain === 'solana' || chain === 'starknet' ? chain : null;
+};
 
 const DEPOSIT = '0x7a3f9c2b18e4d5a6f0b3c9e1d2a4b6c8e0f1c21e';
 /** Solana takes its own kind of address, never a 0x one. */
@@ -104,20 +108,26 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   const [over, setOver] = useState<BridgeLand | null>(null);
   const [short, setShort] = useState<FeeCheck | null>(null);
   const chains = useChains();
-  const wallet = useMoney().depositAddress;
+  const { depositAddress: wallet, status: opening } = useMoney();
   const here = HOME[home];
   // What has landed on the network whose address is on screen, looked for while it is.
   const showing = MONEY_LIVE && (step === 'wallet' || step === 'exchange');
   const funds = useWalletFunds(showing ? (MONEY_NETWORKS.find((n) => n.name === here.name) ?? null) : null);
   const starkAccount = chains.accounts.find((a) => a.chain === 'starknet' && a.address) ?? null;
-  const stark = here.name === 'Starknet' ? starkAccount : null;
+  /** The network on screen when its money goes to an account of its own, and that account: one with money to add first, then the one in use. */
+  const chain = ownAccount(here.name);
+  const worth = (a: ChainAccount) => (toAdd(a).length ? 2 : 0) + Number(Object.values(a.balances).some((u) => u > 0n));
+  const own = chain ? (chains.accounts.filter((a) => a.chain === chain && a.address).sort((x, y) => worth(y) - worth(x))[0] ?? null) : null;
   /** Money going from the Gloam wallet into Starknet: what it starts from, and the ones on their way. */
   const { list: coming } = useBringIns();
-  const bringing = useBringing();
+  const adding = useBeingAdded();
   const [toStark, setToStark] = useState<BringStart | undefined>(undefined);
   const [looking, setLooking] = useState<string | null>(null);
+  /** The account being added from, as it read when the page opened: the add empties what it shows. */
+  const [making, setMaking] = useState<ChainAccount | null>(null);
   const { refresh } = chains;
-  const watchStark = showing && Boolean(stark);
+  const watchOwn = showing && Boolean(own);
+  const watchStark = watchOwn && chain === 'starknet';
   /** What the Gloam wallet holds that has a way to Starknet; null until it has been read. */
   const [movable, setMovable] = useState<WalletHolding[] | null>(null);
   useEffect(() => {
@@ -132,10 +142,10 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
     };
   }, [watchStark, wallet]);
   useEffect(() => {
-    if (!watchStark) return;
+    if (!watchOwn) return;
     const id = setInterval(refresh, 15_000);
     return () => clearInterval(id);
-  }, [watchStark, refresh]);
+  }, [watchOwn, refresh]);
   useEffect(() => {
     if (!BRIDGE_LIVE || !wallet || step !== 'choose' || shown) return;
     let live = true;
@@ -289,20 +299,19 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   if (step === 'list') {
     // Every network in one place. The ones Gloam lives on need no bridge: money sent there is there.
     const coins = (asset: string) => asset.split(/, | or /);
-    const straight = HOME.filter((c) => !bridgedIn(c.name));
-    const brought = away$.filter((c) => !straight.some((h) => h.name === c.name));
+    const brought = away$.filter((c) => !HOME.some((h) => h.name === c.name));
     return (
       <NetworkPage
         title="Network"
         ask={'Which network\nis it on?'}
         stepKey="list"
         groups={[
-          { label: 'Straight in, no bridge', rows: straight.map((c) => ({ id: c.name, name: c.name, logo: c.logo, coin: coins(c.asset) })) },
+          { label: 'Straight in, no bridge', rows: HOME.map((c) => ({ id: c.name, name: c.name, logo: c.logo, coin: coins(c.asset) })) },
           { label: 'Brought over for you', rows: brought.map((c) => ({ id: c.name, name: c.name, logo: c.logo, coin: coins(c.asset) })) },
         ]}
         value={listFrom === 'choose' ? undefined : here.name}
         onPick={(name) => {
-          const at = straight.some((c) => c.name === name) ? HOME.findIndex((c) => c.name === name) : -1;
+          const at = HOME.findIndex((c) => c.name === name);
           if (at < 0) return toBridge(name);
           setHome(at);
           setStep(from);
@@ -315,8 +324,8 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
 
   if (step === 'fee' && short) return <FeePage fee={short} onClose={onClose} onBack={() => setStep(from)} onReady={() => setStep(from)} />;
 
-  if (step === 'starkopen') return <OpenChainAccount only="starknet" onAddPhone={onAddPhone} onClose={onClose} onBack={() => setStep(from)} onOpened={() => setStep(from)} />;
-  if (step === 'stark' && stark) return <ChainAddFlow account={stark} onClose={onClose} />;
+  if (step === 'open' && chain) return <OpenChainAccount only={chain} onAddPhone={onAddPhone} onClose={onClose} onBack={() => setStep(from)} onOpened={() => setStep(from)} />;
+  if (step === 'private' && making) return <ChainAddFlow account={making} onClose={onClose} />;
 
   if (step === 'lands') {
     const src = bridgeSource(here.name);
@@ -346,15 +355,23 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   if (step === 'wallet' || step === 'exchange') {
     const c = here;
     const title = step === 'exchange' ? 'From an exchange' : 'From a wallet';
-    const starknet = MONEY_LIVE && c.name === 'Starknet';
-    const dollar = CHAIN_ASSETS.starknet[0];
-    const waiting = stark?.waiting?.[dollar.id] ?? 0n;
+    const coins = chain ? [...CHAIN_ASSETS[chain]].sort((x, y) => Number(y.stable) - Number(x.stable)) : [];
+    const waiting = own && !adding.has(own.id) ? toAdd(own) : [];
+    const failed = chains.failed.some((f) => f.chain === chain);
+    const finding = !failed && (chains.status === 'reading' || !chains.settled || opening === 'opening');
     const landed = funds?.holdings ?? [];
     const fee = funds?.fee?.missing ? funds.fee : null;
     // Money that is there already is one tap from being private: its own network, its own coin.
     const next =
-      starknet && waiting > 0n && !bringing.has(stark?.id ?? '')
-        ? { says: `${unitsText(waiting, dollar.decimals, dollar.stable)} ${dollar.symbol} is in your account`, label: 'Make it private', go: () => setStep('stark') }
+      own && waiting.length
+        ? {
+            says: `${waiting.map((x) => `${unitsText(own.waiting![x.id]!, x.decimals, x.stable)} ${x.symbol}`).join(' and ')} ${waiting.length > 1 ? 'are' : 'is'} in your account`,
+            label: 'Make it private',
+            go: () => {
+              setMaking(own);
+              setStep('private');
+            },
+          }
         : landed.length
           ? {
               says: `${landed.map((h) => `${units(h.balance, h.token.decimals)} ${h.token.symbol}`).join(' and ')} ${landed.length > 1 ? 'are' : 'is'} in your Gloam wallet`,
@@ -384,32 +401,25 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
         }>
         <View style={{ paddingTop: 8 }}>
           <Picker chain={c} label="Network" onPress={() => toList(step)} />
-          {bridgedIn(c.name) ? (
-            <View style={{ marginTop: 16, gap: 12 }}>
-              <T size={14} tone="soft" style={{ paddingHorizontal: 4 }}>
-                {`Money on ${c.name} comes over to a Gloam network first, then you add it privately.`}
-              </T>
-              <Button label={`Bring it over from ${c.name}`} onPress={() => toBridge(c.name)} />
-            </View>
-          ) : starknet && !stark ? (
+          {chain && !own ? (
             <View style={{ marginTop: 26 }}>
               <T size={28} weight="medium" tight>
-                {'Starknet has an\naccount of its own'}
+                {failed ? `${c.name} didn’t\nanswer` : `${c.name} has an\naccount of its own`}
               </T>
               <T size={14} tone="soft" style={{ marginTop: 6, marginBottom: 22 }}>
-                {chains.status === 'reading' ? 'Looking for yours.' : 'Open it once on this phone, and money can come in here.'}
+                {failed ? 'Your account is safe. Its address shows here once it can be read.' : finding ? 'Looking for yours.' : 'Open it once on this phone, and money can come in here.'}
               </T>
-              <Button label="Open it" large busy={chains.status === 'reading'} onPress={() => setStep('starkopen')} />
+              {failed ? <Button label="Try again" large busy={chains.status === 'reading'} onPress={refresh} /> : <Button label="Open it" large busy={finding} onPress={() => setStep('open')} />}
             </View>
           ) : (
             <Deposit
               network={c.name}
               asset={c.asset}
-              own={starknet ? stark!.address : undefined}
+              own={own?.address}
               sample={c.name === 'Solana' ? DEPOSIT_SOLANA : DEPOSIT}
               note={
-                starknet
-                  ? 'Send only USDC, only on Starknet. It lands in your own account there, in the open, and then you make it private.'
+                chain
+                  ? `Send only ${coins.map((x) => x.symbol).join(', ').replace(/, ([^,]*)$/, ' or $1')}, only on ${c.name}. It lands in your own account there, in the open, and then you make it private.`
                   : `Send ${c.asset} on ${c.name}. It lands in your Gloam wallet, in the open, and then you make it private.`
               }>
               {fee ? (
@@ -421,7 +431,7 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
                   }}
                 />
               ) : null}
-              {starknet && movable !== null && movable.length ? (
+              {chain === 'starknet' && movable !== null && movable.length ? (
                 <Picks>
                   <Pick
                     first

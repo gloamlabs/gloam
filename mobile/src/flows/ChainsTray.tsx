@@ -13,7 +13,7 @@ import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { CHAIN_ASSETS, CHAIN_NETWORK, chainList } from '@/money/chains/assets';
-import { useBringing } from '@/money/chains/BringInProvider';
+import { useBeingAdded } from '@/money/chains/beingAdded';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { shortAddress as short, unitsText as amountText } from '@/money/chains/rules';
 import { useSession } from '@/session';
@@ -70,7 +70,7 @@ function AccountRow({ a, first, sealed, coming, onMove }: { a: ChainAccount; fir
           <AcceptPayment key={incoming.map((x) => x.id).join()} account={a.id} payments={incoming.map((x) => x.id)} label={incoming.length > 1 ? `Accept ${incoming.length} payments` : 'Accept'} />
         </View>
       ) : null}
-      {a.chain === 'starknet' && waiting.length && a.address && !coming ? (
+      {waiting.length && a.address && !coming ? (
         <View style={{ paddingLeft: 50 }}>
           <Button label="Make it private" kind={held.length ? 'secondary' : 'primary'} onPress={() => onMove('add')} />
         </View>
@@ -82,12 +82,12 @@ function AccountRow({ a, first, sealed, coming, onMove }: { a: ChainAccount; fir
 /**
  * The private accounts open on this phone on chains of their own (Solana, Starknet, Stellar), a way
  * to open one more (OpenChainAccount), Send and Cash out from each one that holds something
- * (ChainSendFlow), and Make it private for USDC that sits on a Starknet account's own address
- * (ChainAddFlow).
+ * (ChainSendFlow), and Make it private for money that sits on a Solana or Starknet account's own
+ * address (ChainAddFlow).
  */
 export function ChainsTray({ onClose, onAddPhone }: { onClose: () => void; onAddPhone?: () => void }) {
   const chains = useChains();
-  const bringing = useBringing();
+  const bringing = useBeingAdded();
   const { hidden } = useSession();
   const [step, setStep] = useState<'list' | 'open'>(chains.accounts.length || chains.status === 'reading' ? 'list' : 'open');
   // The sheet keeps the account as it read when it opened, until it closes.

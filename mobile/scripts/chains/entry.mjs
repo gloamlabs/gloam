@@ -71,7 +71,7 @@ import {
   starknetLinkBody as linkBodyOf,
 } from '../../src/money/chains/claimLinks.ts';
 import { outDeliveryFrom } from '../../src/money/chains/cashOutTo.ts';
-import { readTokenAccount, tokensAt } from '../../src/money/chains/solanaPublic.ts';
+import { LEAST_SOL_PUT_BACK, readTokenAccount, tokensAt, waitingAt } from '../../src/money/chains/solanaPublic.ts';
 import { SOLANA_TREASURY, solanaAddressProblem, solanaCashOutSplit, starknetAddressProblem } from '../../src/money/chains/rules.ts';
 import { LocalKeys, ShieldedKeypair, SigningKey, Wallet, initializePoseidon, loadPersistedWallet, walletSnapshotCipher } from '@heliuslabs/spr';
 import { buildDepositTransaction, buildTransferTransaction } from '@heliuslabs/spr/wallet';
@@ -313,26 +313,35 @@ async function solanaCashOut(req) {
 
 /* ------------------------------------------------------------ public money at a Solana address */
 
-/** The token accounts `owner` has for one listed token, as Solana holds them now. Public, not private. */
-async function solanaTokensAt(owner, asset) {
+/** One question to Solana, never longer than 15 seconds. No answer is said, never read as nothing. */
+async function solanaAsk(method, params, good) {
   let value;
   try {
     const res = await fetch(solanaEndpoints(location.origin).rpc, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner', params: [owner, { programId: tokenProgramOf(asset) }, { encoding: 'base64', commitment: 'confirmed' }] }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(15_000),
     });
     value = (await res.json())?.result?.value;
   } catch {
     value = undefined;
   }
-  if (!Array.isArray(value)) throw new Error('Solana is slow to answer. Try again.');
-  return tokensAt(
-    value.map((v) => ({ account: v.pubkey, data: readTokenAccount(Uint8Array.from(atob(v.account.data[0]), (c) => c.charCodeAt(0))) })),
-    { owner, mint: asset.mint },
-  );
+  if (!good(value)) throw new Error('Solana is slow to answer. Try again.');
+  return value;
 }
+
+/** The SOL at an address, in lamports. */
+const solAt = async (owner) => BigInt(await solanaAsk('getBalance', [owner, { commitment: 'confirmed' }], Number.isSafeInteger));
+
+/** Every token account `owner` has under one token program, as Solana holds them now. Public, not private. */
+async function tokenAccountsOf(owner, programId) {
+  const value = await solanaAsk('getTokenAccountsByOwner', [owner, { programId }, { encoding: 'base64', commitment: 'confirmed' }], Array.isArray);
+  return value.map((v) => ({ account: v.pubkey, data: readTokenAccount(Uint8Array.from(atob(v.account.data[0]), (c) => c.charCodeAt(0))) }));
+}
+
+/** The ones for one listed token. */
+const solanaTokensAt = async (owner, asset) => tokensAt(await tokenAccountsOf(owner, tokenProgramOf(asset)), { owner, mint: asset.mint });
 
 const tokenProgramOf = (a) => TOKEN_PROGRAMS[a.tokenProgram === 'token-2022' ? 1 : 0];
 
@@ -346,7 +355,24 @@ async function solanaAt(req) {
 }
 
 /**
- * Money at the account's own address (sent back by a bridge, say) made private,
+ * What sits at the account's own address, sent there from a wallet or an
+ * exchange (or given back by a bridge), and isn't private yet: each listed
+ * asset, by the relay's own minimums, as gloam.trade looks for it on every
+ * visit (lib/solanaRings/arrivals readArrivals). Every sync already asks about
+ * this account by its own key, so this tells the node nothing new.
+ */
+async function solanaWaiting(req) {
+  const e = solanaOf(req.id);
+  const assets = SOLANA_ASSETS[e.account.network];
+  const owner = e.account.address;
+  const programs = [...new Set(assets.filter((a) => a.mint).map(tokenProgramOf))];
+  const [lamports, ...lists] = await Promise.all([solAt(owner), ...programs.map((x) => tokenAccountsOf(owner, x))]);
+  const waiting = waitingAt(owner, lamports, lists.flat(), assets);
+  return { waiting: Object.fromEntries(Object.entries(waiting).map(([id, u]) => [id, big(u)])) };
+}
+
+/**
+ * Money at the account's own address made private,
  * as gloam.trade does it (lib/solanaRings/arrivals): the account deposits all of
  * it into its own private balance and Gloam's relay pays the fee. Safe to ask
  * for twice: a deposit that landed leaves nothing there to deposit again, so
@@ -355,12 +381,12 @@ async function solanaAt(req) {
 async function solanaPutBack(req) {
   const e = solanaOf(req.id);
   const asset = solanaAssetOf(e.account, req.asset);
-  if (!asset.mint) throw new Error('Only a token can be put back.');
   e.changed = false;
   let amount = 0n;
   let nothing = false;
   const got = await solanaRelayedSend(e.account, {}, 'deposit', async (feePayer) => {
-    const [most] = await solanaTokensAt(e.account.address, asset);
+    const sol = asset.mint ? 0n : await solAt(e.account.address);
+    const most = asset.mint ? (await solanaTokensAt(e.account.address, asset))[0] : sol >= LEAST_SOL_PUT_BACK ? { amount: sol } : undefined;
     if (!most) {
       nothing = true;
       throw new Error('Nothing is there.');
@@ -372,10 +398,7 @@ async function solanaPutBack(req) {
       depositor: e.account.address,
       recipient: e.account._.keypair.shieldedAddress(),
       amount,
-      asset: asset.mint,
-      splTokenAccount: most.account,
-      splTokenProgram: tokenProgramOf(asset),
-      createSplInterface: false,
+      ...(asset.mint ? { asset: asset.mint, splTokenAccount: most.account, splTokenProgram: tokenProgramOf(asset), createSplInterface: false } : {}),
     });
   }).catch((err) => {
     if (nothing) return null;
@@ -1023,6 +1046,7 @@ const ops = {
   'solana.pay': solanaPay,
   'solana.cashOut': solanaCashOut,
   'solana.at': solanaAt,
+  'solana.waiting': solanaWaiting,
   'solana.putBack': solanaPutBack,
   'solana.status': solanaStatus,
   'solana.close': closeSolana,

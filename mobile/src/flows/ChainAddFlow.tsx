@@ -25,6 +25,7 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
+import { SolanaAdd } from '@/flows/SolanaAdd';
 import { chains as engine } from '@/money/chains';
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/assets';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
@@ -37,7 +38,12 @@ import { usePalette } from '@/theme';
 type Step = 'form' | 'review' | 'adding' | 'checked' | 'done' | 'unsure';
 type Relay = { on: boolean; funded: boolean; fee: bigint | null; max: bigint | null };
 
-export function ChainAddFlow({ account, onClose }: { account: ChainAccount; onClose: () => void }) {
+/** Makes money at a private account's own address private: Solana's in one go, with no fee; Starknet's by the amount. */
+export function ChainAddFlow(props: { account: ChainAccount; onClose: () => void }) {
+  return props.account.chain === 'solana' ? <SolanaAdd {...props} /> : <StarknetAdd {...props} />;
+}
+
+function StarknetAdd({ account, onClose }: { account: ChainAccount; onClose: () => void }) {
   const p = usePalette();
   const chains = useChains();
   const { prefs, hidden } = useSession();

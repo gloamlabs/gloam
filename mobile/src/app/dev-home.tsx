@@ -3,7 +3,7 @@
  * build: the real screen, with a stand-in session, sign-in and balance
  * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
  * that stopped partway; ?day=empty, new, moved, opening, stale or arriving for the days that aren't
- * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?chains=reading, failed or read for Solana and Starknet accounts still loading, one that failed, or both in; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, for Settings ?open=security, recovery, look and so on, for ?screen=welcome one of its steps, for history a payment's id, which opens its receipt; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
+ * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?chains=reading, failed, read or sent for Solana and Starknet accounts still loading, one that failed, both in, or money sent to one that isn't private yet; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, for Settings ?open=security, recovery, look and so on, for ?screen=welcome one of its steps, for history a payment's id, which opens its receipt; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
@@ -44,6 +44,7 @@ const CHAINS: Record<string, Partial<Chains>> = {
   reading: { unread: ['solana', 'starknet'], settled: false, status: 'reading' },
   failed: { failed: [{ chain: 'solana', counted: false }], holdings: chainHoldings.slice(1) },
   read: { holdings: chainHoldings },
+  sent: { holdings: chainHoldings, accounts: [{ chain: 'solana', id: 'solana:preview', address: '7kPsampLeGLoAm1111111111111111111111111111aB', source: 'backup', balances: { usdc: 214_500_000n }, waiting: { usdc: 25_000_000n }, readAt: 1, error: null }] },
 };
 
 // The sample claim link (lnk-6) was taken back; any other link is still open.

@@ -54,8 +54,10 @@ export type ChainAccount = {
   source: SourceKind;
   /** Private balance per listed asset id, base units. */
   balances: Record<string, bigint>;
-  /** Starknet: what sits at the account's own address, ready to add (not private yet). */
+  /** Solana and Starknet: what sits at the account's own address, ready to add (not private yet). The last one read, if this read couldn't. */
   waiting?: Record<string, bigint>;
+  /** Solana: this read couldn't look there, so `waiting` may be old, or missing. */
+  unlooked?: boolean;
   /** Stellar: payments received that wait to be accepted. Their sender can still take them back, so they aren't balance. */
   incoming?: readonly { id: string; amount: bigint }[];
   /** Solana: the account's private history, newest first (the last one read, if this read couldn't). */
@@ -141,6 +143,8 @@ const balanceSig = (b: Record<string, bigint>) =>
     .sort()
     .map((k) => `${k}:${b[k]}`)
     .join(',');
+/** How long a balance already read waits for the look at the account's own address. */
+const LOOK_MS = 3_000;
 const snapshotKey = (id: string) => `gloam.solana-snapshot.v1:${id}`;
 
 function units(v: string | undefined): bigint {
@@ -259,12 +263,16 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     }
     const balances: Record<string, bigint> = {};
     if (s.chain === 'solana') {
+      // Money sent to its own address from a wallet or an exchange, asked for beside the balance, which stands without it.
+      const looking = chains.solana.waiting(s.id).catch(() => undefined);
       const got = await chains.solana.balances(s.id);
       if (got.snapshot) AsyncStorage.setItem(snapshotKey(s.id), got.snapshot).catch(() => {});
       for (const a of CHAIN_ASSETS.solana) balances[a.id] = units(got.balances[a.id]);
       // The history the sync just read (offline, from the wallet); a failure keeps the last one.
       const history = await chains.solana.history(s.id).catch(() => undefined);
-      return { chain: s.chain, id: s.id, address, source: s.source, balances, history, readAt: Date.now(), error: null };
+      const open = await Promise.race([looking, new Promise<undefined>((r) => setTimeout(() => r(undefined), LOOK_MS))]);
+      const waiting = open && Object.fromEntries(CHAIN_ASSETS.solana.map((a) => [a.id, units(open[a.id])]));
+      return { chain: s.chain, id: s.id, address, source: s.source, balances, history, waiting, unlooked: !open, readAt: Date.now(), error: null };
     }
     if (s.chain === 'stellar') {
       const got = await chains.stellar.balances(s.id);
@@ -317,7 +325,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
             const was = before.find((b) => b.id === a.id);
             const next = a.error
               ? { ...(was ?? a), error: a.error }
-              : { ...a, history: a.history ?? was?.history, starknetHistory: a.starknetHistory ?? was?.starknetHistory, stellarHistory: a.stellarHistory ?? was?.stellarHistory };
+              : { ...a, waiting: a.waiting ?? was?.waiting, history: a.history ?? was?.history, starknetHistory: a.starknetHistory ?? was?.starknetHistory, stellarHistory: a.stellarHistory ?? was?.stellarHistory };
             return [...before.filter((b) => b.id !== a.id), next].sort((x, y) => (at.get(x.id) ?? list.length) - (at.get(y.id) ?? list.length));
           });
         // The chains side by side, so a slow one never holds up another; the accounts on one chain in turn.

@@ -21,7 +21,7 @@ import type { StellarRequestLinks } from '@/money/chains/types';
 
 // What paying this address does on each chain, as gloam.trade's Receive says it.
 const NOTE: Record<ChainAccount['chain'], string> = {
-  solana: 'People on Gloam pay you privately here. The amount stays hidden; the address shows on Solana.',
+  solana: 'People on Gloam pay you privately here. The amount stays hidden; the address shows on Solana. Money from a wallet or an exchange lands here too, and Home offers to make it private.',
   starknet: 'People on Gloam pay you privately here. USDC sent from an exchange lands here too, and Home offers to add it privately.',
   stellar: 'People on Gloam pay you privately here. A payment is yours once you accept it.',
 };

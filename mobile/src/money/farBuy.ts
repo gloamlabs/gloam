@@ -151,6 +151,17 @@ export function farMove(r: FarBuy): Move {
   };
 }
 
+/**
+ * Whether making `amount` of a coin at a Solana account's own address private by hand settled this
+ * one: its money was seen there, or what was there is what a refund would be (all of it, less at
+ * most a tenth). Anything else was other money, and the refund is still to come.
+ */
+export function backByHand(r: FarBuy, account: string, asset: string, amount: bigint): boolean {
+  if (r.end?.state !== 'address' || r.from.solana?.id !== account || r.from.asset !== asset) return false;
+  const sent = BigInt(r.from.amount);
+  return r.back === true || (amount <= sent && amount * 10n >= sent * 9n);
+}
+
 /* ------------------------------------------------------------------ one step at a time */
 
 export type FarDeps = {
