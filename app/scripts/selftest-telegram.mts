@@ -105,7 +105,14 @@ const {
 const { botConfig, handleUpdate, isAdmin } = await import("../src/lib/telegramBot/bot");
 const { DEFAULT_DAILY_DMS, systemPrompt, teamSystemPrompt, userPrompt } = await import("../src/lib/telegramBot/answer");
 const { knowledgeBlock } = await import("../src/lib/telegramBot/knowledge");
-const { SITE_MAINNET_NAMES } = await import("../src/lib/siteMainnets");
+const { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } = await import("../src/lib/siteMainnets");
+const { liveMainnetNames, joinNames, mainnetsInWords } = await import("../src/lib/mainnet");
+const { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } = await import("../src/lib/solanaRings/config");
+const { STARKNET_ENABLED, STARKNET_NETWORK } = await import("../src/lib/starknetPrivacy/config");
+const { STELLAR_LIVE } = await import("../src/lib/stellarLive");
+const expectedIntro = SITE_MAINNET_NAMES === liveMainnetNames()
+  ? "Gloam is live on"
+  : `Gloam is live on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}). Its EVM vaults run on`;
 /** Elysium mainnet is on in this run (NEXT_PUBLIC_ELYSIUM_ENABLED, as production builds it): a fifth mainnet, on its own day. */
 const { ELYSIUM } = await import("../src/lib/elysium");
 const { BNB, BNB_LIVE_SINCE } = await import("../src/lib/bnb");
@@ -637,11 +644,11 @@ await test("mainnet live: Glim says so, still never another date, and its facts 
     post.includes(
       BNB
         ? ELYSIUM
-          ? `Gloam is live on six mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, on Elysium since 9 November, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
-          : `Gloam is live on five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
+          ? `${expectedIntro} six mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, on Elysium since 9 November, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
+          : `${expectedIntro} five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
         : ELYSIUM
-          ? "Gloam is live on five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on Elysium since 9 November, with deposit limits."
-          : "Gloam is live on four mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, and on Base and Ethereum since 26 October, with deposit limits."
+          ? `${expectedIntro} five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on Elysium since 9 November, with deposit limits.`
+          : `${expectedIntro} four mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, and on Base and Ethereum since 26 October, with deposit limits.`
     ),
     "the live mainnet rule: each chain on its own day"
   );
@@ -672,15 +679,15 @@ await test("replies: RobinScan links to a transaction or an address may go out",
   assert.ok(!knowledgeBlock().includes("blockscout"));
 });
 
-await test("facts: live on four mainnets, with USDC, and none of the old two-chain wording", () => {
+await test("facts: total coverage, EVM launch dates, USDC and no old two-chain wording", () => {
   const k = knowledgeBlock();
   assert.ok(
     k.includes(
       BNB && ELYSIUM
-        ? `Gloam is live on six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, and BNB Chain since ${BNB_LIVE_SINCE}.`
+        ? `${expectedIntro} six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, and BNB Chain since ${BNB_LIVE_SINCE}.`
         : ELYSIUM
-          ? "Gloam is live on five mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, and Elysium since 9 November 2026."
-          : "Gloam is live on four mainnets: Robinhood Chain and Tempo since 21 October 2026, and Base and Ethereum since 26 October 2026."
+          ? `${expectedIntro} five mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, and Elysium since 9 November 2026.`
+          : `${expectedIntro} four mainnets: Robinhood Chain and Tempo since 21 October 2026, and Base and Ethereum since 26 October 2026.`
     )
   );
   assert.ok(
@@ -981,17 +988,22 @@ await test("welcome: tags, mention links, escaping, the others count", () => {
   assert.ok(html.includes("Bo &amp; Co</a> and "));
   assert.ok(!html.includes("<b>"));
   assert.ok(html.includes(`Send and receive money privately on ${SITE_MAINNET_NAMES} at gloam.trade/app.`), "every supported mainnet");
-  assert.ok(
-    html.includes(
-      `Send and receive money privately on Robinhood Chain, Tempo, Base${ELYSIUM ? (BNB ? ", Ethereum, Elysium and BNB Chain" : ", Ethereum and Elysium") : BNB ? ", Ethereum and BNB Chain" : " and Ethereum"} at gloam.trade/app.`
-    ),
-    "the mainnets as shipped (Elysium last, while it is on)"
-  );
+  const extra = [
+    ...(SOLANA_RINGS_ENABLED && SOLANA_RINGS_NETWORK === "mainnet" ? ["Solana"] : []),
+    ...(STARKNET_ENABLED && STARKNET_NETWORK === "mainnet" ? ["Starknet"] : []),
+    ...(STELLAR_LIVE ? ["Stellar"] : []),
+  ];
+  const expected = ["Robinhood Chain", "Tempo", "Base", "Ethereum"];
+  if (ELYSIUM) expected.push("Elysium");
+  if (BNB) expected.push("BNB Chain");
+  expected.push(...extra);
+  assert.equal(SITE_MAINNET_NAMES, joinNames(expected));
+  assert.equal(SITE_MAINNET_COUNT, mainnetsInWords(expected.length));
   assert.ok(html.includes("Questions go in Help.\n\n"), "no testing line");
   assert.ok(!/testing directions|soon/i.test(html), "nothing promised for later");
   assert.ok(html.endsWith("Never share your keys with anyone."));
-  // "BNB Chain" adds two words to the chain list while it is on
-  assert.ok(html.split(/\s+/).length < (BNB ? 42 : 40), "short enough not to bury the chat");
+  // Allow two words for BNB Chain and one per additional network.
+  assert.ok(html.split(/\s+/).length < (BNB ? 42 : 40) + extra.length, "short enough not to bury the chat");
   assert.ok(html.includes("gloam.trade/app"), "the welcome says where to start");
   assert.ok(!/@dukedotsol|@quinkardeeah|Kardeeah|assistant/.test(html), "the welcome never tags or names the admins");
   assert.ok(!/[\u2014\p{Extended_Pictographic}]/u.test(html));
