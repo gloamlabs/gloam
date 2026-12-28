@@ -23,6 +23,7 @@ import { AppState } from 'react-native';
 import { useAuth } from '@/auth/Auth';
 import { notifyArrived } from '@/notify';
 import { useSession } from '@/session';
+import { ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { MONEY_LIVE } from '@/data/mode';
 
@@ -42,7 +43,7 @@ import { cashOutLink, type CashOutLink } from './cashOutLink';
 import type { CrossingEnd } from './crossing';
 import { MONEY_NETWORKS, allVaults, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
-import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
+import { bringNameRefundBack, executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
 import { engine } from './engine';
 import { coinFamily, heldRefundMoves, moneyInMoves, nameMoves, sentMoves, swapMoves } from './history';
@@ -90,6 +91,8 @@ import { payrollKeyStore } from './walletKeyStore';
 import { proveFundsFor, provePaymentFor, type FundsProofOut, type PaymentProofOut } from './proofs';
 import {
   executeSwap,
+  bringRefundBack,
+  exitSwap,
   finishHeldRefunds,
   heldRefund,
   planSwap,
@@ -173,6 +176,10 @@ export type Money = {
    * leaves the list; it is still looked for, and comes back if it lands. Throws when the vault can't be read.
    */
   letGoOfAdd: ((moveId: string) => Promise<'in' | 'gone'>) | null;
+  /** Puts the money of a swap or name claim that didn't go through back in the balance. "no-room": the vault can't take it now. */
+  bringBack: ((moveId: string) => Promise<'back' | 'no-room'>) | null;
+  /** Or takes a swap's out to the account's own wallet, in the clear, with how much of the coin arrived. */
+  takeOut: ((moveId: string) => Promise<{ hash: Hex; amount: string; symbol: string }>) | null;
   /** What a payday needs of this account (./payroll, run by @/payroll). Null until the account is open. */
   payroll: PayrollPort | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
@@ -275,6 +282,8 @@ const OFF: Money = {
   stopPayment: null,
   cancelPayment: null,
   letGoOfAdd: null,
+  bringBack: null,
+  takeOut: null,
   payroll: null,
   planCashOut: null,
   cashOutLink: null,
@@ -355,7 +364,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -841,6 +850,21 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
       : null;
     const stopPayment = ready ? endPayment('stop') : null;
+    /** Every note as it is on this phone now, then the backup's: the one a refund was made from may be there. */
+    const everyNote = async () => combineNotes(notes.current, await storeFor(address).list());
+    const bringBack = ready
+      ? (moveId: string) => transact(async () => (moveId.startsWith('nmr-') ? bringNameRefundBack : bringRefundBack)(moveId, await everyNote(), deps()))
+      : null;
+    const takeOut = ready
+      ? (moveId: string) =>
+          transact(async () => {
+            const note = (await everyNote()).find((n) => n.id === moveId);
+            const token = note ? [...(networkOfNote(note)?.stables ?? []), ...(networkOfNote(note)?.priced ?? [])].find((t) => t.address.toLowerCase() === note.asset.toLowerCase()) : undefined;
+            if (!note || !token) throw new Error("This one isn't on this phone any more. Pull down on Home to read it again.");
+            const out = await exitSwap(note, address as Address, deps());
+            return { hash: out.hash, amount: ofCoin(out.amountWei, token.decimals, token.symbol), symbol: token.symbol };
+          })
+      : null;
     const payroll: PayrollPort | null = ready
       ? {
           account: address.toLowerCase(),
@@ -1122,6 +1146,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       stopPayment,
       cancelPayment,
       letGoOfAdd,
+      bringBack,
+      takeOut,
       payroll,
       planCashOut: planCashOutFn,
       cashOutLink: cashOutLinkFn,

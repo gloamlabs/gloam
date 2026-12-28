@@ -33,7 +33,7 @@ const longDate = (at: number) => new Date(at).toLocaleDateString('en-GB', { day:
  * One coin: what it costs now and how it got there, what you hold of it, and what there is to
  * know. The price is public and always shown; what you hold hides with your other amounts.
  */
-export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { m: Market; held?: HeldCoin; sealed: boolean; onClose: () => void; onBack: () => void; onSend: () => void; onBuy: () => void }) {
+export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy, onSell, closed }: { m: Market; held?: HeldCoin; sealed: boolean; onClose: () => void; onBack: () => void; onSend: () => void; onBuy?: () => void; onSell?: () => void; /** Why it can't be bought here, once that is known. */ closed?: string }) {
   const [span, setSpan] = useState<Span>('week');
   const [at, setAt] = useState<number | null>(null);
   const chart = useChart(m, span);
@@ -64,9 +64,16 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { 
       onClose={onClose}
       onBack={onBack}
       footer={
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {held ? <Button label="Send" kind="secondary" large flex onPress={onSend} /> : null}
-          <Button label={`Buy ${m.symbol}`} large flex onPress={onBuy} />
+        <View style={{ gap: 12 }}>
+          {closed ? (
+            <T size={13} tone="soft" style={{ textAlign: 'center' }}>
+              {closed}
+            </T>
+          ) : null}
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {held && onSell ? <Button label="Sell" kind="secondary" large flex onPress={onSell} /> : held ? <Button label="Send" kind="secondary" large flex onPress={onSend} /> : null}
+            <Button label={`Buy ${m.symbol}`} large flex off={!onBuy} onPress={() => onBuy?.()} />
+          </View>
         </View>
       }>
       <View style={{ paddingTop: 18 }}>

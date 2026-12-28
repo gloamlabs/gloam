@@ -15,7 +15,7 @@ import { WorkPage } from '@/components/WorkPage';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { BRING_ROW } from '@/money/chains/bringIn';
-import { NOT_IN } from '@/money/history';
+import { NOT_IN, NO_ROOM } from '@/money/history';
 import { useMoney } from '@/money/MoneyProvider';
 import { BringOnItsWay } from '@/flows/BringToStarknet';
 import { ProvePaymentPage } from '@/flows/ProvePaymentPage';
@@ -24,6 +24,7 @@ import { ChainLinkPanel, linkChain } from '@/flows/ChainLinkPanel';
 import { CrossingCard } from '@/flows/CrossingCard';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { ChainTakeBack, VaultTakeBack, type TakeLook } from '@/flows/TakeBackPage';
+import { TakeOutPage } from '@/flows/TakeOutPage';
 import { OthersSee } from '@/components/OthersSee';
 import { CoinOn, PickIcon } from '@/components/Picks';
 import type { SentLink } from '@/money/spend';
@@ -38,7 +39,7 @@ import { usd } from '@/data/mock';
 import { Avatar } from '@/flows/SendFlow';
 import { usePalette } from '@/theme';
 
-type Step = 'receipt' | 'prove' | 'proving' | 'proved' | 'provepage' | 'takeback' | 'accepted' | 'gone' | 'in';
+type Step = 'receipt' | 'prove' | 'proving' | 'proved' | 'provepage' | 'takeback' | 'accepted' | 'gone' | 'in' | 'takeout' | 'home';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
@@ -63,7 +64,7 @@ function headline(m: Move) {
   if (m.account?.back) return m.who;
   if (leaving(m)) return m.who === UNKNOWN_PAYER ? 'Sending privately' : `Sending to ${m.who}`;
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
-  if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
+  if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'From a name claim that didn’t go through' : 'From a swap that didn’t go through';
   if (m.claimed) return `Claimed @${m.claimed}`;
   if (m.eta === NOT_IN) return m.who;
   if (m.state === 'arriving') return `Arriving ${m.who.replace(/^From /, 'from ')}`;
@@ -74,7 +75,7 @@ function headline(m: Move) {
   if (m.kind === 'out' && m.who === UNKNOWN_PAYER) return 'Sent privately';
   if (m.kind === 'out') return `Sent to ${m.who}`;
   if (m.kind === 'add') return `Added ${m.who.replace(/^From /, 'from ')}`;
-  if (m.kind === 'swap') return m.who === 'Swap refunded' ? 'Swap refunded' : `Swapped ${m.who}`;
+  if (m.kind === 'swap') return /^(Swap refunded|Bought |Sold )/.test(m.who) ? m.who : `Swapped ${m.who}`;
   return `Cashed out ${m.who.replace(/^To /, 'to ')}`;
 }
 
@@ -83,7 +84,7 @@ function whoSees(m: Move) {
   if (m.account) return m.account.sees;
   if (leaving(m)) return 'It counts as sent once the network shows it. If it never went out, the money is still in your balance.';
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Only you and whoever paid you can see it.';
-  if (m.state === 'arriving' && m.kind === 'swap') return "It didn't go through, so your money comes back privately. It counts once it lands.";
+  if (m.state === 'arriving' && m.kind === 'swap') return 'Someone else can see an amount waiting, not that it is yours. It counts once it is back.';
   if (m.claimed) return 'Nobody can see which wallet paid for it. The name and who holds it are public, like any name.';
   if (m.who === 'Claim link') return 'Only you and whoever opened the link can see it.';
   if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Only you and whoever paid you can see this payment.';
@@ -112,6 +113,8 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
   const [taking, setTaking] = useState<SentLink | null>(null);
   const [looking, setLooking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The vault was asked just now, and has no room for this refund. */
+  const [noRoom, setNoRoom] = useState(false);
   const money = useMoney();
   const k = KIND[move.kind];
   const net = NETWORKS.find((n) => n.name === (move.network ?? COIN_NETWORK[move.coin]));
@@ -192,6 +195,8 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
     const l = move.account?.link;
     if (l) return <ChainTakeBack chain={linkChain(l.url)} account={l.account} url={l.url} look={look} onClose={onClose} onBack={back} />;
   }
+  if (step === 'takeout') return <TakeOutPage moveId={move.id} network={net?.name ?? ''} look={{ amount: amountShown, picture: coinPicture(52, p.bg), front: coinPicture(92, p.bg) }} onClose={onClose} onBack={back} />;
+  if (step === 'home') return <EndPage front={coinPicture(92, p.bg)} landed big title={amountShown} sub="Back in your private balance" onClose={onClose} />;
   if (step === 'gone') {
     return (
       <FlatPage
@@ -220,6 +225,22 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
       setLooking(false);
     }
   };
+  /** A swap or name claim that didn't go through, its money held: brought back from here, or a swap's taken out when the vault has no room. */
+  const held = arriving && move.kind === 'swap' ? money.bringBack : null;
+  const bring = async () => {
+    if (!held || looking) return;
+    setLooking(true);
+    setProblem(null);
+    try {
+      if ((await held(move.id)) === 'back') setStep('home');
+      else setNoRoom(true);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLooking(false);
+    }
+  };
+  const stuck = noRoom || move.eta === NO_ROOM;
   /** Received, and its payer could still spend it back: the app secures it while open once Auto-secure is on (Settings). */
   const unsecured = MONEY_SEND_LIVE && arriving && move.kind === 'in' && move.who === UNKNOWN_PAYER && !move.account?.accept;
   // The part of it anyone can read, in front of the glass. Nothing there when all of it is private.
@@ -273,6 +294,16 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
               </T>
             ) : null}
             <Button label="Look again, or cancel it" large busy={looking} onPress={() => void lookAgain()} />
+          </View>
+        ) : held ? (
+          <View style={{ gap: 10 }}>
+            {problem || noRoom ? (
+              <T size={13} tone={problem ? 'danger' : 'soft'} announce>
+                {problem ?? `The vault has no room for it right now. It stays held for you${money.takeOut && move.id.startsWith('swr-') ? ', or take it out to your wallet, where it’s public' : ''}.`}
+              </T>
+            ) : null}
+            <Button label={stuck ? 'Try again' : 'Bring it back'} large busy={looking} onPress={() => void bring()} />
+            {stuck && money.takeOut && move.id.startsWith('swr-') ? <Button label="Take it out to your wallet" kind="secondary" large onPress={() => setStep('takeout')} /> : null}
           </View>
         ) : undefined
       }>

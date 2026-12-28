@@ -52,6 +52,7 @@ import {
   quoteSwap,
   buildSwapIntent,
   readSwapOutcome,
+  buildSwapExit,
   buildSwapRefund,
   parseSwapRecovery,
   swapJson,
@@ -998,6 +999,24 @@ async function proveSwapRefund(req) {
   };
 }
 
+/**
+ * Takes a swap's money waiting at its escrow out to a wallet, in the clear, when it
+ * can't come back as its refund note (SDK buildSwapExit, the newest routers only). The
+ * swap's own exit key signs for that address, so whoever sends it can only pay it there.
+ */
+async function proveSwapExit(req) {
+  const rec = parseSwapRecovery(req.recovery);
+  need(rec.chainId === req.chainId && ADDR.test(req.pool) && rec.pool.toLowerCase() === req.pool.toLowerCase(), 'network');
+  need(ADDR.test(req.to), 'wallet');
+  try {
+    const call = await buildSwapExit(rec, { client: clientOf(rec.chainId, req.rpc), to: req.to });
+    return { relay: { action: 'swapExit', ...swapJson(call.relay.body) } };
+  } catch (e) {
+    if (e instanceof SwapRefusedError) return { stop: stopOf(e) };
+    throw e;
+  }
+}
+
 /** Where a swap stands (SDK readSwapOutcome): swapped, refunded, waiting at its escrow, pending, reverted or closed. */
 async function swapOutcome(req) {
   const rec = parseSwapRecovery(req.recovery);
@@ -1192,6 +1211,7 @@ const OPS = {
   swapQuote,
   proveSwap,
   proveSwapRefund,
+  proveSwapExit,
   swapOutcome,
   proveNameClaim,
   proveNameRefund,

@@ -30,6 +30,7 @@ import {
   cashOutFeeOf,
   dryRun as dryRunRelay,
   maybeSent,
+  mustSend,
   pickNote,
   poolOf,
   postOrUndo,
@@ -324,7 +325,7 @@ export async function executeNameClaim(plan: NamePlan, deps: SpendDeps & { engin
     if ((await spentOnChain(plan.net, [spent]).catch(() => new Set<string>())).has(spent.id)) {
       await markNote(deps.store, spent, { status: 'recovered' });
       await deps.store.update(refundNote.id, { refundHeld: 'blocked' });
-      throw new SpendRefused("The claim didn't go through. Your money is held for you and comes back to your balance on its own, less 1% in fees.");
+      throw new SpendRefused("The claim didn't go through. Your money is held for you, less 1% in fees: open it in Activity to bring it back.");
     }
     await retireNote(spent, plan.net, plan.owner, deps).catch(() => undefined);
     throw new SpendRefused("The claim didn't go through, so nothing was paid. Your money is safe.");
@@ -362,6 +363,18 @@ function nameRecordOf(refund: PhoneNote, hash: string, now = Date.now()): PhoneN
 
 /** A name claim's refund note this phone made, still waiting to land. */
 export const heldNameRefund = (n: PhoneNote) => n.id.startsWith('nmr-') && n.sweepPending === true && n.status !== 'recovered' && n.nameClaim != null;
+
+/** One held name claim refund, brought back because the person asked: as bringRefundBack does for a swap's (./swap). */
+export async function bringNameRefundBack(id: string, notes: PhoneNote[], deps: SpendDeps & { engine: NameEngine; networks?: MoneyNetwork[] }): Promise<'back' | 'no-room'> {
+  mustSend();
+  const mine = notes.find((n) => n.id === id);
+  if (!mine || !heldNameRefund(mine)) return 'back';
+  if ((await finishNameRefunds(notes.filter((n) => n.id === id || !heldNameRefund(n)), deps)) > 0) return 'back';
+  const now = (await deps.store.list()).find((n) => n.id === id);
+  if (now && !heldNameRefund(now)) return 'back';
+  if (now?.refundHeld === 'blocked') return 'no-room';
+  throw new SpendRefused("Couldn't bring it back just now. It's still held for you, so try again in a moment.");
+}
 
 /**
  * Finishes name claims whose money waits at their escrow (someone sent the note's

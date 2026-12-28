@@ -87,7 +87,7 @@ const swaps = swapMoves(
 );
 ok(swaps.length === 3 && swaps[0].id === 'swap-3', 'swap records only (swap-<ms>), newest first');
 const sw = swaps.find((m) => m.id === 'swap-1')!;
-ok(sw.kind === 'swap' && sw.who === 'USDG to GLOAM' && sw.symbol === 'GLOAM' && Math.abs(sw.usd - 130.59) < 0.01 && sw.gave?.amount === '100' && sw.gave.symbol === 'USDG', 'a swap: USDG to GLOAM, valued at what came in, gave 100 USDG');
+ok(sw.kind === 'swap' && sw.who === 'Bought GLOAM' && sw.symbol === 'GLOAM' && Math.abs(sw.usd - 130.59) < 0.01 && sw.gave?.amount === '100' && sw.gave.symbol === 'USDG', 'USDG into GLOAM: bought, valued at what came in, gave 100 USDG');
 const back = swaps.find((m) => m.id === 'swap-2')!;
 ok(back.who === 'Swap refunded' && back.symbol === 'USDG' && back.usd === 99, 'a refunded swap is the refund, in the coin it gave');
 ok(swaps[0].gave?.amount === '5' && swapMoves([swapNote('swap-9', { fromAsset: usdg.address, fromWei: '1000000', toAsset: gloam.address, toWei: '1' }, 1)], {}).length === 0, 'no price for what came in, no row');
@@ -103,6 +103,6 @@ const held = heldRefundMoves(
   ],
   { gloam: 1 },
 );
-ok(held.length === 2 && held.some((m) => m.who === 'Name claim refund' && m.eta === 'Waiting for room in the vault') && held.some((m) => m.who === 'Swap refund' && m.eta === 'Coming back' && m.usd === 99), 'held refunds show as arriving; a pending note with nothing held does not');
+ok(held.length === 2 && held.some((m) => m.who === 'Name claim refund' && m.eta === 'Waiting for room in the vault') && held.some((m) => m.who === 'Swap refund' && m.eta === 'Held for you' && m.usd === 99), 'held refunds show as arriving; a pending note with nothing held does not');
 
 console.log(`selftest-history: ok (${checks} checks)`);

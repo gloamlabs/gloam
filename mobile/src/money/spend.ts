@@ -291,6 +291,7 @@ export type SpendEngine = {
   proveSwap?: (pool: PoolRef, note: SpendNote, assetOut: string, quoteId?: string) => Promise<EngineAnswer['proveSwap']>;
   swapOutcome?: (recovery: unknown, rpc: string[]) => Promise<EngineAnswer['swapOutcome']>;
   proveSwapRefund?: (pool: PoolRef, recovery: unknown) => Promise<EngineAnswer['proveSwapRefund']>;
+  proveSwapExit?: (pool: PoolRef, recovery: unknown, to: string) => Promise<EngineAnswer['proveSwapExit']>;
 };
 
 /** A note a spend made, kept the way the web keeps it (LocalNote). */

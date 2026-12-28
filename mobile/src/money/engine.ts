@@ -104,6 +104,8 @@ export const engine = {
   swapOutcome: (recovery: unknown, rpc: string[]) => ask({ op: 'swapOutcome', recovery, rpc }),
   /** Puts a swap's money waiting at its escrow back as its refund note: the relay call, or why not. Nothing is sent. */
   proveSwapRefund: (pool: PoolRef, recovery: unknown) => ask({ op: 'proveSwapRefund', ...pool, recovery, files: CIRCUITS.shield, ...pqOf(pool) }),
+  /** Takes a swap's money waiting at its escrow out to a wallet, in the clear, when it can't come back: the relay call, or why not. Nothing is sent. */
+  proveSwapExit: (pool: PoolRef, recovery: unknown, to: string) => ask({ op: 'proveSwapExit', ...pool, recovery, to }),
   /** A private name claim from one whole note: the relay call and its refund note. Nothing is sent. */
   proveNameClaim: (pool: PoolRef, note: SpendNote, claim: NameClaimFields) =>
     ask({ op: 'proveNameClaim', ...pool, note, ...claim, files: { shield: CIRCUITS.shield, unshield: CIRCUITS.unshield } }),

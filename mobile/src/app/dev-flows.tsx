@@ -51,7 +51,7 @@ import type { ChainsRequest, StellarHistoryRow } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
-import { NOT_IN } from '@/money/history';
+import { NOT_IN, NO_ROOM } from '@/money/history';
 import { useMarkets } from '@/money/useMarkets';
 import { MaybeSent } from '@/money/landing';
 import { crossChainDestination } from '@/money/crossChain';
@@ -78,7 +78,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -304,13 +304,13 @@ function fakeMoney(gloamUnits: string) {
     receiveTag: 'gloamr1.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpreview7x5Ag',
     makeRequest: async () => (await wait(900), 'https://www.gloam.trade/r#preview8Kd93LmQ2x'),
     pots: async () => (await wait(400), pots),
-    swapCoins: async (chainId: number) => (chainId === 4663 ? [usdg, gloam] : chainId === 4217 ? [...tempo.stables] : []),
+    swapCoins: async (chainId: number) => (chainId === 4663 ? [usdg, gloam] : chainId === 4217 ? [...tempo.stables] : chainId === 8453 ? [...MONEY_NETWORKS.find((n) => n.chainId === 8453)!.stables, MONEY_NETWORKS.find((n) => n.chainId === 8453)!.priced[0]!] : []),
     quoteSwap: async (q: { from: string; to: string; amountWei: bigint }) => {
       await wait(700);
       if (q.amountWei > parseUnits('150', 6) && q.from === 'USDG') {
         return { quote: null, stop: { code: 'refund_wont_fit', message: "The vault's limit is too low for this swap's refund note. Swap a smaller amount.", maxIn: parseUnits('150', 6).toString() } };
       }
-      const out = q.to === 'GLOAM' ? (q.amountWei * 2_611_858n * 10n ** 12n) / 1_000_000n : (q.amountWei * 994n) / 1000n;
+      const out = q.to === 'GLOAM' ? (q.amountWei * 2_611_858n * 10n ** 12n) / 1_000_000n : q.from === 'GLOAM' ? (q.amountWei * 1_000_000n) / (2_650_000n * 10n ** 12n) : (q.amountWei * 994n) / 1000n;
       const quote: SwapQuoteView = { id: 'preview', amountOut: out, feeBps: 50, impactBps: 30, pegBps: null, warnings: [], routerVersion: 2, quotedAt: Date.now() };
       return { quote, stop: null };
     },
@@ -491,6 +491,8 @@ export default function DevFlows() {
     { key: 'snapshot', label: 'Read-only view of a web wallet' },
     { key: 'rcpt-secure', label: 'Receipt: not secured yet' },
     { key: 'rcpt-notin', label: 'Receipt: a deposit the vault never showed' },
+    { key: 'rcpt-held', label: 'Receipt: a buy that didn’t go through' },
+    { key: 'rcpt-noroom', label: 'Receipt: the same, no room in the vault' },
     { key: 'rcpt-cross', label: 'Receipt: cash out to another network' },
     { key: 'rcpt-crossed', label: 'Receipt: cash out that arrived' },
     { key: 'rcpt-cross-old', label: 'Receipt: cash out from before orders were kept' },
@@ -510,6 +512,10 @@ export default function DevFlows() {
     { key: 'earn-out', label: 'Design: taking money out' },
     { key: 'price-moved', label: 'Design: the price moved' },
     { key: 'coin', label: 'Invest: a coin’s own page' },
+    { key: 'coin-shut', label: 'Invest: one that can’t be bought here' },
+    { key: 'buy', label: 'Invest: buy a coin' },
+    { key: 'buy-none', label: 'Invest: buy with no cash there' },
+    { key: 'sell', label: 'Invest: sell a coin' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
     { key: 'receive-stark', label: 'Receive on Starknet' },
     // Only a development build takes the stand-in engine (money/chains previewEngine).
@@ -647,7 +653,9 @@ export default function DevFlows() {
       {PAYROLL_LOOKS.some((l) => l.key === open) ? <PayrollPreview key={open} look={open as PayrollLook} onClose={close} /> : null}
       {open === 'earn-on' ? <EarnRunning value={1557.9} made={31.18} rate="3.6" onTakeOut={() => setOpen('earn-out')} onAdd={() => {}} onClose={close} /> : null}
       {open === 'earn-out' ? <EarnTakingOut total={1500} back={600} onClose={close} /> : null}
-      {open === 'coin' ? <InvestPage coin="GLOAM" sealed={false} onSeal={() => {}} onSend={() => {}} onClose={() => setOpen(null)} /> : null}
+      {open === 'coin' || open === 'coin-shut' || open === 'buy' || open === 'buy-none' || open === 'sell' ? (
+        <InvestPage key={open} coin={open === 'coin-shut' ? 'ZEC' : open === 'buy-none' ? 'ETH' : 'GLOAM'} side={open === 'buy' || open === 'buy-none' ? 'buy' : open === 'sell' ? 'sell' : undefined} sealed={false} onSeal={() => {}} onSend={() => {}} onAdd={close} onClose={() => setOpen(null)} />
+      ) : null}
       {open === 'price-moved' ? (
         <MovedSample onClose={close} />
       ) : null}
@@ -669,6 +677,11 @@ export default function DevFlows() {
       {open === 'rcpt-notin' ? (
         <MoneyPreview value={{ letGoOfAdd: () => wait(1200).then(() => 'gone' as const) }}>
           <ReceiptTray move={{ id: '1766870000000-0xabc', kind: 'add', who: 'From Robinhood Chain', at: NOW - 86_000_000, usd: 200, coin: 'USDG', symbol: 'USDG', network: 'Robinhood Chain', state: 'arriving', eta: NOT_IN }} sealed={false} onClose={close} />
+        </MoneyPreview>
+      ) : null}
+      {open === 'rcpt-held' || open === 'rcpt-noroom' ? (
+        <MoneyPreview key={open} value={{ depositAddress: '0x00000000000000000000000000000000DeadBeef', bringBack: () => wait(1200).then(() => (open === 'rcpt-held' ? ('back' as const) : ('no-room' as const))), takeOut: () => wait(1500).then(() => ({ hash: '0x' as const, amount: '24.87', symbol: 'USDC' })) }}>
+          <ReceiptTray move={{ id: 'swr-1766870000000', kind: 'swap', who: 'Swap refund', at: NOW - 6_000_000, usd: 24.85, coin: 'USDC', symbol: 'USDC', network: 'Base', state: 'arriving', eta: open === 'rcpt-held' ? 'Held for you' : NO_ROOM }} sealed={false} onClose={close} />
         </MoneyPreview>
       ) : null}
       {open === 'rcpt-cross' || open === 'rcpt-crossed' || open === 'rcpt-cross-old' ? (
@@ -715,12 +728,12 @@ function SnapshotSample({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** The Buy page with the sheet over it, both on today's price. */
+/** A coin's page with the sheet over it, both on today's price. */
 function MovedSample({ onClose }: { onClose: () => void }) {
   const eth = useMarkets()?.find((m) => m.symbol === 'ETH');
   return (
     <>
-      <InvestPage buy="200" sealed={false} onSeal={() => {}} onSend={() => {}} onClose={onClose} />
+      <InvestPage coin="ETH" sealed={false} onSeal={() => {}} onSend={() => {}} onClose={onClose} />
       {eth ? <PriceMoved coin="Ethereum" saw={`${(200 / eth.usd).toPrecision(4)} ETH`} now={`${((200 / eth.usd) * 0.994).toPrecision(4)} ETH`} onAccept={onClose} onClose={onClose} /> : null}
     </>
   );

@@ -86,7 +86,7 @@ export type PhoneNote = BackupNote & {
   /** A name claimed from this phone (name- ids): history only, never counted. */
   claimedName?: string;
   /** A swap made from this phone (swap- ids): history only, never counted. */
-  swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean };
+  swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean };
 };
 
 /** base64(IV(12) | ciphertext+tag), AES-256-GCM, AAD "gloam/phone-notes/v1". */

@@ -41,7 +41,7 @@ import { ALL, NetworkTray } from '@/flows/NetworkTray';
 import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
-import { CashPage, useCanSwap } from '@/flows/CashPage';
+import { CashPage } from '@/flows/CashPage';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
@@ -165,7 +165,6 @@ export default function Home({ start = null }: { start?: Open }) {
   const rate = useEarnRate();
   const cash = part('cash');
   const coins = part('coins');
-  const canSwap = useCanSwap(net === ALL ? undefined : net);
   /** A page about your money opens on the money; while it can't be read, the tap reads it again. */
   const look = (page: Open) => (canUse ? setOpen(page) : money.refresh());
   // Money left in a network's old vault, on the network Home shows (the post-quantum move, money/pq).
@@ -505,14 +504,10 @@ export default function Home({ start = null }: { start?: Open }) {
             handOff();
             startMove('send');
           }}
-          onBuy={
-            canSwap
-              ? () => {
-                  handOff();
-                  setOpen('swap');
-                }
-              : undefined
-          }
+          onAdd={() => {
+            handOff();
+            setOpen('add');
+          }}
         />
       ) : null}
       {open === 'payroll' ? (

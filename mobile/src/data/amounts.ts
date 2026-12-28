@@ -6,6 +6,8 @@
  */
 import { formatUnits } from 'viem';
 
+import { kindOf } from './cash';
+
 /** "20000.5" as "20,000.5". The figures after the point, and one still being typed ("20000."), stay as they are. */
 export function commas(plain: string): string {
   const [whole = '', ...rest] = plain.split('.');
@@ -21,6 +23,16 @@ export function cut(v: bigint, decimals: number, places: number): string {
 
 /** Two places at most; dust shows as <0.01. */
 export const two = (v: bigint, decimals: number): string => (v > 0n && v * 100n < 10n ** BigInt(decimals) ? '<0.01' : cut(v, decimals, 2));
+
+/**
+ * An amount of `symbol` held or traded: cash to the cent, any other coin to four figures
+ * (0.01585 ETH, where two places would say 0.01). Cut down, never rounded up.
+ */
+export function ofCoin(v: bigint, decimals: number, symbol: string): string {
+  if (kindOf(symbol) === 'cash') return two(v, decimals);
+  if (v <= 0n) return '0';
+  return cut(v, decimals, Math.min(decimals, Math.max(0, 3 - Math.floor(Math.log10(Number(formatUnits(v, decimals)))))));
+}
 
 /** 0.5349, 12.05, 62,620: enough of a coin's amount to know it by. Cut down past a thousand, where the parts don't matter. */
 export function coins(n: number): string {

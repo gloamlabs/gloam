@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 
-const { coins, commas, cut, two } = await import('../src/data/amounts');
+const { coins, commas, cut, ofCoin, two } = await import('../src/data/amounts');
 
 let passed = 0;
 const ok = (what: string) => {
@@ -31,5 +31,8 @@ assert.deepEqual([62_620.27, 6262, 1234.99, 999.94, 12.0512, 0.534912, 0.0000012
 assert.deepEqual([0, -1, NaN].map(coins), ['0', '0', '0']);
 assert.ok([62_620.27, 1e9, 1e-7, 3.2e15].every((n) => !coins(n).includes('e')), 'never as 6.262e+4');
 ok("a coin's amount is written out in full");
+
+assert.deepEqual([ofCoin(15_840_700_000_000_000n, 18, 'ETH'), ofCoin(1_234_567_891n, 6, 'USDC'), ofCoin(261_185_883_687_240_891_072n, 18, 'GLOAM'), ofCoin(12_345n * W, 18, 'GLOAM'), ofCoin(1n, 18, 'ETH'), ofCoin(0n, 18, 'ETH')], ['0.01584', '1,234.56', '261.1', '12,345', '0.000000000000000001', '0']);
+ok('cash to the cent, any other coin to four figures, so 0.0158 ETH never reads 0.01');
 
 console.log(`${passed} passed`);

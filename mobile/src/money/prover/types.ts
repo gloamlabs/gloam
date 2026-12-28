@@ -60,6 +60,8 @@ export type EngineRequest =
   | { op: 'swapOutcome'; recovery: unknown; rpc: string[] }
   /** Puts a swap's money waiting at its escrow back as its refund note: the relay call. Nothing is sent. */
   | ({ op: 'proveSwapRefund'; recovery: unknown; files: Files; pq?: PqFileSet } & PoolRef)
+  /** Takes a swap's money waiting at its escrow out to a wallet, in the clear: the relay call. Nothing is sent. */
+  | ({ op: 'proveSwapExit'; recovery: unknown; to: string } & PoolRef)
   /** A private name claim from one whole note: the relay call and its refund note. Nothing is sent. */
   | ({ op: 'proveNameClaim'; note: SpendNote; files: { shield: Files; unshield: Files } } & NameClaimFields & PoolRef)
   /** A name claim's waiting money put back as its refund note: the relay call. Nothing is sent. */
@@ -127,7 +129,7 @@ export type MoveRelayBody = {
 };
 
 /** A private swap's relay body (SDK buildSwapIntent relay, bigints as strings). */
-export type SwapRelayBody = { action: 'swap'; chainId: number; router: Hex } & Record<string, unknown>;
+export type SwapRelayBody = { action: 'swap' | 'swapExit'; chainId: number; router: Hex } & Record<string, unknown>;
 
 /** What a swap needs to finish a refund (web VaultSwapRefundInfo, kept on the refund note as the web keeps it). */
 export type SwapRefundInfo = {
@@ -214,6 +216,7 @@ export type EngineAnswer = {
   } & ProofCost;
   swapOutcome: { state: SwapOutcomeState; held?: string };
   proveSwapRefund: { stop: SwapStop } | ({ relay: SwapRelayBody; wallet: { to: Hex; data: Hex } } & ProofCost);
+  proveSwapExit: { stop: SwapStop } | { relay: SwapRelayBody };
   proveNameClaim: { relay: NameClaimRelayBody; wallet: { to: Hex; data: Hex }; refund: MadeNote; nullifier: Hex; escrow: Hex; loadMs: number; proveMs: number };
   proveNameRefund: { relay: NameClaimRelayBody; wallet: { to: Hex; data: Hex }; escrow: Hex; loadMs: number; proveMs: number };
   provePayment: { text: string; verifier: string; loadMs: number; proveMs: number };

@@ -6,41 +6,43 @@ import { BalanceHero } from '@/components/BalanceHero';
 import { HERO_H } from '@/components/BalanceLines';
 import { Button } from '@/components/Button';
 import { HoldingRow } from '@/components/HoldingRow';
-import { Keypad, nextAmount, TypedAmount } from '@/components/Keypad';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { LINES, NO_LINES } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
-import { coins } from '@/data/amounts';
 import { dollars, moved, wayOf } from '@/data/prices';
 import { CoinPage, type HeldCoin } from '@/flows/CoinPage';
+import { SwapFlow, type Trade } from '@/flows/SwapFlow';
 import { heldWeek, ways, weekLines, wentBy, type Market } from '@/money/coinMarkets';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useMarkets } from '@/money/useMarkets';
+import { useTradable } from '@/money/useTradable';
 
 type Props = {
   sealed: boolean;
   onSeal: (v: boolean) => void;
   onClose: () => void;
-  /** Opens a private swap from cash into a coin, where swaps are open on this phone. */
-  onBuy?: () => void;
   onSend: () => void;
+  /** Opens Add money, for someone with no cash to buy with. */
+  onAdd?: () => void;
   network?: string;
-  /** Opens on the Buy step with this typed, or on a coin's page (dev screens). */
-  buy?: string;
+  /** Opens on a coin's page, or on buying or selling it (dev screens). */
   coin?: string;
+  side?: Trade['side'];
 };
 
 /**
  * Invest: the coins held besides cash, and the ones that could be. The lines are the last
- * seven days of everything held. A coin opens its own page (CoinPage). Prices are read live
+ * seven days of everything held. A coin opens its own page (CoinPage), and is bought with cash
+ * or sold back into it as a private swap (SwapFlow), where it trades. Prices are read live
  * (money/coinMarkets); when they can't be, the lines lie flat and no price is shown.
  */
-export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, buy, coin }: Props) {
+export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, coin, side }: Props) {
   const { height: screen } = useWindowDimensions();
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
   const markets = useMarkets();
+  const tradable = useTradable();
   const rows = useRows().filter((r) => kindOf(r.symbol) === 'coins' && r.usd > 0 && (!network || r.network === network));
   const held = useMemo(() => {
     const by = new Map<string, HeldCoin>();
@@ -54,11 +56,10 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
   const total = held.reduce((t, h) => t + h.usd, 0);
   const others = (markets ?? []).filter((m) => !m.held && !held.some((h) => h.symbol === m.symbol));
   const [picked, setPicked] = useState<string | null>(coin ?? null);
-  const [step, setStep] = useState<'hold' | 'coin' | 'buy' | 'which'>(buy ? 'buy' : coin ? 'coin' : 'hold');
-  /** Buy was opened from a coin's page, and goes back to it. */
-  const [fromCoin, setFromCoin] = useState(false);
-  const [typed, setTyped] = useState(buy ?? '0');
-  const [shake, setShake] = useState(0);
+  const [step, setStep] = useState<'hold' | 'coin' | 'which' | 'trade'>(side ? 'trade' : coin ? 'coin' : 'hold');
+  const [way, setWay] = useState<Trade['side']>(side ?? 'buy');
+  /** Where Buy was opened from, and goes back to. */
+  const [before, setBefore] = useState<'coin' | 'which'>('coin');
 
   const market = (s: string | null) => markets?.find((m) => m.symbol === s);
   // With nothing held the lines are the first coin's, so the page says something on the first day too.
@@ -66,12 +67,23 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
   const week = one ? one.week : heldWeek(held, markets ?? []);
   const went = wentBy(week, one ? one.usd : total);
   const heights = week && week.length > 1 ? weekLines(week, LINES, hero - 100) : [...NO_LINES];
-  const buying = market(picked) ?? market(held[0]?.symbol ?? null) ?? markets?.[0];
+  const sold = (markets ?? []).filter((m) => tradable?.has(m.symbol) && (!m.held || held.some((h) => h.symbol === m.symbol)));
   const look = (symbol: string) => {
     setPicked(symbol);
     setStep('coin');
   };
+  const trade = (as: Trade['side'], symbol: string, from: 'coin' | 'which') => {
+    setPicked(symbol);
+    setWay(as);
+    setBefore(from);
+    setStep('trade');
+  };
   const looking = step === 'coin' ? market(picked) : undefined;
+  const trading = step === 'trade' ? market(picked) : undefined;
+
+  if (trading && tradable) {
+    return <SwapFlow key={`${way}-${trading.symbol}`} trade={{ side: way, coin: trading.symbol, name: trading.name, on: tradable.get(trading.symbol) ?? [] }} onBack={() => setStep(before)} onClose={onClose} onAdd={onAdd} />;
+  }
 
   if (looking) {
     return (
@@ -82,69 +94,20 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
         onClose={onClose}
         onBack={() => setStep('hold')}
         onSend={onSend}
-        onBuy={
-          onBuy ??
-          (() => {
-            setFromCoin(true);
-            setStep('buy');
-          })
-        }
+        onBuy={tradable?.has(looking.symbol) ? () => trade('buy', looking.symbol, 'coin') : undefined}
+        onSell={tradable?.has(looking.symbol) ? () => trade('sell', looking.symbol, 'coin') : undefined}
+        closed={tradable && !tradable.has(looking.symbol) ? `${looking.name} can’t be bought here yet` : undefined}
       />
     );
   }
 
   if (step === 'which') {
     return (
-      <Tray page title="Buy which coin" stepKey="which" onClose={onClose} onBack={() => setStep('buy')}>
+      <Tray page title="Buy which coin" stepKey="which" onClose={onClose} onBack={() => setStep('hold')}>
         <View style={{ paddingTop: 14 }}>
-          {(markets ?? []).filter((m) => !m.held || held.some((h) => h.symbol === m.symbol)).map((m) => (
-            <CoinLine
-              key={m.symbol}
-              m={m}
-              onPress={() => {
-                setPicked(m.symbol);
-                setStep('buy');
-              }}
-            />
+          {sold.map((m) => (
+            <CoinLine key={m.symbol} m={m} onPress={() => trade('buy', m.symbol, 'which')} />
           ))}
-        </View>
-      </Tray>
-    );
-  }
-
-  if (step === 'buy' && buying) {
-    const amount = Number(typed) || 0;
-    const gets = amount / buying.usd;
-    return (
-      <Tray
-        page
-        title="Buy"
-        stepKey="buy"
-        onClose={onClose}
-        onBack={() => setStep(fromCoin ? 'coin' : 'hold')}
-        footer={
-          <View style={{ gap: 14 }}>
-            <Keypad
-              onKey={(k) => {
-                const n = nextAmount(typed, k);
-                if (n === null) setShake((s) => s + 1);
-                else setTyped(n);
-              }}
-            />
-            <T size={13} tone="soft" style={{ textAlign: 'center' }}>
-              Buying isn’t open yet. Nothing here moves your money.
-            </T>
-            <Button label="Next" large off onPress={() => {}} />
-          </View>
-        }>
-        <View style={{ paddingTop: 26 }}>
-          <TypedAmount value={typed} shakeKey={shake} left />
-          <T size={14} tone="soft" style={{ marginTop: 4 }}>
-            {`About ${coins(gets)} ${buying.symbol}`}
-          </T>
-          <View style={{ marginTop: 22 }}>
-            <CoinLine m={buying} onPress={() => setStep('which')} />
-          </View>
         </View>
       </Tray>
     );
@@ -159,20 +122,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
       footer={
         <View style={{ flexDirection: 'row', gap: 10 }}>
           {held.length ? <Button label="Send" kind="secondary" large flex onPress={onSend} /> : null}
-          <Button
-            label="Buy"
-            large
-            flex
-            off={!onBuy && !buying}
-            onPress={
-              onBuy ??
-              (() => {
-                setPicked(null);
-                setFromCoin(false);
-                setStep('buy');
-              })
-            }
-          />
+          <Button label="Buy" large flex off={!sold.length} onPress={() => setStep('which')} />
         </View>
       }>
       <View style={{ paddingTop: 18 }}>

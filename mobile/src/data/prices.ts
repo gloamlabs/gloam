@@ -29,5 +29,8 @@ export const moved = (d: number | null): string => (d === null ? '' : wayOf(d) =
 export function movedBy(now: number, d: number): string {
   const by = Math.abs(now - now / (1 + d));
   const { whole, cents } = usd(by);
-  return `${d < 0 ? '−' : '+'}$${now < 1 ? by.toFixed(dollars(now).split('.')[1]!.length) : `${whole}.${cents}`}`;
+  const places = dollars(now).split('.')[1]?.length ?? 2;
+  // A move too small for the price's own places still says how small it was, never $0.000.
+  const small = by.toFixed(by > 0 && by < 0.5 * 10 ** -places ? Math.min(12, 1 - Math.floor(Math.log10(by)) - 1) : places);
+  return `${d < 0 ? '−' : '+'}$${now < 1 ? small : `${whole}.${cents}`}`;
 }

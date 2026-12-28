@@ -13,7 +13,8 @@
  */
 import { groupPaymentMoves } from './paymentHistory';
 
-import { two } from '@/data/amounts';
+import { ofCoin } from '@/data/amounts';
+import { kindOf } from '@/data/cash';
 import type { Coin, Move } from '@/data/mock';
 
 import { networkOfNote } from './config';
@@ -89,9 +90,12 @@ export function moneyInMoves(notes: (BackupNote & { source?: string; sweepPendin
   });
 }
 
+/** Cash into a coin is a buy, a coin into cash is a sale, and anything else a swap of one for the other. */
+const tradeName = (gave: string, got: string) => (kindOf(gave) === 'cash' && kindOf(got) === 'coins' ? `Bought ${got}` : kindOf(gave) === 'coins' && kindOf(got) === 'cash' ? `Sold ${gave}` : `${gave} to ${got}`);
+
 /** Swaps made from this phone (its own sealed swap- records), newest first: what came in, and what it gave. */
 export function swapMoves(
-  notes: (BackupNote & { swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean } })[],
+  notes: (BackupNote & { swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean } })[],
   prices: Record<string, number>,
 ): Move[] {
   const out: Move[] = [];
@@ -116,17 +120,20 @@ export function swapMoves(
     out.push({
       id: n.id,
       kind: 'swap',
-      who: refunded ? 'Swap refunded' : `${from.symbol} to ${value.symbol}`,
+      who: n.swapped.toWallet ? 'Swap refunded to your wallet' : refunded ? 'Swap refunded' : tradeName(from.symbol, value.symbol),
       at: n.createdAt,
       usd: value.usd,
       coin: coinFamily(value.symbol) ?? 'USDC',
       symbol: value.symbol,
       network: net.name,
-      gave: { symbol: from.symbol, amount: two(fromWei, from.decimals) },
+      gave: { symbol: from.symbol, amount: ofCoin(fromWei, from.decimals, from.symbol) },
     });
   }
   return out.sort((a, b) => b.at - a.at);
 }
+
+/** A held refund the vault can't take back yet. */
+export const NO_ROOM = 'Waiting for room in the vault';
 
 /** Swap refunds this phone is still bringing back, as arriving moves (web heldSwapRefunds). */
 export function heldRefundMoves(notes: (BackupNote & { sweepPending?: boolean; refundHeld?: 'returning' | 'blocked' })[], prices: Record<string, number>): Move[] {
@@ -153,7 +160,7 @@ export function heldRefundMoves(notes: (BackupNote & { sweepPending?: boolean; r
       symbol: value.symbol,
       network: net.name,
       state: 'arriving',
-      eta: n.refundHeld === 'blocked' ? 'Waiting for room in the vault' : 'Coming back',
+      eta: n.refundHeld === 'blocked' ? NO_ROOM : 'Held for you',
     });
   }
   return out;
