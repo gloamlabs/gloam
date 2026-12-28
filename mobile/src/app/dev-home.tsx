@@ -3,7 +3,7 @@
  * build: the real screen, with a stand-in session, sign-in and balance
  * (gloam://dev-home, ?screen=history or ?screen=settings; ?partway=1 adds a payment
  * that stopped partway; ?day=empty, new, moved, opening, stale or arriving for the days that aren't
- * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, for Settings ?open=security, recovery, look and so on, for ?screen=welcome one of its steps, for history a payment's id, which opens its receipt; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
+ * ordinary; ?day=cash for one that holds no other coin; ?hide=1 closes the glass; ?chains=reading, failed or read for Solana and Starknet accounts still loading, one that failed, or both in; ?net=<network> looks at one; ?open=cash|earn|invest|payroll starts on that page, for Settings ?open=security, recovery, look and so on, for ?screen=welcome one of its steps, for history a payment's id, which opens its receipt; ?lock=1 puts the lock's glass over it, and Unlock lifts it). Nothing here reaches a chain
  * or reads a backup. Debug builds, or a test build made with
  * EXPO_PUBLIC_DEV_TOOLS=1 (never a store build).
  */
@@ -21,6 +21,7 @@ import { Button } from '@/components/Button';
 import { GlassCover } from '@/components/GlassCover';
 import { TabBar } from '@/components/TabBar';
 import { activity, sampleTrack } from '@/data/mock';
+import { ChainsPreview, type Chains } from '@/money/chains/ChainsProvider';
 import { MoneyPreview } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 import type { SentLink } from '@/money/spend';
@@ -35,6 +36,16 @@ const holdings = [
   { symbol: 'USDT', network: 'BNB Chain', chainId: 56, vault: 'new' as const, usd: 23, notes: 1 },
 ];
 
+const chainHoldings: Chains['holdings'] = [
+  { chain: 'solana', network: 'Solana', symbol: 'USDC', units: 214_500_000n, decimals: 6, usd: 214.5 },
+  { chain: 'starknet', network: 'Starknet', symbol: 'USDC', units: 60_000_000n, decimals: 6, usd: 60 },
+];
+const CHAINS: Record<string, Partial<Chains>> = {
+  reading: { unread: ['solana', 'starknet'], settled: false, status: 'reading' },
+  failed: { failed: [{ chain: 'solana', counted: false }], holdings: chainHoldings.slice(1) },
+  read: { holdings: chainHoldings },
+};
+
 // The sample claim link (lnk-6) was taken back; any other link is still open.
 const sentLink = async (moveId: string) =>
   ({ note: {}, net: { name: 'BNB Chain' }, url: 'https://www.gloam.trade/c#preview', state: moveId === 'lnk-6' ? 'taken' : 'open' }) as unknown as SentLink;
@@ -46,7 +57,7 @@ const listPartway = async () => [partwayRun];
 LogBox.ignoreAllLogs();
 
 export default function DevHome() {
-  const { screen, partway, day, lock, hide, net, open, n } = useLocalSearchParams<{ open?: string; n?: string; screen?: string; partway?: string; day?: string; lock?: string; hide?: string; net?: string }>();
+  const { screen, partway, day, lock, hide, net, open, n, chains } = useLocalSearchParams<{ chains?: string; open?: string; n?: string; screen?: string; partway?: string; day?: string; lock?: string; hide?: string; net?: string }>();
   const [glass, setGlass] = useState<'shut' | 'lifting' | 'gone'>('shut');
   if (!__DEV__ && process.env.EXPO_PUBLIC_DEV_TOOLS !== '1') return <Redirect href="/" />;
   const Screen = screen === 'history' ? History : screen === 'settings' ? Settings : Home;
@@ -64,6 +75,7 @@ export default function DevHome() {
     <SessionPreview key={`${hide}${net}`} value={{ onboarded: true, fresh: false, ...(hide === '1' ? { hidden: true } : {}), ...(net ? { view: net } : {}) }}>
       <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef' }}>
         <MoneyPreview value={{ status, moved: day === 'moved', error: day === 'stale' ? 'Offline' : null, holdings: none ? [] : day === 'cash' ? holdings.filter((h) => h.symbol !== 'ETH') : holdings, track: none ? [] : sampleTrack, passkeyBackup: day === 'new', moves, receiveTag: 'gloamr3.preview0000mbUf', name: null, depositAddress: '0x00000000000000000000000000000000DeadBeef', readAt: 1, savedAt: 1, refresh: () => {}, sentLink, ...(partway ? { listPayments: listPartway, pots: async () => [] } : {}) }}>
+          <ChainsPreview value={CHAINS[chains ?? ''] ?? {}}>
           <ActivityProvider>
             <Stack.Screen options={{ fullScreenGestureEnabled: false }} />
             {Screen === Home ? <Home key={`${open}${n}`} start={(open as Parameters<typeof Home>[0]['start']) ?? null} /> : Screen === Settings ? <Settings key={`${open}${n}`} start={(open as Parameters<typeof Settings>[0]['start']) ?? null} /> : <History key={`${open}${n}`} start={open} />}
@@ -74,6 +86,7 @@ export default function DevHome() {
               </GlassCover>
             ) : null}
           </ActivityProvider>
+          </ChainsPreview>
         </MoneyPreview>
       </AuthPreview>
     </SessionPreview>

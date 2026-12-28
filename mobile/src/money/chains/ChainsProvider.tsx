@@ -22,10 +22,13 @@ import { AppState } from 'react-native';
 import { useAuth } from '@/auth/Auth';
 import type { Move } from '@/data/mock';
 import { MONEY_LIVE } from '@/data/mode';
+import { notifyArrived } from '@/notify';
+import { useSession } from '@/session';
 
 import { useMoney } from '../MoneyProvider';
 import type { SentTo } from '../payees';
 import { usdPrices } from '../prices';
+import { arrivals, arrivalsKey, openSeen, paidIn, sealSeen } from './arrivals';
 import { CHAIN_ASSETS, CHAIN_NETWORK, OPEN_CHAINS, type ChainNetwork } from './assets';
 import { keptCodes, keptSeeds, noCodes, type SentSeed } from './codes';
 import { onPageLost } from './host';
@@ -72,6 +75,12 @@ export type Chains = {
   accounts: ChainAccount[];
   /** How many accounts this phone keeps, read yet or not (accounts lists only the ones read). */
   known: number;
+  /** Chains whose balance isn't in the total yet: an account there is still being read for the first time. */
+  unread: readonly ChainKey[];
+  /** Chains whose last read failed. `counted`: the balance it showed before is still in the total. */
+  failed: readonly { chain: ChainKey; counted: boolean }[];
+  /** This phone's accounts are known and each has been read, so nothing held is still missing from the total. */
+  settled: boolean;
   /** Every private balance above zero, with its dollar value (null while its price can't be read). */
   holdings: ChainHolding[];
   /** Opens the private account a typed backup code is for and keeps the code on this phone. Resolves to its address. */
@@ -101,12 +110,14 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
+const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
 /** A payment that couldn't be accepted by itself is tried again after this. */
 const ACCEPT_AGAIN_MS = 5 * 60_000;
+/** After something done here, what lands in that account is what was just done (a link claimed), not news. */
+const QUIET_MS = 90_000;
 
 type Clocked = 'solana' | 'starknet';
 /** Each network's block clock: where the points this phone saw are kept, and how one more is added. */
@@ -135,6 +146,7 @@ function units(v: string | undefined): bigint {
 export function ChainsProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
   const money = useMoney();
+  const { prefs } = useSession();
   const owner = MONEY_LIVE && auth.signedIn === true && auth.address ? auth.address.toLowerCase() : null;
   const [kept, setKept] = useState<({ owner: string } & Kept) | null>(null);
   const [accounts, setAccounts] = useState<ChainAccount[]>([]);
@@ -281,39 +293,42 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       setStatus('reading');
       const run = (async () => {
         const ids = list.flatMap((s) => CHAIN_ASSETS[s.chain].map((a) => a.coingecko).filter((x): x is string => !!x));
-        const priced = usdPrices(ids).catch(() => ({}) as Record<string, number>);
+        // A price that can't be read this time stays what it was.
+        const priced = usdPrices(ids)
+          .catch(() => ({}) as Record<string, number>)
+          .then((got) => {
+            if (current.current === who) setPrices((was) => ({ ...was, ...got }));
+          });
         const tip = list.some((s) => s.chain === 'solana') ? solanaSlotNow() : Promise.resolve(null);
         const starkTip = list.some((s) => s.chain === 'starknet') ? starknetBlockNow() : Promise.resolve(null);
-        const out: ChainAccount[] = [];
-        for (const s of list) {
-          try {
-            out.push(await readOne(s));
-          } catch (e) {
-            const prev = opened.current.get(s.id);
-            out.push({ chain: s.chain, id: s.id, address: prev ?? '', source: s.source, balances: {}, readAt: Date.now(), error: e instanceof Error ? e.message : String(e) });
-          }
-          if (current.current !== who) return;
-        }
-        const p = await priced;
+        const at = new Map(list.map((s, i) => [s.id, i]));
+        // Each account shows as soon as it is read. One that failed keeps the balance it last showed, marked with
+        // the error; one whose history couldn't be read keeps the history it showed.
+        const place = (a: ChainAccount) =>
+          setAccounts((before) => {
+            const was = before.find((b) => b.id === a.id);
+            const next = a.error
+              ? { ...(was ?? a), error: a.error }
+              : { ...a, history: a.history ?? was?.history, starknetHistory: a.starknetHistory ?? was?.starknetHistory, stellarHistory: a.stellarHistory ?? was?.stellarHistory };
+            return [...before.filter((b) => b.id !== a.id), next].sort((x, y) => (at.get(x.id) ?? list.length) - (at.get(y.id) ?? list.length));
+          });
+        // The chains side by side, so a slow one never holds up another; the accounts on one chain in turn.
+        await Promise.all(
+          [...new Set(list.map((s) => s.chain))].map(async (chain) => {
+            for (const s of list.filter((x) => x.chain === chain)) {
+              const got = await readOne(s).catch((e): ChainAccount => ({ chain, id: s.id, address: opened.current.get(s.id) ?? '', source: s.source, balances: {}, readAt: Date.now(), error: e instanceof Error ? e.message : String(e) }));
+              if (current.current !== who) return;
+              place(got);
+            }
+          }),
+        );
+        await priced;
         const point = await tip;
         const starkPoint = await starkTip;
         if (current.current !== who) return;
         lastRead.current = Date.now();
-        setPrices(p);
         if (point) tick('solana', point);
         if (starkPoint) tick('starknet', starkPoint);
-        // An account that failed this time keeps the balance it last showed, marked with the error;
-        // one whose history couldn't be read keeps the history it showed.
-        setAccounts((before) =>
-          out.map((a) => {
-            const was = before.find((b) => b.id === a.id);
-            if (a.error) return { ...(was ?? a), error: a.error };
-            if (a.chain === 'solana' && a.history === undefined && was?.history) return { ...a, history: was.history };
-            if (a.chain === 'starknet' && a.starknetHistory === undefined && was?.starknetHistory) return { ...a, starknetHistory: was.starknetHistory };
-            if (a.chain === 'stellar' && a.stellarHistory === undefined && was?.stellarHistory) return { ...a, stellarHistory: was.stellarHistory };
-            return a;
-          }),
-        );
         setStatus('ready');
       })().finally(() => {
         reading.current = null;
@@ -471,6 +486,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const moving = useRef(0); // payments and cash outs under way
+  const quiet = useRef(new Map<string, number>()); // id -> until when what lands there is our own doing
   const act = useCallback(
     async <T,>(id: string, run: () => Promise<T>, reread = true): Promise<T> => {
       const s = sourcesRef.current.find((x) => x.id === id);
@@ -485,6 +501,7 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
       } finally {
         if (reread) {
           moving.current--;
+          quiet.current.set(id, Date.now() + QUIET_MS);
           void readAll(true);
         }
       }
@@ -568,8 +585,42 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
         moves.push(...stellarHistoryMoves(a.id, a.stellarHistory, records[a.id] ?? []));
       }
     }
-    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
-  }, [owner, sig, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, accept, accepting, readAll]);
+    const read = new Set(shown.map((a) => a.id));
+    const unread = [...new Set(sources.filter((s) => !read.has(s.id)).map((s) => s.chain))];
+    // With two accounts on a chain, one that was never read is what the total lacks.
+    const failed = [...new Set(shown.filter((a) => a.error).map((a) => a.chain))].map((chain) => ({ chain, counted: shown.every((a) => a.chain !== chain || !a.error || Object.keys(a.balances).length > 0) }));
+    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
+  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, accept, accepting, readAll]);
+
+  // A payment that came in since the last look: the same quiet heads-up a vault's gets, never how much or from whom.
+  const { moves } = value;
+  const notifyOn = prefs.notify;
+  const looking = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    const who = owner;
+    if (!who) return;
+    // What this phone did itself is known by its records, so they come first.
+    const here = accounts.filter((a) => !a.error && records[a.id] && (a.history ?? a.starknetHistory ?? a.stellarHistory));
+    if (!here.length) return;
+    looking.current = looking.current
+      .then(async () => {
+        let fresh = 0;
+        for (const a of here) {
+          const s = sourcesRef.current.find((x) => x.id === a.id);
+          if (current.current !== who || !s) return;
+          const key = keyOf(s);
+          const slot = arrivalsKey(who, a.id);
+          const seen = openSeen(key, a.id, await AsyncStorage.getItem(slot));
+          const got = arrivals(seen, paidIn(a.id, moves));
+          if (seen && !got.fresh) continue;
+          if (current.current !== who) return;
+          await AsyncStorage.setItem(slot, sealSeen(key, a.id, got.keep));
+          if (Date.now() > (quiet.current.get(a.id) ?? 0)) fresh += got.fresh;
+        }
+        if (fresh && notifyOn && current.current === who) await notifyArrived();
+      })
+      .catch(() => {});
+  }, [owner, accounts, records, moves, notifyOn, keyOf]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

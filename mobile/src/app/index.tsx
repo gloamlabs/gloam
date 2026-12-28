@@ -46,7 +46,7 @@ import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { ChainSendFlow, type ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
-import { CHAIN_ASSETS, chainNamed } from '@/money/chains/assets';
+import { CHAIN_ASSETS, CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
 import { useBringing } from '@/money/chains/BringInProvider';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
@@ -181,13 +181,20 @@ export default function Home({ start = null }: { start?: Open }) {
   // No backup on this account: someone new (or a web wallet not added here yet), or a wallet that moved to gloam.trade.
   const label = missing ? (money.moved ? 'On gloam.trade' : 'Not set up yet') : stale ? 'Balance unavailable' : 'Loading balance…';
   const canUse = available && !stale;
+  // Solana and Starknet are read on their own. Until they are, the total says what it lacks, and never a zero that isn't one.
+  const onView = (c: Parameters<typeof chainList>[0][number]) => net === ALL || CHAIN_NETWORK[c] === net;
+  const reading = MONEY_LIVE && available ? chains.unread.filter(onView) : [];
+  const unreadable = MONEY_LIVE && available ? chains.failed.filter((f) => onView(f.chain)) : [];
+  const nothingSure = shown < 0.005 && (reading.length > 0 || unreadable.some((f) => !f.counted));
+  const total = available && !nothingSure ? shown : null;
+  const notYet = reading.length ? 'Loading' : 'Unavailable';
   const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
   // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
   // (joined, or its backup opened) or none yet (Home offers Add this phone), it stops being picked.
   const native = MONEY_LIVE && (!!money.joined || money.status === 'ready' || money.status === 'nobackup');
   const canAddPhone = canUse && money.backupKey === 'signature' && !money.joined;
   // Nothing here yet: Home leads with the ways money comes in, not with an empty chart and empty tiles.
-  const firstDay = canUse && shown < 0.005 && settled.length === 0 && inflight.length === 0;
+  const firstDay = canUse && chains.settled && !nothingSure && shown < 0.005 && settled.length === 0 && inflight.length === 0;
   const unpick = phone?.selected && native ? phone.choose : null;
   useEffect(() => {
     if (unpick) unpick(false);
@@ -240,18 +247,18 @@ export default function Home({ start = null }: { start?: Open }) {
 
         <View style={{ marginTop: 18 }}>
           <BalanceHero
-            title={chosen ? `Private balance on ${net}` : 'Private balance'}
-            value={available ? shown : null}
+            title={`${chosen ? `Private balance on ${net}` : 'Private balance'}${reading.length && total !== null ? ` · ${chainList(reading)} loading` : ''}`}
+            value={total}
             sealed={sealed}
             heights={heights}
             height={hero}
             onSeal={session.setHidden}
             instead={
-              pending ? (
+              pending || reading.length ? (
                 <Skeleton width={196} height={48} radius={14} />
               ) : (
                 <T size={28} weight="medium" tight>
-                  {label}
+                  {available ? 'Balance unavailable' : label}
                 </T>
               )
             }
@@ -289,6 +296,14 @@ export default function Home({ start = null }: { start?: Open }) {
         {/* What needs you, before what you have. */}
         <View style={{ gap: 10, marginTop: 10 }}>
           {stale ? <Notice title={available ? 'Showing the last balance' : 'Couldn’t refresh'} sub="Tap to try again" onPress={money.refresh} announce /> : null}
+          {unreadable.length ? (
+            <Notice
+              title={`${chainList(unreadable.map((f) => f.chain))} didn’t load`}
+              sub={unreadable.every((f) => f.counted) ? 'Showing the last balance. Tap to try again' : 'Not in this total. Tap to try again'}
+              onPress={chains.refresh}
+              announce
+            />
+          ) : null}
           {waitingOn && waitingAsset ? (
             <Notice
               title={`${sealed ? 'Some' : unitsText(waitingOn.waiting?.[waitingAsset.id] ?? 0n, waitingAsset.decimals, waitingAsset.stable)} ${waitingAsset.symbol} isn’t private yet`}
@@ -374,9 +389,9 @@ export default function Home({ start = null }: { start?: Open }) {
         ) : null}
         {available && !firstDay ? (
           <Tiles stack={stack}>
-            <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" usd={cash.usd} sealed={sealed} hint="Shows where it sits" onPress={() => look('cash')} />
+            <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" {...(nothingSure ? { value: notYet } : { usd: cash.usd, sealed })} hint="Shows where it sits" onPress={() => look('cash')} />
             <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate.says}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
-            <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" usd={coins.usd} sealed={sealed} hint="Shows the coins you hold" onPress={() => look('invest')} />
+            <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" {...(nothingSure ? { value: notYet } : { usd: coins.usd, sealed })} hint="Shows the coins you hold" onPress={() => look('invest')} />
             <Tile picture={<Faces />} label="Payroll" value={payday} hint="Opens your team" onPress={() => setOpen('payroll')} />
           </Tiles>
         ) : null}
@@ -387,7 +402,7 @@ export default function Home({ start = null }: { start?: Open }) {
         ) : null}
       </Animated.ScrollView>
       {pullRefresh.indicator}
-      <HomeHeader y={pullRefresh.y} value={canUse ? shown : null} sealed={sealed} onTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} />
+      <HomeHeader y={pullRefresh.y} value={canUse ? total : null} sealed={sealed} onTop={() => scrollRef.current?.scrollTo({ y: 0, animated: true })} />
       </View>
 
       {open === 'send' || open === 'cashout' ? (
