@@ -204,16 +204,6 @@ export function weekLines(week: readonly number[], n: number, tall: number): num
   return picked.map((v) => tall * (hi > lo ? 0.28 + 0.72 * ((v - lo) / (hi - lo)) : 0.6));
 }
 
-/** Every held coin's week, added up at what is held now. Null when one of them has no prices. */
-export function heldWeek(held: readonly { symbol: string; usd: number }[], list: readonly Market[]): number[] | null {
-  const parts = held.map((h) => {
-    const m = list.find((x) => x.symbol === h.symbol);
-    return m && m.week.length > 1 ? m.week.map((v) => (h.usd / m.usd) * v) : null;
-  });
-  if (!parts.length || parts.some((x) => !x)) return null;
-  const n = Math.min(...parts.map((x) => x!.length));
-  return Array.from({ length: n }, (_, i) => parts.reduce((t, x) => t + x![x!.length - n + i]!, 0));
-}
 /** Each of `n` lines against the one before it: 1 rose, -1 fell. */
 export function ways(week: readonly number[], n: number): number[] {
   const picked = spread(week, n);

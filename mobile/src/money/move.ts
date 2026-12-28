@@ -18,8 +18,9 @@
  * Sending only with MONEY_SEND_LIVE on, like every spend: off, each move is
  * proved on the phone and stops there ('checked'), with nothing saved or sent.
  */
-import { formatUnits, type Address, type Hex, type PublicClient } from 'viem';
+import { type Address, type Hex, type PublicClient } from 'viem';
 
+import { ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { spendable } from './balance';
@@ -130,7 +131,7 @@ async function newVaultLimit(client: PublicClient, net: MoneyNetwork, asset: Add
   const [per, total] = limit as readonly [bigint, bigint];
   const max = (1n << 128n) - 1n;
   const sym = [...net.stables, ...net.priced].find((t) => same(t.address, asset));
-  const show = (v: bigint) => (sym ? `${Number(formatUnits(v, sym.decimals)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${sym.symbol}` : v.toString());
+  const show = (v: bigint) => (sym ? `${ofCoin(v, sym.decimals, sym.symbol)} ${sym.symbol}` : v.toString());
   if (total === 0n) return `The new vault doesn't take ${sym?.symbol ?? 'this coin'} right now. You can still cash it out from the old vault.`;
   if (per !== max && amount > per) return `One move into the new vault can be up to ${show(per)}. Cash out the rest from the old vault, or wait for the limit to rise.`;
   if (total !== max && deposited !== null) {

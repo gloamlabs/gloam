@@ -55,8 +55,9 @@ export async function balanceTrack(
         const from = when(taken);
         const to = spent === null ? null : when(spent);
         if (from === null || (spent !== null && to === null)) throw new Error('No time for a block');
-        track.push({ at: from, usd: value.usd, network: net.name });
-        if (to !== null) track.push({ at: to, usd: -value.usd, network: net.name });
+        const { symbol, units } = value;
+        track.push({ at: from, usd: value.usd, network: net.name, symbol, units });
+        if (to !== null) track.push({ at: to, usd: -value.usd, network: net.name, symbol, units: -units });
       });
     }),
   );

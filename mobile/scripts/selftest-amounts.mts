@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 
-const { coins, commas, cut, ofCoin, two } = await import('../src/data/amounts');
+const { coins, commas, cut, exact, ofCoin, two } = await import('../src/data/amounts');
 
 let passed = 0;
 const ok = (what: string) => {
@@ -34,5 +34,8 @@ ok("a coin's amount is written out in full");
 
 assert.deepEqual([ofCoin(15_840_700_000_000_000n, 18, 'ETH'), ofCoin(1_234_567_891n, 6, 'USDC'), ofCoin(261_185_883_687_240_891_072n, 18, 'GLOAM'), ofCoin(12_345n * W, 18, 'GLOAM'), ofCoin(1n, 18, 'ETH'), ofCoin(0n, 18, 'ETH')], ['0.01584', '1,234.56', '261.1', '12,345', '0.000000000000000001', '0']);
 ok('cash to the cent, any other coin to four figures, so 0.0158 ETH never reads 0.01');
+
+assert.deepEqual([exact(15_837_400_000_000_000n, 18, 'ETH'), exact(1_234_500_000n, 6, 'USDC'), exact(100n, 18, 'ETH'), exact(W, 18, 'GLOAM')], ['0.015837', '1,234.5', '0.0000000000000001', '1']);
+ok('what is about to be sent is written as typed');
 
 console.log(`${passed} passed`);

@@ -19,7 +19,7 @@ import { ProofReady } from '@/components/ProofReady';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
-import { two } from '@/data/amounts';
+import { ofCoin } from '@/data/amounts';
 import { networkNamed } from '@/data/networks';
 import { useMoney } from '@/money/MoneyProvider';
 import type { FundsProofOut } from '@/money/proofs';
@@ -159,7 +159,7 @@ export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
           </View>
         </View>
         <T size={13} tone="soft">
-          {hidden ? `On ${pot.net.name}` : `Up to ${two(pot.totalWei, pot.token.decimals)} ${pot.token.symbol} on ${pot.net.name}`}
+          {hidden ? `On ${pot.net.name}` : `Up to ${ofCoin(pot.totalWei, pot.token.decimals, pot.token.symbol)} ${pot.token.symbol} on ${pot.net.name}`}
         </T>
         <View style={{ height: 56, borderRadius: 18, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16 }}>
           <FreeInput

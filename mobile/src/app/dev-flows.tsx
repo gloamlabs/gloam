@@ -52,7 +52,9 @@ import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
 import { NOT_IN, NO_ROOM } from '@/money/history';
+import type { Trade } from '@/money/portfolio';
 import { useMarkets } from '@/money/useMarkets';
+import type { TrackPoint } from '@/data/balanceLine';
 import { MaybeSent } from '@/money/landing';
 import { crossChainDestination } from '@/money/crossChain';
 import { LiveBackupTray } from '@/flows/LiveBackupTray';
@@ -78,7 +80,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -148,6 +150,7 @@ function fakeBridge(): BridgeApi {
 }
 
 const NOW = Date.now();
+const DAY_MS = 86_400_000;
 const WAITING_ORDER = { requestId: 'a', depositAddress: '0x00000000000000000000000000000000DeadBeef', from: 'Robinhood Chain', symbol: 'USDG', amount: '200', land: 'Base', landChainId: 8453, landToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', receiveSymbol: 'USDC', at: NOW - 86_000_000 };
 const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
 const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
@@ -514,6 +517,11 @@ export default function DevFlows() {
     { key: 'coin', label: 'Invest: a coin’s own page' },
     { key: 'coin-shut', label: 'Invest: one that can’t be bought here' },
     { key: 'buy', label: 'Invest: buy a coin' },
+    { key: 'invest', label: 'Invest: three coins, one bought here' },
+    { key: 'invest-one', label: 'Invest: one coin that came in another way' },
+    { key: 'going', label: 'Invest: how it’s going' },
+    { key: 'going-new', label: 'Invest: how it’s going, nothing bought yet' },
+    { key: 'coin-held', label: 'Invest: a coin you bought' },
     { key: 'buy-none', label: 'Invest: buy with no cash there' },
     { key: 'sell', label: 'Invest: sell a coin' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
@@ -653,6 +661,7 @@ export default function DevFlows() {
       {PAYROLL_LOOKS.some((l) => l.key === open) ? <PayrollPreview key={open} look={open as PayrollLook} onClose={close} /> : null}
       {open === 'earn-on' ? <EarnRunning value={1557.9} made={31.18} rate="3.6" onTakeOut={() => setOpen('earn-out')} onAdd={() => {}} onClose={close} /> : null}
       {open === 'earn-out' ? <EarnTakingOut total={1500} back={600} onClose={close} /> : null}
+      {open === 'invest' || open === 'invest-one' || open === 'going' || open === 'going-new' || open === 'coin-held' ? <InvestSample key={open} look={open} onClose={() => setOpen(null)} /> : null}
       {open === 'coin' || open === 'coin-shut' || open === 'buy' || open === 'buy-none' || open === 'sell' ? (
         <InvestPage key={open} coin={open === 'coin-shut' ? 'ZEC' : open === 'buy-none' ? 'ETH' : 'GLOAM'} side={open === 'buy' || open === 'buy-none' ? 'buy' : open === 'sell' ? 'sell' : undefined} sealed={false} onSeal={() => {}} onSend={() => {}} onAdd={close} onClose={() => setOpen(null)} />
       ) : null}
@@ -725,6 +734,31 @@ function SnapshotSample({ onClose }: { onClose: () => void }) {
         <SavedHome onClose={onClose} />
       </ActivityPreview>
     </AuthPreview>
+  );
+}
+
+/** Coins held, some bought here: made-up amounts at today's real prices. */
+function InvestSample({ look, onClose }: { look: 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held'; onClose: () => void }) {
+  const markets = useMarkets();
+  const priceOf = (s: string) => markets?.find((m) => m.symbol === s)?.usd ?? 0;
+  const one = look === 'invest-one' || look === 'going-new';
+  const track: TrackPoint[] = [
+    { at: NOW - 60 * DAY_MS, units: 0.3, symbol: 'ETH', network: 'Base' },
+    ...(one ? [] : [{ at: NOW - 12 * DAY_MS, units: 0.1, symbol: 'ETH', network: 'Base' }, { at: NOW - 3 * DAY_MS, units: 0.05, symbol: 'ETH', network: 'Base' }, { at: NOW - 5 * DAY_MS, units: 900, symbol: 'GLOAM', network: 'Robinhood Chain' }, { at: NOW - 2 * DAY_MS, units: -300, symbol: 'GLOAM', network: 'Robinhood Chain' }]),
+  ].map((p) => ({ ...p, usd: p.units * priceOf(p.symbol) }));
+  const had = (s: string) => track.reduce((t, p) => (p.symbol === s ? t + p.units! : t), 0);
+  const holding = (symbol: string, network: string, units: number) => ({ symbol, network, units, usd: units * priceOf(symbol), vault: 'new' as const });
+  const trades: Trade[] = one ? [] : [
+    { at: NOW - 12 * DAY_MS, symbol: 'ETH', network: 'Base', units: 0.1, usd: 180 },
+    { at: NOW - 5 * DAY_MS, symbol: 'GLOAM', network: 'Robinhood Chain', units: 900, usd: 250 },
+    { at: NOW - 3 * DAY_MS, symbol: 'ETH', network: 'Base', units: 0.05, usd: 78 },
+    { at: NOW - 2 * DAY_MS, symbol: 'GLOAM', network: 'Robinhood Chain', units: -300, usd: 101 },
+  ];
+  if (!markets?.length) return null;
+  return (
+    <MoneyPreview value={{ status: 'ready', holdings: [holding('ETH', 'Base', had('ETH')), ...(one ? [] : [holding('GLOAM', 'Robinhood Chain', had('GLOAM')), holding('HYPE', 'Elysium', 0.4)])] as never, track, trades }}>
+      <InvestPage going={look === 'going' || look === 'going-new'} coin={look === 'coin-held' ? 'ETH' : undefined} sealed={false} onSeal={() => {}} onSend={() => {}} onAdd={onClose} onClose={onClose} />
+    </MoneyPreview>
   );
 }
 

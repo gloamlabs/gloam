@@ -13,7 +13,7 @@ export const LINES = 36;
 export type Span = 'month' | 'year' | 'all';
 
 /** One change to the balance in the vaults (money/balanceTrack), in dollars: up when a note came in, down when it was spent. */
-export type TrackPoint = { at: number; usd: number; network: string };
+export type TrackPoint = { at: number; usd: number; network: string; /** Which coin, and how much of it, with the same sign: for Invest (money/portfolio). */ symbol?: string; units?: number };
 
 const DAY = 86_400_000;
 /** Payments that add up to within this much of the balance add up: fees and rounding. */

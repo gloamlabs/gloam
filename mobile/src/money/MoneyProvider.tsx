@@ -112,6 +112,7 @@ import { phoneNotesNow } from './vault/lostKey';
 import { asyncStorage, combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 import { balanceTrack } from './balanceTrack';
+import { tradesOf, type Trade } from './portfolio';
 import { warmVaults } from './vaultState';
 
 /** Whether a vault holds a note (for payments found on the payment boards). */
@@ -133,6 +134,8 @@ export type Money = {
   track: TrackPoint[] | null;
   /** The Gloam wallet's public address: where a deposit from a wallet or exchange goes first. */
   depositAddress: string | null;
+  /** Coins bought and sold here, for Invest (./portfolio), oldest first. */
+  trades?: Trade[];
   /** When the web last saved the backup (ms). */
   savedAt: number | null;
   /**
@@ -586,7 +589,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') }, backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, trades: tradesOf(mine), backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') }, backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
         // How the balance got here, for the chart: after it, never in its way. A pass that can't tell keeps the last one.
         void balanceTrack(all, prices).then((t) => live() && setTrack(t), () => undefined);
         // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.

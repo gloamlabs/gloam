@@ -308,7 +308,7 @@ export default function Home({ start = null }: { start?: Open }) {
           ) : null}
           {canUse && oldVault > 0 ? (
             // Money from before the post-quantum move: counted above, listed apart in the balance, moved here once.
-            <Notice title={sealed ? 'Some of your balance is in the old vault' : `$${oldVault.toLocaleString('en-US', { maximumFractionDigits: 2 })} is in the old vault`} sub="Move it once to keep using it" onPress={() => setOpen('move')} />
+            <Notice title={sealed ? 'Some of your balance is in the old vault' : `$${usd(oldVault).whole}.${usd(oldVault).cents} is in the old vault`} sub="Move it once to keep using it" onPress={() => setOpen('move')} />
           ) : null}
           {!session.backedUp && !auth.live && !(canUse && oldVault > 0) ? <Notice title="Back up your wallet" sub="Takes a few seconds" onPress={() => setOpen('backup')} /> : null}
         </View>

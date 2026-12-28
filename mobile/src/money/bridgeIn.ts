@@ -13,6 +13,7 @@
  * the coin and chain it comes from, the Gloam wallet it lands in, and a refund
  * address on the chain it comes from (the Gloam wallet itself on an EVM chain).
  */
+import { commas } from '@/data/amounts';
 import { isAddress } from 'viem';
 
 import { STABLES_ONLY } from '@/data/flags';
@@ -263,7 +264,7 @@ export const withBridge = (list: readonly OpenBridge[], o: OpenBridge, now = Dat
  */
 export function bridgeRow(o: OpenBridge, stage: BridgeStage | null): { title: string; sub: string } | null {
   if (o.dropped && (stage === null || stage === 'waiting')) return null;
-  const what = `${o.amount} ${o.symbol}`;
+  const what = `${commas(o.amount)} ${o.symbol}`;
   if (stage === 'waiting') return { title: `Waiting for ${what}`, sub: `Nothing has arrived from ${o.from} yet` };
   if (stage === 'moving') return { title: `On its way from ${o.from}`, sub: `${what}, to ${o.land}` };
   if (stage === 'done') return { title: "It's here", sub: `${what} from ${o.from}, in your Gloam wallet` };

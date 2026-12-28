@@ -53,7 +53,7 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
-import { commas, two } from '@/data/amounts';
+import { commas, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
@@ -393,7 +393,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
       const i = pots.findIndex((x) => x.net.chainId === info.net.chainId && x.token.address.toLowerCase() === info.token.address.toLowerCase());
       if (i < 0) throw new Error(`This request is for ${info.token.symbol} on ${info.net.name}, and you have no private ${info.token.symbol} there.`);
       if (info.amountWei !== null && info.amountWei > (MULTI_SEND ? (pots[i].multiWei ?? pots[i].largestWei) : pots[i].largestWei)) {
-        throw new Error(`This request asks for ${two(info.amountWei, info.token.decimals)} ${info.token.symbol}, more than one send can take from your ${info.net.name} balance.`);
+        throw new Error(`This request asks for ${ofCoin(info.amountWei, info.token.decimals, info.token.symbol)} ${info.token.symbol}, more than one send can take from your ${info.net.name} balance.`);
       }
       setAt(i);
       // The exact amount asked for; the screens still show it cut to two decimals.
@@ -475,7 +475,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     const most = typedOf(limit, pot.token.decimals, places);
     // Private payments use at most five notes; links and cash outs use one.
     const atMost = amount > 0n && amount === parseUnits(most, pot.token.decimals) && limit < pot.totalWei;
-    const overText = amount > pot.totalWei ? 'More than your balance' : `Up to ${two(limit, pot.token.decimals)} in one ${mode === 'send' ? 'send' : 'cash out'}`;
+    const overText = amount > pot.totalWei ? 'More than your balance' : `Up to ${ofCoin(limit, pot.token.decimals, pot.token.symbol)} in one ${mode === 'send' ? 'send' : 'cash out'}`;
     const enough = amount > 0n && !over;
     const chosen = asLink ? 'link' : raw ? 'someone' : null;
     const go = () => {
@@ -541,7 +541,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               first
               picture={<CoinOn logo={logo} badge={networkNamed(pot.net.name).logo} />}
               title={sym}
-              sub={hidden ? `On ${where(pot.net)}` : `${two(pot.totalWei, pot.token.decimals)} on ${where(pot.net)}`}
+              sub={hidden ? `On ${where(pot.net)}` : `${ofCoin(pot.totalWei, pot.token.decimals, pot.token.symbol)} on ${where(pot.net)}`}
               spoken={`From ${sym} on ${where(pot.net)}`}
               onPress={pots.length > 1 ? () => setStep('from') : undefined}
             />
@@ -586,7 +586,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               badge={networkNamed(x.net.name).logo}
               name={x.token.symbol}
               sub={`On ${where(x.net)}`}
-              spoken={hidden ? 'Hidden' : two(x.totalWei, x.token.decimals)}
+              spoken={hidden ? 'Hidden' : ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}
               on={i === at}
               onPress={() => {
                 setAt(i);
@@ -595,7 +595,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               right={
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <T size={15} weight="medium">
-                    {hidden ? '••••' : `${x.stable ? '$' : ''}${two(x.totalWei, x.token.decimals)}`}
+                    {hidden ? '••••' : `${x.stable ? '$' : ''}${ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}`}
                   </T>
                   {i === at ? <Icon name="check" size={18} color={p.text} /> : null}
                 </View>
@@ -607,7 +607,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     );
   }
 
-  const shown = `${pot.stable ? '$' : ''}${two(amount, pot.token.decimals)}${pot.stable ? '' : ` ${sym}`}`;
+  const shown = `${pot.stable ? '$' : ''}${exact(amount, pot.token.decimals, sym)}${pot.stable ? '' : ` ${sym}`}`;
   // A link is one private balance, so it can carry less than a send that draws on several.
   const linkOver = mode === 'send' && amount > pot.largestWei;
 
@@ -828,7 +828,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
                     Send as a link
                   </T>
                   <T size={13} tone="soft">
-                    {linkOver ? `One link can carry up to ${pot.stable ? '$' : ''}${two(pot.largestWei, pot.token.decimals)}${pot.stable ? '' : ` ${sym}`}` : 'They don’t need Gloam yet'}
+                    {linkOver ? `One link can carry up to ${pot.stable ? '$' : ''}${ofCoin(pot.largestWei, pot.token.decimals, pot.token.symbol)}${pot.stable ? '' : ` ${sym}`}` : 'They don’t need Gloam yet'}
                   </T>
                 </View>
                 {asLink ? <Icon name="check" size={18} color={p.text} /> : null}
@@ -873,12 +873,12 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     const instead = tied?.insteadWei ?? null;
     const rows: [string, string][] = [];
     if (payNote) rows.push(['For', payNote]);
-    if (cash) rows.push(['Fee', `${two(cash.fee.fee, pot.token.decimals)} ${sym} (${feePercent(cash.fee.bps)})`]);
+    if (cash) rows.push(['Fee', `${ofCoin(cash.fee.fee, pot.token.decimals, pot.token.symbol)} ${sym} (${feePercent(cash.fee.bps)})`]);
     else if (!cashing) rows.push(['Fee', 'Free']);
     else if (cashBps?.pool === pot.net.pool) rows.push(['Fee', cashBps.bps > 0 ? feePercent(cashBps.bps) : 'No fee']);
     if (order) rows.push(['Network fee', `About $${order.feeUsd.toFixed(2)}`]);
-    if (order) rows.push(['They get', `About ${two(BigInt(order.receive.amountRaw), order.destination.decimals)} ${order.destination.symbol}`]);
-    else if (cash) rows.push(['They get', `${two(cash.fee.receives, pot.token.decimals)} ${sym}`]);
+    if (order) rows.push(['They get', `About ${ofCoin(BigInt(order.receive.amountRaw), order.destination.decimals, order.destination.symbol)} ${order.destination.symbol}`]);
+    else if (cash) rows.push(['They get', `${ofCoin(cash.fee.receives, pot.token.decimals, pot.token.symbol)} ${sym}`]);
     return (
       <Tray
         page
@@ -955,7 +955,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               hitSlop={6}
               // Only once this amount's proof is back: a new amount starts its own.
               disabled={step !== 'review'}
-              accessibilityLabel={`Cash out ${two(instead, pot.token.decimals)} ${sym} instead`}
+              accessibilityLabel={`Cash out ${ofCoin(instead, pot.token.decimals, pot.token.symbol)} ${sym} instead`}
               onPress={() => {
                 setProblem(null);
                 setTyped(formatUnits(instead, pot.token.decimals));
@@ -963,7 +963,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               }}
               style={{ alignSelf: 'flex-start', height: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center', backgroundColor: p.surface, marginTop: 12, opacity: step === 'review' ? 1 : 0.5 }}>
               <T size={14} weight="medium">
-                {`Use ${pot.stable ? '$' : ''}${two(instead, pot.token.decimals)} instead`}
+                {`Use ${pot.stable ? '$' : ''}${ofCoin(instead, pot.token.decimals, pot.token.symbol)} instead`}
               </T>
             </Press>
           ) : null}
@@ -993,7 +993,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             ) : null}
             {order ? (
               <T size={13} tone="soft" style={{ marginTop: 6 }}>
-                {`At least ${two(BigInt(order.receive.minimumRaw), order.destination.decimals)} ${order.destination.symbol} arrives. If it can't land, the ${sym} comes back to your wallet, publicly.`}
+                {`At least ${ofCoin(BigInt(order.receive.minimumRaw), order.destination.decimals, order.destination.symbol)} ${order.destination.symbol} arrives. If it can't land, the ${sym} comes back to your wallet, publicly.`}
               </T>
             ) : null}
           </View>

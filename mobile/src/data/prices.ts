@@ -25,6 +25,12 @@ export type Way = 'up' | 'down' | 'soft';
 export const wayOf = (d: number | null): Way => (d === null || Math.abs(d) < 0.0005 ? 'soft' : d > 0 ? 'up' : 'down');
 /** Always with its sign, so the colour is never the only thing that says it. */
 export const moved = (d: number | null): string => (d === null ? '' : wayOf(d) === 'soft' ? '0.0%' : `${d < 0 ? '−' : '+'}${Math.abs(d * 100).toFixed(1)}%`);
+/** An amount gained or lost, always with its sign: +$4.10, −$0.52. */
+export function signed(v: number): string {
+  const { whole, cents } = usd(Math.abs(v));
+  return `${v <= -0.005 ? '−' : v >= 0.005 ? '+' : ''}$${whole}.${cents}`;
+}
+
 /** What `d` came to in dollars, for a price that is `now`: to as many places as the price itself. */
 export function movedBy(now: number, d: number): string {
   const by = Math.abs(now - now / (1 + d));

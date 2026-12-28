@@ -31,7 +31,7 @@ import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import type { ClaimShown } from '@/data/claimCopy';
-import { two } from '@/data/amounts';
+import { ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { claimLinkIn } from '@/money/chains/claimLinks';
@@ -288,7 +288,7 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
   }
 
   const sym = link?.token?.symbol;
-  const amountText = !link ? '' : link.token ? `${two(link.amountWei, link.token.decimals)} ${sym}` : 'A payment';
+  const amountText = !link ? '' : link.token ? `${ofCoin(link.amountWei, link.token.decimals, link.token.symbol)} ${sym}` : 'A payment';
   const shown: ClaimShown = state ?? 'checking';
   const header = (
     <ClaimHead

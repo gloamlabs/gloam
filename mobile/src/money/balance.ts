@@ -73,13 +73,13 @@ export async function pricesFor(_notes?: BackupNote[]): Promise<Record<string, n
 }
 
 /** Dollars for an amount of a token: $1 a unit for stablecoins, the market price otherwise, null with no price. */
-export function usdOf(net: MoneyNetwork, asset: string, amountWei: bigint, prices: Record<string, number>): { usd: number; symbol: string } | null {
+export function usdOf(net: MoneyNetwork, asset: string, amountWei: bigint, prices: Record<string, number>): { usd: number; symbol: string; units: number } | null {
   const t = tokenOf(net, asset);
   if (!t) return null;
   const units = Number(formatUnits(amountWei, t.token.decimals));
-  if (t.coingecko === null) return { usd: units, symbol: t.token.symbol };
+  if (t.coingecko === null) return { usd: units, symbol: t.token.symbol, units };
   const price = prices[t.coingecko];
-  return price === undefined ? null : { usd: units * price, symbol: t.token.symbol };
+  return price === undefined ? null : { usd: units * price, symbol: t.token.symbol, units };
 }
 
 /**

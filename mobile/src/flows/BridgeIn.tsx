@@ -331,7 +331,7 @@ export function BridgeInFlow({
   }
 
   if (step === 'address' && quote) {
-    const sendShown = `${quote.send.amount} ${quote.send.symbol}`;
+    const sendShown = `${commas(quote.send.amount)} ${quote.send.symbol}`;
     const fee = quote.feeUsd + (quote.appFee?.usd ?? 0);
     return (
       <Tray page title="Send it here" stepKey="bridge-address" onClose={onClose} footer={<Button label="I've sent it" large onPress={() => setStep('tracking')} />}>
@@ -443,7 +443,7 @@ function Tracking({
       </Tray>
     );
   }
-  const what = `${order.amount} ${order.symbol}`;
+  const what = `${commas(order.amount)} ${order.symbol}`;
   if (letGo === 'done') {
     return <FlatPage stepKey="bridge-cancelled" title="Cancelled" sub={`Nothing had arrived, and nothing was taken. Don't send to that address now. If you already did, it shows in Add money once it arrives.`} onClose={onClose} />;
   }

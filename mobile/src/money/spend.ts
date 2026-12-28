@@ -33,6 +33,7 @@ import { MULTI_NOTE_MAX_PARTS, type PaymentPart } from './prover/multiNote.gener
 
 import { encodeFunctionData, getAddress, isAddress, parseUnits, type Address, type Hex, type PublicClient } from 'viem';
 
+import { ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { addNotesToBackup, type BackupServer } from './backupWrite';
@@ -256,8 +257,7 @@ export async function potsOf(
 }
 
 export const show = (v: bigint, t: MoneyToken) => {
-  const s = (Number(v) / 10 ** t.decimals).toLocaleString('en-US', { maximumFractionDigits: 2 });
-  return `${s} ${t.symbol}`;
+  return `${ofCoin(v, t.decimals, t.symbol)} ${t.symbol}`;
 };
 
 /** What the engine needs to find a vault and read its tree: where it starts, and which of gloam.trade's leaf lists seeds it. */

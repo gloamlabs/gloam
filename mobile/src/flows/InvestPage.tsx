@@ -6,18 +6,24 @@ import { BalanceHero } from '@/components/BalanceHero';
 import { HERO_H } from '@/components/BalanceLines';
 import { Button } from '@/components/Button';
 import { HoldingRow } from '@/components/HoldingRow';
+import { SettingRow } from '@/components/SettingRow';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
-import { LINES, NO_LINES } from '@/data/balanceLine';
+import { WordTabs } from '@/components/WordTabs';
+import { LINES, lineHeights, NO_LINES } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
-import { dollars, moved, wayOf } from '@/data/prices';
+import { dollars, moved, signed, wayOf } from '@/data/prices';
 import { CoinPage, type HeldCoin } from '@/flows/CoinPage';
+import { HowItsGoing, type CoinStanding } from '@/flows/HowItsGoing';
 import { SwapFlow, type Trade } from '@/flows/SwapFlow';
-import { heldWeek, ways, weekLines, wentBy, type Market } from '@/money/coinMarkets';
+import { ways, weekLines, wentBy, type Market, type Span } from '@/money/coinMarkets';
+import { useMoney } from '@/money/MoneyProvider';
+import { costOf, sharesOf } from '@/money/portfolio';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useMarkets } from '@/money/useMarkets';
 import { useTradable } from '@/money/useTradable';
+import { useWorth } from '@/money/useWorth';
 
 type Props = {
   sealed: boolean;
@@ -30,15 +36,24 @@ type Props = {
   /** Opens on a coin's page, or on buying or selling it (dev screens). */
   coin?: string;
   side?: Trade['side'];
+  /** Opens on how it's going (dev screens). */
+  going?: boolean;
 };
 
+const SPANS: readonly { value: Span; label: string; spoken: string; said: string }[] = [
+  { value: 'week', label: 'Week', spoken: 'The last week', said: 'this week' },
+  { value: 'month', label: 'Month', spoken: 'The last month', said: 'this month' },
+  { value: 'year', label: 'Year', spoken: 'The last year', said: 'this year' },
+];
+
 /**
- * Invest: the coins held besides cash, and the ones that could be. The lines are the last
- * seven days of everything held. A coin opens its own page (CoinPage), and is bought with cash
+ * Invest: the coins held besides cash, and the ones that could be. The lines are what they were
+ * worth at each moment, coloured by what prices did, and the figure under them is prices' doing
+ * alone: money added is not a gain (money/portfolio). A coin opens its own page (CoinPage), and is bought with cash
  * or sold back into it as a private swap (SwapFlow), where it trades. Prices are read live
  * (money/coinMarkets); when they can't be, the lines lie flat and no price is shown.
  */
-export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, coin, side }: Props) {
+export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, coin, side, going }: Props) {
   const { height: screen } = useWindowDimensions();
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
   const markets = useMarkets();
@@ -56,7 +71,9 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
   const total = held.reduce((t, h) => t + h.usd, 0);
   const others = (markets ?? []).filter((m) => !m.held && !held.some((h) => h.symbol === m.symbol));
   const [picked, setPicked] = useState<string | null>(coin ?? null);
-  const [step, setStep] = useState<'hold' | 'coin' | 'which' | 'trade'>(side ? 'trade' : coin ? 'coin' : 'hold');
+  const [step, setStep] = useState<'hold' | 'coin' | 'which' | 'trade' | 'going'>(side ? 'trade' : coin ? 'coin' : going ? 'going' : 'hold');
+  const [span, setSpan] = useState<Span>('week');
+  const money = useMoney();
   const [way, setWay] = useState<Trade['side']>(side ?? 'buy');
   /** Where Buy was opened from, and goes back to. */
   const [before, setBefore] = useState<'coin' | 'which'>('coin');
@@ -64,9 +81,25 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
   const market = (s: string | null) => markets?.find((m) => m.symbol === s);
   // With nothing held the lines are the first coin's, so the page says something on the first day too.
   const one = held.length ? undefined : markets?.[0];
-  const week = one ? one.week : heldWeek(held, markets ?? []);
-  const went = wentBy(week, one ? one.usd : total);
-  const heights = week && week.length > 1 ? weekLines(week, LINES, hero - 100) : [...NO_LINES];
+  const track = useMemo(() => (network ? (money.track?.filter((p) => p.network === network) ?? null) : money.track), [money.track, network]);
+  const trades = useMemo(() => (money.trades ?? []).filter((t) => !network || t.network === network), [money.trades, network]);
+  const past = useWorth(held, track, markets, span);
+  const worth = !one && past.state === 'ready' ? past.worth : null;
+  const week = one && one.week.length > 1 ? one.week : null;
+  const went = one ? wentBy(week, one.usd) : (worth?.change ?? null);
+  const tall = hero - 100;
+  // From nothing when there was next to nothing at some point; else from the lowest, so a quiet week doesn't look like a crash.
+  const heights = week ? weekLines(week, LINES, tall) : worth ? (Math.min(...worth.line) < 0.4 * Math.max(...worth.line) ? lineHeights(worth.line, tall, 2) : weekLines(worth.line, LINES, tall)) : [...NO_LINES];
+  const nameOf = (s: string) => market(s)?.name ?? s;
+  const named = (symbols: string[]) => symbols.map(nameOf).join(' and ');
+  const notes = worth ? [worth.asNow.length ? `Counts ${named(worth.asNow)} as held all along` : '', worth.flat.length ? `${named(worth.flat)} counted at today’s price` : ''].filter(Boolean).join('. ') : '';
+  const shares = sharesOf(held);
+  const shareOf = (s: string) => shares.find((x) => x.symbol === s)?.percent ?? 0;
+  const costFor = (s: string) => {
+    const h = held.find((x) => x.symbol === s);
+    const price = h?.units ? h.usd / h.units : market(s)?.usd;
+    return price && track ? costOf(s, h, price, track, trades) : { cost: null, sold: null };
+  };
   const sold = (markets ?? []).filter((m) => tradable?.has(m.symbol) && (!m.held || held.some((h) => h.symbol === m.symbol)));
   const look = (symbol: string) => {
     setPicked(symbol);
@@ -90,6 +123,7 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
       <CoinPage
         m={looking}
         held={held.find((h) => h.symbol === looking.symbol)}
+        cost={costFor(looking.symbol).cost}
         sealed={sealed}
         onClose={onClose}
         onBack={() => setStep('hold')}
@@ -99,6 +133,12 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
         closed={tradable && !tradable.has(looking.symbol) ? `${looking.name} can’t be bought here yet` : undefined}
       />
     );
+  }
+
+  if (step === 'going') {
+    const symbols = [...new Set([...shares.map((s) => s.symbol), ...trades.map((t) => t.symbol)])];
+    const standing: CoinStanding[] = symbols.map((s) => ({ symbol: s, name: nameOf(s), percent: shareOf(s), week: wentBy(market(s)?.week ?? null, market(s)?.usd ?? 0), ...costFor(s) }));
+    return <HowItsGoing standing={standing} trades={trades} sealed={sealed} onClose={onClose} onBack={() => setStep('hold')} />;
   }
 
   if (step === 'which') {
@@ -132,19 +172,20 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
           sealed={sealed && !one}
           height={hero}
           heights={heights}
-          ways={week && week.length > 1 ? ways(week, LINES) : undefined}
+          ways={week ? ways(week, LINES) : worth?.ways}
           onSeal={onSeal}
         />
-        <T size={13} tone="soft" style={{ marginTop: 12 }}>
-          {markets === null ? 'Reading prices' : week?.length ? 'The last 7 days  ' : markets.length ? 'No past prices for everything you hold' : 'Prices can’t be read right now'}
-          {went === null ? null : (
-            <T size={13} weight="medium" tone={wayOf(went)}>
-              {moved(went)}
-            </T>
-          )}
+        <T size={14} weight="medium" tone={went === null ? 'soft' : wayOf(went)} style={{ marginTop: 12 }}>
+          {markets === null || (!one && held.length && past.state === 'reading') ? 'Reading prices' : !markets.length || (!one && past.state === 'none') ? 'Prices can’t be read right now' : went === null ? ' ' : `${wayOf(went) === 'soft' ? 'About the same' : one || sealed ? moved(went) : `${signed(worth!.gain)} (${moved(went)})`} ${one ? 'this week' : SPANS.find((s) => s.value === span)!.said}`}
         </T>
+        {held.length ? <WordTabs options={SPANS} value={span} onChange={setSpan} /> : null}
+        {notes ? (
+          <T size={13} tone="soft">
+            {`${notes}.`}
+          </T>
+        ) : null}
         {held.length ? (
-          <View style={{ marginTop: 14 }}>
+          <View style={{ marginTop: 6 }}>
             {held.map((h) => {
               const m = market(h.symbol);
               return (
@@ -152,7 +193,7 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
                   key={h.symbol}
                   logo={tokenLogo(h.symbol)}
                   name={m?.name ?? h.symbol}
-                  sub={h.on.length === 1 ? `On ${h.on[0]!.network}` : `On ${h.on.length} networks`}
+                  sub={`${held.length > 1 ? `${shareOf(h.symbol) || 'Under 1'}%, on` : 'On'} ${h.on.length === 1 ? h.on[0]!.network : `${h.on.length} networks`}`}
                   spoken={spokenAmount(h.usd, sealed)}
                   onPress={m ? () => look(h.symbol) : undefined}
                   right={<Figures top={sealed ? '••••' : dollars(h.usd)} day={m?.day ?? null} />}
@@ -161,6 +202,7 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
             })}
           </View>
         ) : null}
+        {held.length || trades.length ? <SettingRow title="How it’s going" sub="What you paid, your gains and the split" onPress={() => setStep('going')} /> : null}
         {others.length ? (
           <View style={{ marginTop: held.length ? 16 : 14 }}>
             <T size={13} weight="medium" style={{ marginBottom: 4 }}>

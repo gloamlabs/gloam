@@ -12,7 +12,7 @@
 import './stub-images.mts';
 import assert from 'node:assert/strict';
 
-const { candlesOf, chartFrom, heldWeek, markets, readCandles, readMarkets, spread, ways, weekCandles, weekLines, wentBy } = await import('../src/money/coinMarkets');
+const { candlesOf, chartFrom, markets, readCandles, readMarkets, spread, ways, weekCandles, weekLines, wentBy } = await import('../src/money/coinMarkets');
 const { big, dollars, moved, movedBy, wayOf } = await import('../src/data/prices');
 
 let passed = 0;
@@ -72,9 +72,8 @@ const gloam = { id: 'gloam', current_price: 0.320177, price_change_percentage_24
   assert.deepEqual([spread([], 36), ways([5, 6, 4, 4], 4), ways([5, 3], 2)], [[], [1, 1, -1, 1], [-1, -1]]);
   ok('candles are real prices, up to the price now, and each line says which way it went');
 
-  assert.deepEqual(heldWeek([{ symbol: 'ETH', usd: 150 }], [e!])!.map(Math.round), [200, 160, 150]);
-  assert.ok(Math.abs(wentBy(heldWeek([{ symbol: 'ETH', usd: 150 }], [e!]), 150)! + 0.25) < 1e-9);
-  assert.deepEqual([heldWeek([{ symbol: 'ETH', usd: 1 }, { symbol: 'KNTQ', usd: 1 }], [e!, k!]), heldWeek([], [e!]), wentBy(null, 1), wentBy([1], 1)], [null, null, null, null], 'one without past prices leaves the total without a line');
+  assert.ok(Math.abs(wentBy([200, 160, 150], 150)! + 0.25) < 1e-9);
+  assert.deepEqual([wentBy(null, 1), wentBy([1], 1)], [null, null]);
   ok('what is held adds up, or says nothing');
 }
 {

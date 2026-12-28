@@ -32,7 +32,7 @@ import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { typedOf } from '@/components/Keypad';
-import { ofCoin } from '@/data/amounts';
+import { exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { type MoneyToken } from '@/money/config';
@@ -344,7 +344,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     const view = step === 'checking' ? null : plan;
     const q = (view?.quote ?? quote) as SwapQuoteView;
     const gets = view?.swap ? BigInt(view.swap.amountOut) : q.amountOut;
-    const gives = `${ofCoin(view?.amountWei ?? amount, pot.token.decimals, sym)} ${sym}`;
+    const gives = `${exact(view?.amountWei ?? amount, pot.token.decimals, sym)} ${sym}`;
     return (
       <ReviewPage
         onClose={onClose}

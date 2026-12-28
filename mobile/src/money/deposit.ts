@@ -26,14 +26,13 @@ import {
   defineChain,
   encodeFunctionData,
   erc20Abi,
-  formatUnits,
   serializeTransaction,
   type Address,
   type Hex,
   type PublicClient,
 } from 'viem';
 
-import { cut } from '@/data/amounts';
+import { cut, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { addNotesToBackup, type BackupServer } from './backupWrite';
@@ -264,7 +263,7 @@ export async function readForDeposit(net: MoneyNetwork, token: DepositToken, wal
   };
 }
 
-const show = (v: bigint, t: DepositToken) => `${Number(formatUnits(v, t.decimals)).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${t.symbol}`;
+const show = (v: bigint, t: DepositToken) => `${ofCoin(v, t.decimals, t.symbol)} ${t.symbol}`;
 
 /** Why this deposit can't go, in the web's words, or null (web limitProblem and validate). */
 export function depositProblem(net: MoneyNetwork, token: DepositToken, amountWei: bigint, r: DepositReads): string | null {

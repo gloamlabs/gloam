@@ -34,6 +34,12 @@ export function ofCoin(v: bigint, decimals: number, symbol: string): string {
   return cut(v, decimals, Math.min(decimals, Math.max(0, 3 - Math.floor(Math.log10(Number(formatUnits(v, decimals)))))));
 }
 
+/** An amount about to be sent, as typed: every place an amount field takes, and never a zero for something. */
+export function exact(v: bigint, decimals: number, symbol: string): string {
+  const s = cut(v, decimals, kindOf(symbol) === 'cash' ? 2 : 6);
+  return s === '0' ? ofCoin(v, decimals, symbol) : s;
+}
+
 /** 0.5349, 12.05, 62,620: enough of a coin's amount to know it by. Cut down past a thousand, where the parts don't matter. */
 export function coins(n: number): string {
   if (!(n > 0)) return '0';

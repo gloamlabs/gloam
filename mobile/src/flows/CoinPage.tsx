@@ -10,6 +10,8 @@ import { Tray } from '@/components/Tray';
 import { WordTabs } from '@/components/WordTabs';
 import { coins } from '@/data/amounts';
 import { big, dollars, moved, movedBy, wayOf } from '@/data/prices';
+import { Gain } from '@/flows/HowItsGoing';
+import type { Cost } from '@/money/portfolio';
 import { dayLabel, time } from '@/data/time';
 import type { Market, Span } from '@/money/coinMarkets';
 import { useChart } from '@/money/useMarkets';
@@ -33,7 +35,7 @@ const longDate = (at: number) => new Date(at).toLocaleDateString('en-GB', { day:
  * One coin: what it costs now and how it got there, what you hold of it, and what there is to
  * know. The price is public and always shown; what you hold hides with your other amounts.
  */
-export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy, onSell, closed }: { m: Market; held?: HeldCoin; sealed: boolean; onClose: () => void; onBack: () => void; onSend: () => void; onBuy?: () => void; onSell?: () => void; /** Why it can't be bought here, once that is known. */ closed?: string }) {
+export function CoinPage({ m, held, cost, sealed, onClose, onBack, onSend, onBuy, onSell, closed }: { m: Market; held?: HeldCoin; /** What the part of it bought here cost, when that is known. */ cost?: Cost | null; sealed: boolean; onClose: () => void; onBack: () => void; onSend: () => void; onBuy?: () => void; onSell?: () => void; /** Why it can't be bought here, once that is known. */ closed?: string }) {
   const [span, setSpan] = useState<Span>('week');
   const [at, setAt] = useState<number | null>(null);
   const chart = useChart(m, span);
@@ -113,11 +115,22 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy, onSe
             </T>
             <Fact first label="Worth" value={sealed ? HIDDEN : dollars(held.usd)} />
             {held.units !== null ? <Fact label="You hold" value={sealed ? HIDDEN : `${coins(held.units)} ${m.symbol}`} /> : null}
+            {cost ? (
+              <>
+                <Fact label="You paid" value={sealed ? HIDDEN : `${dollars(cost.paid)}, about ${dollars(cost.paid / cost.units)} each`} />
+                <Fact label="Gain" value={<Gain by={cost.gain} of={cost.paid} sealed={sealed} />} />
+              </>
+            ) : null}
             {held.on.length === 1 ? (
               <Fact label="Kept on" value={held.on[0]!.network} />
             ) : (
               held.on.map((x) => <Fact key={x.network} label={`On ${x.network}`} value={sealed ? HIDDEN : dollars(x.usd)} />)
             )}
+            {cost && cost.other > 0 ? (
+              <T size={13} tone="soft" style={{ marginTop: 6 }}>
+                {`${sealed ? 'Some of it' : `${coins(cost.other)} ${m.symbol}`} came another way, so what you paid covers only what you bought here.`}
+              </T>
+            ) : null}
           </View>
         ) : null}
 
