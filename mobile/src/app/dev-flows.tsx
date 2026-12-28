@@ -20,6 +20,7 @@ import { T } from '@/components/T';
 import { AddFlow } from '@/flows/AddFlow';
 import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
+import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { ActivityPreview } from '@/activity';
 import { SavedHome } from '@/components/SavedHome';
 import type { SavedBalance } from '@/lib/savedBalance';
@@ -85,7 +86,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -568,6 +569,10 @@ export default function DevFlows() {
     { key: 'coin-held', label: 'Invest: a coin you bought' },
     { key: 'buy-none', label: 'Invest: buy with no cash there' },
     { key: 'sell', label: 'Invest: sell a coin' },
+    { key: 'open-one', label: 'Open an account, the backup keeps its code' },
+    { key: 'open-fail', label: 'Open an account, the backup fails' },
+    { key: 'open-hand', label: 'Open an account, a code to save' },
+    { key: 'accounts', label: 'Accounts, one in the backup' },
     { key: 'receive-sol', label: 'Receive on Solana, two accounts' },
     { key: 'receive-stark', label: 'Receive on Starknet' },
     // Only a development build takes the stand-in engine (money/chains previewEngine).
@@ -679,6 +684,27 @@ export default function DevFlows() {
         <AuthPreview value={{ live: true, signedIn: true, address: '0x00000000000000000000000000000000DeadBeef', signMessage: async () => ({ r: hex(32), s: hex(32) }) }}>
           <AddPhoneTray onClose={close} />
         </AuthPreview>
+      ) : null}
+      {open === 'open-one' || open === 'open-fail' || open === 'open-hand' ? (
+        <ChainsPreview
+          value={{
+            backs: open === 'open-hand' ? [] : ['solana', 'starknet'],
+            openNew: async () => {
+              await wait(4000);
+              if (open === 'open-fail') throw new Error('The backup service answered 503');
+            },
+            addCode: async () => {
+              await wait(1500);
+              return HELD_SOL.address;
+            },
+          }}>
+          <OpenChainAccount key={open} onClose={close} onAddPhone={close} onOpened={close} />
+        </ChainsPreview>
+      ) : null}
+      {open === 'accounts' ? (
+        <ChainsPreview value={{ accounts: [{ ...HELD_SOL, source: 'backup' }, { ...HELD_STARK, source: 'code' }], act: (_id, run) => run() }}>
+          <ChainsTray onClose={close} />
+        </ChainsPreview>
       ) : null}
       {open === 'receive-sol' || open === 'receive-stark' ? <ChainReceiveFlow key={open} accounts={open === 'receive-sol' ? SAMPLE_SOL : SAMPLE_STARK} onClose={close} /> : null}
       {chainFlow ? (

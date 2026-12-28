@@ -54,6 +54,9 @@ function AccountRow({ a, first, sealed, coming, onMove }: { a: ChainAccount; fir
             </T>
           ) : null}
           {a.error && a.readAt ? <T size={13} tone="soft">Showing the last read. {a.error}</T> : null}
+          {a.source === 'browser' ? null : (
+            <T size={13} tone="soft">{a.source === 'backup' ? 'Kept in your backup' : 'Opens on another phone with its code'}</T>
+          )}
         </View>
       </View>
       {held.length && a.address ? (

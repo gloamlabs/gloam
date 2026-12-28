@@ -1,9 +1,10 @@
 /**
  * Opening a private account on a chain that has accounts of its own (Solana, Starknet): with the
- * backup code someone saved, with Add this phone, or a new one. A new one starts from a code made
- * on this phone, shown once. Nothing is opened or kept until its last four characters are typed
- * back, so an account never exists whose code was closed unread, and none is ever made without
- * being asked for: someone who has one is pointed at it first.
+ * backup code someone saved, with Add this phone, or a new one. Where the backup can keep its code
+ * (chains.backs), a new one is a single tap: the code goes in the backup, then the account opens.
+ * Otherwise it starts from a code made on this phone, shown once, and nothing is opened or kept
+ * until its last four characters are typed back, so an account never exists whose code was closed
+ * unread. None is ever made without being asked for: someone who has one is pointed at it first.
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -18,6 +19,7 @@ import { Pick, PickIcon } from '@/components/Picks';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { WorkPage } from '@/components/WorkPage';
 import { networkNamed } from '@/data/networks';
 import { CHAIN_NETWORK } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
@@ -25,7 +27,7 @@ import { backupCodeFor, CODE_SECRET_BYTES, type ChainKey } from '@/money/chains/
 import { randomBytes } from '@/money/vault/random';
 import { font, usePalette } from '@/theme';
 
-type Step = 'choose' | 'code' | 'new' | 'check';
+type Step = 'choose' | 'code' | 'new' | 'check' | 'opening' | 'unsaved';
 
 const freshCode = () => backupCodeFor(randomBytes(CODE_SECRET_BYTES));
 
@@ -54,6 +56,7 @@ export function OpenChainAccount({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const name = CHAIN_NETWORK[chain];
+  const kept = chains.backs.includes(chain);
 
   const go = (to: Step) => {
     setProblem(null);
@@ -73,6 +76,27 @@ export function OpenChainAccount({
       setProblem(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
+  };
+
+  /** One tap: its code goes in the backup, then it opens. */
+  const start = async () => {
+    if (busy) return;
+    setBusy(true);
+    go('opening');
+    try {
+      await chains.openNew(chain);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      onOpened();
+    } catch {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      setBusy(false);
+      go('unsaved');
+    }
+  };
+  const byHand = () => {
+    if (!made) setMade(freshCode());
+    setTyped('');
+    go('new');
   };
 
   const which =
@@ -122,15 +146,22 @@ export function OpenChainAccount({
             first
             picture={<PickIcon name="plus" size={44} on={p.surface} />}
             title="No, start one"
-            sub="It takes a minute"
+            sub={kept ? 'One tap, and your backup keeps it' : 'It takes a minute'}
             spoken="No, start one"
-            onPress={() => {
-              if (!made) setMade(freshCode());
-              setTyped('');
-              go('new');
-            }}
+            onPress={() => (kept ? void start() : byHand())}
           />
         </View>
+      </Tray>
+    );
+  }
+
+  if (step === 'opening') return <WorkPage stepKey="open-opening" label={`Opening your ${name} account`} note="Its code goes in your backup first." onClose={onClose} />;
+
+  if (step === 'unsaved') {
+    return (
+      <Tray page title={name} stepKey="open-unsaved" onClose={onClose} onBack={() => go('choose')} footer={<Button label="Try again" large onPress={() => void start()} />}>
+        <Lead title={"Your account\ndidn't open"} sub="Its code couldn't be saved in your backup just now." />
+        <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Save its code yourself" sub="32 characters to keep somewhere safe" spoken="Save its code yourself" onPress={byHand} />
       </Tray>
     );
   }
@@ -138,7 +169,7 @@ export function OpenChainAccount({
   if (step === 'code') {
     return (
       <Tray page title="Backup code" stepKey="open-code" onClose={onClose} onBack={busy ? undefined : () => go('choose')} locked={busy} footer={<Button label={busy ? 'Opening' : 'Open it'} large busy={busy} off={!code.trim()} onPress={() => void open(code)} />}>
-        <Lead title={'Open it with\nyour code'} sub={`The 32 characters shown when you made your ${name} account. They stay on this phone.`} />
+        <Lead title={'Open it with\nyour code'} sub={`The 32 characters shown when you made your ${name} account. They stay on this phone${kept ? ' and in your backup' : ''}.`} />
         <View style={{ gap: 14 }}>
           {which}
           <View style={{ minHeight: 56, borderRadius: 16, backgroundColor: p.surface, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 10 }}>

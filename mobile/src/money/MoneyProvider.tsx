@@ -104,8 +104,8 @@ import {
 } from './swap';
 import type { BridgeLand } from './bridgeIn';
 import { planFar, quoteFar, type FarAsk, type FarPlan, type FarPort, type SolanaCash } from './farBuyPlan';
-import { ownerCodesIn, solanaCodesIn } from './chains/keys';
-import type { BackupCodes } from './chains/sources';
+import { codesIn, codesRideIn, fileCode, heldWith, type CodesHeld, type OwnedCode } from './chains/codesBackup';
+import type { ChainKey } from './chains/keys';
 import type { SavedPayee } from './payees';
 import { bookSlot, syncBook, type BookPorts } from './accountBook';
 import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
@@ -144,7 +144,12 @@ export type Money = {
    * The backup-code secrets (hex) for each chain that the backup carries: in one keyed
    * by a passkey only. They open this person's private accounts there (money/chains).
    */
-  backupCodes?: BackupCodes;
+  backupCodes?: CodesHeld;
+  /**
+   * Puts the code of a private account on its own chain in the backup (./chains/codesBackup). Resolves to the code the
+   * backup holds for that owner once saved, which may be one that was already there. Null where the backup carries none.
+   */
+  fileCode: ((chain: ChainKey, code: OwnedCode) => Promise<string>) | null;
   /** The saved addresses the open backup carries, which backup it is, and the account (lower case) it was read for (./payeesBackup). */
   backupPayees?: { owner: string; mark: string; list: SavedPayee[] };
   /** Writes saved addresses changed on this phone to that same backup. Null while none is open, or sending is off. */
@@ -328,6 +333,7 @@ const OFF: Money = {
   backUpWithPasskey: null,
   backUpWithSignature: null,
   filePayees: null,
+  fileCode: null,
   syncAccountBook: null,
 };
 
@@ -381,7 +387,7 @@ const EVERY_MS = 60_000;
 /** A buy whose cash is on another network: in a vault there, or in a private account on Solana. */
 type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ chainId: number; symbol: string } | { solana: SolanaCash });
 
-type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees' | 'fileCode'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -603,7 +609,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
         ].sort((a, b) => b.at - a.at);
-        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, trades: tradesOf(mine), backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: { solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') }, backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
+        setState({ status: 'ready', holdings, receiveTag: tag, receiveForms: receive?.forms, savedAt: payload.savedAt ?? remote.t, readAt: Date.now(), error: phoneProblem, history, trades: tradesOf(mine), backupKey: selected.source, joined: Boolean(selected.joined), webWallet: Boolean(selected.joined && selected.from), backupCodes: codesIn(payload), backupPayees: { owner: address.toLowerCase(), mark: markOf(selected.keys), list: payeesIn(payload) } });
         // How the balance got here, for the chart: after it, never in its way. A pass that can't tell keeps the last one.
         void balanceTrack(all, prices).then((t) => live() && setTrack(t), () => undefined);
         // Payments sent from here whose answer, or whose message to the payee, was lost: finished before anything else.
@@ -1220,6 +1226,16 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               const k = keys.current;
               if (!k || k.address.toLowerCase() !== to.owner || markOf(k.keys) !== to.mark) throw new Error('Account changed');
               await filePayees(k.keys, owed);
+            }
+          : null,
+      fileCode:
+        ready && MONEY_SEND_LIVE && codesRideIn(state.backupKey)
+          ? async (chain: ChainKey, code: OwnedCode) => {
+              const k = keys.current;
+              if (!k || k.address !== address) throw new Error('Account changed');
+              const holds = await fileCode(k.keys, k.source, chain, code);
+              if (activeAccount.current === address) setState((s) => (s.status === 'ready' ? { ...s, backupCodes: heldWith(s.backupCodes, chain, { owner: code.owner, secret: holds }) } : s));
+              return holds;
             }
           : null,
       syncAccountBook:

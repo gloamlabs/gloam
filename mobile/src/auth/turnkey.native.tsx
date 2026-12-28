@@ -31,7 +31,16 @@ const ETHEREUM = {
   addressFormat: 'ADDRESS_FORMAT_ETHEREUM',
 } as const;
 
-const newWallet = { customWallet: { walletName: WALLET_NAME, walletAccounts: [ETHEREUM] } };
+/** Its Solana account, at the path gloam.trade uses (app/src/lib/turnkeySolana GLOAM_SOLANA_PATH). Never change it. */
+const SOLANA = {
+  curve: 'CURVE_ED25519',
+  pathFormat: 'PATH_FORMAT_BIP32',
+  path: "m/44'/501'/0'/0'",
+  addressFormat: 'ADDRESS_FORMAT_SOLANA',
+} as const;
+
+/** What a new Gloam wallet is made with, as on the web. */
+const newWallet = { customWallet: { walletName: WALLET_NAME, walletAccounts: [ETHEREUM, SOLANA] } };
 
 const CONFIG: TurnkeyProviderConfig = {
   organizationId: TURNKEY.organizationId,
@@ -71,6 +80,10 @@ function gloamAddress(wallets: Wallet[]) {
   return gloamWallet(wallets)?.acct?.address ?? null;
 }
 
+function solanaOf(wallet: Wallet | undefined) {
+  return wallet?.accounts.find((a) => a.addressFormat === SOLANA.addressFormat && a.path === SOLANA.path)?.address ?? null;
+}
+
 function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode }) {
   const tk = useTurnkey();
   const otp = useRef<{ otpId: string; bundle: string; email: string } | null>(null);
@@ -80,7 +93,7 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
     const ensureWallet = async () => {
       const wallets = await tk.refreshWallets();
       if (gloamAddress(wallets)) return;
-      await tk.createWallet({ walletName: WALLET_NAME, accounts: [ETHEREUM] });
+      await tk.createWallet({ walletName: WALLET_NAME, accounts: [ETHEREUM, SOLANA] });
       await tk.refreshWallets();
     };
     const signedIn = tk.authState === AuthState.Authenticated;
@@ -99,6 +112,20 @@ function Bridge({ ctx, children }: { ctx: Context<AuthApi>; children: ReactNode 
           })
         : undefined,
       address: owner,
+      solanaAddress: wallet ? solanaOf(wallet) : null,
+      openSolana: wallet
+        ? async () => {
+            // Read fresh: gloam.trade may have made it since this phone last looked.
+            const mine = gloamWallet(await tk.refreshWallets())?.w;
+            if (!mine) throw new Error('No Gloam wallet');
+            const had = solanaOf(mine);
+            if (had) return had;
+            const [made] = await tk.createWalletAccounts({ walletId: mine.walletId, accounts: [SOLANA] });
+            if (!made) throw new Error('No Solana address came back');
+            await tk.refreshWallets().catch(() => undefined);
+            return made;
+          }
+        : undefined,
       createView: owner && organizationId && client && tk.clientState === ClientState.Ready
         ? async () => (await import('@/lib/savedBalance')).createViewRequest(client, organizationId, owner)
         : undefined,

@@ -5,7 +5,7 @@
  *
  * Where they come from (./keys): the backup codes the recovery backup
  * carries (MoneyProvider backupCodes, a passkey-keyed backup only), the codes
- * typed on this phone, and the account seeds gloam.trade sent with Add this
+ * typed or made on this phone (filed in that backup too: ./codesBackup), and the account seeds gloam.trade sent with Add this
  * phone (./codes, ./sources). Each is opened here to read its balance, and to
  * pay or cash out from it (act); nothing is registered or added. A Solana
  * account's sealed snapshot is kept between reads so a sync only reads what is
@@ -28,12 +28,14 @@ import { useSession } from '@/session';
 import { useMoney } from '../MoneyProvider';
 import type { SentTo } from '../payees';
 import { usdPrices } from '../prices';
+import { randomBytes } from '../vault/random';
 import { arrivals, arrivalsKey, openSeen, paidIn, sealSeen } from './arrivals';
 import { CHAIN_ASSETS, CHAIN_NETWORK, OPEN_CHAINS, type ChainNetwork } from './assets';
 import { keptCodes, keptSeeds, noCodes, type SentSeed } from './codes';
+import { owedCodes, type CodeOwners } from './codesBackup';
 import { onPageLost } from './host';
 import { chains } from './index';
-import { BAD_CODE_TEXT, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
+import { BAD_CODE_TEXT, CODE_SECRET_BYTES, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
 import { movesKey, movesStorageKey, openMoves, recordMove, recordPayee, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
 import { historyMoves, starknetHex, starknetHistoryMoves, stellarHistoryMoves } from './history';
@@ -85,6 +87,10 @@ export type Chains = {
   holdings: ChainHolding[];
   /** Opens the private account a typed backup code is for and keeps the code on this phone. Resolves to its address. */
   addCode: (chain: ChainKey, text: string) => Promise<string>;
+  /** Chains where a new account needs no code saved by hand: the backup has room for its code. */
+  backs: readonly ChainKey[];
+  /** Opens a new private account on one of those. Its code is in the backup before the account opens; if that fails, nothing opens. */
+  openNew: (chain: ChainKey) => Promise<void>;
   /** Keeps the account seeds gloam.trade sent with Add this phone (lib/addPhoneProtocol Handoff.chains). */
   addSeeds: (list: readonly SentSeed[]) => Promise<void>;
   /**
@@ -110,10 +116,12 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
+const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, backs: [], openNew: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
+/** Codes that couldn't be put in the backup are tried again after this. */
+const FILE_AGAIN_MS = 60_000;
 /** A payment that couldn't be accepted by itself is tried again after this. */
 const ACCEPT_AGAIN_MS = 5 * 60_000;
 /** After something done here, what lands in that account is what was just done (a link claimed), not news. */
@@ -475,6 +483,55 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     [readOne],
   );
 
+  // Who a code here is filed under. Solana's owner is the Gloam wallet's own address there, once it has one.
+  const { fileCode } = money;
+  const { solanaAddress, openSolana } = auth;
+  const owners = useMemo<CodeOwners>(() => (owner ? { starknet: owner, stellar: owner, ...(solanaAddress ? { solana: solanaAddress } : {}) } : {}), [owner, solanaAddress]);
+  const backs = useMemo(
+    () => (fileCode && mine ? OPEN_CHAINS.filter((c) => (owners[c] ? !backup?.[c]?.some((e) => e.owner === owners[c]) : c === 'solana' && Boolean(openSolana))) : []),
+    [fileCode, mine, owners, backup, openSolana],
+  );
+
+  const openNew = useCallback(
+    async (chain: ChainKey) => {
+      const who = current.current;
+      if (!who || !fileCode) throw new Error('Your backup is not open.');
+      const under = owners[chain] ?? (chain === 'solana' && openSolana ? await openSolana() : null);
+      if (!under) throw new Error('Your backup is not open.');
+      const fresh = randomBytes(CODE_SECRET_BYTES);
+      // Saved first, so no account ever opens whose code is only here. One the backup already had is the one to open.
+      const hex = await fileCode(chain, { owner: under, secret: toHex(fresh) }).finally(() => fresh.fill(0));
+      if (current.current !== who) throw new Error('Account changed');
+      // The backup has it by now, so a Keychain that won't take it doesn't stop the account from opening.
+      const next = await keptCodes.add(who, chain, hex).catch(() => null);
+      const seed = seedFromRoot(chain, fromHex(hex), 'code');
+      const id = idOf(chain, seed);
+      seed.fill(0);
+      // A first read that fails is tried again with the rest: the account is made, and its code is safe.
+      const account = await readOne({ chain, id, secret: hex, source: 'backup' }).catch(() => null);
+      if (current.current !== who) return;
+      if (account) setAccounts((before) => [...before.filter((b) => b.id !== account.id), account]);
+      if (next) setKept((k) => ({ owner: who, codes: next, seeds: k?.owner === who ? k.seeds : noCodes() }));
+    },
+    [fileCode, owners, openSolana, readOne],
+  );
+
+  // A code this phone keeps that the backup lacks goes in it, as gloam.trade does with its own.
+  const filing = useRef({ busy: false, at: 0 });
+  useEffect(() => {
+    if (!fileCode || !mine || filing.current.busy || Date.now() - filing.current.at < FILE_AGAIN_MS) return;
+    const owed = owedCodes(mine.codes, backup, owners);
+    if (!owed.length) return;
+    filing.current = { busy: true, at: Date.now() };
+    void (async () => {
+      for (const { chain, ...code } of owed) await fileCode(chain, code);
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        filing.current.busy = false;
+      });
+  }, [fileCode, mine, backup, owners, money.readAt]);
+
   const addSeeds = useCallback(async (list: readonly SentSeed[]) => {
     const who = current.current;
     if (!who) throw new Error('Sign in first.');
@@ -546,7 +603,9 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     if (!owner) return OFF;
     // Only the accounts this account still has (a code or backup entry gone takes its row with it).
     const ids = new Set(sig ? sig.split(',') : []);
-    const shown = accounts.filter((a) => ids.has(a.id));
+    // Where each comes from as it stands now: a code put in the backup since the last read is the backup's.
+    const from = new Map(sources.map((s) => [s.id, s.source]));
+    const shown = accounts.filter((a) => ids.has(a.id)).map((a) => ({ ...a, source: from.get(a.id) ?? a.source }));
     const holdings: ChainHolding[] = [];
     for (const a of shown) {
       for (const asset of CHAIN_ASSETS[a.chain]) {
@@ -589,8 +648,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     const unread = [...new Set(sources.filter((s) => !read.has(s.id)).map((s) => s.chain))];
     // With two accounts on a chain, one that was never read is what the total lacks.
     const failed = [...new Set(shown.filter((a) => a.error).map((a) => a.chain))].map((chain) => ({ chain, counted: shown.every((a) => a.chain !== chain || !a.error || Object.keys(a.balances).length > 0) }));
-    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
-  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, addSeeds, act, remember, change, accept, accepting, readAll]);
+    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, backs, openNew, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
+  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, backs, openNew, addSeeds, act, remember, change, accept, accepting, readAll]);
 
   // A payment that came in since the last look: the same quiet heads-up a vault's gets, never how much or from whom.
   const { moves } = value;

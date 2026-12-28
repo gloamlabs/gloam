@@ -15,6 +15,10 @@ export type AuthApi = {
   signOut: () => Promise<void>;
   /** The Gloam wallet's address, once signed in. */
   address: string | null;
+  /** The Gloam wallet's Solana address, the one gloam.trade makes in it, or null while it has none. A code there is filed under it (money/chains/codesBackup). */
+  solanaAddress?: string | null;
+  /** Adds that address to the Gloam wallet, as gloam.trade does. Resolves to it. */
+  openSolana?: () => Promise<string>;
   /** The one-time code's shape, set in the Turnkey dashboard (Gloam: 6 digits). */
   otp: { length: number; letters: boolean };
   /** Whether Turnkey holds a session: null while it is still loading, or in the sample flow. */
