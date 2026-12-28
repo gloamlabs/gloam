@@ -39,12 +39,13 @@ import { addLinksToBackup, addNotesToBackup, isMoved, markBackupNotes, MovedBack
 import { LINK_MOVE, linkFromNote, linkMoves, parseLinks, type SentLinkRecord } from './sentLinks';
 import { pricesFor, readHoldings, spendable, tokenOf, type LiveHolding } from './balance';
 import { cashOutLink, type CashOutLink } from './cashOutLink';
+import type { CrossingEnd } from './crossing';
 import { MONEY_NETWORKS, allVaults, moneyNetwork, networkOfNote, oldVaultNetwork, type MoneyToken } from './config';
 import type { SwapStop } from './prover/types';
 import { executeNameClaim, finishNameRefunds, heldNameRefund, planNameClaim, quoteName, type NamePlan, type NameQuote, type NameResult } from './nameClaim';
 import { clientFor, depositTokens, executeDeposit, planDeposit, vaultAbi, type DepositPlan } from './deposit';
 import { engine } from './engine';
-import { coinFamily, heldRefundMoves, movesFromNotes, nameMoves, sentMoves, swapMoves } from './history';
+import { coinFamily, heldRefundMoves, moneyInMoves, nameMoves, sentMoves, swapMoves } from './history';
 import { boardChecks, receivedMoves, resetReceived } from './receivedHistory';
 import { scanWalletActivity, walletMoves, type WalletEntry } from './walletActivity';
 import { recheckIncoming, resetIncoming, scanIncoming, type Incoming } from './incoming';
@@ -167,6 +168,11 @@ export type Money = {
   /** Lets the rest of a payment sent partway go: what landed stays sent, the other balances are free again. */
   stopPayment: ((id: string) => Promise<void>) | null;
   cancelPayment: ((id: string) => Promise<void>) | null;
+  /**
+   * Looks for a deposit in its vault now. "in": it is there, and counts from the next read. "gone": it isn't, so it
+   * leaves the list; it is still looked for, and comes back if it lands. Throws when the vault can't be read.
+   */
+  letGoOfAdd: ((moveId: string) => Promise<'in' | 'gone'>) | null;
   /** What a payday needs of this account (./payroll, run by @/payroll). Null until the account is open. */
   payroll: PayrollPort | null;
   /** A cash out to a wallet, with the vault's fee read live, proved and dry-run, read only. */
@@ -178,7 +184,9 @@ export type Money = {
   /** Whether a cash out could be tied back to the person, from the notes on this phone (./cashOutLink). Null when nothing lines up. */
   cashOutLink: ((p: { chainId: number; symbol: string; amountWei: bigint; to: string; vault?: 'new' | 'old' }) => CashOutLink | null) | null;
   /** Sends a planned cash out. Refuses while MONEY_SEND_LIVE is off. */
-  cashOut: ((plan: CashOutPlan) => Promise<{ hash: Hex }>) | null;
+  cashOut: ((plan: CashOutPlan) => Promise<{ hash: Hex; id: string }>) | null;
+  /** Writes down how a cash out to another network ended, so it isn't asked again. `moveId` is its history id. */
+  crossed: ((moveId: string, end: CrossingEnd, tx?: string) => Promise<void>) | null;
   /** What this phone can move out of each network's old vault, with the old vault's fee read live, read only. */
   movable: (() => Promise<MoveGroup[]>) | null;
   /**
@@ -266,10 +274,12 @@ const OFF: Money = {
   resumePayment: null,
   stopPayment: null,
   cancelPayment: null,
+  letGoOfAdd: null,
   payroll: null,
   planCashOut: null,
   cashOutLink: null,
   cashOut: null,
+  crossed: null,
   movable: null,
   moveToNew: null,
   openClaim: null,
@@ -333,9 +343,8 @@ async function endPayday(address: string): Promise<void> {
   }
 }
 
-/** How long a deposit or move the vault never showed is still read for (and shown as on its way) before it is left alone. */
+/** How long a deposit or move the vault never showed is still read for before it is left alone. */
 const WAITING_READ_MS = 14 * 24 * 60 * 60_000;
-const WAITING_SHOWN_MS = 24 * 60 * 60_000;
 
 const Ctx = createContext<Money>(OFF);
 
@@ -346,7 +355,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -517,8 +526,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             .catch(() => false);
           if (!live()) return;
           if (!seen) continue;
-          if (!phoneProblem) await markNote(phoneNotes, n, { sweepPending: false, refundHeld: undefined }).catch(() => undefined);
-          settled.push({ ...n, sweepPending: false, refundHeld: undefined });
+          if (!phoneProblem) await markNote(phoneNotes, n, { sweepPending: false, refundHeld: undefined, sendFailed: undefined }).catch(() => undefined);
+          settled.push({ ...n, sweepPending: false, refundHeld: undefined, sendFailed: undefined });
         }
         if (settled.length && !phoneProblem) mine = await phoneNotes.list().catch(() => mine);
         const marks = settled.map((n) => ({ chainId: n.chainId, commitment: n.commitment, landed: { txHash: n.txHash } }));
@@ -547,21 +556,16 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         if (!live()) return;
         registryKey.current = tag && classic ? { tag, classic } : null;
         if (current && !tag) phoneProblem = 'Could not verify the receive address in this backup.';
-        const pendingIds = new Set(all.filter((n) => n.sweepPending).map((n) => n.id));
         // Claim links the web (or another phone) sent: listed once, beside this phone's own.
         const mineCodes = new Set(mine.flatMap((n) => (n.link ? [n.link.slice(n.link.indexOf('#') + 1)] : [])));
         const links = parseLinks((payload as { links?: unknown }).links);
         otherLinks.current = links.filter((l) => !mineCodes.has(l.code));
-        // One the vault never showed in a day (a send refused after it was saved) stays out of view; it is still read for two weeks.
-        const stale = new Set(all.filter((n) => n.sweepPending && now - n.createdAt > WAITING_SHOWN_MS).map((n) => n.id));
         // What the notes already list: a deposit by its note, anything this phone sent by its transaction.
         const seenOnChain = {
           commitments: new Set(all.map((n) => n.commitment?.toLowerCase()).filter((x): x is string => Boolean(x))),
           txs: new Set(all.map((n) => (n as { txHash?: string }).txHash?.toLowerCase()).filter((x): x is string => Boolean(x))),
         };
-        const fromNotes = movesFromNotes(all, prices)
-          .filter((m) => !stale.has(m.id))
-          .map((m) => (pendingIds.has(m.id) ? { ...m, state: 'arriving' as const, eta: 'Making it private' } : m));
+        const fromNotes = moneyInMoves(all, prices, now);
         const noteIds = new Set(fromNotes.map((m) => m.id));
         const history = [
           ...fromNotes,
@@ -820,6 +824,22 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       await endSavedPayment(runs, id, kind, deps().store);
     });
     const cancelPayment = ready ? endPayment('cancel') : null;
+    const letGoOfAdd = ready
+      ? async (moveId: string) => {
+          const note = allNotes.current.find((n) => n.id === moveId);
+          const net = note ? networkOfNote(note) : null;
+          if (!note || !net) throw new Error("This one isn't on this phone any more. Pull down on Home to read it again.");
+          if (!note.sweepPending) return 'in' as const;
+          const seen = await clientFor(net)
+            .readContract({ address: net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [note.commitment as Hex] })
+            .catch(() => {
+              throw new Error(`Couldn't reach ${net.name} just now, so nothing changed. Try again in a moment.`);
+            });
+          if (!seen) await markNote(storeFor(address), note, { sendFailed: true });
+          refresh();
+          return seen ? ('in' as const) : ('gone' as const);
+        }
+      : null;
     const stopPayment = ready ? endPayment('stop') : null;
     const payroll: PayrollPort | null = ready
       ? {
@@ -859,6 +879,13 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         }
       : null;
     const cashOut = ready ? (plan: CashOutPlan) => transact(() => executeCashOut(plan, address, deps())) : null;
+    const crossed = ready
+      ? async (moveId: string, end: CrossingEnd, tx?: string) => {
+          const store = storeFor(address);
+          const sent = (await store.list()).find((n) => n.id === moveId)?.sent;
+          if (sent?.cross && !sent.cross.end) await store.update(moveId, { sent: { ...sent, cross: { ...sent.cross, end, ...(tx ? { tx } : {}) } } });
+        }
+      : null;
     const movable = ready ? async () => movableGroups(await usableNotes(), MONEY_NETWORKS) : null;
     const moveToNew = ready ? (groups: MoveGroup[], onItem: (item: MoveItem, index: number) => void) => transact(() => moveAll(groups, { ...deps(), owner: address }, onItem)) : null;
     const planClaimFn = ready ? (info: ClaimInfo) => planClaim(info, address, engine) : null;
@@ -1094,10 +1121,12 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       resumePayment,
       stopPayment,
       cancelPayment,
+      letGoOfAdd,
       payroll,
       planCashOut: planCashOutFn,
       cashOutLink: cashOutLinkFn,
       cashOut,
+      crossed,
       movable,
       moveToNew,
       openClaim,

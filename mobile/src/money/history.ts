@@ -17,6 +17,7 @@ import { two } from '@/data/amounts';
 import type { Coin, Move } from '@/data/mock';
 
 import { networkOfNote } from './config';
+import type { CrossingRecord } from './crossing';
 import { usdOf } from './balance';
 import type { BackupNote } from './recovery';
 
@@ -68,6 +69,24 @@ export function movesFromNotes(notes: (BackupNote & { source?: string })[], pric
     });
   }
   return groupPaymentMoves(out, notes);
+}
+
+/** Under a deposit the vault still doesn't show after a while. Its receipt offers to look again and to let go of it. */
+export const NOT_IN = 'Not in the vault yet';
+/** When one waiting stops being called on its way, and when it leaves the list. It is still looked for, and shows again if it lands. */
+const SURE_MS = 10 * 60_000;
+const SHOWN_MS = 24 * 60 * 60_000;
+
+/** Money in, with what each one waiting for its vault says. One that was refused, reverted or let go of isn't listed. */
+export function moneyInMoves(notes: (BackupNote & { source?: string; sweepPending?: boolean; sendFailed?: boolean })[], prices: Record<string, number>, now = Date.now()): Move[] {
+  const waiting = new Map(notes.filter((n) => n.sweepPending).map((n) => [n.id, n]));
+  return movesFromNotes(notes, prices).flatMap((m) => {
+    const n = waiting.get(m.id);
+    if (!n) return [m];
+    const age = now - n.createdAt;
+    if (n.sendFailed || age > SHOWN_MS) return [];
+    return [{ ...m, state: 'arriving' as const, eta: age > SURE_MS ? NOT_IN : 'Making it private' }];
+  });
 }
 
 /** Swaps made from this phone (its own sealed swap- records), newest first: what came in, and what it gave. */
@@ -182,7 +201,7 @@ const UNCONFIRMED_MS = 60 * 60_000;
  * hasn't shown yet says so, and one that never went isn't listed for long.
  */
 export function sentMoves(
-  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string }; sweepPending?: boolean; sendFailed?: boolean })[],
+  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string; cross?: CrossingRecord }; sweepPending?: boolean; sendFailed?: boolean })[],
   prices: Record<string, number>,
   now = Date.now(),
 ): Move[] {
@@ -213,6 +232,7 @@ export function sentMoves(
       network: net.name,
       to: n.sent.to,
       ...(cash && n.sent.entered ? { again: true as const } : {}),
+      ...(cash && n.sent.land ? { crossing: { chain: n.sent.land, ...n.sent.cross } } : {}),
       ...(n.sweepPending ? { state: 'arriving' as const, eta: age > SENDING_MS ? 'Not confirmed yet' : 'Sending' } : {}),
     });
   }

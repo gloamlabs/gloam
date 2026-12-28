@@ -12,7 +12,7 @@ import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { checkAccountFunds, deleteBackupOnServer, forgetAccount, type FundsCheck, type Left } from '@/money/accountFunds';
-import { OPEN_BRIDGE_KEY, openFor, type OpenBridge } from '@/money/bridgeIn';
+import { openFor } from '@/money/bridgeIn';
 import { bringInKey, parseBringIns } from '@/money/chains/bringIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { forgetPhone } from '@/lib/pairedView';
@@ -22,19 +22,19 @@ import { useChains } from '@/money/chains/ChainsProvider';
 import { keptCodes, keptSeeds } from '@/money/chains/codes';
 import { chainsLeft } from '@/money/chains/left';
 import { walletKeys } from '@/money/walletKeys';
+import { openBridges } from '@/money/openBridges';
 import { keyStore } from '@/money/vault/keyStore';
 import { payrollKeyStore } from '@/money/walletKeyStore';
 import { forgetPeople } from '@/people';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
-import { load } from '@/storage';
 import { usePalette } from '@/theme';
 
 type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 
 /** Only this account's own bring-in holds a deletion back, never one another account left here. */
 const bringInOpen = (wallet: string) => async () =>
-  openFor(await load<OpenBridge>(OPEN_BRIDGE_KEY), wallet) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end);
+  (await openBridges()).some((o) => !o.dropped && openFor(o, wallet)) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end);
 
 function line(l: Left): string {
   if (l.kind === 'arriving') return l.network ? `A payment waiting for you to accept on ${l.network}` : 'A payment on its way';

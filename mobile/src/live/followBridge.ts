@@ -1,12 +1,12 @@
 import * as Haptics from 'expo-haptics';
 
-import { OPEN_BRIDGE_KEY, type BridgeStage, type OpenBridge, bridgeStatus } from '@/money/bridgeIn';
-import { save } from '@/storage';
+import { type BridgeStage, type OpenBridge, bridgeStatus } from '@/money/bridgeIn';
+import { endBridge } from '@/money/openBridges';
 
 import { clearArriving, endArriving, startArriving, updateArriving } from './arriving';
 
 type Status = typeof bridgeStatus;
-type Follow = { id: string; stage: BridgeStage; listeners: Set<(s: BridgeStage) => void>; stop: () => void };
+type Follow = { id: string; stage: BridgeStage | null; listeners: Set<(s: BridgeStage) => void>; stop: () => void };
 
 export const bridgeStages = (o: OpenBridge) => [`Waiting for it on ${o.from}`, `Bringing it to ${o.land}`, 'In your Gloam wallet'];
 
@@ -17,14 +17,16 @@ let following: Follow | null = null;
 
 /**
  * Follows a bring-in with gloam.trade every 5 seconds until it lands or comes
- * back, keeping the Live Activity in step. Opening the same order again joins
- * the follow already running instead of starting a second one. `keep` clears
- * the saved order once it is finished (real orders only). Returns the unsubscribe.
+ * back, keeping the Live Activity in step. The first answer is passed on even
+ * when it is "waiting": until then nobody has looked. Opening the same order
+ * again joins the follow already running instead of starting a second one.
+ * `keep` clears the saved order once it is finished (real orders only).
+ * Returns the unsubscribe.
  */
 export function followBridge(order: OpenBridge, status: Status, keep: boolean, onStage: (s: BridgeStage) => void): () => void {
   if (following?.id !== order.requestId) {
     following?.stop();
-    const f: Follow = { id: order.requestId, stage: 'waiting', listeners: new Set(), stop: () => {} };
+    const f: Follow = { id: order.requestId, stage: null, listeners: new Set(), stop: () => {} };
     following = f;
     const stages = bridgeStages(order);
     startArriving({ title: `Coming from ${order.from}`, detail: stages[0], progress: 0.15, eta: order.from === 'Bitcoin' ? 'About 20 min' : 'A few minutes' });
@@ -50,7 +52,7 @@ export function followBridge(order: OpenBridge, status: Status, keep: boolean, o
       }
       if (s && FINISHED.has(s.stage)) {
         // Finished either way: nothing left to follow.
-        if (keep) save(OPEN_BRIDGE_KEY, null);
+        if (keep) void endBridge(order.requestId).catch(() => {});
         f.stop();
         return;
       }
@@ -60,7 +62,7 @@ export function followBridge(order: OpenBridge, status: Status, keep: boolean, o
   }
   const f = following!;
   f.listeners.add(onStage);
-  if (f.stage !== 'waiting') onStage(f.stage);
+  if (f.stage) onStage(f.stage);
   return () => {
     f.listeners.delete(onStage);
   };

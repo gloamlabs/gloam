@@ -6,7 +6,7 @@ import { Share, View } from 'react-native';
 
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
-import { EndIcon, EndPage } from '@/components/EndPage';
+import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
 import { Explorer } from '@/components/Explorer';
 import { Fact } from '@/components/Facts';
 import { Icon } from '@/components/Icon';
@@ -15,11 +15,13 @@ import { WorkPage } from '@/components/WorkPage';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { BRING_ROW } from '@/money/chains/bringIn';
+import { NOT_IN } from '@/money/history';
 import { useMoney } from '@/money/MoneyProvider';
 import { BringOnItsWay } from '@/flows/BringToStarknet';
 import { ProvePaymentPage } from '@/flows/ProvePaymentPage';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { ChainLinkPanel, linkChain } from '@/flows/ChainLinkPanel';
+import { CrossingCard } from '@/flows/CrossingCard';
 import { SentLinkPanel } from '@/flows/SentLinkPanel';
 import { ChainTakeBack, VaultTakeBack, type TakeLook } from '@/flows/TakeBackPage';
 import { OthersSee } from '@/components/OthersSee';
@@ -36,7 +38,7 @@ import { usd } from '@/data/mock';
 import { Avatar } from '@/flows/SendFlow';
 import { usePalette } from '@/theme';
 
-type Step = 'receipt' | 'prove' | 'proving' | 'proved' | 'provepage' | 'takeback' | 'accepted';
+type Step = 'receipt' | 'prove' | 'proving' | 'proved' | 'provepage' | 'takeback' | 'accepted' | 'gone' | 'in';
 
 /** Only a payment between two people (or a link) can be proved; adds and cash outs are on the chain already. */
 export function canProve(m: Move) {
@@ -50,6 +52,8 @@ export function canProve(m: Move) {
 /** Who paid is never known for a payment the backup holds (the payer is private too). */
 const UNKNOWN_PAYER = 'Private payment';
 
+const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
 /** A payment this phone is sending, not seen in the vault yet. */
 const leaving = (m: Move) => m.state === 'arriving' && m.kind === 'out' && !m.parts;
 
@@ -61,6 +65,7 @@ function headline(m: Move) {
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'A private payment on its way';
   if (m.state === 'arriving' && m.kind === 'swap') return m.who === 'Name claim refund' ? 'A name claim refund on its way' : 'A swap refund on its way';
   if (m.claimed) return `Claimed @${m.claimed}`;
+  if (m.eta === NOT_IN) return m.who;
   if (m.state === 'arriving') return `Arriving ${m.who.replace(/^From /, 'from ')}`;
   if (m.who === 'Claim link') return 'Sent as a claim link';
   if (m.who === 'Claimed a link' || m.who === 'Took back a link') return m.who;
@@ -74,6 +79,7 @@ function headline(m: Move) {
 }
 
 function whoSees(m: Move) {
+  if (m.eta === NOT_IN) return "The vault hasn't seen it, so it isn't private yet. It counts once it lands.";
   if (m.account) return m.account.sees;
   if (leaving(m)) return 'It counts as sent once the network shows it. If it never went out, the money is still in your balance.';
   if (m.state === 'arriving' && m.who === UNKNOWN_PAYER) return 'It counts once it is secured. Only you and whoever paid you can see it.';
@@ -104,6 +110,8 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
   const [copied, setCopied] = useState<'ref' | 'link' | null>(null);
   const [linkTaken, setLinkTaken] = useState(false);
   const [taking, setTaking] = useState<SentLink | null>(null);
+  const [looking, setLooking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const money = useMoney();
   const k = KIND[move.kind];
   const net = NETWORKS.find((n) => n.name === (move.network ?? COIN_NETWORK[move.coin]));
@@ -184,9 +192,34 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
     const l = move.account?.link;
     if (l) return <ChainTakeBack chain={linkChain(l.url)} account={l.account} url={l.url} look={look} onClose={onClose} onBack={back} />;
   }
+  if (step === 'gone') {
+    return (
+      <FlatPage
+        stepKey="gone"
+        title="It never went in"
+        sub={`Gloam just looked on ${net?.name ?? 'the network'}, and the vault doesn't have it. Nothing left your wallet for it, so it's off your list. If it lands after all, it comes back by itself.`}
+        onClose={onClose}
+      />
+    );
+  }
+  if (step === 'in') return <EndPage front={coinPicture(92, p.bg)} landed big title={amountShown} sub="It's in. Your private balance has it in a moment." onClose={onClose} />;
   if (step === 'accepted') return <EndPage front={coinPicture(92, p.bg)} big title={amountShown} sub="Yours now, in your private balance" onClose={onClose} />;
 
   const arriving = move.state === 'arriving';
+  /** A deposit the vault doesn't show after a while: looked for again now, and off the list if it isn't there. */
+  const notIn = move.kind === 'add' && move.eta === NOT_IN && !move.account ? money.letGoOfAdd : null;
+  const lookAgain = async () => {
+    if (!notIn || looking) return;
+    setLooking(true);
+    setProblem(null);
+    try {
+      setStep(await notIn(move.id));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLooking(false);
+    }
+  };
   /** Received, and its payer could still spend it back: the app secures it while open once Auto-secure is on (Settings). */
   const unsecured = MONEY_SEND_LIVE && arriving && move.kind === 'in' && move.who === UNKNOWN_PAYER && !move.account?.accept;
   // The part of it anyone can read, in front of the glass. Nothing there when all of it is private.
@@ -232,6 +265,15 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
           <AcceptPayment large account={move.account.accept.account} payments={[move.account.accept.payment]} onDone={() => setStep('accepted')} />
         ) : unsecured && !money.autoReceive ? (
           <Button label="Secure it now" large onPress={() => money.setAutoReceive(true)} />
+        ) : notIn ? (
+          <View style={{ gap: 10 }}>
+            {problem ? (
+              <T size={13} tone="danger" announce>
+                {problem}
+              </T>
+            ) : null}
+            <Button label="Look again, or cancel it" large busy={looking} onPress={() => void lookAgain()} />
+          </View>
         ) : undefined
       }>
       <View style={{ paddingTop: 18 }}>
@@ -248,6 +290,12 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
           </T>
         </View>
       </View>
+
+      {move.crossing ? (
+        <View style={{ marginTop: 20 }}>
+          <CrossingCard crossing={move.crossing} from={{ symbol: move.symbol ?? move.coin, network: net?.name ?? '', usd: move.usd }} to={move.to ? short(move.to) : ''} at={move.at} moveId={move.id} sealed={sealed || Boolean(move.hiddenAmount)} />
+        </View>
+      ) : null}
 
       {/* A link's receipt is opened for the link: how it stands comes first. */}
       {move.account?.link ? <ChainLinkPanel link={move.account.link} onTake={() => setStep('takeback')} /> : null}
@@ -283,7 +331,7 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
         {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
         {fee === null ? null : <Fact label="Fee" value={fee} />}
         {move.account?.got && !sealed && move.account.fee !== 'Free' ? <Fact label="They got" value={move.account.got} /> : null}
-        {move.kind === 'cashout' && !sealed && !move.account ? <Fact label="They got" value={`$${usd(move.usd - cashOutFee(move.usd)).whole}.${usd(move.usd - cashOutFee(move.usd)).cents}`} /> : null}
+        {move.kind === 'cashout' && !sealed && !move.account && !move.crossing?.got ? <Fact label="They got" value={`$${usd(move.usd - cashOutFee(move.usd)).whole}.${usd(move.usd - cashOutFee(move.usd)).cents}`} /> : null}
         {move.note ? <Fact label="Note" value={move.note} /> : null}
         {move.parts ? <Fact label="Payment parts" value={`${move.parts.received} of ${move.parts.count} ${move.parts.complete ? 'confirmed' : 'received so far'}`} /> : null}
         <Fact

@@ -349,7 +349,10 @@ export function sentRecord(
 export function cashOutRecord(plan: Pick<CashOutPlan, 'net' | 'token' | 'amountWei' | 'to' | 'crossChain'>, hash: Hex, now = Date.now()): PhoneNote {
   const order = plan.crossChain;
   const note = sentRecord('out', plan.net, plan.token, plan.amountWei, order?.recipient ?? plan.to, hash, hash, now);
-  return { ...note, sent: { ...note.sent!, entered: true, ...(order ? { land: order.destination.chain } : {}) } };
+  // The money has gone by now: an order missing any of this is only not followed, it never stops the record.
+  const got = order?.receive?.amountRaw;
+  const cross = order?.requestId && got && /^\d+$/.test(got) ? { order: order.requestId, address: order.depositAddress, symbol: order.destination.symbol, got, decimals: order.destination.decimals } : null;
+  return { ...note, sent: { ...note.sent!, entered: true, ...(order ? { land: order.destination.chain, ...(cross ? { cross } : {}) } : {}) } };
 }
 
 // ---------------------------------------------------------------- private send
@@ -926,7 +929,7 @@ async function screenCashOut(plan: CashOutPlan, owner: Address) {
   if (verdict?.allowed === false) throw new SpendRefused(verdict.message ?? "This cash out can't go to that address.");
 }
 
-export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: SpendDeps): Promise<{ hash: Hex }> {
+export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: SpendDeps): Promise<{ hash: Hex; id: string }> {
   mustSend();
   if (!plan.dryRun.ok) throw new SpendRefused(plan.dryRun.detail ?? 'The cash out would fail.');
   const order = plan.crossChain;
@@ -965,8 +968,9 @@ export async function executeCashOut(plan: CashOutPlan, owner: Address, deps: Sp
   const reply = await postAndFind(relay, unshield.relay, { client, net: plan.net, mark: markOf(unshield.relay), sleep });
   await waitLanded(client, reply.hash, 'cash out', sleep);
   await markNote(deps.store, spent, { status: 'recovered' }).catch(() => undefined);
-  await deps.store.add([cashOutRecord(plan, reply.hash)]).catch(() => 0);
-  return { hash: reply.hash };
+  const record = cashOutRecord(plan, reply.hash);
+  await deps.store.add([record]).catch(() => 0);
+  return { hash: reply.hash, id: record.id };
 }
 
 // ---------------------------------------------------------------- securing a received payment

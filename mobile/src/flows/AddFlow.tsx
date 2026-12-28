@@ -26,10 +26,10 @@ import { BringOnItsWay, BringToStarknet, canGo, type BringApi, type BringStart }
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import { FeeMissing, FeePage } from '@/flows/FeePage';
-import { BRIDGE_SOURCES, bridgeSource, landsFrom, onGloam, OPEN_BRIDGE_KEY, openFor, type BridgeLand, type OpenBridge } from '@/money/bridgeIn';
+import { BRIDGE_SOURCES, bridgeRow, bridgeSource, bridgeStatus, landsFrom, onGloam, openFor, type BridgeLand, type BridgeStage, type OpenBridge } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { MONEY_NETWORKS } from '@/money/config';
-import { load } from '@/storage';
+import { openBridges } from '@/money/openBridges';
 import { useDepositAddress } from '@/money/addresses';
 import { commas } from '@/data/amounts';
 import { units, type FeeCheck, type WalletHolding } from '@/money/deposit';
@@ -82,7 +82,7 @@ const DEPOSIT = '0x7a3f9c2b18e4d5a6f0b3c9e1d2a4b6c8e0f1c21e';
 /** Solana takes its own kind of address, never a 0x one. */
 const DEPOSIT_SOLANA = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
 
-export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /** Opens Add this phone, which brings accounts opened on gloam.trade. */ onAddPhone?: () => void; /** The flow check opens on one page. */ start?: { step: Step; network: string; bring?: BringApi } }) {
+export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /** Opens Add this phone, which brings accounts opened on gloam.trade. */ onAddPhone?: () => void; /** The flow check opens on one page. */ start?: { step: Step; network: string; bring?: BringApi; orders?: { order: OpenBridge; stage: BridgeStage | null }[] } }) {
   const [step, setStep] = useState<Step>(start?.step ?? 'choose');
   const { startNetwork } = useSession();
   // Starts on the network Home is on, else your default.
@@ -92,8 +92,9 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
   /** Where the tracked deposit comes from: a Gloam network directly, or another chain bridged in. */
   const [direct, setDirect] = useState(false);
   const away$ = BRIDGE_LIVE ? AWAY_LIVE : AWAY;
-  /** A bridge order still on its way, kept on the phone (money/bridgeIn). */
-  const [open, setOpen] = useState<OpenBridge | null>(null);
+  /** Bridge orders kept on the phone (money/openBridges), and where gloam.trade says each one is. */
+  const [orders, setOrders] = useState<{ order: OpenBridge; stage: BridgeStage | null }[]>(start?.orders ?? []);
+  const shown = Boolean(start?.orders);
   const [resume, setResume] = useState<OpenBridge | null>(null);
   /** What "Add it privately" opens on after a bridge lands. */
   const [ownStart, setOwnStart] = useState<BringStart | undefined>(undefined);
@@ -136,15 +137,24 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
     return () => clearInterval(id);
   }, [watchStark, refresh]);
   useEffect(() => {
-    if (!BRIDGE_LIVE || !wallet) return;
+    if (!BRIDGE_LIVE || !wallet || step !== 'choose' || shown) return;
     let live = true;
-    load<OpenBridge>(OPEN_BRIDGE_KEY).then((o) => {
-      if (live && openFor(o, wallet) && bridgeSource(o.from)) setOpen(o);
-    });
+    const look = async () => {
+      const kept = (await openBridges()).filter((o) => openFor(o, wallet) && bridgeSource(o.from));
+      if (!live) return;
+      setOrders((was) => kept.map((order) => ({ order, stage: was.find((x) => x.order.requestId === order.requestId)?.stage ?? null })));
+      for (const order of kept) {
+        void bridgeStatus(order.requestId, order.depositAddress).then((s) => {
+          if (live && s) setOrders((was) => was.map((x) => (x.order.requestId === order.requestId ? { order, stage: s.stage } : x)));
+        });
+      }
+    };
+    // Again each time the list shows: an order opened from it may have ended or been let go of.
+    void look();
     return () => {
       live = false;
     };
-  }, [wallet]);
+  }, [wallet, step, shown]);
   const toBridge = (name: string) => {
     setAway(Math.max(0, away$.findIndex((c) => c.name === name)));
     setResume(null);
@@ -173,18 +183,22 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
         </T>
         <View style={{ marginTop: 18 }}>
           {/* With real money: what already sits in the Gloam wallet is made private from here. */}
-          {open ? (
-            <Option
-              icon="clock"
-              title={`On its way from ${open.from}`}
-              sub={`${open.amount} ${open.symbol}, to ${open.land}`}
-              onPress={() => {
-                setAway(Math.max(0, away$.findIndex((c) => c.name === open.from)));
-                setResume(open);
-                setStep('bridge');
-              }}
-            />
-          ) : null}
+          {orders.map(({ order, stage }) => {
+            const row = bridgeRow(order, stage);
+            return row ? (
+              <Option
+                key={order.requestId}
+                icon="clock"
+                title={row.title}
+                sub={row.sub}
+                onPress={() => {
+                  setAway(Math.max(0, away$.findIndex((c) => c.name === order.from)));
+                  setResume(order);
+                  setStep('bridge');
+                }}
+              />
+            ) : null;
+          })}
           {coming.map((r) => (
             <Option
               key={r.id}
@@ -463,7 +477,6 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
           onClose={onClose}
           onBack={() => setStep(resume ? 'choose' : over ? 'lands' : 'list')}
           onAddPrivately={(start) => {
-            setOpen(null);
             setOwnStart(start);
             setStep('own');
           }}

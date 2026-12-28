@@ -11,6 +11,7 @@ import { randomBytes } from './random';
 
 import type { NameRefundInfo } from '../nameClaim';
 import type { SwapRefundInfo } from '../prover/types';
+import type { CrossingRecord } from '../crossing';
 import type { BackupNote } from '../recovery';
 
 export { randomBytes } from './random';
@@ -53,6 +54,8 @@ export type PhoneNote = BackupNote & {
     entered?: true;
     /** A cash out that landed on another network: its name. */
     land?: string;
+    /** The same cash out's order at the bridge, so its receipt can say whether it arrived (money/crossing). */
+    cross?: CrossingRecord;
   };
   /**
    * On a payment sent (pay- ids): the sealed message its payee finds it by, kept
@@ -60,7 +63,7 @@ export type PhoneNote = BackupNote & {
    * the relay's ticket for it once there is one, and how often it was tried.
    */
   memoOwed?: { memo: `0x${string}`; ticket?: string; tries?: number; at?: number };
-  /** On a payment sent: the network reverted it, so history leaves it out unless the vault shows it after all. */
+  /** On a payment sent, or a deposit: it was refused or reverted, or let go of while the vault didn't show it, so history leaves it out unless the vault shows it after all. */
   sendFailed?: boolean;
   /** A claim link sent from this phone (gloam.trade/c#...): the payment's own note, kept so it can be taken back while unclaimed. */
   link?: string;

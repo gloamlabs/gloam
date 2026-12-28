@@ -7,6 +7,7 @@ import { SmallAmount, spokenAmount } from '@/components/Amount';
 import { Icon, type IconName } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { chainLogo } from '@/data/chainLogos';
 import type { Coin, Move } from '@/data/mock';
 import { time, whenLabel } from '@/data/time';
 import { Avatar } from '@/flows/SendFlow';
@@ -64,6 +65,18 @@ export function spokenMove(m: Move, sealed: boolean, when: string): string {
   return [what, amount, when, m.note].filter(Boolean).join(', ');
 }
 
+/** Where money went from and to, as two network marks, the one it landed on in front. */
+function Hop({ from, to }: { from?: number; to?: number }) {
+  const p = usePalette();
+  const mark = { width: 26, height: 26, borderRadius: 8 };
+  return (
+    <View style={{ width: 40, height: 40 }}>
+      {from ? <Image source={from} style={mark} /> : null}
+      {to ? <Image source={to} style={[mark, { position: 'absolute', right: -2, bottom: -2, width: 28, height: 28, borderRadius: 9, borderWidth: 2, borderColor: p.bg }]} /> : null}
+    </View>
+  );
+}
+
 /** One line per payment: who (or what), one thing about it, and the amount. The network and the time are on its receipt. */
 export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: boolean; onPress?: () => void; /** Under a day header: show the time, not the day again. */ clock?: boolean }) {
   const p = usePalette();
@@ -99,6 +112,8 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
     usage ||
     (move.state === 'arriving'
       ? when
+      : move.crossing
+        ? `${move.network ?? ''} to ${move.crossing.chain}${move.crossing.end === 'refunded' ? ', came back' : ''}`
       : move.kind === 'cashout'
         ? move.who.replace(/^To /, '')
         : move.kind === 'add'
@@ -121,6 +136,8 @@ export function MoveRow({ move, sealed, onPress, clock }: { move: Move; sealed: 
       style={{ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64, paddingVertical: stack ? 10 : 0 }}>
       {person ? (
         <Avatar name={move.who.slice(1)} size={40} />
+      ) : move.crossing ? (
+        <Hop from={chainLogo(move.network ?? '')} to={chainLogo(move.crossing.chain)} />
       ) : coin ? (
         <Image source={coin} style={{ width: 40, height: 40, borderRadius: 20 }} />
       ) : (

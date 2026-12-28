@@ -51,6 +51,7 @@ import type { ChainsRequest, StellarHistoryRow } from '@/money/chains/types';
 import { MONEY_NETWORKS } from '@/money/config';
 import { BridgeInFlow, type BridgeApi } from '@/flows/BridgeIn';
 import { bridgeSource, type BridgeQuote } from '@/money/bridgeIn';
+import { NOT_IN } from '@/money/history';
 import { useMarkets } from '@/money/useMarkets';
 import { MaybeSent } from '@/money/landing';
 import { crossChainDestination } from '@/money/crossChain';
@@ -77,7 +78,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'coin' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -146,6 +147,8 @@ function fakeBridge(): BridgeApi {
   };
 }
 
+const NOW = Date.now();
+const WAITING_ORDER = { requestId: 'a', depositAddress: '0x00000000000000000000000000000000DeadBeef', from: 'Robinhood Chain', symbol: 'USDG', amount: '200', land: 'Base', landChainId: 8453, landToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', receiveSymbol: 'USDC', at: NOW - 86_000_000 };
 const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
 const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
 // Stellar, shown here while Gloam isn't open there yet. Made-up addresses, right in shape only.
@@ -368,6 +371,7 @@ function fakeMoney(gloamUnits: string) {
       const scale = 10n ** BigInt(dest.token.decimals - 6);
       const net = (q.amountWei - fee) * scale;
       const crossChain = {
+        requestId: `0x${'c0'.repeat(32)}`,
         depositAddress: '0x4c1D000000000000000000000000000000007e1a',
         destination: { id: dest.id, chainId: dest.chainId, chain: dest.chain, symbol: dest.token.symbol, decimals: dest.token.decimals },
         recipient: q.to.trim(),
@@ -396,7 +400,7 @@ function fakeMoney(gloamUnits: string) {
     },
     cashOut: async () => {
       await wait(1500);
-      return {};
+      return { hash: '0x', id: 'out-1' };
     },
     // Any gloam.trade/r# link reads as 25 USDG asked for; ending it in "open" leaves the amount to the payer.
     readRequest: async (text: string) => {
@@ -486,6 +490,12 @@ export default function DevFlows() {
     { key: 'rcpt-prove', label: 'Receipt: prove a payment' },
     { key: 'snapshot', label: 'Read-only view of a web wallet' },
     { key: 'rcpt-secure', label: 'Receipt: not secured yet' },
+    { key: 'rcpt-notin', label: 'Receipt: a deposit the vault never showed' },
+    { key: 'rcpt-cross', label: 'Receipt: cash out to another network' },
+    { key: 'rcpt-crossed', label: 'Receipt: cash out that arrived' },
+    { key: 'rcpt-cross-old', label: 'Receipt: cash out from before orders were kept' },
+    { key: 'bridge-wait', label: 'Bring over: nothing has arrived' },
+    { key: 'add-orders', label: 'Add money: orders on the list' },
     { key: 'xlm-accept', label: 'Receipt: accept a payment' },
     { key: 'backup', label: 'Back up, with a passkey' },
     { key: 'backup-nopk', label: 'Back up, no passkey on this phone' },
@@ -656,6 +666,29 @@ export default function DevFlows() {
         </ChainsPreview>
       ) : null}
       {isBring(open) ? <BringPreview key={open} look={open} account={SAMPLE_STARK[0]!} onClose={close} /> : null}
+      {open === 'rcpt-notin' ? (
+        <MoneyPreview value={{ letGoOfAdd: () => wait(1200).then(() => 'gone' as const) }}>
+          <ReceiptTray move={{ id: '1766870000000-0xabc', kind: 'add', who: 'From Robinhood Chain', at: NOW - 86_000_000, usd: 200, coin: 'USDG', symbol: 'USDG', network: 'Robinhood Chain', state: 'arriving', eta: NOT_IN }} sealed={false} onClose={close} />
+        </MoneyPreview>
+      ) : null}
+      {open === 'rcpt-cross' || open === 'rcpt-crossed' || open === 'rcpt-cross-old' ? (
+        <MoneyPreview key={open} value={{}}>
+          <ReceiptTray
+            move={{
+              id: 'out-1', kind: 'cashout', who: 'To 0x7a3f…c21e on Base', to: '0x7a3f00000000000000000000000000000000c21e', at: NOW - 40_000, usd: 1200, coin: 'USDG', symbol: 'USDG', network: 'Robinhood Chain',
+              crossing: open === 'rcpt-cross-old' ? { chain: 'Base' } : { chain: 'Base', order: 'a', address: 'b', symbol: 'USDC', got: '1193640000', decimals: 6, ...(open === 'rcpt-crossed' ? { end: 'done' as const, tx: `0x${'ab'.repeat(32)}` } : {}) },
+            }}
+            sealed={false}
+            onClose={close}
+          />
+        </MoneyPreview>
+      ) : null}
+      {open === 'bridge-wait' ? (
+        <BridgeInFlow api={{ ...fakeBridge(), status: async () => ({ stage: 'waiting', outTx: null }) }} from={bridgeSource('Robinhood Chain')!} resume={WAITING_ORDER} onClose={close} onBack={close} onAddPrivately={close} />
+      ) : null}
+      {open === 'add-orders' ? (
+        <AddFlow start={{ step: 'choose', network: 'Base', orders: [{ order: WAITING_ORDER, stage: 'waiting' }, { order: { ...WAITING_ORDER, requestId: 'b', from: 'Solana', symbol: 'USDC', amount: '50' }, stage: 'moving' }, { order: { ...WAITING_ORDER, requestId: 'c', from: 'Tron', symbol: 'USDT', amount: '1,200' }, stage: 'done' }] }} onAddPhone={close} onClose={close} />
+      ) : null}
       {open === 'bridge-arb' || open === 'bridge-sol' ? (
         <BridgeInFlow key={open} api={fakeBridge()} from={bridgeSource(open === 'bridge-arb' ? 'Arbitrum' : 'Solana')!} onClose={close} onBack={close} onAddPrivately={close} />
       ) : null}

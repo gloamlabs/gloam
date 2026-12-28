@@ -267,6 +267,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     coin,
     symbol: asset.symbol,
     network: CHAIN_NETWORK[r.chain],
+    ...(there ? { crossing: { chain: there.name, symbol: asset.symbol, got: r.got, decimals: asset.decimals } } : {}),
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
       fee: fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),

@@ -148,9 +148,10 @@ export function Elapsed({ since }: { since: number }) {
     return () => clearInterval(id);
   }, []);
   const s = Math.max(0, Math.floor((now - since) / 1000));
+  const h = Math.floor(s / 3600);
   return (
     <T size={14} tone="soft">
-      {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
+      {h ? `${h} h ${Math.floor((s % 3600) / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}
     </T>
   );
 }

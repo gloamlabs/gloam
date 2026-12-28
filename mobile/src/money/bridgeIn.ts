@@ -229,6 +229,8 @@ export type OpenBridge = {
   at: number;
   /** The Gloam wallet it lands in, so another account signed in on this phone never sees it. */
   wallet?: string;
+  /** Let go of while nothing had reached its address. It shows again only if money does. */
+  dropped?: true;
 };
 
 export const OPEN_BRIDGE_KEY = 'gloam.bridge.open';
@@ -242,4 +244,30 @@ export const OPEN_BRIDGE_TTL_MS = 2 * 24 * 3600 * 1000;
 export function openFor(o: OpenBridge | null | undefined, wallet: string | null | undefined, now = Date.now()): o is OpenBridge {
   if (!o?.requestId || now - o.at >= OPEN_BRIDGE_TTL_MS) return false;
   return !o.wallet || (Boolean(wallet) && o.wallet.toLowerCase() === wallet!.toLowerCase());
+}
+
+/** What is kept, as a list. An app from before kept one order on its own. */
+export function bridgesIn(kept: unknown): OpenBridge[] {
+  const list = Array.isArray(kept) ? kept : [kept];
+  return list.filter((o): o is OpenBridge => typeof (o as OpenBridge | null)?.requestId === 'string' && typeof (o as OpenBridge).at === 'number');
+}
+
+/** One more kept, newest first. The expired ones go. */
+export const withBridge = (list: readonly OpenBridge[], o: OpenBridge, now = Date.now()): OpenBridge[] =>
+  [o, ...list.filter((x) => x.requestId !== o.requestId && now - x.at < OPEN_BRIDGE_TTL_MS)].slice(0, 20);
+
+/**
+ * What a kept order is called in Add money. Null hides it: one that was let go
+ * of stays out of the list unless money reached its address after all. Never
+ * "on its way" before something has arrived there, or before anyone has looked.
+ */
+export function bridgeRow(o: OpenBridge, stage: BridgeStage | null): { title: string; sub: string } | null {
+  if (o.dropped && (stage === null || stage === 'waiting')) return null;
+  const what = `${o.amount} ${o.symbol}`;
+  if (stage === 'waiting') return { title: `Waiting for ${what}`, sub: `Nothing has arrived from ${o.from} yet` };
+  if (stage === 'moving') return { title: `On its way from ${o.from}`, sub: `${what}, to ${o.land}` };
+  if (stage === 'done') return { title: "It's here", sub: `${what} from ${o.from}, in your Gloam wallet` };
+  if (stage === 'refunded') return { title: 'Sent back', sub: `${what}, on ${o.from}` };
+  if (stage === 'failed') return { title: "It didn't come over", sub: `${what} from ${o.from}` };
+  return { title: `From ${o.from}`, sub: `Checking on ${what}` };
 }

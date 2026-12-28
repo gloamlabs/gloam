@@ -474,6 +474,9 @@ export async function executeDeposit(
   }
 
   const client = deps.client ?? clientFor(plan.net);
+  // It didn't happen. The backup holds the note too, so it is marked here, not only taken off the phone:
+  // history leaves it out, and it still counts if the vault shows it after all.
+  const never = () => deps.store.update(pending.id, { sendFailed: true }).catch(() => undefined);
   let last: Hex | null = null;
   if (sponsored) {
     for (let i = 0; i < plan.calls.length; i++) {
@@ -481,17 +484,17 @@ export async function executeDeposit(
       try {
         last = await deps.sendSponsored!({ chainId: plan.net.chainId, to: c.to, data: c.data, value: c.value, coin: plan.fee.coin });
       } catch (e) {
-        // Refused before any work: the deposit never went, so its note goes too. Maybe sent: it stays, and settles once the vault shows it.
-        if (e instanceof GasNotSent) await deps.store.remove(pending.id).catch(() => undefined);
+        // Refused before any work: the deposit never went. Maybe sent: it stays, and settles once the vault shows it.
+        if (e instanceof GasNotSent) await never();
         throw e;
       }
       const receipt = await receiptOf(client, last, { timeout: 120_000 });
       if (receipt.status !== 'success') {
-        await deps.store.remove(pending.id).catch(() => undefined);
+        await never();
         throw new DepositRefused(c.kind === 'deposit' ? 'The deposit reverted. Nothing was taken from your wallet.' : 'The approval reverted, so nothing was deposited.');
       }
     }
-    await deps.store.update(plan.note.id, { sweepPending: false, txHash: last! });
+    await deps.store.update(plan.note.id, { sweepPending: false, sendFailed: undefined, txHash: last! });
     return { hash: last! };
   }
   const fees = await client.estimateFeesPerGas();
@@ -501,7 +504,7 @@ export async function executeDeposit(
     // Tempo: with no fee token set and no pathUSD, the wallet sets one of its stablecoins first.
     const fee = await planFeeToken(client, plan.wallet, plan.net.stables).catch(() => null);
     if (fee?.action === 'none' && fee.reason === 'no-funds') {
-      await deps.store.remove(pending.id).catch(() => undefined);
+      await never();
       throw new DepositRefused(`You need a little ${plan.net.stables.map((t) => t.symbol).join(', ')} on ${plan.net.name} for the network fee.`);
     }
     if (fee?.action === 'set') {
@@ -532,19 +535,19 @@ export async function executeDeposit(
       // The answer can be lost after the network took it: the wallet's next number has then moved on.
       const next = await client.getTransactionCount({ address: plan.wallet, blockTag: 'pending' }).catch(() => null);
       if (next !== null && next > nonce) throw new MaybeSent('It was sent, but its answer got lost. Check your balance in a few minutes before you add again.');
+      if (next !== null) await never();
       throw e;
     }
     nonce++;
     const receipt = await receiptOf(client, last, { timeout: 120_000 });
     if (receipt.status !== 'success') {
-      // The deposit didn't happen, so its note goes.
-      await deps.store.remove(pending.id).catch(() => undefined);
+      await never();
       throw new DepositRefused(
         c.kind === 'deposit' ? 'The deposit reverted. Nothing was taken from your wallet.' : at < 0 ? "Setting this wallet's fee token on Tempo didn't go through, so nothing was deposited." : 'The approval reverted, so nothing was deposited.',
       );
     }
   }
-  await deps.store.update(plan.note.id, { sweepPending: false, txHash: last! });
+  await deps.store.update(plan.note.id, { sweepPending: false, sendFailed: undefined, txHash: last! });
   return { hash: last! };
 }
 

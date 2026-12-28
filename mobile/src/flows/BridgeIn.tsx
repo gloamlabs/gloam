@@ -12,6 +12,7 @@ import { View } from 'react-native';
 
 import { AmountPage } from '@/components/AmountPage';
 import { Button } from '@/components/Button';
+import { CopyLine } from '@/components/CopyLine';
 import { FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
 import { FreeInput } from '@/components/FreeInput';
@@ -27,7 +28,7 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { commas } from '@/data/amounts';
 import { networkNamed } from '@/data/networks';
-import { bridgeStages, followBridge } from '@/live/followBridge';
+import { bridgeStages, followBridge, stopFollowingBridge } from '@/live/followBridge';
 import {
   ADDRESS_NAME,
   amountProblem,
@@ -36,7 +37,6 @@ import {
   bridgeStatus,
   landFor,
   landsFrom,
-  OPEN_BRIDGE_KEY,
   requestBridgeQuote,
   validSourceAddress,
   type BridgeLand,
@@ -46,9 +46,9 @@ import {
   type OpenBridge,
 } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
+import { dropBridge, keepBridge } from '@/money/openBridges';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useSession } from '@/session';
-import { save } from '@/storage';
 import { font, usePalette } from '@/theme';
 
 type Step = 'amount' | 'coin' | 'details' | 'lands' | 'address' | 'tracking';
@@ -137,7 +137,7 @@ export function BridgeInFlow({
       };
       // Kept before it shows: once the address is on screen, money can be on its way to it.
       // A stand-in (the flow check) keeps nothing, so it can't touch a real order's place.
-      if (api === REAL) save(OPEN_BRIDGE_KEY, open);
+      if (api === REAL) await keepBridge(open);
       setQuote(q);
       setOrder(open);
       setStep('address');
@@ -392,9 +392,11 @@ function Tracking({
   onAddPrivately: (start: { chainId: number; token: string }) => void;
 }) {
   const p = usePalette();
-  const [stage, setStage] = useState<BridgeStage>('waiting');
+  /** Null until gloam.trade has answered once: nothing is said about it before then. */
+  const [stage, setStage] = useState<BridgeStage | null>(null);
+  const [letGo, setLetGo] = useState<'ask' | 'done' | null>(null);
   const stages = STAGES(order);
-  const at = stage === 'waiting' ? 0 : stage === 'moving' ? 1 : 3;
+  const at = stage === 'moving' ? 1 : stage === 'done' ? 3 : 0;
   const ended = stage === 'done';
 
   // The follow outlives this tray (followBridge), so closing it keeps the Lock Screen in step.
@@ -441,9 +443,62 @@ function Tracking({
       </Tray>
     );
   }
+  const what = `${order.amount} ${order.symbol}`;
+  if (letGo === 'done') {
+    return <FlatPage stepKey="bridge-cancelled" title="Cancelled" sub={`Nothing had arrived, and nothing was taken. Don't send to that address now. If you already did, it shows in Add money once it arrives.`} onClose={onClose} />;
+  }
+  if (stage === 'moving') {
+    return (
+      <Tray page title="On its way" stepKey="bridge-tracking" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
+        <OnItsWay logo={logo} from={`${what} from ${order.from}`} stages={stages} at={at} since={order.at} />
+      </Tray>
+    );
+  }
+  // Nothing has reached the address, so there is nothing on its way and nothing to lose by letting go.
+  if (stage === 'waiting' && letGo === 'ask') {
+    return (
+      <FlatPage
+        stepKey="bridge-cancel"
+        title={'Cancel this one?'}
+        sub={`No ${order.symbol} has arrived, so there's nothing to give back. If you already sent it, keep waiting.`}
+        onClose={onClose}
+        footer={
+          <View style={{ gap: 6 }}>
+            <Button
+              label="Cancel it"
+              large
+              onPress={() => {
+                if (keep) {
+                  void dropBridge(order.requestId).catch(() => {});
+                  stopFollowingBridge();
+                }
+                setLetGo('done');
+              }}
+            />
+            <Button label="Keep waiting" kind="quiet" onPress={() => setLetGo(null)} />
+          </View>
+        }
+      />
+    );
+  }
   return (
-    <Tray page title="On its way" stepKey="bridge-tracking" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
-      <OnItsWay logo={logo} from={`${order.amount} ${order.symbol} from ${order.from}`} stages={stages} at={at} since={order.at} />
+    <Tray
+      page
+      title={stage ? 'Not here yet' : 'Checking'}
+      stepKey="bridge-tracking"
+      onClose={onClose}
+      footer={
+        <View style={{ gap: 6 }}>
+          <Button label="Keep it in the background" kind="secondary" large onPress={onClose} />
+          {stage ? <Button label="Cancel" kind="quiet" onPress={() => setLetGo('ask')} /> : null}
+        </View>
+      }>
+      <OnItsWay logo={logo} from={`${what} from ${order.from}`} stages={stages} at={at}>
+        <T size={13} tone="soft" style={{ marginTop: 20, marginBottom: 8 }}>
+          {`Send ${what} on ${order.from} to this address, if you haven't yet.`}
+        </T>
+        <CopyLine text={order.depositAddress} spoken="Copy the deposit address" />
+      </OnItsWay>
     </Tray>
   );
 }

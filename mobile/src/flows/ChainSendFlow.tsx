@@ -56,6 +56,7 @@ import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/ass
 import { OUT_CHAINS, looksEvm, outAddressProblem, outChain, outCosts, shownFees, type OutInfo } from '@/money/chains/cashOutTo';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
+import { CrossingCard } from '@/flows/CrossingCard';
 import { landedUnseen, linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import {
   CASH_OUT_FEE_BPS,
@@ -94,7 +95,7 @@ type Result = {
   /** A claim link made: the link to share. */
   link?: string;
   /** Landed on another network: which, what arrives there, and the transaction to follow it by. */
-  out?: { chain: string; arrives: bigint; tx: string };
+  out?: { chain: string; arrives: bigint; tx: string; sent: bigint; at: number };
 };
 type Out = Pick<OutInfo, 'on' | 'burnFee' | 'prices'>;
 /** What the pool said about an address to pay on Starknet, or the vault's network about one on Stellar (`no`: it can't be, and why), and which address that was. */
@@ -405,7 +406,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
         const got = await chains.act(account.id, () =>
           engine.starknet.cashOutTo(account.id, { chainId: dest.chainId, to: toText, amount: value, maxFee: relay?.fee ?? undefined, maxSpent: costs.spent, arrives: costs.arrives }),
         );
-        r = { explorer: got.explorer, pending: false, out: { chain: dest.name, arrives: BigInt(got.arrives), tx: got.txHash } };
+        r = { explorer: got.explorer, pending: false, out: { chain: dest.name, arrives: BigInt(got.arrives), tx: got.txHash, sent: value, at: landedAt() } };
         kept = { ...base, tx: got.txHash, amount: value.toString(), got: BigInt(got.arrives).toString(), fee: BigInt(got.fee).toString(), at: landedAt(), explorer: got.explorer, net: dest.chainId };
       } else {
         const got = await chains.act(account.id, () =>
@@ -549,7 +550,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
               {result.link
                 ? 'For whoever opens it. Take it back from its receipt while nobody has.'
                 : result.out
-                  ? `${arrived ? 'Arrived' : 'On its way'} on ${result.out.chain}, to ${short(toText)}, after the fees`
+                  ? `Sent to ${short(toText)} on ${result.out.chain}, after the fees`
                   : mode === 'send'
                     ? `Sent to ${short(toText)}, privately`
                     : `Sent to ${short(toText)}${split && split.fee > 0n ? ', after the fee' : ''}`}
@@ -573,6 +574,18 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           </View>
         ) : (
           <>
+            {result.out ? (
+              <View style={{ marginTop: 18 }}>
+                <CrossingCard
+                  crossing={{ chain: result.out.chain, symbol: asset.symbol, got: result.out.arrives.toString(), decimals: asset.decimals }}
+                  from={{ symbol: asset.symbol, network: net, usd: Number(result.out.sent) / 10 ** asset.decimals }}
+                  to={short(toText)}
+                  at={result.out.at}
+                  sealed={Boolean(hidden)}
+                  arrived={arrived}
+                />
+              </View>
+            ) : null}
             {result.explorer ? <Explorer url={result.explorer} /> : null}
             <SavePayee kind={kind} to={toText} />
           </>

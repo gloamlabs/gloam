@@ -31,6 +31,7 @@ import { AddPhoneTray } from '@/flows/AddPhoneTray';
 import { finished } from '@/money/payrollBook';
 import { dueShort } from '@/money/paydayCalendar';
 import { usePayroll } from '@/payroll';
+import { NOT_IN } from '@/money/history';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 
@@ -265,7 +266,7 @@ export default function Home({ start = null }: { start?: Open }) {
               accessibilityHint={inflight.length === 1 ? 'Opens the receipt' : 'Opens your activity'}
               style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <T size={13} weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
-                {inflight.length > 1 ? `${inflight.length} payments on their way` : sealed || inflight[0].hiddenAmount ? 'A payment on its way' : `$${usd(inflight[0].usd).whole}.${usd(inflight[0].usd).cents} on its way`}
+                {inflight.length > 1 ? `${inflight.length} payments on their way` : `${sealed || inflight[0].hiddenAmount ? 'A payment' : `$${usd(inflight[0].usd).whole}.${usd(inflight[0].usd).cents}`}${inflight[0].eta === NOT_IN ? '' : ' on its way'}`}
               </T>
               {inflight.length === 1 && inflight[0].eta ? (
                 <T size={13} weight="medium" tone="soft" numberOfLines={1}>

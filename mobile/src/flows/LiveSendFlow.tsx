@@ -43,6 +43,7 @@ import { Press } from '@/components/Press';
 import { AmountSkeleton } from '@/components/AmountSkeleton';
 import { DoneGlass } from '@/components/DoneGlass';
 import { FlatPage } from '@/components/EndPage';
+import { CrossingCard } from '@/flows/CrossingCard';
 import { Fact } from '@/components/Facts';
 import { HoldingRow } from '@/components/HoldingRow';
 import { NetworkPage } from '@/components/NetworkPage';
@@ -203,6 +204,9 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   const [savedNow, setSavedNow] = useState(false);
   const [asLink, setAsLink] = useState(false);
   const [copied, setCopied] = useState(false);
+  /** Its row in history, and when it left: a cash out to another network is followed from there. */
+  const [sentId, setSentId] = useState<string | undefined>(undefined);
+  const [sentAt, setSentAt] = useState(0);
   const [payNote, setPayNote] = useState<string | undefined>(undefined);
   const [readingRequest, setReadingRequest] = useState(false);
   // Cash out only: the destination id when it lands on another chain, null for this chain.
@@ -359,7 +363,11 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         if (mode === 'send' && 'payee' in plan && plan.payee.tag) people.markPaid(plan.payee.tag);
         if ('payment' in out && out.payment?.memosPending) { void loadRuns().catch(() => setRecoveryError('Could not reload saved payments. Reopen Send.')); setRecovery(true); }
-        else setStep('done');
+        else {
+          if ('id' in out) setSentId(out.id);
+          setSentAt(Date.now());
+          setStep('done');
+        }
       },
       (e) => {
         if (!live) return;
@@ -1044,7 +1052,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
           <Button label="Done" large onPress={onClose} />
         )
       }>
-      <DoneGlass>
+      <DoneGlass height={order ? 200 : undefined}>
         {link ? (
           <T size={56} weight="medium" tight tnum={false}>
             {hidden ? '••••' : shown}
@@ -1071,6 +1079,18 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
                 : `Sent to ${who}, privately`}
         </T>
       </View>
+      {order && 'fee' in plan ? (
+        <View style={{ marginTop: 18 }}>
+          <CrossingCard
+            crossing={{ chain: order.destination.chain, order: order.requestId, address: order.depositAddress, symbol: order.destination.symbol, got: order.receive.amountRaw, decimals: order.destination.decimals }}
+            from={{ symbol: pot.token.symbol, network: pot.net.name, usd: Number(plan.amountWei) / 10 ** pot.token.decimals }}
+            to={who}
+            at={sentAt}
+            moveId={sentId}
+            sealed={Boolean(hidden)}
+          />
+        </View>
+      ) : null}
       {canSave ? (
         <Press
           haptic="select"
