@@ -499,10 +499,12 @@ test("the new-wallet sheet goes back to a waiting claim while it is free, unless
 
 const { knowledgeBlock } = await import("../src/lib/telegramBot/knowledge");
 
-test("Glim says a claim link is claimed with an email sign-in on every mainnet, not with a wallet app only", () => {
+test("Glim offers email sign-in for claims on every EVM mainnet", () => {
   const k = knowledgeBlock();
-  assert.match(k, /On every mainnet \([^)]+\) you can claim by signing in with your email/);
-  for (const k2 of MAINNETS) assert.ok(k.includes(label(k2)), `names ${label(k2)}`);
+  const networks = k.match(/On every EVM mainnet \(([^)]+)\) you can claim by signing in with your email/)?.[1];
+  assert.ok(networks, "email claims name their EVM networks");
+  for (const k2 of MAINNETS) assert.ok(networks.includes(label(k2)), `names ${label(k2)}`);
+  assert.doesNotMatch(networks, /Solana|Starknet|Stellar/);
   assert.match(k, /While the Gloam relay is on \(the default\) claiming needs no gas/);
   assert.match(k, /A wallet works too: /);
   assert.doesNotMatch(k, /On Robinhood Chain you need a wallet app/);
