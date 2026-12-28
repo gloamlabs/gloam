@@ -1,6 +1,6 @@
 /**
- * Where a Gloam account's private account on Solana comes from: a secret that
- * Turnkey never sees, never a signature.
+ * Where a Gloam account's private account on Solana comes from: a secret made on
+ * the person's device, never a signature.
  *
  * A Gloam wallet's signatures are made and kept by Turnkey, and Gloam's Turnkey
  * account can read them, so an account derived from one (lib/solanaRings/account,
@@ -16,8 +16,10 @@
  *    passkey (lib/recovery), with its own salt.
  *  - code: 16 random bytes made in this browser, shown once as a backup code
  *    (backupCodeFor) for the person to save. Kept on this device sealed like the
- *    private balance (lib/solanaRings/gloamCodes), and in the recovery backup
- *    when that backup is keyed by a passkey. A new device asks for the code.
+ *    private balance (lib/solanaRings/gloamCodes), and in the recovery backup.
+ *    A new device asks for the code unless the backup brought it. A backup keyed
+ *    by the Gloam wallet's signature can be opened with that signature, which the
+ *    app says where one is chosen (lib/recovery carriesCodes).
  *
  * The account seed is HKDF-SHA256 over the root, salted for Solana accounts and
  * bound to the root's kind and the account index (accountSeedFromRoot), so a
