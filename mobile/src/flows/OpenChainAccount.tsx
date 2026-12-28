@@ -24,6 +24,7 @@ import { networkNamed } from '@/data/networks';
 import { CHAIN_NETWORK } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { backupCodeFor, CODE_SECRET_BYTES, type ChainKey } from '@/money/chains/keys';
+import { useMoney } from '@/money/MoneyProvider';
 import { randomBytes } from '@/money/vault/random';
 import { font, usePalette } from '@/theme';
 
@@ -57,6 +58,9 @@ export function OpenChainAccount({
   const [problem, setProblem] = useState<string | null>(null);
   const name = CHAIN_NETWORK[chain];
   const kept = chains.backs.includes(chain);
+  // Until the backup has been read it may hold an account already, so a second one isn't offered.
+  const { status } = useMoney();
+  const reading = status === 'opening' || status === 'error';
 
   const go = (to: Step) => {
     setProblem(null);
@@ -146,9 +150,9 @@ export function OpenChainAccount({
             first
             picture={<PickIcon name="plus" size={44} on={p.surface} />}
             title="No, start one"
-            sub={kept ? 'One tap, and your backup keeps it' : 'It takes a minute'}
-            spoken="No, start one"
-            onPress={() => (kept ? void start() : byHand())}
+            sub={reading ? 'Once your backup has opened' : kept ? 'One tap, and your backup keeps it' : 'It takes a minute'}
+            spoken={reading ? 'No, start one. Once your backup has opened' : 'No, start one'}
+            onPress={reading ? undefined : () => (kept ? void start() : byHand())}
           />
         </View>
       </Tray>

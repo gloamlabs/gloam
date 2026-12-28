@@ -86,7 +86,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'receive-on-sol' | 'receive-new' | 'receive-wait' | 'receive-down' | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -569,6 +569,10 @@ export default function DevFlows() {
     { key: 'coin-held', label: 'Invest: a coin you bought' },
     { key: 'buy-none', label: 'Invest: buy with no cash there' },
     { key: 'sell', label: 'Invest: sell a coin' },
+    { key: 'receive-on-sol', label: 'Receive, on Solana' },
+    { key: 'receive-new', label: 'Receive on Starknet, no account' },
+    { key: 'receive-wait', label: 'Receive on Solana, still opening' },
+    { key: 'receive-down', label: 'Receive on Solana, no answer' },
     { key: 'open-one', label: 'Open an account, the backup keeps its code' },
     { key: 'open-fail', label: 'Open an account, the backup fails' },
     { key: 'open-hand', label: 'Open an account, a code to save' },
@@ -662,7 +666,21 @@ export default function DevFlows() {
       {open === 'name' || open === 'name-short' ? <NameFlow onClose={close} onSwap={() => setOpen('swap')} /> : null}
       {open === 'prove' ? <ProveFundsFlow onClose={close} /> : null}
       {open === 'claim' ? <ClaimFlow onClose={close} /> : null}
-      {open === 'receive' ? <ReceiveFlow onClose={close} onAdd={close} /> : null}
+      {open === 'receive' || open === 'receive-on-sol' || open === 'receive-new' || open === 'receive-wait' || open === 'receive-down' ? (
+        <ChainsPreview
+          value={{
+            status: 'ready',
+            accounts: open === 'receive' || open === 'receive-on-sol' ? [HELD_SOL] : [],
+            unread: open === 'receive-wait' ? ['solana'] : [],
+            failed: open === 'receive-down' ? [{ chain: 'solana', counted: false }] : [],
+            settled: open !== 'receive-wait',
+            backs: ['solana', 'starknet'],
+            openNew: async () => void (await wait(3000)),
+            act: (_id, run) => run(),
+          }}>
+          <ReceiveFlow key={open} start={open === 'receive' ? undefined : open === 'receive-new' ? 'Starknet' : 'Solana'} onClose={close} onAdd={close} onClaim={close} onAddPhone={close} />
+        </ChainsPreview>
+      ) : null}
       {open === 'link-request' || open === 'link-open' ? (
         <LiveSendFlow key={open} mode="send" start={`https://www.gloam.trade/r#preview8Kd93LmQ2x${open === 'link-open' ? 'open' : ''}`} onClose={close} />
       ) : null}

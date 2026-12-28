@@ -36,12 +36,13 @@ export function NetworkStack({ size = 20 }: { size?: number }) {
   );
 }
 
-/** Every network with its logo, the chosen one checked. */
-export function NetworkList({ value, onPick }: { value: string; onPick: (n: string) => void }) {
+/** Every network with its logo, the chosen one checked. `also`: chains with accounts of their own, and what to say under each. */
+export function NetworkList({ value, also = [], onPick }: { value: string; also?: readonly { name: string; sub?: string }[]; onPick: (n: string) => void }) {
+  const list = [...PRIVATE_NETWORKS.filter((n) => !also.some((x) => x.name === n.name)).map((n) => ({ name: n.name, sub: undefined })), ...also];
   return (
     <View>
-      {PRIVATE_NETWORKS.map((n, i) => (
-        <Pick key={n.name} first={i === 0} picture={<Image source={n.logo} style={{ width: 36, height: 36, borderRadius: 11 }} />} title={n.name} spoken={n.name} chosen={n.name === value} onPress={() => onPick(n.name)} />
+      {list.map(({ name, sub }, i) => (
+        <Pick key={name} first={i === 0} picture={<Image source={networkNamed(name).logo} style={{ width: 36, height: 36, borderRadius: 11 }} />} title={name} sub={sub} spoken={sub ? `${name}. ${sub}` : name} chosen={name === value} onPress={() => onPick(name)} />
       ))}
     </View>
   );

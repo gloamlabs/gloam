@@ -13,7 +13,7 @@ import { QRCard } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { networkNamed } from '@/data/networks';
-import { CHAIN_NETWORK } from '@/money/chains/assets';
+import { CHAIN_ASSETS, CHAIN_NETWORK } from '@/money/chains/assets';
 import { chains as engine } from '@/money/chains';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { shortAddress as short } from '@/money/chains/rules';
@@ -27,18 +27,19 @@ const NOTE: Record<ChainAccount['chain'], string> = {
 };
 
 /**
- * Receive on a Home for a chain with accounts of its own: that chain's private account,
- * never the EVM receive address. With more than one account on the chain, you pick which.
+ * Receive on a chain with accounts of its own (ReceiveFlow, once that network is picked): that
+ * chain's private account, never the EVM receive address. With more than one there, you pick which.
  * A private address on Stellar is too long for a QR code, so its code is a link that
  * opens Pay with the address filled in, as on gloam.trade.
  */
-export function ChainReceiveFlow({ accounts, onClose }: { accounts: ChainAccount[]; onClose: () => void }) {
+export function ChainReceiveFlow({ accounts, onNetwork, onClaim, onClose }: { accounts: ChainAccount[]; /** To another network. */ onNetwork?: () => void; onClaim?: () => void; onClose: () => void }) {
   const [i, setI] = useState(0);
   const [picking, setPicking] = useState(false);
   const [copied, setCopied] = useState(false);
   const a = accounts[Math.min(i, accounts.length - 1)];
   const network = CHAIN_NETWORK[a.chain];
   const net = networkNamed(network);
+  const [asset, ...others] = CHAIN_ASSETS[a.chain];
   const { act } = useChains();
   const wide = Math.min(useWindowDimensions().width - 88, 320);
   // Stellar: the link for the code. Null: it couldn't be made, and the address can still be copied.
@@ -113,7 +114,7 @@ export function ChainReceiveFlow({ accounts, onClose }: { accounts: ChainAccount
           <Skeleton width={wide} height={wide} radius={12} />
         )}
       </QRCard>
-      <T size={28} weight="medium" tight style={{ marginTop: 22 }}>
+      <T size={28} weight="medium" tight tnum={false} style={{ marginTop: 22 }}>
         {stellar ? short(a.address) : `${a.address.slice(0, 8)}…${a.address.slice(-6)}`}
       </T>
       <T size={14} tone="soft" style={{ marginTop: 6 }}>
@@ -122,17 +123,19 @@ export function ChainReceiveFlow({ accounts, onClose }: { accounts: ChainAccount
       <View style={{ marginTop: 14 }}>
         <Fact
           first
-          label={accounts.length > 1 ? 'Account' : 'Network'}
+          label="They pay you"
           value={
             <>
               <Image source={net.logo} style={{ width: 20, height: 20, borderRadius: 6 }} />
               <T size={14} weight="medium">
-                {accounts.length > 1 ? `${short(a.address)} on ${network}` : network}
+                {others.length ? `On ${network}` : `${asset.symbol} on ${network}`}
               </T>
             </>
           }
-          onPress={accounts.length > 1 ? () => setPicking(true) : undefined}
+          onPress={onNetwork}
         />
+        {accounts.length > 1 ? <Fact label="Account" value={short(a.address)} onPress={() => setPicking(true)} /> : null}
+        {onClaim ? <Fact label="Someone sent a link" value="Claim it" onPress={onClaim} /> : null}
       </View>
     </Tray>
   );

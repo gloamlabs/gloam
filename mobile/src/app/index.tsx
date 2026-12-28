@@ -42,7 +42,6 @@ import { SavedHome } from '@/components/SavedHome';
 import { MONEY_LIVE, MONEY_SEND_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { takeIncoming, useIncoming } from '@/links/opened';
 import { CashPage } from '@/flows/CashPage';
-import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import type { ChainSendMode } from '@/flows/ChainSendFlow';
 import { ChainsTray } from '@/flows/ChainsTray';
@@ -70,7 +69,7 @@ import { CoinStacks } from '@/components/CoinStacks';
 import { useEarnRate } from '@/money/earnRate';
 import { MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainreceive' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
 
 /** The balance and its lines take about a quarter of the screen; the tiles share what is left, so Home is one screen. */
 const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, screen * 0.24)));
@@ -109,11 +108,8 @@ export default function Home({ start = null }: { start?: Open }) {
     const funded = chains.accounts.some((a) => a.chain === chainView && a.address && Object.values(a.balances).some((u) => u > 0n));
     setOpen(!chainView || funded ? mode : 'chains');
   };
-  // Receive there shows that chain's private account; with none on this phone yet, how to bring one.
   const chainHere = chainView ? chains.accounts.filter((a) => a.chain === chainView && a.address) : [];
-  // Funded first, so the account you use is the one shown.
-  const receiveOn = [...chainHere].sort((x, y) => Number(Object.values(y.balances).some((u) => u > 0n)) - Number(Object.values(x.balances).some((u) => u > 0n)));
-  const startReceive = () => setOpen(!chainView ? 'receive' : receiveOn.length ? 'chainreceive' : 'chains');
+  const startReceive = () => setOpen('receive');
   const bringing = useBringing();
   // USDC that reached a Starknet account's own address (from an exchange or a wallet) and isn't private yet.
   const waitingOn = chainView === 'starknet' ? chainHere.find((a) => !bringing.has(a.id) && Object.values(a.waiting ?? {}).some((u) => u > 0n)) : undefined;
@@ -421,6 +417,15 @@ export default function Home({ start = null }: { start?: Open }) {
       ) : null}
       {open === 'receive' ? (
         <ReceiveFlow
+          start={chainView ? net : undefined}
+          onAddPhone={
+            auth.live
+              ? () => {
+                  handOff();
+                  setOpen('addphone');
+                }
+              : undefined
+          }
           onClose={() => setOpen(null)}
           onAdd={() => {
             handOff();
@@ -537,7 +542,6 @@ export default function Home({ start = null }: { start?: Open }) {
       {open === 'start' ? <LiveBackupTray start onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
       {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
-      {open === 'chainreceive' && receiveOn.length ? <ChainReceiveFlow accounts={receiveOn} onClose={() => setOpen(null)} /> : null}
       {open === 'chainadd' && adding ? <ChainAddFlow account={adding} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (

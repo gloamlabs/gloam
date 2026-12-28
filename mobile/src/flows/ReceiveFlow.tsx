@@ -6,13 +6,17 @@ import { Share, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { AmountPage } from '@/components/AmountPage';
 import { Fact } from '@/components/Facts';
-import { Skeleton } from '@/components/Loaders';
+import { Skeleton, Waiting } from '@/components/Loaders';
 import { QRCard, useQRSide } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { sampleCode, usd } from '@/data/mock';
 import { networkNamed } from '@/data/networks';
+import { ChainReceiveFlow } from '@/flows/ChainReceiveFlow';
 import { NetworkList } from '@/flows/NetworkTray';
+import { OpenChainAccount } from '@/flows/OpenChainAccount';
+import { CHAIN_NETWORK, chainNamed } from '@/money/chains/assets';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { useSession } from '@/session';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { useMoney } from '@/money/MoneyProvider';
@@ -22,13 +26,20 @@ import { Image } from 'expo-image';
 
 type Step = 'show' | 'network' | 'request' | 'link';
 
-export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; onAdd: () => void; onClaim?: () => void }) {
+/**
+ * Get paid, on any network: the vault networks share one private address, and Solana, Starknet and
+ * Stellar show the private account there (ChainReceiveFlow), or open one when there is none.
+ */
+export function ReceiveFlow({ start, onClose, onAdd, onClaim, onAddPhone }: { /** The network Home is on, when it is one with accounts of its own. */ start?: string; onClose: () => void; onAdd: () => void; onClaim?: () => void; onAddPhone?: () => void }) {
   const [step, setStep] = useState<Step>('show');
   const [typed, setTyped] = useState('0');
   const [copied, setCopied] = useState(false);
   const { startNetwork } = useSession();
   // Which network you'd like to be paid on; starts on the one Home is on, else your default.
-  const [netName, setNetName] = useState(startNetwork);
+  const [netName, setNetName] = useState(start ?? startNetwork);
+  const chains = useChains();
+  const chain = chainNamed(netName);
+  const { status } = useMoney();
   const net = networkNamed(netName);
   const { tag, name } = useReceiveAddress();
   const address = tag ?? '';
@@ -43,6 +54,25 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
+
+  if (step === 'show' && chain && chains.open.includes(chain)) {
+    // Funded first, so the account you use is the one shown.
+    const funded = (x: { balances: Record<string, bigint> }) => Number(Object.values(x.balances).some((u) => u > 0n));
+    const here = chains.accounts.filter((a) => a.chain === chain && a.address).sort((x, y) => funded(y) - funded(x));
+    const toNetwork = () => setStep('network');
+    if (here.length) return <ChainReceiveFlow key={chain} accounts={here} onNetwork={toNetwork} onClaim={onClaim} onClose={onClose} />;
+    const failed = chains.failed.some((f) => f.chain === chain);
+    if (failed || chains.unread.includes(chain) || !chains.settled || status === 'opening') {
+      return (
+        <Tray page title="Receive" stepKey="chain-wait" onClose={onClose} onBack={toNetwork} footer={failed ? <Button label="Try again" large onPress={chains.refresh} /> : undefined}>
+          <View style={{ marginTop: 18 }}>
+            {failed ? <PreviewNotice title={`${netName} didn't answer`} sub="Your account is safe. Its address shows here once it can be read." /> : <Waiting label={`Opening your ${netName} account`} />}
+          </View>
+        </Tray>
+      );
+    }
+    return <OpenChainAccount key={chain} only={chain} onAddPhone={onAddPhone} onClose={onClose} onBack={toNetwork} onOpened={() => {}} />;
+  }
 
   if (step === 'show' && (PREVIEW_MONEY || !tag)) {
     return (
@@ -113,6 +143,7 @@ export function ReceiveFlow({ onClose, onAdd, onClaim }: { onClose: () => void; 
       <Tray page title="Network" stepKey="network" onClose={onClose} onBack={() => setStep('show')}>
         <NetworkList
           value={net.name}
+          also={chains.status === 'off' ? [] : chains.open.map((c) => ({ name: CHAIN_NETWORK[c], sub: chains.accounts.some((a) => a.chain === c) || chains.unread.includes(c) || !chains.settled || status === 'opening' ? undefined : 'No account yet' }))}
           onPick={(n) => {
             setNetName(n);
             setStep('show');
