@@ -47,19 +47,27 @@ export function useBarSpace() {
  */
 let open = 0;
 let backs: Back[] = [];
-type Back = { go: () => void };
+/** One of the words on the black button at the foot of a page: Receive, Send, Buy, Sell. */
+export type FootWord = { label: string; icon: IconName; go: () => void; off?: boolean };
+/** `words`: the page's own, in place of Receive and Send. */
+type Back = { go: () => void; words: readonly FootWord[] | null };
 const listeners = new Set<() => void>();
 function emit() {
   for (const l of listeners) l();
 }
-export function useTrayPresence(back?: () => void) {
+export function useTrayPresence(back?: () => void, words?: readonly FootWord[]) {
   const keeps = Boolean(back);
-  const held = useRef<Back>({ go: () => {} });
+  const held = useRef<{ back?: () => void; words?: readonly FootWord[] }>({});
   useEffect(() => {
-    held.current.go = back ?? (() => {});
+    held.current = { back, words };
   });
+  // What they say. What they do is looked up when they are pressed, so a page drawn again doesn't redraw the bar.
+  const said = words ? JSON.stringify(words.map((w) => [w.label, w.icon, Boolean(w.off)])) : null;
   useEffect(() => {
-    const mine = held.current;
+    const mine: Back = {
+      go: () => held.current.back?.(),
+      words: said ? (JSON.parse(said) as [string, IconName, boolean][]).map(([label, icon, off], i) => ({ label, icon, off, go: () => held.current.words?.[i]?.go() })) : null,
+    };
     if (keeps) backs = [...backs, mine];
     else open += 1;
     emit();
@@ -68,7 +76,7 @@ export function useTrayPresence(back?: () => void) {
       else open = Math.max(0, open - 1);
       emit();
     };
-  }, [keeps]);
+  }, [keeps, said]);
 }
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -85,8 +93,8 @@ export function goTab(href: Place) {
 /**
  * The foot of the app: the places on the left margin and a + on the right one, with
  * nothing around them. The + grows from the thumb into the menu and shrinks back. On a page
- * about the money itself (Cash) the places give way to a way back, and the + widens into the
- * two things money does there, in words: come in, go out.
+ * about the money itself (Cash, Invest, a coin) the places give way to a way back, and the +
+ * widens into the two things money does there, in words: Receive and Send, or Buy and Sell.
  * `at` is for the preview screens, which stand at a route of their own.
  */
 export function TabBar({ at }: { at?: Place }) {
@@ -196,6 +204,7 @@ export function TabBar({ at }: { at?: Place }) {
           onToggle={() => setMenu(!menu)}
           page={page}
           onPage={onPage}
+          words={back?.words ?? null}
           onPick={start}
         />
       </Animated.View>
@@ -209,7 +218,7 @@ const WAYS: { action: 'receive' | 'send'; icon: IconName }[] = [
 ];
 
 /** The + and the menu are one black shape: a circle on the margin that grows up and to the left until it is a sheet, or only to the left until it holds two words. */
-function Menu({ open: up, grown, page, onPage, foot, actions, onToggle, onPick }: { open: boolean; grown: SharedValue<number>; /** 1 on a page that has the words instead of the +. */ page: SharedValue<number>; onPage: boolean; foot: number; actions: Action[]; onToggle: () => void; onPick: (a: Action) => void }) {
+function Menu({ open: up, grown, page, onPage, words: own, foot, actions, onToggle, onPick }: { open: boolean; grown: SharedValue<number>; /** 1 on a page that has the words instead of the +. */ page: SharedValue<number>; onPage: boolean; /** The page's own words. */ words: readonly FootWord[] | null; foot: number; actions: Action[]; onToggle: () => void; onPick: (a: Action) => void }) {
   const p = usePalette();
   const { width, height } = useWindowDimensions();
   const off = actions.length === 0;
@@ -218,6 +227,12 @@ function Menu({ open: up, grown, page, onPage, foot, actions, onToggle, onPick }
   if (!off && list.join() !== actions.join()) setList(actions);
   const wide = width - SHEET_SIDE * 2;
   const tall = Math.min(list.length * ROW + 26 + PLUS + 12, height - 120);
+
+  const now: readonly FootWord[] = own ?? WAYS.map((w) => ({ label: ACTION_LABEL[w.action], icon: w.icon, off, go: () => onPick(w.action) }));
+  // The page's words stay while it closes, as the list does.
+  const [last, setLast] = useState(now);
+  if (onPage && last !== now && (own ? last !== own : last.some((w, i) => w.label !== now[i]?.label || w.off !== now[i]?.off) || last.length !== now.length)) setLast(now);
+  const ways = onPage ? now : last;
 
   // As wide as its words turn out to be, at the phone's own text size.
   const words = useSharedValue(PLUS);
@@ -252,14 +267,17 @@ function Menu({ open: up, grown, page, onPage, foot, actions, onToggle, onPick }
         pointerEvents={onPage ? 'auto' : 'none'}
         accessibilityElementsHidden={!onPage}
         importantForAccessibility={onPage ? 'auto' : 'no-hide-descendants'}
-        onLayout={(e) => words.set(e.nativeEvent.layout.width)}
+        onLayout={(e) => {
+          const to = e.nativeEvent.layout.width;
+          words.set(page.get() > 0.5 ? withTiming(to, motion) : to);
+        }}
         style={[{ position: 'absolute', right: 0, bottom: 0, height: PLUS, flexDirection: 'row', paddingHorizontal: 8 }, said]}>
-        {WAYS.map((w) => (
-          <Press key={w.action} scaleTo={0.95} disabled={off} onPress={() => onPick(w.action)} accessibilityLabel={ACTION_LABEL[w.action]} accessibilityState={{ disabled: off }} style={{ height: PLUS, paddingHorizontal: 14, justifyContent: 'center' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, opacity: off ? 0.45 : 1 }}>
+        {ways.map((w) => (
+          <Press key={w.label} scaleTo={0.95} disabled={w.off} onPress={w.go} accessibilityLabel={w.label} accessibilityState={{ disabled: Boolean(w.off) }} style={{ height: PLUS, paddingHorizontal: 14, justifyContent: 'center' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, opacity: w.off ? 0.45 : 1 }}>
               <Icon name={w.icon} size={17} color={p.onInk} />
               <T size={15} weight="medium" tone="onInk" numberOfLines={1}>
-                {ACTION_LABEL[w.action]}
+                {w.label}
               </T>
             </View>
           </Press>

@@ -8,7 +8,7 @@ import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
 import { Fact } from '@/components/Facts';
-import { LinkCopyShare } from '@/components/LinkCopyShare';
+import { LinkReady } from '@/components/LinkReady';
 import { OthersSee } from '@/components/OthersSee';
 import { CoinOn, Pick, PickIcon, Picks } from '@/components/Picks';
 import { Press } from '@/components/Press';
@@ -304,12 +304,15 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
   }
 
   if (step === 'done') {
+    const held = holdings[coin];
+    const typed = `${usd(value).whole}.${usd(value).cents}`;
+    if (asLink && made) return <LinkReady amount={`$${typed}`} coins={`${typed} ${held.symbol}`} symbol={held.symbol} network={held.network} link={link} hidden={Boolean(hidden)} onClose={onClose} />;
     return (
       <EndPage
-        front={asLink ? <EndIcon name="link" /> : mode === 'cashout' ? <EndIcon name="up" /> : <Face to={who} size={92} />}
+        front={mode === 'cashout' ? <EndIcon name="up" /> : <Face to={who} size={92} />}
         big
         title={hidden ? '••••' : `$${usd(value).whole}.${usd(value).cents}`}
-        sub={asLink ? 'For whoever opens it. You can take it back until then.' : mode === 'cashout' ? `Sent to ${short(raw)}, after the fee` : `Sent to ${who}, privately`}
+        sub={mode === 'cashout' ? `Sent to ${short(raw)}, after the fee` : `Sent to ${who}, privately`}
         onClose={onClose}
         footer={
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -317,11 +320,6 @@ function SampleSendFlow({ mode, onClose, onDone, onReceipt, onAdd, to: known }: 
             <Button label="Done" large flex onPress={onClose} />
           </View>
         }>
-        {asLink && made ? (
-          <View style={{ marginTop: 16 }}>
-            <LinkCopyShare link={link} />
-          </View>
-        ) : null}
         {canSave ? (
           <Press
             haptic="select"

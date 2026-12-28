@@ -45,3 +45,9 @@ export function coins(n: number): string {
   if (!(n > 0)) return '0';
   return n < 1000 ? n.toLocaleString('en-US', { maximumSignificantDigits: 4 }) : Math.floor(n).toLocaleString('en-US');
 }
+
+/** Dollars held or sent: $60, and $182.40 where there are cents. */
+export function asCash(v: bigint, decimals: number): string {
+  const s = two(v, decimals);
+  return s.startsWith('<') ? '<$0.01' : `$${s.replace(/\.\d$/, (tenths) => `${tenths}0`)}`;
+}

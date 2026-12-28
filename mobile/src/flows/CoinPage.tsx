@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Amount } from '@/components/Amount';
-import { Button } from '@/components/Button';
 import { Candles } from '@/components/Candles';
 import { Fact } from '@/components/Facts';
 import { T } from '@/components/T';
@@ -65,19 +64,10 @@ export function CoinPage({ m, held, cost, sealed, onClose, onBack, onSend, onBuy
       stepKey={`coin-${m.symbol}`}
       onClose={onClose}
       onBack={onBack}
-      footer={
-        <View style={{ gap: 12 }}>
-          {closed ? (
-            <T size={13} tone="soft" style={{ textAlign: 'center' }}>
-              {closed}
-            </T>
-          ) : null}
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            {held && onSell ? <Button label="Sell" kind="secondary" large flex onPress={onSell} /> : held ? <Button label="Send" kind="secondary" large flex onPress={onSend} /> : null}
-            <Button label={`Buy ${m.symbol}`} large flex off={!onBuy} onPress={() => onBuy?.()} />
-          </View>
-        </View>
-      }>
+      base={[
+        { label: 'Buy', icon: 'down', off: !onBuy, go: () => onBuy?.() },
+        ...(held && onSell ? [{ label: 'Sell', icon: 'up' as const, go: onSell }] : held ? [{ label: 'Send', icon: 'up' as const, go: onSend }] : []),
+      ]}>
       <View style={{ paddingTop: 18 }}>
         <T size={13} weight="medium" tone="soft" numberOfLines={1} adjustsFontSizeToFit>
           {under ? `Open ${dollars(under.open)}   High ${dollars(under.high)}   Low ${dollars(under.low)}` : `One ${m.symbol} costs`}
@@ -108,6 +98,11 @@ export function CoinPage({ m, held, cost, sealed, onClose, onBack, onSend, onBuy
           />
         ) : null}
 
+        {closed ? (
+          <T size={13} tone="soft" style={{ marginTop: 14 }}>
+            {`${closed}.`}
+          </T>
+        ) : null}
         {held ? (
           <View style={{ marginTop: 18 }}>
             <T size={13} weight="medium" style={{ marginBottom: 2 }}>
@@ -126,6 +121,7 @@ export function CoinPage({ m, held, cost, sealed, onClose, onBack, onSend, onBuy
             ) : (
               held.on.map((x) => <Fact key={x.network} label={`On ${x.network}`} value={sealed ? HIDDEN : dollars(x.usd)} />)
             )}
+            {onSell ? <Fact label={'Send ' + m.symbol} value="" onPress={onSend} /> : null}
             {cost && cost.other > 0 ? (
               <T size={13} tone="soft" style={{ marginTop: 6 }}>
                 {`${sealed ? 'Some of it' : `${coins(cost.other)} ${m.symbol}`} came another way, so what you paid covers only what you bought here.`}

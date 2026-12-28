@@ -34,19 +34,20 @@ import { BIO_NAME } from '@/data/platform';
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Icon } from '@/components/Icon';
-import { LinkCopyShare } from '@/components/LinkCopyShare';
+import { LinkReady } from '@/components/LinkReady';
+import { tokenLogo } from '@/money/tokenLogo';
 import { PasteButton } from '@/components/PasteButton';
 import { PayeePicks, SavePayee, usePayees } from '@/components/Payees';
 import { PayReasonAsk } from '@/components/PayReasonAsk';
 import { Press } from '@/components/Press';
 import { CAN_SCAN, ScanView } from '@/components/Scan';
-import { EndIcon, EndPage } from '@/components/EndPage';
+import { EndPage } from '@/components/EndPage';
 import { Explorer } from '@/components/Explorer';
 import { Fact } from '@/components/Facts';
 import { NotConfirmed } from '@/components/NotConfirmed';
 import { OthersSee } from '@/components/OthersSee';
 import { NetworkPage } from '@/components/NetworkPage';
-import { Pick, PickIcon, Picks } from '@/components/Picks';
+import { CoinOn, Pick, PickIcon, Picks } from '@/components/Picks';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
@@ -539,21 +540,32 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
   const title = mode === 'send' ? `Send on ${net}` : `Cash out from ${net}`;
 
   if (step === 'done' && result) {
+    const coins = shown;
+    if (result.link) {
+      return (
+        <LinkReady
+          amount={asset.stable ? `$${unitsText(value ?? 0n, asset.decimals, true)}` : coins}
+          coins={coins}
+          symbol={asset.symbol}
+          network={net}
+          link={result.link}
+          hidden={Boolean(hidden)}
+          note={result.pending ? `${net} hasn’t confirmed it yet. You can share it now, and take it back from Activity until someone opens it.` : undefined}
+          onClose={onClose}
+        />
+      );
+    }
     return (
       <EndPage
-        front={result.link ? <EndIcon name="link" /> : <EndIcon name={mode === 'send' ? 'seal' : 'up'} />}
+        front={<CoinOn logo={tokenLogo(asset.symbol)} badge={logo} size={92} on={p.bg} />}
         big
         title={hidden ? '••••' : result.out ? `${unitsText(result.out.arrives, asset.decimals, asset.stable)} ${asset.symbol}` : shown}
         sub={
           <View style={{ gap: 4 }}>
             <T size={15} tone="soft" announce>
-              {result.link
-                ? 'For whoever opens it. Take it back from its receipt while nobody has.'
-                : result.out
-                  ? `Sent to ${short(toText)} on ${result.out.chain}, after the fees`
-                  : mode === 'send'
-                    ? `Sent to ${short(toText)}, privately`
-                    : `Sent to ${short(toText)}${split && split.fee > 0n ? ', after the fee' : ''}`}
+              {result.out
+                ? `Sent to ${short(toText)} on ${result.out.chain}, after the fees`
+                : `Sent to ${short(toText)} on ${net}${mode === 'send' ? ', privately' : split && split.fee > 0n ? ', after the fee' : ''}`}
             </T>
             {result.out && !arrived ? (
               <T size={13} tone="soft">
@@ -568,11 +580,6 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
           </View>
         }
         onClose={onClose}>
-        {result.link ? (
-          <View style={{ marginTop: 16 }}>
-            <LinkCopyShare link={result.link} />
-          </View>
-        ) : (
           <>
             {result.out ? (
               <View style={{ marginTop: 18 }}>
@@ -589,8 +596,7 @@ export function ChainSendFlow({ account, mode, onClose }: { account: ChainAccoun
             {result.explorer ? <Explorer url={result.explorer} /> : null}
             <SavePayee kind={kind} to={toText} />
           </>
-        )}
-        {mode === 'send' && !result.link && !result.pending ? <PayReasonAsk /> : null}
+        {mode === 'send' && !result.pending ? <PayReasonAsk /> : null}
       </EndPage>
     );
   }

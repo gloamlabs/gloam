@@ -102,6 +102,8 @@ import {
   type SwapQuoteView,
   type SwapResult,
 } from './swap';
+import type { BridgeLand } from './bridgeIn';
+import { planFar, quoteFar, type FarPlan, type FarPort } from './farBuyPlan';
 import { ownerCodesIn, solanaCodesIn } from './chains/keys';
 import type { BackupCodes } from './chains/sources';
 import type { SavedPayee } from './payees';
@@ -232,6 +234,12 @@ export type Money = {
   planSwap: ((q: { chainId: number; from: string; to: string; amountWei: bigint; quote: SwapQuoteView }) => Promise<SwapPlan>) | null;
   /** Sends a planned swap. Refuses while MONEY_SEND_LIVE is off. */
   swap: ((plan: SwapPlan) => Promise<SwapResult>) | null;
+  /** About what cash on another network buys, or why it would stop, read only (./farBuyPlan). */
+  quoteFar: ((q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => ReturnType<typeof quoteFar>) | null;
+  /** The same, priced for real and proved up to the slide. The bridge opens an address for it; nothing is sent. */
+  planFar: ((q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => Promise<FarPlan>) | null;
+  /** What such a buy does with this account, one step at a time (./FarBuyProvider). */
+  far: FarPort | null;
   /** Whether a @name is free for this account and what it takes, read only. */
   quoteName: ((name: string, years: number) => Promise<NameQuote>) | null;
   /** A private name claim, proved and dry-run (a larger GLOAM note is split first, at send time), read only. */
@@ -302,6 +310,9 @@ const OFF: Money = {
   planTakeBack: null,
   makeRequest: null,
   readRequest: null,
+  quoteFar: null,
+  planFar: null,
+  far: null,
   provePayment: null,
   proveFunds: null,
   swapCoins: null,
@@ -367,7 +378,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 /** How often an open app reads the vaults again. */
 const EVERY_MS = 60_000;
 
-type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
+type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees'> & { history: Move[] };
 
 /** A payment on its way as a row: no amount until it is secured and opened. */
 function arrivingMove(i: Incoming): Move {
@@ -970,6 +981,23 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return quoteSwapOf({ net: from.net, from: from.token, to: to.token, amountWei: q.amountWei }, engine);
         }
       : null;
+    const quoteFarFn = ready ? (q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) => quoteFar({ ...tokenOn(q.chainId, q.symbol), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name }, engine) : null;
+    const planFarFn = ready
+      ? async (q: { chainId: number; symbol: string; amountWei: bigint; land: BridgeLand; coin: string; name: string }) =>
+          planFar({ ...tokenOn(q.chainId, q.symbol), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name }, { notes: await usableNotes(), owner: address, engine })
+      : null;
+    const farPort: FarPort | null =
+      ready && sendAdd
+        ? {
+            account: address,
+            engine,
+            notes: async () => availableNotes(runs, await everyNote()),
+            store: () => storeFor(address),
+            leave: (plan) => transact(() => executeCashOut(plan, address, deps())),
+            add: sendAdd,
+            swap: (plan) => transact(() => executeSwap(plan, deps())),
+          }
+        : null;
     const planSwapFn = ready
       ? async (q: { chainId: number; from: string; to: string; amountWei: bigint; quote: SwapQuoteView }) => {
           const from = tokenOn(q.chainId, q.from);
@@ -1171,6 +1199,9 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       quoteSwap,
       planSwap: planSwapFn,
       swap,
+      quoteFar: quoteFarFn,
+      planFar: planFarFn,
+      far: farPort,
       proveFunds: proveFundsFn,
       quoteName: quoteNameFn,
       planName,

@@ -17,9 +17,10 @@ import { ofCoin } from '@/data/amounts';
 import { kindOf } from '@/data/cash';
 import type { Coin, Move } from '@/data/mock';
 
-import { networkOfNote } from './config';
+import { moneyNetwork, networkOfNote } from './config';
 import type { CrossingRecord } from './crossing';
 import { usdOf } from './balance';
+import type { TripPaid } from './farBuy';
 import type { BackupNote } from './recovery';
 
 export type InKind = 'deposit' | 'received';
@@ -38,7 +39,7 @@ const FAMILY: Record<string, Coin> = { USDC: 'USDC', 'USDC.e': 'USDC', USDT: 'US
 export const coinFamily = (symbol: string): Coin | undefined => FAMILY[symbol];
 
 /** Money in, newest first, in the app's Move shape. A note in a token with no price yet is left out. */
-export function movesFromNotes(notes: (BackupNote & { source?: string })[], prices: Record<string, number>): Move[] {
+export function movesFromNotes(notes: (BackupNote & { source?: string; trip?: string })[], prices: Record<string, number>): Move[] {
   const seen = new Set<string>();
   const out: Move[] = [];
   for (const n of notes) {
@@ -67,6 +68,7 @@ export function movesFromNotes(notes: (BackupNote & { source?: string })[], pric
       symbol: value.symbol,
       network: net.name,
       ...(n.note ? { note: n.note } : {}),
+      ...(n.trip ? { trip: n.trip } : {}),
     });
   }
   return groupPaymentMoves(out, notes);
@@ -79,7 +81,7 @@ const SURE_MS = 10 * 60_000;
 const SHOWN_MS = 24 * 60 * 60_000;
 
 /** Money in, with what each one waiting for its vault says. One that was refused, reverted or let go of isn't listed. */
-export function moneyInMoves(notes: (BackupNote & { source?: string; sweepPending?: boolean; sendFailed?: boolean })[], prices: Record<string, number>, now = Date.now()): Move[] {
+export function moneyInMoves(notes: (BackupNote & { source?: string; sweepPending?: boolean; sendFailed?: boolean; trip?: string })[], prices: Record<string, number>, now = Date.now()): Move[] {
   const waiting = new Map(notes.filter((n) => n.sweepPending).map((n) => [n.id, n]));
   return movesFromNotes(notes, prices).flatMap((m) => {
     const n = waiting.get(m.id);
@@ -93,9 +95,17 @@ export function moneyInMoves(notes: (BackupNote & { source?: string; sweepPendin
 /** Cash into a coin is a buy, a coin into cash is a sale, and anything else a swap of one for the other. */
 const tradeName = (gave: string, got: string) => (kindOf(gave) === 'cash' && kindOf(got) === 'coins' ? `Bought ${got}` : kindOf(gave) === 'coins' && kindOf(got) === 'cash' ? `Sold ${gave}` : `${gave} to ${got}`);
 
+/** What left another network for a buy, as its receipt says it. */
+function farPaid(t: TripPaid | undefined): Move['gave'] | null {
+  const net = t ? moneyNetwork(t.chainId) : undefined;
+  const token = net?.stables.find((x) => x.address.toLowerCase() === t!.asset.toLowerCase());
+  if (!t || !net || !token || !/^\d+$/.test(t.wei)) return null;
+  return { symbol: token.symbol, amount: ofCoin(BigInt(t.wei), token.decimals, token.symbol), network: net.name };
+}
+
 /** Swaps made from this phone (its own sealed swap- records), newest first: what came in, and what it gave. */
 export function swapMoves(
-  notes: (BackupNote & { swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean } })[],
+  notes: (BackupNote & { swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean; trip?: TripPaid } })[],
   prices: Record<string, number>,
 ): Move[] {
   const out: Move[] = [];
@@ -126,7 +136,8 @@ export function swapMoves(
       coin: coinFamily(value.symbol) ?? 'USDC',
       symbol: value.symbol,
       network: net.name,
-      gave: { symbol: from.symbol, amount: ofCoin(fromWei, from.decimals, from.symbol) },
+      gave: farPaid(n.swapped.trip) ?? { symbol: from.symbol, amount: ofCoin(fromWei, from.decimals, from.symbol) },
+      ...(n.swapped.trip ? { trip: n.swapped.trip.id } : {}),
     });
   }
   return out.sort((a, b) => b.at - a.at);
@@ -208,7 +219,7 @@ const UNCONFIRMED_MS = 60 * 60_000;
  * hasn't shown yet says so, and one that never went isn't listed for long.
  */
 export function sentMoves(
-  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string; cross?: CrossingRecord }; sweepPending?: boolean; sendFailed?: boolean })[],
+  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string; cross?: CrossingRecord; trip?: string }; sweepPending?: boolean; sendFailed?: boolean })[],
   prices: Record<string, number>,
   now = Date.now(),
 ): Move[] {
@@ -231,7 +242,7 @@ export function sentMoves(
     out.push({
       id: n.id,
       kind: cash ? 'cashout' : 'out',
-      who: cash ? `To ${shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
+      who: cash ? `To ${n.sent.trip ? 'your Gloam wallet' : shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
       at: n.createdAt,
       usd: value.usd,
       coin: coinFamily(value.symbol) ?? 'USDC',
@@ -239,9 +250,20 @@ export function sentMoves(
       network: net.name,
       to: n.sent.to,
       ...(cash && n.sent.entered ? { again: true as const } : {}),
+      ...(n.sent.trip ? { trip: n.sent.trip } : {}),
       ...(cash && n.sent.land ? { crossing: { chain: n.sent.land, ...n.sent.cross } } : {}),
       ...(n.sweepPending ? { state: 'arriving' as const, eta: age > SENDING_MS ? 'Not confirmed yet' : 'Sending' } : {}),
     });
   }
   return groupPaymentMoves(out, notes);
+}
+
+/**
+ * The steps of a buy on another network, folded into it: while it is on its way (`open`) its
+ * own row stands for all of them, and once bought the buy's row does. One that ended any other
+ * way keeps the rows of what did happen.
+ */
+export function foldTrips(moves: readonly Move[], open: ReadonlySet<string>): Move[] {
+  const bought = new Set(moves.flatMap((m) => (m.trip && m.kind === 'swap' && m.state !== 'arriving' && !m.who.startsWith('Swap refunded') ? [m.trip] : [])));
+  return moves.filter((m) => !m.trip || (!open.has(m.trip) && (m.kind === 'swap' || !bought.has(m.trip))));
 }

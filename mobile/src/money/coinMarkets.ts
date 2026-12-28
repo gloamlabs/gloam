@@ -42,6 +42,8 @@ export type Market = {
   /** Changed hands in the last day. */
   traded?: number;
   top?: { usd: number; at: number };
+  /** Prices couldn't be read for a while: this one is from `at`. */
+  stale?: true;
 };
 
 const API = 'https://api.coingecko.com/api/v3';
@@ -88,6 +90,34 @@ let reading: Promise<Market[]> | null = null;
 /** The last list read, however old. */
 export const lastMarkets = (): Market[] | null => last?.list ?? null;
 
+/** Older than this and still not read again, a list says so. */
+const OLD_MS = 15 * 60_000;
+/** Older than this it isn't shown at all. */
+const GONE_MS = 24 * HOUR;
+const kept = (): Market[] => {
+  const age = last ? Date.now() - last.at : GONE_MS;
+  if (!last || age >= GONE_MS) return [];
+  const { list, at } = last;
+  return age < OLD_MS ? list : list.map((m) => ({ ...m, at: m.at ?? at, stale: true as const }));
+};
+
+type Shelf = { get: () => Promise<string | null>; set: (text: string) => Promise<unknown> };
+let shelf: Shelf | null = null;
+/** Keeps the list on the phone, so a page opens on the last prices while new ones are read. Answers with them. */
+export async function keepMarkets(on: Shelf): Promise<Market[]> {
+  if (!shelf) {
+    shelf = on;
+    try {
+      const was = JSON.parse((await on.get()) ?? 'null') as { at?: unknown; list?: unknown } | null;
+      const list = Array.isArray(was?.list) ? (was.list as Market[]).filter((m) => m && typeof m.symbol === 'string' && typeof m.name === 'string' && typeof m.id === 'string' && good(m.usd) && Array.isArray(m.week)) : [];
+      if (!last && list.length && good(was?.at) && was.at <= Date.now()) last = { at: was.at, list };
+    } catch {
+      // Nothing kept, or nothing that can be read: the prices are read as if for the first time.
+    }
+  }
+  return kept();
+}
+
 async function readList(): Promise<Market[]> {
   const [j, marks] = await Promise.all([
     fetch(LIST, { headers: { Accept: 'application/json' } }).then(
@@ -98,15 +128,18 @@ async function readList(): Promise<Market[]> {
   ]);
   const next = readMarkets(j);
   const mark = marks[MARKED.id];
-  if (next.length) last = { at: Date.now(), list: mark ? [...next, { ...MARKED, usd: mark, day: null, week: [], at: null }] : next };
-  return last?.list ?? [];
+  if (next.length) {
+    last = { at: Date.now(), list: mark ? [...next, { ...MARKED, usd: mark, day: null, week: [], at: null }] : next };
+    void shelf?.set(JSON.stringify(last)).catch(() => {});
+  }
+  return kept();
 }
 
 /** The list, read again when it is over a minute old. A read that fails keeps the last one, whose prices say when they were. */
 export function markets(): Promise<Market[]> {
   if (last && Date.now() - last.at < FRESH_MS) return Promise.resolve(last.list);
   reading ??= readList()
-    .catch(() => last?.list ?? [])
+    .catch(kept)
     .finally(() => {
       reading = null;
     });

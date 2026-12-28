@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '@/components/Icon';
 import { useKeyboardHeight } from '@/components/useKeyboardLift';
 import { Press } from '@/components/Press';
-import { useBarSpace, useTrayPresence } from '@/components/TabBar';
+import { useBarSpace, useTrayPresence, type FootWord } from '@/components/TabBar';
 import { T } from '@/components/T';
 import { ease, MARGIN, motion, usePalette } from '@/theme';
 
@@ -89,8 +89,8 @@ type TrayProps = {
   page?: boolean;
   /** What to press, under the content. On a page it stays by the thumb. */
   footer?: ReactNode;
-  /** A page whose foot is the app's own: back at the left, Receive and Send at the right, in place of a footer and of the × above. What they start takes the page's place (app/index). */
-  base?: boolean;
+  /** A page whose foot is the app's own: back at the left, Receive and Send at the right, in place of a footer and of the × above. What they start takes the page's place (app/index). Handed words, those stand there instead (Buy, Sell). */
+  base?: boolean | readonly FootWord[];
 };
 
 export function Tray(props: TrayProps) {
@@ -113,7 +113,7 @@ function takesOver(): boolean {
 
 /** The same step as a whole screen: close at the left, the name in the middle, what to press at the bottom. */
 function PageTray({ title, stepKey, onClose, onBack, children, locked, bare, footer, base }: TrayProps) {
-  useTrayPresence(base ? (onBack ?? onClose) : undefined);
+  useTrayPresence(base ? (onBack ?? onClose) : undefined, typeof base === 'object' ? base : undefined);
   const barSpace = useBarSpace();
   const p = usePalette();
   const insets = useSafeAreaInsets();

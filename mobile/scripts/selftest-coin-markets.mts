@@ -135,4 +135,49 @@ if (process.argv.includes('--live')) {
   const r = await fetch('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=ethereum,binancecoin,solana,hyperliquid,zcash,gloam,kinetiq&sparkline=true&price_change_percentage=24h');
   for (const m of readMarkets(await r.json())) console.log(m.symbol, dollars(m.usd), moved(m.day), `${m.week.length} hours`, m.worth ? big(m.worth) : '-', new Date(m.at ?? 0).toISOString());
 }
+{
+  // The last prices are kept on the phone: a page opens on them, says how old they are, and lets go of them after a day.
+  const real = globalThis.fetch;
+  const clock = Date.now;
+  let now = clock();
+  let up = false;
+  Date.now = () => now;
+  globalThis.fetch = (async (u: string) => ({ ok: up, json: async () => (String(u).includes('token-marks') ? { marks: {} } : [eth, gloam]) })) as unknown as typeof fetch;
+  // The module again, with nothing remembered: as the app is when it is opened.
+  const { createRequire } = await import('node:module');
+  const need = createRequire(import.meta.url);
+  const fresh = (): typeof import('../src/money/coinMarkets') => {
+    delete need.cache[need.resolve('../src/money/coinMarkets.ts')];
+    return need('../src/money/coinMarkets.ts');
+  };
+  const kept = new Map<string, string>();
+  const shelf = { get: async () => kept.get('m') ?? null, set: async (t: string) => void kept.set('m', t) };
+  try {
+    const one = fresh();
+    assert.deepEqual(await one.keepMarkets(shelf), []);
+    assert.deepEqual(await one.markets(), [], 'busy from the start: nothing, not a guess');
+    up = true;
+    const read = await one.markets();
+    assert.ok(read.length >= 2 && read.every((m) => !m.stale));
+    assert.ok(kept.has('m'));
+    up = false;
+    const two = fresh();
+    const shown = await two.keepMarkets(shelf);
+    assert.deepEqual(shown, read, 'the next time opens on them');
+    now += 16 * 60_000;
+    const old = await two.markets();
+    assert.ok(old.length === read.length && old.every((m) => m.stale && m.at !== null), 'old prices say so');
+    now += 24 * 3_600_000;
+    assert.deepEqual(await two.markets(), [], 'a day old is not a price');
+    assert.deepEqual(await fresh().keepMarkets(shelf), []);
+    for (const junk of ['{', '[]', '{"at":1,"list":[{}]}', `{"at":${now + 9e9},"list":[]}`]) {
+      kept.set('m', junk);
+      assert.deepEqual(await fresh().keepMarkets(shelf), []);
+    }
+    ok('the last prices are kept for the next time, and say when they were from');
+  } finally {
+    globalThis.fetch = real;
+    Date.now = clock;
+  }
+}
 console.log(`${passed} passed`);

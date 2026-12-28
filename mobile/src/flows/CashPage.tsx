@@ -41,7 +41,7 @@ type Props = {
 /** Swaps run on the vault networks with real money, and only while new ones are switched on (flags PQ_SWAPS). */
 export function useCanSwap(network?: string) {
   const { swapCoins } = useMoney();
-  return MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && (!network || !chainNamed(network)) && Boolean(swapCoins);
+  return MONEY_LIVE && SWAPS_ON_PHONE && (!network || !chainNamed(network)) && Boolean(swapCoins);
 }
 
 /**

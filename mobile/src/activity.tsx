@@ -9,6 +9,8 @@ import { MONEY_LIVE } from '@/data/mode';
 import { ALL, COIN_NETWORK } from '@/data/networks';
 import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useBringIns } from '@/money/chains/BringInProvider';
+import { useFarBuys } from '@/money/FarBuyProvider';
+import { foldTrips } from '@/money/history';
 import { useMoney } from '@/money/MoneyProvider';
 import { useSession } from '@/session';
 
@@ -57,6 +59,8 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   const chains = useChains();
   // Money moving from the Gloam wallet into Starknet, until its own history there lists it.
   const { moves: coming } = useBringIns();
+  // Buys paid for from another network: one row each, whatever steps they are made of.
+  const { moves: buying, open: trips } = useFarBuys();
   // Real money never starts from the sample history.
   const empty = TURNKEY_LIVE || MONEY_LIVE || !onboarded || fresh;
   const [book, setBook] = useState<Book>(() => opening(empty));
@@ -88,7 +92,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       // History from the backup (and payments on their way), with anything made on this phone on top,
       // and what the Solana and Starknet accounts sent from this phone.
       const ids = new Set(book.moves.map((m) => m.id));
-      const moves = [...book.moves, ...money.moves.filter((m) => !ids.has(m.id)), ...chains.moves, ...coming].sort((a, b) => b.at - a.at);
+      const moves = [...book.moves, ...foldTrips(money.moves.filter((m) => !ids.has(m.id)), trips), ...chains.moves, ...coming, ...buying].sort((a, b) => b.at - a.at);
       const lineOn = (net: string, span: Span) => {
         const here = (x: { network?: string }) => net === ALL || x.network === net;
         return balanceLine({
@@ -109,7 +113,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     const lineOn = (net: string, span: Span) =>
       balanceLine({ balance: balanceOn(net), track: book.seeded ? sampleTrack.filter((x) => net === ALL || x.network === net) : [], rest: { balance: 0, moves: book.seeded ? [] : book.moves.filter((m) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net) }, span });
     return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, lineOn, record };
-  }, [book, record, saved, money.holdings, money.moves, money.track, chains.holdings, chains.moves, coming]);
+  }, [book, record, saved, money.holdings, money.moves, money.track, chains.holdings, chains.moves, coming, buying, trips]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -14,6 +14,7 @@
  *
  * Run: npx tsx scripts/selftest-delete-account.mts
  */
+import './stub-images.mts';
 import type { Hex } from 'viem';
 
 import { ACCOUNT_KEYS, deleteBackupOnServer, forgetAccount, fundsLeft, type FundsReads } from '../src/money/accountFunds';
@@ -169,6 +170,9 @@ ok(![...paid.held.keys()].some((k) => k.includes(me.toLowerCase())), "the accoun
 ok(paid.held.has('gloam.payroll.v1:0xother') && paid.held.has('gloam.payment-runs.v1:0xother') && cleared === 1, "another account's team and payments stay");
 const moving = phoneStore([`gloam.bring-in.v1:${me.toLowerCase()}`, 'gloam.bring-in.v1:0xother', 'gloam.phone-notes.v1:0xother']);
 await forgetAccount(me, moving.store, async () => void cleared++);
+const buying = phoneStore([`gloam.far-buy.v1:${me.toLowerCase()}`, 'gloam.far-buy.v1:0xother', 'gloam.phone-notes.v1:0xother']);
+await forgetAccount(me, buying.store, async () => void cleared++);
+ok([...buying.held.keys()].join() === 'gloam.far-buy.v1:0xother,gloam.phone-notes.v1:0xother', "the account's buys on their way go, another account's stay");
 ok([...moving.held.keys()].join() === 'gloam.bring-in.v1:0xother,gloam.phone-notes.v1:0xother', "the account's moves into Starknet go, another account's stay");
 const two = phoneStore([`gloam.phone-notes.v1:${me.toLowerCase()}`, 'gloam.phone-notes.v1:0xother']);
 await forgetAccount(me, two.store, async () => void cleared++);

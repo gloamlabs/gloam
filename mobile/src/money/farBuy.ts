@@ -1,0 +1,319 @@
+/**
+ * Buying a coin with cash that is on another network than the coin.
+ *
+ * A coin trades on one or two networks only (GLOAM on Robinhood Chain), and a private
+ * balance on one network can't pay on another. So the cash makes the trip first, all in
+ * one buy: it leaves the private balance to a one-time address at the bridge (an ordinary
+ * cash out), lands as that network's dollars in the person's own Gloam wallet, goes into
+ * the private balance there, and buys the coin with the same private swap as any other.
+ *
+ * What others can see is the trip: an amount leaving a vault, and the Gloam wallet taking
+ * it and adding it on the other network. Not that a coin was bought with it.
+ *
+ * Every step is written down before the next one starts, so a closed app carries on from
+ * where it was. Whatever fails, the money is in one of three places that belong to the
+ * person, and the end says which: the private balance it left, their Gloam wallet, or the
+ * private balance on the coin's network. Pure, with every read and move handed in.
+ * Checked by scripts/selftest-far-buy.mts.
+ */
+import { formatUnits } from 'viem';
+
+import { ofCoin } from '@/data/amounts';
+import type { Move } from '@/data/mock';
+
+import { BRIDGE_LANDS, BRIDGE_SOURCES, type BridgeCoin, type BridgeLand, type BridgeSource } from './bridgeIn';
+import { SPONSOR_CHAINS } from './deposit';
+
+/* ------------------------------------------------------------------ which cash, which networks */
+
+/** The bridge's own name for a coin in a vault, or null when it can't take it from there. */
+export function bridgeable(chainId: number, symbol: string): { from: BridgeSource; coin: BridgeCoin } | null {
+  const from = BRIDGE_SOURCES.find((s) => s.id === chainId);
+  const coin = from?.coins.find((c) => c.symbol === symbol && c.stable);
+  return from && coin ? { from, coin } : null;
+}
+
+/**
+ * The network a coin is bought on when the cash is elsewhere: one the bridge lands on, and
+ * where Gloam pays the fee to add the money, so nobody needs that network's own coin first.
+ */
+export function homeFor(on: readonly string[]): BridgeLand | null {
+  return BRIDGE_LANDS.find((l) => on.includes(l.name) && SPONSOR_CHAINS.has(l.chainId)) ?? null;
+}
+
+/** About what lands, while an amount is typed: the bridge is asked for its real price only on Next (each one opens an address). A little under what it has quoted. */
+export function aboutLands(pays: bigint, from: number, to: number): bigint {
+  const same = to >= from ? pays * 10n ** BigInt(to - from) : pays / 10n ** BigInt(from - to);
+  const unit = 10n ** BigInt(to);
+  const cost = (same * 45n) / 10_000n + (unit * 6n) / 100n;
+  return same > cost ? same - cost : 0n;
+}
+
+/* ------------------------------------------------------------------ the price it may still buy at */
+
+/** The trip takes a minute or two, and prices move. It buys by itself while the coin costs at most this much more than the review said. */
+export const PRICE_ROOM_PERCENT = 3;
+
+/** Whether `out` for `paid` is still the price that was agreed, give or take. */
+export function priceHolds(agreed: { paid: string; out: string }, paid: bigint, out: bigint): boolean {
+  return out * BigInt(agreed.paid) * 100n >= BigInt(agreed.out) * paid * BigInt(100 - PRICE_ROOM_PERCENT);
+}
+
+/** What left another network for a buy, kept with the swap that finished it. */
+export type TripPaid = { id: string; chainId: number; asset: string; wei: string };
+
+/* ------------------------------------------------------------------ one, as it is written down */
+
+export type FarStage = 'leaving' | 'crossing' | 'landed' | 'adding' | 'added' | 'buying';
+/**
+ * How one ended without the coin. `never`: nothing left. `back`: in the Gloam wallet where it
+ * came from. `wallet`: in the Gloam wallet on the coin's network, not private. `cash`: private
+ * on the coin's network, not spent. `unsure`: nobody can say yet.
+ */
+export type FarEnd = 'never' | 'back' | 'wallet' | 'cash' | 'unsure';
+
+export type FarBuy = {
+  /** The bridge's number for it, and the one-time address the vault pays. */
+  id: string;
+  address: string;
+  /** The Gloam wallet it is for. */
+  wallet: string;
+  at: number;
+  /** When the stage it is in began. */
+  since: number;
+  stage: FarStage;
+  from: { chainId: number; network: string; symbol: string; asset: string; decimals: number; amount: string };
+  to: { chainId: number; network: string; cash: string; asset: string; decimals: number; coin: string; name: string; coinDecimals: number };
+  agreed: { paid: string; out: string };
+  /** What landed, in the cash's base units. */
+  landed?: string;
+  /** The deposit it was added with. */
+  note?: { id: string; commitment: string };
+  end?: { state: FarEnd; why: string };
+};
+
+export type FarDone = { state: 'bought'; got: bigint } | { state: FarEnd; why: string };
+
+const DIGITS = /^\d{1,40}$/;
+const HEX = /^0x[0-9a-fA-F]+$/;
+const STAGES: readonly FarStage[] = ['leaving', 'crossing', 'landed', 'adding', 'added', 'buying'];
+
+function isFarBuy(v: unknown): v is FarBuy {
+  const r = v as FarBuy | null;
+  return Boolean(
+    r && typeof r === 'object' && HEX.test(r.id) && HEX.test(r.address) && HEX.test(r.wallet) && Number.isFinite(r.at) && Number.isFinite(r.since) && STAGES.includes(r.stage) &&
+      r.from && DIGITS.test(r.from.amount) && r.to && typeof r.to.coin === 'string' && r.agreed && DIGITS.test(r.agreed.paid) && DIGITS.test(r.agreed.out) &&
+      (r.landed === undefined || DIGITS.test(r.landed)),
+  );
+}
+
+export const farBuyKey = (wallet: string) => `gloam.far-buy.v1:${wallet.toLowerCase()}`;
+export function parseFarBuys(text: string | null, wallet: string): FarBuy[] {
+  try {
+    const list = JSON.parse(text ?? '[]') as unknown;
+    return Array.isArray(list) ? list.filter(isFarBuy).filter((r) => r.wallet.toLowerCase() === wallet.toLowerCase()) : [];
+  } catch {
+    return [];
+  }
+}
+export const withFarBuy = (list: readonly FarBuy[], r: FarBuy): FarBuy[] => [r, ...list.filter((x) => x.id !== r.id)].sort((a, b) => b.at - a.at);
+
+/** How far it is, for its page. */
+export const farSteps = (r: Pick<FarBuy, 'from' | 'to'>): string[] => [`Leaving ${r.from.network}`, `Crossing to ${r.to.network}`, 'Making it private', `Buying ${r.to.coin}`];
+export const farAt = (stage: FarStage): number => (stage === 'leaving' ? 0 : stage === 'crossing' ? 1 : stage === 'landed' || stage === 'adding' ? 2 : 3);
+
+export const FAR_ENDS: Record<FarEnd, string> = { never: 'Nothing was taken', back: 'It came back', wallet: 'Not bought yet', cash: 'Not bought', unsure: 'Not confirmed yet' };
+
+/** Its row in Activity until it is over. Bought, the swap's own row tells it. */
+export const FAR_ROW = 'far-';
+export function farMove(r: FarBuy): Move {
+  return {
+    id: `${FAR_ROW}${r.id}`,
+    kind: 'swap',
+    who: `Buying ${r.to.coin}`,
+    at: r.at,
+    usd: Number(formatUnits(BigInt(r.from.amount), r.from.decimals)),
+    coin: 'USDC',
+    symbol: r.to.coin,
+    network: r.to.network,
+    gave: { symbol: r.from.symbol, amount: ofCoin(BigInt(r.from.amount), r.from.decimals, r.from.symbol) },
+    state: 'arriving',
+    eta: r.end ? FAR_ENDS[r.end.state] : farSteps(r)[farAt(r.stage)],
+  };
+}
+
+/* ------------------------------------------------------------------ one step at a time */
+
+export type FarDeps = {
+  /** Where the bridge says it is, and the transaction it landed with. Null: no answer. */
+  order: (r: FarBuy) => Promise<{ stage: 'waiting' | 'moving' | 'done' | 'failed' | 'refunded'; outTx: string | null } | null>;
+  /** What is on the bridge's one-time address now. Null: no answer. */
+  atAddress: (r: FarBuy) => Promise<bigint | null>;
+  /** What the landing transaction paid the Gloam wallet. Null while it can't be read. */
+  paid: (r: FarBuy, tx: string) => Promise<bigint | null>;
+  /** The cash in the Gloam wallet on the coin's network. Null: no answer. */
+  inWallet: (r: FarBuy) => Promise<bigint | null>;
+  /** Adds it privately. `began` is called with the deposit before anything is sent. */
+  add: (r: FarBuy, amount: bigint, began: (note: { id: string; commitment: string }) => Promise<void>) => Promise<void>;
+  /** Whether the vault has that deposit. Null: no answer. */
+  has: (r: FarBuy) => Promise<boolean | null>;
+  /** The price now for all of what landed, or why there can't be one. */
+  price: (r: FarBuy, amount: bigint) => Promise<{ out: bigint; quote: unknown } | { stop: string }>;
+  buy: (r: FarBuy, amount: bigint, quote: unknown) => Promise<{ got: bigint; refunded: boolean }>;
+  /** What became of a buy the app closed on: never sent, bought, given back, or not known yet. */
+  bought: (r: FarBuy) => Promise<{ state: 'open' } | { state: 'bought'; got: bigint } | { state: 'refunded' } | { state: 'unknown' }>;
+  keep: (r: FarBuy) => Promise<void>;
+  now: () => number;
+  /** A failure that is no proof nothing went out. */
+  maybe: (e: unknown) => boolean;
+  /** The buy is over and didn't happen, its money back in the balance or held for it. */
+  over: (e: unknown) => boolean;
+};
+
+export type FarStep = { go: FarBuy } | { end: FarDone } | { wait: number; why?: string };
+
+const MIN = 60_000;
+/** A cash out nobody can find after this never went. Ethereum can hold one back for longer. */
+const lostAfter = (r: FarBuy) => (r.from.chainId === 1 ? 40 : 12) * MIN;
+/** Still crossing after this: said, and it goes on. */
+const SLOW_AFTER = 5 * MIN;
+/** A deposit or a buy that shows nothing this long after it began is looked at again. */
+const LOST_ADD = 6 * MIN;
+const LOST_BUY = 12 * MIN;
+/** How often a step is tried again by itself before the person is asked. */
+export const TRIES = 4;
+const words = (e: unknown, or: string) => (e instanceof Error && e.message ? e.message : or);
+
+/**
+ * The next step of one. `tries` is how often this stage has failed since the app opened: a
+ * step that keeps failing ends with the money where it is, rather than working the phone.
+ */
+export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<FarStep> {
+  const at = d.now();
+  const move = async (change: Partial<FarBuy>): Promise<FarStep> => {
+    const next = { ...r, ...change, since: d.now() };
+    await d.keep(next);
+    return { go: next };
+  };
+  const end = (state: FarEnd, why: string): FarStep => ({ end: { state, why } });
+  const slow = (wait: number, why = 'This is taking longer than usual. It carries on by itself.'): FarStep => ({ wait, ...(at - r.since > SLOW_AFTER ? { why } : {}) });
+  const again = Math.min(60_000, 8_000 * 2 ** tries);
+
+  if (r.stage === 'leaving' || r.stage === 'crossing') {
+    const o = await d.order(r);
+    if (!o) return slow(4_000);
+    if (o.stage === 'refunded') return end('back', `The bridge couldn't take it, so your ${r.from.symbol} is in your Gloam wallet on ${r.from.network}. Add it to your private balance from there.`);
+    if (o.stage === 'failed') return { wait: 12_000, why: `The bridge couldn't finish it, and is sending your ${r.from.symbol} back to your Gloam wallet on ${r.from.network}.` };
+    if (o.stage === 'done' && o.outTx) {
+      const landed = await d.paid(r, o.outTx);
+      return landed ? move({ stage: 'landed', landed: landed.toString() }) : slow(3_000);
+    }
+    if (o.stage !== 'waiting') return r.stage === 'leaving' ? move({ stage: 'crossing' }) : slow(3_000);
+    // The bridge hasn't seen it. Only the address itself can say that nothing was ever paid to it.
+    if (r.stage === 'leaving' && at - r.at > lostAfter(r)) {
+      const there = await d.atAddress(r);
+      if (there === 0n) return end('never', `Nothing left your private balance on ${r.from.network}.`);
+    }
+    return slow(r.stage === 'leaving' ? 5_000 : 3_000);
+  }
+
+  const amount = BigInt(r.landed ?? '0');
+
+  if (r.stage === 'landed') {
+    const there = await d.inWallet(r);
+    if (there === null) return slow(4_000);
+    if (there < amount) {
+      if (at - r.since < SLOW_AFTER) return { wait: 3_000 };
+      return end('unsure', `Your ${r.to.cash} landed on ${r.to.network}, but it isn't in your Gloam wallet any more. If you added it yourself, it's in your private balance.`);
+    }
+    const adding: { now: FarBuy | null } = { now: null };
+    try {
+      await d.add(r, amount, async (note) => {
+        adding.now = { ...r, stage: 'adding', note, since: d.now() };
+        await d.keep(adding.now);
+      });
+    } catch (e) {
+      // It may have gone: the vault says, on the next look.
+      if (adding.now && d.maybe(e)) return { go: adding.now };
+      const why = words(e, "It couldn't be added just now.");
+      if (adding.now) await d.keep(r);
+      if (tries + 1 >= TRIES) return end('wallet', `Your ${r.to.cash} is in your Gloam wallet on ${r.to.network}. ${why}`);
+      return { wait: again, why };
+    }
+    return move({ stage: 'added', ...(adding.now ? { note: adding.now.note } : {}) });
+  }
+
+  if (r.stage === 'adding') {
+    const has = await d.has(r);
+    if (has) return move({ stage: 'added' });
+    // Not there after a good while, and the money still in the wallet: that deposit never went.
+    if (has === false && at - r.since > LOST_ADD && ((await d.inWallet(r)) ?? 0n) >= amount) return move({ stage: 'landed', note: undefined });
+    return slow(4_000);
+  }
+
+  const kept = `Your ${r.to.cash} is in your private balance on ${r.to.network}.`;
+
+  if (r.stage === 'buying') {
+    const was = await d.bought(r);
+    if (was.state === 'bought') return { end: { state: 'bought', got: was.got } };
+    if (was.state === 'refunded') return end('cash', `The buy didn't go through. ${kept}`);
+    if (was.state === 'open') return move({ stage: 'added' });
+    if (at - r.since > LOST_BUY) return end('unsure', "Nobody can say yet whether it was bought. Your balance shows it once it lands, or gets the money back within the hour.");
+    return slow(4_000);
+  }
+
+  // added: private on the coin's network. The price is asked again, for exactly what landed.
+  let price: Awaited<ReturnType<FarDeps['price']>>;
+  try {
+    price = await d.price(r, amount);
+  } catch (e) {
+    const why = words(e, "Couldn't get a price just now.");
+    return tries + 1 >= TRIES ? end('cash', `${why} ${kept}`) : { wait: again, why };
+  }
+  if ('stop' in price) return end('cash', `${price.stop} ${kept}`);
+  if (!priceHolds(r.agreed, amount, price.out)) return end('cash', `${r.to.name} went up more than ${PRICE_ROOM_PERCENT}% while your money was on its way, so it wasn't bought. ${kept}`);
+  const buying: FarBuy = { ...r, stage: 'buying', since: d.now() };
+  await d.keep(buying);
+  try {
+    const done = await d.buy(buying, amount, price.quote);
+    return done.refunded ? end('cash', `The buy didn't go through. ${kept}`) : { end: { state: 'bought', got: done.got } };
+  } catch (e) {
+    if (d.maybe(e)) return { go: buying };
+    const why = words(e, "It couldn't be bought just now.");
+    if (d.over(e)) return end('cash', why);
+    if (tries + 1 >= TRIES) return end('cash', `${why} ${kept}`);
+    await d.keep({ ...r, since: at });
+    return { wait: again, why };
+  }
+}
+
+/** Takes one all the way, from wherever it is. Null when it was stopped. */
+export async function followFar(
+  r: FarBuy,
+  d: FarDeps,
+  p: { live: () => boolean; changed: (r: FarBuy, why: string | null) => void; sleep: (ms: number) => Promise<unknown> },
+): Promise<{ r: FarBuy; end: FarDone } | null> {
+  let tries = 0;
+  for (;;) {
+    if (!p.live()) return null;
+    let step: FarStep;
+    try {
+      step = await nextFarStep(r, d, tries);
+    } catch {
+      // A read that failed changes nothing.
+      step = { wait: 6_000 };
+    }
+    if (!p.live()) return null;
+    if ('end' in step) return { r, end: step.end };
+    if ('go' in step) {
+      if (step.go.stage !== r.stage) tries = 0;
+      r = step.go;
+      p.changed(r, null);
+      continue;
+    }
+    // Only the steps that work the phone count: a slow bridge is waited for as long as it takes.
+    if (step.why && (r.stage === 'landed' || r.stage === 'added')) tries++;
+    p.changed(r, step.why ?? null);
+    await p.sleep(step.wait);
+  }
+}

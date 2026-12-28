@@ -6,7 +6,6 @@
 import { useSyncExternalStore } from 'react';
 
 import { usePhone } from '@/components/PhoneLink';
-import { WEB_TOOLS } from '@/data/flags';
 import { MONEY_LIVE, PREVIEW_MONEY } from '@/data/mode';
 import { chainNamed } from '@/money/chains/assets';
 import { useMoney } from '@/money/MoneyProvider';
@@ -66,6 +65,6 @@ export function useActions(): Action[] {
   if (MONEY_LIVE && (money.status !== 'ready' || money.error)) return [];
   // On a chain with accounts of its own (Solana, Starknet, Stellar) money comes in through Receive, and swaps run in the vaults only.
   const own = chainNamed(view) !== null;
-  const swaps = MONEY_LIVE && WEB_TOOLS && SWAPS_ON_PHONE && !own && Boolean(money.swapCoins) && money.holdings.length > 0;
+  const swaps = MONEY_LIVE && SWAPS_ON_PHONE && !own && Boolean(money.swapCoins) && money.holdings.length > 0;
   return ['cashout', ...(swaps ? (['swap'] as const) : []), ...(own ? [] : (['add'] as const)), 'receive', 'send'];
 }

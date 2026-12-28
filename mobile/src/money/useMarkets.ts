@@ -1,26 +1,47 @@
 /** The Invest pages' prices (./coinMarkets), kept fresh while one of them is open. */
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { candlesOf, chartFrom, FRESH_MS, KEEP, lastMarkets, markets, weekCandles, type Candle, type Chart, type Market, type Span } from './coinMarkets';
+import { candlesOf, chartFrom, FRESH_MS, KEEP, keepMarkets, lastMarkets, markets, weekCandles, type Candle, type Chart, type Market, type Span } from './coinMarkets';
 
 /** A chart that couldn't be read is asked for again after this. */
 const AGAIN_MS = 20_000;
 
-/** Null while the first read is out; an empty list when prices can't be read. Read again every minute with the app in front, and on coming back to it. */
+const SHELF = { get: () => AsyncStorage.getItem('gloam.markets.v1'), set: (text: string) => AsyncStorage.setItem('gloam.markets.v1', text) };
+/** Prices that couldn't be read are asked for again after this. */
+const BUSY_MS = 11_000;
+
+/**
+ * Null while the first read is out; an empty list when prices can't be read and none were kept.
+ * Read again every minute with the app in front, sooner after a read that failed, and on coming back to it.
+ */
 export function useMarkets(): Market[] | null {
   const [list, setList] = useState<Market[] | null>(lastMarkets);
   useEffect(() => {
     let live = true;
-    const read = () => void markets().then((l) => live && setList(l));
-    read();
-    const t = setInterval(() => AppState.currentState === 'active' && read(), FRESH_MS + 1_000);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      clearTimeout(t);
+      if (AppState.currentState !== 'active') return;
+      void markets().then((l) => {
+        if (!live) return;
+        setList(l);
+        clearTimeout(t);
+        t = setTimeout(read, l.length && !l[0]!.stale ? FRESH_MS + 1_000 : BUSY_MS);
+      });
+    };
+    void keepMarkets(SHELF).then((l) => {
+      if (!live) return;
+      if (l.length) setList(l);
+      read();
+    });
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') read();
     });
     return () => {
       live = false;
-      clearInterval(t);
+      clearTimeout(t);
       sub.remove();
     };
   }, []);

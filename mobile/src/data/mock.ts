@@ -48,7 +48,9 @@ export type Move = {
   /** A @name this account claimed (the move paid for it). */
   claimed?: string;
   /** A swap: what it gave, two decimals ("100 USDG"); `usd`, `symbol` and `coin` are what came in. */
-  gave?: { symbol: string; amount: string };
+  gave?: { symbol: string; amount: string; /** The network it left, when that is another one. */ network?: string };
+  /** A step of a buy on another network (money/farBuy): the buy's own row stands for it while that is on its way, and once it is done. */
+  trip?: string;
   /**
    * A move from a private account on its own chain (Solana, Starknet, Stellar): its receipt, as the move
    * said it (money/chains/moves), or as the network's history says it

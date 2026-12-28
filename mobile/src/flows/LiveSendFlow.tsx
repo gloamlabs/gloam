@@ -23,10 +23,9 @@
 import { isMultiSend, type PrivateSendPlan, type PaymentRunView } from '@/money/multiSend';
 import { PaymentRecovery } from './PaymentRecovery';
 
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { Share, View } from 'react-native';
+import { View } from 'react-native';
 import { formatUnits, isAddress, parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
@@ -43,6 +42,7 @@ import { Press } from '@/components/Press';
 import { AmountSkeleton } from '@/components/AmountSkeleton';
 import { DoneGlass } from '@/components/DoneGlass';
 import { FlatPage } from '@/components/EndPage';
+import { CoinLine, LinkReady } from '@/components/LinkReady';
 import { CrossingCard } from '@/flows/CrossingCard';
 import { Fact } from '@/components/Facts';
 import { HoldingRow } from '@/components/HoldingRow';
@@ -53,7 +53,7 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
-import { commas, exact, ofCoin } from '@/data/amounts';
+import { asCash, commas, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
@@ -203,7 +203,6 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   const [partsLanded, setPartsLanded] = useState(0);
   const [savedNow, setSavedNow] = useState(false);
   const [asLink, setAsLink] = useState(false);
-  const [copied, setCopied] = useState(false);
   /** Its row in history, and when it left: a cash out to another network is followed from there. */
   const [sentId, setSentId] = useState<string | undefined>(undefined);
   const [sentAt, setSentAt] = useState(0);
@@ -595,7 +594,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               right={
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                   <T size={15} weight="medium">
-                    {hidden ? '••••' : `${x.stable ? '$' : ''}${ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}`}
+                    {hidden ? '••••' : x.stable ? asCash(x.totalWei, x.token.decimals) : ofCoin(x.totalWei, x.token.decimals, x.token.symbol)}
                   </T>
                   {i === at ? <Icon name="check" size={18} color={p.text} /> : null}
                 </View>
@@ -607,7 +606,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     );
   }
 
-  const shown = `${pot.stable ? '$' : ''}${exact(amount, pot.token.decimals, sym)}${pot.stable ? '' : ` ${sym}`}`;
+  const shown = pot.stable ? asCash(amount, pot.token.decimals) : `${exact(amount, pot.token.decimals, sym)} ${sym}`;
   // A link is one private balance, so it can carry less than a send that draws on several.
   const linkOver = mode === 'send' && amount > pot.largestWei;
 
@@ -828,7 +827,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
                     Send as a link
                   </T>
                   <T size={13} tone="soft">
-                    {linkOver ? `One link can carry up to ${pot.stable ? '$' : ''}${ofCoin(pot.largestWei, pot.token.decimals, pot.token.symbol)}${pot.stable ? '' : ` ${sym}`}` : 'They don’t need Gloam yet'}
+                    {linkOver ? `One link can carry up to ${pot.stable ? asCash(pot.largestWei, pot.token.decimals) : `${ofCoin(pot.largestWei, pot.token.decimals, sym)} ${sym}`}` : 'They don’t need Gloam yet'}
                   </T>
                 </View>
                 {asLink ? <Icon name="check" size={18} color={p.text} /> : null}
@@ -963,7 +962,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               }}
               style={{ alignSelf: 'flex-start', height: 36, paddingHorizontal: 16, borderRadius: 18, justifyContent: 'center', backgroundColor: p.surface, marginTop: 12, opacity: step === 'review' ? 1 : 0.5 }}>
               <T size={14} weight="medium">
-                {`Use ${pot.stable ? '$' : ''}${ofCoin(instead, pot.token.decimals, pot.token.symbol)} instead`}
+                {`Use ${pot.stable ? asCash(instead, pot.token.decimals) : ofCoin(instead, pot.token.decimals, sym)} instead`}
               </T>
             </Press>
           ) : null}
@@ -1022,62 +1021,36 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
   if (step === 'unsure') return <NotConfirmed text={problem} onClose={onClose} />;
 
   const canSave = mode === 'send' && who.startsWith('@') && (savedNow || !people.has(who));
-  const link = 'link' in plan ? plan.link : undefined;
+  const coins = `${exact(plan.amountWei, pot.token.decimals, sym)} ${sym}`;
+  if ('link' in plan && plan.link) {
+    return <LinkReady amount={shown} coins={coins} symbol={sym} network={pot.net.name} link={plan.link.url} hidden={Boolean(hidden)} onClose={onClose} />;
+  }
   return (
     <Tray
       page
       bare
       stepKey="done"
       onClose={onClose}
-      footer={
-        link ? (
-          <View style={{ gap: 6 }}>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <Button
-                label={copied ? 'Copied' : 'Copy'}
-                kind="secondary"
-                large
-                flex
-                onPress={async () => {
-                  await Clipboard.setStringAsync(link.url);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  setCopied(true);
-                }}
-              />
-              <Button label="Share" large flex onPress={() => Share.share({ message: link.url }).catch(() => {})} />
-            </View>
-            <Button label="Done" kind="quiet" onPress={onClose} />
-          </View>
-        ) : (
-          <Button label="Done" large onPress={onClose} />
-        )
-      }>
+      footer={<Button label="Done" large onPress={onClose} />}>
       <DoneGlass height={order ? 200 : undefined}>
-        {link ? (
-          <T size={56} weight="medium" tight tnum={false}>
-            {hidden ? '••••' : shown}
-          </T>
-        ) : mode === 'cashout' ? (
-          <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: p.bg, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="up" size={34} color={p.text} />
-          </View>
+        {mode === 'cashout' ? (
+          <CoinOn logo={tokenLogo(sym)} badge={networkNamed(pot.net.name).logo} size={order ? 72 : 92} on={p.bg} />
         ) : (
           <Face to={who} size={92} />
         )}
       </DoneGlass>
       <View style={{ marginTop: 22, gap: 4 }}>
-        <T size={link ? 20 : 42} weight="medium" tight={!link} tnum={false} adjustsFontSizeToFit numberOfLines={1}>
-          {link ? 'For whoever opens it' : hidden ? '••••' : shown}
+        <T size={42} weight="medium" tight tnum={false} adjustsFontSizeToFit numberOfLines={1}>
+          {hidden ? '••••' : shown}
         </T>
         <T size={15} tone="soft">
-          {link
-            ? 'Send them the link. You can take it back until then.'
-            : order
-              ? `Sent to ${who} on ${order.destination.chain}, after the fees`
-              : 'fee' in plan
-                ? `Sent to ${who}, after the fee`
-                : `Sent to ${who}, privately`}
+          {order ? `Sent to ${who} on ${order.destination.chain}, after the fees` : 'fee' in plan ? `Sent to ${who}, after the fee` : `Sent to ${who}, privately`}
         </T>
+        {order ? null : (
+          <View style={{ marginTop: 10 }}>
+            <CoinLine text={hidden ? sym : coins} symbol={sym} network={pot.net.name} />
+          </View>
+        )}
       </View>
       {order && 'fee' in plan ? (
         <View style={{ marginTop: 18 }}>
@@ -1111,8 +1084,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
           <SavePayee kind={payeeKind} to={order?.recipient ?? ('to' in plan ? plan.to : '')} />
         </View>
       ) : null}
-      {/* Not under a link: sharing it comes next. */}
-      {mode === 'send' && !link ? <PayReasonAsk /> : null}
+      {mode === 'send' ? <PayReasonAsk /> : null}
     </Tray>
   );
 }

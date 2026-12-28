@@ -11,6 +11,7 @@ import { randomBytes } from './random';
 
 import type { NameRefundInfo } from '../nameClaim';
 import type { SwapRefundInfo } from '../prover/types';
+import type { TripPaid } from '../farBuy';
 import type { CrossingRecord } from '../crossing';
 import type { BackupNote } from '../recovery';
 
@@ -56,7 +57,11 @@ export type PhoneNote = BackupNote & {
     land?: string;
     /** The same cash out's order at the bridge, so its receipt can say whether it arrived (money/crossing). */
     cross?: CrossingRecord;
+    /** The buy on another network it was the start of (money/farBuy). */
+    trip?: string;
   };
+  /** On a deposit: the buy on another network it was a step of (money/farBuy). */
+  trip?: string;
   /**
    * On a payment sent (pay- ids): the sealed message its payee finds it by, kept
    * from before the send until the memo board has it (spend.ts finishSends). With
@@ -86,7 +91,7 @@ export type PhoneNote = BackupNote & {
   /** A name claimed from this phone (name- ids): history only, never counted. */
   claimedName?: string;
   /** A swap made from this phone (swap- ids): history only, never counted. */
-  swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean };
+  swapped?: { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean; /** Paid from another network: which buy it was, and what left there for it (money/farBuy). */ trip?: TripPaid };
 };
 
 /** base64(IV(12) | ciphertext+tag), AES-256-GCM, AAD "gloam/phone-notes/v1". */

@@ -22,6 +22,7 @@ import { useChains } from '@/money/chains/ChainsProvider';
 import { keptCodes, keptSeeds } from '@/money/chains/codes';
 import { chainsLeft } from '@/money/chains/left';
 import { walletKeys } from '@/money/walletKeys';
+import { farBuyKey, parseFarBuys } from '@/money/farBuy';
 import { openBridges } from '@/money/openBridges';
 import { keyStore } from '@/money/vault/keyStore';
 import { payrollKeyStore } from '@/money/walletKeyStore';
@@ -34,11 +35,11 @@ type Step = 'checking' | 'left' | 'unread' | 'confirm' | 'deleting' | 'failed';
 
 /** Only this account's own bring-in holds a deletion back, never one another account left here. */
 const bringInOpen = (wallet: string) => async () =>
-  (await openBridges()).some((o) => !o.dropped && openFor(o, wallet)) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end);
+  (await openBridges()).some((o) => !o.dropped && openFor(o, wallet)) || parseBringIns(await AsyncStorage.getItem(bringInKey(wallet)), wallet).some((r) => !r.end) || parseFarBuys(await AsyncStorage.getItem(farBuyKey(wallet)), wallet).some((r) => !r.end);
 
 function line(l: Left): string {
   if (l.kind === 'arriving') return l.network ? `A payment waiting for you to accept on ${l.network}` : 'A payment on its way';
-  if (l.kind === 'bring-in') return "A bring-in from another chain that hasn't finished";
+  if (l.kind === 'bring-in') return "Money moving between networks that hasn't finished";
   const what = l.symbol && l.amount ? `${l.amount} ${l.symbol}` : l.symbol ? `Some ${l.symbol}` : "A balance the app can't read";
   return l.kind === 'private' ? `${what}, private on ${l.network}` : `${what} in your Gloam wallet on ${l.network}`;
 }

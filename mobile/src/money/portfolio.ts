@@ -14,14 +14,21 @@ import { formatUnits } from 'viem';
 import type { TrackPoint } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
 
-import { networkOfNote } from './config';
+import { moneyNetwork, networkOfNote } from './config';
 import type { Candle, Market, Span } from './coinMarkets';
+import type { TripPaid } from './farBuy';
 import type { BackupNote } from './recovery';
 
 /** One buy (units above zero) or sale (below) of a coin made here, and the dollars it cost or brought in. */
 export type Trade = { at: number; symbol: string; network: string; units: number; usd: number };
 
-type Swapped = { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean };
+type Swapped = { fromAsset: string; fromWei: string; toAsset: string; toWei: string; refunded?: boolean; toWallet?: boolean; trip?: TripPaid };
+
+/** What a buy paid for from another network cost there, the trip's fees and all. */
+function paidThere(t: TripPaid | undefined): number | null {
+  const token = t ? moneyNetwork(t.chainId)?.stables.find((x) => x.address.toLowerCase() === t.asset.toLowerCase()) : undefined;
+  return t && token ? Number(formatUnits(BigInt(t.wei), token.decimals)) : null;
+}
 
 /** The trades among the app's own swap records: dollars into a coin, or a coin into dollars. A swap that was refunded is not one. */
 export function tradesOf(notes: readonly (BackupNote & { swapped?: Swapped })[]): Trade[] {
@@ -39,7 +46,7 @@ export function tradesOf(notes: readonly (BackupNote & { swapped?: Swapped })[])
       const gave = Number(formatUnits(BigInt(n.swapped.fromWei), from.decimals));
       const got = Number(formatUnits(BigInt(n.swapped.toWei), to.decimals));
       if (!(gave > 0 && got > 0)) continue;
-      if (dollar(from) && kindOf(to.symbol) === 'coins') out.push({ at: n.createdAt, symbol: to.symbol, network: net.name, units: got, usd: gave });
+      if (dollar(from) && kindOf(to.symbol) === 'coins') out.push({ at: n.createdAt, symbol: to.symbol, network: net.name, units: got, usd: paidThere(n.swapped.trip) ?? gave });
       else if (dollar(to) && kindOf(from.symbol) === 'coins') out.push({ at: n.createdAt, symbol: from.symbol, network: net.name, units: -gave, usd: got });
     } catch {
       continue;

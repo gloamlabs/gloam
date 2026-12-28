@@ -11,7 +11,9 @@
  * amount is split first, and the swap of that piece is proved once it lands.
  * Sending happens only with MONEY_SEND_LIVE on.
  *
- * Invest opens it as a trade: cash into one coin, or that coin back into cash.
+ * Invest opens it as a trade: cash into one coin, or that coin back into cash. Cash on a
+ * network where the coin doesn't trade buys it too: the money makes the trip first, as part
+ * of the same buy (money/farBuy), and FarBuyPage follows it.
  */
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
@@ -32,8 +34,13 @@ import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { typedOf } from '@/components/Keypad';
-import { exact, ofCoin } from '@/data/amounts';
+import { asCash, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
+import { FarBuyPage } from '@/flows/FarBuyPage';
+import type { BridgeLand } from '@/money/bridgeIn';
+import { bridgeable, homeFor, PRICE_ROOM_PERCENT } from '@/money/farBuy';
+import { homeOf, type FarPlan } from '@/money/farBuyPlan';
+import { useFarBuys } from '@/money/FarBuyProvider';
 import { networkNamed } from '@/data/networks';
 import { type MoneyToken } from '@/money/config';
 import { notConfirmed } from '@/money/landing';
@@ -49,8 +56,11 @@ import { usePalette } from '@/theme';
 
 type Step = 'amount' | 'from' | 'to' | 'checking' | 'review' | 'swapping' | 'checked' | 'unsure' | 'ended' | 'done';
 
-/** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. */
-type From = { pot: Pot; to: MoneyToken[] };
+/** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. `land`: cash that crosses to the coin's own network first. */
+type From = { pot: Pot; to: MoneyToken[]; land?: BridgeLand };
+
+/** Cash already on the coin's network is used first when there is this much of it: nothing has to cross. */
+const ENOUGH_HERE = 10;
 
 /** One coin bought with cash, or sold for it. `on`: the networks where it trades. */
 export type Trade = { side: 'buy' | 'sell'; coin: string; name: string; on: string[] };
@@ -73,7 +83,8 @@ function stopLine(stop: SwapStop, trade: Trade | undefined, network: string, sym
 export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => void; onBack?: () => void; /** Opens Add money, when there is no cash to buy with. */ onAdd?: () => void; trade?: Trade }) {
   const p = usePalette();
   const { prefs, startNetwork, hidden } = useSession();
-  const { pots: readPots, swapCoins, quoteSwap, planSwap, swap } = useMoney();
+  const { pots: readPots, swapCoins, quoteSwap, planSwap, swap, quoteFar, planFar } = useMoney();
+  const { start: startFar } = useFarBuys();
   const [step, setStep] = useState<Step>('amount');
   const [froms, setFroms] = useState<From[] | null>(null);
   const [readError, setReadError] = useState(false);
@@ -84,6 +95,9 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const [got, setGot] = useState<{ key: string; quote: SwapQuoteView | null; stop: SwapStop | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [plan, setPlan] = useState<SwapPlan | null>(null);
+  const [farPlan, setFarPlan] = useState<FarPlan | null>(null);
+  /** The buy that is making the trip. */
+  const [far, setFar] = useState<string | null>(null);
   const [result, setResult] = useState<SwapResult | null>(null);
   const [denied, setDenied] = useState(0);
   // Bumped when a swap fails, so the slider comes back to the start.
@@ -106,14 +120,21 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         const to = coins.filter((t) => !same(t.address, pot.token.address) && (!trade || (trade.side === 'buy' ? t.symbol === trade.coin : isCash(pot, t))));
         if (to.length) usable.push({ pot, to });
       }
+      // Cash anywhere else buys it as well, when the bridge takes it to where the coin trades.
+      const land = trade?.side === 'buy' ? homeFor(trade.on) : null;
+      if (land) {
+        const home = homeOf(land, trade!.coin);
+        for (const pot of list) if (!usable.some((x) => x.pot === pot) && pot.net.chainId !== land.chainId && bridgeable(pot.net.chainId, pot.token.symbol)) usable.push({ pot, to: [home.coin], land });
+      }
       const worth = (x: From) => Number(formatUnits(x.pot.largestWei, x.pot.token.decimals));
-      if (trade) usable.sort((a, b) => Number(lastResort(a.pot.net.chainId)) - Number(lastResort(b.pot.net.chainId)) || worth(b) - worth(a));
+      const here = (x: From) => !x.land && worth(x) >= ENOUGH_HERE;
+      if (trade) usable.sort((a, b) => Number(lastResort(a.pot.net.chainId)) - Number(lastResort(b.pot.net.chainId)) || Number(here(b)) - Number(here(a)) || worth(b) - worth(a));
       return usable;
     })().then(
       (usable) => {
         if (!live) return;
         setFroms(usable);
-        const i = usable.findIndex((x) => x.pot.net.name === startNetwork && !(trade && lastResort(x.pot.net.chainId)));
+        const i = usable.findIndex((x) => x.pot.net.name === startNetwork && !(trade && (x.land || lastResort(x.pot.net.chainId))));
         setAt(Math.max(0, i));
       },
       () => live && setReadError(true),
@@ -125,6 +146,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
 
   const from = froms?.[at] ?? null;
   const pot = from?.pot ?? null;
+  const land = from?.land ?? null;
   const to = from ? (from.to[toAt % from.to.length] ?? null) : null;
   const amount = (() => {
     if (!pot) return 0n;
@@ -147,7 +169,8 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     if (step !== 'amount' || !quoteSwap || !pot || !to || !key) return;
     let live = true;
     const t = setTimeout(() => {
-      quoteSwap({ chainId: pot.net.chainId, from: pot.token.symbol, to: to.symbol, amountWei: amount }).then(
+      const asked = land && trade && quoteFar ? quoteFar({ chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, land, coin: trade.coin, name: trade.name }) : quoteSwap({ chainId: pot.net.chainId, from: pot.token.symbol, to: to.symbol, amountWei: amount });
+      asked.then(
         (q) => live && setGot({ key, quote: q.quote, stop: q.stop }),
         (e) => live && setGot({ key, quote: null, stop: { code: 'quote_failed', message: e instanceof Error ? e.message : String(e) } }),
       );
@@ -161,6 +184,25 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   useEffect(() => {
     if (step !== 'checking' || !pot || !to || !quote || !planSwap) return;
     let live = true;
+    if (land && trade) {
+      if (!planFar) return;
+      planFar({ chainId: pot.net.chainId, symbol: pot.token.symbol, amountWei: amount, land, coin: trade.coin, name: trade.name }).then(
+        (made) => {
+          if (!live) return;
+          setFarPlan(made);
+          setProblem(made.dryRun.ok ? null : (made.dryRun.detail ?? 'The network says this would fail.'));
+          setStep('review');
+        },
+        (e) => {
+          if (!live) return;
+          setProblem(e instanceof Error ? e.message : String(e));
+          setStep('amount');
+        },
+      );
+      return () => {
+        live = false;
+      };
+    }
     planSwap({ chainId: pot.net.chainId, from: pot.token.symbol, to: to.symbol, amountWei: amount, quote }).then(
       (made) => {
         if (!live) return;
@@ -180,8 +222,24 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (step !== 'swapping' || !plan || !swap) return;
+    if (step !== 'swapping') return;
     let live = true;
+    if (land) {
+      if (!farPlan || !startFar) return;
+      startFar(farPlan).then(
+        (id) => live && setFar(id),
+        (e) => {
+          if (!live) return;
+          setProblem(e instanceof Error ? e.message : String(e));
+          setFails((n) => n + 1);
+          setStep('review');
+        },
+      );
+      return () => {
+        live = false;
+      };
+    }
+    if (!plan || !swap) return;
     swap(plan).then(
       (r) => {
         if (!live) return;
@@ -201,6 +259,8 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     };
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (far) return <FarBuyPage id={far} onClose={onClose} />;
+
   const page = trade ? `${trade.side === 'buy' ? 'Buy' : 'Sell'} ${trade.name}` : 'Swap';
   if (!froms || !pot || !to) {
     if (froms && !readError) {
@@ -211,7 +271,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         <FlatPage
           stepKey="nothing"
           title="Add cash first"
-          sub={`${trade.name} is bought with the cash in your private balance on ${where}. There is none there yet.`}
+          sub={`${trade.name} is bought with the cash in your private balance${homeFor(trade.on) ? '' : ` on ${where}`}. There is none ${homeFor(trade.on) ? 'yet' : 'there yet'}.`}
           onClose={onBack ?? onClose}
           footer={onAdd ? <View style={{ gap: 10 }}><Button label="Add money" large onPress={onAdd} /><Button label="Not now" kind="quiet" large onPress={onBack ?? onClose} /></View> : undefined}
         />
@@ -248,7 +308,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
               first={i === 0}
               picture={<CoinOn logo={tokenLogo(x.pot.token.symbol)} badge={networkNamed(x.pot.net.name).logo} size={40} on={p.bg} />}
               title={x.pot.token.symbol}
-              sub={hidden ? `On ${x.pot.net.name}` : `${ofCoin(x.pot.largestWei, x.pot.token.decimals, x.pot.token.symbol)} on ${x.pot.net.name}`}
+              sub={`${hidden ? 'On' : `${x.pot.stable ? asCash(x.pot.largestWei, x.pot.token.decimals) : ofCoin(x.pot.largestWei, x.pot.token.decimals, x.pot.token.symbol)} on`} ${x.pot.net.name}${x.land && froms.some((y) => !y.land) ? ', takes longer' : ''}`}
               spoken={`${x.pot.token.symbol} on ${x.pot.net.name}`}
               chosen={i === at}
               onPress={() => {
@@ -290,12 +350,13 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   }
 
   if (step === 'amount') {
-    const fitsIn = stop?.maxIn ?? stop?.fitsIn ?? null;
+    // What would fit is counted in the other network's cash when the money has to cross.
+    const fitsIn = land ? null : (stop?.maxIn ?? stop?.fitsIn ?? null);
     const ready = amount > 0n && !over && Boolean(quote) && !stop && !quoting;
-    const most = `${pot.stable ? '$' : ''}${ofCoin(pot.largestWei, pot.token.decimals, sym)}${pot.stable ? '' : ` ${sym}`}`;
+    const most = pot.stable ? asCash(pot.largestWei, pot.token.decimals) : `${ofCoin(pot.largestWei, pot.token.decimals, sym)} ${sym}`;
     // One trade spends one payment that came in, so the most at once can be less than all of it.
     const split = pot.totalWei > pot.largestWei;
-    const wrong = over ? `Up to ${most} at once` : stop ? stopLine(stop, trade, pot.net.name, sym) : problem;
+    const wrong = over ? `Up to ${most} at once` : stop ? stopLine(stop, trade, land?.name ?? pot.net.name, land?.symbol ?? sym) : problem;
     const line = hidden ? 'Balance hidden' : trade ? `${split ? 'Up to ' : ''}${most} ${split ? 'at once' : trade.side === 'buy' ? 'to spend' : 'to sell'}` : `${ofCoin(pot.largestWei, pot.token.decimals, sym)} ${sym} to swap`;
     const places = pot.stable ? 2 : 6;
     return (
@@ -321,9 +382,9 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         <Picks>
           <Pick first picture={<CoinOn logo={tokenLogo(sym)} badge={chain} />} title={trade?.side === 'sell' ? `Sell ${sym}` : trade ? `Pay with ${sym}` : `You pay ${sym}`} sub={`On ${pot.net.name}`} spoken={`From ${sym} on ${pot.net.name}`} onPress={froms.length > 1 ? () => setStep('from') : undefined} />
           <Pick
-            picture={<CoinOn logo={tokenLogo(to.symbol)} badge={chain} />}
+            picture={<CoinOn logo={tokenLogo(to.symbol)} badge={land ? networkNamed(land.name).logo : chain} />}
             title={`You get ${to.symbol}`}
-            sub={quoting ? 'Asking for a price' : quote && !hidden ? `About ${ofCoin(quote.amountOut, to.decimals, to.symbol)} ${to.symbol}` : 'Shown before you slide'}
+            sub={quoting ? 'Asking for a price' : quote && !hidden ? `About ${ofCoin(quote.amountOut, to.decimals, to.symbol)} ${to.symbol}${land ? `, on ${land.name}` : ''}` : 'Shown before you slide'}
             spoken={`To ${to.symbol}`}
             onPress={from!.to.length > 1 ? () => setStep('to') : undefined}
           />
@@ -336,6 +397,63 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
           </Press>
         ) : null}
       </AmountPage>
+    );
+  }
+
+  if (land && trade && ((step === 'checking' && quote) || ((step === 'review' || step === 'swapping') && farPlan))) {
+    const made = step === 'checking' ? null : farPlan;
+    const gets = made?.quote.amountOut ?? quote!.amountOut;
+    const gives = `${exact(amount, pot.token.decimals, sym)} ${sym}`;
+    const lost = made ? Number(formatUnits(made.cash.fee.receives, pot.token.decimals)) - Number(formatUnits(made.lands, made.home.cash.decimals)) : null;
+    return (
+      <ReviewPage
+        onClose={onClose}
+        onBack={step === 'swapping' ? undefined : () => setStep('amount')}
+        locked={step === 'swapping'}
+        picture={
+          <>
+            <CoinOn logo={tokenLogo(sym)} badge={chain} size={52} />
+            <View style={{ marginLeft: -6 }}>
+              <CoinOn logo={tokenLogo(to.symbol)} badge={networkNamed(land.name).logo} size={52} />
+            </View>
+          </>
+        }
+        amount={`${ofCoin(gets, to.decimals, to.symbol)} ${to.symbol}`}
+        sub={`About what you get, on ${land.name}`}
+        problem={problem}
+        denied={denied}
+        action={
+          !made || made.dryRun.ok ? (
+            <SlideToConfirm
+              key={`${denied}-${fails}`}
+              label="Slide to buy"
+              sealing={!made}
+              working={step === 'swapping' ? `Leaving ${pot.net.name}` : undefined}
+              onDone={async () => {
+                if (!farPlan) return;
+                if (prefs.faceId && !(await confirmWithBiometrics(`Confirm: buy ${trade.coin}`))) {
+                  setDenied((d) => d + 1);
+                  return;
+                }
+                setProblem(null);
+                setStep(MONEY_SEND_LIVE ? 'swapping' : 'checked');
+              }}
+            />
+          ) : (
+            <Button label="Back" kind="secondary" large onPress={() => setStep('amount')} />
+          )
+        }>
+        <OthersSee front={`${gives} moves to ${land.name}`} says={`They see your Gloam wallet add it there. The buy has no name on it, but its size and time could hint at you.`} />
+        <View>
+          <Fact first label="You pay" value={gives} />
+          <Fact label="Gloam's fees" value={made ? `${feePercent(made.cash.fee.bps)} to leave, ${feePercent(made.quote.feeBps)} to buy` : 'Working it out'} />
+          <Fact label="Moving it" value={lost === null ? 'Working it out' : lost < 0.01 ? 'Under $0.01' : `About $${lost.toFixed(2)}`} />
+          <Fact label="Takes" value="About 2 min" />
+          <T size={13} tone="soft" style={{ marginTop: 6 }}>
+            {`Your money goes to ${land.name} first, where ${trade.name} trades. If the price goes up more than ${PRICE_ROOM_PERCENT}% on the way, it isn't bought, and the money stays private in your balance there.`}
+          </T>
+        </View>
+      </ReviewPage>
     );
   }
 

@@ -15,9 +15,11 @@ import { WorkPage } from '@/components/WorkPage';
 import { KIND, moveCoin } from '@/components/MoveRow';
 import { MONEY_LIVE, MONEY_SEND_LIVE } from '@/data/mode';
 import { BRING_ROW } from '@/money/chains/bringIn';
+import { FAR_ROW } from '@/money/farBuy';
 import { NOT_IN, NO_ROOM } from '@/money/history';
 import { useMoney } from '@/money/MoneyProvider';
 import { BringOnItsWay } from '@/flows/BringToStarknet';
+import { FarBuyPage } from '@/flows/FarBuyPage';
 import { ProvePaymentPage } from '@/flows/ProvePaymentPage';
 import { AcceptPayment } from '@/flows/AcceptPayment';
 import { ChainLinkPanel, linkChain } from '@/flows/ChainLinkPanel';
@@ -102,6 +104,7 @@ function whoSees(m: Move) {
 export function ReceiptTray(props: { move: Move; sealed: boolean; onClose: () => void }) {
   // Money moving into Starknet has a page of its own: how far it is, and how it ended.
   if (props.move.id.startsWith(BRING_ROW)) return <BringOnItsWay id={props.move.id.slice(BRING_ROW.length)} onClose={props.onClose} />;
+  if (props.move.id.startsWith(FAR_ROW)) return <FarBuyPage id={props.move.id.slice(FAR_ROW.length)} onClose={props.onClose} />;
   return <Receipt {...props} />;
 }
 
@@ -358,7 +361,7 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
             </>
           }
         />
-        {move.kind === 'swap' && move.gave ? <Fact label="Gave" value={sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}`} /> : null}
+        {move.kind === 'swap' && move.gave ? <Fact label="Gave" value={sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}${move.gave.network ? ` on ${move.gave.network}` : ''}`} /> : null}
         {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
         {fee === null ? null : <Fact label="Fee" value={fee} />}
         {move.account?.got && !sealed && move.account.fee !== 'Free' ? <Fact label="They got" value={move.account.got} /> : null}

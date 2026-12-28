@@ -12,6 +12,7 @@ import { MONEY_SEND_LIVE, PQ_SWAPS } from '@/data/flags';
 
 import { spentOnChain } from './balance';
 import { MONEY_NETWORKS, networkOfNote, type MoneyNetwork, type MoneyToken } from './config';
+import type { TripPaid } from './farBuy';
 import { PQ_COPY } from './pq';
 import { receiptOf } from './landing';
 import { clientFor, vaultAbi } from './deposit';
@@ -119,6 +120,8 @@ export type SwapPlan = {
   split: { proof: EngineAnswer['proveSend']; piece: PhoneNote; change: PhoneNote | null } | null;
   owner: Address;
   dryRun: DryRun;
+  /** It was paid for from another network (./farBuy). */
+  trip?: TripPaid;
 };
 
 /** The router's swap call, run as it is now (eth_call): the proofs are the authorization, so any sender gives the same answer. */
@@ -163,7 +166,7 @@ export async function planSwap(p: {
 }
 
 /** The phone's record of a swap that landed: history only, no secret, never counted. */
-export function swapRecord(plan: Pick<SwapPlan, 'net' | 'from' | 'to' | 'amountWei'>, landed: { amountWei: string; refunded: boolean; toWallet?: boolean }, hash: Hex, now = Date.now()): PhoneNote {
+export function swapRecord(plan: Pick<SwapPlan, 'net' | 'from' | 'to' | 'amountWei' | 'trip'>, landed: { amountWei: string; refunded: boolean; toWallet?: boolean }, hash: Hex, now = Date.now()): PhoneNote {
   return {
     id: `swap-${now}`,
     chainId: plan.net.chainId,
@@ -176,7 +179,7 @@ export function swapRecord(plan: Pick<SwapPlan, 'net' | 'from' | 'to' | 'amountW
     status: 'recovered',
     source: 'local',
     txHash: hash,
-    swapped: { fromAsset: plan.from.address, fromWei: plan.amountWei.toString(), toAsset: plan.to.address, toWei: landed.amountWei, ...(landed.refunded ? { refunded: true } : {}), ...(landed.toWallet ? { toWallet: true } : {}) },
+    swapped: { fromAsset: plan.from.address, fromWei: plan.amountWei.toString(), toAsset: plan.to.address, toWei: landed.amountWei, ...(landed.refunded ? { refunded: true } : {}), ...(landed.toWallet ? { toWallet: true } : {}), ...(plan.trip ? { trip: plan.trip } : {}) },
   };
 }
 

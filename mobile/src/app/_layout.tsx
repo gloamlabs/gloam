@@ -14,6 +14,7 @@ import { payReason } from '@/lib/payReason';
 import { MoneyProvider } from '@/money/MoneyProvider';
 import { ChainsHost } from '@/money/chains/ChainsHost';
 import { BringInProvider } from '@/money/chains/BringInProvider';
+import { FarBuyProvider } from '@/money/FarBuyProvider';
 import { ChainsProvider } from '@/money/chains/ChainsProvider';
 import { ProverHost } from '@/money/prover/ProverHost';
 import { usePaydayTap } from '@/notify/usePaydayTap';
@@ -59,13 +60,13 @@ export default function RootLayout() {
           <SessionProvider>
             <MoneyProvider>
               <ChainsProvider>
-              <BringInProvider><PhoneProvider><ActivityProvider>
+              <BringInProvider><FarBuyProvider><PhoneProvider><ActivityProvider>
                 <PayrollProvider><PeopleProvider>
                   <LockGate>
                     <Shell />
                   </LockGate>
                 </PeopleProvider></PayrollProvider>
-              </ActivityProvider></PhoneProvider></BringInProvider>
+              </ActivityProvider></PhoneProvider></FarBuyProvider></BringInProvider>
               </ChainsProvider>
             </MoneyProvider>
           </SessionProvider>
