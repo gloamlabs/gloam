@@ -8,7 +8,8 @@
  * address]: secret }. A secret is never replaced: the person saved that code,
  * and their private account comes from it. A stored list that can't be opened
  * is set aside, never overwritten. The code itself (lib/solanaRings/gloamRoot
- * backupCodeFor) is made in the browser: Turnkey and Gloam's servers never see it.
+ * backupCodeFor) is made in the browser. A recovery backup carries it sealed
+ * (lib/recovery carriesCodes, which says who could open which backup).
  */
 import { scopedKey, writableKey } from "./accountSlot";
 import { openJson, sealJson } from "./noteVault";
@@ -95,7 +96,7 @@ export function ownerCodes(storeKey: string, unreadableKey: string, elsewhere?: 
     throw new GloamRootError("This browser holds another backup code for this account. Reload the page to open with it.", "badcode");
   }
 
-  /** What a recovery backup carries: only one keyed by a passkey may (lib/recovery), since Turnkey can sign for a Gloam wallet. */
+  /** What a recovery backup carries (lib/recovery carriesCodes). */
   async function forBackup(): Promise<OwnerCodeEntry[]> {
     await writeQueue;
     return Object.entries(await readAll()).map(([owner, secret]) => ({ owner, secret }));

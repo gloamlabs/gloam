@@ -9,8 +9,8 @@
  * account's own key (lib/accountSlot), as { [Solana main wallet]: secret }. A
  * secret is never replaced: the person saved that code, and their private
  * account comes from it. A stored list that can't be opened is set aside, never
- * overwritten. The recovery backup (lib/recovery) carries these secrets only
- * when its key is a passkey, never a Gloam wallet's signature, which Turnkey keeps.
+ * overwritten. The recovery backup (lib/recovery carriesCodes) carries these secrets,
+ * so signing in on another device opens the account with nothing to type.
  *
  * The plain logic (parseCodes, mergeCodes) is checked by scripts/selftest-turnkey-solana.mts.
  */

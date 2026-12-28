@@ -7,7 +7,10 @@
  *  - a claim link that may still hold money is in it from before its payment goes out, Stellar closed
  *    or open, and leaves once used or removed. A restored browser can take the money back, and a
  *    payment another device made into the same link is found before this one pays or drops it.
- *  - a Gloam wallet's backup code is in it, Starknet's too, only when a passkey keys the backup.
+ *  - a Gloam wallet's backup code is in it, Starknet's and Solana's too, under a passkey or a wallet's
+ *    version 2 signature, never under a version 1 key.
+ *  - a code another device made for the same account stays in the backup beside this browser's own,
+ *    and a move to a passkey backup brings both.
  *  - saved addresses come back, but never one removed here.
  *  - a backup without any of it is as it was, and a copy another device saved with more in it is
  *    read without this browser and that one saving over each other.
@@ -41,12 +44,13 @@ globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
   return Response.json({ data: { n: body.n, t } });
 }) as typeof fetch;
 
-const { connectRecovery, backupNow, pullBackup, turnOffRecovery, keysFromSecret } = await import("../src/lib/recovery");
+const { carriesCodes, connectRecovery, backupNow, pullBackup, turnOffRecovery, keysFromSecret } = await import("../src/lib/recovery");
 const { linksStore, stellarLinksForBackup } = await import("../src/lib/stellarPrivate/linkBackup");
 const { sentLinksStore, secretOf } = await import("../src/lib/stellarPrivate/sentLinks");
 const { newLink, payLink, linkAccount, standing, withFound } = await import("../src/lib/stellarPrivate/claim");
 const { STELLAR_CODES } = await import("../src/lib/stellarPrivate/gloamCodes");
 const { keptStarknetCode, starknetCodeRootFor } = await import("../src/lib/starknetPrivacy/gloamCodes");
+const { keepCodeSecret, keptCodeSecret } = await import("../src/lib/solanaRings/gloamCodes");
 const { seedFromGloamRoot, seedFromWalletSignature } = await import("../src/lib/stellarPrivate/account");
 const { openAccount } = await import("../src/lib/stellarPrivate/keys");
 const { TEST_VAULT: vault } = await import("../src/lib/stellarPrivate/deployment");
@@ -65,7 +69,7 @@ const G = () => Keypair.random().publicKey();
 
 /* The backup as the server holds it, opened with its key. */
 type Link = import("../src/lib/stellarPrivate/linkBackup").CarriedLink;
-type Held = { notes: { id: string }[]; addresses?: unknown[]; stellar?: { links?: Link[]; codes?: unknown[] }; starknet?: { codes?: unknown[] } };
+type Held = { notes: { id: string }[]; addresses?: unknown[]; stellar?: { links?: Link[]; codes?: unknown[] }; starknet?: { codes?: unknown[] }; solana?: unknown[]; spareCodes?: unknown[]; moved?: unknown };
 type Keys = Awaited<ReturnType<typeof keysFromSecret>>;
 const raw = (keys: Keys) => crypto.subtle.importKey("raw", Buffer.from(keys.key, "base64"), "AES-GCM", false, ["encrypt", "decrypt"]);
 const aad = (keys: Keys) => new TextEncoder().encode(keys.id);
@@ -83,7 +87,7 @@ async function elsewhere(keys: Keys, change: (p: Held) => object) {
 const lose = () => {
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const k = localStorage.key(i)!;
-    if (/stellar|starknet|saved-addresses|gloam\.recovery/.test(k)) localStorage.removeItem(k);
+    if (/stellar|starknet|solana-codes|spare-codes|saved-addresses|gloam\.recovery/.test(k)) localStorage.removeItem(k);
   }
 };
 
@@ -175,7 +179,7 @@ await step("a link finished on another device is never paid again from this one"
   await (await linksStore(ada)).remove(link.id);
 });
 
-await step("a backup code is carried only by a backup a passkey keys", async () => {
+await step("a backup code is carried by a passkey's backup and a wallet's, never under a version 1 key", async () => {
   const owner = "0x" + "ab".repeat(20), secret = new Uint8Array(randomBytes(16));
   await STELLAR_CODES.rootFor(owner, secret);
   await backupNow();
@@ -192,14 +196,14 @@ await step("a backup code is carried only by a backup a passkey keys", async () 
   const wallet = await keysFromSecret("wallet", crypto.getRandomValues(new Uint8Array(65)));
   await connectRecovery({ ...wallet, wallet: 2 } as never, null);
   const p = await held(wallet);
-  assert.ok(!JSON.stringify(p).includes(code), "a key Turnkey could make never opens it");
-  assert.equal(p.stellar!.codes, undefined);
+  assert.deepEqual(p.stellar!.codes, [{ owner, secret: code }], "an email sign-in's backup brings the account back too");
   assert.equal(p.stellar!.links!.length, 1);
+  assert.deepEqual([carriesCodes(passkey), carriesCodes({ source: "wallet", wallet: "0x1" }), carriesCodes({ source: "wallet" })], [true, true, false], "a version 1 key is tied to no site, so it carries none");
   await turnOffRecovery({ deleteBackup: true });
   await connectRecovery(passkey, null);
 });
 
-await step("Starknet's backup code comes back the same way, and only there", async () => {
+await step("Starknet's backup code comes back the same way", async () => {
   const owner = "0x" + "cd".repeat(20), secret = new Uint8Array(randomBytes(16)), code = Buffer.from(secret).toString("hex");
   assert.equal((await held(passkey)).starknet, undefined, "nothing of Starknet's, nothing in the backup");
   await starknetCodeRootFor(owner, secret);
@@ -222,10 +226,55 @@ await step("Starknet's backup code comes back the same way, and only there", asy
   await turnOffRecovery({ deleteBackup: true });
   const wallet = await keysFromSecret("wallet", crypto.getRandomValues(new Uint8Array(65)));
   await connectRecovery({ ...wallet, wallet: 2 } as never, null);
-  const p = await held(wallet);
-  assert.equal(p.starknet, undefined);
-  assert.ok(!JSON.stringify(p).includes(code), "a key Turnkey could make never opens it");
+  assert.deepEqual((await held(wallet)).starknet, { codes: [{ owner, secret: code }] });
+  lose();
+  await connectRecovery({ ...wallet, wallet: 2 } as never, null, { mustExist: true });
+  assert.deepEqual(await keptStarknetCode(owner), secret, "signing in with an email elsewhere opens it with nothing to type");
   await turnOffRecovery({ deleteBackup: true });
+  await connectRecovery(passkey, null);
+});
+
+await step("two devices with a code each for one account: neither ever leaves the backup, and they don't save over each other", async () => {
+  const sol = "7".repeat(43), evm = "0x" + "ef".repeat(20);
+  const mine = new Uint8Array(randomBytes(16)), theirs = "11".repeat(16), hex = Buffer.from(mine).toString("hex");
+  const wallet = { ...(await keysFromSecret("wallet", crypto.getRandomValues(new Uint8Array(65)))), wallet: 2 } as never as Keys;
+  await turnOffRecovery({ deleteBackup: false });
+  lose();
+  await connectRecovery(wallet, null);
+  assert.ok(!("solana" in (await held(wallet))) && !("spareCodes" in (await held(wallet))), "nothing to carry, nothing added");
+  // A phone files one while this browser keeps another it has not saved yet.
+  await elsewhere(wallet, (p) => ({ ...p, solana: [{ owner: sol, secret: theirs }], starknet: { codes: [{ owner: evm, secret: theirs }] } }));
+  await keepCodeSecret(sol, mine);
+  await starknetCodeRootFor(evm, mine);
+  await backupNow();
+  const both = await held(wallet);
+  assert.deepEqual([both.solana, both.starknet], [[{ owner: sol, secret: hex }], { codes: [{ owner: evm, secret: hex }] }], "this browser opens with its own");
+  const spares = [{ chain: "solana", owner: sol, secret: theirs }, { chain: "starknet", owner: evm, secret: theirs }];
+  assert.deepEqual(both.spareCodes, spares);
+  assert.ok(![...Array(localStorage.length).keys()].some((i) => localStorage.getItem(localStorage.key(i)!)!.includes(theirs)), "sealed in this browser");
+
+  // The other device's own copy has them the other way round: everything is there, so nothing is saved back.
+  await elsewhere(wallet, (p) => ({ ...p, solana: [{ owner: sol, secret: theirs }], starknet: { codes: [{ owner: evm, secret: theirs }] }, spareCodes: [{ chain: "solana", owner: sol, secret: hex }, { chain: "starknet", owner: evm, secret: hex }, { chain: "x", owner: sol, secret: hex }, { chain: "solana", owner: "0", secret: 1 }, null] }));
+  const n = puts;
+  await pullBackup({ force: true });
+  await sleep(2700);
+  assert.equal(puts, n, "no saving over each other");
+  assert.deepEqual(Buffer.from((await keptCodeSecret(sol))!).toString("hex"), hex, "never over the one kept here");
+
+  // Moving to a passkey backup brings both before the wallet's is emptied.
+  const own = await keysFromSecret("passkey", crypto.getRandomValues(new Uint8Array(32)));
+  await connectRecovery(own, null);
+  for (let i = 0; i < 40 && !(await held(wallet)).moved; i++) { await backupNow(); await sleep(50); }
+  assert.ok((await held(wallet)).moved && !JSON.stringify(await held(wallet)).includes(theirs));
+  const after = await held(own);
+  assert.deepEqual([after.solana, after.spareCodes], [[{ owner: sol, secret: hex }], spares]);
+  // And a browser that signs in fresh takes them all.
+  lose();
+  await connectRecovery(own, null, { mustExist: true });
+  await backupNow();
+  assert.deepEqual((await held(own)).spareCodes, spares);
+  await turnOffRecovery({ deleteBackup: true });
+  lose();
   await connectRecovery(passkey, null);
 });
 

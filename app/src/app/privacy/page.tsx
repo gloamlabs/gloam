@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 25, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 28, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -304,8 +304,9 @@ export default function PrivacyPage() {
           say. If your browser can&apos;t make a passkey backup, you can choose
           the Gloam wallet&apos;s signature instead. Turnkey makes and keeps
           that signature, so Turnkey, and anyone with access to Gloam&apos;s
-          Turnkey account, could open a backup made with it. The app says so
-          before you choose it.
+          Turnkey account, could open a backup made with it and everything in
+          it: your private balance{SOLANA_RINGS_ENABLED || STARKNET_ENABLED ? " and the backup codes of your private accounts, described next" : ""}.
+          The app says so before you choose it.
         </p>
       )}
       {EMBEDDED_WALLETS && SOLANA_RINGS_ENABLED && (
@@ -315,10 +316,14 @@ export default function PrivacyPage() {
           does not come from its signatures: it opens with your passkey (a key
           your passkey makes on your device) or, if you sign in with an email,
           with a backup code made in your browser and shown to you once.
-          Neither Turnkey nor our servers receive either. The backup code is
+          The passkey&apos;s key never leaves your device. The backup code is
           kept in your browser, sealed like your private balance, and in your
-          recovery backup only when that backup uses a passkey. Without your
-          passkey, the code or this browser, the private account can&apos;t be
+          encrypted recovery backup, so signing in on another device brings
+          the account back. If that backup uses a passkey, only you can open
+          it. If it uses the Gloam wallet&apos;s signature, Turnkey, and anyone
+          with access to Gloam&apos;s Turnkey account, could open it and this
+          private account with it. Without your passkey, the code, your
+          recovery backup or this browser, the private account can&apos;t be
           opened, by you or by us.
           {STARKNET_ENABLED &&
             " A Gloam wallet's private account on Starknet opens the same way, and its backup code is kept the same way."}

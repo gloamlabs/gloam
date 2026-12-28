@@ -91,7 +91,7 @@ type Main = { wallet: SolanaWallet; account: SolanaAccount };
 
 /**
  * How a Gloam account (lib/turnkeySolana) opens its private account: from a
- * secret Turnkey never sees (its passkey, or a backup code: lib/solanaRings/gloamRoot),
+ * secret made on the person's device (its passkey, or a backup code: lib/solanaRings/gloamRoot),
  * never from a signature, which Turnkey keeps. `first` names the wait's first
  * step; `seed` gives the account's 32-byte seed for an index.
  */
