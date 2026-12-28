@@ -5,6 +5,7 @@ import {
   CSP_APP_ENFORCED,
   CSP_CLAIM_ENFORCED,
   CSP_REPORT_ONLY,
+  CSP_SITE_ENFORCED,
   REPORTING_ENDPOINTS,
   embeddedWalletsBuild,
 } from "./csp.config.mjs";
@@ -41,9 +42,9 @@ const nextConfig: NextConfig = {
     formats: ["image/avif", "image/webp"],
   },
   // Every response gets the basics. Framing is refused everywhere but the pitch
-  // deck (a static page that may be embedded). On most pages the enforced CSP
-  // only covers framing, plugins, <base> and form targets. The fuller policy
-  // (script and connect sources, csp.config.mjs) is sent Report-Only first:
+  // deck (a static page that may be embedded). Production also restricts
+  // script and worker sources. The fuller policy (including connect and frame
+  // sources, csp.config.mjs) is sent Report-Only first:
   // browsers report what it would block without blocking anything, so wallet
   // connectors, the prover's WebAssembly and analytics keep working while it is
   // checked. Reports go to /api/csp-report (Reporting-Endpoints names it for
@@ -57,8 +58,15 @@ const nextConfig: NextConfig = {
           { key: "Strict-Transport-Security", value: "max-age=63072000" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), browsing-topics=()" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), browsing-topics=(), accelerometer=(), gyroscope=(), magnetometer=()" },
+          { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
         ],
+      },
+      {
+        // Override the CDN wildcard on site pages. Do not change CORS on
+        // APIs, the hosted MCP server, association files or public assets.
+        source: "/((?!api(?:/|$)|mcp(?:/|$)|_next/|_vercel/|.*\\.).*)",
+        headers: [{ key: "Access-Control-Allow-Origin", value: "https://www.gloam.trade" }],
       },
       {
         // A Wallet X-ray page has the wallet in its path. Search engines stay out of
@@ -90,12 +98,14 @@ const nextConfig: NextConfig = {
         headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }],
       },
       {
-        source: "/((?!pitch).*)",
+        source: "/((?!pitch(?:/|$)).*)",
         headers: [
           { key: "X-Frame-Options", value: "DENY" },
           {
             key: "Content-Security-Policy",
-            value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+            value: process.env.NODE_ENV === "production"
+              ? CSP_SITE_ENFORCED
+              : "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
           },
           // production only: dev builds evaluate code for hot reload and would flood the console
           ...(process.env.NODE_ENV === "production" ? [{ key: "Content-Security-Policy-Report-Only", value: CSP_REPORT_ONLY }] : []),
@@ -112,7 +122,7 @@ const nextConfig: NextConfig = {
         : []),
       // Gloam wallets sign with no prompt: with them on, /app and the partner portal
       // (email sign-in) enforce where scripts, frames, workers and connections may
-      // come from (csp.config.mjs). Last, so it replaces the framing-only policy above
+      // come from (csp.config.mjs). Last, so it replaces the site policy above
       // on these pages.
       ...(process.env.NODE_ENV === "production" && embeddedWalletsBuild()
         ? [

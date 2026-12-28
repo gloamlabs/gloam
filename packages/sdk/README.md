@@ -1,13 +1,13 @@
 # @gloamtrade/sdk
 
-**Private stablecoin payments for apps and agents on Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain, as a package.**
+**Private stablecoin payments for apps and agents on eight mainnets.**
 
-Add shielded balances, private payments, and selective disclosure to any app or agent on Robinhood Chain, Tempo, Base, Ethereum, Elysium or BNB Chain. Live on all six mainnets (Elysium from 0.7.0, BNB Chain from 0.8.0), and since 0.13.1 each mainnet's current vault checks post-quantum proofs: hash-based, with no trusted setup. Real zero-knowledge proofs, no proving stack to build from scratch.
+The core SDK supports Gloam’s six EVM vault networks (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Use the [Solana](#solana) and [Starknet](#starknet) modules for their native privacy pools. Each network has its own privacy and fee model.
 
 [![npm version](https://img.shields.io/npm/v/@gloamtrade/sdk?color=0B0C0E&label=npm)](https://www.npmjs.com/package/@gloamtrade/sdk)
 [![license](https://img.shields.io/npm/l/@gloamtrade/sdk?color=0B0C0E)](https://github.com/gloamlabs/gloam/blob/main/packages/sdk/LICENSE)
 [![types](https://img.shields.io/npm/types/@gloamtrade/sdk?color=0B0C0E)](https://www.npmjs.com/package/@gloamtrade/sdk)
-[![Networks](https://img.shields.io/badge/mainnet-Robinhood%20Chain%204663%20%C2%B7%20Tempo%204217%20%C2%B7%20Base%208453%20%C2%B7%20Ethereum%201-2E7D53)](https://gloam.trade/docs/chain)
+[![Networks](https://img.shields.io/badge/mainnets-8-2E7D53)](https://gloam.trade/docs/chain)
 
 ![The Gloam SDK](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-hero.jpg)
 
@@ -78,9 +78,9 @@ That scaffolds a Next.js app already wired to the SDK. See [create-gloam-app](ht
 
 ## Networks: mainnet and testnet
 
-Gloam runs on six chains, each with a mainnet and, all but Elysium and BNB Chain, a testnet. They are separate pools of the same design, not a bridge. Robinhood Chain and Tempo mainnet are live since 21 October 2026, Base and Ethereum mainnet since 26 October 2026 (from 0.4.1), Elysium mainnet since 9 November 2026 (from 0.7.0, [Elysium](#elysium)), BNB Chain mainnet since 19 November 2026 (from 0.8.0).
+Gloam’s EVM vaults run on six mainnets. All except Elysium and BNB Chain also have a testnet. They are separate pools of the same design, not a bridge. Robinhood Chain and Tempo mainnet are live since 21 October 2026, Base and Ethereum mainnet since 26 October 2026 (from 0.4.1), Elysium mainnet since 9 November 2026 (from 0.7.0, [Elysium](#elysium)), BNB Chain mainnet since 19 November 2026 (from 0.8.0).
 
-Since 9 December 2026 each mainnet has a new, post-quantum vault (from 0.13.1). New deposits go there. `mainnetNetwork()` still returns the original vault; `pqNetwork(mainnetNetwork(...))` points the network at the new one and keeps the original as `legacyPool`. Deposit limits are per asset and are raised only through the vault's timelock, so read them live (`readDepositLimit`, or [gloam.trade/verify#contracts](https://gloam.trade/verify#contracts)); the figures below were read on chain on 10 December 2026.
+Since 9 December 2026 each EVM mainnet has a new, post-quantum vault (from 0.13.1). New deposits go there. `mainnetNetwork()` still returns the original vault; `pqNetwork(mainnetNetwork(...))` points the network at the new one and keeps the original as `legacyPool`. Deposit limits are per asset and are raised only through the vault's timelock, so read them live (`readDepositLimit`, or [gloam.trade/verify#contracts](https://gloam.trade/verify#contracts)); the figures below were read on chain on 10 December 2026.
 
 | Network | Key | Chain id | Vault (`pqNetwork`) | Original vault (`mainnetNetwork`) | Assets (deposit limit per deposit / total) | Proofs |
 | --- | --- | --- | --- | --- | --- | --- |

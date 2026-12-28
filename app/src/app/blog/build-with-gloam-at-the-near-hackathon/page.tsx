@@ -89,15 +89,15 @@ export default function BuildWithGloamAtTheNearHackathonPost() {
       {ELYSIUM && BNB_ENABLED && (
         <p>
           <strong>Update, 19 November 2026.</strong> BNB Chain went live on 19
-          November 2026, so Gloam now runs on six mainnets: Robinhood Chain,
-          Tempo, Base, Ethereum, Elysium and BNB Chain.
+          November 2026, bringing Gloam’s EVM vaults to six mainnets (Robinhood Chain,
+          Tempo, Base, Ethereum, Elysium and BNB Chain).
         </p>
       )}
       {ELYSIUM && (
         <p>
           <strong>Update, 10 November 2026.</strong> Elysium went live on 9
-          November 2026, so Gloam now runs on five mainnets: Robinhood Chain,
-          Tempo, Base, Ethereum and Elysium.
+          November 2026, bringing Gloam’s EVM vaults to five mainnets (Robinhood Chain,
+          Tempo, Base, Ethereum and Elysium).
         </p>
       )}
       <p>

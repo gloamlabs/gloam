@@ -3,13 +3,13 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
 import { FlowDiagram } from "@/components/docs/FlowDiagram";
-import { MAINNET_CHAINS, joinNames, liveMainnetNames, mainnetChainPool } from "@/lib/mainnet";
+import { liveMainnetNames } from "@/lib/mainnet";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 import { SWAPS_PAUSED_SENTENCE, swapsPausedForMove } from "@/lib/vaultSwap";
 import { RINGS_PRIVACY_NOTE, SOLANA_NAME, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
-import { STARKNET_ENABLED, STARKNET_NETWORK } from "@/lib/starknetPrivacy/config";
-import { STELLAR_LIVE } from "@/lib/stellarLive";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs";
 
 /** Gloam itself runs on Helius Privacy Rings on Solana mainnet once its Solana flag is on (lib/solanaRings/config). */
@@ -17,14 +17,6 @@ const RINGS_ON_MAINNET = SOLANA_RINGS_ENABLED && SOLANA_RINGS_NETWORK === "mainn
 
 /** The mainnets with a pool in, as words: Base and Ethereum join once theirs are (lib/mainnet.ts). */
 const MAINNETS = liveMainnetNames();
-/** Every mainnet Gloam runs on, for the glance: those, then Solana and Starknet while each is on (each on its own privacy pool), then Stellar (Gloam's own vault). */
-const ALL_MAINNETS = joinNames([
-  ...MAINNET_CHAINS.filter((c) => mainnetChainPool(c.chainId)).map((c) => c.name),
-  ...(RINGS_ON_MAINNET ? [SOLANA_NAME] : []),
-  ...(STARKNET_ENABLED && STARKNET_NETWORK === "mainnet" ? [STARKNET_DOCS_NAME] : []),
-  ...(STELLAR_LIVE ? ["Stellar"] : []),
-]);
-
 /** Nullmask's own pages and audit report, checked on 25 and 26 October 2026. */
 const NM = {
   privacyPolicy: "https://app.nullmask.io/privacy",
@@ -66,7 +58,7 @@ export default function DocsComparePage() {
           label: "Proofs made",
           value: `${SOLANA_RINGS_ENABLED ? "on your device; on Solana, by Helius's prover" : "on your device"}${STARKNET_ENABLED ? "; on Starknet, by Starkscan's prover" : ""}`,
         },
-        { label: "Networks", value: `${ALL_MAINNETS} (mainnet)` },
+        { label: "Networks", value: `${SITE_MAINNET_NAMES} (mainnet)` },
         { label: "New cryptography", value: "none, by design" },
       ]}
       quickLinks={[

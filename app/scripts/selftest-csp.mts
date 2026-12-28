@@ -89,7 +89,7 @@ assert.equal(directive("connect-src"), `connect-src ${CSP_CONNECT_SOURCES.join("
 for (const host of ["https://api.turnkey.com", "https://authproxy.turnkey.com", "https://lottie.host"]) assert.ok(allowed(host), host);
 assert.ok(/frame-src [^;]*https:\/\/\*\.turnkey\.com/.test(CSP_APP_ENFORCED), "Turnkey's export and import frames");
 assert.equal(directive("worker-src"), "worker-src 'self' blob:", "the prover's workers");
-for (const d of ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"]) assert.ok(CSP_APP_ENFORCED.includes(d), d);
+for (const d of ["frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"]) assert.ok(CSP_APP_ENFORCED.includes(d), d);
 n += 9;
 const ids = { NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID: "org", NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID: "proxy" };
 const env = (e: Record<string, string>) => e as unknown as NodeJS.ProcessEnv;

@@ -105,7 +105,7 @@ const {
 const { botConfig, handleUpdate, isAdmin } = await import("../src/lib/telegramBot/bot");
 const { DEFAULT_DAILY_DMS, systemPrompt, teamSystemPrompt, userPrompt } = await import("../src/lib/telegramBot/answer");
 const { knowledgeBlock } = await import("../src/lib/telegramBot/knowledge");
-const { liveMainnetNames } = await import("../src/lib/mainnet");
+const { SITE_MAINNET_NAMES } = await import("../src/lib/siteMainnets");
 /** Elysium mainnet is on in this run (NEXT_PUBLIC_ELYSIUM_ENABLED, as production builds it): a fifth mainnet, on its own day. */
 const { ELYSIUM } = await import("../src/lib/elysium");
 const { BNB, BNB_LIVE_SINCE } = await import("../src/lib/bnb");
@@ -980,7 +980,7 @@ await test("welcome: tags, mention links, escaping, the others count", () => {
   assert.ok(html.startsWith('Welcome to Gloam, @ada_lovelace, <a href="tg://user?id=12">'));
   assert.ok(html.includes("Bo &amp; Co</a> and "));
   assert.ok(!html.includes("<b>"));
-  assert.ok(html.includes(`Send and receive money privately on ${liveMainnetNames()} at gloam.trade/app.`), "every mainnet with a vault in");
+  assert.ok(html.includes(`Send and receive money privately on ${SITE_MAINNET_NAMES} at gloam.trade/app.`), "every supported mainnet");
   assert.ok(
     html.includes(
       `Send and receive money privately on Robinhood Chain, Tempo, Base${ELYSIUM ? (BNB ? ", Ethereum, Elysium and BNB Chain" : ", Ethereum and Elysium") : BNB ? ", Ethereum and BNB Chain" : " and Ethereum"} at gloam.trade/app.`

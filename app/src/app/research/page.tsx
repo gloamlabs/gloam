@@ -6,7 +6,7 @@ import { CoverMorph, PostMeta, PostRow } from "@/components/blog/PostCard";
 import { PostCover } from "@/components/blog/PostCover";
 import { PostFilter } from "@/components/blog/PostFilter";
 import { POSTS, postHref } from "@/lib/posts";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 
 const title = "Research";
 const description =
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 
 /** The long reads on the site that explain Gloam itself. */
 const EXPLAINED: { href: string; label: string; line: string }[] = [
-  { href: "/mainnet", label: "Mainnet launch", line: `Gloam live on ${liveMainnetNames()} mainnet` },
+  { href: "/mainnet", label: "Mainnet launch", line: `Gloam live on ${SITE_MAINNET_NAMES}` },
   { href: "/token", label: "The $GLOAM token", line: "What it does, how buybacks work, and what comes next" },
   { href: "/docs/compare", label: "How Gloam compares", line: "Against Zama, Arcium, Tempo Zones, Helius Privacy and Railgun" },
   { href: "/whitepaper", label: "Whitepaper", line: "Thesis, architecture, cryptography and roadmap" },

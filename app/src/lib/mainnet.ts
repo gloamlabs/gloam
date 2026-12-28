@@ -124,6 +124,11 @@ function chainPool(chainId: number): MainnetPool | null {
   return chainId in MAINNET_POOLS ? mainnetPool(chainId as MainnetChainId) : null;
 }
 
+/** EVM vaults only. Product-wide copy uses siteMainnets.ts. */
+export function liveEvmMainnets(): string[] {
+  return MAINNET_CHAINS.filter((c) => chainPool(c.chainId)).map((c) => c.name);
+}
+
 /**
  * The chains whose mainnet pool is in, as words: "Robinhood Chain and Tempo",
  * "Robinhood Chain, Tempo, Base and Ethereum" once those are in, or one of
@@ -131,7 +136,7 @@ function chainPool(chainId: number): MainnetPool | null {
  * asks then).
  */
 export function liveMainnetNames(): string {
-  const names = MAINNET_CHAINS.filter((c) => chainPool(c.chainId)).map((c) => c.name);
+  const names = liveEvmMainnets();
   if (!names.length) return "Robinhood Chain and Tempo";
   return joinNames(names);
 }
@@ -141,11 +146,11 @@ export function joinNames(names: readonly string[]): string {
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const COUNT_WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"];
 
 /** How many mainnets have a pool in: 4. Two, as announced, when none is in (only a test asks then). */
 export function liveMainnetCount(): number {
-  return MAINNET_CHAINS.filter((c) => chainPool(c.chainId)).length || 2;
+  return liveEvmMainnets().length || 2;
 }
 
 /** The same count as a word for copy: "four mainnets", "one mainnet". */

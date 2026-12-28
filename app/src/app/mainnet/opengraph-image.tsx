@@ -1,20 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 
 // The chains come from lib/mainnet, so a new mainnet shows up here when its pool is filled in.
-export const alt = `Gloam is live on mainnet: private payments on ${liveMainnetNames()}`;
+export const alt = `Gloam is live on mainnet: private payments on ${SITE_MAINNET_NAMES}`;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 const asset = (f: string) => join(process.cwd(), "src/assets/og", f);
 
-/** One line under the title: with four or five mainnets in it runs long, so it steps down a size (two with Elysium) instead of wrapping under the etching. */
-const LINE = `Private payments on ${liveMainnetNames()}`;
-// With six mainnets (Elysium and BNB Chain both on) it steps down once more, with seven (Arc too) once again,
-// and with eight (Arbitrum One too, 100 characters) once more, to fit the 1,056 px between the margins.
-const LINE_SIZE = LINE.length > 92 ? 20 : LINE.length > 82 ? 23 : LINE.length > 76 ? 25 : LINE.length > 64 ? 28 : LINE.length > 48 ? 32 : 38;
+// A count keeps the caption legible even when additional networks are enabled.
+const LINE = `Private payments on ${SITE_MAINNET_COUNT}`;
+const LINE_SIZE = 38;
 
 /** Mainnet share card: the home card, saying mainnet is live and on which chains. */
 export default async function OpenGraphImage() {

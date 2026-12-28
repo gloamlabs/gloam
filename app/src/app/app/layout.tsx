@@ -4,7 +4,7 @@ import { Web3Provider } from "@/components/app/Web3Provider";
 import { AppThemeScope } from "@/components/app/AppThemeScope";
 import { AmountCardFocus } from "@/components/app/AmountCardFocus";
 import { StrictPolicyEntry } from "@/components/StrictPolicyEntry";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT } from "@/lib/siteMainnets";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 
 export const metadata: Metadata = {
@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     default: "App",
     template: "%s · Gloam",
   },
-  description: `The Gloam app: a private balance, private payments, payroll and proofs on ${liveMainnetNames()} mainnet${SHOW_TESTNETS ? ", and on the testnets" : ""}.`,
+  description: `Send and receive private payments on ${SITE_MAINNET_COUNT} with Gloam.${SHOW_TESTNETS ? " Try the app on testnet first." : ""}`,
 };
 
 export default function ProductLayout({

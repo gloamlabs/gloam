@@ -29,6 +29,7 @@ import { ARBITRUM, ARBITRUM_LIVE_SINCE } from "@/lib/arbitrum";
 import { RINGS_PAYROLL_NOTE, RINGS_PRIVACY_NOTE, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_NAME, SOLANA_RINGS_ENABLED, ringsAssets } from "@/lib/solanaRings/config";
 import { STARKNET_PRIVACY, STARKNET_PRIVACY_NOTE, STELLAR_PRIVACY, STELLAR_PRIVACY_NOTE, STELLAR_TEAM_MAX } from "@gloamtrade/sdk";
 import { STARKNET_CASHOUT_SOLANA, STARKNET_ENABLED, STARKNET_NETWORK, starknetConfig } from "@/lib/starknetPrivacy/config";
+import { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { STELLAR_LIVE, STELLAR_VAULT } from "@/lib/stellarLive";
 import { VAULT_SWAP_V2_ROUTER, liveSwapMainnets, pqSwapsLiveAnywhere, swapNewestLive, swapPqLive, swapsPausedForMove } from "@/lib/vaultSwap";
 import { PQ_MAINNET } from "@/lib/proofSystemCopy";
@@ -78,7 +79,7 @@ function claimLinkHow(): string {
     ? "in Safari or Chrome on a phone, tap Use a wallet app and approve in MetaMask, Trust, Coinbase Wallet or OKX, then come back and tap Claim (with the Gloam relay on, the default, claiming and securing need no signature and no network switch); opening the link inside the wallet app's browser also works"
     : "on a phone, open the link inside the wallet app's browser";
   if (!EMAIL_SIGN_IN) return `On Tempo you can claim with a passkey sign-in, no wallet needed. On Robinhood Chain you need a wallet app: ${wallet}.`;
-  return `On every mainnet (${liveMainnetNames()}) you can claim by signing in with your email: tap Sign in, type the code the email sends, and a Gloam wallet is made for you, with no seed phrase. While the Gloam relay is on (the default) claiming needs no gas, because the relay pays the network fee. A wallet works too: ${wallet}.`;
+  return `On every EVM mainnet (${liveMainnetNames()}) you can claim by signing in with your email: tap Sign in, type the code the email sends, and a Gloam wallet is made for you, with no seed phrase. While the Gloam relay is on (the default) claiming needs no gas, because the relay pays the network fee. A wallet works too: ${wallet}.`;
 }
 
 /** The $GLOAM token, as gloam.trade/token shows it. The only contract address the helper may share. */
@@ -164,7 +165,7 @@ WHAT GLOAM IS
 - Gloam is private money on public chains: private stablecoin payments, payroll and proofs. You add money to a shared vault, pay people privately inside it, and cash out with a real zero-knowledge proof. What you hold and how much you move stays private instead of sitting on a public wallet.
 - The Robinhood Chain and Tempo testnets (any other testnet has its own part above): Tempo Moderato testnet (chain ID 42431), a payments chain where you use test stablecoins such as PathUSD and OUSD and fees are paid in stablecoins, and Robinhood Chain testnet (chain ID 46630), with test ETH, sample stock tokens (TSLA, AMZN, PLTR, NFLX, AMD) and USDG. The network selector in the app header switches between them.
 - Network details, if someone wants to add a chain by hand (the app's Add to wallet button does this for them): Robinhood Chain testnet: RPC https://rpc.testnet.chain.robinhood.com, chain ID 46630, currency ETH, explorer https://explorer.testnet.chain.robinhood.com. Tempo testnet (Moderato): RPC https://rpc.moderato.tempo.xyz, chain ID 42431, currency USD, explorer https://explore.testnet.tempo.xyz. Give these exactly when asked; never make up any other URL.
-- Gloam is live on ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and at ${X_URL}.
+- ${mainnetIntro()} ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and at ${X_URL}.
 - No middlemen: the vaults have no admin withdraw. Money leaves only through a cash out with a valid proof. An owner guard holds each mainnet vault: nobody, the Gloam team included, can replace its proof checker or hand it on. Raising a deposit limit or the fee is queued on-chain in public for three days before it applies; lowering one is instant. Never say nobody can touch the money.
 - Fees on mainnet: adding money directly from a wallet and private payments are free. A cash out has a fee: ${CASH_OUT_FEE_PERCENT} of the amount goes to Gloam, and a private swap pays the same fee (see PRIVATE SWAPS). The app shows what you receive and the fee before you confirm. The contract caps the fee at 1%, and raising it is queued on-chain three days ahead. Gloam currently puts half of its protocol fees toward buying back $GLOAM, a treasury decision that can change or stop (rounds so far are in BUYBACKS; half of each future round burned, half to the treasury); never give a buyback amount in dollars or tokens. Cash outs on testnet have no fee.
 - Proofs are made in your browser. ${PQ_MAINNET ? "On the post-quantum vaults each takes a second or two, and the first one in a visit also loads the proving files (about 1 MB each)." : "Each takes about 10 to 30 seconds."} Keep the tab open until it says done.
@@ -212,7 +213,7 @@ $GLOAM, THE GLOAM TOKEN (from gloam.trade/token)
 - Staking: not for yield. Later, relayers that help run Gloam stake $GLOAM to take part.
 - The full token Q&A is at gloam.trade/token#questions.
 - What it does: (1) Governance: holders vote on what Gloam does next (new assets, new chains, deposit limits and fees). The first votes run in the open; private voting, proving your balance without showing your wallet, comes after. (2) Buybacks: on mainnet, adding money directly and private payments are free and cash outs carry a ${CASH_OUT_FEE_PERCENT} fee; Gloam currently puts half of its protocol fees toward buying $GLOAM from the market (a treasury decision that can change or stop), half of what is bought is burned and half goes to the treasury. (3) Private holding: the Robinhood Chain mainnet pool lists $GLOAM next to USDG, so you can hold it privately and still prove it when you need to. (4) First access: holders get new Gloam features first, from agent tools to payroll upgrades.
-- Roadmap. Done: $GLOAM live on Robinhood Chain with a fixed supply and locked liquidity; private payments live on Tempo and Robinhood Chain testnet; trusted setup closed with 13 contributors; $GLOAM listed in the mainnet pool; Gloam live on ${liveMainnetCountWords()} (${liveMainnetNames()}); shield $GLOAM in the Robinhood Chain pool; private swaps from the private balance on Robinhood Chain and Tempo; fees on, paid to a dedicated treasury wallet; $GLOAM listed on CoinGecko. Next: the first buyback is done; the first holder vote, in the open. Then: private voting with a proof of your balance; holders get new features first. Later: relayers stake $GLOAM to help run Gloam.
+- Roadmap. Done: $GLOAM live on Robinhood Chain with a fixed supply and locked liquidity; private payments live on Tempo and Robinhood Chain testnet; trusted setup closed with 13 contributors; $GLOAM listed in the mainnet pool; Gloam live on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}); shield $GLOAM in the Robinhood Chain pool; private swaps from the private balance on Robinhood Chain and Tempo; fees on, paid to a dedicated treasury wallet; $GLOAM listed on CoinGecko. Next: the first buyback is done; the first holder vote, in the open. Then: private voting with a proof of your balance; holders get new features first. Later: relayers stake $GLOAM to help run Gloam.
 - Where it trades: Uniswap pools on Robinhood Chain. The chart is on DEX Screener at ${GLOAM_TOKEN.chart} (GeckoTerminal has it too).
 - "Update dex", "dex paid" or "DEX update" means the team paying DEX Screener to add the logo, links and banner to the token's page there. DEX is paid: the team paid for the DEX Screener profile on Oct 19, DEX Screener approved it, and the logo, links and banner are on the chart page. Answer "yes, DEX is paid" and give the chart link.
 - Never give or guess a price, market cap, holder count or prediction, never tell anyone to buy or sell, and never promise gains. For live numbers, point to the chart or ${GLOAM_TOKEN.orynth}. It is not financial advice.
@@ -648,6 +649,13 @@ function laterMainnetsJoined(noun: string): string | null {
   return `${clauseList(days.map((d, i) => `${d.names}${noun} ${i === 0 ? "joined after that, " : ""}on ${d.since}`))} (see ${see})`;
 }
 
+/** Keep EVM deployment dates separate from the overall product count. */
+export function mainnetIntro(): string {
+  return SITE_MAINNET_COUNT === liveMainnetCountWords()
+    ? "Gloam is live on"
+    : `Gloam is live on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}). Its EVM vaults run on`;
+}
+
 /** "four mainnets: Robinhood Chain and Tempo since 21 October 2026, and Base and Ethereum since 26 October 2026" */
 export function liveMainnetsSummary(): string {
   const days = liveMainnetsByDay().map((d) => `${d.names} since ${d.since}`);
@@ -706,7 +714,7 @@ function mainnetLiveFacts(): string {
   const usdc = usdcMainnets();
   const lines = [
     "MAINNET IS LIVE (this overrides any line below that says the app is testnet only, that mainnet is coming, or that names fewer mainnets)",
-    `- Gloam is live on ${liveMainnetsSummary()}. It went live on mainnet on Wednesday 21 October 2026 at 13:00 UTC, on ${launchNames()}.${joined} ${BNB ? "The vault has one address on Robinhood Chain, Tempo, Base and Ethereum, and its own on each newer chain" : "The vault has the same address on every mainnet"}; it is listed on gloam.trade/docs/chain, so point there instead of writing it out. Say so plainly when asked, and point to gloam.trade/app.`,
+    `- ${mainnetIntro()} ${liveMainnetsSummary()}. It went live on mainnet on Wednesday 21 October 2026 at 13:00 UTC, on ${launchNames()}.${joined} ${BNB ? "The vault has one address on Robinhood Chain, Tempo, Base and Ethereum, and its own on each newer chain" : "The vault has the same address on every mainnet"}; it is listed on gloam.trade/docs/chain, so point there instead of writing it out. Say so plainly when asked, and point to gloam.trade/app.`,
     ...(rh
       ? ["- Robinhood Chain mainnet (chain ID 4663): the vault takes USDG, $GLOAM and ETH (ETH opened on 3 November 2026). Gloam no longer takes new deposits of AI, ORBIO, PONS or CASHCAT, to focus on the stablecoins people pay with: anyone who holds one keeps it, private, and can still send it privately, cash it out, or swap it to USDG or ETH in Vault > Swap at any time. Details, if someone adds the chain by hand: RPC https://rpc.mainnet.chain.robinhood.com, chain ID 4663, currency ETH, explorer RobinScan https://robin.etherscan.io (a transaction is at robin.etherscan.io/tx/ and its hash, an address at robin.etherscan.io/address/ and the address)."]
       : []),

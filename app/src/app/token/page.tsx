@@ -7,7 +7,7 @@ import { Footer } from "@/components/Footer";
 import { FlowField } from "@/components/ui/FlowField";
 import { SealedField } from "@/components/ui/SealedField";
 import { robinhood } from "@/lib/chain";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { CopyAddress, TokenFilm } from "./TokenClient";
 import { VOTES } from "@/lib/vote/config";
 import { CASH_OUT_FEE_BPS, MAX_CASH_OUT_FEE_BPS, bpsPercent } from "@/lib/cashOutFee";
@@ -152,7 +152,7 @@ const PHASES: Phase[] = [
     title: "Mainnet",
     done: true,
     items: [
-      `Gloam live on ${liveMainnetNames()} mainnet`,
+      `Gloam live on ${SITE_MAINNET_NAMES}`,
       "Shield $GLOAM in the Robinhood Chain pool: the deposit limits sit above the 500,000 supply, so they don't cap a deposit",
       `Fees on: direct deposits and payments free, ${fee} on cash-outs, and half of Gloam's fees currently put toward $GLOAM buybacks`,
       { text: "First buybacks done, every round burned. See the log", href: "#buybacks" },

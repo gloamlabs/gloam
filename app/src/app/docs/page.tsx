@@ -4,6 +4,7 @@ import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { PoolPicture } from "@/components/docs/FlowDiagram";
 import { joinNames, liveMainnetNames, mainnetPool } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { ARC_ENABLED } from "@/lib/arc";
@@ -28,7 +29,7 @@ const NEXT_MAINNETS = [BASE_LIVE ? null : "Base", ETHEREUM_LIVE ? null : "Ethere
 export const metadata: Metadata = {
   title: "Docs",
   description:
-    `Gloam docs: private money on public chains, on ${MAINNETS}, explained simply. Private balances, payments, payroll, on mainnet and on testnet.`,
+    `Gloam docs: private money on public chains, on ${SITE_MAINNET_NAMES}, explained simply. Private balances, payments, payroll, on mainnet and on testnet.`,
 };
 
 export default function DocsOverviewPage() {
@@ -45,7 +46,7 @@ export default function DocsOverviewPage() {
         default, provable on demand.
       </p>
       <p>
-        It runs on <strong>{MAINNETS}</strong> mainnet
+        Gloam’s EVM vaults run on <strong>{MAINNETS}</strong> mainnet
         {SHOW_TESTNETS ? ", and on four testnets: Robinhood Chain testnet, Tempo Moderato, Base Sepolia and Ethereum Sepolia" : ""}. You
         add money to a shared vault, pay privately inside it, and cash out
         with a real proof. Proofs are made on your device, and nobody
@@ -127,7 +128,7 @@ export default function DocsOverviewPage() {
       <ul>
         <li>Connect wallet, portfolio, markets</li>
         <li>
-          Mainnet on {MAINNETS}, with {PQ_MAINNET ? "post-quantum proofs" : "the final ceremony keys"} and deposit
+          EVM vaults on {MAINNETS}, with {PQ_MAINNET ? "post-quantum proofs" : "the final ceremony keys"} and deposit
           limits
         </li>
         <li>

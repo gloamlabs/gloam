@@ -446,7 +446,7 @@ export function ContractsSection() {
             <div className="max-w-[640px]">
               <h2 className="t-display-l">The contracts</h2>
               <p className="mt-5 max-w-[54ch] text-[16px] leading-relaxed text-mute">
-                Gloam runs on {liveMainnetNames()} mainnet{SHOW_TESTNETS ? ", and on the testnets" : ""}. Every address here comes from the
+                The EVM vaults run on {liveMainnetNames()} mainnet{SHOW_TESTNETS ? ", and on the testnets" : ""}. Every address here comes from the
                 list the app itself uses, and each vault is read on chain as you look. The source is on GitHub.
               </p>
             </div>

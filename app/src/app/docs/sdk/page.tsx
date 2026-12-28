@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
 import { liveMainnetNames, mainnetPool } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { pqSwapsLiveAnywhere, swapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { ELYSIUM, ELYSIUM_TESTNET } from "@/lib/elysium";
 import { BNB } from "@/lib/bnb";
@@ -44,14 +45,14 @@ const MAINNET_CHAIN_IDS = [
 export const metadata: Metadata = {
   title: "SDK",
   description:
-    `@gloamtrade/sdk: add private balances, private payments, and selective disclosure to any app or agent on ${MAINNETS}, on mainnet or testnet. The privacy layer as a package.`,
+    `@gloamtrade/sdk: private payments for apps and agents on ${SITE_MAINNET_NAMES}.`,
 };
 
 export default function DocsSdkPage() {
   return (
     <DocsLayout
       title="SDK"
-      lede={`The privacy layer for ${MAINNETS}, as a package. Give any app or agent shielded balances, private payments, and selective disclosure, without building a proving stack from scratch.`}
+      lede={`Build private payments on ${SITE_MAINNET_NAMES}. The EVM vaults also support selective disclosure.`}
       glance={[
         { label: "Package", value: "@gloamtrade/sdk" },
         { label: "Runtime", value: "browser + node" },

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsLayout } from "@/components/DocsLayout";
 import { baseSepoliaPool, ethereumSepoliaPayMemo, ethereumSepoliaPool, joinNames, liveMainnetCountWords, liveMainnetNames, mainnetPool, type MainnetChainId } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { BASE_MAINNET_TOKENS, BASE_SEPOLIA_TOKENS, BNB_MAINNET_TOKENS, ELYSIUM_MAINNET_TOKENS, ETHEREUM_MAINNET_TOKENS, ETHEREUM_SEPOLIA_TOKENS, RH_MAINNET_TOKENS, TEMPO_MAINNET_TOKENS } from "@/lib/tokens";
 import { DEFAULT_MAX_GAS_GWEI } from "@/lib/relay/gasCeiling";
 import { getNetwork, type NetworkKey } from "@/lib/networks";
@@ -23,7 +24,7 @@ import { STARKNET_DOCS_NAME, STARKNET_DOCS_NOTE } from "../starknet/starknetDocs
 export const metadata: Metadata = {
   title: "Networks",
   description:
-    `Gloam runs one private core on ${liveMainnetCountWords()}, ${liveMainnetNames()}, ${testnetPhrase()}. Chain IDs, RPCs, pools, assets, deposit limits, and the integration details for each chain.`,
+    `Gloam supports ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}). Chain IDs, RPCs, pools, assets, deposit limits, and the integration details for each chain.`,
 };
 
 /** A mainnet pool address, or a placeholder until it is filled in on deploy day. */
@@ -55,9 +56,6 @@ const ETHEREUM_MAINNET_MEMO = getNetwork("ethereum-mainnet").payMemo;
 const ETHEREUM_SEPOLIA = ethereumSepoliaPool();
 const ETHEREUM_SEPOLIA_MEMO = ethereumSepoliaPayMemo();
 
-
-/** "Four mainnets", "Five mainnets": the count as the heading writes it. */
-const MAINNETS_HEADING = liveMainnetCountWords().replace(/^./, (c) => c.toUpperCase());
 /**
  * "each with a testnet", or naming the mainnets that have none: Elysium (until
  * its testnet is on), BNB Chain, Arc and Arbitrum One (while each is on: Gloam has no testnet there).
@@ -182,7 +180,7 @@ export default function DocsNetworksPage() {
   return (
     <DocsLayout
       title="Networks"
-      lede={`One private core, ${liveMainnetCountWords()}. ${liveMainnetNames()}, ${testnetPhrase()}.`}
+      lede={`Private payments on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}).`}
       glance={[
         { label: "Robinhood Chain mainnet", value: "4663" },
         { label: "Tempo mainnet", value: "4217" },
@@ -202,11 +200,10 @@ export default function DocsNetworksPage() {
         { label: "Gas", value: `ETH; stablecoins on Tempo${ELYSIUM ? "; HYPE on Elysium" : ""}${BNB ? "; BNB on BNB Chain" : ""}${ARC ? "; USDC on Arc" : ""}` },
       ]}
     >
-      <h2>{MAINNETS_HEADING}, one shielded pool design</h2>
+      <h2>EVM vaults on {liveMainnetCountWords()}</h2>
       <p>
-        Gloam is not a chain. It is a shielded-pool contract plus verifiers,
-        deployed to the chains where the money already moves. The same circuits,
-        the same vault design, and the same SDK run on every network. What
+        Gloam has EVM vaults on {liveMainnetNames()}, {testnetPhrase()}.
+        These networks share the same circuits, vault design and SDK. What
         differs is the asset each chain leads with: USDG and $GLOAM
         on Robinhood Chain, dollar stablecoins on Tempo, USDC, EURC, USDT and ETH on Base and
         Ethereum, with USDG and PYUSD on Ethereum too{ELYSIUM ? ", and USDC, HYPE, KNTQ and CLOAK on Elysium" : ""}
@@ -1459,7 +1456,7 @@ export default function DocsNetworksPage() {
 
       <h2>Honest status</h2>
       <p>
-        Mainnet is live on all {liveMainnetCountWords().split(" ")[0]} chains.{" "}
+        Gloam’s EVM vaults are live on {liveMainnetCountWords()}.{" "}
         {PQ_MAINNET ? (
           <>
             {MAINNET_PROOFS_SENTENCE} The old vaults, which hold notes made
@@ -1469,7 +1466,7 @@ export default function DocsNetworksPage() {
           </>
         ) : (
           <>
-            It uses the final keys from the multi-party ceremony that closed on
+            They use the final keys from the multi-party ceremony that closed on
             17 October with 13 contributors, and deposit limits cap what the
             pools take.
           </>

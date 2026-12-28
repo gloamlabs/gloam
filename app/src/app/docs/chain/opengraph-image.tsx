@@ -1,10 +1,9 @@
 import { docsCard } from "@/lib/docsCard";
 import { ChainsArt } from "@/lib/docsCardArt";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT } from "@/lib/siteMainnets";
 
 const title = "Networks";
-/** The mainnets with a pool in: Base and Ethereum join the line once theirs are (lib/mainnet.ts). */
-const subtitle = `One private core on ${liveMainnetNames()}.`;
+const subtitle = `Private payments on ${SITE_MAINNET_COUNT}.`;
 
 export const alt = `Gloam docs: ${title}. ${subtitle}`;
 export { size, contentType } from "@/lib/docsCard";

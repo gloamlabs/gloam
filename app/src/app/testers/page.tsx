@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { paidSpotsLeft, testersCap } from "@/lib/testers";
 import { TestersForm } from "./TestersForm";
 
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Become a tester",
-  description: `Join the private Gloam testers group. Gloam is live on ${liveMainnetNames()} mainnet. Try what is new on the testnet first, and tell us what breaks.`,
+  description: `Join the private Gloam testers group. Gloam is live on ${SITE_MAINNET_NAMES}. Try what is new on the testnet first, and tell us what breaks.`,
   alternates: { canonical: "/testers" },
 };
 
@@ -32,7 +32,7 @@ export default async function TestersPage() {
             <p className="t-label">Testers</p>
             <h1 className="t-display-xl mt-5 max-w-[11ch]">Help us test Gloam.</h1>
             <p className="mt-6 max-w-[44ch] text-[16px] leading-relaxed text-soft sm:text-[17px]">
-              Gloam is live on {liveMainnetNames()} mainnet. Try what is new on the testnet first, push it, and tell us
+              Gloam is live on {SITE_MAINNET_NAMES}. Try what is new on the testnet first, push it, and tell us
               what breaks.
             </p>
             <ul className="mt-9 flex flex-col gap-3.5">

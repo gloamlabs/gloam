@@ -5,30 +5,35 @@ import { AppLink } from "@/components/AppLink";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { FlowField } from "@/components/ui/FlowField";
-import { MAINNET_LAUNCH_LABEL, liveMainnetNames } from "@/lib/mainnet";
+import { MAINNET_LAUNCH_LABEL, joinNames } from "@/lib/mainnet";
+import { PRIVACY_POOL_MAINNETS, SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { swapMainnets, swapsPausedForMove } from "@/lib/vaultSwap";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
+import { vaultNetworkNames } from "@/lib/stellarLive";
 
-/** The mainnets with a pool in, as words: Base and Ethereum join once theirs are (lib/mainnet.ts). */
-const MAINNETS = liveMainnetNames();
+const description = `Private payments on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}).`;
 
 export const metadata: Metadata = {
   title: "Mainnet",
-  description: `Gloam is live on ${MAINNETS} mainnet: private stablecoin payments for people and AI agents.`,
+  description,
   alternates: { canonical: "/mainnet" },
   openGraph: {
     title: "Gloam is live on mainnet",
-    description: `Private payments are live on ${MAINNETS} mainnet.`,
+    description,
   },
 };
 
 const LIVE = [
-  { title: MAINNETS, body: "Private payments on each mainnet, for people, teams and agents." },
-  { title: "Free to pay", body: `Direct deposits and private payments are free. Cash-outs carry a ${CASH_OUT_FEE_PERCENT} fee.` },
+  { title: "Gloam vaults", body: `Private payments on ${vaultNetworkNames()}.` },
+  ...(PRIVACY_POOL_MAINNETS.length ? [{
+    title: "Network privacy pools",
+    body: `Payments on ${joinNames(PRIVACY_POOL_MAINNETS)} use the network’s own privacy pool. Fees and privacy guarantees vary by network.`,
+  }] : []),
+  { title: "EVM vault fees", body: `Direct deposits and private payments are free. Cash-outs carry a ${CASH_OUT_FEE_PERCENT} fee.` },
   { title: "$GLOAM, held privately", body: "Shield $GLOAM next to USDG in the Robinhood Chain pool." },
   swapsPausedForMove()
-    ? { title: "Post-quantum vaults", body: "Every mainnet vault checks hash-based proofs, with no trusted setup." }
+    ? { title: "Post-quantum vaults", body: "Each EVM vault checks hash-based proofs, with no trusted setup." }
     : { title: "Private swaps", body: `Swap from your private balance on ${swapMainnets()}. Who swapped stays private; the amounts are public.` },
 ];
 
@@ -46,8 +51,8 @@ export default function MainnetPage() {
               <h1 className="t-display-xl mt-5 max-w-[16ch]">Gloam is live on mainnet</h1>
 
               <div className="mt-10 flex flex-col gap-3 sm:mt-12">
-                <p className="t-display-l max-w-[22ch]">Private payments, on mainnet.</p>
-                <p className="max-w-[46ch] text-[16px] leading-relaxed text-soft">Live on {MAINNETS}.</p>
+                <p className="t-display-l max-w-[22ch]">Private payments on {SITE_MAINNET_COUNT}.</p>
+                <p className="max-w-[46ch] text-[16px] leading-relaxed text-soft">{SITE_MAINNET_NAMES}.</p>
               </div>
 
               <p className="mt-8 text-[18px] tracking-[-0.01em]">{MAINNET_LAUNCH_LABEL}</p>

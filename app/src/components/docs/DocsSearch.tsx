@@ -14,7 +14,8 @@ import {
 } from "react";
 import { FLAT_DOCS_NAV, DOCS_NAV, findDocHeading, slugify } from "./DocsNav";
 import { CloseIcon, HashIcon, Kbd, PageIcon, SearchIcon, useIsMac } from "./docsUi";
-import { liveMainnetCountWords, liveMainnetNames } from "@/lib/mainnet";
+import { liveMainnetCountWords } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { ELYSIUM_FLAG, ELYSIUM_TESTNET_FLAG } from "@/lib/elysium";
 import { BNB_ENABLED } from "@/lib/bnb";
 import { SOLANA_NAME, SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
@@ -319,10 +320,10 @@ const PAGE_META: Record<string, PageMeta> = {
     ],
   },
   "/docs/chain": {
-    description: `${liveMainnetNames()} mainnet, and their testnets: chain IDs, RPCs, pools, assets and deposit limits.`,
+    description: `Chain IDs, RPCs, pools, assets and deposit limits for ${SITE_MAINNET_NAMES}.`,
     keywords: ["robinhood", "tempo", "base", "base sepolia", "chain id", "rpc", "network", "mainnet", "testnet", "4663", "4217", "8453", "46630", "42431", "84532", "1", "ethereum", "explorer", "pool address", "deposit limits", "deposit limit", "usdg", "usdc.e", "usdt0", "usdc", "eurc", "usdt", "pyusd", "gas", "gloam token", "relayer", "fees", "swap router", "treasury", "ethereum sepolia", "sepolia", "11155111", "post-quantum vault", "old vault", "move router", ...(ELYSIUM_FLAG || ELYSIUM_TESTNET_FLAG ? ["elysium", "hype", "hyperliquid", "99801"] : []), ...(BNB_ENABLED ? ["bnb", "bnb chain", "bsc", "56", "bdx", "beldex"] : []), ...(SOLANA_RINGS_ENABLED ? ["solana", "sol", "privacy rings", "helius"] : []), ...(STARKNET_ENABLED ? ["starknet", "strk20", "strk", "privacy pool"] : []), ...(STELLAR_LIVE ? ["stellar", "xlm", "soroban"] : [])],
     headings: [
-      `${liveMainnetCountWords().replace(/^./, (c) => c.toUpperCase())}, one shielded pool design`,
+      `EVM vaults on ${liveMainnetCountWords()}`,
       "Mainnet",
       "Robinhood Chain",
       "Tempo",

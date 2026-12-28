@@ -84,9 +84,33 @@ for (const path of OTHER_PATHS) {
   assert.equal(h.get("reporting-endpoints"), 'csp="/api/csp-report"', `${path} names the report endpoint`);
   n += 2;
 }
-assert.equal(headersFor(prod, "/app").get("content-security-policy"), "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'", "/app without Gloam wallets: framing policy only, as before");
+for (const path of [...OTHER_PATHS, "/pitchfork"]) {
+  assert.equal(headersFor(prod, path).get("content-security-policy"), csp.CSP_SITE_ENFORCED, path);
+  n += 1;
+}
+for (const policy of [csp.CSP_SITE_ENFORCED, csp.CSP_APP_ENFORCED, csp.CSP_CLAIM_ENFORCED]) {
+  const rules = directives(policy);
+  assert.deepEqual(rules.get("script-src-attr"), ["'none'"]);
+  assert.deepEqual(rules.get("base-uri"), ["'none'"]);
+  assert.deepEqual(rules.get("worker-src"), ["'self'", "blob:"]);
+  assert.deepEqual(rules.get("frame-ancestors"), ["'none'"]);
+  assert.ok(rules.get("script-src")?.includes("'wasm-unsafe-eval'"));
+  assert.ok(!policy.includes("'unsafe-eval'"));
+  n += 6;
+}
+for (const path of ["/", "/docs/chain", "/app", "/mainnet", "/stats", "/verify", "/claim"]) {
+  const h = headersFor(prod, path);
+  assert.equal(h.get("access-control-allow-origin"), "https://www.gloam.trade", path);
+  assert.equal(h.get("x-permitted-cross-domain-policies"), "none", path);
+  assert.equal(h.get("strict-transport-security"), "max-age=63072000", path);
+  n += 3;
+}
+for (const path of ["/api/status", "/api/relay", "/mcp", "/mcp/tools", "/_next/static/a.js", "/.well-known/apple-app-site-association", "/circuits/a.wasm", "/fonts/a.woff2"]) {
+  assert.ok(!headersFor(prod, path).has("access-control-allow-origin"), path);
+  n += 1;
+}
 assert.ok(!headersFor(prod, "/pitch").has("content-security-policy"), "the pitch deck may still be framed");
-n += 2;
+n++;
 
 // With Gloam wallets on, /app keeps its own enforced policy and the claim pages keep theirs.
 Object.assign(env, { NEXT_PUBLIC_TURNKEY_ENABLED: "true", NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID: "org", NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID: "proxy" });
@@ -124,6 +148,7 @@ const want: Record<string, string[]> = {
   "default-src": ["'none'"],
   // the same as /app's, less Vercel's debug analytics host (production loads analytics from /_vercel)
   "script-src": ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"],
+  "script-src-attr": ["'none'"],
   "style-src": ["'self'", "'unsafe-inline'"],
   "img-src": ["'self'", "data:", "blob:"],
   "font-src": ["'self'"],

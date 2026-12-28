@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
  * prover's WebAssembly and analytics keep working while the list is checked
  * against real use. Once the reports stay clean it can be enforced.
  *
- * Two groups of pages enforce a policy already: /app and the partner portal
+ * CSP_SITE_ENFORCED restricts scripts and workers in production.
+ * Two groups of pages enforce tighter policies: /app and the partner portal
  * with Gloam wallets on (CSP_APP_ENFORCED), and the pages that read a claim
  * code, a payment request or a proof from the address (CSP_CLAIM_ENFORCED).
  *
@@ -313,16 +314,37 @@ export const CSP_CONNECT_SOURCES = unique([
 
 const FRAMES = ["'self'", "https://*.walletconnect.org", "https://*.walletconnect.com", "https://*.turnkey.com", "https://wallet.tempo.xyz"];
 
+// Next emits inline bootstrap scripts on static pages. Keep those working but
+// disallow HTML event handlers. Workers need blob: and provers need WASM.
+const SCRIPT_SOURCES = "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://va.vercel-scripts.com";
+const NO_HANDLERS = "script-src-attr 'none'";
+const WORKERS = "worker-src 'self' blob:";
+const SITE_RULES = [
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "object-src 'none'",
+  "form-action 'self'",
+  SCRIPT_SOURCES,
+  NO_HANDLERS,
+  WORKERS,
+  "manifest-src 'self'",
+];
+
+// Leave connect-src and frame-src in report-only mode on general pages.
+// A wallet extension may supply its own RPC or open a sign-in frame.
+export const CSP_SITE_ENFORCED = [...SITE_RULES, ...REPORTING].join("; ");
+
 export const CSP_REPORT_ONLY = [
   "default-src 'self'",
   // Next's inline bootstrap scripts need 'unsafe-inline' until nonces are wired; the prover needs WebAssembly
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://va.vercel-scripts.com",
+  SCRIPT_SOURCES,
+  NO_HANDLERS,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   `connect-src ${CSP_CONNECT_SOURCES.join(" ")}`,
   `frame-src ${FRAMES.join(" ")}`,
-  "worker-src 'self' blob:",
+  WORKERS,
   // contest entry videos play from X's video host (app/contest/.../entries)
   "media-src 'self' data: blob: https://video.twimg.com",
   "manifest-src 'self'",
@@ -344,14 +366,9 @@ export const CSP_REPORT_ONLY = [
  * fonts stay as they are (the Report-Only policy covers them).
  */
 export const CSP_APP_ENFORCED = [
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  "form-action 'self'",
-  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://va.vercel-scripts.com",
+  ...SITE_RULES,
   `connect-src ${CSP_CONNECT_SOURCES.join(" ")}`,
   `frame-src ${FRAMES.join(" ")}`,
-  "worker-src 'self' blob:",
   ...REPORTING,
 ].join("; ");
 
@@ -399,11 +416,12 @@ export function claimPagesCsp(env = process.env) {
   return [
     "default-src 'none'",
     "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+    NO_HANDLERS,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src ${connect.join(" ")}`,
-    "worker-src 'self' blob:",
+    WORKERS,
     "manifest-src 'self'",
     "frame-src 'none'",
     "frame-ancestors 'none'",
