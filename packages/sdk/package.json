@@ -1,10 +1,15 @@
 {
   "name": "@gloamtrade/sdk",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "type": "module",
-  "description": "Gloam SDK: shielded balances, private payments, and selective disclosure on Robinhood Chain, Tempo, Base, Ethereum, Elysium, BNB Chain and Solana, with Starknet and Stellar ready for when they open. The private path other apps and agents plug into.",
+  "description": "Gloam SDK for private stablecoin payments on EVM networks, Solana and Starknet. Build shielded balances and selective disclosure into apps and agents.",
   "license": "MIT",
-  "homepage": "https://gloam.trade/docs/sdk",
+  "author": {
+    "name": "Gloam Labs",
+    "email": "hello@gloam.trade",
+    "url": "https://www.gloam.trade"
+  },
+  "homepage": "https://www.gloam.trade/docs/sdk",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/gloamlabs/gloam.git",
@@ -17,6 +22,10 @@
     "gloam",
     "robinhood-chain",
     "tempo",
+    "base",
+    "ethereum",
+    "elysium",
+    "bnb-chain",
     "stablecoin",
     "payments",
     "privacy",

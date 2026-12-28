@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.1 (28 December 2026)
+
+- The package now lists Gloam Labs as the author and links to the SDK docs on www.gloam.trade.
+- The README distinguishes the six EVM vault networks from Solana and Starknet, for eight supported mainnets in total.
+- Updated the Starknet status and error messages to reflect live support. Payment behavior and dependencies are unchanged.
+
 ## 0.18.0 (24 December 2026)
 
 **Solana: `@heliuslabs/spr` 0.10.1-alpha** (was 0.9.0-alpha). It is an exact peer dependency, so install that version next to the SDK. Nothing in this package's own API changes.

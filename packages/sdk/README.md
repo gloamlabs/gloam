@@ -1,13 +1,13 @@
 # @gloamtrade/sdk
 
-**Private stablecoin payments for apps and agents on Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain, as a package.**
+**Private stablecoin payments for apps and agents on eight mainnets.**
 
-Add shielded balances, private payments, and selective disclosure to any app or agent on Robinhood Chain, Tempo, Base, Ethereum, Elysium or BNB Chain. Live on all six mainnets (Elysium from 0.7.0, BNB Chain from 0.8.0), and since 0.13.1 each mainnet's current vault checks post-quantum proofs: hash-based, with no trusted setup. Real zero-knowledge proofs, no proving stack to build from scratch.
+The core SDK supports Gloam’s six EVM vault networks (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Use the [Solana](#solana) and [Starknet](#starknet) modules for their native privacy pools. Each network has its own privacy and fee model.
 
 [![npm version](https://img.shields.io/npm/v/@gloamtrade/sdk?color=0B0C0E&label=npm)](https://www.npmjs.com/package/@gloamtrade/sdk)
 [![license](https://img.shields.io/npm/l/@gloamtrade/sdk?color=0B0C0E)](https://github.com/gloamlabs/gloam/blob/main/packages/sdk/LICENSE)
 [![types](https://img.shields.io/npm/types/@gloamtrade/sdk?color=0B0C0E)](https://www.npmjs.com/package/@gloamtrade/sdk)
-[![Networks](https://img.shields.io/badge/mainnet-Robinhood%20Chain%204663%20%C2%B7%20Tempo%204217%20%C2%B7%20Base%208453%20%C2%B7%20Ethereum%201-2E7D53)](https://gloam.trade/docs/chain)
+[![Networks](https://img.shields.io/badge/mainnets-8-2E7D53)](https://gloam.trade/docs/chain)
 
 ![The Gloam SDK](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-hero.jpg)
 
@@ -20,7 +20,7 @@ Add shielded balances, private payments, and selective disclosure to any app or 
 - [Install](#install)
 - [Networks: mainnet and testnet](#networks-mainnet-and-testnet)
 - [Solana](#solana)
-- [Starknet (not open yet)](#starknet-not-open-yet)
+- [Starknet](#starknet)
 - [Stellar (not open yet)](#stellar-not-open-yet)
 - [Quickstart: shield your first note](#quickstart-shield-your-first-note)
 - [How it works](#how-it-works)
@@ -78,9 +78,9 @@ That scaffolds a Next.js app already wired to the SDK. See [create-gloam-app](ht
 
 ## Networks: mainnet and testnet
 
-Gloam runs on six chains, each with a mainnet and, all but Elysium and BNB Chain, a testnet. They are separate pools of the same design, not a bridge. Robinhood Chain and Tempo mainnet are live since 21 October 2026, Base and Ethereum mainnet since 26 October 2026 (from 0.4.1), Elysium mainnet since 9 November 2026 (from 0.7.0, [Elysium](#elysium)), BNB Chain mainnet since 19 November 2026 (from 0.8.0).
+Gloam’s EVM vaults run on six mainnets. All except Elysium and BNB Chain also have a testnet. They are separate pools of the same design, not a bridge. Robinhood Chain and Tempo mainnet are live since 21 October 2026, Base and Ethereum mainnet since 26 October 2026 (from 0.4.1), Elysium mainnet since 9 November 2026 (from 0.7.0, [Elysium](#elysium)), BNB Chain mainnet since 19 November 2026 (from 0.8.0).
 
-Since 9 December 2026 each mainnet has a new, post-quantum vault (from 0.13.1). New deposits go there. `mainnetNetwork()` still returns the original vault; `pqNetwork(mainnetNetwork(...))` points the network at the new one and keeps the original as `legacyPool`. Deposit limits are per asset and are raised only through the vault's timelock, so read them live (`readDepositLimit`, or [gloam.trade/verify#contracts](https://gloam.trade/verify#contracts)); the figures below were read on chain on 10 December 2026.
+Since 9 December 2026 each EVM mainnet has a new, post-quantum vault (from 0.13.1). New deposits go there. `mainnetNetwork()` still returns the original vault; `pqNetwork(mainnetNetwork(...))` points the network at the new one and keeps the original as `legacyPool`. Deposit limits are per asset and are raised only through the vault's timelock, so read them live (`readDepositLimit`, or [gloam.trade/verify#contracts](https://gloam.trade/verify#contracts)); the figures below were read on chain on 10 December 2026.
 
 | Network | Key | Chain id | Vault (`pqNetwork`) | Original vault (`mainnetNetwork`) | Assets (deposit limit per deposit / total) | Proofs |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -224,9 +224,9 @@ paid.fee; // { baseLamports, priorityLamports, totalLamports, paidBy: "relay" }
 
 Runnable: [`examples/solana-agent.mjs`](https://github.com/gloamlabs/gloam/tree/main/packages/sdk/examples/solana-agent.mjs).
 
-## Starknet (not open yet)
+## Starknet
 
-From 0.10.0 the SDK has Gloam on Starknet, at the subpath `@gloamtrade/sdk/starknet`. It runs on Starknet's own privacy pool (STRK20, from `starkware-libs/starknet-privacy`), not the Gloam vault, through Gloam's routes. **Starknet is not open on Gloam yet:** until it opens, Gloam's Starknet routes refuse and every call that touches them throws `StarknetOffError`. The facts, the account derivation and claim links work offline today.
+From 0.10.0 the SDK has Gloam on Starknet, at the subpath `@gloamtrade/sdk/starknet`. It runs on Starknet's own privacy pool (STRK20, from `starkware-libs/starknet-privacy`), not the Gloam vault, through Gloam's routes. Starknet is live on Gloam. If its routes are ever switched off, every call that touches them throws `StarknetOffError`. The facts, the account derivation and claim links work offline.
 
 **What it hides, plainly:** a payment over a channel that is already open hides who paid, who was paid and how much. The first payment to someone opens a channel to them, which shows their private account (never who paid or how much). Adding money shows the account and the amount. A cash out shows where it went and how much, never which private account it came from. The pool has a mandatory auditor key: registering stores the account's viewing key encrypted to it, so its holder can read that account's private activity for authorized inspection; it cannot spend. Proofs come from Starkscan's prover, which runs each transaction to prove it, so it sees it. On mainnet Starknet's discovery service finds an account's notes with its viewing key; the request is sealed to it (OHTTP) and passes through Gloam.
 
@@ -277,13 +277,13 @@ await claimStarknetLink({ link: link.url, to: "0x<the claimer's private account>
 | `starknetPayeeState(account, to)` | `"closed"` (no account: can't be paid), `"first"` (the payment shows them) or `"ready"` | |
 | `starknetRelayStatus()`, `starknetTxStatus(hash)`, `isStarknetAccountOpen()`, `signStarknetOutsideCall()`, `closeStarknetAccount()` | The relay's state and fee, a transaction's state, the account's, a SNIP-9 call only the relay may send, dropping keys | |
 
-- **Typed errors**, each thrown before anything is proven or sent: `StarknetOffError` (Starknet not open on that server, or the relay sends no moves yet), `StarknetBusyError` (`code` `"quota"` when Gloam's proofs for the day are used, `"limited"` or `"rate_limited"` for this caller, `"relay_day_used"`, `"paused"` and the like: try later), `StarknetFeeChangedError` (the relay's fee changed since the account last read it, or is above `maxFee`; call again to pay the new one), `StarknetInsufficientError` (`have` and `need`). All are `StarknetError`s; `maybeSent: true` means check the balance or `starknetTxStatus` before trying again.
+- **Typed errors**, each thrown before anything is proven or sent: `StarknetOffError` (Starknet switched off on that server, or its relay sends no moves), `StarknetBusyError` (`code` `"quota"` when Gloam's proofs for the day are used, `"limited"` or `"rate_limited"` for this caller, `"relay_day_used"`, `"paused"` and the like: try later), `StarknetFeeChangedError` (the relay's fee changed since the account last read it, or is above `maxFee`; call again to pay the new one), `StarknetInsufficientError` (`have` and `need`). All are `StarknetError`s; `maybeSent: true` means check the balance or `starknetTxStatus` before trying again.
 - **Fees:** Gloam's relay pays Starknet's fees, so the account never holds STRK. On mainnet each add, payment and cash out pays Gloam's relay fee (0.25 USDC) inside its proof; read it live with `starknetRelayStatus()` and cap it with `maxFee`. A claim link costs its amount and three fees (its payment, the link's open, its claim), so the claimer gets the amount whole.
 - **Proofs:** from Starkscan's prover through Gloam's server, a few a day for now. A proof is pinned 10 blocks behind the head, so each move waits for Starknet to make them (about 20 seconds on mainnet).
 - **Assets:** USDC on mainnet (`STARKNET_ASSETS`, 6 decimals). On mainnet the SDK proves only into Starknet's canonical pool (`STARKNET_MAINNET_POOL`), whatever a server names.
 - **Endpoints:** `https://www.gloam.trade/api/starknet/{rpc,prove,relay,discovery}`, or `baseUrl`. They answer servers and gloam.trade's own pages.
 - **No dependencies at the root:** `@gloamtrade/sdk` exports the facts (`starknetNetworkInfo()`, `STARKNET_PRIVACY_NOTE`, `STARKNET_PRIVACY`, `STARKNET_ASSETS`), the seed derivation and the claim link format. `starknet` and `@starkware-libs/starknet-privacy-sdk` are optional peer dependencies, needed only for `@gloamtrade/sdk/starknet`.
-- **Bringing money in** from another network (Circle's CCTP) is coming to the app; `addToStarknetPrivate(account, { amount, approved: true })` and `signStarknetOutsideCall` are what it builds on.
+- **Bringing money in** from another network (Circle's CCTP) is in the Gloam app, not in the SDK; `addToStarknetPrivate(account, { amount, approved: true })` and `signStarknetOutsideCall` are what it builds on.
 
 ## Stellar (not open yet)
 
@@ -1119,7 +1119,7 @@ PUBLIC_INPUTS.sealedSwap // [root, nullifier, newCommitmentOut, newCommitmentCha
 - API reference: [gloam.trade/docs/sdk/reference](https://gloam.trade/docs/sdk/reference)
 - App: [gloam.trade](https://gloam.trade)
 - Source: [github.com/gloamlabs/gloam](https://github.com/gloamlabs/gloam)
-- X: [@gloamtrade](https://x.com/gloamtrade)
+- X: [@gloam01](https://x.com/gloam01)
 - Email: [hello@gloam.trade](mailto:hello@gloam.trade)
 
 ## License
