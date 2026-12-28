@@ -152,7 +152,7 @@ function Review({ snapshot, options, select }: {
                 <div className="gl-inputcard mt-2 flex items-center gap-3 rounded-[16px] px-4 py-3">
                   <input id={id} inputMode="decimal" autoComplete="off" maxLength={80}
                     value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00"
-                    className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light outline-none!" />
+                    className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light outline-none! placeholder:text-faint" />
                   <span className="text-mute">{symbol}</span>
                 </div>
                 {invalid && <Notice tone="warn">{invalid}</Notice>}
