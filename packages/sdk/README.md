@@ -1119,7 +1119,7 @@ PUBLIC_INPUTS.sealedSwap // [root, nullifier, newCommitmentOut, newCommitmentCha
 - API reference: [gloam.trade/docs/sdk/reference](https://gloam.trade/docs/sdk/reference)
 - App: [gloam.trade](https://gloam.trade)
 - Source: [github.com/gloamlabs/gloam](https://github.com/gloamlabs/gloam)
-- X: [@gloam01](https://x.com/gloam01)
+- X: [@gloamfi](https://x.com/gloamfi)
 - Email: [hello@gloam.trade](mailto:hello@gloam.trade)
 
 ## License

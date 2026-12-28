@@ -1,4 +1,4 @@
-import { X_HANDLE } from "@/lib/gloamX";
+import { currentGloamText, X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -50,6 +50,7 @@ export default async function WritingEntryPage({ params }: { params: Promise<{ n
   const next = WRITING_ENTRIES[i + 1] ?? null;
   const badge = badgeOf(writingStanding(e));
   const who = e.author?.name || e.name;
+  const entryTitle = currentGloamText(e.title.trim()) || `Entry #${e.n}`;
   return (
     <div className="relative min-h-screen bg-panel text-foreground">
       <Header />
@@ -77,7 +78,7 @@ export default async function WritingEntryPage({ params }: { params: Promise<{ n
               </span>
             )}
           </p>
-          <h1 className="mt-4 text-balance text-[32px] font-light leading-[1.12] tracking-[-0.02em] sm:text-[44px]">{e.title.trim() || `Entry #${e.n}`}</h1>
+          <h1 className="mt-4 text-balance text-[32px] font-light leading-[1.12] tracking-[-0.02em] sm:text-[44px]">{entryTitle}</h1>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
             <p className="flex min-w-0 items-center gap-3 text-[15px]">
               {e.author?.avatar && (
@@ -114,7 +115,7 @@ export default async function WritingEntryPage({ params }: { params: Promise<{ n
             </>
           ) : (
             <>
-              <Thread posts={e.posts} title={e.title || `Entry #${e.n}`} />
+              <Thread posts={e.posts} title={entryTitle} />
               {e.posts.length < WRITING_CONTEST.minThreadPosts && (
                 <p className="mt-10 text-[14px] text-mute">
                   X showed us {e.posts.length} {e.posts.length === 1 ? "post" : "posts"} of this one.{" "}

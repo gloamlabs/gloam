@@ -24,7 +24,8 @@ function Out({ href, children }: { href: string; children?: string }) {
 
 /** Plain text with its web addresses as links. */
 export function Linked({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
+  // Some archived posts run the website and the next mention together.
+  const parts = text.replace(/(https?:\/\/gloam\.trade)\.(?=@)/gi, "$1. ").split(URL_RE);
   return (
     <>
       {parts.map((p, i) =>
@@ -165,13 +166,13 @@ export function Article({ blocks }: { blocks: ArticleBlock[] }) {
     } else if (b.t === "quote") {
       out.push(
         <blockquote key={i} className="my-6 border-l-2 border-sealed pl-5 text-[18px] leading-[1.6] text-soft">
-          <ArticleText s={currentGloamText(b.s)} links={b.links} />
+          <ArticleText s={b.s} links={b.links} />
         </blockquote>
       );
     } else {
       out.push(
         <p key={i} className="mt-5 break-words text-[17px] leading-[1.7] text-foreground">
-          <ArticleText s={currentGloamText(b.s)} links={b.links} />
+          <ArticleText s={b.s} links={b.links} />
         </p>
       );
     }
