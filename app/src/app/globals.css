@@ -1522,7 +1522,7 @@ html.gl-lite .gl-field.gl-drift {
   }
 }
 
-/* Research posts: the reading column (components/blog/ArticleLayout). 18/30
+/* Blog posts: the reading column (components/blog/ArticleLayout). 18/30
    body in the soft ink, real space before each heading, Aeonik throughout.
    Unlayered like .docs-prose so it sets the type of the plain elements inside;
    a block with its own layout opts out with .not-prose. */
@@ -1615,90 +1615,171 @@ html.gl-lite .gl-field.gl-drift {
   }
 }
 
-/* Post thumbnails on /research: the post's cover in the shape of a card. */
-.post-thumb {
-  aspect-ratio: 16 / 10;
-  border-radius: 20px;
-}
-/* The latest post on /research: the cover at full size, in a fixed shape. */
-.post-feature {
-  aspect-ratio: 16 / 10;
-}
-/* On a phone the artifact at full size is taller than the screen, so the
-   latest post shows its thumbnail there instead, like the other cards. */
-.post-feature-small {
-  display: none;
-}
-@media (max-width: 639.98px) {
-  .post-feature {
-    display: none;
-  }
-  .post-feature-small {
-    display: flex;
-  }
-}
-/* Post covers (components/blog/PostCover): a figure drawn in characters on a
-   plain surface. The type scales with the cover, so the figure keeps the same
-   share of the box at any size: 61 columns of a 0.6em-wide monospace across
-   half the width. :where() keeps these weaker than the show/hide rules for
-   the latest post above. */
-:where(.ascii-cover) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* Blog covers (components/blog/PostCover): a 16:9 picture drawn in characters,
+   on ink, on paper or on a breath of green. The ink one stays dark in both
+   themes; in dark mode a hairline keeps it off the page. */
+.post-cover {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  color: color-mix(in srgb, var(--soft) 78%, var(--surface));
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-  container-type: inline-size;
 }
-.ascii-art {
-  margin: 0;
+.post-cover-ink {
+  color: #c9ced1;
+  background: radial-gradient(120% 130% at 78% 0%, #1b2320 0%, #0f1113 46%, #0b0c0e 100%);
+}
+.post-cover-mint {
+  color: color-mix(in srgb, var(--on-tint) 74%, var(--tint));
+  background: var(--tint);
+}
+.post-cover-small {
+  border-radius: 10px;
+}
+.post-cover-large {
+  border-radius: 18px;
+}
+.post-cover-art {
+  display: block;
+  width: 100%;
+  height: 100%;
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: calc(100cqw * 0.5 / (61 * 0.6));
-  line-height: 1.2;
-  letter-spacing: 0;
-  white-space: pre;
-  color: var(--mute);
+  font-size: 16.6px;
   user-select: none;
 }
-/* In the small rows the figure takes more of the box, so it still reads. */
-.post-thumb .ascii-art {
-  font-size: calc(100cqw * 0.64 / (61 * 0.6));
+/* The stroke is weight: the smaller the cover, the more its characters need. */
+.post-cover-art text {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0.7;
+}
+.post-cover-small text {
+  stroke-width: 1.4;
+}
+@media (min-width: 900px) {
+  :is(.post-cover-large, .post-lead) text {
+    stroke-width: 0;
+  }
+}
+.post-cover-art .post-cover-sealed {
+  fill: var(--sealed);
+  stroke: var(--sealed);
+}
+.post-cover-ink .post-cover-sealed {
+  fill: #7fcfa2;
+  stroke: #7fcfa2;
+}
+.post-cover-mint .post-cover-sealed {
+  fill: var(--on-tint);
+  stroke: var(--on-tint);
+}
+html[data-theme="dark"] .post-cover {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.post-cover-time {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #fff;
+  background: #1d2023;
+}
+.post-cover-ink .post-cover-time {
+  background: #33383b;
+}
+.post-cover-small .post-cover-time {
+  right: 5px;
+  bottom: 5px;
+  padding: 1px 5px;
+  font-size: 11.5px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ascii-art {
-    transition: transform 0.6s var(--ease-out);
+  .post-cover-art {
+    transition: transform 0.7s var(--ease-out);
   }
-  :is(.post-card, .post-row):hover .ascii-art {
-    transform: scale(1.04);
+  .post-card:hover .post-cover-art {
+    transform: scale(1.035);
   }
 }
 
-/* /research and the posts: a faint wash of the surface tone at the top. */
-.post-ground {
-  background:
-    radial-gradient(1100px 420px at 50% -160px, var(--surface), transparent 72%),
-    var(--background);
+/* /blog: the newest post, its cover beside what it says. */
+.post-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
 }
-/* Covers in the post lists: the shape of a link preview. */
-.post-thumb-wide {
-  aspect-ratio: 1.91 / 1;
+.post-lead .post-cover {
+  border-radius: 18px;
+}
+@media (min-width: 900px) {
+  .post-lead {
+    grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 44px;
+  }
 }
 
-/* The kind filter on /research. The rows stay in the page; the filter hides
-   the ones of the other kind. */
+/* The grid of posts on /blog and at the end of a post. */
+.post-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 34px 20px;
+}
+@media (min-width: 640px) {
+  .post-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 42px;
+  }
+}
+@media (min-width: 1040px) {
+  .post-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.post-grid[data-filter="Announcement"] > li:not([data-tags~="Announcement"]),
+.post-grid[data-filter="Research"] > li:not([data-tags~="Research"]),
+.post-grid[data-filter="Paper"] > li:not([data-tags~="Paper"]),
+.post-grid[data-filter="networks"] > li:not([data-tags~="networks"]),
+.post-grid[data-filter="agents"] > li:not([data-tags~="agents"]) {
+  display: none;
+}
+
+/* The filter on /blog: one line of chips that slides on a phone. */
+.post-filters {
+  display: flex;
+  gap: 10px;
+  margin-inline: -24px;
+  padding: 3px 24px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.post-filters::-webkit-scrollbar {
+  display: none;
+}
 .post-filter {
-  min-height: 40px;
-  padding: 0 15px;
-  border-radius: 999px;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
   font-size: 14px;
-  color: var(--soft);
+  font-weight: 500;
+  color: var(--foreground);
   background: var(--surface);
   transition:
     background-color 0.2s var(--ease-out),
     color 0.2s var(--ease-out);
 }
+@media (pointer: coarse) {
+  .post-filter {
+    min-height: 40px;
+  }
+}
 .post-filter:hover {
-  color: var(--foreground);
   background: var(--surface-2);
 }
 .post-filter-on,
@@ -1710,36 +1791,42 @@ html.gl-lite .gl-field.gl-drift {
   outline: 2px solid var(--foreground);
   outline-offset: 2px;
 }
-.post-list[data-filter="Announcement"] > li:not([data-kind="Announcement"]),
-.post-list[data-filter="Research"] > li:not([data-kind="Research"]) {
-  display: none;
-}
 
-/* A post: contents on the left from 1024px, the reading column beside it. */
-.post-columns {
+/* A post: the cover and the reading column, with the next posts on the right
+   from 1100px. Below that they come at the end only. */
+.post-watch {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.post-aside {
+.post-side {
   display: none;
 }
-@media (min-width: 1024px) {
-  .post-columns {
-    grid-template-columns: 180px minmax(0, 1fr);
-    column-gap: 64px;
+@media (min-width: 1100px) {
+  .post-watch {
+    grid-template-columns: minmax(0, 1fr) 372px;
+    column-gap: 36px;
   }
-  .post-aside {
+  .post-side {
     display: block;
   }
+}
+/* What the post is about, in a box under its title. */
+.post-about {
+  padding: 16px 18px 18px;
+  border-radius: 14px;
+  background: var(--surface);
 }
 .post-toc {
   position: sticky;
   top: 104px;
+  margin-top: 36px;
+  padding-top: 26px;
+  border-top: 1px solid var(--line);
 }
 .post-toc-link {
   display: block;
   padding: 5px 0;
-  font-size: 14px;
+  font-size: 14.5px;
   line-height: 1.45;
   color: var(--mute);
   transition: color 0.2s var(--ease-out);
@@ -1755,7 +1842,7 @@ html.gl-lite .gl-field.gl-drift {
 /* Opening a post: its cover moves from the list into place (React
    ViewTransition, share="post-morph"), and the rest of the page crossfades. */
 ::view-transition-group(.post-morph) {
-  border-radius: 24px;
+  border-radius: 18px;
   overflow: clip;
   animation-duration: 440ms;
   animation-timing-function: var(--ease-out);

@@ -143,6 +143,8 @@ export const OFFICIAL_LINKS = [
     : "gloam.trade/contest (the Gloam Video Contest: prizes, rules and the entry form)",
   "gloam.trade/contest/writers (the Gloam Writing Contest: prizes, rules and the entry form)",
   "gloam.trade/transparency (what anyone can see about the vault)",
+  "gloam.trade/blog (every post and paper)",
+  "gloam.trade/blog/private-finance (what comes after private payments: yield first, not open yet)",
   "gloam.trade/blog/live-on-mainnet (the mainnet launch post)",
   "gloam.trade/blog/private-agent-payments (Raeto and Agent Wormhole: agents funded privately, checked before they pay)",
   `X: ${X_URL}, for news`,
