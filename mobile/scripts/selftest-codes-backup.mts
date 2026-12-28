@@ -24,7 +24,7 @@ import type { BackupNote, BackupPayload, RecoveryKeys } from '../src/money/recov
 
 const { sealBackup, NoBackupError } = await import('../src/money/backupWrite');
 const { keysFromSecret, openBackup } = await import('../src/money/recovery');
-const { codesIn, codesRideIn, fileCode, heldWith, owedCodes, withCode } = await import('../src/money/chains/codesBackup');
+const { codesIn, codesRideIn, fileCode, heldWith, holdsCodes, owedCodes, withCode, withCodesOf } = await import('../src/money/chains/codesBackup');
 const { noCodes } = await import('../src/money/chains/codes');
 const { sourcesFrom } = await import('../src/money/chains/sources');
 // The web's files name each other with "@/", which means this app's own folder here.
@@ -125,16 +125,18 @@ function stand() {
   assert.deepEqual([got.links, got.solana], [[{ code: 'L2' }], [{ owner: SOL, secret: mine }]]);
 }
 
-// 4. Nothing saved, nothing opened: no backup, a server that fails, or a backup that may not carry one.
+// 4. Nothing saved, nothing opened: no backup, or a server that fails. An email sign-in's backup carries them too.
 {
   const s = stand();
   const k = newKeys();
   await assert.rejects(fileCode(k, 'passkey', 'solana', { owner: SOL, secret: hex() }, s), NoBackupError);
   s.save(k, { v: 1, savedAt: 1, notes: [] });
   await assert.rejects(fileCode(k, 'passkey', 'solana', { owner: SOL, secret: hex() }, { ...s, put: async () => ({ status: 503 }) }), /503/);
-  await assert.rejects(fileCode(k, 'signature', 'solana', { owner: SOL, secret: hex() }, s), /carry codes/);
   assert.deepEqual([s.puts, s.read(k).solana], [0, undefined]);
-  assert.deepEqual([codesRideIn('passkey'), codesRideIn('signature'), codesRideIn(null), codesRideIn(undefined)], [true, false, false, false]);
+  const secret = hex();
+  assert.equal(await fileCode(k, 'signature', 'solana', { owner: SOL, secret }, s), secret);
+  assert.deepEqual(s.read(k).solana, [{ owner: SOL, secret }]);
+  assert.deepEqual([codesRideIn('passkey'), codesRideIn('signature'), codesRideIn(null), codesRideIn(undefined)], [true, true, false, false]);
 }
 
 // 5. An owner or code the web would leave out is never written: its next save would drop it.
@@ -170,6 +172,25 @@ function stand() {
   held = heldWith(held, 'starknet', { owner: ME, secret: c });
   assert.deepEqual(owedCodes(kept, held, owners), []);
   assert.deepEqual(heldWith(held, 'solana', { owner: SOL, secret: b }).solana, [{ owner: SOL, secret: a }]);
+}
+
+// 7. Two codes for one account, as the web keeps them: both accounts open, the owner's own is the one filed under, and nothing is dropped.
+{
+  const [own, second, other] = [hex(), hex(), hex()];
+  const p = { v: 1, savedAt: 1, notes: [], solana: [{ owner: SOL, secret: own }], spareCodes: [{ chain: 'solana', owner: SOL, secret: second }, { chain: 'solana', owner: SOL, secret: own }, { chain: 'moon', owner: SOL, secret: other }, { chain: 'starknet', owner: SOL, secret: other }, null, 5] } as unknown as BackupPayload;
+  assert.deepEqual(codesIn(p).solana, [{ owner: SOL, secret: own }, { owner: SOL, secret: second }]);
+  assert.deepEqual(codesIn(p).starknet, []);
+  assert.equal(sourcesFrom(codesIn(p), { codes: noCodes(), seeds: noCodes() }).length, 2);
+  assert.deepEqual(withCode(p, 'solana', { owner: SOL, secret: other }), { next: null, holds: own });
+  assert.deepEqual((withCode(p, 'starknet', { owner: ME, secret: other }).next as Loose).spareCodes, (p as unknown as Loose).spareCodes);
+
+  // Folding one backup into another: a free owner takes the code, a taken one keeps its own with this beside it.
+  const from = { v: 1, savedAt: 1, notes: [], solana: [{ owner: SOL, secret: other }], stellar: { links: [{ id: 'S' }], codes: [{ owner: ME, secret: other }] } } as unknown as BackupPayload;
+  assert.equal(holdsCodes(p, from), false);
+  const both = withCodesOf(p, from);
+  assert.ok(holdsCodes(both, from) && holdsCodes(both, p));
+  assert.deepEqual([(both as Loose).solana, (both as Loose).stellar], [[{ owner: SOL, secret: own }], { codes: [{ owner: ME, secret: other }] }]);
+  assert.equal(withCodesOf(both, from), both, 'nothing twice');
 }
 
 console.log('selftest-codes-backup: ok');

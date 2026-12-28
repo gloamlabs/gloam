@@ -7,8 +7,13 @@
  * replaced: the account it opens may hold money. So filing one answers with the
  * code the backup holds afterwards, which is the one to open.
  *
- * Only a backup a passkey opens carries them, as on the web: a Gloam wallet's own
- * signature opens the other kind, and Turnkey can make that signature.
+ * Both kinds of backup carry them, as on the web (lib/recovery carriesCodes). One
+ * opened by the Gloam wallet's own signature can be opened by whoever holds that
+ * signature, Turnkey included, as its balance can: the app says so where one is made.
+ *
+ * Two devices can each make a code for one account before either sees the other's.
+ * Then the backup holds both: the second under `spareCodes` as { chain, owner,
+ * secret } (web lib/spareCodes), and the phone opens an account for each.
  */
 import { changeBackup, recoveryServer, type BackupServer } from '../backupWrite';
 import type { BackupPayload, RecoveryKeys } from '../recovery';
@@ -20,14 +25,49 @@ export type CodesHeld = Partial<Record<ChainKey, readonly OwnedCode[]>>;
 /** Who a code on each chain is filed under: missing where this account has no such address yet. */
 export type CodeOwners = Partial<Record<ChainKey, string>>;
 
-/** Which backups may carry codes. */
-export const codesRideIn = (key: 'passkey' | 'signature' | null | undefined) => key === 'passkey';
+/** Which backups carry codes: any that is open. */
+export const codesRideIn = (key: 'passkey' | 'signature' | null | undefined) => key === 'passkey' || key === 'signature';
 
 const SECRET_HEX = /^[0-9a-f]{32}$/;
 const OWNER: Record<ChainKey, RegExp> = { solana: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, starknet: /^0x[0-9a-f]{40}$/, stellar: /^0x[0-9a-f]{40}$/ };
 
-/** The codes a backup carries, by chain. */
-export const codesIn = (payload: unknown): Record<ChainKey, OwnedCode[]> => ({ solana: solanaCodesIn(payload), starknet: ownerCodesIn(payload, 'starknet'), stellar: ownerCodesIn(payload, 'stellar') });
+/** The second codes a backup keeps beside each chain's own, malformed entries left out. */
+function sparesIn(payload: unknown, chain: ChainKey): OwnedCode[] {
+  const list = (payload as { spareCodes?: unknown } | null)?.spareCodes;
+  const out: OwnedCode[] = [];
+  for (const e of Array.isArray(list) ? (list as ({ chain?: unknown } & Partial<OwnedCode>)[]) : []) {
+    if (e?.chain !== chain || typeof e.owner !== 'string' || !OWNER[chain].test(e.owner) || typeof e.secret !== 'string' || !SECRET_HEX.test(e.secret)) continue;
+    out.push({ owner: e.owner, secret: e.secret });
+  }
+  return out;
+}
+
+const same = (a: OwnedCode) => (b: OwnedCode) => a.owner === b.owner && a.secret === b.secret;
+
+/** The codes a backup carries, by chain: each owner's own first, then any second one. */
+export function codesIn(payload: unknown): Record<ChainKey, OwnedCode[]> {
+  const of = (chain: ChainKey, own: OwnedCode[]) => sparesIn(payload, chain).reduce((all, e) => (all.some(same(e)) ? all : [...all, e]), own);
+  return { solana: of('solana', solanaCodesIn(payload)), starknet: of('starknet', ownerCodesIn(payload, 'starknet')), stellar: of('stellar', ownerCodesIn(payload, 'stellar')) };
+}
+
+/** Codes `from` holds that `into` doesn't. */
+const codesMissing = (into: unknown, from: unknown): (OwnedCode & { chain: ChainKey })[] => {
+  const [there, here] = [codesIn(into), codesIn(from)];
+  return CHAIN_KEYS.flatMap((chain) => here[chain].filter((e) => !there[chain].some(same(e))).map((e) => ({ chain, ...e })));
+};
+
+/** Every code in `from` is in `into`. */
+export const holdsCodes = (into: unknown, from: unknown) => codesMissing(into, from).length === 0;
+
+/** `into` with every code `from` holds: as its owner's own where it has none, beside it where it has another. */
+export function withCodesOf(into: BackupPayload, from: BackupPayload): BackupPayload {
+  return codesMissing(into, from).reduce<BackupPayload>((p, { chain, owner, secret }) => {
+    const { next, holds } = withCode(p, chain, { owner, secret });
+    if (next || holds === secret) return next ?? p;
+    const spares = (p as BackupPayload & { spareCodes?: unknown }).spareCodes;
+    return { ...p, spareCodes: [...(Array.isArray(spares) ? spares : []), { chain, owner, secret }] } as BackupPayload;
+  }, into);
+}
 
 /** The backup with this code in it, every other field as it was (null: nothing to change), and the code it then holds for `owner`. */
 export function withCode(payload: BackupPayload, chain: ChainKey, { owner, secret }: OwnedCode): { next: BackupPayload | null; holds: string } {

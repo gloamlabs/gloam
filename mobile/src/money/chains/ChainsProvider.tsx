@@ -4,7 +4,7 @@
  * wait until Gloam is open there (./assets STELLAR_OPEN).
  *
  * Where they come from (./keys): the backup codes the recovery backup
- * carries (MoneyProvider backupCodes, a passkey-keyed backup only), the codes
+ * carries (MoneyProvider backupCodes), the codes
  * typed or made on this phone (filed in that backup too: ./codesBackup), and the account seeds gloam.trade sent with Add this
  * phone (./codes, ./sources). Each is opened here to read its balance, and to
  * pay or cash out from it (act); nothing is registered or added. A Solana

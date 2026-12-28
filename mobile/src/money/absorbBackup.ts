@@ -10,20 +10,21 @@
  *
  *  1. read and open the older backup
  *  2. add what the joined wallet lacks, on top of its newest copy (n + 1, again on 409)
- *  3. check the joined wallet holds every note, receive key, claim link and payroll
- *     run: the copy just read, or the one the server took as the next version (read
+ *  3. check the joined wallet holds every note, receive key, claim link, payroll run
+ *     and backup code: the copy just read, or the one the server took as the next version (read
  *     back only if unsure)
  *  4. only then replace the older backup with a marker: no notes, no keys,
  *     `moved`, so a device that opens it offers "Add this phone", never a new wallet
  *
- * Saved addresses go along where there is room, and never hold the move up. Backup
- * codes for Solana, Starknet and Stellar have nothing to move: a backup a wallet's
- * signature opens never carries them (web lib/recovery).
+ * Saved addresses go along where there is room, and never hold the move up. Where both
+ * hold a backup code for the same account on Solana, Starknet or Stellar, the joined
+ * wallet keeps its own and the older one goes beside it (./chains/codesBackup).
  *
  * A failure before 4 leaves the older backup as it was. Saving is a write, so
  * this only runs with sending on (backupWrite recoveryServer).
  */
 import { isMoved, MovedBackupError, recoveryServer, restorable, sealBackup, type BackupServer } from './backupWrite';
+import { holdsCodes, withCodesOf } from './chains/codesBackup';
 import { payeesIn, withOwed } from './payeesBackup';
 import { openBackup, type BackupIdentity, type BackupNote, type BackupPayload, type RecoveryKeys } from './recovery';
 
@@ -89,6 +90,7 @@ function merged(into: BackupPayload, from: BackupPayload, now: number): BackupPa
     const more = lacking(into, from, l);
     if (more.length) out = l.put(out, [...items(l.of(into)), ...more]);
   }
+  out = withCodesOf(out, from);
   return withPayees(out, from) ?? out;
 }
 
@@ -99,7 +101,8 @@ export function holdsAll(into: BackupPayload, from: BackupPayload): boolean {
   return (
     from.notes.every((n) => !restorable(n) || notes.has(noteKey(n))) &&
     receiveOf(from).every((k) => keys.some((x) => covers(x, k))) &&
-    LISTS.every((l) => !lacking(into, from, l).length)
+    LISTS.every((l) => !lacking(into, from, l).length) &&
+    holdsCodes(into, from)
   );
 }
 

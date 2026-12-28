@@ -17,7 +17,7 @@ import { PasskeyBackupError } from '@/money/passkey';
 type Step = 'start' | 'choose' | 'signature' | 'working' | 'done';
 
 /** What the tray says about a backup made with the Gloam wallet's signature (web: TURNKEY_CAN_OPEN_TEXT). */
-const TURNKEY_CAN_OPEN = "The service behind your sign-in makes your wallet's signatures, so it could also open a backup made this way. Only you can open a passkey backup.";
+const TURNKEY_CAN_OPEN = "Your sign-in service makes and keeps your wallet's signatures. It, and Gloam through it, could also open a backup made this way, with your accounts on other networks in it. Only you can open a passkey backup.";
 
 /**
  * The private-balance backup for a real account that has none (money status

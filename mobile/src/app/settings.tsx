@@ -216,7 +216,7 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
                       : money.backupKey === 'passkey'
                         ? 'Your sign-in brings your wallet back, and your passkey brings your private balance.'
                         : money.backupKey === 'signature'
-                          ? "Backed up with your wallet's signature, which your sign-in service could also open."
+                          ? 'Signing in brings everything back. Your sign-in service, and Gloam through it, could also open this backup.'
                           : 'Your sign-in brings your wallet back on any phone.'
                   }
                 />

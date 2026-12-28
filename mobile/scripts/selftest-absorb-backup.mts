@@ -155,7 +155,25 @@ for (const only of [{ links: [{ code: 'L9' }] }, { payroll: [{ id: 'P9' }] }, { 
   assert.ok(isMoved(read(s, old)));
 }
 
-// 7. saved addresses go along, even when nothing else has to; with no room for them the move still ends
+// 7. backup codes only the older backup holds are never left behind the marker, one for the same account included
+{
+  const SOL = 'BHbhLC7QgBfvUCTywjJi72dhBsHkuyfVSzvxh8nWJASP';
+  const ME = '0x' + 'ab'.repeat(20);
+  const [a, b, c] = ['0a', '0b', '0c'].map((x) => x.repeat(16));
+  const s = stand();
+  const old = keys();
+  const into = keys();
+  const same = { v: 1, savedAt: 1, notes: [note()], receive: { current: id('two'), previous: [] } } as BackupPayload;
+  save(s, old, { ...same, solana: [{ owner: SOL, secret: a }], starknet: { codes: [{ owner: ME, secret: c }] } } as BackupPayload);
+  save(s, into, { ...same, solana: [{ owner: SOL, secret: b }] } as BackupPayload);
+  assert.equal(holdsAll(read(s, into), read(s, old)), false);
+  assert.equal(await absorbOlderBackup(old, into, s), 'moved');
+  const got = read(s, into);
+  assert.deepEqual([got.solana, got.starknet, got.spareCodes], [[{ owner: SOL, secret: b }], { codes: [{ owner: ME, secret: c }] }, [{ chain: 'solana', owner: SOL, secret: a }]]);
+  assert.ok(isMoved(read(s, old)));
+}
+
+// 8. saved addresses go along, even when nothing else has to; with no room for them the move still ends
 {
   const evm = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
   const address = { id: `evm:${evm}`, kind: 'evm', to: evm, name: 'Ledger', createdAt: 5 };

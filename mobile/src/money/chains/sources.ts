@@ -15,7 +15,7 @@ export type SourceKind = 'backup' | 'code' | 'browser';
 /** `secret`: a code's 16 bytes (hex), or for a `browser` source the account seed itself. */
 export type Source = { chain: ChainKey; id: string; secret: string; source: SourceKind };
 export type Kept = { codes: KeptCodes; seeds: KeptCodes };
-/** The codes a passkey's recovery backup carries, by chain. */
+/** The codes a recovery backup carries, by chain. */
 export type BackupCodes = Partial<Record<ChainKey, readonly { secret: string }[]>>;
 
 /** The app's name for an account: a hash of its seed, never the seed. */
