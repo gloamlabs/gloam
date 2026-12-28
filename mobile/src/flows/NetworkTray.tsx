@@ -14,10 +14,8 @@ import { Pick } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { LINES } from '@/data/balanceLine';
-import { ACCOUNT_NETWORKS, networkNamed, PRIVATE_NETWORKS } from '@/data/networks';
+import { HOME_NETWORKS, networkNamed, PRIVATE_NETWORKS } from '@/data/networks';
 import { split } from '@/data/split';
-import { CHAIN_NETWORK } from '@/money/chains/assets';
-import { useChains } from '@/money/chains/ChainsProvider';
 import { useRows } from '@/money/rows';
 import { useSession } from '@/session';
 import { usePalette } from '@/theme';
@@ -36,9 +34,9 @@ export function NetworkStack({ size = 20 }: { size?: number }) {
   );
 }
 
-/** Every network with its logo, the chosen one checked. `also`: chains with accounts of their own, and what to say under each. */
+/** Every network with its logo, the chosen one checked. `also`: what to say under some of them, and any that isn't on the list. */
 export function NetworkList({ value, also = [], onPick }: { value: string; also?: readonly { name: string; sub?: string }[]; onPick: (n: string) => void }) {
-  const list = [...PRIVATE_NETWORKS.filter((n) => !also.some((x) => x.name === n.name)).map((n) => ({ name: n.name, sub: undefined })), ...also];
+  const list = [...HOME_NETWORKS.map((n) => also.find((x) => x.name === n.name) ?? { name: n.name, sub: undefined }), ...also.filter((x) => !HOME_NETWORKS.some((n) => n.name === x.name))];
   return (
     <View>
       {list.map(({ name, sub }, i) => (
@@ -73,11 +71,9 @@ export function NetworkTray({ value, sealed, onPick, onClose, balances }: { /** 
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
   const { setHidden } = useSession();
   const { balanceOn } = useActivity();
-  const chains = useChains();
   const coins = useRows();
-  const open = new Set<string>(chains.accounts.map((a) => CHAIN_NETWORK[a.chain]));
   const amount = (name: string) => (balances ? balances[name] : balanceOn(name));
-  const nets = [...PRIVATE_NETWORKS, ...ACCOUNT_NETWORKS.filter((n) => open.has(n.name) && !PRIVATE_NETWORKS.some((x) => x.name === n.name))].map((n) => ({ ...n, usd: amount(n.name) }));
+  const nets = HOME_NETWORKS.map((n) => ({ ...n, usd: amount(n.name) }));
   const known = !balances || nets.some((n) => n.usd != null);
   const held = nets.filter((n) => (n.usd ?? 0) >= 0.005).sort((a, b) => b.usd! - a.usd!);
   const empty = nets.filter((n) => !held.includes(n));

@@ -44,7 +44,6 @@ import { takeIncoming, useIncoming } from '@/links/opened';
 import { CashPage } from '@/flows/CashPage';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import type { ChainSendMode } from '@/flows/ChainSendFlow';
-import { ChainsTray } from '@/flows/ChainsTray';
 import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
 import { toAdd, useBeingAdded } from '@/money/chains/beingAdded';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
@@ -69,7 +68,7 @@ import { CoinStacks } from '@/components/CoinStacks';
 import { useEarnRate } from '@/money/earnRate';
 import { MARGIN, usePalette } from '@/theme';
 
-type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chains' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
+type Open = null | 'pair' | 'webbackup' | 'snapshot' | 'send' | 'receive' | 'add' | 'cash' | 'cashout' | 'backup' | 'livebackup' | 'start' | 'addphone' | 'network' | 'receipt' | 'claim' | 'swap' | 'prove' | 'move' | 'chainadd' | 'walletname' | 'earn' | 'invest' | 'payroll';
 
 /** The balance and its lines take about a quarter of the screen; the tiles share what is left, so Home is one screen. */
 const heroOn = (screen: number) => Math.round(Math.min(232, Math.max(HERO_H, screen * 0.24)));
@@ -104,10 +103,8 @@ export default function Home({ start = null }: { start?: Open }) {
   const chains = useChains();
   // Home on a chain with accounts of its own (Solana, Starknet, Stellar): Send and Cash out start on that chain's money.
   const chainView = chainNamed(net);
-  const startMove = (mode: ChainSendMode) => {
-    const funded = chains.accounts.some((a) => a.chain === chainView && a.address && Object.values(a.balances).some((u) => u > 0n));
-    setOpen(!chainView || funded ? mode : 'chains');
-  };
+  // With none there, they start on what you do have (flows/LiveSendFlow).
+  const startMove = (mode: ChainSendMode) => setOpen(mode);
   const chainHere = chainView ? chains.accounts.filter((a) => a.chain === chainView && a.address) : [];
   const startReceive = () => setOpen('receive');
   const bringing = useBeingAdded();
@@ -327,29 +324,12 @@ export default function Home({ start = null }: { start?: Open }) {
                 <Way first title="See all networks" sub={`Nothing on ${net} yet`} onPress={() => session.setView(ALL)} />
               </View>
             ) : null}
-            {chainView ? (
-              // Money for such a chain comes to that chain's own account, never as a Base or Ethereum deposit.
-              <>
-                <Button label="Receive" large onPress={startReceive} />
-                <T size={14} tone="soft" style={{ marginTop: 16 }}>
-                  {`Share your private address to get paid on ${net}. Only you will see it here.`}
-                </T>
-                {chainView === 'stellar' ? null : (
-                  <View style={{ marginTop: 12 }}>
-                    <Way first title="Add money" sub="From a wallet or an exchange" onPress={() => setOpen('add')} />
-                  </View>
-                )}
-              </>
-            ) : (
-              <>
-                <Button label="Add money" large onPress={() => setOpen('add')} />
-                <View style={{ marginTop: 12 }}>
-                  <Way first title="Get paid" sub="Share your address or a code" onPress={startReceive} />
-                  <Way title="Open a claim link" sub="Someone sent you money" onPress={() => setOpen('claim')} />
-                  {canAddPhone ? <Way title="Add this phone" sub="Already on Gloam? Bring that wallet here" onPress={() => setOpen('addphone')} /> : null}
-                </View>
-              </>
-            )}
+            <Button label="Add money" large onPress={() => setOpen('add')} />
+            <View style={{ marginTop: 12 }}>
+              <Way first title="Get paid" sub="Share your address or a code" onPress={startReceive} />
+              <Way title="Open a claim link" sub="Someone sent you money" onPress={() => setOpen('claim')} />
+              {canAddPhone ? <Way title="Add this phone" sub="Already on Gloam? Bring that wallet here" onPress={() => setOpen('addphone')} /> : null}
+            </View>
           </View>
         ) : null}
 
@@ -486,14 +466,10 @@ export default function Home({ start = null }: { start?: Open }) {
             setOpen('network');
           }}
           onClose={() => setOpen(null)}
-          onAdd={
-            chainView
-              ? undefined
-              : () => {
-                  handOff();
-                  setOpen('add');
-                }
-          }
+          onAdd={() => {
+            handOff();
+            setOpen('add');
+          }}
           onCashOut={() => {
             handOff();
             startMove('cashout');
@@ -546,7 +522,6 @@ export default function Home({ start = null }: { start?: Open }) {
       {open === 'livebackup' ? <LiveBackupTray onClose={() => setOpen(null)} /> : null}
       {open === 'start' ? <LiveBackupTray start onClose={() => setOpen(null)} onAddPhone={() => setOpen('addphone')} /> : null}
       {open === 'addphone' ? <AddPhoneTray key={auth.address} onClose={() => setOpen(null)} /> : null}
-      {open === 'chains' ? <ChainsTray onClose={() => setOpen(null)} onAddPhone={auth.live ? () => setOpen('addphone') : undefined} /> : null}
       {open === 'chainadd' && adding ? <ChainAddFlow account={adding} onClose={() => setOpen(null)} /> : null}
       {open === 'receipt' && receipt ? <ReceiptTray move={receipt} sealed={sealed} onClose={() => setOpen(null)} /> : null}
       {open === 'network' ? (

@@ -1,6 +1,6 @@
 import { MONEY_LIVE } from '@/data/flags';
 import type { Coin } from '@/data/mock';
-import { chainNamed } from '@/money/chains/assets';
+import { chainNamed, OPEN_CHAINS } from '@/money/chains/assets';
 import { MONEY_NETWORKS } from '@/money/config';
 
 /** The networks Gloam keeps private balances on. */
@@ -18,18 +18,20 @@ export const NETWORKS: Network[] = [
   { name: 'Tempo', logo: require('../../assets/chains/tempo.png'), asset: 'USDC.e' },
 ];
 
-/**
- * Where a private balance can sit. With real money on that is only the
- * networks the app has a pool on; Solana money comes in through Add instead.
- */
+/** The networks with a Gloam vault, which share one private address. With real money on, only those the app has a pool on. */
 export const PRIVATE_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => MONEY_NETWORKS.some((m) => m.name === n.name)) : NETWORKS.filter((n) => n.name !== 'Starknet' && n.name !== 'Stellar');
 
-/** The chains with private accounts of their own (money/chains), each listed once one is open on this phone. */
-export const ACCOUNT_NETWORKS: Network[] = NETWORKS.filter((n) => chainNamed(n.name));
+const opened = (name: string) => {
+  const chain = chainNamed(name);
+  return chain !== null && OPEN_CHAINS.includes(chain);
+};
 
-/** A private network by name; Base when it isn't one (a default saved before the list changed). */
-export function privateNetworkNamed(name: string): Network {
-  return PRIVATE_NETWORKS.find((n) => n.name === name) ?? NETWORKS[0];
+/** Every network a private balance can sit on: the vaults', and Solana and Starknet, whose accounts are their own. What Home, the lists and the default choose from. */
+export const HOME_NETWORKS: Network[] = MONEY_LIVE ? NETWORKS.filter((n) => PRIVATE_NETWORKS.includes(n) || opened(n.name)) : PRIVATE_NETWORKS;
+
+/** One of them by name; Base when it isn't one (a default saved before the list changed). */
+export function homeNetworkNamed(name: string): Network {
+  return HOME_NETWORKS.find((n) => n.name === name) ?? NETWORKS[0];
 }
 
 /** Home's "every network" choice. */

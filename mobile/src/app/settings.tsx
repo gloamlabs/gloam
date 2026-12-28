@@ -34,7 +34,7 @@ import { DeleteAccountTray } from '@/flows/DeleteAccountTray';
 import { Avatar } from '@/flows/SendFlow';
 import { PeopleTray } from '@/flows/PeopleTray';
 import { usePeople } from '@/people';
-import { privateNetworkNamed } from '@/data/networks';
+import { homeNetworkNamed } from '@/data/networks';
 import { NetworkList } from '@/flows/NetworkTray';
 import { useAuth } from '@/auth/Auth';
 import { openPage } from '@/links/page';
@@ -175,7 +175,7 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
           <SettingRow first={web || !canClaim} title={web ? 'Phone wallet recovery' : 'Recovery'} sub={recovery} onPress={() => setOpen('recovery')} />
           <SettingRow title="Security" sub={s.prefs.faceId ? `${BIO_NAME}, ${lock}` : `${BIO_NAME} is off`} onPress={() => setOpen('security')} />
           <SettingRow title="People" sub={saved ? `${saved} saved` : 'Nobody saved yet'} onPress={() => setOpen('people')} />
-          <SettingRow title="Networks" sub={`${privateNetworkNamed(s.prefs.defaultNetwork).name} first`} onPress={() => setOpen('networks')} />
+          <SettingRow title="Networks" sub={`${homeNetworkNamed(s.prefs.defaultNetwork).name} first`} onPress={() => setOpen('networks')} />
           {/* With real money the wallet itself comes over (Add this phone), so a new read-only link has nothing to show: only one made before is here, to end it. */}
           {phone && (!MONEY_LIVE || phone.linked || phone.pending) ? <SettingRow title="Wallet connection" sub={MONEY_LIVE ? 'An older read-only link' : web ? 'Paired' : phone.linked ? 'Show paired wallet' : phone.pending ? 'Finish pairing' : 'Pair this phone'} onPress={() => setOpen('pair')} /> : null}
           <SettingRow title="Notifications" sub={s.prefs.notify ? 'When money lands' : 'Off'} onPress={() => setOpen('notify')} />
@@ -263,13 +263,10 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
       {open === 'networks' ? (
         <Tray page title="Networks" stepKey="networks" onClose={() => setOpen(null)}>
           <Lead title={'Which one\ncomes first?'} sub="Receive and Add money open on it. You can change it there each time." />
-          <NetworkList value={privateNetworkNamed(s.prefs.defaultNetwork).name} onPick={(n) => s.setPref('defaultNetwork', n)} />
+          <NetworkList value={homeNetworkNamed(s.prefs.defaultNetwork).name} onPick={(n) => s.setPref('defaultNetwork', n)} />
           {liveChains || stellarTest ? (
             <View style={{ marginTop: 26 }}>
-              <T size={13} weight="medium">
-                With accounts of their own
-              </T>
-              {liveChains ? <SettingRow first title={chainList(chains.open)} sub={chains.accounts.length ? `${chains.accounts.length} open on this phone` : 'None open on this phone'} onPress={() => go('chains')} /> : null}
+              {liveChains ? <SettingRow first title={`${chainList(chains.open)} accounts`} sub={chains.accounts.length ? `${chains.accounts.length} open on this phone` : 'None open on this phone'} onPress={() => go('chains')} /> : null}
               {stellarTest ? <SettingRow first={!liveChains} title="Stellar wallet" sub="Test network" onPress={() => router.push('/stellar')} /> : null}
             </View>
           ) : null}

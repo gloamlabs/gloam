@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { faceFrom, faceKey } from '@/data/avatars';
-import { ALL, PRIVATE_NETWORKS, privateNetworkNamed } from '@/data/networks';
+import { ALL, HOME_NETWORKS, homeNetworkNamed } from '@/data/networks';
 import { stopFollowingBridge } from '@/live/followBridge';
 import { remindPaydays } from '@/notify';
 import { load, save } from '@/storage';
@@ -135,7 +135,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       view,
       setView,
       // Solana and Starknet views look at their own accounts; payments still start on a vault network.
-      startNetwork: view === ALL || !PRIVATE_NETWORKS.some((n) => n.name === view) ? privateNetworkNamed(prefs.defaultNetwork).name : view,
+      startNetwork: view === ALL || !HOME_NETWORKS.some((n) => n.name === view) ? homeNetworkNamed(prefs.defaultNetwork).name : view,
       setHidden,
       setPref: (k, v) => setPrefs((x) => ({ ...x, [k]: v })),
       finish: (o) => {

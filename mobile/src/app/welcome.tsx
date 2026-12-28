@@ -13,7 +13,7 @@ import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
 import { Segmented } from '@/components/Segmented';
 import { FEMALE, MALE, shuffled } from '@/data/avatars';
-import { PRIVATE_NETWORKS } from '@/data/networks';
+import { HOME_NETWORKS } from '@/data/networks';
 import { Icon } from '@/components/Icon';
 import { EndIcon, EndPage } from '@/components/EndPage';
 import { Lead } from '@/components/Lead';
@@ -498,7 +498,7 @@ export default function Welcome({ start = 'start' }: { /** Opens on one of its s
         );
       case 'finding':
         return (
-        <Working stepKey="finding" onClose={close} title="Finding your money" sub={`Looking across all ${PRIVATE_NETWORKS.length} networks`} />
+        <Working stepKey="finding" onClose={close} title="Finding your money" sub={`Looking across all ${HOME_NETWORKS.length} networks`} />
         );
       default:
         return null;
