@@ -112,6 +112,8 @@ export default function Home({ start = null }: { start?: Open }) {
   const waitingOn = (chainView ? chainHere : net === ALL ? chains.accounts : []).find((a) => a.address && !bringing.has(a.id) && toAdd(a).length > 0);
   // The sheet keeps the account as it read when it opened: the add empties what it shows.
   const [adding, setAdding] = useState<ChainAccount | null>(null);
+  // The network Add money opens on, when a request asks to be paid there.
+  const [addOn, setAddOn] = useState<string | undefined>(undefined);
   const waitingAsset = waitingOn ? toAdd(waitingOn)[0] : undefined;
 
   // A payment from several balances that stopped partway: Home says so, whatever network it shows.
@@ -424,7 +426,11 @@ export default function Home({ start = null }: { start?: Open }) {
       ) : null}
       {open === 'add' ? (
         <AddFlow
-          onClose={() => setOpen(null)}
+          start={addOn ? { step: 'choose', network: addOn } : undefined}
+          onClose={() => {
+            setAddOn(undefined);
+            setOpen(null);
+          }}
           onAddPhone={
             auth.live
               ? () => {
@@ -442,6 +448,12 @@ export default function Home({ start = null }: { start?: Open }) {
           mode="send"
           start={fromLink.text}
           onClose={() => takeIncoming()}
+          onAdd={(network) => {
+            takeIncoming();
+            handOff();
+            setAddOn(network);
+            setOpen('add');
+          }}
           onDone={record}
           onReceipt={(m) => {
             takeIncoming();

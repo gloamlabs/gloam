@@ -6,14 +6,15 @@
  */
 import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from './chains/assets';
 import type { ChainKey } from './chains/keys';
-import { STELLAR_PRIVATE, solanaAddressProblem, starknetAddressProblem, stellarAddressProblem } from './chains/rules';
+import type { ChainRequest } from './chains/requests';
+import { STELLAR_PRIVATE, sameAccount, solanaAddressProblem, starknetAddressProblem, stellarAddressProblem, unitsInput, unitsText } from './chains/rules';
 import { heldFirst } from './chains/sendForm';
 
 /** A coin held in a private account on a chain of its own. */
 export type ChainPot<A = { id: string; chain: ChainKey; address: string; balances: Readonly<Record<string, bigint>> }> = { account: A; asset: ChainAsset; units: bigint };
 
 /** What goes along when the money comes from somewhere else: the amount, who it is for, and the page it was on. */
-export type Carry = { typed: string; to: string; asLink: boolean; step: 'amount' | 'to' | 'review' };
+export type Carry = { typed: string; to: string; asLink: boolean; step: 'amount' | 'to' | 'review'; /** What the person asking to be paid wrote. */ note?: string };
 
 /**
  * The same payment from another coin. A number typed for one coin only means the same
@@ -65,6 +66,38 @@ export function bestVault<P extends { stable: boolean; totalWei: bigint; largest
   const list = pots.some((x) => x.stable) ? pots.filter((x) => x.stable) : pots;
   const full = [...list].sort((a, b) => Number(b.totalWei) / 10 ** b.token.decimals - Number(a.totalWei) / 10 ** a.token.decimals);
   return full.find((x) => Number(x.multiWei ?? x.largestWei) / 10 ** x.token.decimals >= need) ?? full[0] ?? null;
+}
+
+/**
+ * What pays a request on Solana or Starknet: the coin it names, there. `own` (the account
+ * already picked) when it has enough, else one that does, else the fullest. The account
+ * that asks is only picked when there is no other, and Send then says it is your own.
+ */
+export function potForRequest<P extends ChainPot<{ id: string; chain: ChainKey; address: string }>>(pots: readonly P[], r: ChainRequest, own?: string): P | null {
+  const there = pots.filter((x) => x.account.chain === r.chain && x.asset.id === r.asset.id);
+  const others = there.filter((x) => !sameAccount(r.chain, x.account.address, r.to));
+  const full = [...(others.length ? others : there)].sort((a, b) => (a.units === b.units ? 0 : a.units < b.units ? 1 : -1));
+  const enough = full.filter((x) => x.units >= (r.amount ?? 1n));
+  return enough.find((x) => x.account.id === own) ?? enough[0] ?? full[0] ?? null;
+}
+
+/** A request filled in: its amount to the last unit, or the one already typed when it names none and the coin means the same. */
+export function carryRequest(r: ChainRequest, typed: string, from: { symbol: string; stable: boolean } | null): Carry {
+  const filled = { to: r.to, asLink: false, ...(r.note ? { note: r.note } : {}) };
+  if (r.amount !== null) return { ...filled, typed: unitsInput(r.amount, r.asset.decimals), step: 'review' };
+  const kept: Carry = { ...filled, typed: from ? typed : '0', step: from && Number(typed) > 0 ? 'review' : 'amount' };
+  return from ? carryTo(kept, from, r.asset) : kept;
+}
+
+/** "25 USDC", or "USDC" when they left the amount open. */
+export const askedFor = (r: ChainRequest) => (r.amount === null ? r.asset.symbol : `${unitsText(r.amount, r.asset.decimals, r.asset.stable)} ${r.asset.symbol}`);
+
+/** Why a request can't be paid when nothing pays it: not read yet, not answering, or none of that coin there. */
+export function noPotFor(r: ChainRequest, chains: { unread: readonly ChainKey[]; failed: readonly { chain: ChainKey }[] }): string {
+  const net = CHAIN_NETWORK[r.chain];
+  if (chains.unread.includes(r.chain)) return `They ask for ${askedFor(r)} on ${net}. Your ${net} balance is still loading.`;
+  if (chains.failed.some((f) => f.chain === r.chain)) return `They ask for ${askedFor(r)} on ${net}, and your ${net} balance didn’t load.`;
+  return `They ask for ${askedFor(r)} on ${net}, and you have no private ${r.asset.symbol} there.`;
 }
 
 /** "Solana", or "Solana, 8kvt…Rdkd" when there is more than one account there. */

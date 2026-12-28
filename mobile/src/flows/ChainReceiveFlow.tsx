@@ -21,8 +21,8 @@ import type { StellarRequestLinks } from '@/money/chains/types';
 
 // What paying this address does on each chain, as gloam.trade's Receive says it.
 const NOTE: Record<ChainAccount['chain'], string> = {
-  solana: 'People on Gloam pay you privately here. The amount stays hidden; the address shows on Solana. Money from a wallet or an exchange lands here too, and Home offers to make it private.',
-  starknet: 'People on Gloam pay you privately here. USDC sent from an exchange lands here too, and Home offers to add it privately.',
+  solana: 'People on Gloam pay you privately here. The amount stays hidden; the address shows on Solana.',
+  starknet: 'People on Gloam pay you here, and nobody else sees who paid or how much.',
   stellar: 'People on Gloam pay you privately here. A payment is yours once you accept it.',
 };
 
@@ -32,7 +32,7 @@ const NOTE: Record<ChainAccount['chain'], string> = {
  * A private address on Stellar is too long for a QR code, so its code is a link that
  * opens Pay with the address filled in, as on gloam.trade.
  */
-export function ChainReceiveFlow({ accounts, onNetwork, onClaim, onClose }: { accounts: ChainAccount[]; /** To another network. */ onNetwork?: () => void; onClaim?: () => void; onClose: () => void }) {
+export function ChainReceiveFlow({ accounts, onNetwork, onRequest, onAdd, onClaim, onClose }: { accounts: ChainAccount[]; /** To another network. */ onNetwork?: () => void; /** To a request for an amount, paid into this account. */ onRequest?: (address: string) => void; /** To adding your own money. */ onAdd?: () => void; onClaim?: () => void; onClose: () => void }) {
   const [i, setI] = useState(0);
   const [picking, setPicking] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -135,6 +135,8 @@ export function ChainReceiveFlow({ accounts, onNetwork, onClaim, onClose }: { ac
           onPress={onNetwork}
         />
         {accounts.length > 1 ? <Fact label="Account" value={short(a.address)} onPress={() => setPicking(true)} /> : null}
+        {onRequest && !stellar ? <Fact label="Ask for an amount" value="Request" onPress={() => onRequest(a.address)} /> : null}
+        {onAdd ? <Fact label="Your own money" value="From a wallet or exchange" onPress={onAdd} /> : null}
         {onClaim ? <Fact label="Someone sent a link" value="Claim it" onPress={onClaim} /> : null}
       </View>
     </Tray>

@@ -8,9 +8,10 @@ import { isAddress } from 'viem';
 
 import { CHAIN_NETWORK } from './chains/assets';
 import type { ChainKey } from './chains/keys';
+import { isChainRequest } from './chains/requests';
 
 export type Scanned =
-  /** gloam.trade/r#...: someone asking to be paid. */
+  /** gloam.trade/r#... or /app/vault?...#...: someone asking to be paid, on any network (money/chains/requests for Solana's and Starknet's). */
   | { kind: 'request'; text: string }
   /** gloam.trade/c#...: money someone sent as a link. */
   | { kind: 'claim'; text: string }
@@ -34,7 +35,7 @@ function fromEthereumUri(t: string): Scanned | null {
 export function readScanned(raw: string): Scanned {
   const t = raw.trim();
   if (/https:\/\/(?:www\.)?gloam\.trade\/app\/vault\?[^\s]*#(?:[^\s]*&)?to=/i.test(t)) return { kind: 'request', text: t };
-  if (/gloam\.trade\/r(#|%23)[0-9A-Za-z]{8,}/i.test(t)) return { kind: 'request', text: t };
+  if (/gloam\.trade\/r(#|%23)[0-9A-Za-z]{8,}/i.test(t) || isChainRequest(t)) return { kind: 'request', text: t };
   if (/gloam\.trade\/c(#|%23)/i.test(t) || /(^|[#&?])claim=/i.test(t) || /^gloam1[=:]/i.test(t)) return { kind: 'claim', text: t };
   if (/^ethereum:/i.test(t)) return fromEthereumUri(t) ?? { kind: 'unknown', text: t };
   if (/^solana:/i.test(t)) {

@@ -72,7 +72,8 @@ import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
 import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
-import { bestOn, carryTo, chainOfAddress, chainPotKey, chainPots, potKey, type Carry } from '@/money/sources';
+import { isChainRequest, readChainRequest } from '@/money/chains/requests';
+import { askedFor, bestOn, carryRequest, carryTo, chainOfAddress, chainPotKey, chainPots, noPotFor, potForRequest, potKey, type Carry } from '@/money/sources';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
 import { personLabel, usePeople } from '@/people';
@@ -120,7 +121,7 @@ type LiveSendProps = {
   /** Who it goes to, already known (a scanned Gloam address or @name): filled in, and checked like a typed one. */
   to?: string;
   /** Opens Add money, offered when there is nothing to spend. */
-  onAdd?: () => void;
+  onAdd?: (network?: string) => void;
   /** Opens the move to the new vault, offered when the only money to send is in an old vault. */
   onMove?: () => void;
 };
@@ -144,7 +145,7 @@ function AnySendFlow(props: LiveSendProps) {
   const { view } = useSession();
   const { accounts } = useChains();
   const others = useMemo(() => chainPots(accounts), [accounts]);
-  // Home on Solana or Starknet starts there; a request link or a known Gloam payee is paid from the vaults.
+  // Home on Solana or Starknet starts there; a request link says where it is paid, and a known Gloam payee is paid from the vaults.
   const home = chainNamed(view);
   const [place, setPlace] = useState<Place>(() => ({ chain: home && !props.start && !props.to ? bestOn(others, home, '0') : null, mode: props.mode, vaults: null }));
   const { chain, mode, vaults } = place;
@@ -159,6 +160,9 @@ function AnySendFlow(props: LiveSendProps) {
     };
   }, [unread]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  if (!chain && !place.carry && props.start && isChainRequest(props.start)) {
+    return <PayChainRequest text={props.start} others={others} onPot={(pot, carry) => setPlace({ ...place, chain: pot, carry })} onAdd={props.onAdd} onClose={props.onClose} />;
+  }
   if (!chain) {
     return (
       <AccountSendFlow
@@ -187,6 +191,46 @@ function AnySendFlow(props: LiveSendProps) {
       onClose={props.onClose}
       onAccount={(pot, carry, from) => setPlace({ ...place, chain: pot, carry: carryTo(carry, from, pot.asset) })}
       onVault={(pot, carry, from) => setPlace({ ...place, chain: null, at: potKey(pot), carry: carryTo(carry, from, { symbol: pot.token.symbol, stable: pot.stable }) })}
+    />
+  );
+}
+
+/** A request on Solana or Starknet that opened the app: on to its payment once the money there is known, or what is missing. */
+function PayChainRequest({ text, others, onPot, onAdd, onClose }: { text: string; others: readonly AccountPot[]; onPot: (pot: AccountPot, carry: Carry) => void; onAdd?: (network?: string) => void; onClose: () => void }) {
+  const chains = useChains();
+  const read = useMemo(() => readChainRequest(text), [text]);
+  const ask = read?.ok ? read.request : null;
+  const loading = ask !== null && (!chains.settled || chains.unread.includes(ask.chain));
+  const failed = ask !== null && chains.failed.some((f) => f.chain === ask.chain);
+  const pot = ask && !loading ? potForRequest(others, ask) : null;
+  useEffect(() => {
+    if (pot && ask) onPot(pot, carryRequest(ask, '0', null));
+  }, [pot, ask]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ask) return <FlatPage stepKey="request" title="This request can’t be read" sub={read && !read.ok ? read.why : undefined} onClose={onClose} />;
+  const net = CHAIN_NETWORK[ask.chain];
+  if (loading || pot) {
+    return (
+      <Tray page title="Pay a request" stepKey="request" onClose={onClose}>
+        <View style={{ marginTop: 18 }}>
+          <Waiting label={`Reading your ${net} balance`} />
+        </View>
+      </Tray>
+    );
+  }
+  return (
+    <FlatPage
+      stepKey="request"
+      title={failed ? `${net} didn’t answer` : `You need ${ask.asset.symbol} on ${net}`}
+      sub={failed ? `They ask for ${askedFor(ask)}. Your balance there couldn’t be read.` : `They ask for ${askedFor(ask)}. Add some there, then open the link again.`}
+      onClose={onClose}
+      footer={
+        failed || onAdd ? (
+          <View style={{ gap: 6 }}>
+            <Button label={failed ? 'Try again' : 'Add money'} large onPress={failed ? chains.refresh : () => onAdd?.(net)} />
+            <Button label="Not now" kind="quiet" onPress={onClose} />
+          </View>
+        ) : undefined
+      }
     />
   );
 }
@@ -490,12 +534,13 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     }
   };
 
-  // Opened from a request link: read it once, as soon as the balance is in.
+  // Opened from a request link, or brought one from an account's pages: read it once, as soon as the balance is in.
   const started = useRef(false);
   useEffect(() => {
-    if (!start || started.current || !pots) return;
+    const link = start ?? (carry && readScanned(carry.to).kind === 'request' ? carry.to : undefined);
+    if (!link || started.current || !pots) return;
     started.current = true;
-    void fillFromRequest(start);
+    void fillFromRequest(link);
   }, [pots]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (mode === 'send' && recoveryError) return <FlatPage stepKey="recovery-error" title="Couldn't read your saved payments" sub={recoveryError} onClose={onClose} />;
@@ -766,7 +811,10 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     // What the field holds, checked as you type: a wallet address belongs in Cash out, and the reverse.
     const r = mode === 'send' ? classifyRecipient(raw) : null;
     // A Solana or Starknet address: paid from the account there, when there is money in one.
-    const other = raw && !asLink ? otherFor(raw) : null;
+    // A request to be paid there names the coin too.
+    const ask = mode === 'send' && !asLink ? readChainRequest(raw) : null;
+    const asked = ask?.ok ? ask.request : null;
+    const other = asked ? potForRequest(others, asked) : raw && !asLink ? otherFor(raw) : null;
     const theirs = raw && !other ? chainOfAddress(raw) : null;
     const lone = theirs && (mode === 'send' || theirs !== 'solana') ? CHAIN_NETWORK[theirs] : null;
     // With none there, a Solana address can still be cashed out to from here.
@@ -780,8 +828,12 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
           : chains.failed.some((f) => f.chain === theirs)
             ? `That is a ${lone} address, and your ${lone} balance didn’t load.`
             : `That is a ${lone} address, and you have no private money on ${lone}.${toSolana ? ' You can cash out to it, which is public.' : ''}`;
-    const hint = other
+    // A payment request link pasted here fills in who, the coin and the amount.
+    const isRequest = mode === 'send' && !ask && readScanned(raw).kind === 'request';
+    const hint = other || isRequest
       ? null
+      : ask
+        ? asked ? noPotFor(asked, chains) : ask.ok ? null : ask.why
       : loneWhy
         ? loneWhy
         : mode === 'send'
@@ -790,6 +842,8 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
           : r?.kind === 'bad' && raw.length > 3
             ? r.why
             : null
+        : readScanned(raw).kind === 'request'
+          ? 'That is a payment request. Use Send to pay it.'
         : raw.startsWith('gloamr') || raw.startsWith('@')
           ? 'That is a Gloam address. Use Send to pay it privately.'
           : dest?.kind === 'svm'
@@ -805,8 +859,6 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
               : raw && !isAddress(raw) && raw.length >= 42
                 ? "That address doesn't check out. Copy it again."
                 : null;
-    // A payment request link (gloam.trade/r#...) pasted here fills in who, the coin and the amount.
-    const isRequest = mode === 'send' && /\/r(#|%23)[0-9A-Za-z]{8,}/.test(raw);
     const nameNow = r?.kind === 'name' && named?.name === r.name ? named : null;
     const ready = other ? true : mode === 'send' ? asLink || isRequest || r?.kind === 'gloam' || (r?.kind === 'name' && nameNow?.state !== 'none' && nameNow?.state !== 'checking') : dest ? validCrossChainRecipient(dest, raw) : isAddress(raw);
     const recent: string[] = [];
@@ -827,6 +879,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     const alike = cashAddressOk ? payees.alike(raw) : null;
     const next = () => {
       if (!ready || readingRequest) return;
+      if (other && asked) return onOther(other, carryRequest(asked, typed, from), null, mode, pots);
       if (other) return onOther(other, { typed, to: raw, asLink: false, step: amount > 0n ? 'review' : 'amount' }, from, mode, pots);
       if (isRequest) {
         void fillFromRequest(raw);
@@ -839,7 +892,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     return (
       <Tray
         page
-        title={isRequest && amount === 0n ? 'Pay a request' : amount > 0n ? `${c.title} ${shown} to` : `${c.title} to`}
+        title={ask || (isRequest && amount === 0n) ? 'Pay a request' : amount > 0n ? `${c.title} ${shown} to` : `${c.title} to`}
         stepKey="to"
         onClose={onClose}
         onBack={() => setStep('amount')}
@@ -905,7 +958,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             </T>
           ) : other ? (
             <T size={14} tone="soft" announce>
-              {`${mode === 'send' ? 'Paid' : 'Cashed out'} from your ${other.asset.symbol} on ${CHAIN_NETWORK[other.account.chain]}.`}
+              {`${asked ? `They ask for ${askedFor(asked)}, paid` : mode === 'send' ? 'Paid' : 'Cashed out'} from your ${other.asset.symbol} on ${CHAIN_NETWORK[other.account.chain]}.`}
             </T>
           ) : r?.kind === 'name' && !asLink ? (
             nameNow?.state === 'found' && nameNow.tag ? (

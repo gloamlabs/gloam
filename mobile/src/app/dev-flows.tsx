@@ -70,6 +70,7 @@ import { AuthPreview } from '@/auth/Auth';
 import { randomBytes } from '@/money/vault/random';
 import { feeCheck } from '@/money/deposit';
 import { MoneyPreview } from '@/money/MoneyProvider';
+import { chainRequestLink } from '@/money/chains/requests';
 import { requestLink, runSummary } from '@/money/payrollApproval';
 import { previewFunds, type WalletFunds } from '@/money/walletFunds';
 import type { SavedPayee, SentTo } from '@/money/payees';
@@ -87,7 +88,7 @@ const sample = (chain: 'solana' | 'starknet', address: string, i: number) => ({ 
 const SAMPLE_SOL = [sample('solana', '7kPsampLeGLoAm1111111111111111111111111111aB', 1), sample('solana', '4uQsampLeGLoAm2222222222222222222222222222cD', 2)];
 const SAMPLE_STARK = [sample('starknet', '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd', 3)];
 
-type Open = null | 'sol-add' | 'accounts-in' | 'receive-on-sol' | 'receive-new' | 'receive-wait' | 'receive-down' | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
+type Open = null | 'sol-add' | 'accounts-in' | 'receive-on-sol' | 'receive-new' | 'receive-wait' | 'receive-down' | 'open-one' | 'open-fail' | 'open-hand' | 'accounts' | 'send-any' | 'cashout-any' | 'send-chain' | 'send-loading' | 'send-failed' | 'ask-sol' | 'ask-stark' | 'ask-none' | 'ask-cut' | 'link-ready' | 'buy-far' | 'buy-sol' | keyof typeof FAR_LOOKS | AddLook | BringLook | 'pay-approve-total' | 'pay-approve' | PayrollLook | 'earn-on' | 'earn-out' | 'price-moved' | 'rcpt-notin' | 'rcpt-held' | 'rcpt-noroom' | 'rcpt-cross' | 'rcpt-crossed' | 'rcpt-cross-old' | 'bridge-wait' | 'add-orders' | 'coin' | 'coin-shut' | 'invest' | 'invest-one' | 'going' | 'going-new' | 'coin-held' | 'buy' | 'buy-none' | 'sell' | 'send' | 'unsure' | 'cashout' | 'swap' | 'swap-short' | 'name' | 'name-short' | 'prove' | 'claim' | 'receive' | 'bridge-arb' | 'bridge-sol' | 'link-request' | 'link-open' | 'link-claim' | 'link-claimed' | 'link-empty' | 'sol-claim' | 'stark-claim' | 'stark-locked' | 'xlm-claim' | 'xlm-locked' | 'xlm-link' | 'backup' | 'backup-nopk' | 'addphone' | 'wait' | 'takeback' | 'rcpt-prove' | 'snapshot' | 'rcpt-secure' | 'xlm-accept' | 'receive-sol' | 'receive-stark' | 'sol-send' | 'sol-cashout' | 'stark-send' | 'stark-cashout' | 'people' | 'save-address' | 'xlm-send' | 'xlm-cashout' | 'receive-xlm' | 'xlm-accounts' | 'xlm-activity' | 'xlm-shows';
 
 /** Add money, on one page of it, with a made-up wallet. */
 const ADD_LOOKS = {
@@ -184,6 +185,14 @@ function fakeBridge(): BridgeApi {
 const NOW = Date.now();
 const DAY_MS = 86_400_000;
 const WAITING_ORDER = { requestId: 'a', depositAddress: '0x00000000000000000000000000000000DeadBeef', from: 'Robinhood Chain', symbol: 'USDG', amount: '200', land: 'Base', landChainId: 8453, landToken: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', receiveSymbol: 'USDC', at: NOW - 86_000_000 };
+/** Requests gloam.trade made (scripts/selftest-chain-requests.mts), to addresses nobody holds. */
+const ASK_SOL = 'https://www.gloam.trade/app/vault?tab=move&mode=pay#solreq=2GcexcNb8xbJxXrCSaomFCsokQgcEypkVkirDBPPRM5Zmi3FBBVCythTwcCr32kfequiy1ro5t3PCgz1v9fUXcB9qoZVYmbdmZTjUh';
+const ASKS = {
+  'ask-sol': ASK_SOL,
+  'ask-none': ASK_SOL,
+  'ask-stark': chainRequestLink({ chain: 'starknet', to: '0x469034c7ab03bd4b2ba0b4b56b6bd9c5e3a6e0fd9e3b3e4d1a1f6c0f3e2d1c0', asset: 'usdc', amount: null }),
+  'ask-cut': ASK_SOL.slice(0, -9),
+};
 const HELD_SOL = { ...SAMPLE_SOL[0]!, balances: { usdc: 48_200_000n, sol: 1_250_000_000n } };
 const HELD_STARK = { ...SAMPLE_STARK[0]!, balances: { usdc: 120_500_000n } };
 // Stellar, shown here while Gloam isn't open there yet. Made-up addresses, right in shape only.
@@ -518,6 +527,10 @@ export default function DevFlows() {
     { key: 'send', label: 'Send' },
     { key: 'cashout', label: 'Cash out' },
     { key: 'send-any', label: 'Send, with Solana and Starknet money' },
+    { key: 'ask-sol', label: 'A request on Solana, opened' },
+    { key: 'ask-stark', label: 'A request on Starknet, no amount' },
+    { key: 'ask-none', label: 'A request on Solana, nothing there' },
+    { key: 'ask-cut', label: 'A request cut short' },
     { key: 'cashout-any', label: 'Cash out, with Solana and Starknet money' },
     { key: 'send-chain', label: 'Send, only Solana and Starknet money' },
     { key: 'send-loading', label: 'Send, nothing yet and Solana loading' },
@@ -657,6 +670,13 @@ export default function DevFlows() {
             <MoneyPreview key={open} value={{ ...(money as object), ...(open === 'send-any' || open === 'cashout-any' ? {} : { pots: async () => [] }) } as never}>
               <LiveSendFlow key={open} mode={open === 'cashout-any' ? 'cashout' : 'send'} onClose={close} />
             </MoneyPreview>
+          </PeoplePreview>
+        </ChainsPreview>
+      ) : null}
+      {open === 'ask-sol' || open === 'ask-stark' || open === 'ask-none' || open === 'ask-cut' ? (
+        <ChainsPreview value={{ accounts: open === 'ask-none' ? [HELD_STARK] : [HELD_SOL, HELD_STARK], settled: true, act: (_id, run) => run(), remember: async () => {}, edit: async () => {}, sent: SENT }}>
+          <PeoplePreview list={SAVED}>
+            <LiveSendFlow key={open} mode="send" start={ASKS[open]} onAdd={close} onClose={close} />
           </PeoplePreview>
         </ChainsPreview>
       ) : null}

@@ -65,8 +65,8 @@ type SendProps = {
   start?: string;
   /** Who it goes to, already known (a scanned Gloam address or @name): filled in, to be checked like a typed one. */
   to?: string;
-  /** Opens Add money, offered when there is nothing to send yet. */
-  onAdd?: () => void;
+  /** Opens Add money, offered when there is nothing to send yet; on the network a request asks to be paid on. */
+  onAdd?: (network?: string) => void;
   /** Opens the move to the new vault, offered when the only money to send is in an old vault (real money only). */
   onMove?: () => void;
 };
@@ -411,7 +411,7 @@ export function NothingToSpend({ mode, onClose, onAdd }: { mode: Mode; onClose: 
       footer={
         onAdd && !coming ? (
           <View style={{ gap: 6 }}>
-            <Button label="Add money" large onPress={onAdd} />
+            <Button label="Add money" large onPress={() => onAdd()} />
             <Button label="Not now" kind="quiet" onPress={onClose} />
           </View>
         ) : undefined

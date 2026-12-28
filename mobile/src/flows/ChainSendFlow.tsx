@@ -59,6 +59,7 @@ import { CHAIN_ASSETS, CHAIN_NETWORK, type ChainAsset } from '@/money/chains/ass
 import { OUT_CHAINS, looksEvm, outAddressProblem, outChain, outCosts, shownFees, type OutInfo } from '@/money/chains/cashOutTo';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
+import { isChainRequest, readChainRequest } from '@/money/chains/requests';
 import { CrossingCard } from '@/flows/CrossingCard';
 import { landedUnseen, linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import {
@@ -76,14 +77,14 @@ import {
   unitsText,
 } from '@/money/chains/rules';
 import { heldFirst, sendGate } from '@/money/chains/sendForm';
-import { bestOn, bestVault, chainOfAddress, chainPots, paidFromVaults, placeOf, type Carry } from '@/money/sources';
+import { bestOn, bestVault, carryRequest, chainOfAddress, chainPots, noPotFor, paidFromVaults, placeOf, potForRequest, type Carry } from '@/money/sources';
 import type { Pot } from '@/money/spend';
 import { FromPage, where, type AccountPot } from './FromPage';
 import { Face } from './SendFlow';
 import type { SolanaLinkPaid, StellarCashedOut, StellarLinkPaid, StellarSent } from '@/money/chains/types';
 import { moneyNetwork } from '@/money/config';
 import type { PayeeKind } from '@/money/payees';
-import { readChainScan } from '@/money/scanned';
+import { readChainScan, readScanned } from '@/money/scanned';
 import { gloamContractProblem } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -309,9 +310,21 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
   const value = parseUnits(typed, asset.decimals);
   const toText = to.trim();
   const outNet = dest ? moneyNetwork(dest.chainId) : undefined;
-  // Stellar: a payment link pasted or scanned here fills in who asks and how much. What they wrote only shows.
-  const [asks, setAsks] = useState<{ to: string; note: string } | null>(null);
+  // A payment link pasted or scanned here fills in who asks and how much. What they wrote only shows.
+  const [asks, setAsks] = useState<{ to: string; note: string } | null>(carry?.note ? { to: carry.to, note: carry.note } : null);
   const takeTo = (text: string) => {
+    const read = mode === 'send' ? readChainRequest(text) : null;
+    if (read) {
+      const pot = read.ok ? potForRequest(pots, read.request, account.id) : null;
+      const next = read.ok ? carryRequest(read.request, typed, asset) : null;
+      if (pot && next && pot.account.id !== account.id && onAccount) return onAccount(pot, next, pot.asset);
+      putTo(pot && next ? next.to : text);
+      if (!pot || !next) return setProblem(read.ok ? noPotFor(read.request, chains) : read.why);
+      setAssetId(pot.asset.id);
+      setTyped(next.typed);
+      setAsks({ to: next.to, note: next.note ?? '' });
+      return;
+    }
     if (!stellar || mode !== 'send' || !STELLAR_REQUEST.test(text)) return putTo(text);
     setProblem(null);
     chains.act(account.id, () => engine.stellar.readRequest(account.id, text), false).then(
@@ -662,6 +675,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
     );
   }
 
+  const mainRequest = (text: string) => mode === 'send' && !isChainRequest(text) && readScanned(text).kind === 'request';
   /** Where a payment to `text` has to come from, when it isn't from here: the main balance, or another chain's account. */
   const carried = (text: string, next: Carry['step']): (() => void) | null => {
     const go: Carry = { typed, to: text.trim(), asLink: false, step: next };
@@ -670,9 +684,11 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
       const pot = onAccount ? bestOn(pots, chain, typed) : null;
       return pot ? () => onAccount!(pot, go, asset) : null;
     }
-    const mine = mode === 'send' ? paidFromVaults(text) : !dests.length && !dest && looksEvm(text.trim());
+    // A request for the main balance is read there: it names who, the coin and the amount.
+    const link = mainRequest(text);
+    const mine = mode === 'send' ? link || paidFromVaults(text) : !dests.length && !dest && looksEvm(text.trim());
     const pot = mine && onVault ? bestVault(vaults, typed) : null;
-    return pot ? () => onVault!(pot, go, asset) : null;
+    return pot ? () => onVault!(pot, link ? { ...go, step: 'to' } : go, asset) : null;
   };
   /** An address put in whole: pasted, scanned or picked. */
   const entered = (text: string) => {
@@ -684,6 +700,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
     const took = (text: string) => {
       const got = readChainScan(account.chain, text, dest, dests);
       setStep('to');
+      if (isChainRequest(text)) return mode === 'send' ? entered(text) : setProblem("That's a payment request. Pay it from Send.");
       if ('to' in got) return entered(got.to);
       // An @name or a Gloam address is paid from the main balance, and the page says so.
       if (carried(text, 'to')) return entered(text.trim());
@@ -826,7 +843,9 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
     const theirs = chain ? bestOn(pots, chain, typed) : null;
     const mine = other && !theirs ? bestVault(vaults, typed) : null;
     const paid = mode === 'send' ? 'Paid' : 'Cashed out';
-    const line = mine
+    const line = mine && mainRequest(toText)
+      ? 'A payment request. Next fills in who, the coin and the amount.'
+      : mine
       ? `${paid} from your ${mine.token.symbol} on ${where(mine.net)}.`
       : theirs
         ? `${paid} from your ${theirs.asset.symbol} on ${CHAIN_NETWORK[theirs.account.chain]}.`
@@ -878,7 +897,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
                 onChangeText={(v) => {
                   setProblem(null);
                   setAsLink(false);
-                  if (stellar && STELLAR_REQUEST.test(v)) takeTo(v);
+                  if ((stellar && STELLAR_REQUEST.test(v)) || (mode === 'send' && isChainRequest(v))) takeTo(v);
                   else setTo(v);
                 }}
                 placeholder={mode === 'cashout' ? (dest ? `Wallet address on ${dest.name}` : `${net} address`) : onVault && vaults.length ? '@name or address' : `Private account on ${net}`}
@@ -1065,6 +1084,16 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
             </T>
           </View>
         )}
+        {!link && asks?.to === toText && asks.note ? (
+          <View style={{ paddingVertical: 12, gap: 4 }}>
+            <T size={14} tone="soft">
+              They wrote
+            </T>
+            <T size={14} weight="medium">
+              {asks.note}
+            </T>
+          </View>
+        ) : null}
         {rows.map(([label, v], i) => (
           <Fact key={label} label={label} value={v} first={i === 0 && link} />
         ))}

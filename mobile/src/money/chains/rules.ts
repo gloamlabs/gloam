@@ -54,6 +54,9 @@ const sameFelt = (a: string, b: string) => {
   }
 };
 
+/** Whether two addresses are the same account: a Starknet one can be written with or without its leading zeros. */
+export const sameAccount = (chain: string, a: string, b: string) => (chain === 'starknet' ? sameFelt(a, b) : a === b);
+
 /**
  * Why `v` can't be a Starknet account to pay or cash out to, or null when it
  * can, as gloam.trade checks it (StarknetVault, actions.ts and the relay): an
