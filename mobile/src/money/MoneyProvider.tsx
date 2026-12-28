@@ -1120,10 +1120,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
       syncAccountBook:
         ready && MONEY_SEND_LIVE
           ? async (to: { owner: string; mark: string }, ports: BookPorts) => {
-              const k = keys.current;
-              if (!k || k.address.toLowerCase() !== to.owner || markOf(k.keys) !== to.mark) throw new Error('Account changed');
+              const its = () => {
+                const k = keys.current;
+                return k && k.address.toLowerCase() === to.owner && markOf(k.keys) === to.mark ? k.keys : null;
+              };
+              const mine = its();
+              if (!mine) throw new Error('Account changed');
               const at = bookSlot(to.owner);
-              await syncBook({ keys: k.keys, ports, memory: { get: () => asyncStorage().get(at), set: (v) => asyncStorage().set(at, v) } });
+              await syncBook({ keys: mine, ports, still: () => its() !== null, memory: { get: () => asyncStorage().get(at), set: (v) => asyncStorage().set(at, v) } });
             }
           : null,
     };

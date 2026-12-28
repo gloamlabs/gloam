@@ -187,10 +187,14 @@ async function remembered(keys: RecoveryKeys, memory: BookMemory): Promise<{ hel
  * Reads the copy, puts it together with what the phone holds, keeps the result
  * here first and then there. Again from the start when another phone saved in
  * between. Throws when it couldn't be read or saved: nothing is lost, the next
- * round does the same.
+ * round does the same. `still` is asked before anything is kept, here or there:
+ * once the account was signed out or deleted, nothing of it is written again.
  */
-export async function syncBook(p: { keys: Pick<RecoveryKeys, 'key'>; memory: BookMemory; ports: BookPorts; server?: BackupServer }): Promise<void> {
+export async function syncBook(p: { keys: Pick<RecoveryKeys, 'key'>; memory: BookMemory; ports: BookPorts; server?: BackupServer; still?: () => boolean }): Promise<void> {
   const { memory, ports, server = recoveryServer } = p;
+  const mustStill = () => {
+    if (p.still && !p.still()) throw new Error('Account changed');
+  };
   const keys = bookKeys(p.keys);
   for (let attempt = 0; attempt < 3; attempt++) {
     const last = await remembered(keys, memory);
@@ -213,6 +217,7 @@ export async function syncBook(p: { keys: Pick<RecoveryKeys, 'key'>; memory: Boo
     const withPeople = (now: PeopleBook | null) => mergePeople(was.people, now, there.people);
     const withPayroll = (now: PayrollKept | null) => mergePayroll(was.payroll, now, there.payroll);
 
+    mustStill();
     // Here first: once it is up there, this phone must have it too.
     if (name && name !== ports.name) ports.setName(name);
     if (face && face !== ports.face) ports.setFace(face);
@@ -226,8 +231,12 @@ export async function syncBook(p: { keys: Pick<RecoveryKeys, 'key'>; memory: Boo
       if (!known) await memory.set(JSON.stringify({ n: remote.n, c: remote.c } satisfies Held));
       return;
     }
+    mustStill();
     const res = await server.put({ id: keys.id, write: keys.write, c: sealed, n, v: 2 });
-    if (res.status >= 200 && res.status < 300) return memory.set(JSON.stringify({ n, c: sealed } satisfies Held));
+    if (res.status >= 200 && res.status < 300) {
+      mustStill();
+      return memory.set(JSON.stringify({ n, c: sealed } satisfies Held));
+    }
     if (res.status !== 409) throw new Error(`The backup service answered ${res.status}`);
   }
   throw new Error('The copy kept changing while saving.');

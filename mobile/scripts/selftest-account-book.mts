@@ -80,10 +80,12 @@ function phone(server: ReturnType<typeof stand>, keys: RecoveryKeys) {
     people,
     payroll,
     me,
+    signedIn: true,
     sync: () =>
       syncBook({
         keys,
         server,
+        still: () => p.signedIn,
         memory: { get: async () => disk.get('book') ?? null, set: async (v) => void disk.set('book', v) },
         ports: {
           ...me,
@@ -362,5 +364,35 @@ const OTHER = { kind: 'wallet', address: '0x000000000000000000000000000000000000
   const open = payday(hex(16), 5, 'running', [person('1', 'One')]);
   assert.equal(mergePayroll(undefined, { paydays: [open] }, { paydays: [open] }).paydays, undefined);
   ok('an unfinished payday is never taken in, whoever sends it');
+}
+
+// 9. An account deleted while a round is under way.
+{
+  const s = stand();
+  const k = newKeys();
+  const [a, b] = [phone(s, k), phone(s, k)];
+  b.me.name = 'Duke';
+  await b.people.change(OWNER, (x) => withPerson(x, '@yomi'));
+  await b.sync();
+  const get = s.get;
+  s.get = async (id) => {
+    const r = await get(id);
+    a.signedIn = false;
+    return r;
+  };
+  await assert.rejects(a.sync(), /Account changed/);
+  assert.deepEqual([a.me.name, a.chain.size, a.disk.size], [null, 0, 0], 'nothing put back on the phone');
+  s.get = get;
+  a.signedIn = true;
+  await a.sync();
+  s.held.clear();
+  const puts = s.puts;
+  s.get = async () => {
+    a.signedIn = false;
+    return null;
+  };
+  await assert.rejects(a.sync(), /Account changed/);
+  assert.deepEqual([s.puts, s.held.size], [puts, 0], 'nor filed again');
+  ok('a round still going when the account is deleted writes nothing');
 }
 console.log(`${passed} passed`);
