@@ -92,6 +92,7 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 - [Transparency](${SITE}/transparency): what each vault holds, read live from the chain
 - [Verify a proof](${SITE}/verify)
 - [Whitepaper](${SITE}/whitepaper)
+- [Private yield](${SITE}/whitepaper/private-yield): a draft paper on a private balance that earns; not open yet
 - [Security](${SITE}/security)
 - [$GLOAM](${SITE}/token)
 - [Status](https://status.gloam.trade)

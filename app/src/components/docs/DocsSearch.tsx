@@ -373,6 +373,11 @@ const PAGE_META: Record<string, PageMeta> = {
       "What is still ahead",
     ],
   },
+  "/whitepaper/private-yield": {
+    description: "A draft paper: a private balance that earns from public lending markets. Not open yet.",
+    keywords: ["yield", "earn", "interest", "savings", "lending", "defi", "roadmap", "paper"],
+    headings: ["Thesis: hold the share", "How it works", "What shows, and what doesn’t", "What you still have to trust", "What we have tested", "What it costs", "Roadmap"],
+  },
   "/whitepaper": {
     description: "The technical and product thesis behind Gloam.",
     keywords: ["paper", "thesis", "architecture", "threat model", "research", "novel", "compare", "one owner"],

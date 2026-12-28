@@ -549,7 +549,15 @@ export default function WhitepaperPage() {
                     k: "Done",
                     v: `Multi-party trusted setup (13 contributors), internal review, and Kann Audits on the vault contracts (no Critical, High or Medium findings, 1 November 2026).${PQ_MAINNET ? " Post-quantum vaults with no trusted setup (9 December 2026): the same vault code, so none of Kann's findings is fixed there, and their verifiers, move routers and GloamProofStage were not part of the Kann review." : ""}`,
                   },
-                  { k: "Next", v: "A designated-verifier mode for proofs, a larger anonymity set, and monitoring." },
+                  {
+                    k: "Next",
+                    v: (
+                      <>
+                        A designated-verifier mode for proofs, a larger anonymity set, and monitoring. A private balance that
+                        earns is a <Link href="/whitepaper/private-yield">draft paper</Link>, not open yet.
+                      </>
+                    ),
+                  },
                   { k: "Later", v: "Issuer-scoped disclosure for regulated stablecoins, and a public incident process." },
                   { k: "Retired", v: "The first sealed-swap path. Private swaps replaced it." },
                 ].map((r) => (
