@@ -85,7 +85,7 @@ export function SolanaAdd({ account, onClose }: { account: ChainAccount; onClose
 
   if (step === 'done' && done) {
     return (
-      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} size={92} />} big title={hidden ? '••••' : tokens(done.got)} sub="Private now, in your balance on Solana" onClose={onClose}>
+      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} badge={asset.id === 'sol' ? undefined : networkNamed('Solana').logo} size={92} on={p.bg} />} big title={hidden ? '••••' : tokens(done.got)} sub="Private now, in your balance on Solana" onClose={onClose}>
         <Explorer url={done.explorer} />
       </EndPage>
     );

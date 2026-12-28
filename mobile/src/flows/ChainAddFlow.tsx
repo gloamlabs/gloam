@@ -122,7 +122,7 @@ function StarknetAdd({ account, onClose }: { account: ChainAccount; onClose: () 
 
   if (step === 'done' && done) {
     return (
-      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} size={92} />} big title={hidden ? '••••' : tokens(done.got)} sub={`Private now, in your balance on ${net}`} onClose={onClose}>
+      <EndPage front={<CoinOn logo={tokenLogo(asset.symbol)} badge={networkNamed(net).logo} size={92} on={p.bg} />} big title={hidden ? '••••' : tokens(done.got)} sub={`Private now, in your balance on ${net}`} onClose={onClose}>
         {done.explorer ? <Explorer url={done.explorer} /> : null}
       </EndPage>
     );
