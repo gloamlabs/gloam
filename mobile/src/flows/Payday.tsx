@@ -278,6 +278,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
   const status = (x: Payee) => {
     const r = rowOf(x);
     if (r.state === 'paid') return r.to ? 'Paid' : (LINK[links.get(r.id)?.state ?? 'unknown'] ?? 'Link ready');
+    if (r.unsure) return 'May have been paid. Ask them.';
     if (r.state === 'left') return r.doneWei ? `${dollars(valueOf(r.doneWei, p.decimals))} paid, then left out` : 'Not paid';
     if (running && api.now?.row === r.id) return STAGE[api.now.stage];
     return r.state === 'paying' && !running ? 'Started, not finished' : 'Waiting';

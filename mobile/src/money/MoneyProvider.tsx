@@ -84,7 +84,7 @@ import {
   type PaymentRequestInfo,
 } from './spend';
 import type { PayrollPort } from './payrollPort';
-import { createPayrollBook } from './payrollBook';
+import { createPayrollBook, endedUnsure, PayrollGone } from './payrollBook';
 import { payrollKeyStore } from './walletKeyStore';
 import { proveFundsFor, provePaymentFor, type FundsProofOut, type PaymentProofOut } from './proofs';
 import {
@@ -104,6 +104,7 @@ import type { SavedPayee } from './payees';
 import { bookSlot, syncBook, type BookPorts } from './accountBook';
 import { filePayees, markOf, payeesIn, type Owed } from './payeesBackup';
 import { fetchBackup, keysFromSecret, openBackup, receiveTagOf, recoveryMessageV2, signatureChoices, findWalletBackup, type BackupIdentity, type BackupNote, type RecoveryKeys } from './recovery';
+import { phoneNotesNow } from './vault/lostKey';
 import { asyncStorage, combineNotes, createNoteStore, markNote, noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 import { balanceTrack } from './balanceTrack';
@@ -321,6 +322,17 @@ async function markInBackup(keys: RecoveryKeys, marks: BackupMark[]) {
   await markBackupNotes(keys, marks).catch(() => undefined);
 }
 
+/** Ends a payday this phone can't carry on any more. A team that can't be opened has none. */
+async function endPayday(address: string): Promise<void> {
+  const book = createPayrollBook(address, payrollKeyStore(address), asyncStorage());
+  try {
+    const p = await book.current();
+    if (p) await book.put(endedUnsure(p));
+  } catch (e) {
+    if (!(e instanceof PayrollGone)) throw e;
+  }
+}
+
 /** How long a deposit or move the vault never showed is still read for (and shown as on its way) before it is left alone. */
 const WAITING_READ_MS = 14 * 24 * 60 * 60_000;
 const WAITING_SHOWN_MS = 24 * 60 * 60_000;
@@ -486,7 +498,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         let mine: PhoneNote[] = [];
         let phoneProblem: string | null = null;
         try {
-          mine = await phoneNotes.list();
+          mine = await phoneNotesNow({ notes: phoneNotes, runs: paymentStore(address), endPayday: () => endPayday(address) });
         } catch (e) {
           phoneProblem = e instanceof Error ? e.message : String(e);
         }

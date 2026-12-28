@@ -55,6 +55,8 @@ export type PayrollRow = {
   runId: string;
   /** Already in the vault for them from an entry that could not finish. */
   doneWei?: string;
+  /** Left while their payment was on its way, and the phone lost the record of it (./vault/lostKey): only they can say. */
+  unsure?: true;
   paidAt?: number;
 };
 export type PayrollStatus = 'running' | 'paused' | 'done' | 'ended';
@@ -90,6 +92,17 @@ export function paydayTitle(createdAt: number): string {
 }
 /** What a person really got: all of it, or the part that had landed before they were left out. */
 export const wentOut = (r: Pick<PayrollRow, 'state' | 'amountWei' | 'doneWei'>): bigint => (r.state === 'paid' ? BigInt(r.amountWei) : r.state === 'left' ? BigInt(r.doneWei ?? '0') : 0n);
+/**
+ * Ends a payday whose payments this phone can no longer look up, so none is made
+ * twice. Someone is marked as being paid before anything is made for them, so
+ * whoever still waited was not paid; whoever was being paid may have been.
+ */
+export const endedUnsure = (p: Payroll): Payroll => ({
+  ...p,
+  status: 'ended',
+  why: undefined,
+  rows: p.rows.map((r) => (r.state === 'paying' ? { ...r, state: 'left', unsure: true } : r.state === 'waiting' ? { ...r, state: 'left' } : r)),
+});
 export function headOf(p: Payroll): PayrollHead {
   const paid = p.rows.filter((r) => r.state === 'paid');
   const counted = p.status === 'ended' ? paid : p.rows.filter((r) => r.state !== 'left');

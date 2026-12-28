@@ -5,7 +5,7 @@
  * lose each other.
  */
 import { keyStore as deviceKeys, type KeyStore } from './keyStore';
-import { openNotes, randomBytes, sealNotes, type PhoneNote } from './seal';
+import { openNotes, randomBytes, sealNotes, WrongKey, type PhoneNote } from './seal';
 
 export type BlobStore = { get: (k: string) => Promise<string | null>; set: (k: string, v: string) => Promise<void>; remove: (k: string) => Promise<void> };
 
@@ -30,7 +30,20 @@ export type NoteStore = {
   remove: (id: string) => Promise<void>;
 };
 
+/** Sealed here under a key this phone no longer has: nobody can open it again. */
+export class NotesGone extends Error {
+  constructor() {
+    super("This phone's saved notes can't be opened: their key is gone");
+    this.name = 'NotesGone';
+  }
+}
+
+/** Where what can't be opened is put aside, still sealed (./lostKey). It goes with the account. */
+export const unopenedSlot = (account: string) => `gloam.unopened.v1:${account.toLowerCase()}`;
+
 export type DeviceNoteStore = NoteStore & {
+  /** Puts notes that can't be opened aside and starts an empty list. Does nothing to notes that open. Only once the backup is open: it holds them too. */
+  startOver: () => Promise<boolean>;
   acknowledgeReceipts: (backupId: string, notes: PhoneNote[]) => Promise<void>;
 };
 
@@ -57,8 +70,13 @@ export function createNoteStore(account: string, keys: KeyStore = deviceKeys, bl
     if (!blob) return [];
     const k = await key(false);
     // Sealed text and no key (the phone was restored, or the key was cleared): the notes can't be opened here.
-    if (!k) throw new Error("This phone's saved notes can't be opened: their key is gone");
-    return openNotes(k, blob);
+    if (!k) throw new NotesGone();
+    try {
+      return openNotes(k, blob);
+    } catch (e) {
+      // There is a new key since, made for another account here.
+      throw e instanceof WrongKey ? new NotesGone() : e;
+    }
   }
 
   async function write(notes: PhoneNote[]): Promise<void> {
@@ -68,6 +86,18 @@ export function createNoteStore(account: string, keys: KeyStore = deviceKeys, bl
 
   return {
     list: () => serial(read),
+    startOver: () =>
+      serial(async () => {
+        const lost = await read().then(() => false, (e) => {
+          if (e instanceof NotesGone) return true;
+          throw e;
+        });
+        const blob = lost ? await blobs.get(slot) : null;
+        if (!blob) return false;
+        await blobs.set(`${unopenedSlot(account)}:notes:${Date.now()}`, blob);
+        await blobs.remove(slot);
+        return true;
+      }),
     add: (notes) =>
       serial(async () => {
         const held = await read();

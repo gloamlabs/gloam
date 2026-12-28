@@ -13,7 +13,7 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
 import type { MadeNote, RelayBody } from './prover/types';
-import type { BlobStore } from './vault/notes';
+import { unopenedSlot, type BlobStore } from './vault/notes';
 import { fromB64, randomBytes, toB64 } from './vault/seal';
 import type { KeyStore } from './vault/keyStore';
 
@@ -59,6 +59,14 @@ type Change = (MemoChange & { part: number })
   | { kind: 'submit' | 'refused' | 'landed' | 'conflict' | 'reverted' | 'finalized' | 'memo'; part: number }
   | { kind: 'hash'; part: number; hash: Hex; memoTicket?: string }
   | { kind: 'cancel' } | { kind: 'stop' } | { kind: 'settled' };
+/** The journal was sealed under a key this phone no longer has. */
+export class PaymentRunsGone extends Error {
+  constructor() {
+    super('Open this account’s saved notes before using payment recovery');
+    this.name = 'PaymentRunsGone';
+  }
+}
+
 export type PaymentRunStore = {
   account: string;
   list(): Promise<PaymentRun[]>;
@@ -141,7 +149,7 @@ const reservation = (r: Pick<PaymentRun, 'chainId' | 'pool'>, p: PreparedPayment
  * AAD includes the account, so copying another account's ciphertext cannot open it.
  * Serialization is shared across store instances, not just one mounted screen.
  */
-export function createPaymentRunStore(account: string, keys: KeyStore, blobs: BlobStore, mode?: 'device-testnet'): PaymentRunStore {
+export function createPaymentRunStore(account: string, keys: KeyStore, blobs: BlobStore, mode?: 'device-testnet'): PaymentRunStore & { startOver: () => Promise<boolean> } {
   account = account.toLowerCase();
   requireThat(address.test(account), 'Invalid payment account');
   const single = mode === 'device-testnet';
@@ -149,7 +157,7 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
   const aad = new TextEncoder().encode(slot);
   async function key() {
     const k = await keys.get();
-    if (!k || k.length !== 32) throw new Error('Open this account’s saved notes before using payment recovery');
+    if (!k || k.length !== 32) throw new PaymentRunsGone();
     return k;
   }
   // PQ proofs are large. Android AsyncStorage has a per-row read limit, so
@@ -178,7 +186,13 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
       encoded = parts.join('');
     }
     const raw = fromB64(encoded);
-    const plain = gcm(await key(), raw.slice(0, 12), aad).decrypt(raw.slice(12));
+    const k = await key();
+    let plain: Uint8Array;
+    try {
+      plain = gcm(k, raw.slice(0, 12), aad).decrypt(raw.slice(12));
+    } catch {
+      throw new PaymentRunsGone();
+    }
     const text = Buffer.from(plain).toString('utf8');
     const data = JSON.parse(text) as { v: number; runs: PaymentRun[] };
     requireThat(data.v === 1 && Array.isArray(data.runs), 'Invalid payment recovery format');
@@ -242,6 +256,15 @@ export function createPaymentRunStore(account: string, keys: KeyStore, blobs: Bl
   return {
     account,
     list: () => serial(slot, read),
+    /** Puts a journal that can't be opened aside and starts an empty one. Does nothing to one that opens. Only from ./vault/lostKey. */
+    startOver: () => serial(slot, async () => {
+      const lost = await read().then(() => false, e => { if (e instanceof PaymentRunsGone) return true; throw e; });
+      const stored = lost ? await blobs.get(slot) : null;
+      if (!stored) return false;
+      await blobs.set(`${unopenedSlot(account)}:payments:${Date.now()}`, stored);
+      await blobs.remove(slot);
+      return true;
+    }),
     proofOf: (run, part) => serial(slot, async () => {
       const p = run.parts[part]; requireThat(p, 'Unknown payment part');
       if (p.proofPages === undefined) return p.relay.proof;

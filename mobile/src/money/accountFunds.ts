@@ -29,7 +29,7 @@ import { passkeyKeys } from './passkey';
 import { bringInKey } from './chains/bringIn';
 import { payrollSlot } from './payrollBook';
 import { fetchBackup, keysFromSecret, openBackup, recoveryMessageV2, secretFromSignature, type RecoveryKeys } from './recovery';
-import { combineNotes, createNoteStore, type BlobStore } from './vault/notes';
+import { combineNotes, createNoteStore, unopenedSlot, type BlobStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 import { vaultClient } from './vaultState';
 
@@ -234,7 +234,7 @@ export async function forgetAccount(address: string, store: Keys, clearNotesKey:
   for (const k of ACCOUNT_KEYS) await store.remove(k);
   // What its Solana and Starknet accounts sent from this phone (money/chains/moves).
   for (const k of await store.all()) if (isOwnersMovesKey(k, address)) await store.remove(k);
-  const mine = [PAYMENTS_SLOT + address.toLowerCase(), payrollSlot(address), bringInKey(address), bookSlot(address)];
+  const mine = [PAYMENTS_SLOT + address.toLowerCase(), payrollSlot(address), bringInKey(address), bookSlot(address), unopenedSlot(address)];
   for (const k of await store.all()) if (mine.some((m) => k === m || k.startsWith(`${m}:`))) await store.remove(k);
   const rest = await store.all();
   if (!rest.some((k) => k.startsWith(NOTES_SLOT))) await clearNotesKey();

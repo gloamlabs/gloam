@@ -98,9 +98,17 @@ export function sealNotes(key: Uint8Array, notes: PhoneNote[]): string {
 }
 
 /** Opens what sealNotes made; throws on a wrong key or any changed byte. */
+/** Not the key these notes were sealed with. */
+export class WrongKey extends Error {}
+
 export function openNotes(key: Uint8Array, blob: string): PhoneNote[] {
   const raw = fromB64(blob);
-  const plain = gcm(key, raw.slice(0, 12), AAD).decrypt(raw.slice(12));
+  let plain: Uint8Array;
+  try {
+    plain = gcm(key, raw.slice(0, 12), AAD).decrypt(raw.slice(12));
+  } catch {
+    throw new WrongKey("These notes don't open with this key");
+  }
   const p = JSON.parse(utf8(plain)) as { v: number; notes: PhoneNote[] };
   if (p?.v !== 1 || !Array.isArray(p.notes)) throw new Error('Unexpected notes format');
   return p.notes;
