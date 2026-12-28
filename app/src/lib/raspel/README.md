@@ -1,12 +1,12 @@
-# Raspel proof-of-funds check
+# Local minimum checks
 
-Build the app with `NEXT_PUBLIC_RASPEL_FUNDS=1` to enable the local disclosure policy for **At least** on `/app/disclose`. The default is off. No RPC, contract, circuit, verification key or proof format changes.
+The EVM app at `/app/disclose` uses Raspel by default for **At least** and **Payment → Only show it was at least**. The browser commits a question in one IndexedDB transaction before comparing the minimum or calling a prover. This includes requests the wallet cannot meet. If the worker or storage fails the check stops. Proof failures after the commit do not refund the question. The user must explicitly share any resulting proof.
 
-The app records a completed proof before making it available to copy. The same set of notes can prove the same minimum again for a different reader. A changed threshold, an added or removed note, or any other partial overlap is refused. A disjoint set is independent. This conservative policy counts different statements as potentially independent Boolean questions even when one statement logically implies another. Each note permits one such question across readers. It does not quantify everything a proof reveals.
+For funds, use all eligible notes in the selected asset, chain and vault. Above four notes the check stops before admission because the current circuit cannot represent the group. For receipts, use the received note. Both use the same marker namespace. Exact repeats across readers are allowed. A different minimum, changing any member of an overlapping set, or switching between receipt and funds on the same note is blocked in either order. Disjoint sets are independent. This is a conservative one-question rule, with no numerical support floor or protection against what the first question alone can reveal.
 
-The host checks the local proof fields against its public signals. Subject IDs are digests of public spend markers. The question ID covers chain, pool, asset and the exact minimum in base units. The SDK also binds the sorted subject set. The demo has a separate namespace. No private note amounts, secrets, readers or proof blobs are passed into the worker. Digests remain linkable and guessed values can be tested against them. Handle the local history as sensitive metadata.
+The host checks the local proof fields against its public signals. Subject IDs are digests of public spend markers. The question ID covers chain, pool, asset and the exact minimum in base units. Receipt questions have a separate type tag. The SDK also binds the sorted subject set. The demo has a separate namespace. No private note amounts, secrets, readers or proof blobs are passed into the worker. Digests remain linkable and guessed values can be tested against them. Handle the local history as sensitive metadata.
 
-Raspel checks the proposed disclosure. Gloam continues to make and verify the underlying proof. If the check fails, the UI never offers a share token. A crash after commit may charge a proof that was never shared. The existing note marker for cash-out protection remains in place. Earlier proofs, other proof types, other origins or devices, and proof creation outside this screen are outside this policy. Clearing or losing browser storage resets the record. The history is not part of a wallet backup.
+Raspel checks the proposed disclosure. Gloam continues to make and verify the underlying proof. If the check fails, the UI never offers a share token. A crash after commit may charge a proof that was never shared. The existing note marker for cash-out protection remains in place. Unrecorded earlier proofs, explicit exact disclosures, related notes with new markers, other origins or devices, and proof creation outside this screen are outside this policy. Clearing or losing browser storage resets the record. The history is not part of a wallet backup.
 
 ## Source and reproduction
 
@@ -24,9 +24,9 @@ Wasm SHA-256 for this build is `78180e4c72e77a4e9b92f3111c6ec46c1ddd1f89fa406951
 
 ## Tests
 
-From `app/`, run the local proof check and the separate demo UI test. The first generates and verifies three Groth16 proofs with synthetic notes and the test circuit. The second uses Gloam's recording demo and the real Raspel worker. Neither sends funds.
+From `app/`, run the local proof check and the separate demo UI test. The first generates and verifies four Groth16 proofs with synthetic notes and the test circuit. The second uses Gloam's recording demo and the real Raspel worker. Neither sends funds.
 
 ```sh
 ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-raspel-funds.mts
-NEXT_PUBLIC_RASPEL_FUNDS=1 NEXT_PUBLIC_SHOW_TESTNETS=1 pnpm exec playwright test e2e/raspel.spec.ts --workers=1
+NEXT_PUBLIC_SHOW_TESTNETS=1 pnpm exec playwright test e2e/raspel.spec.ts --workers=1
 ```

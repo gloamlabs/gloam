@@ -7,7 +7,7 @@ import Link from "next/link";
 import { ExactBalance } from "./prove/ExactBalance";
 import { FundsFlow } from "./prove/FundsFlow";
 import { PaymentFlow } from "./prove/PaymentFlow";
-import { ConnectCard, NoBalanceCard, ProveLayout, SafeToShare } from "./prove/ProofParts";
+import { ConnectCard, ProveLayout, SafeToShare } from "./prove/ProofParts";
 
 /**
  * Prove what you hold, three ways: one balance exactly, "at least" an amount
@@ -91,9 +91,9 @@ export function DiscloseView() {
             <ConnectCard what={what} />
           </ProveLayout>
         ) : mode === "funds" ? (
-          <FundsFlow notes={open} empty={<NoBalanceCard />} />
+          <FundsFlow key={address} notes={open} />
         ) : mode === "payment" ? (
-          <PaymentFlow notes={merged} />
+          <PaymentFlow key={address} notes={merged} />
         ) : (
           <ExactBalance notes={open} />
         )}
