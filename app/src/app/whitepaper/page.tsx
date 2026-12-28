@@ -298,7 +298,7 @@ export default function WhitepaperPage() {
                   }))}
                 />
               </div>
-              <div className="wp-table hidden md:block">
+              <div className="wp-table hidden overflow-x-auto md:block">
                 <table>
                   <thead>
                     <tr>

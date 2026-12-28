@@ -67,7 +67,7 @@ const STATUS = [
 /** Two columns, what and where it stands. */
 function Pairs({ rows, head }: { rows: string[][]; head?: [string, string] }) {
   return (
-    <div className="wp-table">
+    <div className="wp-table overflow-x-auto">
       <table className="table-fixed">
         {head && (
           <thead>
@@ -226,7 +226,7 @@ export default function PrivateYieldPaperPage() {
                   }))}
                 />
               </div>
-              <div className="wp-table hidden md:block">
+              <div className="wp-table hidden overflow-x-auto md:block">
                 <table>
                   <thead>
                     <tr>
