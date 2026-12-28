@@ -70,6 +70,7 @@ export const DOCS_NAV: DocNavGroup[] = [
     items: [
       { href: "/docs/production", label: "Production gate" },
       { href: "/whitepaper", label: "Whitepaper" },
+      { href: "/whitepaper/private-yield", label: "Private yield" },
     ],
   },
 ];
@@ -105,7 +106,7 @@ export const DOCS_TABS: DocsTab[] = [
     match: ["/docs/sdk", "/docs/sdk/reference", "/docs/sdk/disclosure", "/docs/quickstart", "/docs/partners"],
   },
   { label: "Agents", href: "/docs/agents", match: ["/docs/agents", "/docs/agents/commitments", "/docs/virtuals", "/docs/integrate"] },
-  { label: "Whitepaper", href: "/whitepaper", match: ["/whitepaper"] },
+  { label: "Whitepaper", href: "/whitepaper", match: ["/whitepaper", "/whitepaper/private-yield"] },
 ];
 
 export function isDocActive(pathname: string, href: string) {

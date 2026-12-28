@@ -25,7 +25,8 @@ const EXPLAINED: { href: string; label: string; line: string }[] = [
   { href: "/mainnet", label: "Mainnet launch", line: `Gloam live on ${SITE_MAINNET_NAMES}` },
   { href: "/token", label: "The $GLOAM token", line: "What it does, how buybacks work, and what comes next" },
   { href: "/docs/compare", label: "How Gloam compares", line: "Against Zama, Arcium, Tempo Zones, Helius Privacy and Railgun" },
-  { href: "/whitepaper", label: "Whitepaper", line: "Thesis, architecture, cryptography and roadmap" },
+  { href: "/whitepaper", label: "Whitepaper", line: "Private finance on public chains: thesis, architecture and roadmap" },
+  { href: "/whitepaper/private-yield", label: "Private yield", line: "A draft paper: a private balance that earns, and what comes after" },
   { href: "/docs/privacy-model", label: "What stays private", line: "What an explorer still shows, and what stays hidden" },
   { href: "/docs/threat-model", label: "Threat model", line: "Who can do what, including us, and the gaps we know about" },
 ];

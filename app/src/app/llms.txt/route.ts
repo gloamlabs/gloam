@@ -91,7 +91,8 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 - [Wallet X-ray](${SITE}/xray): paste an address and see what anyone can already read about it
 - [Transparency](${SITE}/transparency): what each vault holds, read live from the chain
 - [Verify a proof](${SITE}/verify)
-- [Whitepaper](${SITE}/whitepaper)
+- [Whitepaper](${SITE}/whitepaper): the thesis, one private balance that pays today and earns, borrows and trades next, with what is live and what is not
+- [Private yield](${SITE}/whitepaper/private-yield): a draft paper on a private balance that earns; not open yet
 - [Security](${SITE}/security)
 - [$GLOAM](${SITE}/token)
 - [Status](https://status.gloam.trade)

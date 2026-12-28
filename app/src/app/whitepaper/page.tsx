@@ -49,26 +49,63 @@ const POOL_WHOSE = POOL_NETWORKS.length > 1 ? "each network's" : "the network's"
 export const metadata: Metadata = {
   title: "Whitepaper",
   alternates: { canonical: "/whitepaper" },
-  description: `Gloam whitepaper: private stablecoin payments on ${ALL_NETWORKS}. Thesis, architecture, cryptography, what is new, how it compares, threat model and roadmap.`,
+  description: `Gloam whitepaper: private finance on public chains. Private payments and payroll are live on ${ALL_NETWORKS}; yield comes next. Thesis, architecture, cryptography, threat model and roadmap.`,
 };
 
 const S: Record<string, WpSection> = {
   abstract: { id: "abstract", n: "01", title: "Abstract" },
   problem: { id: "problem", n: "02", title: "The problem" },
-  thesis: { id: "thesis", n: "03", title: "Thesis and principles" },
-  privacy: { id: "privacy-myth", n: "04", title: "What privacy means here" },
-  architecture: { id: "architecture", n: "05", title: "System architecture" },
-  cryptography: { id: "cryptography", n: "06", title: "Cryptography" },
-  whatsNew: { id: "whats-new", n: "07", title: "What is new" },
-  compare: { id: "compare", n: "08", title: "How Gloam compares" },
-  threat: { id: "threat", n: "09", title: "Threat model" },
-  product: { id: "product", n: "10", title: "Product" },
-  roadmap: { id: "roadmap", n: "11", title: "Roadmap" },
-  risks: { id: "risks", n: "12", title: "Risks and limits" },
-  nonClaims: { id: "non-claims", n: "13", title: "What we do not claim" },
-  closing: { id: "closing", n: "14", title: "Closing" },
+  thesis: { id: "thesis", n: "03", title: "Thesis: make privacy useful" },
+  finance: { id: "finance", n: "04", title: "From payments to finance" },
+  privacy: { id: "privacy-myth", n: "05", title: "What privacy means here" },
+  architecture: { id: "architecture", n: "06", title: "System architecture" },
+  cryptography: { id: "cryptography", n: "07", title: "Cryptography" },
+  whatsNew: { id: "whats-new", n: "08", title: "What is new" },
+  compare: { id: "compare", n: "09", title: "How Gloam compares" },
+  threat: { id: "threat", n: "10", title: "Threat model" },
+  product: { id: "product", n: "11", title: "Product" },
+  roadmap: { id: "roadmap", n: "12", title: "Roadmap" },
+  risks: { id: "risks", n: "13", title: "Risks and limits" },
+  nonClaims: { id: "non-claims", n: "14", title: "What we do not claim" },
+  closing: { id: "closing", n: "15", title: "Closing" },
 };
 const SECTIONS = Object.values(S);
+
+/** What a private balance can do, step by step: what each one keeps private, what it still shows, and where it stands. */
+const FINANCE: { use: string; live?: boolean; status: string; hidden: string; shows: string }[] = [
+  {
+    use: "Pay",
+    live: true,
+    status: "Live",
+    hidden: "Who paid, who was paid and how much. That covers payroll, suppliers, claim links and payments by AI agents.",
+    shows: "Money going into the vault and coming out.",
+  },
+  {
+    use: "Swap",
+    live: true,
+    status: "Live",
+    hidden: "Who swapped.",
+    shows: "Both coins and both amounts.",
+  },
+  {
+    use: "Earn",
+    status: "Next. Tested on a copy of Base",
+    hidden: "Who is saving, how much they hold and what they have earned.",
+    shows: "Money going in and out, and which lending vault it went to.",
+  },
+  {
+    use: "Borrow",
+    status: "Planned",
+    hidden: "Whose loan it is.",
+    shows: "The loan and what backs it, so it can be closed if the backing falls.",
+  },
+  {
+    use: "Trade",
+    status: "Planned",
+    hidden: "Whose account it is.",
+    shows: "The positions, on the venue where they trade.",
+  },
+];
 
 export default function WhitepaperPage() {
   return (
@@ -78,10 +115,10 @@ export default function WhitepaperPage() {
       <main className="mx-auto max-w-[1240px] px-6">
         {/* Cover: the title, one line of what this is, three facts. */}
         <section className="pb-20 pt-14 sm:pb-28 sm:pt-24">
-          <p className="text-[14px] text-mute">Whitepaper · Version 0.6 · November 2026</p>
-          <h1 className="t-display-xl mt-6 max-w-[16ch] text-balance">Private money on public chains.</h1>
+          <p className="text-[14px] text-mute">Whitepaper · Version 0.7 · December 2026</p>
+          <h1 className="t-display-xl mt-6 max-w-[16ch] text-balance">Private finance on public chains.</h1>
           <p className="mt-7 max-w-[48ch] text-pretty text-[19px] leading-relaxed text-soft sm:text-[21px]">
-            The technical and product thesis for Gloam: private stablecoin payments for people, teams and AI agents.
+            One private balance that people, teams and AI agents can pay from today, and earn, borrow and trade with next.
           </p>
           <div className="mt-10 flex flex-wrap items-center gap-x-7 gap-y-4">
             <AppLink href="/app" className="btn btn-ink">
@@ -131,11 +168,16 @@ export default function WhitepaperPage() {
                   ? ` On ${joinNames(POOL_NETWORKS)}, Gloam runs on ${POOL_WHOSE} own privacy pool instead, and that pool's prover makes the proof.`
                   : ""}
               </p>
+              <p>
+                Payments are where it starts. This version sets out where it goes: the same private balance should earn,
+                borrow and trade, starting with yield. Yield is designed and tested, not open. Borrowing and trading are
+                plans.
+              </p>
               <Pull>Private by default, provable on demand.</Pull>
               <p>
                 Gloam is not new cryptography. A payment has one owner, so the owner proves it on their own device with
                 zero-knowledge proofs from the Zcash lineage, and nobody else ever holds a key. What is new is the building
-                block on top: private payments you can prove (section 07).
+                block on top: private payments you can prove (section 08).
               </p>
               <p>
                 Privacy on a transparent chain is not the absence of transactions from explorers. It separates{" "}
@@ -154,6 +196,10 @@ export default function WhitepaperPage() {
                   {
                     term: "Stablecoin payments are public by default",
                     body: "Real stablecoin payments came to about $390B in 2025, double 2024, and 58% of it ($226B) was business to business. Every payment, and the balance behind it, is open to anyone with an explorer. Agents paying for tools over HTTP carry the same exposure.",
+                  },
+                  {
+                    term: "Putting money to work is public too",
+                    body: "Lend, borrow or trade onchain and the size, the day and the result sit next to your address. People who want interest give up privacy to get it, and people who want privacy leave their money idle.",
                   },
                   {
                     term: "Tokenized stocks inherit it",
@@ -177,9 +223,36 @@ export default function WhitepaperPage() {
 
             <Section s={S.thesis}>
               <p>
-                Private holding, private payment and selective proof are first-class requirements for money onchain, not a
-                skin on a public wallet.
+                Most privacy tools hide money and stop there. You put it in, it sits, and you take it out when you need it.
+                That is a safe. People keep little in a safe and open it rarely, and a private pool with little in it hides
+                nobody well.
               </p>
+              <p>
+                <strong>Privacy lasts when it is useful.</strong> A private balance should do what a public one can: pay
+                people, run payroll, earn, borrow and trade. Then there is no reason to leave it, and every person who stays
+                makes it more private for the rest.
+              </p>
+              <Terms
+                items={[
+                  {
+                    term: "One balance",
+                    body: "Everything should start from the same private balance and come back to it. Payroll money should earn until payday. A payment should be able to come out of savings.",
+                  },
+                  {
+                    term: "The market stays open, the person stays private",
+                    body: "A lending market needs open books, so anyone can check that it is backed. We do not hide the market. We hide which person is behind a share of it.",
+                  },
+                  {
+                    term: "It plugs in both ways",
+                    body: "Gloam connects a private balance to markets outside it, and the SDK lets other apps give their own users that same balance.",
+                  },
+                  {
+                    term: "One step at a time",
+                    body: "Each step opens after an outside review and with a cap, and says what it still shows before anyone uses it.",
+                  },
+                ]}
+              />
+              <Sub>Principles</Sub>
               <Terms
                 items={[
                   {
@@ -204,6 +277,75 @@ export default function WhitepaperPage() {
                   },
                 ]}
               />
+            </Section>
+
+            <Section s={S.finance}>
+              <p>
+                The vault already holds more than one kind of coin, and a private payment never names which. That is what
+                makes the next steps possible: a share of a lending vault is one more thing a private note can hold.
+              </p>
+              <div className="md:hidden">
+                <Terms
+                  items={FINANCE.map((f) => ({
+                    term: f.use,
+                    body: (
+                      <>
+                        <span className={`block ${f.live ? "text-sealed" : "text-mute"}`}>{f.status}</span>
+                        <span className="mt-2 block"><strong>Stays private.</strong> {f.hidden}</span>
+                        <span className="mt-2 block"><strong>Still shows.</strong> {f.shows}</span>
+                      </>
+                    ),
+                  }))}
+                />
+              </div>
+              <div className="wp-table hidden overflow-x-auto md:block">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Use</th>
+                      <th>What stays private</th>
+                      <th>What still shows</th>
+                      <th className="!pr-0">Where it stands</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {FINANCE.map((f) => (
+                      <tr key={f.use}>
+                        <td>{f.use}</td>
+                        <td>{f.hidden}</td>
+                        <td>{f.shows}</td>
+                        <td className="!pr-0">
+                          <span className={f.live ? "text-sealed" : ""}>{f.status}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {POOL_NETWORKS.length > 0 && (
+                <p>
+                  This is how Gloam&apos;s own vaults work. On {joinNames(POOL_NETWORKS)} Gloam runs on {POOL_WHOSE} own
+                  pool, which shows a little more (section 06).
+                </p>
+              )}
+              <Sub>Why yield is first</Sub>
+              <p>
+                It asks the least of the design. A lending vault gives a share for the dollars put in, and the share grows in
+                value by itself. If the private balance holds the share, nothing has to happen onchain for it to earn: no
+                interest payment to see, and no claim to match to a person. Paying someone from it looks like any other
+                private payment.
+              </p>
+              <p>
+                It also gives money a reason to stay, and money that stays is what makes a private pool hide people well. The
+                design, the test results, the costs and everything you would still have to trust are in the{" "}
+                <Link href="/whitepaper/private-yield">private yield paper</Link>.
+              </p>
+              <Sub>Why borrowing and trading come later</Sub>
+              <p>
+                Both need someone outside to watch a position and close it if it goes bad, so the position itself has to stay
+                visible. What can be private is the link to you. That is worth having, and it is a smaller promise than
+                private payments make, so we will say it that way.
+              </p>
             </Section>
 
             <Section s={S.privacy}>
@@ -250,7 +392,7 @@ export default function WhitepaperPage() {
                   { term: "App", body: "Wallet connection, note secrets, Merkle paths from onchain events, proofs made in the browser, notes encrypted at rest." },
                   { term: "Vault (ShieldPool)", body: "Holds deposits, keeps the tree, takes proof-bound deposits, and pays out only against a verified proof. No admin withdraw." },
                   { term: "Hash and tree", body: "Poseidon commitments in a depth-20 Merkle tree, matched to the circuits." },
-                  { term: "Circuits", body: "Shield (binds a deposit to its note), transfer (private send and split) and unshield (cash out), plus three proof circuits (06)." },
+                  { term: "Circuits", body: "Shield (binds a deposit to its note), transfer (private send and split) and unshield (cash out), plus three proof circuits (07)." },
                   PQ_MAINNET
                     ? { term: "Verifiers", body: "On the new vaults, one post-quantum verifier per circuit: hash-based, with no trusted setup. The old vaults keep Groth16 verifiers: a dual verifier routes transfer and unshield; deposits use their own." }
                     : { term: "Verifiers", body: "Groth16 verifiers per circuit. A dual verifier routes transfer and unshield; deposits use their own." },
@@ -549,8 +691,17 @@ export default function WhitepaperPage() {
                     k: "Done",
                     v: `Multi-party trusted setup (13 contributors), internal review, and Kann Audits on the vault contracts (no Critical, High or Medium findings, 1 November 2026).${PQ_MAINNET ? " Post-quantum vaults with no trusted setup (9 December 2026): the same vault code, so none of Kann's findings is fixed there, and their verifiers, move routers and GloamProofStage were not part of the Kann review." : ""}`,
                   },
-                  { k: "Next", v: "A designated-verifier mode for proofs, a larger anonymity set, and monitoring." },
-                  { k: "Later", v: "Issuer-scoped disclosure for regulated stablecoins, and a public incident process." },
+                  {
+                    k: "Next",
+                    v: (
+                      <>
+                        <Link href="/whitepaper/private-yield">Private yield</Link>: one lending vault on one network, after
+                        an outside review and with a cap. We propose USDC on Base. Alongside it, a designated-verifier mode
+                        for proofs, a larger anonymity set, and monitoring.
+                      </>
+                    ),
+                  },
+                  { k: "Later", v: "Staked coins and more networks through the same contract, then borrowing, then trading, each in the SDK too. Issuer-scoped disclosure for regulated stablecoins, and a public incident process." },
                   { k: "Retired", v: "The first sealed-swap path. Private swaps replaced it." },
                 ].map((r) => (
                   <div key={r.k} className="wp-road-row">
@@ -580,6 +731,10 @@ export default function WhitepaperPage() {
                 <li>Swaps show their tokens and amounts and trade on outside venues.</li>
                 <li>An issuer can freeze the vault contract; deposits are screened so flagged funds never enter.</li>
                 <li>A reader can forward a proof meant for them.</li>
+                <li>
+                  Yield, borrowing and trading are not open. Each will add a new contract and an outside market that can lose
+                  money, and lending vaults can be short of cash on the day someone wants to leave.
+                </li>
                 <li>Regulation around privacy tools is uncertain, and anonymity sets are thin early on.</li>
               </ul>
             </Section>
@@ -587,16 +742,17 @@ export default function WhitepaperPage() {
             <Section s={S.nonClaims}>
               <p>
                 Gloam is live on mainnet. It does not claim a full external audit (Kann Audits covered the
-                {PQ_MAINNET ? " original" : ""} vault contracts only), insurance of funds, legal immunity, or invisibility from investigation. Nothing here is investment
-                advice.
+                {PQ_MAINNET ? " original" : ""} vault contracts only), insurance of funds, legal immunity, a rate of return, or invisibility from investigation. Nothing here
+                is investment advice.
               </p>
             </Section>
 
             <Section s={S.closing}>
-              <Pull>Settlement stays public. Salaries, suppliers and strategies need not.</Pull>
+              <Pull>Settlement stays public. Salaries, savings and strategies need not.</Pull>
               <p>
-                Gloam builds the sealed room beside the open book, so people, teams and agents can hold, pay and prove exactly
-                what is needed, without printing every private calculation to the street.
+                Gloam builds the sealed room beside the open book, so people, teams and agents can hold, pay and prove
+                exactly what is needed, and later earn, borrow and trade, without printing every private calculation to the
+                street.
               </p>
               <p className="wp-sign">
                 gloam.trade · <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> ·{" "}
