@@ -6,7 +6,8 @@ import { load, save } from '@/storage';
 
 /**
  * Gloam mobile tokens. Monochrome ink and paper with cool greys; green is
- * the one tint and only ever means "sealed" (private, done, safe).
+ * the one tint and means "sealed" (private, done, safe). Its one other use is a
+ * price: `up` green and `danger` red say which way it went.
  */
 const light = {
   bg: '#FFFFFF',
@@ -27,6 +28,7 @@ const light = {
   sealSoft: '#E6F2EA',
   sealText: '#1F5A3B',
   danger: '#B4372D',
+  up: '#2C774F',
 };
 
 const dark: typeof light = {
@@ -46,6 +48,7 @@ const dark: typeof light = {
   sealSoft: '#15271D',
   sealText: '#8FC9A7',
   danger: '#E0675C',
+  up: '#6BBB90',
 };
 
 export type Palette = typeof light;

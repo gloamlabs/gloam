@@ -19,7 +19,7 @@ import type { BackupNote } from './recovery';
 import { vaultClient } from './vaultState';
 
 /** One coin on one network's vault. `vault` is 'old' for money left in the vault the network moved from. */
-export type LiveHolding = { symbol: string; network: string; chainId: number; vault: 'new' | 'old'; usd: number; notes: number };
+export type LiveHolding = { symbol: string; network: string; chainId: number; vault: 'new' | 'old'; usd: number; notes: number; /** How much of the coin itself. */ units?: number };
 
 const isSpentAbi = [
   { type: 'function', name: 'isSpent', stateMutability: 'view', inputs: [{ name: 'nullifier', type: 'bytes32' }], outputs: [{ type: 'bool' }] },
@@ -106,7 +106,7 @@ export async function readHoldings(
         const wei = live.reduce((s, n) => s + BigInt(n.amountWei), 0n);
         const value = usdOf(net, t.address, wei, priceList);
         if (!value || !Number.isFinite(value.usd)) throw new Error('Missing token price');
-        holdings.push({ symbol: t.symbol, network: net.name, chainId: net.chainId, vault: net.vault, usd: value.usd, notes: live.length });
+        holdings.push({ symbol: t.symbol, network: net.name, chainId: net.chainId, vault: net.vault, usd: value.usd, notes: live.length, units: Number(formatUnits(wei, t.decimals)) });
       }
     }),
   );

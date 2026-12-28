@@ -11,19 +11,12 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { LINES, NO_LINES } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
-import { usd } from '@/data/mock';
-import { heldWeek, useMarkets, weekLines, type Market } from '@/money/coinMarkets';
+import { dollars, moved, wayOf } from '@/data/prices';
+import { CoinPage, type HeldCoin } from '@/flows/CoinPage';
+import { heldWeek, weekLines, wentBy, type Market } from '@/money/coinMarkets';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
-
-const dollars = (v: number) => {
-  // A coin worth cents needs more than two places to say anything.
-  if (v > 0 && v < 1) return `$${v.toPrecision(3)}`;
-  const { whole, cents } = usd(v);
-  return `$${whole}.${cents}`;
-};
-/** Plain numbers with a sign. Never red or green: a price that moved is not good or bad news to us. */
-const moved = (d: number | null) => (d === null ? '' : `${d < 0 ? '−' : '+'}${Math.abs(d * 100).toFixed(1)}%`);
+import { useMarkets } from '@/money/useMarkets';
 
 type Props = {
   sealed: boolean;
@@ -33,47 +26,77 @@ type Props = {
   onBuy?: () => void;
   onSend: () => void;
   network?: string;
-  /** Opens on the Buy step with this typed (dev screens). */
+  /** Opens on the Buy step with this typed, or on a coin's page (dev screens). */
   buy?: string;
+  coin?: string;
 };
 
 /**
  * Invest: the coins held besides cash, and the ones that could be. The lines are the last
- * seven days: of everything held, or of the coin that is tapped. Prices are read live
+ * seven days of everything held. A coin opens its own page (CoinPage). Prices are read live
  * (money/coinMarkets); when they can't be, the lines lie flat and no price is shown.
  */
-export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, buy }: Props) {
+export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, buy, coin }: Props) {
   const { height: screen } = useWindowDimensions();
   const hero = Math.round(Math.min(216, Math.max(HERO_H, screen * 0.23)));
   const markets = useMarkets();
   const rows = useRows().filter((r) => kindOf(r.symbol) === 'coins' && r.usd > 0 && (!network || r.network === network));
   const held = useMemo(() => {
-    const by = new Map<string, { symbol: string; usd: number; where: string[] }>();
+    const by = new Map<string, HeldCoin>();
     for (const r of rows) {
-      const x = by.get(r.symbol) ?? { symbol: r.symbol, usd: 0, where: [] };
-      by.set(r.symbol, { ...x, usd: x.usd + r.usd, where: [...new Set([...x.where, r.network])] });
+      const x = by.get(r.symbol) ?? { symbol: r.symbol, usd: 0, units: 0, on: [] };
+      const on = x.on.some((o) => o.network === r.network) ? x.on.map((o) => (o.network === r.network ? { ...o, usd: o.usd + r.usd } : o)) : [...x.on, { network: r.network, usd: r.usd }];
+      by.set(r.symbol, { ...x, usd: x.usd + r.usd, units: x.units === null || r.units === undefined ? null : x.units + r.units, on });
     }
     return [...by.values()].sort((a, b) => b.usd - a.usd);
   }, [rows]);
   const total = held.reduce((t, h) => t + h.usd, 0);
-  const others = (markets ?? []).filter((m) => !held.some((h) => h.symbol === m.symbol));
-  const [picked, setPicked] = useState<string | null>(null);
-  const [step, setStep] = useState<'hold' | 'buy' | 'coin'>(buy ? 'buy' : 'hold');
+  const others = (markets ?? []).filter((m) => !m.held && !held.some((h) => h.symbol === m.symbol));
+  const [picked, setPicked] = useState<string | null>(coin ?? null);
+  const [step, setStep] = useState<'hold' | 'coin' | 'buy' | 'which'>(buy ? 'buy' : coin ? 'coin' : 'hold');
+  /** Buy was opened from a coin's page, and goes back to it. */
+  const [fromCoin, setFromCoin] = useState(false);
   const [typed, setTyped] = useState(buy ?? '0');
   const [shake, setShake] = useState(0);
 
   const market = (s: string | null) => markets?.find((m) => m.symbol === s);
-  const one = market(picked) ?? (held.length ? undefined : markets?.[0]);
-  const mine = held.find((h) => h.symbol === one?.symbol);
+  // With nothing held the lines are the first coin's, so the page says something on the first day too.
+  const one = held.length ? undefined : markets?.[0];
   const week = one ? one.week : heldWeek(held, markets ?? []);
+  const went = wentBy(week);
   const heights = week && week.length > 1 ? weekLines(week, LINES, hero - 100) : [...NO_LINES];
-  const buying = one ?? market(held[0]?.symbol ?? null) ?? markets?.[0];
+  const buying = market(picked) ?? market(held[0]?.symbol ?? null) ?? markets?.[0];
+  const look = (symbol: string) => {
+    setPicked(symbol);
+    setStep('coin');
+  };
+  const looking = step === 'coin' ? market(picked) : undefined;
 
-  if (step === 'coin') {
+  if (looking) {
     return (
-      <Tray page title="Buy which coin" stepKey="coin" onClose={onClose} onBack={() => setStep('buy')}>
+      <CoinPage
+        m={looking}
+        held={held.find((h) => h.symbol === looking.symbol)}
+        sealed={sealed}
+        onClose={onClose}
+        onBack={() => setStep('hold')}
+        onSend={onSend}
+        onBuy={
+          onBuy ??
+          (() => {
+            setFromCoin(true);
+            setStep('buy');
+          })
+        }
+      />
+    );
+  }
+
+  if (step === 'which') {
+    return (
+      <Tray page title="Buy which coin" stepKey="which" onClose={onClose} onBack={() => setStep('buy')}>
         <View style={{ paddingTop: 14 }}>
-          {(markets ?? []).map((m) => (
+          {(markets ?? []).filter((m) => !m.held || held.some((h) => h.symbol === m.symbol)).map((m) => (
             <CoinLine
               key={m.symbol}
               m={m}
@@ -97,7 +120,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
         title="Buy"
         stepKey="buy"
         onClose={onClose}
-        onBack={() => setStep('hold')}
+        onBack={() => setStep(fromCoin ? 'coin' : 'hold')}
         footer={
           <View style={{ gap: 14 }}>
             <Keypad
@@ -119,7 +142,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
             {`About ${gets > 0 ? gets.toPrecision(4) : '0'} ${buying.symbol}`}
           </T>
           <View style={{ marginTop: 22 }}>
-            <CoinLine m={buying} onPress={() => setStep('coin')} />
+            <CoinLine m={buying} onPress={() => setStep('which')} />
           </View>
         </View>
       </Tray>
@@ -135,20 +158,38 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
       footer={
         <View style={{ flexDirection: 'row', gap: 10 }}>
           {held.length ? <Button label="Send" kind="secondary" large flex onPress={onSend} /> : null}
-          <Button label={one ? `Buy ${one.symbol}` : 'Buy'} large flex off={!onBuy && !buying} onPress={onBuy ?? (() => setStep('buy'))} />
+          <Button
+            label="Buy"
+            large
+            flex
+            off={!onBuy && !buying}
+            onPress={
+              onBuy ??
+              (() => {
+                setPicked(null);
+                setFromCoin(false);
+                setStep('buy');
+              })
+            }
+          />
         </View>
       }>
       <View style={{ paddingTop: 18 }}>
         <BalanceHero
-          title={one ? (mine ? `Your ${one.name}` : `${one.name}, one costs`) : 'Worth now'}
-          value={one ? (mine?.usd ?? one.usd) : held.length ? total : null}
-          sealed={sealed && (!one || !!mine)}
+          title={one ? `One ${one.symbol} costs` : 'Worth now'}
+          value={one ? one.usd : held.length ? total : null}
+          sealed={sealed && !one}
           height={hero}
           heights={heights}
           onSeal={onSeal}
         />
         <T size={13} tone="soft" style={{ marginTop: 12 }}>
-          {markets === null ? 'Reading prices' : week ? `The last 7 days${one?.day != null ? `, ${moved(one.day)} today` : ''}` : 'Prices can’t be read right now'}
+          {markets === null ? 'Reading prices' : week?.length ? 'The last 7 days  ' : markets.length ? 'No past prices for everything you hold' : 'Prices can’t be read right now'}
+          {went === null ? null : (
+            <T size={13} weight="medium" tone={wayOf(went)}>
+              {moved(went)}
+            </T>
+          )}
         </T>
         {held.length ? (
           <View style={{ marginTop: 14 }}>
@@ -159,11 +200,10 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
                   key={h.symbol}
                   logo={tokenLogo(h.symbol)}
                   name={m?.name ?? h.symbol}
-                  sub={h.where.length === 1 ? `On ${h.where[0]}` : `On ${h.where.length} networks`}
+                  sub={h.on.length === 1 ? `On ${h.on[0]!.network}` : `On ${h.on.length} networks`}
                   spoken={spokenAmount(h.usd, sealed)}
-                  on={one?.symbol === h.symbol}
-                  onPress={m ? () => setPicked((x) => (x === h.symbol ? null : h.symbol)) : undefined}
-                  right={<Figures top={sealed ? '••••' : dollars(h.usd)} under={moved(m?.day ?? null)} />}
+                  onPress={m ? () => look(h.symbol) : undefined}
+                  right={<Figures top={sealed ? '••••' : dollars(h.usd)} day={m?.day ?? null} />}
                 />
               );
             })}
@@ -175,7 +215,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
               Prices today
             </T>
             {others.map((m) => (
-              <CoinLine key={m.symbol} m={m} on={one?.symbol === m.symbol} onPress={() => setPicked((x) => (x === m.symbol ? null : m.symbol))} />
+              <CoinLine key={m.symbol} m={m} onPress={() => look(m.symbol)} />
             ))}
           </View>
         ) : null}
@@ -184,19 +224,20 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
   );
 }
 
-function CoinLine({ m, on, onPress }: { m: Market; on?: boolean; onPress: () => void }) {
-  return <HoldingRow logo={tokenLogo(m.symbol)} name={m.name} sub={m.symbol === 'BNB' ? 'BNB Chain' : m.symbol} spoken={dollars(m.usd)} on={on} onPress={onPress} right={<Figures top={dollars(m.usd)} under={moved(m.day)} />} />;
+function CoinLine({ m, onPress }: { m: Market; onPress: () => void }) {
+  return <HoldingRow logo={tokenLogo(m.symbol)} name={m.name} sub={m.symbol === 'BNB' ? 'BNB Chain' : m.symbol} spoken={[dollars(m.usd), moved(m.day)].filter(Boolean).join(', ')} onPress={onPress} right={<Figures top={dollars(m.usd)} day={m.day} />} />;
 }
 
-function Figures({ top, under }: { top: string; under: string }) {
+/** What it is worth, and under it how far it moved in a day. */
+function Figures({ top, day }: { top: string; day: number | null }) {
   return (
     <View style={{ alignItems: 'flex-end' }}>
       <T size={15} weight="medium">
         {top}
       </T>
-      {under ? (
-        <T size={13} tone="soft">
-          {under}
+      {day !== null ? (
+        <T size={13} weight="medium" tone={wayOf(day)}>
+          {moved(day)}
         </T>
       ) : null}
     </View>

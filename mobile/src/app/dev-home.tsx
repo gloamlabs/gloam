@@ -30,7 +30,7 @@ const NET: Record<string, string> = { USDC: 'Base', USDT: 'BNB Chain', USDG: 'Ro
 
 const holdings = [
   { symbol: 'USDC', network: 'Base', chainId: 8453, vault: 'new' as const, usd: 1568.4, notes: 3 },
-  { symbol: 'ETH', network: 'Base', chainId: 8453, vault: 'new' as const, usd: 842.1, notes: 1 },
+  { symbol: 'ETH', network: 'Base', chainId: 8453, vault: 'new' as const, usd: 842.1, notes: 1, units: 0.5349 },
   { symbol: 'USDG', network: 'Robinhood Chain', chainId: 4663, vault: 'new' as const, usd: 1180.12, notes: 2 },
   { symbol: 'USDT', network: 'BNB Chain', chainId: 56, vault: 'new' as const, usd: 23, notes: 1 },
 ];

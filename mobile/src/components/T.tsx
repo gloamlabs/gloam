@@ -3,7 +3,7 @@ import { AccessibilityInfo, Text, type TextProps, type TextStyle } from 'react-n
 
 import { font, usePalette } from '@/theme';
 
-type Tone = 'text' | 'soft' | 'faint' | 'seal' | 'onInk' | 'danger';
+type Tone = 'text' | 'soft' | 'faint' | 'seal' | 'onInk' | 'danger' | /** A price that rose. */ 'up' | /** A price that fell. */ 'down';
 type Weight = 'regular' | 'medium' | 'bold';
 
 /** The plain words inside a T, for a screen reader. */
@@ -45,6 +45,8 @@ export function T({
     seal: p.sealText,
     onInk: p.onInk,
     danger: p.danger,
+    up: p.up,
+    down: p.danger,
   }[tone];
   const base: TextStyle = {
     fontFamily: font[weight],

@@ -5,7 +5,7 @@ import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
 import { tokenLogo } from '@/money/tokenLogo';
 
-export type Row = { key: string; symbol: string; name: string; network: string; logo: number | undefined; usd: number; old: boolean };
+export type Row = { key: string; symbol: string; name: string; network: string; logo: number | undefined; usd: number; old: boolean; /** How much of the coin itself, when it is known. */ units?: number };
 
 /**
  * What the private balance holds, one row per coin, network and vault: the real
@@ -20,7 +20,7 @@ export function useRows(): Row[] {
     return balanceRows(money.holdings, chains.holdings)
       .filter((h) => h.usd > 0)
       .sort((a, b) => b.usd - a.usd)
-      .map((h) => ({ key: `${h.network}:${h.vault}:${h.symbol}`, symbol: h.symbol, name: h.symbol, network: h.network, logo: tokenLogo(h.symbol), usd: h.usd, old: h.vault === 'old' }));
+      .map((h) => ({ key: `${h.network}:${h.vault}:${h.symbol}`, symbol: h.symbol, name: h.symbol, network: h.network, logo: tokenLogo(h.symbol), usd: h.usd, old: h.vault === 'old', units: h.units }));
   }
   return holdings.map((h) => ({ key: h.symbol, symbol: h.symbol, name: h.name, network: h.network, logo: h.logo, usd: coinBalance(h.symbol), old: false }));
 }

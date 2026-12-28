@@ -584,11 +584,11 @@ export function useChains() {
 }
 
 /** A row of the private balance: the vaults' (money.holdings) and the other chains' accounts', priced ones only. */
-export type BalanceRow = { symbol: string; network: string; usd: number; vault: 'new' | 'old' };
+export type BalanceRow = { symbol: string; network: string; usd: number; vault: 'new' | 'old'; units?: number };
 
 export function balanceRows(vaults: readonly BalanceRow[], chainHoldings: readonly ChainHolding[]): BalanceRow[] {
   return [
     ...vaults,
-    ...chainHoldings.flatMap((h) => (h.usd === null ? [] : [{ symbol: h.symbol, network: h.network, usd: h.usd, vault: 'new' as const }])),
+    ...chainHoldings.flatMap((h) => (h.usd === null ? [] : [{ symbol: h.symbol, network: h.network, usd: h.usd, vault: 'new' as const, units: Number(h.units) / 10 ** h.decimals }])),
   ];
 }
