@@ -2,46 +2,37 @@
 
 import { useState, type ReactNode } from "react";
 
-const FILTERS = [
+export type FilterKey = "all" | "Announcement" | "Research" | "Paper" | "networks" | "agents";
+
+const FILTERS: readonly { key: FilterKey; label: string }[] = [
   { key: "all", label: "All" },
   { key: "Announcement", label: "Announcements" },
   { key: "Research", label: "Research" },
-] as const;
-
-type FilterKey = (typeof FILTERS)[number]["key"];
+  { key: "Paper", label: "Papers" },
+  { key: "networks", label: "Networks" },
+  { key: "agents", label: "Agents" },
+];
 
 /**
- * The post list on /research with its kind filter. The rows are rendered on
- * the server, each tagged with data-kind; picking a kind only sets data-filter
- * on the list, and CSS hides the other rows.
+ * The grid on /blog with its filter. The cards are rendered on the server, each
+ * tagged with what it is (data-tags); picking a filter only sets data-filter on
+ * the grid, and CSS hides the others.
  */
-export function PostFilter({ title, children }: { title: string; children: ReactNode }) {
+export function PostFilter({ children }: { children: ReactNode }) {
   const [filter, setFilter] = useState<FilterKey>("all");
-
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
-        <h2 id="recent-posts" className="text-[24px] tracking-[-0.015em] text-foreground">
-          {title}
-        </h2>
-        <div role="group" aria-label="Show posts" className="-mr-1 flex flex-wrap gap-1.5">
-          {FILTERS.map((f) => {
-            const on = f.key === filter;
-            return (
-              <button
-                key={f.key}
-                type="button"
-                aria-pressed={on}
-                onClick={() => setFilter(f.key)}
-                className={`post-filter ${on ? "post-filter-on" : ""}`}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
+      <div role="group" aria-label="Show posts" className="post-filters">
+        {FILTERS.map((f) => {
+          const on = f.key === filter;
+          return (
+            <button key={f.key} type="button" aria-pressed={on} onClick={() => setFilter(f.key)} className={`post-filter ${on ? "post-filter-on" : ""}`}>
+              {f.label}
+            </button>
+          );
+        })}
       </div>
-      <ul data-filter={filter} className="post-list mt-10 flex flex-col gap-12 sm:gap-14">
+      <ul data-filter={filter} className="post-grid mt-7">
         {children}
       </ul>
     </>

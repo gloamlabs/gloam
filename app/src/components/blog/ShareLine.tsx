@@ -32,21 +32,16 @@ function CheckMark() {
 }
 
 const item =
-  "inline-flex h-10 items-center gap-2 rounded-full px-3.5 text-[14px] text-soft transition-colors hover:bg-surface hover:text-foreground";
+  "inline-flex h-9 items-center gap-2 px-4 text-[14px] text-foreground transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground";
 
-const iconItem =
-  "inline-flex h-10 w-10 items-center justify-center rounded-full text-mute transition-colors hover:bg-surface hover:text-foreground";
-
-/** Share a post: on X, or copy its link. `compact` draws the two as icons only. */
+/** Share a post: on X, or copy its link. One joined pill. */
 export function ShareLine({
   title,
   url,
-  compact = false,
   className = "",
 }: {
   title: string;
   url: string;
-  compact?: boolean;
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -68,27 +63,14 @@ export function ShareLine({
 
   const intent = `https://x.com/intent/post?text=${encodeURIComponent(title)}&url=${encodeURIComponent(url)}`;
 
-  if (compact) {
-    return (
-      <div className={`flex items-center ${className}`}>
-        <a href={intent} target="_blank" rel="noreferrer" className={iconItem} aria-label="Post on X">
-          <XMark />
-        </a>
-        <button type="button" onClick={onCopy} className={iconItem} aria-label={copied ? "Link copied" : "Copy link"}>
-          {copied ? <CheckMark /> : <LinkMark />}
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div className={`flex flex-wrap items-center gap-1 ${className}`}>
-      <span className="mr-2 text-[14px] text-mute">Share</span>
+    <div role="group" aria-label="Share" className={`inline-flex overflow-hidden rounded-full bg-surface ${className}`}>
       <a href={intent} target="_blank" rel="noreferrer" className={item}>
         <XMark /> Post on X
       </a>
+      <span aria-hidden className="my-2 w-px bg-line-strong" />
       <button type="button" onClick={onCopy} className={item} aria-live="polite">
-        <LinkMark /> {copied ? "Link copied" : "Copy link"}
+        {copied ? <CheckMark /> : <LinkMark />} {copied ? "Copied" : "Copy link"}
       </button>
     </div>
   );

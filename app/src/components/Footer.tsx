@@ -47,7 +47,7 @@ const groups: {
   {
     title: "Company",
     links: [
-      { href: "/research", label: "Research" },
+      { href: "/blog", label: "Blog" },
       { href: "/transparency", label: "Transparency" },
       { href: "/stats", label: "Stats" },
       { href: "https://status.gloam.trade", label: "Status", external: true },

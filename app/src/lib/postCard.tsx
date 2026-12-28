@@ -6,7 +6,7 @@ import { C, Mark, loadAssets, size } from "@/lib/docsCard";
 import { AUTHOR, findPost } from "@/lib/posts";
 
 /**
- * The link preview card for a post: the same post as on /research, as a card.
+ * The link preview card for a post: the same post as on /blog, as a card.
  * Left, the mark and the kind, the title large, and the author with the date.
  * Right, the post's cover figure on its own surface, each character set in a
  * cell of its own so the figure keeps its shape in a proportional font.
