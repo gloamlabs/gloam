@@ -6,7 +6,7 @@
  * q 0, a lens at q 1. A lens shows a squeezed slice of what is behind it, with a
  * light edge on its left and a shaded one on its right.
  */
-const shader = (lines: number, uniforms: string, behind: string) => `
+const shader = (lines: number, uniforms: string, behind: string, drawn = 'float3 drawn(float3 line, float i) { return line; }') => `
 ${uniforms}
 uniform float2 size;   // points
 uniform float px;      // one device pixel, in points
@@ -27,6 +27,7 @@ float box(float2 p, float2 b, float r) { float2 k = abs(p) - b + r; return lengt
 float cover(float d) { return clamp(0.5 - d / px, 0.0, 1.0); }
 
 ${behind}
+${drawn}
 
 half4 main(float2 xy) {
   float pitch = size.x / N;
@@ -58,6 +59,7 @@ half4 main(float2 xy) {
       float c = cover(box(xy - mid, float2(w / 2.0, (size.y - top) / 2.0), w / 2.0 * (1.0 - wide)));
       if (c > 0.0) {
         float3 line = mix(bar, ink, clamp(i - lit.x + 1.0, 0.0, 1.0) * clamp(lit.y - i + 1.0, 0.0, 1.0));
+        if (glass < 1.0) { line = drawn(line, i); }
         float3 col = line;
         if (glass > 0.0) {
           float t = clamp((xy.x - x0) / w * 2.0 - 1.0, -1.0, 1.0);
@@ -84,7 +86,20 @@ half4 main(float2 xy) {
 `;
 
 /** Home's: 36 lines, over a picture of figures that stand in for the balance. */
-export const RIBS = shader(36, 'uniform shader behind;', 'float3 seen(float2 p) { return behind.eval(p).rgb; }');
+export const RIBS = shader(
+  36,
+  `uniform shader behind;
+uniform float way[36];  // a price's lines: 1 rose, -1 fell. 0 for every other line
+uniform float3 up;
+uniform float3 down;`,
+  'float3 seen(float2 p) { return behind.eval(p).rgb; }',
+  `float3 drawn(float3 line, float i) {
+  for (int k = 0; k < 36; k++) {
+    if (float(k) == i && way[k] != 0.0) { return way[k] > 0.0 ? up : down; }
+  }
+  return line;
+}`,
+);
 
 /** How many ribs the pane over the whole app has. */
 export const PANE_RIBS = 26;

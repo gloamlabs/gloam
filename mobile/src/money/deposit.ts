@@ -33,6 +33,7 @@ import {
   type PublicClient,
 } from 'viem';
 
+import { cut } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 
 import { addNotesToBackup, type BackupServer } from './backupWrite';
@@ -644,9 +645,4 @@ export async function readFeeCheck(net: MoneyNetwork, wallet: Address, client: P
 }
 
 /** A token amount as people read it: up to 6 decimals, never rounded up. */
-export function units(v: bigint, decimals: number): string {
-  const s = formatUnits(v, decimals);
-  const [whole, frac = ''] = s.split('.');
-  const cut = frac.slice(0, 6).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
+export const units = (v: bigint, decimals: number): string => cut(v, decimals, 6);

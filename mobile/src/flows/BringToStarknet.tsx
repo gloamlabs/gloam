@@ -36,6 +36,7 @@ import type { BringEnd } from '@/money/chains/bringInFollow';
 import { planBringIn, type BringPlan } from '@/money/chains/bringInSend';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
+import { commas } from '@/data/amounts';
 import { ownFee, units, type FeeCheck, type WalletHolding } from '@/money/deposit';
 import { notConfirmed } from '@/money/landing';
 import { useMoney } from '@/money/MoneyProvider';
@@ -404,7 +405,7 @@ export function BringOnItsWay({ id, onClose }: { id: string; onClose: () => void
   }
   return (
     <Tray page title="On its way" stepKey="bring-way" onClose={onClose} footer={<Button label="Keep it in the background" kind="secondary" large onPress={onClose} />}>
-      <OnItsWay logo={networkNamed(from).logo} from={`${hidden ? '••••' : r.paid} ${r.symbol} from ${from}`} stages={bringStages(from)} at={bringStage(r)} since={r.at} />
+      <OnItsWay logo={networkNamed(from).logo} from={`${hidden ? '••••' : commas(r.paid)} ${r.symbol} from ${from}`} stages={bringStages(from)} at={bringStage(r)} since={r.at} />
       {note}
     </Tray>
   );

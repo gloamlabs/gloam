@@ -1,0 +1,29 @@
+/**
+ * How an amount of a coin is written, everywhere in the app: with commas, never as 6.26e+4.
+ * These are for reading. An amount field keeps the plain figures (components/Keypad typedOf).
+ *
+ * Checked by scripts/selftest-amounts.mts.
+ */
+import { formatUnits } from 'viem';
+
+/** "20000.5" as "20,000.5". The figures after the point, and one still being typed ("20000."), stay as they are. */
+export function commas(plain: string): string {
+  const [whole = '', ...rest] = plain.split('.');
+  return [whole.replace(/\B(?=(\d{3})+(?!\d))/g, ','), ...rest].join('.');
+}
+
+/** A token amount to `places`, cut down, never rounded up, with no zeros left hanging. */
+export function cut(v: bigint, decimals: number, places: number): string {
+  const [whole = '0', frac = ''] = formatUnits(v, decimals).split('.');
+  const kept = frac.slice(0, places).replace(/0+$/, '');
+  return commas(kept ? `${whole}.${kept}` : whole);
+}
+
+/** Two places at most; dust shows as <0.01. */
+export const two = (v: bigint, decimals: number): string => (v > 0n && v * 100n < 10n ** BigInt(decimals) ? '<0.01' : cut(v, decimals, 2));
+
+/** 0.5349, 12.05, 62,620: enough of a coin's amount to know it by. Cut down past a thousand, where the parts don't matter. */
+export function coins(n: number): string {
+  if (!(n > 0)) return '0';
+  return n < 1000 ? n.toLocaleString('en-US', { maximumSignificantDigits: 4 }) : Math.floor(n).toLocaleString('en-US');
+}

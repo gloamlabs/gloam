@@ -7,6 +7,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
+import { formatUnits } from 'viem';
 
 import { CopyLine } from '@/components/CopyLine';
 import { Fact } from '@/components/Facts';
@@ -78,7 +79,7 @@ export function FeePage({ fee: first, onReady, onClose, onBack }: { fee: FeeChec
     ready.current();
   }, [enough]);
 
-  const usd = price === null ? null : Number(units(fee.ask, 18)) * price;
+  const usd = price === null ? null : Number(formatUnits(fee.ask, 18)) * price;
   const about = `${units(fee.ask, 18)} ${coin}${usd !== null && usd >= 0.01 ? ` ($${usd.toFixed(2)})` : ''}`;
   return (
     <Tray page title="Network fee" stepKey="fee" onClose={onClose} onBack={onBack} footer={<WavePill label={`Looking for your ${coin}`} />}>

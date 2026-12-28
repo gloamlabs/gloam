@@ -114,46 +114,82 @@ export function markets(): Promise<Market[]> {
 }
 
 export type Span = 'day' | 'week' | 'month' | 'year';
-export type Point = { at: number; usd: number };
+/** One stretch of time: what it opened and closed at, and how far it went. `at` is when it closed. */
+export type Candle = { at: number; open: number; high: number; low: number; close: number };
 /** `change`: from its first price to the one now, as a fraction. `none`: nobody publishes it, or it can't be read right now. */
-export type Chart = { state: 'reading' } | { state: 'none' } | { state: 'ready'; points: Point[]; change: number | null };
+export type Chart = { state: 'reading' } | { state: 'none' } | { state: 'ready'; candles: Candle[]; change: number | null; /** When its first price was, for a coin younger than the span. */ since: number | null };
 
-/** The week comes with the list, a price an hour up to the last one. */
-export function weekPoints(m: Pick<Market, 'week' | 'at'>): Point[] {
+const joined = (some: readonly Candle[]): Candle => ({ at: some[some.length - 1]!.at, open: some[0]!.open, high: Math.max(...some.map((c) => c.high)), low: Math.min(...some.map((c) => c.low)), close: some[some.length - 1]!.close });
+
+/** Groups that sit next to each other and share a name, each as one candle. */
+function grouped(all: readonly Candle[], name: (c: Candle, i: number) => number): Candle[] {
+  const out: Candle[][] = [];
+  let last: number | null = null;
+  all.forEach((c, i) => {
+    const k = name(c, i);
+    if (k === last) out[out.length - 1]!.push(c);
+    else out.push([c]);
+    last = k;
+  });
+  return out.map(joined);
+}
+
+/** The week that comes with the list is a price an hour, up to the last one: four hours to a candle, until the real ones are read. */
+export function weekCandles(m: Pick<Market, 'week' | 'at'>): Candle[] {
   const end = m.at ?? 0;
-  return m.week.map((usd, i) => ({ usd, at: end - (m.week.length - 1 - i) * HOUR }));
+  const n = m.week.length;
+  const hours = m.week.map((close, i) => {
+    const open = m.week[Math.max(0, i - 1)]!;
+    return { at: end - (n - 1 - i) * HOUR, open, close, high: Math.max(open, close), low: Math.min(open, close) };
+  });
+  return grouped(hours, (_, i) => Math.floor((n - 1 - i) / 4));
 }
 
-export function readChart(j: unknown): Point[] {
-  const rows = (j as { prices?: unknown } | null)?.prices;
-  return Array.isArray(rows) ? rows.flatMap((r) => (Array.isArray(r) && good(r[0]) && good(r[1]) ? [{ at: r[0], usd: r[1] }] : [])) : [];
+export function readCandles(j: unknown): Candle[] {
+  if (!Array.isArray(j)) return [];
+  return j.flatMap((r) => {
+    if (!Array.isArray(r) || r.length < 5 || !r.slice(0, 5).every(good)) return [];
+    const [at, open, high, low, close] = r as [number, number, number, number, number];
+    return [{ at, open, close, high: Math.max(open, high, low, close), low: Math.min(open, high, low, close) }];
+  });
 }
 
-/** A year is a price a day, and its last month is the month's chart: one read serves both. */
-const DAYS = { day: 1, month: 365, year: 365 } as const;
-const KEEP = { day: 5 * 60_000, month: HOUR, year: HOUR } as const;
-const charts = new Map<string, { at: number; points: Point[] }>();
+const DAYS = { day: 1, week: 7, month: 30, year: 365 } as const;
+/** How long a chart is kept before it is asked for again. The price now is added to it as it moves. */
+export const KEEP = { day: 5 * 60_000, week: 15 * 60_000, month: HOUR, year: HOUR } as const;
+const charts = new Map<string, { at: number; candles: Candle[] }>();
 
 /** Empty when it can't be read and never was. */
-export async function chartOf(id: string, span: Exclude<Span, 'week'>): Promise<Point[]> {
-  const key = `${id}:${DAYS[span]}`;
+export async function candlesOf(id: string, span: Span): Promise<Candle[]> {
+  const key = `${id}:${span}`;
   const kept = charts.get(key);
-  if (kept && Date.now() - kept.at < KEEP[span]) return kept.points;
+  if (kept && Date.now() - kept.at < KEEP[span]) return kept.candles;
   try {
-    const r = await fetch(`${API}/coins/${id}/market_chart?vs_currency=usd&days=${DAYS[span]}`, { headers: { Accept: 'application/json' } });
-    const points = readChart(r.ok ? await r.json() : null);
-    if (points.length) charts.set(key, { at: Date.now(), points });
-    return points.length ? points : (kept?.points ?? []);
+    const r = await fetch(`${API}/coins/${id}/ohlc?vs_currency=usd&days=${DAYS[span]}`, { headers: { Accept: 'application/json' } });
+    const candles = readCandles(r.ok ? await r.json() : null);
+    if (candles.length) charts.set(key, { at: Date.now(), candles });
+    return candles.length ? candles : (kept?.candles ?? []);
   } catch {
-    return kept?.points ?? [];
+    return kept?.candles ?? [];
   }
 }
 
-/** What a span shows: its own change where the list has it, or from its first price to the one now. */
-export function chartFrom(m: Pick<Market, 'usd' | 'day'>, span: Span, points: Point[]): Chart {
-  const shown = span === 'month' ? points.slice(-31) : points;
+const DAY = 24 * HOUR;
+/** More than this many and they are too thin to read. */
+const MOST = 50;
+
+/** What a span shows: its candles up to the price now, a month as a candle a day. The day's and the week's change are the list's own, so every page says the same. */
+export function chartFrom(m: Pick<Market, 'usd' | 'day' | 'week' | 'at'>, span: Span, candles: readonly Candle[]): Chart {
+  if (!candles.length) return { state: 'none' };
+  const last = candles[candles.length - 1]!;
+  const now = m.at !== null && m.at > last.at ? [{ at: m.at, open: last.close, close: m.usd, high: Math.max(last.close, m.usd), low: Math.min(last.close, m.usd) }] : [];
+  const all = [...candles, ...now];
+  // A candle that closes at midnight belongs to the day it closes.
+  const shown = span === 'month' ? grouped(all, (c) => Math.floor((c.at - 1) / DAY)) : span === 'year' && all.length > MOST ? grouped(all, (_, i) => Math.floor((all.length - 1 - i) / 2)) : all;
   if (shown.length < 2) return { state: 'none' };
-  return { state: 'ready', points: shown, change: span === 'day' && m.day !== null ? m.day : m.usd / shown[0]!.usd - 1 };
+  const first = span === 'week' && m.week.length ? m.week[0]! : shown[0]!.open;
+  const end = all[all.length - 1]!.at;
+  return { state: 'ready', candles: shown, change: span === 'day' && m.day !== null ? m.day : m.usd / first - 1, since: end - candles[0]!.at < DAYS[span] * DAY * 0.85 ? candles[0]!.at : null };
 }
 
 /** `n` of them, evenly through the span, the first and the last always there. Each a real price, never one in between. */
@@ -178,5 +214,11 @@ export function heldWeek(held: readonly { symbol: string; usd: number }[], list:
   const n = Math.min(...parts.map((x) => x!.length));
   return Array.from({ length: n }, (_, i) => parts.reduce((t, x) => t + x![x!.length - n + i]!, 0));
 }
-/** How far a week went, first to last, as a fraction. */
-export const wentBy = (week: readonly number[] | null): number | null => (week && week.length > 1 ? week[week.length - 1]! / week[0]! - 1 : null);
+/** Each of `n` lines against the one before it: 1 rose, -1 fell. */
+export function ways(week: readonly number[], n: number): number[] {
+  const picked = spread(week, n);
+  return picked.map((v, i) => (i === 0 ? ((picked[1] ?? v) >= v ? 1 : -1) : v >= picked[i - 1]! ? 1 : -1));
+}
+
+/** How far it is now from where a week began, as a fraction. */
+export const wentBy = (week: readonly number[] | null, now: number): number | null => (week && week.length > 1 ? now / week[0]! - 1 : null);

@@ -13,6 +13,7 @@
  */
 import { groupPaymentMoves } from './paymentHistory';
 
+import { two } from '@/data/amounts';
 import type { Coin, Move } from '@/data/mock';
 
 import { networkOfNote } from './config';
@@ -67,15 +68,6 @@ export function movesFromNotes(notes: (BackupNote & { source?: string })[], pric
     });
   }
   return groupPaymentMoves(out, notes);
-}
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const s = v.toString().padStart(decimals + 1, '0');
-  const whole = s.slice(0, s.length - decimals);
-  const cut = s.slice(s.length - decimals, s.length - decimals + 2).replace(/0+$/, '');
-  return `${BigInt(whole).toLocaleString('en-US')}${cut ? `.${cut}` : ''}`;
 }
 
 /** Swaps made from this phone (its own sealed swap- records), newest first: what came in, and what it gave. */

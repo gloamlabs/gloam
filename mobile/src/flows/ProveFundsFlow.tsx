@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { TextInput, View } from 'react-native';
-import { formatUnits, parseUnits } from 'viem';
+import { parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
@@ -19,6 +19,7 @@ import { ProofReady } from '@/components/ProofReady';
 import { Segmented } from '@/components/Segmented';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { two } from '@/data/amounts';
 import { networkNamed } from '@/data/networks';
 import { useMoney } from '@/money/MoneyProvider';
 import type { FundsProofOut } from '@/money/proofs';
@@ -28,14 +29,6 @@ import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
 
 type Days = '1' | '7' | '30';
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
 
 export function ProveFundsFlow({ onClose }: { onClose: () => void }) {
   const p = usePalette();

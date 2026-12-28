@@ -31,6 +31,7 @@ import { useMoney } from '@/money/MoneyProvider';
 import { MONEY_NETWORKS } from '@/money/config';
 import { load } from '@/storage';
 import { useDepositAddress } from '@/money/addresses';
+import { commas } from '@/data/amounts';
 import { units, type FeeCheck, type WalletHolding } from '@/money/deposit';
 import { readAllHoldings, useWalletFunds } from '@/money/walletFunds';
 import { OwnWalletAdd } from '@/flows/OwnWalletAdd';
@@ -189,7 +190,7 @@ export function AddFlow({ onClose, onAddPhone, start }: { onClose: () => void; /
               key={r.id}
               icon="clock"
               title={r.end ? `${BRING_ENDS[r.end.state]}, from ${bringSource(r).name}` : `On its way from ${bringSource(r).name}`}
-              sub={r.end ? `${r.paid} ${r.symbol}, for Starknet` : `${r.paid} ${r.symbol} · ${bringStages(bringSource(r).name)[bringStage(r)]}`}
+              sub={r.end ? `${commas(r.paid)} ${r.symbol}, for Starknet` : `${commas(r.paid)} ${r.symbol} · ${bringStages(bringSource(r).name)[bringStage(r)]}`}
               onPress={() => {
                 setLooking(r.id);
                 setStep('coming');

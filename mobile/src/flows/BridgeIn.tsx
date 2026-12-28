@@ -25,6 +25,7 @@ import { Press } from '@/components/Press';
 import { QRCard } from '@/components/QRCard';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { commas } from '@/data/amounts';
 import { networkNamed } from '@/data/networks';
 import { bridgeStages, followBridge } from '@/live/followBridge';
 import {
@@ -61,7 +62,7 @@ const coinMark = (symbol: string, from: BridgeSource) => tokenLogo(symbol) ?? (s
 function two(v: string): string {
   const [whole, frac = ''] = v.split('.');
   const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
+  return commas(cut ? `${whole}.${cut}` : whole);
 }
 
 /** Where orders are made and followed: gloam.trade, or a stand-in on the dev flow screen. */
@@ -232,7 +233,7 @@ export function BridgeInFlow({
   }
 
   if (step === 'details') {
-    const amountShown = c.stable ? `$${typed}` : `${typed} ${c.symbol}`;
+    const amountShown = c.stable ? `$${commas(typed)}` : `${commas(typed)} ${c.symbol}`;
     return (
       <Tray
         page

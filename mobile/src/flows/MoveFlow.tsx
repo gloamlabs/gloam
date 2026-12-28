@@ -10,7 +10,6 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
-import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { EndIcon, EndPage, FlatPage } from '@/components/EndPage';
@@ -20,6 +19,7 @@ import { SkeletonRows } from '@/components/Loaders';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { cut } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
@@ -34,13 +34,6 @@ import { usePalette } from '@/theme';
 type Step = 'reading' | 'review' | 'moving' | 'done';
 
 const FULL = Array.from({ length: 36 }, () => 64);
-
-/** An amount, two decimals at most, cut down. */
-function amount(v: bigint, decimals: number): string {
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, decimals > 6 ? 4 : 2).replace(/0+$/, '');
-  return cut ? `${Number(whole).toLocaleString('en-US')}.${cut}` : Number(whole).toLocaleString('en-US');
-}
 
 /** "Base", "Base and Tempo", "Base, Tempo and Ethereum". */
 function names(list: string[]): string {
@@ -193,7 +186,7 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
                     </T>
                   </View>
                   {token ? (
-                    <T size={15} weight="medium">{`${amount(t.movesWei, token.decimals)} ${token.symbol}`}</T>
+                    <T size={15} weight="medium">{`${cut(t.movesWei, token.decimals, token.decimals > 6 ? 4 : 2)} ${token.symbol}`}</T>
                   ) : null}
                 </View>
               );
@@ -277,7 +270,7 @@ function Rows({ items, groups }: { items: MoveItem[]; groups: MoveGroup[] }) {
         return (
           <View key={it.id} style={{ paddingVertical: 10, borderTopWidth: i === 0 ? 0 : 1, borderTopColor: p.line, gap: 2 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-              <T size={14}>{token ? `${amount(BigInt(it.amountWei), token.decimals)} ${token.symbol} on ${net!.name}` : (net?.name ?? 'A note')}</T>
+              <T size={14}>{token ? `${cut(BigInt(it.amountWei), token.decimals, token.decimals > 6 ? 4 : 2)} ${token.symbol} on ${net!.name}` : (net?.name ?? 'A note')}</T>
               <T size={14} tone={it.status === 'failed' ? 'danger' : it.status === 'done' ? undefined : 'soft'}>
                 {LABEL[it.status]}
               </T>

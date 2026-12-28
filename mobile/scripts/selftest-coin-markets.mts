@@ -4,7 +4,7 @@
  *  - only what was really read is shown: a missing or broken figure is left out, never guessed
  *  - $GLOAM is in the list for everyone; coins that are only shown to their holders say so
  *  - the list asks for the same coins whoever asks, once a minute, and a failed read keeps the last
- *  - a day, a week, a month and a year each start and end on a real price, and the change is theirs
+ *  - candles are real opens, highs, lows and closes, up to the price now, and a week shows before its own are read
  *  - green is up, red is down, and what rounds to nothing is neither; the sign is always there
  *
  * Run: npx tsx scripts/selftest-coin-markets.mts   (add --live to read the real prices too)
@@ -12,7 +12,7 @@
 import './stub-images.mts';
 import assert from 'node:assert/strict';
 
-const { chartFrom, chartOf, heldWeek, markets, readChart, readMarkets, spread, weekLines, weekPoints, wentBy } = await import('../src/money/coinMarkets');
+const { candlesOf, chartFrom, heldWeek, markets, readCandles, readMarkets, spread, ways, weekCandles, weekLines, wentBy } = await import('../src/money/coinMarkets');
 const { big, dollars, moved, movedBy, wayOf } = await import('../src/data/prices');
 
 let passed = 0;
@@ -32,27 +32,49 @@ const gloam = { id: 'gloam', current_price: 0.320177, price_change_percentage_24
   assert.deepEqual([readMarkets(null), readMarkets({}), readMarkets([null])], [[], [], []]);
   ok('only what was read is kept, and $GLOAM is in the list');
 
-  assert.deepEqual(weekPoints(e!).map((p) => (Date.parse(at) - p.at) / 3_600_000), [2, 1, 0], 'an hour apart, up to the price now');
-  assert.deepEqual(chartFrom(e!, 'week', weekPoints(e!)), { state: 'ready', points: weekPoints(e!), change: 1500 / 2000 - 1 });
-  const year = Array.from({ length: 366 }, (_, i) => ({ at: i + 1, usd: 1000 + i }));
-  const [m, y, d] = [chartFrom(e!, 'month', year), chartFrom(e!, 'year', year), chartFrom(e!, 'day', year)];
-  assert.ok(m.state === 'ready' && y.state === 'ready' && d.state === 'ready');
-  assert.deepEqual([m.points.length, m.points[0]!.usd, m.change], [31, 1335, 1500 / 1335 - 1]);
-  assert.deepEqual([y.points.length, y.change, d.change], [366, 0.5, -0.02]);
-  assert.deepEqual([chartFrom(e!, 'year', []).state, chartFrom(e!, 'day', year.slice(0, 1)).state], ['none', 'none']);
-  assert.deepEqual(readChart({ prices: [[1, 2], [3, null], 'x', [5, 6]] }), [{ at: 1, usd: 2 }, { at: 5, usd: 6 }]);
-  assert.deepEqual([readChart(null), readChart({}), readChart({ prices: 1 })], [[], [], []]);
+  const H = 3_600_000;
+  const now = Date.parse(at);
+  const hours = weekCandles({ at: now, week: [10, 12, 9, 11, 14, 13, 13, 15, 16] });
+  assert.deepEqual(hours, [
+    { at: now - 8 * H, open: 10, high: 10, low: 10, close: 10 },
+    { at: now - 4 * H, open: 10, high: 14, low: 9, close: 14 },
+    { at: now, open: 14, high: 16, low: 13, close: 16 },
+  ], 'four hours to a candle, each opening where the last one closed, up to the price now');
+  assert.deepEqual([weekCandles({ at: null, week: [] }), weekCandles({ at: now, week: Array.from({ length: 168 }, () => 1) }).length], [[], 42]);
+  assert.deepEqual(readCandles([[1, 5, 6, 4, 5.5], [2, 5, null, 4, 5], 'x', [3, 5, 5, 5, 6], [4, 1]]), [{ at: 1, open: 5, high: 6, low: 4, close: 5.5 }, { at: 3, open: 5, high: 6, low: 5, close: 6 }]);
+  assert.deepEqual([readCandles(null), readCandles({}), readCandles({ status: { error_code: 429 } })], [[], [], []]);
+
+  const day = Date.UTC(2026, 10, 28);
+  const month = Array.from({ length: 180 }, (_, i) => ({ at: day + (i + 1) * 4 * H, open: 1000 + i, high: 1003 + i, low: 998 + i, close: 1001 + i }));
+  const m = chartFrom({ usd: 1500, day: -0.02, week: [], at: month[179]!.at + H }, 'month', month);
+  assert.ok(m.state === 'ready');
+  assert.equal(m.candles.length, 31, 'a candle a day, and today so far');
+  assert.deepEqual(m.candles[0], { at: day + 24 * H, open: 1000, high: 1008, low: 998, close: 1006 }, 'the one that closes at midnight is still that day');
+  assert.deepEqual(m.candles[30], { at: month[179]!.at + H, open: 1180, high: 1500, low: 1180, close: 1500 }, 'the last one ends at the price now');
+  assert.deepEqual([m.change, m.since], [0.5, null]);
+  const same = chartFrom({ usd: 1500, day: null, week: [], at: null }, 'month', month);
+  assert.ok(same.state === 'ready' && same.candles.length === 30 && same.candles[29]!.close === 1180, 'a price of no known time adds no candle');
+  const year = Array.from({ length: 92 }, (_, i) => ({ at: day + i * 96 * H, open: 100, high: 100 + i, low: 90, close: 100 }));
+  const y = chartFrom({ usd: 150, day: null, week: [], at: null }, 'year', year);
+  assert.ok(y.state === 'ready' && y.candles.length === 46 && y.candles[45]!.high === 191 && y.since === null);
+  const young = chartFrom({ usd: 150, day: null, week: [], at: null }, 'year', year.slice(0, 17));
+  assert.ok(young.state === 'ready' && young.candles.length === 17 && young.since === day, 'a young coin says since when');
+  const d = chartFrom({ usd: 150, day: -0.02, week: [], at: null }, 'day', year.slice(0, 48));
+  const w = chartFrom({ usd: 1500, day: -0.02, week: [2000, 1600, 1500], at: null }, 'week', year.slice(0, 3));
+  assert.ok(d.state === 'ready' && w.state === 'ready');
+  assert.deepEqual([d.change, w.change], [-0.02, -0.25], "a day's and a week's change are the list's own");
+  assert.deepEqual([chartFrom(e!, 'year', []).state, chartFrom({ ...e!, at: null }, 'day', year.slice(0, 1)).state], ['none', 'none']);
   const lines = spread(year, 36);
-  assert.deepEqual([lines.length, lines[0], lines[35]], [36, year[0], year[365]]);
+  assert.deepEqual([lines.length, lines[0], lines[35]], [36, year[0], year[91]]);
   assert.ok(lines.every((p) => year.includes(p)), 'every line is a real price');
-  const tall = weekLines(year.map((p) => p.usd), 36, 100);
+  const tall = weekLines(year.map((_, i) => 100 + i), 36, 100);
   assert.ok(Math.abs(tall[0]! - 28) < 1e-9 && Math.abs(tall[35]! - 100) < 1e-9);
-  assert.deepEqual(spread([], 36), []);
-  ok('each span starts and ends on a real price, with its own change');
+  assert.deepEqual([spread([], 36), ways([5, 6, 4, 4], 4), ways([5, 3], 2)], [[], [1, 1, -1, 1], [-1, -1]]);
+  ok('candles are real prices, up to the price now, and each line says which way it went');
 
   assert.deepEqual(heldWeek([{ symbol: 'ETH', usd: 150 }], [e!])!.map(Math.round), [200, 160, 150]);
-  assert.ok(Math.abs(wentBy(heldWeek([{ symbol: 'ETH', usd: 150 }], [e!]))! + 0.25) < 1e-9);
-  assert.deepEqual([heldWeek([{ symbol: 'ETH', usd: 1 }, { symbol: 'KNTQ', usd: 1 }], [e!, k!]), heldWeek([], [e!]), wentBy(null), wentBy([1])], [null, null, null, null], 'one without past prices leaves the total without a line');
+  assert.ok(Math.abs(wentBy(heldWeek([{ symbol: 'ETH', usd: 150 }], [e!]), 150)! + 0.25) < 1e-9);
+  assert.deepEqual([heldWeek([{ symbol: 'ETH', usd: 1 }, { symbol: 'KNTQ', usd: 1 }], [e!, k!]), heldWeek([], [e!]), wentBy(null, 1), wentBy([1], 1)], [null, null, null, null], 'one without past prices leaves the total without a line');
   ok('what is held adds up, or says nothing');
 }
 {
@@ -94,12 +116,16 @@ const gloam = { id: 'gloam', current_price: 0.320177, price_change_percentage_24
       assert.equal((await markets())[0]!.usd, 1510, 'a failed read keeps the last');
     }
     assert.equal(lists(), 4);
-    assert.deepEqual(await chartOf('ethereum', 'year'), []);
+    assert.deepEqual(await candlesOf('ethereum', 'year'), [], 'offline');
     status = 200;
-    answer = { prices: [[1, 10], [2, 20]] };
+    answer = [[1, 10, 20, 5, 15]];
     asked.length = 0;
-    assert.deepEqual([await chartOf('ethereum', 'year'), await chartOf('ethereum', 'month')], [[{ at: 1, usd: 10 }, { at: 2, usd: 20 }], [{ at: 1, usd: 10 }, { at: 2, usd: 20 }]]);
-    assert.equal(asked.length, 1, 'a month comes with the year');
+    const one = [{ at: 1, open: 10, high: 20, low: 5, close: 15 }];
+    assert.deepEqual([await candlesOf('ethereum', 'year'), await candlesOf('ethereum', 'year'), await candlesOf('ethereum', 'day')], [one, one, one]);
+    assert.deepEqual(asked.map((u) => u.split('days=')[1]), ['365', '1'], 'kept, and asked once for each span');
+    now += 3_600_001;
+    status = 429;
+    assert.deepEqual(await candlesOf('ethereum', 'year'), one, 'refused, so the last ones stay');
   } finally {
     globalThis.fetch = real;
     Date.now = clock;

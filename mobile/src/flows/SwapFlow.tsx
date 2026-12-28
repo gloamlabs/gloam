@@ -14,7 +14,7 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { formatUnits, parseUnits } from 'viem';
+import { parseUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { AmountPage } from '@/components/AmountPage';
@@ -29,6 +29,8 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
+import { typedOf } from '@/components/Keypad';
+import { two } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import type { MoneyToken } from '@/money/config';
@@ -46,15 +48,6 @@ type Step = 'amount' | 'from' | 'to' | 'checking' | 'review' | 'swapping' | 'che
 
 /** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. */
 type From = { pot: Pot; to: MoneyToken[] };
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
-
 
 export function SwapFlow({ onClose }: { onClose: () => void }) {
   const p = usePalette();
@@ -270,7 +263,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
         prefix={pot.stable ? '$' : ''}
         line={wrong ?? (hidden ? 'Balance hidden' : `${two(pot.largestWei, pot.token.decimals)} ${sym} to swap`)}
         wrong={Boolean(wrong)}
-        onMax={() => setTyped(two(pot.largestWei, pot.token.decimals).replace('<0.01', '0'))}
+        onMax={() => setTyped(typedOf(pot.largestWei, pot.token.decimals, 2))}
         ready={ready}
         onNext={() => {
           setProblem(null);
@@ -287,7 +280,7 @@ export function SwapFlow({ onClose }: { onClose: () => void }) {
           />
         </Picks>
         {fitsIn && BigInt(fitsIn) > 0n ? (
-          <Press haptic="select" onPress={() => setTyped(two(BigInt(fitsIn), pot.token.decimals).replace('<0.01', '0'))} style={{ alignSelf: 'flex-start', paddingHorizontal: 16, height: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: p.surface }}>
+          <Press haptic="select" onPress={() => setTyped(typedOf(BigInt(fitsIn), pot.token.decimals, 2))} style={{ alignSelf: 'flex-start', paddingHorizontal: 16, height: 36, borderRadius: 18, justifyContent: 'center', backgroundColor: p.surface }}>
             <T size={13} weight="medium">
               {`Use ${two(BigInt(fitsIn), pot.token.decimals)} ${sym}`}
             </T>

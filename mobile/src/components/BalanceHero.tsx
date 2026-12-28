@@ -22,6 +22,7 @@ export function BalanceHero({
   height = HERO_H,
   instead,
   lit,
+  ways,
   onSeal,
 }: {
   title: string;
@@ -32,6 +33,8 @@ export function BalanceHero({
   instead?: ReactNode;
   /** The first and last line in ink, when the lines are a split and not a history. */
   lit?: readonly [number, number];
+  /** For prices: each line green where it rose (1) or red where it fell (-1). */
+  ways?: readonly number[];
   onSeal: (sealed: boolean) => void;
 }) {
   const { width: screen, fontScale } = useWindowDimensions();
@@ -68,7 +71,7 @@ export function BalanceHero({
             </Animated.View>
           )}
         </View>
-        <BalanceLines width={width} height={height} heights={heights} closed={closed} lit={lit} />
+        <BalanceLines width={width} height={height} heights={heights} closed={closed} lit={lit} ways={ways} />
       </Press>
     </View>
   );

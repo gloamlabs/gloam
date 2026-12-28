@@ -52,6 +52,7 @@ import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
+import { commas, two } from '@/data/amounts';
 import { MONEY_SEND_LIVE, MULTI_SEND } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { networkNamed } from '@/data/networks';
@@ -81,15 +82,6 @@ const COPY = {
   send: { title: 'Send', placeholder: '@name or address', slide: 'Slide to send', confirm: 'Confirm this payment', sending: 'Sending privately', done: 'Sent' },
   cashout: { title: 'Cash out', placeholder: 'Wallet address', slide: 'Slide to cash out', confirm: 'Confirm this cash out', sending: 'Sending', done: 'Sent' },
 };
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
-
 
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
@@ -984,7 +976,7 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
             ))}
             {parts ? (
               <>
-                <Fact label="Exact amount" value={`${formatUnits(parts.amountWei, parts.token.decimals)} ${sym}`} />
+                <Fact label="Exact amount" value={`${commas(formatUnits(parts.amountWei, parts.token.decimals))} ${sym}`} />
                 <Fact label="Sent in" value={`${parts.parts.length} parts`} />
                 <T size={13} tone="soft">
                   It comes from more than one balance, so it goes in parts. If it stops partway, you can finish it from Home.

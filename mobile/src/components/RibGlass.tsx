@@ -27,7 +27,7 @@ export function RibGlass({ width, height, shapes = [], size = 30, corner = 22, d
     closed.set(withDelay(delay, withTiming(1, { duration: CLOSE_MS, easing: Easing.linear })));
   }, [closed, delay]);
   const still = useMemo(
-    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 2.6, corner, night: night ? 1 : 0, v: GROUND, ink: rgb(p.bar), bar: rgb(p.bar), lit: [0, 0] }),
+    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 2.6, corner, night: night ? 1 : 0, v: GROUND, ink: rgb(p.bar), bar: rgb(p.bar), lit: [0, 0], way: GROUND, up: rgb(p.bar), down: rgb(p.bar) }),
     [width, height, corner, night, p.bar],
   );
   const uniforms = useDerivedValue(() => ({ ...still, q: closed.value }));

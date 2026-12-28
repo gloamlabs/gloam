@@ -12,7 +12,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { FreeInput } from '@/components/FreeInput';
@@ -27,6 +26,7 @@ import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import { Ribs } from '@/components/Wave';
+import { two } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { Avatar } from '@/flows/SendFlow';
 import { notConfirmed } from '@/money/landing';
@@ -39,14 +39,6 @@ import { font, usePalette } from '@/theme';
 
 type Step = 'pick' | 'checking' | 'review' | 'claiming' | 'checked' | 'unsure' | 'done';
 type Years = '1' | '2' | '5';
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
 
 export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: () => void }) {
   const p = usePalette();

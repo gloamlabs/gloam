@@ -19,7 +19,9 @@
  * Read only, apart from `forgetAccount`, which runs after Turnkey has deleted
  * the account. Nothing here signs a transaction or sends.
  */
-import { erc20Abi, formatUnits, type Hex } from 'viem';
+import { erc20Abi, type Hex } from 'viem';
+
+import { cut } from '@/data/amounts';
 
 import { bookKeys, bookSlot } from './accountBook';
 import { spendable, tokenOf, usdOf, pricesFor } from './balance';
@@ -74,11 +76,7 @@ const isNative = (t: MoneyToken) => t.address.toLowerCase() === NATIVE;
 /** Every token a network lists: its stablecoins, then the ones priced at market (gas coin included). */
 const tokensOf = (net: MoneyNetwork): MoneyToken[] => [...net.stables, ...net.priced];
 
-function shown(wei: bigint, decimals: number): string {
-  const [whole, frac = ''] = formatUnits(wei, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
+const shown = (wei: bigint, decimals: number) => cut(wei, decimals, 2);
 
 /**
  * Whether there is money left: the decision, from reads that already answered.

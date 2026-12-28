@@ -3,15 +3,15 @@ import { View } from 'react-native';
 
 import { Amount } from '@/components/Amount';
 import { Button } from '@/components/Button';
+import { Candles } from '@/components/Candles';
 import { Fact } from '@/components/Facts';
-import { PriceLines } from '@/components/PriceLines';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { WordTabs } from '@/components/WordTabs';
-import { LINES } from '@/data/balanceLine';
+import { coins } from '@/data/amounts';
 import { big, dollars, moved, movedBy, wayOf } from '@/data/prices';
 import { dayLabel, time } from '@/data/time';
-import { spread, type Market, type Span } from '@/money/coinMarkets';
+import type { Market, Span } from '@/money/coinMarkets';
 import { useChart } from '@/money/useMarkets';
 
 /** What is held of one coin, all of it and by network. */
@@ -24,11 +24,10 @@ const SPANS: readonly { value: Span; label: string; spoken: string; said: string
   { value: 'year', label: 'Year', spoken: 'Price over the last year', said: 'this year' },
 ];
 const HIDDEN = '••••';
-const TALL = 136;
+const TALL = 212;
 
+const dayMonth = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 const longDate = (at: number) => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-/** 0.5349, 12.05, 1,204: enough of a coin's own amount to know it by. */
-const amountOf = (n: number) => n.toLocaleString('en-US', { maximumSignificantDigits: n < 1000 ? 4 : 6 });
 
 /**
  * One coin: what it costs now and how it got there, what you hold of it, and what there is to
@@ -38,14 +37,16 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { 
   const [span, setSpan] = useState<Span>('week');
   const [at, setAt] = useState<number | null>(null);
   const chart = useChart(m, span);
-  const points = chart.state === 'ready' ? chart.points : null;
-  const under = points && at !== null ? spread(points, LINES)[at]! : null;
-  const price = under?.usd ?? m.usd;
-  const said = SPANS.find((s) => s.value === span)!.said;
+  const candles = chart.state === 'ready' ? chart.candles : null;
+  const under = candles && at !== null ? (candles[at] ?? null) : null;
+  const price = under?.close ?? m.usd;
+  const since = chart.state === 'ready' ? chart.since : null;
+  const said = since === null ? SPANS.find((s) => s.value === span)!.said : `since ${dayMonth(since - 1)}`;
   const change = chart.state === 'ready' ? chart.change : null;
   const line = change === null ? '' : wayOf(change) === 'soft' ? `About the same ${said}` : `${movedBy(m.usd, change)} (${moved(change)}) ${said}`;
-  // A year is a price a day, so only the closer looks have a time to give.
-  const moment = under ? (span === 'day' || span === 'week' ? `${dayLabel(under.at)}, ${time(under.at)}` : longDate(under.at)) : '';
+  // A month is a candle a day and a year a candle every few, so only the closer looks have a time to give. One that closes at midnight is the day before's.
+  const moment = under ? (span === 'day' || span === 'week' ? `${dayLabel(under.at)}, ${time(under.at)}` : longDate(under.at - 1)) : '';
+  const went = under ? under.close / under.open - 1 : null;
 
   const about: [string, string][] = [
     ...(m.high && m.low ? [['Today’s range', `${dollars(m.low)} to ${dollars(m.high)}`] as [string, string]] : []),
@@ -69,8 +70,8 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { 
         </View>
       }>
       <View style={{ paddingTop: 18 }}>
-        <T size={13} weight="medium" tone="soft">
-          {`One ${m.symbol} costs`}
+        <T size={13} weight="medium" tone="soft" numberOfLines={1} adjustsFontSizeToFit>
+          {under ? `Open ${dollars(under.open)}   High ${dollars(under.high)}   Low ${dollars(under.low)}` : `One ${m.symbol} costs`}
         </T>
         <View style={{ marginTop: 6, marginLeft: -2, minHeight: 52, justifyContent: 'center' }}>
           {price >= 1 ? (
@@ -81,11 +82,11 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { 
             </T>
           )}
         </View>
-        <T size={14} weight={under ? 'regular' : 'medium'} tone={under ? 'soft' : wayOf(change)} style={{ marginTop: 2 }}>
-          {under ? moment : line || (chart.state === 'reading' ? 'Reading prices' : m.week.length ? 'These prices can’t be read right now' : 'No past prices for this one')}
+        <T size={14} weight="medium" tone={wayOf(under ? went : change)} style={{ marginTop: 2 }}>
+          {under ? `${moved(went)}   ${moment}` : line || (chart.state === 'reading' ? 'Reading prices' : m.week.length ? 'These prices can’t be read right now' : 'No past prices for this one')}
         </T>
-        <View style={{ marginTop: 20 }}>
-          <PriceLines points={points} height={TALL} at={at} onAt={setAt} spoken={line ? `${m.name}, ${dollars(m.usd)}, ${line}` : `${m.name}, ${dollars(m.usd)}`} />
+        <View style={{ marginTop: 14 }}>
+          <Candles candles={candles} height={TALL} at={at} onAt={setAt} spoken={line ? `${m.name}, ${dollars(m.usd)}, ${line}` : `${m.name}, ${dollars(m.usd)}`} />
         </View>
         {m.week.length ? (
           <WordTabs
@@ -104,7 +105,7 @@ export function CoinPage({ m, held, sealed, onClose, onBack, onSend, onBuy }: { 
               Yours
             </T>
             <Fact first label="Worth" value={sealed ? HIDDEN : dollars(held.usd)} />
-            {held.units !== null ? <Fact label="You hold" value={sealed ? HIDDEN : `${amountOf(held.units)} ${m.symbol}`} /> : null}
+            {held.units !== null ? <Fact label="You hold" value={sealed ? HIDDEN : `${coins(held.units)} ${m.symbol}`} /> : null}
             {held.on.length === 1 ? (
               <Fact label="Kept on" value={held.on[0]!.network} />
             ) : (

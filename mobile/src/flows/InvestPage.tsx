@@ -11,9 +11,10 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { LINES, NO_LINES } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
+import { coins } from '@/data/amounts';
 import { dollars, moved, wayOf } from '@/data/prices';
 import { CoinPage, type HeldCoin } from '@/flows/CoinPage';
-import { heldWeek, weekLines, wentBy, type Market } from '@/money/coinMarkets';
+import { heldWeek, ways, weekLines, wentBy, type Market } from '@/money/coinMarkets';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useMarkets } from '@/money/useMarkets';
@@ -63,7 +64,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
   // With nothing held the lines are the first coin's, so the page says something on the first day too.
   const one = held.length ? undefined : markets?.[0];
   const week = one ? one.week : heldWeek(held, markets ?? []);
-  const went = wentBy(week);
+  const went = wentBy(week, one ? one.usd : total);
   const heights = week && week.length > 1 ? weekLines(week, LINES, hero - 100) : [...NO_LINES];
   const buying = market(picked) ?? market(held[0]?.symbol ?? null) ?? markets?.[0];
   const look = (symbol: string) => {
@@ -139,7 +140,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
         <View style={{ paddingTop: 26 }}>
           <TypedAmount value={typed} shakeKey={shake} left />
           <T size={14} tone="soft" style={{ marginTop: 4 }}>
-            {`About ${gets > 0 ? gets.toPrecision(4) : '0'} ${buying.symbol}`}
+            {`About ${coins(gets)} ${buying.symbol}`}
           </T>
           <View style={{ marginTop: 22 }}>
             <CoinLine m={buying} onPress={() => setStep('which')} />
@@ -181,6 +182,7 @@ export function InvestPage({ sealed, onSeal, onClose, onBuy, onSend, network, bu
           sealed={sealed && !one}
           height={hero}
           heights={heights}
+          ways={week && week.length > 1 ? ways(week, LINES) : undefined}
           onSeal={onSeal}
         />
         <T size={13} tone="soft" style={{ marginTop: 12 }}>

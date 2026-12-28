@@ -15,6 +15,7 @@ export const HERO_H = 184;
 const STANDS_IN = '$0,000.00';
 
 const TODAY = [LINES - 1, LINES - 1] as const;
+const PLAIN: readonly number[] = NO_LINES.map(() => 0);
 
 const effect = Skia.RuntimeEffect.Make(RIBS);
 
@@ -32,7 +33,7 @@ const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 
  * hidden. `closed` runs 0 (lines) to 1 (glass) and is the caller's, so the number under
  * it can leave in step. Decoration to a screen reader: the balance is said by its button.
  */
-export function BalanceLines({ width, height = HERO_H, heights, closed, lit = TODAY, figures = true }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; /** The first and last line drawn in ink. Today's alone unless the lines are a split. */ lit?: readonly [number, number]; /** Whether an amount is seen behind the glass. Not when none is under it. */ figures?: boolean }) {
+export function BalanceLines({ width, height = HERO_H, heights, closed, lit = TODAY, ways = PLAIN, figures = true }: { width: number; height?: number; heights: readonly number[]; closed: SharedValue<number>; /** The first and last line drawn in ink. Today's alone unless the lines are a split. */ lit?: readonly [number, number]; /** Each line green where it rose (1), red where it fell (-1), or as `lit` has it (0). */ ways?: readonly number[]; /** Whether an amount is seen behind the glass. Not when none is under it. */ figures?: boolean }) {
   const p = usePalette();
   const night = useTheme().scheme === 'dark';
   const face = useFont(fontFiles[font.medium], 44);
@@ -62,8 +63,8 @@ export function BalanceLines({ width, height = HERO_H, heights, closed, lit = TO
   }, [a, b, first, final]);
 
   const still = useMemo(
-    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 2.6, corner: 28, night: night ? 1 : 0, ink: rgb(p.ink), bar: rgb(p.bar) }),
-    [width, height, night, p.ink, p.bar],
+    () => ({ size: [width, height], px: 1 / PixelRatio.get(), spread: 2.6, corner: 28, night: night ? 1 : 0, ink: rgb(p.ink), bar: rgb(p.bar), way: [...ways], up: rgb(p.up), down: rgb(p.danger) }),
+    [width, height, night, p.ink, p.bar, p.up, p.danger, ways],
   );
   const uniforms = useDerivedValue(() => {
     const a = from.value;

@@ -2,7 +2,10 @@
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { chartFrom, chartOf, FRESH_MS, lastMarkets, markets, weekPoints, type Chart, type Market, type Point, type Span } from './coinMarkets';
+import { candlesOf, chartFrom, FRESH_MS, KEEP, lastMarkets, markets, weekCandles, type Candle, type Chart, type Market, type Span } from './coinMarkets';
+
+/** A chart that couldn't be read is asked for again after this. */
+const AGAIN_MS = 20_000;
 
 /** Null while the first read is out; an empty list when prices can't be read. Read again every minute with the app in front, and on coming back to it. */
 export function useMarkets(): Market[] | null {
@@ -24,21 +27,33 @@ export function useMarkets(): Market[] | null {
   return list;
 }
 
-/** One coin's prices over a span. The week needs no read of its own; the others are read when somebody picks them. */
+/**
+ * One coin's candles over a span, read while somebody looks at them and again as they age.
+ * A week shows at once from the prices the list came with. What can't be read is tried again
+ * every so often, since the page is still open.
+ */
 export function useChart(m: Market, span: Span): Chart {
-  const [got, setGot] = useState<{ id: string; span: Span; points: Point[] } | null>(null);
+  const [got, setGot] = useState<{ id: string; span: Span; candles: Candle[] } | null>(null);
   const known = m.week.length > 1;
   const id = m.id;
   useEffect(() => {
-    if (span === 'week' || !known) return;
+    if (!known) return;
     let live = true;
-    void chartOf(id, span).then((points) => live && setGot({ id, span, points }));
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      void candlesOf(id, span).then((candles) => {
+        if (!live) return;
+        setGot({ id, span, candles });
+        t = setTimeout(read, candles.length ? KEEP[span] + 1_000 : AGAIN_MS);
+      });
+    read();
     return () => {
       live = false;
+      clearTimeout(t);
     };
   }, [id, span, known]);
   if (!known) return { state: 'none' };
-  if (span === 'week') return chartFrom(m, span, weekPoints(m));
-  if (got?.id !== id || got.span !== span) return { state: 'reading' };
-  return chartFrom(m, span, got.points);
+  const mine = got?.id === id && got.span === span ? got.candles : null;
+  if (span === 'week') return chartFrom(m, span, mine?.length ? mine : weekCandles(m));
+  return mine ? chartFrom(m, span, mine) : { state: 'reading' };
 }

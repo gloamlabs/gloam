@@ -15,7 +15,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { formatUnits } from 'viem';
 
 import { Button } from '@/components/Button';
 import { ClaimHead } from '@/components/ClaimHead';
@@ -32,6 +31,7 @@ import { T } from '@/components/T';
 import { CheckedNotSent, NotConfirmed } from '@/components/NotConfirmed';
 import { Tray } from '@/components/Tray';
 import type { ClaimShown } from '@/data/claimCopy';
+import { two } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { claimLinkIn } from '@/money/chains/claimLinks';
@@ -53,14 +53,6 @@ const FRESH_MS = 45_000;
 const stamp = () => Date.now();
 const stale = (at: number) => Date.now() - at > FRESH_MS;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** A token amount, two decimals, cut down; dust shows as <0.01. */
-function two(v: bigint, decimals: number): string {
-  if (v > 0n && v * 100n < 10n ** BigInt(decimals)) return '<0.01';
-  const [whole, frac = ''] = formatUnits(v, decimals).split('.');
-  const cut = frac.slice(0, 2).replace(/0+$/, '');
-  return cut ? `${whole}.${cut}` : whole;
-}
 
 const NOT_OPEN = "Claiming needs your private balance, and it isn't open on this phone yet.";
 

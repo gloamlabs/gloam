@@ -1,13 +1,14 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { formatUnits } from 'viem';
 
 import { Icon } from '@/components/Icon';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
-import { usePalette } from '@/theme';
+import { commas } from '@/data/amounts';
+import { MARGIN, usePalette } from '@/theme';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<'];
 
@@ -69,11 +70,17 @@ export function TypedAmount({ value, shakeKey, prefix = '$', left }: { value: st
     x.set(withSequence(withTiming(-8, { duration: 50 }), withTiming(8, { duration: 50 }), withTiming(-5, { duration: 50 }), withTiming(0, { duration: 50 })));
   }, [shakeKey, x]);
   const anim = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const size = left ? (value.length > 9 ? 40 : value.length > 7 ? 48 : 56) : value.length > 7 ? 40 : 44;
+  const { width, fontScale } = useWindowDimensions();
+  const text = commas(value || '0');
+  // Aeonik Medium: a figure is a little over half its size wide, a comma or the point about a quarter. It shrinks only once it would not fit.
+  const wide = [...`${prefix}${text}`].reduce((w, c) => w + (c === ',' || c === '.' ? 0.26 : 0.6), 0);
+  const size = Math.min(left ? 56 : 44, Math.floor((width - MARGIN * 2) / (wide * Math.min(fontScale, 1.15))));
+  // A figure keeps its place among the figures and a comma among the commas, so only the new one moves.
+  const parts = [...text].map((c, i) => ({ c, key: c === ',' ? `,${text.slice(i).split(',').length}` : `${c}${text.slice(0, i).replaceAll(',', '').length}` }));
   return (
     <Animated.View
       accessible
-      accessibilityLabel={`Amount, ${prefix}${value || '0'}`}
+      accessibilityLabel={`Amount, ${prefix}${text}`}
       accessibilityLiveRegion="polite"
       style={[{ flexDirection: 'row', alignItems: 'baseline', justifyContent: left ? 'flex-start' : 'center', height: left ? 68 : 62, marginLeft: left ? -2 : 0 }, anim]}>
       {prefix ? (
@@ -81,8 +88,8 @@ export function TypedAmount({ value, shakeKey, prefix = '$', left }: { value: st
           {prefix}
         </T>
       ) : null}
-      {value.split('').map((c, i) => (
-        <Animated.View key={`${i}-${c}`} entering={FadeInDown.duration(160)}>
+      {parts.map(({ c, key }) => (
+        <Animated.View key={key} entering={FadeInDown.duration(160)}>
           <T size={size} weight="medium" tone={left && value === '0' ? 'faint' : 'text'} tight tnum={false}>
             {c}
           </T>

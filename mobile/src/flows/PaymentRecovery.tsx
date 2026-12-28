@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { formatUnits } from 'viem';
+import { commas } from '@/data/amounts';
 import { Button } from '@/components/Button';
 import { SlideToConfirm } from '@/components/Slide';
 import { T } from '@/components/T';
@@ -53,9 +54,9 @@ export function PaymentRecovery({ runs, reload, onClose, onNew, initialProblem }
       {message ? <T size={14} announce>{message}</T> : null}
       {problem ? <T size={14} tone="danger" announce>{problem}</T> : null}
       {runs.map(r => {
-        const total = formatUnits(BigInt(r.totalWei), r.decimals);
-        const paid = formatUnits(BigInt(r.paidWei), r.decimals);
-        const left = formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals);
+        const total = commas(formatUnits(BigInt(r.totalWei), r.decimals));
+        const paid = commas(formatUnits(BigInt(r.paidWei), r.decimals));
+        const left = commas(formatUnits(BigInt(r.totalWei) - BigInt(r.paidWei), r.decimals));
         const onlyNotes = r.landed === r.count || r.stopped;
         const line = r.conflict
           ? 'Part of this money was spent somewhere else, so the rest can’t go as planned.'
