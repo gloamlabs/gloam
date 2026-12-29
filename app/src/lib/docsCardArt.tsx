@@ -254,36 +254,6 @@ export function CompareArt() {
   );
 }
 
-/** Prices and data: a price line. */
-export function ChartArt() {
-  const pts: [number, number][] = [
-    [0, 118], [26, 104], [52, 112], [78, 86], [104, 94], [130, 70], [156, 78],
-    [182, 56], [208, 66], [234, 44], [260, 52], [286, 30], [312, 38],
-  ];
-  const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x + 4} ${y}`).join(" ");
-  const [lx, ly] = pts[pts.length - 1];
-  return (
-    <svg width={324} height={170} viewBox="0 0 324 170">
-      <path d="M4 150 H320" stroke={C.line} strokeWidth={1.5} strokeDasharray="4 7" />
-      <path d="M4 95 H320" stroke={C.raised} strokeWidth={1.5} strokeDasharray="4 7" />
-      <path d={d} fill="none" stroke={C.paper} strokeWidth={3} strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={lx + 4} cy={ly} r={7} fill={C.ink} stroke={C.paper} strokeWidth={3} />
-    </svg>
-  );
-}
-
-/** How shield works: a closed padlock. */
-export function LockArt() {
-  return (
-    <svg width={170} height={210} viewBox="0 0 170 210">
-      <path d="M40 92 V64 a45 45 0 0 1 90 0 V92" fill="none" stroke={C.paper} strokeWidth={10} strokeLinecap="round" />
-      <rect x={14} y={88} width={142} height={110} rx={26} fill={C.tintSoft} stroke={C.tintLine} strokeWidth={3} />
-      <circle cx={85} cy={134} r={13} fill={C.tint} />
-      <rect x={80} y={138} width={10} height={30} rx={5} fill={C.tint} />
-    </svg>
-  );
-}
-
 /** Partner API: a key and a masked API key. */
 export function KeyArt() {
   return (
@@ -498,68 +468,6 @@ export function SwapArt() {
   );
 }
 
-/** What ships when: live, next, later. */
-export function TimelineArt() {
-  const stop = (label: string, state: "live" | "next" | "later") => (
-    <div style={{ ...col, alignItems: "center", gap: 16, width: 90 }}>
-      <div
-        style={{
-          display: "flex",
-          width: 26,
-          height: 26,
-          borderRadius: 13,
-          background: state === "live" ? C.tint : C.ink,
-          border: state === "live" ? "none" : `2.5px solid ${state === "next" ? C.paper : C.line}`,
-        }}
-      />
-      <Text size={22} color={state === "later" ? C.faint : state === "live" ? C.tint : C.paper}>{label}</Text>
-    </div>
-  );
-  return (
-    <div style={{ position: "relative", display: "flex", width: 320, height: 80 }}>
-      <div style={{ position: "absolute", left: 45, top: 12, width: 115, height: 2, background: C.mute, display: "flex" }} />
-      <div style={{ position: "absolute", left: 160, top: 12, width: 115, height: 2, background: C.line, display: "flex" }} />
-      <div style={{ position: "absolute", left: 0, top: 0, ...row, alignItems: "flex-start", gap: 25 }}>
-        {stop("Live", "live")}
-        {stop("Next", "next")}
-        {stop("Later", "later")}
-      </div>
-    </div>
-  );
-}
-
-/** Production gate: the checklist, with the multisig owner still open. */
-export function ChecklistArt() {
-  const items: [string, boolean][] = [
-    ["Final keys", true],
-    ["Deposit limits", true],
-    ["Internal review", true],
-    ["Multisig owner", false],
-  ];
-  return (
-    <div style={{ ...col, gap: 18, width: 290 }}>
-      {items.map(([label, done]) => (
-        <div key={label} style={{ ...row, gap: 16 }}>
-          <div
-            style={{
-              ...row,
-              justifyContent: "center",
-              width: 32,
-              height: 32,
-              borderRadius: 9,
-              border: `2px solid ${done ? C.paper : C.line}`,
-              background: done ? C.paper : C.ink,
-            }}
-          >
-            {done ? <Check size={20} color={C.ink} width={2.6} /> : null}
-          </div>
-          <Text size={24} color={done ? C.paper : C.faint}>{label}</Text>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 /** Proofs: a seal with a check. */
 export function SealArt() {
   const n = 16;
@@ -624,33 +532,6 @@ export function CodeArt() {
       <Text size={22} color={C.mute} style={nowrap}>npm i</Text>
       <Text size={22} style={nowrap}>@gloamtrade/sdk</Text>
       <div style={{ display: "flex", flexShrink: 0, width: 11, height: 26, borderRadius: 2, background: C.tint }} />
-    </div>
-  );
-}
-
-/** Selective disclosure: one note, amount and asset shown, the rest kept back. */
-export function RevealArt() {
-  const field = (label: string, value: ReactNode) => (
-    <div style={{ ...row, justifyContent: "space-between", height: 50 }}>
-      <Text size={22} color={C.faint}>{label}</Text>
-      {value}
-    </div>
-  );
-  return (
-    <div
-      style={{
-        ...col,
-        width: 300,
-        padding: "12px 24px",
-        borderRadius: 20,
-        border: `1.5px solid ${C.line}`,
-        background: C.surface,
-      }}
-    >
-      {field("Amount", <Text size={24}>250</Text>)}
-      {field("Asset", <Text size={24}>USDG</Text>)}
-      {field("Owner", <Bar w={96} h={14} color={C.tintSoft} />)}
-      {field("History", <Bar w={120} h={14} color={C.tintSoft} />)}
     </div>
   );
 }
@@ -800,45 +681,6 @@ export function GuardArt() {
           Paid, amount hidden
         </Text>
       </div>
-    </div>
-  );
-}
-
-/** Virtuals agents: the Gloam worker's functions, the private payment one in green. */
-export function WorkerArt() {
-  const names = ["gloam_private_balance", "gloam_add_privately", "gloam_pay_privately", "gloam_prove_funds"];
-  return (
-    <div
-      style={{
-        ...col,
-        gap: 4,
-        width: 330,
-        padding: "14px 10px",
-        borderRadius: 20,
-        border: `1.5px solid ${C.line}`,
-        background: C.surface,
-      }}
-    >
-      {names.map((n) => {
-        const on = n === "gloam_pay_privately";
-        return (
-          <div
-            key={n}
-            style={{
-              ...row,
-              justifyContent: "space-between",
-              height: 50,
-              padding: "0 14px",
-              borderRadius: 12,
-              border: `1.5px solid ${on ? C.tintLine : "transparent"}`,
-              background: on ? C.tintSoft : "transparent",
-            }}
-          >
-            <Text size={20} color={on ? C.tint : C.mute} style={{ whiteSpace: "nowrap" }}>{n}</Text>
-            {on && <Hidden n={3} d={7} gap={5} />}
-          </div>
-        );
-      })}
     </div>
   );
 }

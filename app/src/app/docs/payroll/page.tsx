@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
-import { FlowDiagram } from "@/components/docs/FlowDiagram";
-import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { NAMES_PQ_ADDRESS } from "@/lib/gloamNames";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import { liveMainnetNames } from "@/lib/mainnet";
@@ -16,103 +14,55 @@ import { STARKNET_DOCS_NAME } from "../starknet/starknetDocs";
 export const metadata: Metadata = {
   title: "Private payroll",
   description:
-    `Pay a whole team privately on ${liveMainnetNames()}: upload a list, pay everyone at once, and nobody sees who got what. Includes the Gloam relay, which keeps your wallet off the record.`,
+    `Pay a whole team privately on ${liveMainnetNames()}: upload a list, pay everyone at once, and nobody sees who got what. List format, imports, schedules and records for your books.`,
 };
 
 export default function DocsPayrollPage() {
   return (
     <DocsLayout
       title="Private payroll"
-      lede="Upload a list, pay everyone at once, and nobody sees who got what. Not even your wallet shows up, because Gloam sends each payment for you."
+      lede="Pay a whole team from one list, and nobody sees who got what. For anyone who pays people in stablecoins."
       glance={[
-        { label: "Networks", value: liveMainnetNames() },
-        { label: "Pay in", value: "USDG, USDC.e and other stablecoins" },
         { label: "People per run", value: "Up to 200" },
-        { label: "Status", value: "Live on mainnet and testnet" },
+        { label: "Time", value: "About 8 seconds each" },
+        { label: "Fee", value: "Free" },
+        { label: "The public sees", value: "No names, no amounts" },
       ]}
       quickLinks={[
         { href: "/app/payroll", label: "Open payroll" },
         { href: "#csv", label: "List format" },
         { href: "#import", label: "Import a pay run" },
+        { href: "#schedules", label: "Schedules" },
         { href: "#books", label: "For your books" },
-        { href: "#relay", label: "The Gloam relay" },
-        { href: "#headless", label: "Run from a script" },
       ]}
     >
-      <h2>Why payroll needs privacy</h2>
-      <p>
-        On a public chain, payday is public. Anyone with an explorer can see
-        what each person on your team earns, who your contractors are, and how
-        much you spend each month. Your team can see each other&apos;s pay too.
-        Gloam payroll pays everyone from your private balance, so the chain
-        shows private transfers with no names and no amounts.
-      </p>
-
-      <FlowDiagram
-        title="A payroll run"
-        steps={[
-          {
-            n: "1",
-            title: "Add your team",
-            body: "Upload a CSV: name, Gloam address or @name, amount. No address means that person gets a claim link.",
-          },
-          {
-            n: "2",
-            title: "Check who sees what",
-            body: "Flip the list to The public sees: every row becomes a private transfer with no name and no amount.",
-          },
-          {
-            n: "3",
-            title: "Pay everyone",
-            body: "Gloam pays each person in turn from your private balance and shows each one as it lands.",
-          },
-          {
-            n: "4",
-            title: "Share and keep records",
-            body: "Download your results. Send claim links to the people who need them.",
-          },
-        ]}
-      />
-
-      <h2>Run your first payroll</h2>
+      <h2 id="run">Run a payroll</h2>
       <ol>
         <li>
-          <strong>Fund your wallet.</strong> On mainnet, hold USDG on Robinhood
-          Chain, or USDC.e, pathUSD, USDT0 or OUSD on Tempo.
+          <strong>Add the money.</strong> In{" "}
+          <AppLink href="/app/vault?tab=shield">Add</AppLink>, move the total into your private
+          balance. If the vault&apos;s <Link href="/docs/chain#limits">deposit limit</Link> is
+          lower than the run, add it in several deposits. Payments have no limit.
           {/* the testnets only while people see them (lib/showTestnets) */}
           {SHOW_TESTNETS && (
             <>
-              {" "}To practice first on testnet, claim test USDG from the{" "}
-              <a href="https://faucet.paxos.com/" target="_blank" rel="noreferrer">
-                Paxos faucet
-              </a>{" "}
-              on Robinhood Chain, or use the faucet button in the app for PathUSD on
-              Tempo. See <Link href="/docs/testnet">practice on testnet</Link>.
+              {" "}To practice first, use <Link href="/docs/testnet">the testnets</Link>.
             </>
           )}
         </li>
         <li>
-          <strong>Add it privately.</strong> In{" "}
-          <AppLink href="/app/vault?tab=shield">Vault, Shield</AppLink>, move the
-          total you want to pay into your private balance. On testnet, one
-          deposit that covers the whole run is simplest. On mainnet, the app
-          shows each asset&apos;s deposit limit before you sign; where a limit
-          is lower than the run, fund it with several deposits. Payments
-          themselves are never limited.
+          <strong>Upload your list</strong> in <AppLink href="/app/payroll">Payroll</AppLink>{" "}
+          and pick the currency. Lines with problems are flagged and skipped until you fix
+          them.
         </li>
         <li>
-          <strong>Upload your list.</strong> In{" "}
-          <AppLink href="/app/payroll">Payroll</AppLink>, pick the currency and drop
-          in your CSV. Lines with problems are flagged and skipped until you
-          fix them.
+          <strong>Press Pay</strong> and keep the tab open. Keep{" "}
+          <Link href="/docs/private-pay#relay">Hide my wallet</Link> on so Gloam sends each
+          payment and your wallet stays out of it.
         </li>
         <li>
-          <strong>Keep Hide my wallet on</strong> and press Pay. Keep the tab
-          open while it runs, about 8 seconds per person.
-        </li>
-        <li>
-          <strong>Download the results.</strong> They include each claim link
-          and a record of every payment for your books.
+          <strong>Download the results.</strong> They hold each claim link and a record of
+          every payment.
         </li>
       </ol>
 
@@ -126,247 +76,150 @@ Robin,gloamr2.3mPz...c4Ta,4200`}</code>
       </pre>
       <ul>
         <li>
-          <strong>Gloam address</strong> (starts with <code>gloamr2.</code>,{" "}
-          <code>gloamr3.</code> or <code>gloamr1.</code>):
-          they are paid directly, and the payment lands in their private
-          balance on its own the next time their app is open. A short{" "}
-          <code>gloamr3.</code> address is read from Base before the run
-          starts, and one that does not check out stops the run before
-          anything is sent.
+          <strong>A Gloam address</strong> (<code>gloamr2.</code>, <code>gloamr3.</code> or{" "}
+          <code>gloamr1.</code>) is paid directly. The money lands the next time their app is
+          open. A short <code>gloamr3.</code> address that doesn&apos;t check out stops the
+          run before anything is sent.
         </li>
         <li>
-          <strong>Gloam name</strong> (like <code>@ada</code>): looked up when
-          you load the list, then paid like their Gloam address. Each row shows
-          the address the name points to, and a name nobody holds is flagged
-          before anything is sent.
+          <strong>A Gloam name</strong>, like <code>@ada</code>, is looked up when you load
+          the list. Each row shows the address it points to, and a name nobody holds is
+          flagged.
           {NAMES_PQ_ADDRESS ? (
             <>
-              {" "}Once its holder adds their post-quantum key to the name,
-              it pays their <code>gloamr2.</code> address, so the payment is
-              sealed twice.
+              {" "}Once its holder adds their post-quantum key to the name, it pays their{" "}
+              <code>gloamr2.</code> address.
             </>
           ) : null}
         </li>
         <li>
-          <strong>Blank</strong>: they get a claim link after the run. Anyone
-          with the link can claim it, so send each link only to its person.
-          Claiming secures it straight away: the money moves into a balance only
-          they hold, so the link is worth nothing after that, to anyone.
+          <strong>Blank</strong> means a claim link. Anyone with the link can claim it, so
+          send each one only to its person. Once claimed, the link is worth nothing.
         </li>
         <li>
-          <strong>A public 0x address</strong> is rejected on purpose: paying
-          it would show the amount on the explorer.
+          <strong>A 0x address is rejected.</strong> Paying it would show the amount on the
+          explorer.
         </li>
         <li>Amounts are in the currency you pick, up to 6 decimals for stablecoins.</li>
       </ul>
 
       <h2 id="import">Import a pay run</h2>
       <p>
-        Already run payroll in Deel, Gusto, Rippling, Remote or Request Finance?
-        In <AppLink href="/app/payroll">Payroll</AppLink>, press Import from…,
-        pick the provider, then the CSV it exports.
+        Press Import from… and pick Deel, Gusto, Rippling, Remote or Request Finance, then the
+        CSV it exports. The file is read in your browser and never uploaded.
+      </p>
+      <ul>
+        <li>The amount is net pay, never gross.</li>
+        <li>
+          Addresses come from your saved contacts and past runs, by exact name. Anyone without
+          one gets a claim link. You can change this before the list is used.
+        </li>
+        <li>
+          Currency is never converted. Dollar rows are paid in the dollar stablecoin you pick,
+          euro rows in EURC. Other currencies, totals rows, rows with no net pay and, from
+          Request Finance, invoices already paid are left out, each with the reason.
+        </li>
+      </ul>
+
+      <h2 id="schedules">Schedules</h2>
+      <p>
+        Save a pay list as a schedule: monthly, every two weeks, weekly, or once on a date.
+        When payday comes, Payroll shows a reminder with Run now.
       </p>
       <ul>
         <li>
-          <strong>Net pay is the amount</strong>, never gross. The name comes
-          from the name columns.
+          <strong>It doesn&apos;t pay on its own.</strong> Gloam never holds your keys, so no
+          server can pay for you.
         </li>
         <li>
-          <strong>Addresses</strong> come from your saved contacts and past runs,
-          by exact name. Anyone without one gets a claim link. You can add or
-          change an address, or leave someone out, before the list is used.
+          <strong>Set a cap per run.</strong> If the list grows past it, Pay stays off and
+          says why.
         </li>
         <li>
-          <strong>Currency is never converted.</strong> Rows in US dollars are
-          paid in the dollar stablecoin you pick, rows in euros in EURC. Rows in
-          any other currency are left out, and the import says so.
-        </li>
-        <li>
-          <strong>Totals rows</strong>, rows with no net pay and, from Request
-          Finance, invoices already paid are left out, each with the reason.
-        </li>
-        <li>
-          <strong>The file stays in your browser.</strong> It is read there and
-          never uploaded.
+          Pause, edit or delete a schedule at any time. A missed payday stays visible until
+          you run it.
         </li>
       </ul>
 
       <h2 id="books">For your books</h2>
       <p>
-        Once a run is paid, press For your books on it. You get a journal entry
-        for QuickBooks Online or Xero: debit your payroll expense account,
-        credit the account that holds the stablecoin. Download it, then import
-        it there (QuickBooks: import journal entries; Xero: import a manual
-        journal).
+        On a paid run, press For your books for a journal entry you can import into QuickBooks
+        Online or Xero. It debits your payroll expense account and credits the account that
+        holds the stablecoin.
       </p>
       <ul>
         <li>
-          <strong>One total by default.</strong> One line per person is a
-          choice, and puts each name and net pay in your books.
+          It is one total by default. One line per person is a choice, and puts each name and
+          net pay in your books. Gloam addresses, claim links and transactions never go in.
         </li>
         <li>
-          <strong>Your record.</strong> The entry is your own record of what you
-          paid. QuickBooks or Xero, and anyone with access to your books, sees
-          what is in it. Gloam addresses, claim links and transactions never go
-          in.
-        </li>
-        <li>
-          <strong>Never converted.</strong> A run paid in a dollar stablecoin
-          goes in as USD, one paid in EURC as EUR. Add an account for the
-          stablecoin once: in QuickBooks as an other current asset, in Xero as a
-          current asset (Xero takes no manual journal to a bank account).
-        </li>
-        <li>
-          <strong>Made in your browser.</strong> The file is built from the run
-          your browser already holds.
-        </li>
-      </ul>
-
-      <h2>Who sees what</h2>
-      <ul>
-        <li>
-          <strong>The public</strong> sees private transfers, sent by Gloam.
-          No names, no amounts, and no link to your wallet.
-        </li>
-        <li>
-          <strong>Each person</strong> sees only their own pay.
-        </li>
-        <li>
-          <strong>You</strong> keep the full record in your results file.
+          Dollar stablecoins go in as USD and EURC as EUR. Add an account for the stablecoin
+          once: an other current asset in QuickBooks, a current asset in Xero.
         </li>
       </ul>
       <p>
-        What is still public: the amount you add to your private balance at the
-        start, and any amount a person later cashes out to a public wallet.
-        Paying out of a balance you built up over time hides your payroll total
-        too. More detail in <Link href="/docs/privacy-model">What stays private</Link>.
+        To show an accountant what a run paid without showing each pay, make a{" "}
+        <Link href="/docs/proofs#payroll-total">payroll total proof</Link>.
+      </p>
+
+      <h2 id="who-sees">Who sees what</h2>
+      <p>
+        The public sees private transfers sent by Gloam, with no names and no amounts. Each
+        person sees only their own pay. You keep the full record.
+      </p>
+      <p>
+        Two things are still public: what you add to your private balance, and what a person
+        later cashes out to a public wallet. Paying from a balance you built up over time
+        hides your payroll total too.
       </p>
       {STARKNET_ENABLED && (
         <p>
-          <strong>On {STARKNET_DOCS_NAME}</strong> payroll pays up to{" "}
-          {PAYROLL_PROOF_MAX} people in one proof, with Gloam&apos;s fee once per
-          proof. A person with no private account on Starknet gets a claim link.
-          The first payment to someone shows their private account, and a proof
-          with several first payments shows those accounts together. Payments
-          over channels already open show nobody and no amount. See{" "}
+          <strong>On {STARKNET_DOCS_NAME}</strong> payroll pays up to {PAYROLL_PROOF_MAX}{" "}
+          people in one proof, with Gloam&apos;s fee once per proof. The first payment to
+          someone shows their private account, and a proof with several first payments shows
+          those accounts together. See{" "}
           <Link href="/docs/starknet#payroll">{STARKNET_DOCS_NAME}</Link>.
         </p>
       )}
       {STELLAR_LIVE && (
         <p>
           <strong>On Stellar</strong> payroll pays up to {STELLAR_TEAM_MAX} people in one transaction: all of them are
-          paid or none is. It is free, and it shows about how many people it paid, never who or how much. Each person
-          accepts their pay in the app, and until then you could take it back. See{" "}
+          paid or none is. It shows about how many people it paid, never who or how much. See{" "}
           <Link href="/docs/stellar#payroll">Stellar</Link>.
         </p>
       )}
 
-      <h2 id="schedules">Scheduled payroll</h2>
-      <p>
-        Pay the same team every month without rebuilding the list. Save a pay
-        list as a schedule, from New schedule, Save as a schedule under the Pay
-        button, or Repeat this run on a finished run.
-      </p>
+      <h2 id="problems">If something goes wrong</h2>
       <ul>
         <li>
-          <strong>When:</strong> monthly on a day you pick, every two weeks,
-          weekly on a weekday, or one time on a date. Add an end date if the
-          schedule should stop.
+          <strong>Closed the tab mid-run?</strong> Open Payroll and press Resume. Gloam checks
+          the chain for the payment that was in flight, so nobody is paid twice.
         </li>
         <li>
-          <strong>Cap per run:</strong> the most one run may pay out. If the list
-          grows past it, Pay stays off and says why, so a typo cannot send ten
-          times the payroll.
+          <strong>Not enough private balance?</strong> The run pauses. Add money, then resume.
         </li>
         <li>
-          <strong>Payroll due:</strong> when payday comes, the Payroll page shows
-          a reminder with Run now. It loads the list into the normal run, with
-          the same progress, resume and receipt.
-        </li>
-        <li>
-          <strong>Pause, edit or delete</strong> a schedule at any time. Each
-          payday is run once, oldest first, so a missed month stays visible.
-        </li>
-      </ul>
-      <p>
-        <strong>Why it does not pay on its own.</strong> Gloam never holds your
-        keys, so no server can pay for you. The schedule reminds you and runs in
-        one click, from your browser. Schedules are stored encrypted in this
-        browser, like your runs.
-      </p>
-
-      <h2>If something goes wrong</h2>
-      <ul>
-        <li>
-          <strong>Closed the tab mid-run?</strong> Open Payroll again and press
-          Resume. Before continuing, Gloam checks the chain for the payment that
-          was in flight, so nobody is paid twice and no money is lost.
-        </li>
-        <li>
-          <strong>Not enough private balance?</strong> The run pauses with an
-          Add money privately button. Top up, then resume.
-        </li>
-        <li>
-          <strong>Your runs and claim links</strong> are stored encrypted in
-          this browser, like your private balance. Back up from Settings before
-          clearing browser data.
+          <strong>Clearing your browser?</strong> Runs, schedules and claim links are stored
+          encrypted in this browser only. Back up from Settings first.
         </li>
       </ul>
 
-      <h2 id="relay">The Gloam relay</h2>
-      <p>
-        Normally the wallet that sends a transaction is public. With Hide my
-        wallet on, Gloam submits your private sends, cash outs and payment
-        notices from its own account, so your wallet never appears next to
-        them. It is on by default in Payroll and in Vault. Private payments are
-        free; on mainnet a cash out costs {CASH_OUT_FEE_PERCENT}, kept by the vault.
-      </p>
-      <p>
-        <strong>The relay cannot take or redirect money.</strong> Each payment
-        is authorized by a proof made in your browser, and for a cash out the
-        destination address is locked inside that proof. The relay checks the
-        payment against the vault before sending it, then either submits it
-        exactly as you made it or refuses. If the relay is ever offline, the app
-        falls back to sending from your wallet and tells you first.
-      </p>
-
-      <h3>For developers</h3>
-      <p>
-        Apps and agents can use the same relay through the SDK (from{" "}
-        <code>@gloamtrade/sdk</code> 0.0.5):
+      <h2 id="headless">Run payroll from a script</h2>
+      <p id="relay">
+        With the SDK, build each payment and send it through the Gloam relay, so your wallet
+        stays off the record:
       </p>
       <pre>
         <code>{`import { relayIntent } from "@gloamtrade/sdk";
 
 // payment = await buildGloamPayment({ ... })
-const hash = await relayIntent(payment.intent); // your wallet stays off the record`}</code>
+const hash = await relayIntent(payment.intent);`}</code>
       </pre>
       <p>
-        The MCP server settles agent payments through the relay with{" "}
-        <code>GLOAM_USE_RELAY=1</code>. See <Link href="/docs/agents">Agents</Link>.
-      </p>
-
-      <h3 id="headless">Run payroll from a script</h3>
-      <p>
-        <a href="https://github.com/Olalolo22/gloam-payroll-cli">gloam-payroll-cli</a>,
-        a community tool by Olu, runs the same payroll without a browser, from a
-        server or a CI job. It reads the same list format, pays each row through
-        the Gloam relay, picks a run back up if it stopped halfway without paying
-        anyone twice, and makes a payroll total proof you can check at{" "}
-        <Link href="/verify">/verify</Link>. It is built on{" "}
-        <code>@gloamtrade/sdk</code> and maintained by its author, not by Gloam,
-        so read it before you run it with real money.
-      </p>
-
-      <h2>No middlemen</h2>
-      <p>
-        The vaults on every network are built so that nobody, including
-        the Gloam team, can move your money or quietly change the rules. There is
-        no admin withdraw, and the proof checkers can never be replaced. Raising a
-        limit, listing an asset or raising the fee has to be announced on-chain
-        three days before it takes effect. Who can change what is on{" "}
-        <Link href="/compliance">Compliance</Link>, and pool addresses are on{" "}
-        <Link href="/docs/chain">Networks</Link>.
+        <a href="https://github.com/Olalolo22/gloam-payroll-cli">gloam-payroll-cli</a>, a
+        community tool by Olu, does a whole run from a server or a CI job. It reads the same
+        list format, resumes without paying anyone twice, and makes a payroll total proof. Its
+        author maintains it, not Gloam, so read it before you use real money.
       </p>
     </DocsLayout>
   );

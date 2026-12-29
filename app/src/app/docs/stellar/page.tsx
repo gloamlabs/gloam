@@ -52,7 +52,8 @@ export default function DocsStellarPage() {
         A Soroban contract that holds USDC and keeps private balances, the same design as Gloam&apos;s vaults on the
         other networks. Every move carries a hash-based proof made on your device, with no trusted setup, and the
         contract checks it before anything changes. The contracts are open source, in{" "}
-        <a href="https://github.com/gloamlabs/gloam-stellar">gloam-stellar</a>.
+        <a href="https://github.com/gloamlabs/gloam-stellar">gloam-stellar</a>. To use it, pick Stellar in the app&apos;s
+        network menu and open your private account in the <AppLink href="/app/vault">Vault</AppLink>.
       </p>
       <p>
         <strong>Before you use it:</strong> the Stellar vault and its proof verifiers have had no outside review. Our own
@@ -164,11 +165,6 @@ await cashOutStellar(account, { to: "G...", amount: stellarAmount("1") });`}</co
         keys, can close deposits at once. Raising a limit or a fee waits three days in public first.
       </p>
 
-      <h2 id="try">Try it</h2>
-      <p>
-        In the app, pick Stellar in the network menu, open your private account, then add, pay or cash out in the{" "}
-        <AppLink href="/app/vault">Vault</AppLink>.
-      </p>
     </DocsLayout>
   );
 }
