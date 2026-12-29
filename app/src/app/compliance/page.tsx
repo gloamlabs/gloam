@@ -12,6 +12,7 @@ import { ARC_ENABLED } from "@/lib/arc";
 import { ARBITRUM_ENABLED } from "@/lib/arbitrum";
 import { ELYSIUM_ENABLED } from "@/lib/elysium";
 import { joinNames } from "@/lib/mainnet";
+import { NEAR_IN_ENABLED } from "@/lib/nearIntents";
 import { CHAINALYSIS_ORACLE_ADDRESS, ORACLE_DEADLINE_MS } from "@/lib/sanctionsOracle";
 import { SCREEN_LIST_INFO } from "@/lib/screening";
 import { chainalysisEnabled, chainalysisOracleEnabled } from "@/lib/screeningServer";
@@ -206,7 +207,7 @@ export default function CompliancePage() {
     { href: "/security", label: "Security review", body: "The audit of the vault contracts, and how to report a bug." },
     { href: "/disclosures", label: "Risk disclosures", body: "What can go wrong, in plain words." },
     { href: "/docs/threat-model", label: "Threat model", body: "Who Gloam defends against, and the gaps we know about." },
-    { href: "/docs/bridge", label: "Deposits from other chains", body: "These route through Relay, an outside service." },
+    { href: "/docs/bridge", label: "Deposits from other chains", body: NEAR_IN_ENABLED ? "These route through Relay or NEAR Intents, both outside services." : "These route through Relay, an outside service." },
   ];
 
   return (
