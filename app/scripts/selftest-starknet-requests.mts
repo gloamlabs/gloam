@@ -263,7 +263,7 @@ const src = (f: string) => readFileSync(fileURLToPath(new URL(`../src/${f}`, imp
   ok(facts.includes("a first payment shows the payee's private account"), "Glim: paying it shows what any first payment shows");
   const docs = src("app/docs/starknet/page.tsx");
   ok(docs.includes('id="requests"') && docs.includes("Nothing about a request goes on chain"), "the Starknet docs say what a request is");
-  ok(src("app/docs/chain/page.tsx").includes("<strong>Payment requests</strong>, a link that fills in Pay with your\n          private account"), "the networks page lists requests on Starknet");
+  ok(src("app/docs/chain/page.tsx").includes("<strong>Payment requests:</strong> a link that fills in Pay with your\n          private account"), "the networks page lists requests on Starknet");
 }
 
 console.log(`selftest-starknet-requests: ${checks} checks passed`);
