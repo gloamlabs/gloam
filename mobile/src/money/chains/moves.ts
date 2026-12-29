@@ -24,6 +24,7 @@ import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { Buffer } from 'buffer';
 
+import { ofCoin } from '../../data/amounts';
 import type { Coin, Move } from '../../data/mock';
 import type { CrossingEnd, CrossingRecord } from '../crossing';
 import { randomBytes } from '../vault/random';
@@ -301,6 +302,8 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     symbol: asset.symbol,
     network: CHAIN_NETWORK[r.chain],
     ...(r.trip ? { trip: r.trip.id } : {}),
+    // A coin that left to be sold: what the sale's row says was given.
+    ...(r.trip && !asset.stable ? { gave: { symbol: asset.symbol, amount: ofCoin(BigInt(r.amount), asset.decimals, asset.symbol), network: CHAIN_NETWORK[r.chain], units: whole } } : {}),
     ...(there ? { crossing: { chain: there.name, symbol: asset.symbol, got: r.got, decimals: asset.decimals } } : {}),
     ...(cross ? { crossing: { chain: cross.land, order: cross.order, address: cross.address, symbol: cross.symbol, got: cross.got, decimals: cross.decimals, ...(cross.end ? { end: cross.end } : {}), ...(cross.tx ? { tx: cross.tx } : {}) } } : {}),
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),

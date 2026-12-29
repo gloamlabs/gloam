@@ -5,6 +5,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { formatUnits } from 'viem';
 
 import { useAuth } from '@/auth/Auth';
 import type { Move } from '@/data/mock';
@@ -66,7 +67,7 @@ async function leaveSolana(chains: Chains, plan: FarPlan, r: FarBuy): Promise<vo
   const got = await chains.act(from.id, () => engine.solana.cashOut(from.id, from.to, from.asset, from.amount));
   const [out, fee] = [BigInt(got.out), BigInt(got.fee)];
   await chains
-    .remember(from.id, { v: 1, chain: 'solana', kind: 'cashout', tx: got.signature, asset: from.asset, amount: (out + fee).toString(), got: out.toString(), fee: fee.toString(), to: from.to, at: Date.now(), explorer: got.explorer, usd: null, trip: { id: r.id, land: r.to.network }, ...(got.state === 'landed' ? {} : { pending: { blockhash: got.blockhash } }) })
+    .remember(from.id, { v: 1, chain: 'solana', kind: 'cashout', tx: got.signature, asset: from.asset, amount: (out + fee).toString(), got: out.toString(), fee: fee.toString(), to: from.to, at: Date.now(), explorer: got.explorer, usd: r.sale ? Number(formatUnits(plan.lands, r.to.decimals)) : null, trip: { id: r.id, land: r.to.network }, ...(got.state === 'landed' ? {} : { pending: { blockhash: got.blockhash } }) })
     .catch(() => {});
 }
 
@@ -150,7 +151,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
         const { end } = done;
         say(r.id, null);
         setEnded((m) => ({ ...m, [r.id]: done }));
-        await change(who, (l) => (end.state === 'bought' ? l.filter((x) => x.id !== r.id) : withFarBuy(l, { ...done.r, end }))).catch(() => {});
+        await change(who, (l) => (end.state === 'bought' || end.state === 'sold' ? l.filter((x) => x.id !== r.id) : withFarBuy(l, { ...done.r, end }))).catch(() => {});
         refresh();
       })();
     },

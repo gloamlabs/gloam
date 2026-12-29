@@ -13,6 +13,7 @@ import { formatUnits } from 'viem';
 
 import type { TrackPoint } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
+import type { Move } from '@/data/mock';
 
 import { networkOfNote } from './config';
 import type { Candle, Market, Span } from './coinMarkets';
@@ -55,6 +56,9 @@ export function tradesOf(notes: readonly (BackupNote & { swapped?: Swapped })[])
   }
   return out.sort((a, b) => a.at - b.at);
 }
+
+/** Coins sold from another network by moving them across, as history has them (./history foldTrips): a trade there, for the dollars that landed here. */
+export const soldAcross = (moves: readonly Move[]): Trade[] => moves.flatMap((m) => (m.across && m.gave?.units && m.gave.network ? [{ at: m.at, symbol: m.gave.symbol, network: m.gave.network, units: -m.gave.units, usd: m.usd }] : []));
 
 export type Held = { symbol: string; usd: number; units: number | null };
 type Price = { at: number; usd: number };

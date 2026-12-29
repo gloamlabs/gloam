@@ -33,6 +33,7 @@ import {
   ADDRESS_NAME,
   amountProblem,
   arrivesIn,
+  bridgeFees,
   bridgeSource,
   bridgeStatus,
   landFor,
@@ -47,6 +48,7 @@ import {
 } from '@/money/bridgeIn';
 import { useMoney } from '@/money/MoneyProvider';
 import { dropBridge, keepBridge } from '@/money/openBridges';
+import { feePercent } from '@/money/spend';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
@@ -332,7 +334,8 @@ export function BridgeInFlow({
 
   if (step === 'address' && quote) {
     const sendShown = `${commas(quote.send.amount)} ${quote.send.symbol}`;
-    const fee = quote.feeUsd + (quote.appFee?.usd ?? 0);
+    const fees = bridgeFees(quote);
+    const about = (n: number) => (n < 0.01 ? 'Under $0.01' : `About $${n.toFixed(2)}`);
     return (
       <Tray page title="Send it here" stepKey="bridge-address" onClose={onClose} footer={<Button label="I've sent it" large onPress={() => setStep('tracking')} />}>
         <T size={28} weight="medium" tight style={{ marginTop: 18 }}>
@@ -362,7 +365,8 @@ export function BridgeInFlow({
         <View style={{ marginTop: 8 }}>
           <Fact first label="You get about" value={`${two(quote.receive.amount)} ${quote.receive.symbol}`} />
           <Fact label="At least" value={`${two(quote.receive.minimum)} ${quote.receive.symbol}`} />
-          <Fact label="Bridge fee" value={fee > 0 && fee < 0.01 ? 'Under $0.01' : `About $${fee.toFixed(2)}`} />
+          <Fact label="Bridge fee" value={about(fees.bridge)} />
+          {fees.gloam ? <Fact label={`Gloam’s fee, ${feePercent(fees.gloam.bps)}`} value={about(fees.gloam.usd)} /> : null}
           <Fact label="Arrives" value={arrivesIn(quote)} />
         </View>
       </Tray>

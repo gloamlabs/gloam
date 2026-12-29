@@ -68,14 +68,14 @@ export function Pick({
   );
 }
 
-/** A coin with the network it is on, as one picture. `on`: the colour behind it, for the ring round the badge. */
+/** A coin with the network it is on, as one picture (a network's own coin is already that). `on`: the colour behind it, for the ring round the badge. */
 export function CoinOn({ logo, badge, size = 36, on }: { logo?: number; badge?: number; size?: number; on?: string }) {
   const p = usePalette();
   const small = Math.round(size * 0.44);
   return (
     <View>
       {logo ? <Image source={logo} style={{ width: size, height: size, borderRadius: size / 2 }} /> : <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: p.line }} />}
-      {badge ? <Image source={badge} style={{ position: 'absolute', right: -3, bottom: -3, width: small, height: small, borderRadius: small * 0.32, borderWidth: 2, borderColor: on ?? p.surface }} /> : null}
+      {badge && badge !== logo ? <Image source={badge} style={{ position: 'absolute', right: -3, bottom: -3, width: small, height: small, borderRadius: small * 0.32, borderWidth: 2, borderColor: on ?? p.surface }} /> : null}
     </View>
   );
 }

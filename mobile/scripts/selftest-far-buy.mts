@@ -13,12 +13,12 @@ process.env.EXPO_PUBLIC_MONEY_LIVE = '1';
 process.env.EXPO_PUBLIC_MONEY_SEND_LIVE = '1';
 process.env.EXPO_PUBLIC_PQ_SWAPS = '1';
 
-const { aboutLands, backByHand, bridgeable, byCircle, farAt, farMove, farSteps, followFar, homeFor, landsNext, nextFarStep, parseFarBuys, priceHolds, withFarBuy } = await import('../src/money/farBuy');
-const { farBuyOf, isDelivery, paidTo, quoteFar, stopFor } = await import('../src/money/farBuyPlan');
+const { aboutLands, backByHand, bridgeable, byCircle, farAt, farEndTitle, farMove, farSteps, followFar, homeFor, landsNext, nextFarStep, parseFarBuys, priceHolds, SALE_LANDS, sellsAcross, withFarBuy } = await import('../src/money/farBuy');
+const { asGood, fairSale, farBuyOf, farDeps, freshSale, isDelivery, paidTo, planFar, quoteFar, SALE_PRICE_GOOD, stopFor, worthOf } = await import('../src/money/farBuyPlan');
 const { cashOutRecord } = await import('../src/money/spend');
 const { swapRecord } = await import('../src/money/swap');
 const { foldTrips, moneyInMoves, sentMoves, swapMoves } = await import('../src/money/history');
-const { tradesOf } = await import('../src/money/portfolio');
+const { soldAcross, tradesOf } = await import('../src/money/portfolio');
 const { MONEY_NETWORKS } = await import('../src/money/config');
 type FarBuy = import('../src/money/farBuy').FarBuy;
 type FarDeps = import('../src/money/farBuy').FarDeps;
@@ -346,6 +346,171 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
   assert.equal(backByHand(sol, id, 'usdt', 49_800_000n), false);
   assert.equal(backByHand({ ...sol, end: undefined }, id, 'usdc', 49_800_000n), false, 'one still going looks after itself');
   ok('money given back to a Solana address and made private by hand ends its buy, and other money does not');
+}
+/* ------------------------------------------------------------------ SOL sold from Solana */
+{
+  const HOME = '4Nd1mYqLh6Zr8Q6rXbN1m2C3v4B5n6M7k8J9h1G2f3Dx';
+  const THERE = 'BHbhLC7QgBfvUCTywjJi72dhBsHkuyfVSzvxh8nWJASP';
+  const sale: FarBuy = {
+    ...base,
+    address: THERE,
+    sale: true,
+    from: { chainId: 792703809, network: 'Solana', symbol: 'SOL', asset: 'sol', decimals: 9, amount: '250000000', solana: { id: 'solana:aa', address: HOME } },
+    to: { chainId: 8453, network: 'Base', cash: 'USDC', asset: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', decimals: 6, coin: 'SOL', name: 'Solana', coinDecimals: 9 },
+    agreed: { paid: '14870000', out: '14870000' },
+  };
+  const never = { price: async () => assert.fail('a sale asked for a price'), buy: async () => assert.fail('a sale bought something'), goOn: async () => assert.fail('a sale went on') };
+  {
+    const { w, run } = world({ ...never, paid: async () => 14_860_000n });
+    const { end } = await run(sale);
+    assert.deepEqual(end, { state: 'sold', got: 14_860_000n });
+    assert.deepEqual(w.log, ['add 14860000']);
+    assert.deepEqual([...new Set(w.kept.map((r) => r.stage))], ['crossing', 'landed', 'adding', 'added']);
+    assert.ok(w.kept.every((r) => r.sale === true));
+    // Closed at any step, it carries on and ends the same, and what is private is never added again.
+    for (const k of w.kept) {
+      const [back] = parseFarBuys(JSON.stringify([k]), WALLET);
+      assert.deepEqual(back, JSON.parse(JSON.stringify(k)));
+      const again = world({ ...never, paid: async () => 14_860_000n, has: async () => true });
+      again.w.wallet = 14_860_000n;
+      assert.deepEqual((await again.run(back!)).end, { state: 'sold', got: 14_860_000n });
+      assert.equal(again.w.log.length, k.stage === 'adding' || k.stage === 'added' ? 0 : 1);
+    }
+    assert.deepEqual(farSteps(sale), ['Leaving Solana', 'Crossing to Base', 'Making it private']);
+    assert.ok(w.kept.every((r) => farSteps(r)[farAt(r)] !== undefined), 'a step with no name');
+    ok('SOL crosses, lands as dollars, is made private and is sold: nothing is priced or bought after');
+  }
+  {
+    assert.deepEqual(parseFarBuys(JSON.stringify([{ ...sale, sale: 'yes' }, { ...sale, from: { ...sale.from, solana: undefined }, address: base.address }]), WALLET), []);
+    assert.equal(sellsAcross('Solana', 'SOL')?.coin.decimals, 9);
+    assert.ok(!sellsAcross('Solana', 'ZEC') && !sellsAcross('Base', 'SOL') && !bridgeable(792703809, 'SOL'));
+    assert.equal(SALE_LANDS.name, 'Base');
+    ok('only SOL held on Solana sells this way, and a damaged one is left out');
+  }
+  {
+    let there = 248_700_000n;
+    const back = world({ ...never, order: async () => ({ stage: 'refunded' as const, outTx: null }), atHome: async () => there, putBack: async () => void (back.w.log.push('put back'), (there = 0n)) });
+    const { r, end } = await back.run(sale);
+    assert.equal(end.state, 'home');
+    assert.match((end as { why: string }).why, /your SOL is in your private balance on Solana again/);
+    assert.deepEqual(back.w.log, ['put back']);
+    assert.equal(farMove({ ...r, end: end as FarBuy['end'] }).eta, 'It came back');
+    const kept = await world({ ...never, paid: async () => 14_860_000n, add: async () => { throw new Error('The fee service is down.'); } }).run(sale);
+    assert.equal(kept.end.state, 'wallet');
+    assert.equal(farEndTitle(kept.r, 'wallet'), 'Sold, not private yet');
+    assert.equal(farEndTitle(base, 'wallet'), 'Not bought yet');
+    const row = farMove(sale);
+    assert.deepEqual([row.who, row.usd, row.symbol, row.gave!.amount, row.gave!.symbol], ['Selling SOL', 14.87, 'USDC', '0.25', 'SOL']);
+    ok('one that comes back is SOL again, private, and one that can’t be added says it was sold');
+  }
+  {
+    // The step that reads the address: a few lamports there are not a refund.
+    let sits = 890_880n;
+    const real = farDeps(() => assert.fail('the account was asked'), async () => {}, () => ({ at: async () => sits, putBack: async () => {} }), () => assert.fail('Circle was asked'));
+    assert.equal(await real.atHome(sale), 0n);
+    assert.equal(await real.atAddress(sale), 890_880n);
+    sits = 248_700_000n;
+    assert.equal(await real.atHome(sale), 248_700_000n);
+    ok('SOL too small to be made private isn’t taken for the money coming back');
+  }
+  {
+    const base8453 = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+    const usdc = base8453.stables.find((t) => t.symbol === 'USDC')!;
+    const ask = { sale: true as const, solana: { id: 'solana:aa', address: HOME, asset: 'sol', symbol: 'SOL', decimals: 9 }, amountWei: 250_000_000n, land: SALE_LANDS, coin: 'SOL', name: 'Solana' };
+    const noEngine = {} as never;
+    const realFetch = globalThis.fetch;
+    let price: number | null = 60;
+    let pays = 14.87;
+    const asked: Record<string, unknown>[] = [];
+    const change: { on: (d: Record<string, any>) => void } = { on: () => {} };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input instanceof Request ? input.url : input);
+      if (u.includes('coingecko')) return price === null ? new Response('', { status: 503 }) : new Response(JSON.stringify({ solana: { usd: price } }));
+      if (u.includes('/api/bridge/quote')) {
+        const b = JSON.parse(String(init!.body)) as { amount: string };
+        asked.push(b);
+        const data: Record<string, any> = { requestId: ID, depositAddress: THERE, tx: null, send: { amount: b.amount, symbol: 'SOL', chain: 'Solana', chainId: 792703809, usd: 14.93 }, receive: { amount: String(pays), minimum: '14.5', symbol: 'USDC', chain: 'Base' }, feeUsd: 0.06, appFee: { bps: 15, usd: 0.02 }, timeSec: 1, bitcoin: false };
+        change.on(data);
+        return new Response(JSON.stringify({ ok: true, data }), { headers: { 'content-type': 'application/json' } });
+      }
+      return realFetch(input as RequestInfo, init);
+    }) as typeof fetch;
+    try {
+      const about = await quoteFar(ask, noEngine);
+      assert.ok(about.quote && about.quote.amountOut > 14_700_000n && about.quote.amountOut < 14_925_000n, String(about.quote?.amountOut));
+      assert.equal(asked.length, 0, 'typing an amount opened an address at the bridge');
+      const small = await quoteFar({ ...ask, amountWei: 16_000_000n }, noEngine);
+      assert.match(small.stop!.message, /a little over \$1 of SOL/);
+      const large = await quoteFar({ ...ask, amountWei: 500_000_000_000n }, noEngine);
+      assert.match(large.stop!.message, /At most \$25,000/);
+      await assert.rejects(quoteFar({ ...ask, solana: { ...ask.solana, asset: 'zec', symbol: 'ZEC', decimals: 8 } }, noEngine), /can't be sold here yet/);
+      ok('what it comes to is told while typing from the going price, and the bridge isn’t asked for it');
+
+      const p = { notes: [], owner: WALLET as `0x${string}`, engine: noEngine };
+      const plan = await planFar(ask, p);
+      // 0.5% stays with Gloam, and the bridge is asked for exactly the rest, to be given back to the account it left.
+      assert.deepEqual([asked.at(-1)!.amount, asked.at(-1)!.refundTo, asked.at(-1)!.symbol, asked.at(-1)!.network], ['0.24875', HOME, 'SOL', 'base-mainnet']);
+      assert.deepEqual(plan.solana, { id: 'solana:aa', to: THERE, asset: 'sol', amount: 250_000_000n });
+      assert.equal(plan.lands, 14_870_000n);
+      assert.equal(plan.cut.bps, 15);
+      assert.ok(Math.abs(plan.moving - 0.04) < 1e-9, String(plan.moving));
+      const kept = farBuyOf(plan, WALLET, 1_000_000);
+      assert.equal(kept.sale, true);
+      assert.deepEqual(kept.to, { ...sale.to, asset: usdc.address });
+      assert.deepEqual(parseFarBuys(JSON.stringify([kept]), WALLET), [JSON.parse(JSON.stringify(kept))]);
+      ok('the plan sends exactly what the bridge was asked for, and is written down as a sale');
+
+      for (const [wrong, how] of [
+        [(d) => void (d.depositAddress = HOME), 'the account’s own address'],
+        [(d) => void (d.receive.symbol = 'USDT'), 'another coin'],
+        [(d) => void (d.send.amount = '0.25'), 'another amount'],
+        [(d) => void (d.receive.chain = 'Tempo'), 'another network'],
+        [(d) => void (d.receive.amount = '13.9'), 'a poor price'],
+      ] as [(d: Record<string, any>) => void, string][]) {
+        change.on = wrong;
+        await assert.rejects(planFar(ask, p), undefined, how);
+      }
+      change.on = () => {};
+      ok('an answer from the bridge that isn’t what was asked, or pays well under the going price, sells nothing');
+
+      const asks = asked.length;
+      assert.deepEqual(await freshSale(plan, () => assert.fail('asked again too soon'), plan.at + SALE_PRICE_GOOD), { plan, moved: false });
+      pays = 14.82;
+      const near = await freshSale(plan, () => planFar(ask, p), plan.at + SALE_PRICE_GOOD + 1);
+      assert.ok(!near.moved && near.plan.lands === 14_820_000n);
+      pays = 14.7;
+      const far = await freshSale(plan, () => planFar(ask, p), plan.at + SALE_PRICE_GOOD + 1);
+      assert.ok(far.moved && far.plan.lands === 14_700_000n);
+      assert.equal(asked.length, asks + 2);
+      ok('a price left standing is asked again at the slide, and a worse one is shown before anything goes');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.equal(worthOf(250_000_000n, 9, 60, 6), 15_000_000n);
+    assert.ok(fairSale(1_100_000n, 1_000_000n, 6) && fairSale(100_000_000n, 95_000_000n, 6) && !fairSale(100_000_000n, 94_000_000n, 6));
+    assert.ok(asGood(1000n, 995n) && !asGood(1000n, 994n) && asGood(1000n, 2000n));
+  }
+  {
+    // Its two ends in history are one row, and a trade: what left Solana, for what landed.
+    const { recordMove } = await import('../src/money/chains/moves');
+    const net = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+    const out = recordMove({ v: 1, chain: 'solana', kind: 'cashout', tx: '5'.repeat(88), asset: 'sol', amount: '250000000', got: '248750000', fee: '1250000', to: THERE, at: 2_000_000_000_000, explorer: null, usd: 14.87, trip: { id: ID, land: 'Base' } });
+    const add = { id: '2000000060000-0xabcdef12', chainId: 8453, pool: net.pool, asset: net.stables[0]!.address, amountWei: '14860000', commitment: '0x02', secret: '0x03', createdAt: 2_000_000_060_000, status: 'recovered', source: 'local', trip: ID };
+    const both = [out, ...moneyInMoves([add] as never[], {})];
+    assert.equal(foldTrips(both, new Set([ID])).length, 0);
+    const [row, more] = foldTrips(both, new Set());
+    assert.equal(more, undefined);
+    assert.deepEqual([row!.kind, row!.who, row!.usd, row!.across, row!.gave], ['swap', 'Sold SOL', 14.86, true, { symbol: 'SOL', amount: '0.25', network: 'Solana', units: 0.25 }]);
+    assert.deepEqual(soldAcross([row!]), [{ at: 2_000_000_060_000, symbol: 'SOL', network: 'Solana', units: -0.25, usd: 14.86 }]);
+    // Not in yet, or given back: what did happen is told as it is.
+    assert.deepEqual(foldTrips([out], new Set()).map((m) => m.who), ['To your Gloam wallet on Base']);
+    assert.equal(foldTrips([out, ...moneyInMoves([{ ...add, sweepPending: true, createdAt: Date.now() }] as never[], {})], new Set()).length, 2);
+    assert.deepEqual(soldAcross(foldTrips([out], new Set())), []);
+    // Dollars from Solana that only crossed are still two moves.
+    const cash = recordMove({ v: 1, chain: 'solana', kind: 'cashout', tx: '6'.repeat(88), asset: 'usdc', amount: '15000000', got: '14925000', fee: '75000', to: THERE, at: 2_000_000_000_000, explorer: null, usd: null, trip: { id: ID, land: 'Base' } });
+    assert.equal(foldTrips([cash, ...moneyInMoves([add] as never[], {})], new Set()).length, 2);
+    ok('one row in Activity once sold, and it counts as a sale');
+  }
 }
 /* ------------------------------------------------------------------ from Starknet */
 

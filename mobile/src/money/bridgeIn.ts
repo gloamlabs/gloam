@@ -69,6 +69,10 @@ export const BRIDGE_SOURCES: readonly BridgeSource[] = STABLES_ONLY
   ? ALL_SOURCES.map((s) => ({ ...s, coins: s.coins.filter((c) => c.stable) })).filter((s) => s.coins.length > 0)
   : ALL_SOURCES;
 
+/** SOL on Solana, for selling what is held privately there (./farBuy). Not one of the coins Add money offers. */
+const SOLANA = ALL_SOURCES.find((s) => s.id === SOLANA_ID)!;
+export const SOL_SOURCE: { from: BridgeSource; coin: BridgeCoin } = { from: SOLANA, coin: SOLANA.coins.find((c) => c.symbol === 'SOL')! };
+
 export function bridgeSource(name: string): BridgeSource | null {
   return BRIDGE_SOURCES.find((s) => s.name === name) ?? null;
 }
@@ -137,12 +141,17 @@ export type BridgeQuote = {
   tx: unknown;
   send: { amount: string; symbol: string; chain: string; chainId: number; usd: number | null };
   receive: { amount: string; minimum: string; symbol: string; chain: string };
-  /** Relay's fee, in dollars. */
+  /** Every fee of the bridge in dollars, Gloam's own (`appFee`) in it. */
   feeUsd: number;
   appFee: { bps: number; usd: number } | null;
   timeSec: number;
   bitcoin: boolean;
 };
+
+/** The bridge's fee without Gloam's part, and Gloam's part (web bridgeFeeLines). */
+export function bridgeFees(q: Pick<BridgeQuote, 'feeUsd' | 'appFee'>): { bridge: number; gloam: { bps: number; usd: number } | null } {
+  return { bridge: Math.max(Math.round((q.feeUsd - (q.appFee?.usd ?? 0)) * 100) / 100, 0), gloam: q.appFee };
+}
 
 export type BridgeAsk = { from: BridgeSource; coin: BridgeCoin; amount: string; land: BridgeLand; wallet: string; refundTo?: string };
 

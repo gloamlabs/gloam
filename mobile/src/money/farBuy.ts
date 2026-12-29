@@ -21,6 +21,9 @@
  * coin that trades on Base is bought there. For one that trades elsewhere the money stops on
  * Base first: private there, then on over the bridge like any other cash on Base.
  *
+ * SOL held privately on Solana is sold the same way, without the buy at the end: the bridge
+ * takes the SOL and lands dollars in the Gloam wallet on Base, and they are made private there.
+ *
  * Pure, with every read and move handed in.
  * Checked by scripts/selftest-far-buy.mts.
  */
@@ -29,7 +32,7 @@ import { formatUnits } from 'viem';
 import { ofCoin } from '@/data/amounts';
 import type { Move } from '@/data/mock';
 
-import { BRIDGE_LANDS, BRIDGE_SOURCES, type BridgeCoin, type BridgeLand, type BridgeSource } from './bridgeIn';
+import { BRIDGE_LANDS, BRIDGE_SOURCES, SOL_SOURCE, type BridgeCoin, type BridgeLand, type BridgeSource } from './bridgeIn';
 import { SPONSOR_CHAINS } from './deposit';
 
 /* ------------------------------------------------------------------ which cash, which networks */
@@ -51,6 +54,11 @@ export function homeFor(on: readonly string[]): BridgeLand | null {
 
 /** Where cash from Starknet lands: Circle delivers there, and Gloam pays the fee to add it. */
 export const STARKNET_LANDS: BridgeLand = BRIDGE_LANDS.find((l) => l.chainId === 8453)!;
+
+/** Where a coin sold from Solana lands as dollars. */
+export const SALE_LANDS: BridgeLand = STARKNET_LANDS;
+/** The bridge's own name for a coin held privately on a network with no trading of its own, or null when it can't be sold from there. */
+export const sellsAcross = (network: string, symbol: string): { from: BridgeSource; coin: BridgeCoin } | null => (network === SOL_SOURCE.from.name && symbol === SOL_SOURCE.coin.symbol ? SOL_SOURCE : null);
 
 /** About what lands, while an amount is typed: the bridge is asked for its real price only on Next (each one opens an address). A little under what it has quoted. */
 export function aboutLands(pays: bigint, from: number, to: number): bigint {
@@ -109,6 +117,8 @@ export type FarBuy = {
   /** When the stage it is in began. */
   since: number;
   stage: FarStage;
+  /** A coin on its way to being dollars: `to.coin` is what left, and it is over once what landed is private. */
+  sale?: true;
   /** `solana`: the private account there it leaves from, by the app's name for it, and its public address. */
   from: { chainId: number; network: string; symbol: string; asset: string; decimals: number; amount: string; solana?: { id: string; address: string }; starknet?: FromStarknet };
   stop?: FarStop;
@@ -123,7 +133,7 @@ export type FarBuy = {
   end?: { state: FarEnd; why: string };
 };
 
-export type FarDone = { state: 'bought'; got: bigint } | { state: FarEnd; why: string };
+export type FarDone = { state: 'bought'; got: bigint } | { state: 'sold'; got: bigint } | { state: FarEnd; why: string };
 
 const DIGITS = /^\d{1,40}$/;
 const HEX = /^0x[0-9a-fA-F]+$/;
@@ -141,6 +151,7 @@ function isFarBuy(v: unknown): v is FarBuy {
     r && typeof r === 'object' && HEX.test(r.id) && (r.from?.solana ? BASE58.test(r.address) && BASE58.test(r.from.solana.address) && typeof r.from.solana.id === 'string' : HEX.test(r.address)) && HEX.test(r.wallet) && Number.isFinite(r.at) && Number.isFinite(r.since) && STAGES.includes(r.stage) &&
       r.from && DIGITS.test(r.from.amount) && r.to && typeof r.to.coin === 'string' && r.agreed && DIGITS.test(r.agreed.paid) && DIGITS.test(r.agreed.out) &&
       (r.landed === undefined || DIGITS.test(r.landed)) &&
+      (r.sale === undefined || (r.sale === true && r.from.solana !== undefined && r.stop === undefined)) &&
       (r.from.starknet === undefined || isFromStarknet(r.from.starknet)) && (r.stop === undefined || isStop(r.stop)),
   );
 }
@@ -167,35 +178,36 @@ export const setOffFrom = (r: Pick<FarBuy, 'stop' | 'from'>): { chainId: number;
 export const byCircle = (r: Pick<FarBuy, 'stop' | 'from'>): boolean => r.from.starknet !== undefined && !r.stop?.on;
 
 /** How far it is, for its page. */
-export function farSteps(r: Pick<FarBuy, 'from' | 'to' | 'stage' | 'stop'>): string[] {
+export function farSteps(r: Pick<FarBuy, 'from' | 'to' | 'stage' | 'stop' | 'sale'>): string[] {
   if (r.stage === 'returning') return [`Leaving ${r.from.network}`, `Coming back to ${r.from.network}`, 'Private again'];
-  return [`Leaving ${r.from.network}`, ...(r.stop ? [`Crossing to ${r.stop.network}`] : []), `Crossing to ${r.to.network}`, 'Making it private', `Buying ${r.to.coin}`];
+  return [`Leaving ${r.from.network}`, ...(r.stop ? [`Crossing to ${r.stop.network}`] : []), `Crossing to ${r.to.network}`, 'Making it private', ...(r.sale ? [] : [`Buying ${r.to.coin}`])];
 }
-export function farAt(r: Pick<FarBuy, 'stage' | 'stop'>): number {
+export function farAt(r: Pick<FarBuy, 'stage' | 'stop' | 'sale'>): number {
   if (r.stage === 'returning') return 1;
   if (toStop(r)) return r.stage === 'leaving' ? 0 : 1;
   const past = r.stop ? 1 : 0;
   // Setting off again from the stop is part of the second crossing.
-  return past + (r.stage === 'leaving' ? past : r.stage === 'crossing' ? 1 : r.stage === 'landed' || r.stage === 'adding' ? 2 : 3);
+  return past + (r.stage === 'leaving' ? past : r.stage === 'crossing' ? 1 : r.stage === 'landed' || r.stage === 'adding' || r.sale ? 2 : 3);
 }
 
 export const FAR_ENDS: Record<FarEnd, string> = { never: 'Nothing was taken', back: 'It came back', home: 'It came back', address: 'It came back', wallet: 'Not bought yet', cash: 'Not bought', unsure: 'Not confirmed yet' };
+export const farEndTitle = (r: Pick<FarBuy, 'sale'>, state: FarEnd): string => (r.sale && state === 'wallet' ? 'Sold, not private yet' : FAR_ENDS[state]);
 
-/** Its row in Activity until it is over. Bought, the swap's own row tells it. */
+/** Its row in Activity until it is over. Bought, the swap's own row tells it; sold, the two ends of the trip do (./history foldTrips). */
 export const FAR_ROW = 'far-';
 export function farMove(r: FarBuy): Move {
   return {
     id: `${FAR_ROW}${r.id}`,
     kind: 'swap',
-    who: `Buying ${r.to.coin}`,
+    who: `${r.sale ? 'Selling' : 'Buying'} ${r.to.coin}`,
     at: r.at,
-    usd: Number(formatUnits(BigInt(r.from.amount), r.from.decimals)),
+    usd: r.sale ? Number(formatUnits(BigInt(r.landed ?? r.agreed.out), r.to.decimals)) : Number(formatUnits(BigInt(r.from.amount), r.from.decimals)),
     coin: 'USDC',
-    symbol: r.to.coin,
+    symbol: r.sale ? r.to.cash : r.to.coin,
     network: r.to.network,
     gave: { symbol: r.from.symbol, amount: ofCoin(BigInt(r.from.amount), r.from.decimals, r.from.symbol) },
     state: 'arriving',
-    eta: r.end ? FAR_ENDS[r.end.state] : farSteps(r)[farAt(r)],
+    eta: r.end ? farEndTitle(r, r.end.state) : farSteps(r)[farAt(r)],
   };
 }
 
@@ -388,6 +400,9 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
     if (at - r.since > LOST_BUY) return end('unsure', "Nobody can say yet whether it was bought. Your balance shows it once it lands, or gets the money back within the hour.");
     return slow(4_000);
   }
+
+  // What was sold is dollars now, and private.
+  if (r.sale) return { end: { state: 'sold', got: amount } };
 
   // added: private on the coin's network. The price is asked again, for exactly what landed.
   let price: Awaited<ReturnType<FarDeps['price']>>;

@@ -92,6 +92,7 @@ function whoSees(m: Move) {
   if (m.kind === 'in' && m.who === UNKNOWN_PAYER) return 'Only you and whoever paid you can see this payment.';
   if (m.kind === 'in' || m.kind === 'out') return `Only you and ${m.who} can see this payment.`;
   if (m.kind === 'add') return 'The deposit into Gloam is public. Where it went after is not.';
+  if (m.across) return `Your ${m.gave?.network ?? ''} account, your Gloam wallet and both amounts are public, so the two can be linked. What you do with the money after is not.`;
   // SDK SWAP_PUBLIC
   if (m.kind === 'swap') return 'Nobody can see it was you. The coins and amounts are public, like any trade on the exchange it goes through.';
   return 'The amount and the address are public. Which deposit it came from is not.';
@@ -272,7 +273,9 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
     : move.claimed
       ? `${CASH_OUT_FEE_PERCENT} vault fee`
       : move.kind === 'swap'
-        ? `${CASH_OUT_FEE_PERCENT}, plus the pool's`
+        ? move.across
+          ? `${CASH_OUT_FEE_PERCENT}, plus the bridge’s`
+          : `${CASH_OUT_FEE_PERCENT}, plus the pool's`
         : move.kind === 'cashout'
           ? sealed
             ? CASH_OUT_FEE_PERCENT

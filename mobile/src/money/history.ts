@@ -261,8 +261,15 @@ export function sentMoves(
  * The steps of a buy on another network, folded into it: while it is on its way (`open`) its
  * own row stands for all of them, and once bought the buy's row does. One that ended any other
  * way keeps the rows of what did happen.
+ *
+ * A sale from another network has no trade of its own to show: the coin leaving there and the
+ * dollars made private here are its two ends, and once both are in they are one row.
  */
 export function foldTrips(moves: readonly Move[], open: ReadonlySet<string>): Move[] {
   const bought = new Set(moves.flatMap((m) => (m.trip && m.kind === 'swap' && m.state !== 'arriving' && !m.who.startsWith('Swap refunded') ? [m.trip] : [])));
-  return moves.filter((m) => !m.trip || (!open.has(m.trip) && (m.kind === 'swap' || !bought.has(m.trip))));
+  const left = new Map(moves.flatMap((m) => (m.trip && m.kind === 'cashout' && m.gave ? [[m.trip, m.gave] as const] : [])));
+  const sold = new Set(moves.flatMap((m) => (m.trip && m.kind === 'add' && m.state !== 'arriving' && left.has(m.trip) ? [m.trip] : [])));
+  return moves
+    .filter((m) => !m.trip || (!open.has(m.trip) && (m.kind === 'swap' || !bought.has(m.trip)) && !(m.kind === 'cashout' && sold.has(m.trip))))
+    .map((m) => (m.trip && m.kind === 'add' && sold.has(m.trip) ? { ...m, kind: 'swap' as const, who: `Sold ${left.get(m.trip)!.symbol}`, gave: left.get(m.trip)!, across: true as const } : m));
 }

@@ -48,7 +48,9 @@ export type Move = {
   /** A @name this account claimed (the move paid for it). */
   claimed?: string;
   /** A swap: what it gave, two decimals ("100 USDG"); `usd`, `symbol` and `coin` are what came in. */
-  gave?: { symbol: string; amount: string; /** The network it left, when that is another one. */ network?: string };
+  gave?: { symbol: string; amount: string; /** The network it left, when that is another one. */ network?: string; /** How much of it, as a number. */ units?: number };
+  /** A coin sold from another network by moving it across (money/history foldTrips): in the open, unlike a private swap. */
+  across?: true;
   /** A step of a buy on another network (money/farBuy): the buy's own row stands for it while that is on its way, and once it is done. */
   trip?: string;
   /**

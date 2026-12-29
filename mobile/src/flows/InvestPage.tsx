@@ -16,9 +16,11 @@ import { dayLabel, time } from '@/data/time';
 import { CoinPage, type HeldCoin } from '@/flows/CoinPage';
 import { HowItsGoing, type CoinStanding } from '@/flows/HowItsGoing';
 import { SwapFlow, type Trade } from '@/flows/SwapFlow';
+import { useActivity } from '@/activity';
 import { ways, weekLines, wentBy, type Market, type Span } from '@/money/coinMarkets';
+import { sellsAcross } from '@/money/farBuy';
 import { useMoney } from '@/money/MoneyProvider';
-import { costOf, sharesOf } from '@/money/portfolio';
+import { costOf, sharesOf, soldAcross } from '@/money/portfolio';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useMarkets } from '@/money/useMarkets';
@@ -84,7 +86,8 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
   // With nothing held the lines are the first coin's, so the page says something on the first day too.
   const one = held.length ? undefined : markets?.[0];
   const track = useMemo(() => (network ? (money.track?.filter((p) => p.network === network) ?? null) : money.track), [money.track, network]);
-  const trades = useMemo(() => (money.trades ?? []).filter((t) => !network || t.network === network), [money.trades, network]);
+  const { moves } = useActivity();
+  const trades = useMemo(() => [...(money.trades ?? []), ...soldAcross(moves)].filter((t) => !network || t.network === network).sort((a, b) => a.at - b.at), [money.trades, moves, network]);
   const past = useWorth(held, track, markets, span);
   const worth = !one && past.state === 'ready' ? past.worth : null;
   const week = one && one.week.length > 1 ? one.week : null;
@@ -104,8 +107,8 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
     return price && track ? costOf(s, h, price, track, trades) : { cost: null, sold: null };
   };
   const sold = (markets ?? []).filter((m) => tradable?.has(m.symbol) && (!m.held || held.some((h) => h.symbol === m.symbol)));
-  /** The held ones that sell where they are: a coin trades on a network or two, not on every one it can be held on. */
-  const sells = held.filter((h) => h.on.some((o) => tradable?.get(h.symbol)?.includes(o.network)) && market(h.symbol));
+  /** The held ones that sell where they are: a coin trades on a network or two, not on every one it can be held on. SOL is sold by moving it across. */
+  const sells = held.filter((h) => h.on.some((o) => tradable?.get(h.symbol)?.includes(o.network) || (tradable?.size && sellsAcross(o.network, h.symbol))) && market(h.symbol));
   const look = (symbol: string) => {
     setPicked(symbol);
     setStep('coin');

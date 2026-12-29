@@ -385,7 +385,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 const EVERY_MS = 60_000;
 
 /** A buy whose cash is on another network: in a vault there, or in a private account on Solana. */
-type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ chainId: number; symbol: string } | { solana: SolanaCash } | { starknet: StarknetCash });
+type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string; sale?: true } & ({ chainId: number; symbol: string } | { solana: SolanaCash } | { starknet: StarknetCash });
 
 type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees' | 'fileCode'> & { history: Move[] };
 
@@ -990,7 +990,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return quoteSwapOf({ net: from.net, from: from.token, to: to.token, amountWei: q.amountWei }, engine);
         }
       : null;
-    const farAsk = (q: FarRequest): FarAsk => ({ ...('solana' in q ? { solana: q.solana } : 'starknet' in q ? { starknet: q.starknet } : tokenOn(q.chainId, q.symbol)), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name });
+    const farAsk = (q: FarRequest): FarAsk => ({ ...('solana' in q ? { solana: q.solana } : 'starknet' in q ? { starknet: q.starknet } : tokenOn(q.chainId, q.symbol)), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name, ...(q.sale ? { sale: true as const } : {}) });
     const quoteFarFn = ready ? (q: FarRequest) => quoteFar(farAsk(q), engine) : null;
     const planFarFn = ready
       ? async (q: FarRequest) =>

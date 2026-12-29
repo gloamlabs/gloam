@@ -132,7 +132,10 @@ await ok('what sits at an address is told in the open, and only for a real one',
   assert.deepEqual(await engine({ op: 'solana.at', address: someone, asset: 'usdc' }), { amount: '12340000' });
   assert.deepEqual(await engine({ op: 'solana.at', address: someone, asset: 'usdt' }), { amount: '0' });
   await assert.rejects(engine({ op: 'solana.at', address: '0x1234', asset: 'usdc' }));
-  await assert.rejects(engine({ op: 'solana.at', address: someone, asset: 'sol' }));
+  w.sol.set(someone, 890_881);
+  assert.deepEqual(await engine({ op: 'solana.at', address: someone, asset: 'sol' }), { amount: '890881' });
+  assert.deepEqual(await engine({ op: 'solana.at', address: RELAYER, asset: 'sol' }), { amount: '0' });
+  await assert.rejects(engine({ op: 'solana.at', address: someone, asset: 'doge' }));
 });
 
 const { address } = (await engine({ op: 'solana.open', id: 'solana:test', seed: randomBytes(32).toString('hex') })) as { address: string };

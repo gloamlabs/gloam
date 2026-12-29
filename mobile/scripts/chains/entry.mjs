@@ -345,12 +345,13 @@ const solanaTokensAt = async (owner, asset) => tokensAt(await tokenAccountsOf(ow
 
 const tokenProgramOf = (a) => TOKEN_PROGRAMS[a.tokenProgram === 'token-2022' ? 1 : 0];
 
-/** How much of a listed token sits at an address, in the open. */
+/** How much SOL, or of a listed token, sits at an address, in the open. */
 async function solanaAt(req) {
   const address = String(req.address ?? '').trim();
   if (!isSolanaAddress(address)) throw new Error('Not a Solana address');
   const asset = SOLANA_ASSETS.mainnet.find((x) => x.id === req.asset);
-  if (!asset?.mint) throw new Error('Gloam does not list that token on Solana.');
+  if (!asset) throw new Error('Gloam does not list that token on Solana.');
+  if (!asset.mint) return { amount: big(await solAt(address)) };
   return { amount: big((await solanaTokensAt(address, asset)).reduce((t, x) => t + x.amount, 0n)) };
 }
 
