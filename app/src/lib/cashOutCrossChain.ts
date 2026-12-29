@@ -47,6 +47,16 @@
  * for now. Elysium HYPE (and its other coins) got "Deposit addresses only
  * supported for major tokens", so only its USDC leaves this way.
  *
+ * Solana is a source too, but not a vault: the money leaves a private account
+ * there (lib/solanaRings) with a withdrawal to the deposit address, and a refund
+ * goes to that account's own public address. Its order is read by the same
+ * checks, with base58 addresses compared exactly. Relay's docs don't say whether
+ * Solana takes strict deposit addresses, so the route asks for one first and
+ * takes an open one only when Relay says strict isn't offered from there
+ * (strictNotOffered). An open address is still made for this one order; money
+ * sent to it later, or a different amount, would be filled as a new order at
+ * that moment's price instead of refunded.
+ *
  * Cross-chain is for "now" only. A cash out for later, or in pieces, stays on
  * its own chain: a scheduled proof can wait hours, and an order's price
  * should not.
@@ -54,7 +64,7 @@
 import { decodeFunctionData, formatUnits, isAddress, parseAbi, parseUnits, zeroAddress } from "viem";
 import { displayAmountNumber } from "./amountShort";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, RELAY_REFERRER, relayChainName } from "./bridge";
-import { relayDepositAddress, relayFees, relayRequestId, relayStepTx } from "./relayQuote";
+import { relayDepositAddress, relayError, relayFees, relayRequestId, relayStepTx } from "./relayQuote";
 import { ARC } from "./arc";
 import { ARBITRUM } from "./arbitrum";
 import { cashOutTargetProblemOn } from "./cashOutTarget";
@@ -167,8 +177,18 @@ export const CROSS_CHAIN_SOURCES: Readonly<Record<number, readonly { symbol: str
     : {}),
 };
 
+/**
+ * The stablecoins that can leave a private account on Solana for another chain. Kept apart from the
+ * vaults' list: a mint is base58, so it is compared exactly, never lowercased.
+ */
+export const SOLANA_CROSS_CHAIN_SOURCES: readonly { symbol: string; address: string; decimals: number }[] = [
+  { symbol: "USDC", address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", decimals: 6 },
+  { symbol: "USDT", address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", decimals: 6 },
+];
+
 /** The asset as a cross-chain source on this chain, or null when it can't leave this way. */
 export function crossChainSource(chainId: number, asset: string): { symbol: string; address: string; decimals: number } | null {
+  if (chainId === SOLANA_RELAY_ID) return SOLANA_CROSS_CHAIN_SOURCES.find((t) => t.address === asset) ?? null;
   const want = asset.toLowerCase();
   return CROSS_CHAIN_SOURCES[chainId]?.find((t) => t.address === want) ?? null;
 }
@@ -209,6 +229,14 @@ export function validCrossChainRecipient(dest: Pick<CrossChainDestination, "kind
 export function crossChainContractProblem(dest: Pick<CrossChainDestination, "kind" | "chainId" | "chain">, v: string): string | null {
   if (dest.kind !== "evm" || !isAddress(v)) return null;
   return cashOutTargetProblemOn(dest.chainId, v, dest.chain);
+}
+
+/**
+ * An address on Solana a refund can go to: base58, never the system program (Solana's zero address)
+ * or the token's own mint. The route also reads it from Solana (lib/solanaRecipient).
+ */
+export function validSolanaRefund(v: string, mint: string): boolean {
+  return SOLANA_ADDRESS.test(v) && v !== SOLANA_SYSTEM_PROGRAM && v !== mint;
 }
 
 /** What the vault pays out of `gross` at `bps`: the same floor(amount * bps / 10_000) fee as ShieldPoolCore. */
@@ -258,11 +286,15 @@ export type CrossChainAsk = {
   refundTo: string;
 };
 
-/** The body for Relay's /quote/v3: a strict deposit address, exact input, refunds to `refundTo` on this chain. */
-export function crossChainRelayBody(ask: CrossChainAsk): Record<string, unknown> {
+/**
+ * The body for Relay's /quote/v3: a strict deposit address, exact input, refunds to `refundTo` on this
+ * chain. `strict: false` asks for an open address instead, only after Relay said it has no strict ones
+ * from this chain (strictNotOffered).
+ */
+export function crossChainRelayBody(ask: CrossChainAsk, opts: { strict?: boolean } = {}): Record<string, unknown> {
   return {
-    // Nobody signs on the source chain: the vault pays the deposit address.
-    user: "0x000000000000000000000000000000000000dEaD",
+    // Nobody signs on the source chain: the vault (or the private account on Solana) pays the deposit address.
+    user: ask.sourceChainId === SOLANA_RELAY_ID ? ask.refundTo : "0x000000000000000000000000000000000000dEaD",
     recipient: ask.recipient,
     originChainId: ask.sourceChainId,
     destinationChainId: ask.destination.chainId,
@@ -271,13 +303,21 @@ export function crossChainRelayBody(ask: CrossChainAsk): Record<string, unknown>
     amount: ask.amount.toString(),
     tradeType: "EXACT_INPUT",
     useDepositAddress: true,
-    strict: true,
+    strict: opts.strict ?? true,
     refundTo: ask.refundTo,
     slippageTolerance: XCHAIN_SLIPPAGE_BPS,
     // Gloam already took its cash-out fee in the vault: no app fee on top.
     // v3 is always asked with Gloam's key, so the order is always tagged for /admin.
     referrer: RELAY_REFERRER,
   };
+}
+
+/**
+ * Relay refused because it has no strict deposit addresses from this chain ("strict is not supported
+ * for this origin chain", as it answered for Tempo), and for no other reason.
+ */
+export function strictNotOffered(data: unknown): boolean {
+  return /\bstrict\b[^.]*\bnot (?:supported|available|enabled)\b/i.test(relayError(data).message);
 }
 
 const ERC20_TRANSFER = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
@@ -294,6 +334,8 @@ const ERC20_TRANSFER = parseAbi(["function transfer(address to, uint256 amount) 
  *     this chain to `refundTo`;
  *   - the order runs past now plus XCHAIN_DEADLINE_MARGIN_SEC;
  *   - something arrives, at a minimum no higher than the expected amount.
+ * From Solana there is no ERC-20 call to read, so the deposit address is a base58 one that is none of
+ * the order's other addresses, and the order's own chain names are checked beside the rest.
  */
 export function readCrossChainQuote(
   data: any,
@@ -305,34 +347,48 @@ export function readCrossChainQuote(
   if (!steps || steps.length !== 1) return no("steps");
   const step = steps[0];
   const depositAddress = relayDepositAddress(step);
-  if (step?.id !== "deposit" || !isAddress(depositAddress)) return no("deposit address");
-  if (depositAddress.toLowerCase() === zeroAddress) return no("deposit address");
+  const from: CrossChainKind = ask.sourceChainId === SOLANA_RELAY_ID ? "svm" : "evm";
+  if (step?.id !== "deposit") return no("deposit address");
+  if (from === "svm") {
+    // Never the mint, the system program, or the account the money leaves and is refunded to.
+    if (!validSolanaRefund(depositAddress, ask.asset) || depositAddress === ask.refundTo) return no("deposit address");
+  } else if (!isAddress(depositAddress) || depositAddress.toLowerCase() === zeroAddress) return no("deposit address");
   const requestId = relayRequestId(data);
   if (!requestId) return no("request id");
 
   // The transaction Relay expects: the asset, sent to the deposit address, for exactly the amount (v3: the step's own `data`).
-  const item = relayStepTx(step) as Record<string, any> | null;
-  if (!item || Number(item.chainId) !== ask.sourceChainId) return no("transfer chain");
-  if (String(item.to ?? "").toLowerCase() !== ask.asset.toLowerCase()) return no("transfer token");
-  if (BigInt(item.value ?? 0) !== 0n) return no("transfer value");
-  try {
-    const call = decodeFunctionData({ abi: ERC20_TRANSFER, data: item.data });
-    if (call.functionName !== "transfer") return no("transfer call");
-    if (String(call.args[0]).toLowerCase() !== depositAddress.toLowerCase()) return no("transfer recipient");
-    if (call.args[1] !== ask.amount) return no("transfer amount");
-  } catch {
-    return no("transfer call");
+  if (from === "evm") {
+    const item = relayStepTx(step) as Record<string, any> | null;
+    if (!item || Number(item.chainId) !== ask.sourceChainId) return no("transfer chain");
+    if (String(item.to ?? "").toLowerCase() !== ask.asset.toLowerCase()) return no("transfer token");
+    if (BigInt(item.value ?? 0) !== 0n) return no("transfer value");
+    try {
+      const call = decodeFunctionData({ abi: ERC20_TRANSFER, data: item.data });
+      if (call.functionName !== "transfer") return no("transfer call");
+      if (String(call.args[0]).toLowerCase() !== depositAddress.toLowerCase()) return no("transfer recipient");
+      if (call.args[1] !== ask.amount) return no("transfer amount");
+    } catch {
+      return no("transfer call");
+    }
   }
 
   // The order itself, as Relay signed it.
   const order = data?.protocol?.v2?.orderData;
   const input = Array.isArray(order?.inputs) && order.inputs.length === 1 ? order.inputs[0] : null;
   if (!input) return no("order inputs");
-  if (String(input.payment?.currency ?? "").toLowerCase() !== ask.asset.toLowerCase()) return no("order token");
+  if (!sameAddress(from, input.payment?.currency, ask.asset)) return no("order token");
   if (String(input.payment?.amount ?? "") !== ask.amount.toString()) return no("order amount");
   const refunds = Array.isArray(input.refunds) ? input.refunds : [];
-  const refundHere = refunds.find((r: any) => String(r?.currency ?? "").toLowerCase() === ask.asset.toLowerCase());
-  if (!refundHere || String(refundHere.recipient ?? "").toLowerCase() !== ask.refundTo.toLowerCase()) return no("refund address");
+  const refundHere = refunds.find((r: any) => sameAddress(from, r?.currency, ask.asset));
+  if (!refundHere || !sameAddress(from, refundHere.recipient, ask.refundTo)) return no("refund address");
+  if (from === "svm") {
+    // The order names its chains in words. Every refund Relay may make is to the person: here, or in what they receive there.
+    if (input.payment?.chainId !== "solana" || refundHere.chainId !== "solana") return no("order chain");
+    const other = refunds.filter((r: any) => r !== refundHere);
+    if (!other.every((r: any) => sameAddress(ask.destination.kind, r?.recipient, ask.recipient))) return no("refund address");
+    const lands = data?.details?.currencyOut?.currency;
+    if (Number(lands?.chainId) !== ask.destination.chainId || !sameAddress(ask.destination.kind, lands?.address, ask.destination.token.address)) return no("lands on");
+  }
   const output = order?.output;
   const payments = Array.isArray(output?.payments) ? output.payments : [];
   if (payments.length !== 1) return no("order output");
