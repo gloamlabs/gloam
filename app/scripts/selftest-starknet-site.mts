@@ -4,7 +4,7 @@
  *
  * Two runs of this file (the second as a child process):
  *
- *  - off (the flag unset, as production builds it until Starknet opens):
+ *  - off (the flag unset, as a build without Starknet has it):
  *    llms.txt, the docs nav, search and sitemap, the hosted MCP's info and
  *    networks and Glim's knowledge say nothing about Gloam on Starknet, and
  *    /docs/starknet answers 404.
@@ -16,7 +16,7 @@
  *
  * Every run reads the source of the files that carry this copy: no line that
  * names Starknet says it hides who was paid without the open-channel
- * condition, none calls it anonymous, untraceable or live, none has an em
+ * condition, none calls it anonymous or untraceable, none has an em
  * dash or "happy to"; and every file under src/ that links /docs/starknet or
  * uses the docs' Starknet copy is gated by STARKNET_ENABLED.
  *
@@ -146,7 +146,7 @@ for (const f of SOURCES) {
     if (!/starknet/i.test(line)) return;
     const near = lines.slice(Math.max(0, i - 3), i + 4).join(" ");
     ok(!/—|happy to/i.test(line), `${f}:${i + 1}: no em dash or banned phrase`);
-    ok(!/\banonymous|untraceable|fully private|live since|is live\b/i.test(line), `${f}:${i + 1}: never anonymous, untraceable or live`);
+    ok(!/\banonymous|untraceable|fully private/i.test(line), `${f}:${i + 1}: never anonymous or untraceable`);
     if (/hides? who paid, who was paid/i.test(near)) ok(/open/i.test(near), `${f}:${i + 1}: "hides who paid, who was paid" only with the open-channel condition`);
     // (a line that says it never does, a rule or a comment, is the point, not a claim)
     ok(!/first payment[^.]*\bhides\b[^.]*\b(payee|who was paid)\b/i.test(line) || /\b(never|not)\b/i.test(line), `${f}:${i + 1}: never says a first payment hides the payee`);

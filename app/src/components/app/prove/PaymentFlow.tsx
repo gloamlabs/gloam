@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
+import { readDemo } from "@/lib/demoFlag";
+import { noteOwnerProblem } from "@/lib/noteVault";
 import { encodeProof, provePayment } from "@/lib/proofs";
 import { assetDecimals, assetLabel, formatAssetAmount, formatAssetAmountExact, parseAssetAmount, type LocalNote } from "@/lib/shield";
 import { amountTextError, amountChars } from "@/lib/amountText";
@@ -87,9 +89,7 @@ export function PaymentFlow({ notes }: { notes: LocalNote[] }) {
       ? amountTextError(minText, assetDecimals(asset))
       : minAmount == null || minAmount <= 0n
       ? "Enter the minimum to show"
-      : minAmount > amount
-        ? `Can't be more than you received (${formatAssetAmount(amount, asset)} ${sym})`
-        : null;
+      : minAmount >= (1n << 128n) ? "This minimum is too large." : null;
   const forLabel = verifierLabel(verifier);
   const missing = minProblem ?? (!forLabel ? "Say who it is for" : null);
   const canCreate = !busy && missing == null;
@@ -106,15 +106,30 @@ export function PaymentFlow({ notes }: { notes: LocalNote[] }) {
     setBusy(true);
     const expiresAt = expiresAtFor(expiry);
     try {
-      const p = await provePayment({
-        chainId: note.chainId,
-        pool: note.pool,
-        note,
-        reveal,
-        minAmount: reveal ? undefined : minAmount,
-        verifier: forLabel!,
-        expiresAt,
-      });
+      const args = { chainId: note.chainId, pool: note.pool, note, verifier: forLabel!, expiresAt };
+      const demo = readDemo();
+      let p;
+      if (reveal) {
+        p = await provePayment({ ...args, reveal: true });
+      } else {
+        const { reviewReceipt, saveQuestion } = await import("@/lib/raspel/funds");
+        if (noteOwnerProblem(note)) throw new Error("Account changed");
+        const result = await reviewReceipt({ ...args, reveal: false, minAmount }, demo, saveQuestion,
+          async request => {
+            if (readDemo() !== demo || noteOwnerProblem(note)) throw new Error("Account changed");
+            return provePayment(request);
+          });
+        if (readDemo() !== demo || noteOwnerProblem(note) || expiresAt <= Math.floor(Date.now() / 1000)) {
+          throw new Error("Session changed");
+        }
+        if (result.kind !== "ready") {
+          setErr({ tone: "warn", text: result.kind === "blocked"
+            ? "Privacy limit reached. An earlier check used this payment differently."
+            : "This payment cannot cover the minimum. The question was saved. No proof was created." });
+          return;
+        }
+        p = result.proof;
+      }
       setDone({
         token: encodeProof(p),
         asset,
@@ -125,12 +140,14 @@ export function PaymentFlow({ notes }: { notes: LocalNote[] }) {
         chainId: note.chainId,
         note: note.note,
       });
-      void import("@/lib/track").then(({ track }) => {
+      if (reveal) void import("@/lib/track").then(({ track }) => {
         track("proof_created", { kind: "payment", chainId: note.chainId });
       });
     } catch (e) {
-      setErr(friendlyProveError(e, "payment"));
-      void import("@/lib/track").then(({ track }) => {
+      setErr(reveal ? friendlyProveError(e, "payment") : {
+        tone: "danger", text: "We could not complete this check. Nothing is available to share. The minimum may already be saved.",
+      });
+      if (reveal) void import("@/lib/track").then(({ track }) => {
         track("proof_create_failed", { kind: "payment", reason: proveFailReason(e) });
       });
     } finally {
@@ -319,7 +336,7 @@ export function PaymentFlow({ notes }: { notes: LocalNote[] }) {
               >
                 {minText && minProblem
                   ? minProblem
-                  : `Any figure up to ${formatAssetAmount(amount, asset)} ${sym}. A round number gives away the least.`}
+                  : "This browser saves the minimum before checking, even if you fall short. A different minimum or a funds check using this payment will be blocked."}
               </p>
             </div>
           )}
@@ -343,7 +360,7 @@ export function PaymentFlow({ notes }: { notes: LocalNote[] }) {
                 className="btn btn-ink btn-lg max-sm:w-full"
               >
                 <ShieldCheck className="h-4 w-4" />
-                Create proof
+                {reveal ? "Create proof" : "Save and check"}
               </button>
               {missing && <span className="text-[13px] text-mute">{missing}</span>}
             </div>

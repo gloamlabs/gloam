@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
@@ -6,7 +7,7 @@ import { Footer } from "@/components/Footer";
 import { FlowField } from "@/components/ui/FlowField";
 import { SealedField } from "@/components/ui/SealedField";
 import { robinhood } from "@/lib/chain";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { CopyAddress, TokenFilm } from "./TokenClient";
 import { VOTES } from "@/lib/vote/config";
 import { CASH_OUT_FEE_BPS, MAX_CASH_OUT_FEE_BPS, bpsPercent } from "@/lib/cashOutFee";
@@ -129,7 +130,7 @@ const QUESTIONS: Question[] = [
   },
   {
     q: "Is there an airdrop for testnet users?",
-    a: "Nothing is decided. If that changes, you will hear it from @gloamtrade on X first.",
+    a: `Nothing is decided. If that changes, you will hear it from ${X_HANDLE} on X first.`,
   },
 ];
 
@@ -151,7 +152,7 @@ const PHASES: Phase[] = [
     title: "Mainnet",
     done: true,
     items: [
-      `Gloam live on ${liveMainnetNames()} mainnet`,
+      `Gloam live on ${SITE_MAINNET_NAMES}`,
       "Shield $GLOAM in the Robinhood Chain pool: the deposit limits sit above the 500,000 supply, so they don't cap a deposit",
       `Fees on: direct deposits and payments free, ${fee} on cash-outs, and half of Gloam's fees currently put toward $GLOAM buybacks`,
       { text: "First buybacks done, every round burned. See the log", href: "#buybacks" },
@@ -642,8 +643,7 @@ function GetSection() {
           Copy the contract from{" "}
           <a href="#contract" className={LINK}>
             below
-          </a>{" "}
-          or from @gloamtrade on X. Anything else claiming to be $GLOAM is not ours.
+          </a>. Anything else claiming to be $GLOAM is not ours.
         </>
       ),
     },
@@ -710,7 +710,7 @@ export default async function TokenPage() {
             <div className="relative grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14">
               <div className="max-w-[460px] lg:pt-4">
                 <p className="text-[18px] leading-relaxed text-soft sm:text-[19px]">
-                  Private money is coming onchain, and $GLOAM holders get a say in
+                  Private finance is coming onchain, and $GLOAM holders get a say in
                   where it goes. Live on Robinhood Chain.
                 </p>
                 <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -820,7 +820,7 @@ export default async function TokenPage() {
               <p className="text-[14px] text-mute">Contract</p>
               <h2 className="t-display-l mt-4 max-w-[14ch]">Check it yourself</h2>
               <p className="mt-5 max-w-[42ch] text-[15px] leading-relaxed text-mute">
-                Always copy the address from here or from @gloamtrade on X. Anything
+                Always copy the address from this page. Anything
                 else claiming to be $GLOAM is not ours.
               </p>
             </div>

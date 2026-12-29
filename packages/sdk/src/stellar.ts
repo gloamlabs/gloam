@@ -276,6 +276,7 @@ export async function cashOutStellar(account: GloamStellarAccount, input: Stella
   const { amount } = input;
   if (typeof amount !== "bigint" || amount < 1n || amount > net.maxSend) throw new StellarError(`An amount is above 0 and at most ${display(net.maxSend)}.`, "bad_amount");
   const [can, feeBps] = await Promise.all([canReceive(s.vault, symbol, to), cashOutFeeBps(s.vault)]).catch((e) => { throw asStellarError(e); });
+  if (can === "needs memo") throw new StellarError("That address needs a memo with every payment, as most exchanges' do, and a cash out can't carry one. Cash out to your own wallet, then send it on.", "bad_recipient");
   if (can !== "yes") throw new StellarError(can === "not open" ? "That Stellar account isn't open yet, so it can't be paid." : `That Stellar account hasn't added ${symbol}, so it can't be paid.`, "bad_recipient");
   if (input.maxFeeBps !== undefined && feeBps > input.maxFeeBps) throw new StellarError(`The vault keeps ${feeBps / 100}% of a cash out, more than maxFeeBps allows.`, "fee_changed");
   const sent = await move(account, { kind: "cash", amount, to, feeBps }, input);

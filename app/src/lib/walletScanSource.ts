@@ -129,7 +129,7 @@ async function knownAndCurrent(client: PublicClient, pool: Address, root: Hex, l
 const sameHex = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
 
 /** The server's copy for `pool`, or null if it is unavailable, slow, malformed or for another pool or board. Sends only the network. */
-async function fetchCopy(net: ScanNet, pool: Address): Promise<VaultHistory | null> {
+export async function fetchVaultCopy(net: ScanNet, pool: Address): Promise<VaultHistory | null> {
   if (typeof fetch !== "function") return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), COPY_TIMEOUT_MS);
@@ -257,14 +257,26 @@ async function walkAll(
  * `net`'s vault history, read through `client`: the server's copy when it
  * checks out, else the chain walked from the vault's first block. With
  * `board: false` (lib/vaultState) the board's messages are left out.
- * `copy: false` skips the server's copy. Throws when the chain could not be
- * read, a rate limit only after the walk ran out of tries.
+ * `copy: false` skips the server's copy; `walk: false` (lib/depositScan, which
+ * has a narrower walk of its own) gives null instead of walking the chain.
+ * Throws when the chain could not be read, a rate limit only after the walk ran
+ * out of tries.
  */
 export async function readVaultHistory(
   client: PublicClient,
   net: ScanNet,
-  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean; board?: boolean } = {}
-): Promise<VaultHistoryRead> {
+  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean; board?: boolean; walk: false }
+): Promise<VaultHistoryRead | null>;
+export async function readVaultHistory(
+  client: PublicClient,
+  net: ScanNet,
+  opts?: { onProgress?: (p: ScanProgress) => void; copy?: boolean; board?: boolean }
+): Promise<VaultHistoryRead>;
+export async function readVaultHistory(
+  client: PublicClient,
+  net: ScanNet,
+  opts: { onProgress?: (p: ScanProgress) => void; copy?: boolean; board?: boolean; walk?: boolean } = {}
+): Promise<VaultHistoryRead | null> {
   const pool = net.pool;
   if (!pool) throw new Error("This network has no vault yet.");
   if (client.chain && client.chain.id !== net.chainId) {
@@ -276,7 +288,7 @@ export async function readVaultHistory(
   head.catch(() => undefined);
   if (opts.copy !== false) {
     opts.onProgress?.({ step: "copy" });
-    const copy = await fetchCopy(net, pool);
+    const copy = await fetchVaultCopy(net, pool);
     if (copy) {
       try {
         const got = await fromCopy(client, net, pool, copy, await head, withBoard, opts.onProgress);
@@ -287,6 +299,7 @@ export async function readVaultHistory(
       }
     }
   }
+  if (opts.walk === false) return null;
   return walkAll(client, net, pool, await head, withBoard, opts.onProgress);
 }
 

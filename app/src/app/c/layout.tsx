@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 
+// A CSP nonce is valid for one HTML response only (src/proxy.ts).
+export const dynamic = "force-dynamic";
+
 // Short claim links (gloam.trade/c#...). The payment is in the fragment, so
 // link previews and the server never see it; the page is /claim's.
 export const metadata: Metadata = {

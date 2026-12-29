@@ -1,12 +1,12 @@
 import type { PostCoverId } from "@/lib/posts";
 
 /*
- * Post covers as text: one small figure per post, drawn in characters, with a
- * lot of open space around it. Monochrome; where a picture has a private
- * thing, that thing is green. Each figure is a function of position, rendered
- * once into lines of text. The site draws them in a monospace font
- * (components/blog/PostCover); the link preview cards place each character in
- * its own cell (lib/postCard). Nothing random: the same cover on every render.
+ * The figures on the posts' link preview cards: one small figure per post,
+ * drawn in characters, with a lot of open space around it. Monochrome; where a
+ * picture has a private thing, that thing is green. Each figure is a function
+ * of position, rendered once into lines of text, and the card places each
+ * character in its own cell (lib/postCard). Nothing random: the same figure on
+ * every render. The site's own covers are larger (lib/postCovers).
  */
 
 const RAMP = " .:-=+*#%@";
@@ -83,6 +83,18 @@ const quantum: Shape = (x, y) => {
     return lum > 0.04 ? { v: 0.08 + lum * 0.78 } : null;
   }
   return onOrbit ? { c: "." } : null;
+};
+
+/* ---------- Private finance: thin lines that start as a balance and rise; one of them is yours ---------- */
+
+const finance: Shape = (x, y) => {
+  if (x % 2 !== 0 || Math.abs(x) > 28) return null;
+  const t = (x + 28) / 56;
+  const top = 12 - 27 * t ** 1.8 - 2.4 * Math.sin(t * 9) * (1 - t);
+  if (y < top || y > 16) return null;
+  if (x === 14) return { c: "@", s: true };
+  const deep = (y - top) / (18 - top);
+  return { c: deep < 0.4 ? "|" : deep < 0.7 ? ":" : "." };
 };
 
 /* ---------- Solana: privacy rings, the private balance in the middle ---------- */
@@ -204,6 +216,7 @@ const tempo: Shape = (x, y) => {
 };
 
 const SHAPES: Record<PostCoverId, Shape> = {
+  finance,
   quantum,
   solana,
   starknet,

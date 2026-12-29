@@ -90,8 +90,41 @@ export function memoBytesToTicket(data: Hex): string {
  */
 export const PUBLIC_LOG_BLOCKS = 100_000n;
 
-/** The archive's walk: gloam.trade's proxy takes 10,000 blocks a read (a smaller cap splits it). */
-const ARCHIVE_WALK: WalkTuning = { span: 10_000n, parallel: 3, spacingMs: 120 };
+/**
+ * The archive's walk: 10,000 blocks a read, or the network's own `logRange` where
+ * that is less. gloam.trade's proxy refuses a wider read, and each refusal is a
+ * request of its own before the split.
+ */
+function archiveWalk(logRange: bigint): WalkTuning {
+  return { span: logRange < 10_000n ? logRange : 10_000n, parallel: 3, spacingMs: 120 };
+}
+
+/**
+ * The board's older messages from the server's copy of the network's history
+ * (/api/vault-history, the same answer for everyone), or null without one that
+ * reaches back to `from`. Asked only where the walk would read those blocks
+ * through gloam.trade's own archive anyway (BNB Chain), so nothing is taken from
+ * the server that was read elsewhere before. A message is still only a hint: a
+ * payment counts once its note is found in the vault (lib/autoReceive).
+ */
+async function memosFromCopy(net: GloamNetwork, from: bigint, latest: bigint): Promise<{ memos: ScannedMemo[]; toBlock: bigint } | null> {
+  if (!net.pool) return null;
+  const { fetchVaultCopy } = await import("./walletScanSource");
+  const copy = await fetchVaultCopy(net, net.pool);
+  if (!copy || copy.boardFrom === null || BigInt(copy.boardFrom) > from) return null;
+  const last = BigInt(copy.toBlock);
+  const toBlock = last < latest ? last : latest;
+  const memos = copy.memos
+    .filter((m) => BigInt(m.bn) >= from && BigInt(m.bn) <= toBlock)
+    .map((m) => ({
+      paymentCommitment: m.c,
+      poster: "0x0000000000000000000000000000000000000000" as Address,
+      ticket: m.m,
+      txHash: m.tx,
+      blockNumber: BigInt(m.bn),
+    }));
+  return { memos, toBlock };
+}
 
 export type ScannedMemo = {
   paymentCommitment: Hex;
@@ -118,7 +151,7 @@ export async function fetchPaymentMemos(
   if (!board) return [];
   // a memo from before the pool existed can't be for one of its notes, so start at whichever came later
   const floor = net.deployBlock != null && net.deployBlock > board.deployBlock ? net.deployBlock : board.deployBlock;
-  const fromBlock = fromBlockOverride ?? floor;
+  let fromBlock = fromBlockOverride ?? floor;
   // First deploy indexed the poster too; the fixed board emits only commitment + memo.
   const inputs = board.emitsPoster
     ? ([
@@ -136,17 +169,21 @@ export async function fetchPaymentMemos(
   // old blocks straight from the archive where the public RPCs dropped them, the rest as before
   const archive = net.logCanary ? archiveLogClientFor(net) : null;
   const split = latest > PUBLIC_LOG_BLOCKS ? latest - PUBLIC_LOG_BLOCKS : 0n;
+  // In December 2026 the walk from the first block was about 900 requests for every new
+  // account, on whatever network it used: the copy answers it in one.
+  const copy = archive && fromBlock < split ? await memosFromCopy(net, fromBlock, latest).catch(() => null) : null;
+  const out: ScannedMemo[] = copy?.memos ?? [];
+  if (copy) fromBlock = copy.toBlock + 1n > fromBlock ? copy.toBlock + 1n : fromBlock;
   const raw =
     archive && fromBlock < split
       ? (
           await Promise.all([
-            walkLogs(archive, board.address, fromBlock, split - 1n, ARCHIVE_WALK),
+            walkLogs(archive, board.address, fromBlock, split - 1n, archiveWalk(net.logRange)),
             walkLogs(client, board.address, split, latest, tuning),
           ])
         ).flat()
       : await walkLogs(client, board.address, fromBlock, latest, tuning);
   const logs = parseEventLogs({ abi: [{ type: "event", name: "PaymentMemo", inputs }], logs: raw, strict: false });
-  const out: ScannedMemo[] = [];
   for (const log of logs) {
     const args = log.args as {
       paymentCommitment?: Hex;

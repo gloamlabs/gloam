@@ -73,7 +73,7 @@ export async function POST(req: Request) {
     chain: relayChain(vault, main),
     verify: (o) => verifyOp(o, new URL(req.url).origin + "/circuits"),
     screen: screenStellarAddress,
-    count: () => relayCount(req, vault, process.env, Date.now(), moveWeight(op)),
+    count: () => relayCount(req, vault, process.env, Date.now(), moveWeight(op), op.kind === "unshield"),
   });
   if (!out.ok) return refuse(out.status, out.code, out.message);
   after(out.finish);

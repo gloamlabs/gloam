@@ -4,9 +4,11 @@
  * contain, and the welcome text. Kept pure so scripts/selftest-telegram.mts
  * can check every rule, including the false positives.
  */
+import { GLOAM_X } from "../gloamX";
 import { createHash, timingSafeEqual } from "crypto";
 import { english } from "viem/accounts";
-import { baseSepoliaPool, ethereumSepoliaPool, liveMainnetNames, mainnetPool } from "@/lib/mainnet";
+import { baseSepoliaPool, ethereumSepoliaPool, mainnetPool } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { COPYCAT_GLOAM, GLOAM_TOKEN } from "./knowledge";
 import type { TgMessage, TgPhotoSize, TgUser } from "./telegram";
 import { ELYSIUM, ELYSIUM_RPC_DISPLAY, ELYSIUM_TESTNET } from "@/lib/elysium";
@@ -1249,7 +1251,7 @@ export type ReplyPolicy = {
 export function linkAllowed(link: string): boolean {
   const { host, path } = hostOf(link);
   if (host === "gloam.trade") return true;
-  if (host === "x.com" || host === "twitter.com") return /^\/gloamtrade(?:[/?#]|$)/i.test(path);
+  if (host === "x.com" || host === "twitter.com") return path.split(/[/?#]/, 2)[1]?.toLowerCase() === GLOAM_X;
   if (host === "orynth.dev") return /^\/projects\/gloam(?:[/?#]|$)/i.test(path);
   if (host === "dexscreener.com") return path.toLowerCase().startsWith(`/robinhood/${GLOAM_TOKEN.address.toLowerCase()}`);
   if (host === "coingecko.com") return /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?coins\/gloam(?:[/?#]|$)/i.test(path);
@@ -1539,10 +1541,10 @@ export function welcomeHtml(joiners: Joiner[]): string {
   const others = joiners.length - tags.length;
   if (others > 0) tags.push(`${others} ${others === 1 ? "other" : "others"}`);
   const list = tags.length > 1 ? `${tags.slice(0, -1).join(", ")} and ${tags[tags.length - 1]}` : (tags[0] ?? "friends");
-  // A warm hello and where to start, naming every mainnet with a vault in. No admin handles: they would ping the admins on every welcome, and the group shows who they are.
+  // A warm hello and where to start, naming every supported mainnet. No admin handles: they would ping the admins on every welcome, and the group shows who they are.
   return (
     `Welcome to Gloam, ${list}. Glad you're here.\n\n` +
-    `Send and receive money privately on ${liveMainnetNames()} at gloam.trade/app. Questions go in Help.\n\n` +
+    `Send and receive money privately on ${SITE_MAINNET_NAMES} at gloam.trade/app. Questions go in Help.\n\n` +
     `Never share your keys with anyone.`
   );
 }

@@ -10,7 +10,15 @@
  *  - user registry: register (0) and setMergeEncryption (1). The relay pays the
  *    record's rent (about 0.0016 SOL), so registrations are rate limited.
  *  - shielded pool: transact (16) and mergeTransact (17): a private payment, a
- *    cash out, a merge.
+ *    cash out, a merge. Its data must read whole, byte for byte, as the SDK
+ *    writes it (lib/proofs/solanaTransact), in one of two layouts: ending where
+ *    @heliuslabs/spr 0.9 ends it, or with the one attestation 0.10 adds after
+ *    it. Both, because browsers, npm users and the phone app update at
+ *    different times. Whether an attestation is needed, and good, is the
+ *    program's to say (the route simulates before it sends).
+ *    Never public_withdraw (24): it publishes the account's nullifier secret,
+ *    which covers the whole account and never changes. Gloam builds none, and
+ *    the relay refuses one.
  *  - shielded pool deposit (15), alone in its transaction: a private account
  *    making money that arrived at its own address private (money brought over
  *    from another chain lands there first, lib/solanaRings/bridgeIn). The
@@ -64,6 +72,7 @@ import {
   getTransactionDecoder,
   type Address,
 } from "@solana/kit";
+import { MERGE_TRANSACT_TAG, TRANSACT_TAG, decodeTransact, isMergeTransact } from "../proofs/solanaTransact";
 import { isSolanaProgramOrMint, ringsAssets, RINGS_SOL_MINT, SOLANA_RINGS_NETWORK, type RingsNetwork } from "./config";
 
 export const SHIELDED_POOL_PROGRAM = "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW";
@@ -91,7 +100,7 @@ const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
 const SET_COMPUTE_UNIT_LIMIT = 2;
 const SET_COMPUTE_UNIT_PRICE = 3;
 const REGISTRY_ALLOWED = new Set([0, 1]);
-const POOL_ALLOWED = new Set([16, 17]);
+const POOL_ALLOWED = new Set([TRANSACT_TAG, MERGE_TRANSACT_TAG]);
 const POOL_DEPOSIT = 15;
 const ATA_CREATE_IDEMPOTENT = 1;
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
@@ -264,6 +273,8 @@ export function checkSponsoredTransaction(wire: Uint8Array, relayer: string, lim
       depositor = d.depositor;
     } else if (program === SHIELDED_POOL_PROGRAM) {
       if (tag === undefined || !POOL_ALLOWED.has(tag)) return no("pool instruction not allowed");
+      const whole = tag === TRANSACT_TAG ? decodeTransact(data as Uint8Array) !== null : isMergeTransact(data as Uint8Array);
+      if (!whole) return no("pool instruction not allowed: it doesn't read as a payment or a merge");
       poolTransact = true;
       const accts = ix.accounts ?? [];
       for (const a of accts) transactAccounts.add(a.address as string);

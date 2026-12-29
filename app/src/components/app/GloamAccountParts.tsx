@@ -5,7 +5,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { EMBEDDED_WALLETS, embeddedRpId } from "@/lib/embeddedWallet";
 import { embeddedAuth, onEmbeddedAuth } from "@/lib/turnkeyBridge";
 import { GLOAM_SOLANA_OFF, gloamSolana, onGloamSolana, retryGloamSolana } from "@/lib/turnkeySolana";
-import { codeRootFor, keptCodeSecret } from "@/lib/solanaRings/gloamCodes";
+import { OWNER_CODES_SAVED_EVENT } from "@/lib/ownerCodes";
+import { SOLANA_CODES_SAVED_EVENT, codeRootFor, keptCodeSecret } from "@/lib/solanaRings/gloamCodes";
 import {
   BAD_CODE_TEXT,
   accountSeedFromRoot,
@@ -69,7 +70,7 @@ export type GloamAccountAction = (label: string, onClick: () => void, stop?: str
 /**
  * How a Gloam account (lib/turnkeySolana) opens its private account on Solana,
  * in the setup card: never from a signature, which Turnkey keeps, but from a
- * secret Turnkey never sees (lib/solanaRings/gloamRoot).
+ * secret made on the person's device (lib/solanaRings/gloamRoot).
  *  - This browser keeps the account's backup code: it opens with no prompt.
  *    The passkey and another code stay a tap away: a code kept here (made here,
  *    or brought in by a recovery backup) never locks out the account another opens.
@@ -77,8 +78,8 @@ export type GloamAccountAction = (label: string, onClick: () => void, stop?: str
  *    device that has the passkey. "Use a backup code" stays open for a browser
  *    where the passkey can't.
  *  - Signed in with an email alone: a backup code made here, shown once to save,
- *    then kept sealed in this browser (lib/solanaRings/gloamCodes) and in a
- *    passkey recovery backup. A new device asks for it.
+ *    then kept sealed in this browser (lib/solanaRings/gloamCodes) and in the
+ *    recovery backup. A new device without that backup asks for it.
  */
 export function GloamAccountOpen({ returning, action }: { returning: boolean; action: GloamAccountAction }) {
   const sol = useSolana();
@@ -145,7 +146,17 @@ export function GloamRootOpen({
   const [copied, setCopied] = useState(false);
   const busy = Boolean(task);
 
-  // Whether this browser keeps this account's backup code (read once per account).
+  // A recovery backup can bring the code in while this card is up.
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    const again = () => setArrived((n) => n + 1);
+    for (const e of [OWNER_CODES_SAVED_EVENT, SOLANA_CODES_SAVED_EVENT]) window.addEventListener(e, again);
+    return () => {
+      for (const e of [OWNER_CODES_SAVED_EVENT, SOLANA_CODES_SAVED_EVENT]) window.removeEventListener(e, again);
+    };
+  }, []);
+
+  // Whether this browser keeps this account's backup code.
   useEffect(() => {
     if (!owner) return;
     let live = true;
@@ -159,7 +170,7 @@ export function GloamRootOpen({
     return () => {
       live = false;
     };
-  }, [owner, task, codes]);
+  }, [owner, task, codes, arrived]);
 
   // The code made for this account is wiped from memory when the card goes.
   useEffect(
@@ -333,7 +344,7 @@ export function GloamRootOpen({
   };
   return (
     <>
-      {lead("A backup code opens it. The code is made in this browser, so Gloam's servers never see it.")}
+      {lead("A backup code opens it. It is made in this browser, and your recovery backup keeps it if recovery is on.")}
       <p className="mt-2 max-w-[56ch] text-[13.5px] leading-relaxed text-foreground">A new code makes a new, empty private account.</p>
       {action("Make my backup code", make)}
       <button type="button" disabled={busy} onClick={() => setMode("code-enter")} className="btn btn-ghost btn-lg btn-block mt-2.5">

@@ -1,3 +1,4 @@
+import { currentGloamLink, currentGloamText } from "@/lib/gloamX";
 import type { ReactNode } from "react";
 import type { ArticleBlock, Media, Post, Video } from "@/lib/contestGallery";
 
@@ -11,26 +12,27 @@ const LINK = "text-foreground underline decoration-line-strong underline-offset-
 const URL_RE = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'])/g;
 
 /** A link out: never followed for search, never told where it came from. */
-function Out({ href, children }: { href: string; children: ReactNode }) {
+function Out({ href, children }: { href: string; children?: string }) {
+  const url = currentGloamLink(href);
+  const label = children ?? url.replace(/^https?:\/\//, "").replace(/\/$/, "");
   return (
-    <a href={href} target="_blank" rel="nofollow ugc noopener noreferrer" className={LINK}>
-      {children}
+    <a href={url} target="_blank" rel="nofollow ugc noopener noreferrer" className={LINK}>
+      {currentGloamText(label)}
     </a>
   );
 }
 
 /** Plain text with its web addresses as links. */
 export function Linked({ text }: { text: string }) {
-  const parts = text.split(URL_RE);
+  // Some archived posts run the website and the next mention together.
+  const parts = text.replace(/(https?:\/\/gloam\.trade)\.(?=@)/gi, "$1. ").split(URL_RE);
   return (
     <>
       {parts.map((p, i) =>
         i % 2 === 1 ? (
-          <Out key={i} href={p}>
-            {p.replace(/^https?:\/\//, "").replace(/\/$/, "")}
-          </Out>
+          <Out key={i} href={p} />
         ) : (
-          <span key={i}>{p}</span>
+          <span key={i}>{currentGloamText(p)}</span>
         )
       )}
     </>
@@ -135,7 +137,7 @@ export function Article({ blocks }: { blocks: ArticleBlock[] }) {
     if (b.t === "img") {
       out.push(
         <div key={i} className="my-8">
-          <Picture m={b} caption={b.caption} />
+          <Picture m={b} caption={b.caption && currentGloamText(b.caption)} />
         </div>
       );
     } else if (b.t === "ul" || b.t === "ol") {
@@ -152,13 +154,13 @@ export function Article({ blocks }: { blocks: ArticleBlock[] }) {
     } else if (b.t === "h1") {
       out.push(
         <h2 key={i} className="mt-12 text-balance text-[26px] font-light leading-tight tracking-[-0.015em] sm:text-[30px]">
-          {b.s}
+          {currentGloamText(b.s)}
         </h2>
       );
     } else if (b.t === "h2") {
       out.push(
         <h3 key={i} className="mt-10 text-balance text-[21px] leading-snug tracking-[-0.01em]">
-          {b.s}
+          {currentGloamText(b.s)}
         </h3>
       );
     } else if (b.t === "quote") {

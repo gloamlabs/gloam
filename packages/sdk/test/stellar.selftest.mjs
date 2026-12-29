@@ -3,7 +3,8 @@
  *
  *  - the facts: the assets, the list ids and names, "not open yet" said plainly, and addresses read
  *    the way the Stellar SDK reads them
- *  - mainnet refuses (StellarOffError) while it has no vault
+ *  - mainnet refuses (StellarOffError) while it has no vault, and the facts stop saying "not open
+ *    yet" with the release that has one
  *  - an account opens the same each time, its address reads whole, a cut or changed one doesn't,
  *    and nothing printed or serialised from it carries its keys
  *  - a wrong recipient, amount or team is refused before anything is read or proven
@@ -16,6 +17,7 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { inspect } from "node:util";
 import { StrKey } from "@stellar/stellar-sdk";
 import { privateKeyToAccount } from "viem/accounts";
@@ -32,7 +34,9 @@ const s = await import("../dist/stellar.js");
 assert.ok(typeof root.stellarNetworkInfo === "function" && root.STELLAR_PRIVACY === s.STELLAR_PRIVACY, "the root export carries the facts");
 const info = s.stellarNetworkInfo();
 assert.deepEqual([info.key, info.assets.map((a) => a.symbol).join()], ["stellar-mainnet", "USDC"], "mainnet takes USDC only");
-assert.match(info.status, /Not open yet/);
+/** Whether this build has the mainnet vault in it (app/scripts/pin-stellar-vault.mts). */
+const pinned = !readFileSync(new URL("../src/stellar/deployment.ts", import.meta.url), "utf8").includes("export const MAIN_VAULT: StellarVault | null = null;");
+assert.equal(/Not open yet/.test(info.status), !pinned, "stellarInfo.ts says whether mainnet is open: change it with the vault");
 assert.equal(root.networkName(s.STELLAR_LIST_IDS.mainnet), "Stellar");
 assert.equal(root.networkName(s.STELLAR_LIST_IDS.testnet), "Stellar testnet");
 assert.ok(!/anonymous|untraceable|audited|—/i.test(JSON.stringify([s.STELLAR_PRIVACY, s.STELLAR_PRIVACY_NOTE, s.STELLAR_FEES])), "no overclaims");
@@ -61,7 +65,8 @@ assert.equal(s.formatStellarAmount(25_000_000n), "2.5");
 
 // ---------------------------------------------------------------- accounts
 const key = `0x${"44".repeat(32)}`, wallet = privateKeyToAccount(key);
-await assert.rejects(s.openStellarAccount({ wallet }), s.StellarOffError, "mainnet has no vault yet");
+if (pinned) assert.equal((await s.openStellarAccount({ wallet })).network, "mainnet");
+else await assert.rejects(s.openStellarAccount({ wallet }), s.StellarOffError, "mainnet has no vault yet");
 await assert.rejects(s.openStellarAccount({ wallet, network: "testnet", baseUrl: "http://evil.example" }), /https origin/);
 const open = (index) => s.openStellarAccount({ wallet, network: "testnet", index });
 const a = await open(0), again = await open(0), second = await open(1);

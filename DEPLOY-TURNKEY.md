@@ -55,11 +55,11 @@ connects by itself when Solana is picked (a browser wallet can still be picked i
 and signs transactions only, with Turnkey's raw Ed25519 signing (`sign_raw_payload`, no
 hash), stamped by the session like every other request. It has no message signing: the
 person's private account on Solana never comes from a Turnkey signature (Turnkey keeps
-those, and Gloam's Turnkey account can read them). It opens from a secret Turnkey never
-sees (`lib/solanaRings/gloamRoot`): the WebAuthn PRF output of the passkey the person
-signs in with, or, for an email sign-in, a backup code made in the browser and shown once
-(kept sealed in the browser, `lib/solanaRings/gloamCodes`, and in a passkey-keyed recovery
-backup). No dashboard setting changes.
+those, and Gloam's Turnkey account can read them). It opens from a secret made on the
+person's device (`lib/solanaRings/gloamRoot`): the WebAuthn PRF output of the passkey the
+person signs in with, or, for an email sign-in, a backup code made in the browser and shown
+once (kept sealed in the browser, `lib/solanaRings/gloamCodes`, and in the recovery backup,
+so signing in elsewhere brings the account back). No dashboard setting changes.
 
 ### Continue with Google (optional)
 
@@ -133,8 +133,8 @@ Gloam's Turnkey account can read. A recovery key made from one could be rebuilt 
 the person, so the app offers recovery with a passkey (WebAuthn PRF) instead: one tap,
 once per wallet per browser, only while the Gloam wallet is connected. Nothing turns on
 by itself. Where the browser can't make a passkey backup, the app offers the wallet's
-signature and says plainly that Turnkey could open that backup; Settings and `/privacy`
-say the same.
+signature and says plainly that Turnkey could open that backup, the backup codes of the
+private accounts on other networks included; Settings and `/privacy` say the same.
 
 ### Gas sponsorship (optional)
 

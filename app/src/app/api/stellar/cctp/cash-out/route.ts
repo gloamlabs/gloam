@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   if (!deps) return RELAY_OFF();
   const tooMany = await relayAttempt(req, vault);
   if (tooMany) return refuse(tooMany);
-  const out = await cashOutAcross({ ...deps, op, terms, verify: (o) => verifyOp(o, new URL(req.url).origin + "/circuits"), count: () => relayCount(req, vault) });
+  const out = await cashOutAcross({ ...deps, op, terms, verify: (o) => verifyOp(o, new URL(req.url).origin + "/circuits"), count: () => relayCount(req, vault, process.env, Date.now(), 1, true) });
   if (!out.ok) return refuse(out);
   after(async () => {
     await out.finish();

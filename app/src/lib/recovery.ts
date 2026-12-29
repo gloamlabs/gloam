@@ -34,7 +34,7 @@
 import { getAddress, hexToBytes, keccak256, type Address, type Hex } from "viem";
 import { onAccountBound, scopedKey, writableKey } from "./accountSlot";
 import { readDemo } from "./demoFlag";
-import { dataKeyLocked, getAllNotes, onNotesSaved, openJson, sealJson, setAllNotes, storedNotesOpen, syncFromDisk, unlockNoteVault } from "./noteVault";
+import { dataKeyLocked, getAllNotes, notesSettled, onNotesSaved, openJson, sealJson, setAllNotes, storedNotesOpen, syncFromDisk, unlockNoteVault } from "./noteVault";
 import { PROMPT_DID_NOT_OPEN } from "./passkey";
 import type { PayrollBatch } from "./payroll";
 import { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } from "./payrollStore";
@@ -46,6 +46,8 @@ import { openSentLinks, restoreSentLinks, subscribeSentLinks } from "./sentLinks
 import { SOLANA_CODES_SAVED_EVENT, codesForBackup, restoreCodes, type SolanaCodeEntry } from "./solanaRings/gloamCodes";
 import { OWNER_CODES_SAVED_EVENT, type OwnerCodeEntry } from "./ownerCodes";
 import type { LocalNote } from "./shield";
+import { codeKey, keepSpareCodes, parseCodeList, spareCodesForBackup, type SpareCode } from "./spareCodes";
+import { restoreStarknetCodes, starknetCodesForBackup } from "./starknetPrivacy/gloamCodes";
 import { STELLAR_CODES } from "./stellarPrivate/gloamCodes";
 import { STELLAR_LINKS_SAVED_EVENT, restoreStellarLinks, stellarLinksForBackup, type CarriedLink } from "./stellarPrivate/linkBackup";
 
@@ -469,17 +471,21 @@ type Payload = {
   /** Payroll runs holding a payment that may still land, with its codes and secrets. */
   payroll?: PayrollBatch[];
   /**
-   * Gloam accounts' backup-code secrets on Solana (lib/solanaRings/gloamCodes), only
-   * in a backup keyed by a passkey: a wallet-signature key may be a Gloam wallet's,
-   * which Turnkey keeps, and nothing Turnkey could open may carry these.
+   * Gloam accounts' backup-code secrets on Solana (lib/solanaRings/gloamCodes), so
+   * signing in elsewhere opens the private account with nothing to type. Any backup
+   * but one on a version 1 key carries them (carriesCodes).
    */
   solana?: SolanaCodeEntry[];
+  /** The same for Starknet, under the same rule. Left out when there is none. */
+  starknet?: { codes: OwnerCodeEntry[] };
   /**
    * Stellar, where signing in opens the private account again: its claim links that may
    * still hold money and, under the rule above, a Gloam wallet's backup code. Left out
    * when there is nothing, and never needed to read the rest (a phone keeps it as it is).
    */
   stellar?: { links?: CarriedLink[]; codes?: OwnerCodeEntry[] };
+  /** Codes another device made for an account this browser opens with a code of its own (lib/spareCodes). Left out when there is none. */
+  spareCodes?: SpareCode[];
   /** Saved addresses (lib/savedAddresses). A convenience: left out when they would crowd the backup. */
   addresses?: SavedAddress[];
 };
@@ -505,14 +511,43 @@ function receiveIds(r: ReceiveKeys | undefined, held = false): string[] {
 }
 
 /**
+ * Whether a backup under these keys carries Gloam accounts' backup codes. A
+ * passkey's does, and so does one on a wallet's version 2 signature. That may be
+ * a Gloam wallet's, which Turnkey keeps, so whoever could open the balance in
+ * such a backup could open these accounts too: the app says so where one is
+ * chosen (lib/embeddedRecovery TURNKEY_CAN_OPEN_TEXT) and on /privacy. A version
+ * 1 key is tied to no site and is on its way out: the codes go in once it moved.
+ */
+export function carriesCodes(keys: Pick<RecoveryKeys, "source" | "wallet">): boolean {
+  return keys.source === "passkey" || Boolean(keys.wallet);
+}
+
+/** Every backup code in a backup, whichever part of it holds it. */
+function codesOf(p: Payload): SpareCode[] {
+  const of = (chain: SpareCode["chain"], list: unknown) => (Array.isArray(list) ? list.map((e) => ({ ...(e as object), chain })) : []);
+  return parseCodeList([...of("solana", p.solana), ...of("starknet", p.starknet?.codes), ...of("stellar", p.stellar?.codes), ...(Array.isArray(p.spareCodes) ? p.spareCodes : [])]);
+}
+
+/** The codes this browser opens its accounts with, as a backup files them. */
+async function codesHere(): Promise<Pick<Payload, "solana"> & { starknet: OwnerCodeEntry[]; stellar: OwnerCodeEntry[] }> {
+  return { solana: await codesForBackup(), starknet: await starknetCodesForBackup(), stellar: await STELLAR_CODES.forBackup() };
+}
+
+/**
  * Whether `next` holds what restoring `old` would have given back: every note
- * (or this browser has seen it spent) and every receive key. Sent codes and
- * payroll runs are left out, since this browser may rightly have closed them.
+ * (or this browser has seen it spent), every receive key and every backup code.
+ * Sent codes and payroll runs are left out, since this browser may rightly have
+ * closed them.
  */
 function carriedOver(old: Payload, next: Payload): boolean {
   const notes = new Set([...next.notes, ...getAllNotes().filter((n) => n.status === "recovered")].filter((n) => n.commitment).map(noteKey));
   const receive = new Set(receiveIds(next.receive, true));
-  return old.notes.filter(restorable).every((n) => notes.has(noteKey(n))) && receiveIds(old.receive).every((k) => receive.has(k));
+  const codes = new Set(codesOf(next).map(codeKey));
+  return (
+    old.notes.filter(restorable).every((n) => notes.has(noteKey(n))) &&
+    receiveIds(old.receive).every((k) => receive.has(k)) &&
+    codesOf(old).every((c) => codes.has(codeKey(c)))
+  );
 }
 
 /**
@@ -527,14 +562,23 @@ async function readNotesNow(): Promise<void> {
   await syncFromDisk();
 }
 
-async function collect(source?: RecoverySource): Promise<Payload> {
+/** Whether the notes kept here open, said in the state too: a page can then offer a restore instead of showing 0. */
+async function checkNotesOpen(): Promise<boolean> {
+  const opens = await storedNotesOpen();
+  if (state.unreadable === opens) setState({ unreadable: !opens });
+  return opens;
+}
+
+async function collect(keys: Pick<RecoveryKeys, "source" | "wallet">): Promise<Payload> {
   // A save replaces the backup: with no account bound there is nothing here to save, never an empty copy.
   if (scopedKey(CONFIG_KEY) === null) throw new RecoveryError("Sign in to back up your private account.");
   await readNotesNow();
   // A save replaces the backup, so an empty list from notes that didn't open must never be one.
-  if (!(await storedNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
+  if (!(await checkNotesOpen())) throw new RecoveryError("This browser can't open its private balance, so the backup stays as it is.");
   const links = await stellarLinksForBackup();
-  const codes = source === "passkey" ? await STELLAR_CODES.forBackup() : [];
+  const { solana = [], starknet, stellar: codes } = carriesCodes(keys) ? await codesHere() : { starknet: [], stellar: [] };
+  const own = new Set(codesOf({ solana, starknet: { codes: starknet }, stellar: { codes } } as unknown as Payload).map(codeKey));
+  const spare = carriesCodes(keys) ? (await spareCodesForBackup()).filter((c) => !own.has(codeKey(c))) : [];
   const payload: Payload = {
     v: 1,
     savedAt: Date.now(),
@@ -542,8 +586,10 @@ async function collect(source?: RecoverySource): Promise<Payload> {
     receive: await exportReceiveKeys(),
     links: await openSentLinks(),
     payroll: await pendingPayrollRuns(),
-    ...(source === "passkey" ? { solana: await codesForBackup() } : {}),
+    ...(keys.source === "passkey" || solana.length ? { solana } : {}),
+    ...(starknet.length ? { starknet: { codes: starknet } } : {}),
     ...(links.length || codes.length ? { stellar: { ...(links.length ? { links } : {}), ...(codes.length ? { codes } : {}) } } : {}),
+    ...(spare.length ? { spareCodes: spare } : {}),
   };
   const addresses = await addressesForBackup();
   if (addresses.length && JSON.stringify(payload).length + JSON.stringify(addresses).length <= ROOM_FOR_ADDRESSES) payload.addresses = addresses;
@@ -632,7 +678,11 @@ async function mergePayload(p: Payload, owner?: string | null): Promise<number> 
   await restorePayrollRuns(p.payroll, owner);
   // Never over a code kept here: the person saved that one. A failure never holds up the notes; the next pull tries again.
   await restoreCodes(p.solana).catch(() => {});
+  await restoreStarknetCodes(p.starknet?.codes).catch(() => {});
   await STELLAR_CODES.restore(p.stellar?.codes).catch(() => {});
+  // One that isn't what this browser now opens with stays in the backup, beside it (lib/spareCodes).
+  const kept = await codesHere();
+  await keepSpareCodes(codesOf(p).filter((c) => !kept[c.chain]?.some((e) => e.owner === c.owner && e.secret === c.secret)));
   await restoreStellarLinks(p.stellar?.links).catch(() => {});
   await restoreAddresses(p.addresses).catch(() => {});
   return added;
@@ -798,6 +848,8 @@ export type RecoveryState = {
   gone: boolean;
   /** On with a version 1 wallet key that no longer saves, until it is updated. With savedAt null, it never did. */
   paused: boolean;
+  /** This browser holds notes its key no longer opens (a browser can clear the key and keep the notes). Only a backup brings them back. */
+  unreadable: boolean;
 };
 
 const OFF: RecoveryState = {
@@ -813,6 +865,7 @@ const OFF: RecoveryState = {
   moving: false,
   gone: false,
   paused: false,
+  unreadable: false,
 };
 
 let config: Config | null = null;
@@ -941,7 +994,7 @@ async function upload(c: Config, { skipSame = false }: { skipSame?: boolean } = 
   let current = c;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!stillOn(current) || savesPaused(current)) return;
-    const payload = await collect(current.source);
+    const payload = await collect(current);
     if (skipSame && attempt === 0 && readOwn(MARK_KEY) === (await contentMark(payload))) return;
     const blob = await seal(current, payload);
     if (!stillOn(current)) return;
@@ -985,7 +1038,7 @@ async function saveConfirmed(to: RecoveryKeys, old: Payload | null, owner?: stri
   for (let attempt = 0; attempt < 2; attempt++) {
     const there = await fetchRemote(to.id);
     if (there) await absorb(await open(to, there.c), owner);
-    const res = await putBackup(to, await seal(to, await collect(to.source)), (there?.n ?? 0) + 1);
+    const res = await putBackup(to, await seal(to, await collect(to)), (there?.n ?? 0) + 1);
     if (res.status === 409 && attempt === 0) continue;
     if (!res.ok) throw await refusal(res);
     const back = await fetchRemote(to.id);
@@ -1248,7 +1301,7 @@ export async function pullBackup({ force = false }: { force?: boolean } = {}): P
       await saveConfig({ ...config!, n: remote.n, savedAt: remote.t, gone: undefined });
       // Everything here is already in the backup: say so, so the change this pull made saves nothing.
       // Anything the backup lacks still goes up, as a change always does.
-      const mine = await collect(now.source).catch(() => null);
+      const mine = await collect(now).catch(() => null);
       if (mine && holdsAll(theirs, mine)) localStorage.setItem(writableKey(MARK_KEY), await contentMark(mine));
       return added;
     });
@@ -1268,14 +1321,11 @@ function holdsAll(backup: Payload, here: Payload): boolean {
   if (!carriedOver(here, backup)) return false;
   const codes = new Set((backup.links ?? []).map((l) => l.code));
   const runs = new Set((backup.payroll ?? []).map((b) => b.id));
-  const solana = new Set((backup.solana ?? []).map((e) => `${e.owner}:${e.secret}`));
-  const stellar = new Set([...(backup.stellar?.links ?? []).map((l) => l.id), ...(backup.stellar?.codes ?? []).map((e) => e.owner)]);
+  const stellar = new Set((backup.stellar?.links ?? []).map((l) => l.id));
   return (
     (here.links ?? []).every((l) => codes.has(l.code)) &&
     (here.payroll ?? []).every((b) => runs.has(b.id)) &&
-    (here.solana ?? []).every((e) => solana.has(`${e.owner}:${e.secret}`)) &&
-    (here.stellar?.links ?? []).every((l) => stellar.has(l.id)) &&
-    (here.stellar?.codes ?? []).every((e) => stellar.has(e.owner))
+    (here.stellar?.links ?? []).every((l) => stellar.has(l.id))
   );
 }
 
@@ -1289,7 +1339,7 @@ async function catchUp(): Promise<void> {
   const c = config;
   // Work already waiting (resume) saves everything anyway.
   if (!c || stopping || unfinished(c)) return;
-  const current = await collect(c.source).catch(() => null);
+  const current = await collect(c).catch(() => null);
   if (current && stillOn(c) && readOwn(MARK_KEY) !== (await contentMark(current))) schedule();
 }
 
@@ -1312,6 +1362,7 @@ if (typeof window !== "undefined") {
     for (const fn of subscribers) fn();
     if (started) {
       void loadConfig().then(() => {
+        void checkNotesOpen();
         resume();
         return catchUp();
       });
@@ -1339,6 +1390,7 @@ export function startRecoverySync() {
     void loadConfig().then(resume);
   });
   void loadConfig().then(() => {
+    void checkNotesOpen();
     resume();
     return catchUp();
   });
@@ -1407,6 +1459,9 @@ export async function connectRecovery(
     const next: Config = { ...keys, n: remote?.n ?? 0, savedAt: remote?.t ?? null, ...(leave ? { leave } : {}) };
     await saveConfig(next);
     markTurnedOff(false);
+    // the notes that came back were saved under this browser's key: say so once they are down
+    if (added) await notesSettled();
+    await checkNotesOpen();
     if (save) {
       try {
         await tracked(upload(next));

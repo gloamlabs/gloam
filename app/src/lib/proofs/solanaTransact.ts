@@ -16,14 +16,28 @@
  *   proof: 32 a · 128 b · 32 c
  *   u8 n · n × input (32 nullifier · u8 tree index)
  *   u8 n · n × tree context (u16 · u16)
+ *   and, from a prover that signs its proofs (@heliuslabs/spr 0.10, wire v2),
+ *   its attestation: u8 scheme (0, secp256k1) · 65 signature
  *
  * The decode is strict: every byte is read in that order and nothing may be
- * left over, so a hash planted inside a ciphertext or a message is never taken
- * for an output. Checked against live mainnet transactions on 2026-11-27.
+ * left over but that one attestation, so a hash planted inside a ciphertext or
+ * a message is never taken for an output. The attestation is the program's to
+ * check, and it did before the transaction landed. Checked against live
+ * mainnet transactions on 2026-11-27, and on 2026-12-24 with attestations.
+ *
+ * A merge (tag 17, isMergeTransact) ends the same way. Gloam's relay reads both
+ * with these before it signs (lib/solanaRings/relayPolicy).
  */
 
 export const SHIELDED_POOL_PROGRAM = "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW";
 export const TRANSACT_TAG = 16;
+export const MERGE_TRANSACT_TAG = 17;
+/** The one attestation scheme there is (SDK SECP256K1_ATTESTATION_TAG), and its signature: r, s and the recovery id. */
+const ATTESTATION_SECP256K1 = 0;
+const ATTESTATION_SIGNATURE_BYTES = 65;
+/** The most notes one merge proof takes (SDK MAX_MERGE_INPUTS), and its one output encryption (SDK MergeEncryptionScheme.PoseidonCtrV1). */
+const MAX_MERGE_INPUTS = 52;
+const MERGE_POSEIDON_CTR_V1 = 1;
 /** Write slots a cached circuit always carries (SDK MAX_CACHE_WRITES), unused ones as (255, 255). */
 const MAX_CACHE_WRITES = 16;
 
@@ -45,11 +59,17 @@ export type Transact = {
   circuit: number;
   outputs: TransactOutput[];
   spender: Spender;
+  /** Whether it ends with the prover's attestation. */
+  attested: boolean;
 };
 
 class Reader {
   private at = 0;
-  constructor(private readonly b: Uint8Array) {}
+  private readonly b: Uint8Array;
+  // spelled out: the SDK's tests load this file with Node's own type stripping, which has no parameter properties
+  constructor(b: Uint8Array) {
+    this.b = b;
+  }
   take(n: number): Uint8Array {
     if (n < 0 || this.at + n > this.b.length) throw new Error("short");
     const out = this.b.subarray(this.at, this.at + n);
@@ -68,8 +88,13 @@ class Reader {
     if (v > 1) throw new Error("bool");
     return v === 1;
   }
-  done(): void {
+  /** The end of the data, or one whole attestation and then the end: true with the attestation. Anything else throws. */
+  end(): boolean {
+    if (this.at === this.b.length) return false;
+    if (this.u8() !== ATTESTATION_SECP256K1) throw new Error("attestation scheme");
+    this.take(ATTESTATION_SIGNATURE_BYTES);
     if (this.at !== this.b.length) throw new Error("trailing bytes");
+    return true;
   }
 }
 
@@ -138,10 +163,36 @@ export function decodeTransact(data: Uint8Array): Transact | null {
     for (let i = 0; i < inputs; i++) r.take(33);
     const trees = r.u8();
     for (let i = 0; i < trees; i++) r.take(4);
-    r.done();
-    return { circuit, outputs, spender };
+    const attested = r.end();
+    return { circuit, outputs, spender, attested };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether `data` (tag byte first) is a whole merge instruction, with the
+ * prover's attestation or without one (SDK encodeMergeTransactInstructionData):
+ *
+ *   u8 tag (17) · u64 expiry · proof (32 · 128 · 32) · 32 output utxo hash
+ *   u8 encryption scheme · 16 salt · 96 ciphertext · 32 private tx hash
+ *   u8 n · n × 32 nullifier · u16 · u16 root indexes · option u8 cache slot
+ */
+export function isMergeTransact(data: Uint8Array): boolean {
+  try {
+    const r = new Reader(data);
+    if (r.u8() !== MERGE_TRANSACT_TAG) return false;
+    r.take(8 + 32 + 128 + 32 + 32);
+    if (r.u8() !== MERGE_POSEIDON_CTR_V1) return false;
+    r.take(16 + 96 + 32);
+    const n = r.u8();
+    if (n === 0 || n > MAX_MERGE_INPUTS) return false;
+    r.take(32 * n + 4);
+    if (r.bool()) r.u8();
+    r.end();
+    return true;
+  } catch {
+    return false;
   }
 }
 

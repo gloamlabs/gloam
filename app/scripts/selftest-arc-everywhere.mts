@@ -96,8 +96,6 @@ const ALLOWED: Record<string, string> = {
   "src/lib/networks.ts": "the network entry; listed only through NETWORK_KEYS (hasPool)",
   "src/lib/arc.ts": "the switch itself",
   "src/lib/cctp.ts": "Arc testnet, where test USDC can go; no list shows it before Arc is on (checked below)",
-  // Arc as a chain that launched in 2026, market context long before any vault there
-  "src/app/whitepaper/page.tsx": "names Arc's own launch date, not a Gloam network",
 };
 
 function walk(dir: string, out: string[] = []): string[] {

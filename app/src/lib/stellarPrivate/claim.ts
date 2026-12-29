@@ -122,7 +122,7 @@ export async function newLink(vault: StellarVault, o: { amount: bigint; name: st
  * Pay `l`: written down first, each payment before it goes out, and marked paid once it is on
  * chain. `pay` makes one private payment and calls `proved` before it is sent (if that throws,
  * nothing is sent). A link nothing was ever sent for is forgotten when it fails; any other stays,
- * and the vault says later whether it was paid.
+ * one the relay tried and failed to pay included, and the vault says later whether it was paid.
  *
  * `again`, for a link that is being finished: the link with every payment the vault has for it by
  * then (withFound), read when the proof is ready. The same person's other device may have paid it
@@ -172,7 +172,10 @@ export async function payLink(
   } catch (e) {
     // The relay said no before sending: that payment doesn't exist.
     if (e instanceof RelayRefused && last) await write((was) => was.filter((t) => t.payment !== last)).catch(() => {});
-    if (!tries.length) await store.remove(l.id).catch(() => {});
+    // The link's secret is the only key to what it holds. Once the relay had a payment for it and
+    // failed to send that, the link stays, not paid: whoever finishes it looks in it first (withFound).
+    const handed = last !== null && e instanceof RelayRefused && e.code === "relay_failed";
+    if (!tries.length && !handed) await store.remove(l.id).catch(() => {});
     throw e;
   }
   // It is paid, whether or not this last note of it is kept: the vault says so on the next read.

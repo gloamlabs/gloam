@@ -12,7 +12,7 @@ export class ChainRejected extends WalletError {}
 export async function confirmOnce(
   hash: string, method: string, signal: AbortSignal,
   send: () => Promise<Submission>, read: (hash: string) => Promise<Receipt>,
-  wait = () => new Promise<void>(resolve => setTimeout(resolve, 1500)),
+  wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
 ) {
   function connected() {
     if (signal.aborted) throw new WalletError("Wallet disconnected.");
@@ -23,7 +23,7 @@ export async function confirmOnce(
   if (reply && (reply.hash !== hash || !["PENDING", "DUPLICATE"].includes(reply.status)))
     throw new WalletError("Submission wasn’t confirmed. Check the transaction and refresh before retrying.");
   const until = Date.now() + 120000;
-  for (let i = 0; i < 60 && Date.now() < until; i++) {
+  for (let i = 0; i < 62 && Date.now() < until; i++) {
     connected();
     const tx = await read(hash).catch(() => null);
     connected();
@@ -32,7 +32,8 @@ export async function confirmOnce(
       if (tx.status === "SUCCESS") return hash;
       if (tx.status === "FAILED") throw new ChainRejected("Stellar rejected " + method + ". Refresh before trying again.");
     }
-    await wait();
+    // Keep the original 90-second sleep budget for slow ledgers.
+    await wait(i < 3 ? 500 : 1500);
   }
   throw new WalletError("Outcome unknown. Check the transaction and refresh before retrying.");
 }

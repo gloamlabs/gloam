@@ -9,7 +9,11 @@
  *    - a deposit in the newest blocks is read again, never only remembered;
  *    - a saved part for another chain, vault or wallet, or one that does not
  *      parse, is never used;
- *    - two callers at once share one read.
+ *    - two callers at once share one read;
+ *    - a long first read takes the server's copy of the vault's history
+ *      (/api/vault-history) once it checks out against the pool's root, and
+ *      reads only the blocks after it: the same rows as the walk. A copy that
+ *      is missing or was changed is not used, and a short read never asks.
  * 2. The spent checks ask about every note at once (one batch) instead of one
  *    read after another, and keep the old rule: only notes with a secret and a
  *    nullifier, on this chain and vault, not already spent here; a `true`
@@ -19,9 +23,17 @@
  */
 import assert from "node:assert/strict";
 import "./browser-shim.mjs";
-import { keccak256, toHex, type Address, type Hex } from "viem";
+import { createRequire } from "node:module";
+import { encodeAbiParameters, encodeEventTopics, keccak256, toHex, type Address, type Hex } from "viem";
 
+/** What /api/vault-history answers, or null for none (every test but the copy's). */
+let serverCopy: (() => Response) | null = null;
+const copyUrls: string[] = [];
 globalThis.fetch = (async (url: unknown) => {
+  if (serverCopy && String(url).startsWith("/api/vault-history")) {
+    copyUrls.push(String(url));
+    return serverCopy();
+  }
   throw new Error(`selftest-deposit-scan: no network calls allowed (${String(url)})`);
 }) as typeof fetch;
 
@@ -214,6 +226,96 @@ await ok("fetchChainShieldNotes builds the same rows as before (ids, amounts, ch
   const down = { getBlockNumber: async () => { throw new Error("down"); }, getLogs: async () => [] };
   scan.clearDepositScans();
   assert.deepEqual(await shield.fetchChainShieldNotes(down as never, ME, net), []);
+});
+
+// ---------------------------------------------------------------- 1b. the server's copy
+
+await ok("a long first read takes the server's checked copy and walks only what came after it", async () => {
+  const sdk = createRequire(import.meta.url)("@gloamtrade/sdk") as typeof import("@gloamtrade/sdk");
+  const nets = await import("../src/lib/networks");
+  const { POOL_HISTORY_ABI } = await import("../src/lib/vaultHistory");
+  const { rootsOfInserts } = await import("../src/lib/treeSync");
+  const base = nets.getNetwork("base-mainnet");
+  const net = { ...base, pool: base.pool!, deployBlock: base.deployBlock! };
+  const pool = net.pool;
+  const from = net.deployBlock;
+  const end = from + net.logRange * 60n;
+  // real notes (field elements), so the tree's roots can be worked out
+  const notes: { c: Hex; v: string; f: Address; bn: bigint; i: number }[] = [];
+  const at = [10n, 700_000n, 1_400_000n, 2_900_000n, 60n * net.logRange - 50n];
+  for (let i = 0; i < at.length; i++) {
+    notes.push({ c: sdk.fieldToHex(await sdk.randomSecretField()) as Hex, v: String(1_000_000 + i), f: i === 1 ? OTHER : ME, bn: from + at[i]!, i });
+  }
+  const tx = (i: number) => keccak256(toHex(`copy-${i}`));
+  const event = (n: (typeof notes)[number]) => ({ k: "s" as const, c: [n.c], a: USD, v: n.v, f: n.f, tx: tx(n.i), bn: String(n.bn), li: 1, i: n.i });
+  const rootAt = async (block: bigint) => (await rootsOfInserts(notes.filter((n) => n.bn <= block).map(event), 0)).root;
+  let calls: { from: bigint; to: bigint; filtered: boolean }[] = [];
+  const client = {
+    chain: { id: net.chainId },
+    getBlockNumber: async () => end,
+    getLogs: async (q: { args?: { from?: Address }; fromBlock: bigint; toBlock: bigint }) => {
+      assert.ok(q.toBlock - q.fromBlock < net.logRange);
+      calls.push({ from: q.fromBlock, to: q.toBlock, filtered: Boolean(q.args?.from) });
+      return notes
+        .filter((n) => n.bn >= q.fromBlock && n.bn <= q.toBlock && (!q.args?.from || q.args.from.toLowerCase() === n.f.toLowerCase()))
+        .map((n) => ({
+          address: pool,
+          args: { commitment: n.c, asset: USD, amount: BigInt(n.v), leafIndex: BigInt(n.i), from: n.f },
+          topics: encodeEventTopics({ abi: POOL_HISTORY_ABI, eventName: "Shielded", args: { commitment: n.c, asset: USD, from: n.f } }),
+          data: encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [BigInt(n.v), BigInt(n.i)]),
+          transactionHash: tx(n.i),
+          blockNumber: n.bn,
+          logIndex: 1,
+          removed: false,
+        }));
+    },
+    readContract: async (q: { functionName: string; blockNumber?: bigint }) => {
+      assert.equal(q.functionName, "currentRoot");
+      return rootAt(q.blockNumber!);
+    },
+  };
+  const copyEnd = end - 1_000n;
+  const copy = (events: ReturnType<typeof event>[]) =>
+    new Response(
+      JSON.stringify({ v: 1, chainId: net.chainId, pool, deployBlock: String(from), toBlock: String(copyEnd), leafCount: events.length, events, board: net.payMemo?.address ?? null, boardFrom: net.payMemo ? String(from) : null, memos: [], at: 0 }),
+      { status: 200 }
+    );
+  const listed = notes.filter((n) => n.bn <= copyEnd).map(event);
+  assert.equal(listed.length, 4);
+  const scanFresh = async (answer: (() => Response) | null) => {
+    scan.clearDepositScans();
+    calls = [];
+    copyUrls.length = 0;
+    serverCopy = answer;
+    try {
+      return await scan.scanDeposits(client as never, net, ME);
+    } finally {
+      serverCopy = null;
+    }
+  };
+
+  const walked = await scanFresh(() => new Response("{}", { status: 503 }));
+  assert.deepEqual(walked.map((r) => r.leafIndex), [0, 2, 3, 4]);
+  assert.equal(calls.length, 61, "no copy yet: the walk, as before");
+
+  const rows = await scanFresh(() => copy(listed));
+  assert.deepEqual(rows, walked);
+  assert.deepEqual(copyUrls, ["/api/vault-history?network=base-mainnet"], "one request, which names only the network");
+  assert.deepEqual(calls, [{ from: copyEnd + 1n, to: end, filtered: false }], "one read, of the blocks after the copy");
+
+  // kept for the tab as a walk is: the next load reads the newest blocks and asks for no copy
+  calls = [];
+  copyUrls.length = 0;
+  assert.deepEqual(await scan.scanDeposits(client as never, net, ME), walked);
+  assert.equal(copyUrls.length, 0);
+  assert.deepEqual(calls.map((c) => c.from), [end - scan.RESCAN_OVERLAP + 1n]);
+
+  // a copy with a note changed, or one left out, doesn't make the pool's root
+  const changed = listed.map((e) => (e.i === 2 ? { ...e, c: [notes[4]!.c] } : e));
+  assert.deepEqual(await scanFresh(() => copy(changed)), walked);
+  assert.ok(calls.length > 60, "walked instead");
+  assert.deepEqual(await scanFresh(() => copy(listed.slice(0, 3))), walked);
+  assert.ok(calls.length > 60, "walked instead");
 });
 
 // ---------------------------------------------------------------- 2. spent checks

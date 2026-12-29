@@ -39,6 +39,7 @@ import { readFileSync } from "node:fs";
 
 const {
   CROSS_CHAIN_DESTINATIONS,
+  SOLANA_RELAY_ID,
   XCHAIN_DEADLINE_MARGIN_SEC,
   XCHAIN_SLIPPAGE_BPS,
   cashOutNet,
@@ -50,6 +51,8 @@ const {
   crossChainRelayBody,
   crossChainSource,
   readCrossChainQuote,
+  strictNotOffered,
+  validSolanaRefund,
   requoteStillFine,
   validCrossChainRecipient,
 } = await import("../src/lib/cashOutCrossChain");
@@ -380,6 +383,99 @@ await test("refused: an order that ends too soon, odd shapes and odd amounts out
   assert.equal(readCrossChainQuote({ message: "no route" }, ask, NOW).ok, false);
 });
 
+// ------------------------------------------------------------- out of a private account on Solana
+
+const solFixture = JSON.parse(readFileSync(new URL("./fixtures/relay-xchain-quote-from-solana.json", import.meta.url), "utf8")).response;
+const USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const USDT_SOL = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const SOL_NOW = Date.UTC(2026, 11, 29, 4, 0, 0);
+const SOL_REFUND: string = solFixture.protocol.v2.orderData.inputs[0].refunds[0].recipient;
+const solAsk = { sourceChainId: SOLANA_RELAY_ID, asset: USDC_SOL, amount: 20_000_000n, destination: base, recipient: solFixture.protocol.v2.orderData.output.payments[0].recipient as string, refundTo: SOL_REFUND };
+
+await test("Solana USDC and USDT can leave to every chain but Solana; a mint is matched exactly", () => {
+  for (const mint of [USDC_SOL, USDT_SOL]) {
+    const ids = crossChainDestinations(SOLANA_RELAY_ID, mint).map((d) => d.id);
+    assert.deepEqual(ids, ["base-usdc", "ethereum-usdc", "arbitrum-usdc", "bnb-usdt", "bnb-usdc", "xlayer-usdc", "xlayer-usdg"]);
+  }
+  assert.equal(crossChainSource(SOLANA_RELAY_ID, USDC_SOL)?.decimals, 6);
+  assert.equal(crossChainSource(SOLANA_RELAY_ID, USDC_SOL.toLowerCase()), null, "base58 has two cases");
+  assert.equal(crossChainSource(SOLANA_RELAY_ID, "11111111111111111111111111111111"), null, "SOL doesn't leave this way");
+  assert.equal(crossChainSource(8453, USDC_SOL), null);
+});
+
+await test("the request from Solana: strict first, refunds to the private account, no app fee", () => {
+  const body = crossChainRelayBody(solAsk);
+  assert.equal(body.strict, true);
+  assert.equal(body.useDepositAddress, true);
+  assert.equal(body.user, SOL_REFUND);
+  assert.equal(body.refundTo, SOL_REFUND);
+  assert.equal(body.originChainId, SOLANA_RELAY_ID);
+  assert.equal(body.amount, "20000000");
+  assert.equal("appFees" in body, false);
+  assert.equal(crossChainRelayBody(solAsk, { strict: false }).strict, false);
+});
+
+await test("an open address is asked for only when Relay says it has no strict ones", () => {
+  assert.ok(strictNotOffered({ message: "strict is not supported for this origin chain" }));
+  for (const m of ["Amount is too low", "no routes found", "Authentication is required for deposit address quotes", "Deposit addresses only supported for major tokens", ""]) {
+    assert.equal(strictNotOffered({ message: m }), false, m);
+  }
+  assert.equal(strictNotOffered(null), false);
+});
+
+await test("a quote out of Solana is read and bound to what was asked", () => {
+  const r = readCrossChainQuote(solFixture, solAsk, SOL_NOW);
+  assert.ok(r.ok, r.ok ? "" : r.reason);
+  const q = r.quote;
+  assert.equal(q.depositAddress, solFixture.steps[0].depositAddress.address);
+  assert.equal(q.sourceChain, "Solana");
+  assert.equal(q.sourceSymbol, "USDC");
+  assert.equal(q.amountIn, "20000000");
+  assert.equal(q.refundTo, SOL_REFUND);
+  assert.equal(q.destination.id, "base-usdc");
+  assert.equal(q.receive.amountRaw, "19974857");
+  assert.equal(q.receive.minimumRaw, "19874983");
+  assert.equal(q.feeUsd, 0.03);
+});
+
+await test("refused out of Solana: anything the order says differently", () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the fixture is Relay JSON, bent field by field
+  const no = (f: (d: any) => void, reason: string, a = solAsk) => assert.equal(refused(f, a, SOL_NOW, solFixture), reason);
+  // the address: missing, a 0x one, the mint, the system program, or the private account itself
+  no((d) => delete d.steps[0].depositAddress, "deposit address");
+  for (const bad of [DEPOSIT, USDC_SOL, "11111111111111111111111111111111", SOL_REFUND]) no((d) => (d.steps[0].depositAddress.address = bad), "deposit address");
+  // the order's coin, amount and chain
+  no((d) => (d.protocol.v2.orderData.inputs[0].payment.currency = USDT_SOL), "order token");
+  no((d) => (d.protocol.v2.orderData.inputs[0].payment.currency = USDC_SOL.toLowerCase()), "order token");
+  no((d) => (d.protocol.v2.orderData.inputs[0].payment.amount = "20000001"), "order amount");
+  no((d) => (d.protocol.v2.orderData.inputs[0].payment.chainId = "base"), "order chain");
+  // every refund goes to the person
+  no((d) => (d.protocol.v2.orderData.inputs[0].refunds[0].recipient = DEPOSIT), "refund address");
+  no((d) => (d.protocol.v2.orderData.inputs[0].refunds[0].recipient = SOL_REFUND.toLowerCase()), "refund address");
+  no((d) => (d.protocol.v2.orderData.inputs[0].refunds[0].chainId = "base"), "order chain");
+  no((d) => (d.protocol.v2.orderData.inputs[0].refunds[1].recipient = REFUND), "refund address");
+  no((d) => (d.protocol.v2.orderData.inputs[0].refunds = []), "refund address");
+  // what lands, and where
+  no((d) => (d.protocol.v2.orderData.output.payments[0].recipient = RECIPIENT), "order recipient");
+  no((d) => (d.protocol.v2.orderData.output.payments[0].currency = USDG_RH), "order output token");
+  no((d) => (d.protocol.v2.orderData.output.calls = [{ to: RECIPIENT, data: "0x" }]), "order calls");
+  no((d) => (d.details.currencyOut.currency.chainId = 1), "lands on");
+  no((d) => (d.details.currencyOut.amount = "30000000"), "amount out");
+  // asked for someone else, another amount, another coin or another chain
+  assert.equal(readCrossChainQuote(solFixture, { ...solAsk, recipient: RECIPIENT }, SOL_NOW).ok, false);
+  assert.equal(readCrossChainQuote(solFixture, { ...solAsk, amount: 19_900_000n }, SOL_NOW).ok, false);
+  assert.equal(readCrossChainQuote(solFixture, { ...solAsk, asset: USDT_SOL }, SOL_NOW).ok, false);
+  assert.equal(readCrossChainQuote(solFixture, { ...solAsk, destination: crossChainDestination("ethereum-usdc")! }, SOL_NOW).ok, false);
+  // and never read as a vault's, or a vault's as this
+  assert.equal(readCrossChainQuote(solFixture, ask, SOL_NOW).ok, false);
+  assert.equal(readCrossChainQuote(fixture, { ...solAsk, amount: 9_950_000n }, NOW).ok, false);
+});
+
+await test("a refund address on Solana: an account, never the mint or the system program", () => {
+  assert.ok(validSolanaRefund(SOL_REFUND, USDC_SOL));
+  for (const bad of ["", REFUND, USDC_SOL, "11111111111111111111111111111111", "0OIl" + SOL_REFUND.slice(4)]) assert.equal(validSolanaRefund(bad, USDC_SOL), false, bad);
+});
+
 // ------------------------------------------------------------- BNB Chain, 18 decimals
 
 const bnbAsk = { ...ask, destination: crossChainDestination("bnb-usdt")! };
@@ -545,15 +641,24 @@ await test("a fresh price within 0.5% of the one shown goes ahead, a worse one i
     return r === "server-only" ? stub : resolve.call(this, r, ...rest);
   };
   const env = process.env as Record<string, string | undefined>;
-  const kept = { RELAY_API_KEY: env.RELAY_API_KEY, CHAINALYSIS_API_KEY: env.CHAINALYSIS_API_KEY, SCREENING_CHAINALYSIS_ORACLE: env.SCREENING_CHAINALYSIS_ORACLE, HELIUS_API_KEY: env.HELIUS_API_KEY };
+  const kept = { NEXT_PUBLIC_SOLANA_RINGS_ENABLED: env.NEXT_PUBLIC_SOLANA_RINGS_ENABLED, RELAY_API_KEY: env.RELAY_API_KEY, CHAINALYSIS_API_KEY: env.CHAINALYSIS_API_KEY, SCREENING_CHAINALYSIS_ORACLE: env.SCREENING_CHAINALYSIS_ORACLE, HELIUS_API_KEY: env.HELIUS_API_KEY };
   delete env.RELAY_API_KEY; // the route stops just after the Solana read: no Relay call
+  env.NEXT_PUBLIC_SOLANA_RINGS_ENABLED = "1"; // a cash out of a private account on Solana is offered only while it is on
   delete env.CHAINALYSIS_API_KEY;
   env.SCREENING_CHAINALYSIS_ORACLE = "0";
   env.HELIUS_API_KEY = "poc-helius-key-00000";
   const realFetch = globalThis.fetch;
   let at: "nothing" | "wallet" | "token_account" | "mint" | "program" | "squads" | "down" = "nothing";
   const asked: string[][] = [];
-  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit = {}) => {
+  // Relay's side, for the cash outs that get that far: what it was asked, and its answers in order.
+  const relay: { asked: Record<string, unknown>[]; answers: { status: number; json: unknown }[] } = { asked: [], answers: [] };
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    if (String(input) === "https://api.relay.link/quote/v3") {
+      relay.asked.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      const a = relay.answers.shift();
+      if (!a) throw new Error("Relay wasn't expected to be asked");
+      return new Response(JSON.stringify(a.json), { status: a.status, headers: { "content-type": "application/json" } });
+    }
     const body = JSON.parse(String(init.body ?? "{}")) as { id: unknown; method: string; params: unknown[] };
     if (body.method !== "getMultipleAccounts") throw new Error(`unexpected ${body.method}`);
     asked.push(body.params[0] as string[]);
@@ -620,6 +725,68 @@ await test("a fresh price within 0.5% of the one shown goes ahead, a worse one i
       const r = await post(RECIPIENT, "base-usdc");
       assert.equal(r.status, 503);
       assert.equal(asked.length, n);
+    });
+
+    const fromSolana = async (over: Record<string, unknown> = {}) => {
+      const res = await route.POST(
+        new Request("http://localhost/api/cashout/cross-chain", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-forwarded-for": `198.51.100.${++ip}` },
+          body: JSON.stringify({ network: "solana-mainnet", asset: USDC_SOL, amount: "20000000", destination: "base-usdc", recipient: solAsk.recipient, refundTo: SOL_REFUND, ...over }),
+        }),
+      );
+      const json = (await res.json()) as { data?: { depositAddress?: string; sourceChain?: string }; error?: { message?: string } };
+      return { status: res.status, message: json.error?.message ?? "", data: json.data };
+    };
+    await test("out of Solana the route refuses another coin, a wallet's refund address, Solana itself, a wrong recipient and odd amounts", async () => {
+      at = "nothing";
+      for (const over of [{ asset: USDC_BASE }, { asset: "So11111111111111111111111111111111111111112" }, { refundTo: REFUND }, { refundTo: USDC_SOL }, { destination: "solana-usdc" }, { recipient: SOL_REFUND }, { amount: "999999" }, { amount: "25000000001" }]) {
+        assert.equal((await fromSolana(over)).status, 400, JSON.stringify(over));
+      }
+      assert.equal(relay.asked.length, 0);
+    });
+    await test("out of Solana a refund address no one can sign for stops it, and so does Solana not answering", async () => {
+      at = "token_account";
+      assert.equal((await fromSolana()).status, 400);
+      at = "down";
+      assert.equal((await fromSolana()).status, 502);
+      at = "nothing";
+      const r = await fromSolana();
+      assert.equal(r.status, 503);
+      assert.equal(r.message, OFF);
+      assert.deepEqual(asked.at(-1), [SOL_REFUND], "the 0x recipient is never asked of Solana");
+      assert.equal(relay.asked.length, 0);
+    });
+    env.RELAY_API_KEY = "poc-relay-key";
+    // The fixture's order, still open for the day this runs.
+    const open = JSON.parse(JSON.stringify(solFixture));
+    open.protocol.v2.orderData.output.deadline = Math.floor(Date.now() / 1000) + 7 * 24 * 3600;
+    await test("out of Solana a strict quote is given as it is, after its address is read from Solana", async () => {
+      relay.answers = [{ status: 200, json: open }];
+      const r = await fromSolana();
+      assert.equal(r.status, 200, r.message);
+      assert.equal(r.data?.depositAddress, solFixture.steps[0].depositAddress.address);
+      assert.equal(r.data?.sourceChain, "Solana");
+      assert.deepEqual(asked.at(-1), [solFixture.steps[0].depositAddress.address]);
+      assert.deepEqual(relay.asked.map((b) => b.strict), [true]);
+    });
+    await test("out of Solana an open address is asked for only after Relay says it has no strict ones", async () => {
+      relay.asked = [];
+      relay.answers = [{ status: 400, json: { message: "strict is not supported for this origin chain", errorCode: "INVALID_INPUT" } }, { status: 200, json: open }];
+      assert.equal((await fromSolana()).status, 200);
+      assert.deepEqual(relay.asked.map((b) => b.strict), [true, false]);
+      relay.asked = [];
+      relay.answers = [{ status: 400, json: { message: "Amount is too low", errorCode: "AMOUNT_TOO_LOW" } }];
+      const low = await fromSolana();
+      assert.equal(low.status, 502);
+      assert.match(low.message, /too small/);
+      assert.deepEqual(relay.asked.map((b) => b.strict), [true], "no second try for another reason");
+    });
+    await test("a vault's cash out stays strict: no open address, whatever Relay says", async () => {
+      relay.asked = [];
+      relay.answers = [{ status: 400, json: { message: "strict is not supported for this origin chain", errorCode: "INVALID_INPUT" } }];
+      assert.equal((await post(RECIPIENT, "base-usdc")).status, 502);
+      assert.deepEqual(relay.asked.map((b) => b.strict), [true]);
     });
   } finally {
     globalThis.fetch = realFetch;

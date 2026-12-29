@@ -8,6 +8,7 @@
  * (CONTEST_RESULTS) and lib/writingContest (WRITING_RESULTS): an entry is
  * marked only once its contest's results are set, so nothing is shown early.
  */
+import { currentGloamText } from "./gloamX";
 import videoData from "@/data/contest/videos.json";
 import writingData from "@/data/contest/writing.json";
 import { CONTEST_RESULTS, placeLabel, type ContestPlace } from "./contest";
@@ -102,7 +103,7 @@ export function clock(seconds: number | null): string | null {
 
 /** The first words of a text, cut at a word, for a card. */
 export function excerpt(text: string, max = 180): string {
-  const flat = text.replace(/\s+/g, " ").trim();
+  const flat = currentGloamText(text).replace(/\s+/g, " ").trim();
   if (flat.length <= max) return flat;
   const cut = flat.slice(0, max);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 20)).trim()}…`;
@@ -123,7 +124,7 @@ export function writingLead(e: WritingEntry): string {
  */
 export function writingHeading(e: WritingEntry): { title: string; rest: string } {
   const lead = writingLead(e).trim();
-  if (e.title.trim()) return { title: e.title.trim(), rest: lead };
+  if (e.title.trim()) return { title: currentGloamText(e.title.trim()), rest: lead };
   const lines = lead.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   const first = lines[0] ?? "";
   return { title: excerpt(first, 110) || `Entry #${e.n}`, rest: lines.slice(1).join(" ") };

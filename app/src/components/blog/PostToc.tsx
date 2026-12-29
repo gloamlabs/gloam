@@ -18,8 +18,9 @@ const READ_LINE = 140;
 
 /**
  * The post's contents, beside the body on wide screens: one link per section
- * heading in the body, the section being read in ink. The headings are read
- * from the page, so a post needs nothing extra to get one.
+ * heading in the body, the section being read in ink. It follows the reader
+ * once the posts above it have scrolled away. The headings are read from the
+ * page, so a post needs nothing extra to get one.
  */
 export function PostToc({ bodyId }: { bodyId: string }) {
   const [items, setItems] = useState<Item[]>([]);
@@ -69,6 +70,7 @@ export function PostToc({ bodyId }: { bodyId: string }) {
 
   return (
     <nav aria-label="On this page" className="post-toc">
+      <p className="mb-2 text-[16px] font-medium text-foreground">In this post</p>
       <ol className="flex flex-col gap-1">
         {items.map((it) => (
           <li key={it.id}>

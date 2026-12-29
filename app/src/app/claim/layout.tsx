@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 
+// A CSP nonce is valid for one HTML response only (src/proxy.ts).
+export const dynamic = "force-dynamic";
+
 // The claim page is a client component, so its metadata lives here. The code
 // is in the link's fragment, so link previews never see what was sent.
 export const metadata: Metadata = {

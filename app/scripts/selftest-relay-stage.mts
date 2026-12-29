@@ -39,6 +39,8 @@ const { getNetwork } = await import("../src/lib/networks");
 const { shieldPoolAbi } = await import("../src/lib/shield");
 
 let passed = 0;
+let seenOutput: Hex | undefined;
+const outputReads: string[] = [];
 async function test(name: string, fn: () => void | Promise<void>) {
   await fn();
   passed++;
@@ -76,6 +78,9 @@ const chain = {
   written: new Set<string>(),
   /** what the direct dry run saw (the whole vault call) */
   dryRuns: [] as Hex[],
+  failQuote: false,
+  fills: 0,
+  feeReads: 0,
   estimates: [] as { from?: string; nonce?: string; maxFeePerGas?: string }[],
 };
 type Sent = { to: string; data: Hex; raw: number; gas: bigint };
@@ -93,12 +98,20 @@ function answer(r: RpcReq, chainId: number): unknown {
     case "eth_blockNumber":
       return chain.receiptAfterMs ? toHex(++chain.block) : "0x1";
     case "eth_getBlockByNumber":
+      if (chain.failQuote) {
+        chain.failQuote = false;
+        throw new Error("quote unavailable");
+      }
       return { ...BLOCK, baseFeePerGas: toHex(chain.gasPrice) };
     case "eth_getTransactionCount":
       return toHex(chain.nonce);
     case "eth_getTransactionByHash":
       return pendingTx.get(String(r.params?.[0]).toLowerCase()) ?? null;
+    case "eth_fillTransaction":
+      chain.fills++;
+      throw Error("unsupported");
     case "eth_maxPriorityFeePerGas":
+      chain.feeReads++;
       return "0x1";
     case "eth_gasPrice":
       return toHex(chain.gasPrice);
@@ -159,7 +172,12 @@ function answer(r: RpcReq, chainId: number): unknown {
       const call = r.params?.[0] as { data?: string; input?: string };
       const data = (call?.data ?? call?.input ?? "") as string;
       const sel = data.slice(0, 10);
-      if (sel === SEL.spent || sel === SEL.commitmentSeen) return word(false);
+      if (sel === SEL.spent) return word(false);
+      if (sel === SEL.commitmentSeen) {
+        const output = "0x" + data.slice(10);
+        outputReads.push(output);
+        return word(output === seenOutput);
+      }
       if (sel === SEL.isKnownRoot) return word(true);
       if (sel === SEL.fee) return word(50);
       if (sel === SEL.balanceOf) return word(0);
@@ -199,6 +217,7 @@ const reset = () => {
   sent.length = 0;
   chain.dryRuns.length = 0;
   chain.estimates.length = 0;
+  chain.fills = chain.feeReads = 0;
 };
 
 // ---------------------------------------------------------------- tests
@@ -250,6 +269,8 @@ await test("Robinhood Chain: a private send writes about 57 KB, then forward(), 
   const body = { proof: transferProof, root, nullifier: h32(n), commitments: [h32(n + 0x10000), h32(n + 0x20000)] };
   assert.equal(typeof (await relayTransfer(rh, body)), "string");
   await settled();
+  assert.equal(chain.fills, 0, "writes already have nonce, gas and fees");
+  assert.equal(chain.feeReads, 1, "one quote across stage and forward");
   assert.equal(chain.estimates.length, 3, "simulate the whole transfer, stage and forward");
   for (const estimate of chain.estimates) {
     assert.equal(estimate.from?.toLowerCase(), expectedFrom, "estimate from the relayer");
@@ -285,6 +306,40 @@ await test("Robinhood Chain: a part whose receipt shows a moment after it went o
   assert.equal(sent.filter((s) => s.data.startsWith(SEL.forward)).length, 1, "forward() once the part landed");
   // viem looks every 4 s on a chain that sets no block time; the relay looks every 250 ms here (lib/receiptPoll)
   assert.ok(ms < 2_000, `the part's receipt was seen ${Math.round(ms)} ms after the send started`);
+});
+
+await test("an unavailable fee quote falls back to wallet pricing without replaying writes", async () => {
+  reset();
+  n += 3;
+  chain.written.clear();
+  chain.failQuote = true;
+  const body = { proof: transferProof, root, nullifier: h32(n), commitments: [h32(n + 0x10000), h32(n + 0x20000)] };
+  assert.equal(typeof (await relayTransfer(rh, body)), "string");
+  await settled();
+  assert.equal(chain.failQuote, false);
+  assert.ok(chain.fills > 0, "the wallet prepared fees after the optional quote failed");
+  assert.equal(sent.filter(s => s.data.startsWith(SEL.stageMany)).length, 1);
+  assert.equal(sent.filter(s => s.data.startsWith(SEL.forward)).length, 1);
+});
+
+await test("Base Sepolia checks both outputs before proving and never stages a duplicate", async () => {
+  const testnet = getNetwork("base");
+  assert.equal(testnet.chainId, 84532);
+  for (const duplicate of [0, 1]) {
+    reset();
+    n += 3;
+    const commitments = [h32(n + 0x10000), h32(n + 0x20000)];
+    outputReads.length = 0;
+    seenOutput = commitments[duplicate];
+    await assert.rejects(
+      relayTransfer(testnet, { proof: transferProof, root, nullifier: h32(n), commitments }),
+      (e: unknown) => e instanceof RelayError && e.code === "DuplicateCommitment"
+    );
+    assert.deepEqual(outputReads.sort(), commitments);
+    assert.equal(sent.length, 0);
+    assert.equal(chain.estimates.length, 0);
+  }
+  seenOutput = undefined;
 });
 
 await test("GloamProofStage not deployed: refused before anything is sent", async () => {

@@ -42,9 +42,9 @@ export type StellarCctp = {
   /** The networks USDC goes to and comes from. */
   chains: readonly CctpSource[];
   /**
-   * Gloam's exit factory (gloam-stellar experiments/exit, or deploy/mainnet
-   * once it is there), copied here by hand. Null: cashing out to another
-   * network is off and nothing shows it.
+   * Gloam's exit factory (gloam-stellar experiments/exit; on mainnet put here
+   * with the vault by scripts/pin-stellar-vault.mts). Null: cashing out to
+   * another network is off and nothing shows it.
    */
   exitFactory: string | null;
 };

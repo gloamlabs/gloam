@@ -214,7 +214,7 @@ export function BrandHero() {
             <a href={`${KIT}/gloam-brand-kit.zip`} download className="btn btn-ink btn-lg">
               Download the kit
             </a>
-            <span className="brand-blend tnum text-[13px] text-mute">57 files, about 10 MB</span>
+            <span className="brand-blend tnum text-[13px] text-mute">57 files, about 13 MB</span>
           </div>
         </div>
 

@@ -1,3 +1,5 @@
+import { currentGloamText } from "@/lib/gloamX";
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -37,7 +39,7 @@ export async function generateMetadata({ params }: { params: Promise<{ n: string
       type: "video.other",
       ...(e.post?.video?.poster ? { images: [{ url: e.post.video.poster }] } : {}),
     },
-    twitter: { card: "summary_large_image", title, description, site: "@gloamtrade" },
+    twitter: { card: "summary_large_image", title, description, site: X_HANDLE },
   };
 }
 
@@ -114,7 +116,7 @@ export default async function VideoEntryPage({ params }: { params: Promise<{ n: 
           {e.about && (
             <div className="min-w-0">
               <p className="t-label">What it shows, in the entrant&apos;s words</p>
-              <p className="mt-3 text-[16px] leading-[1.65] text-soft">{e.about}</p>
+              <p className="mt-3 text-[16px] leading-[1.65] text-soft">{currentGloamText(e.about)}</p>
             </div>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Header } from "@/components/Header";
@@ -43,7 +44,7 @@ export const metadata: Metadata = {
   description: DESCRIPTION,
   alternates: { canonical: "/contest" },
   openGraph: { title: TITLE, description: DESCRIPTION, url: "/contest", siteName: "Gloam", type: "website" },
-  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, site: "@gloamtrade" },
+  twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION, site: X_HANDLE },
 };
 
 const IDEAS = [

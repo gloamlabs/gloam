@@ -10,13 +10,14 @@ import { CodeTabs, type CodeTab } from "./SdkClient";
 import { CodeBlock } from "@/components/ui/CodeBlock";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
 import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 import { MAINNET_PROOFS_SENTENCE, PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 export const metadata: Metadata = {
   title: "SDK",
   description:
-    `@gloamtrade/sdk: private balances, private payments and proofs for any app or agent on ${liveMainnetNames()}. Plus an MCP server so AI agents can pay over x402 without showing their treasury.`,
+    `@gloamtrade/sdk: private payments for any app or agent on ${SITE_MAINNET_NAMES}. Plus an MCP server so AI agents can pay over x402 without showing their treasury.`,
 };
 
 const GITHUB = "https://github.com/gloamlabs/gloam";
@@ -109,7 +110,7 @@ const SURFACE = [
   },
   {
     icon: <IconChains />,
-    title: "One core on each chain",
+    title: "One core for EVM vaults",
     body: `The same circuits and the same calls on ${liveMainnetNames()}, mainnet and testnet. Pick a network, keep the code.`,
     fn: "gloamNetworks",
   },
@@ -347,9 +348,8 @@ export default function SdkPage() {
                 <p className="t-label">Gloam SDK</p>
                 <h1 className="t-display-xl mt-5">Private payments, as a package</h1>
                 <p className="mt-6 max-w-[50ch] text-[16px] leading-relaxed text-soft sm:text-[17px]">
-                  One import gives your app or agent private balances, private
-                  payments and proofs on {liveMainnetNames()}. Real proofs,
-                  checked on-chain, with no proving stack to build.
+                  Build private payments on {SITE_MAINNET_NAMES}.
+                  The SDK handles proofs without a separate proving stack.
                 </p>
                 <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
                   <Link href="/docs/quickstart" className="btn btn-ink btn-lg">
@@ -582,7 +582,7 @@ export default function SdkPage() {
               {[
                 {
                   title: "Live on mainnet",
-                  body: `Live on ${liveMainnetNames()} mainnet, under deposit limits. The testnets stay open.`,
+                  body: `Private payments on ${SITE_MAINNET_NAMES}. Deposit limits vary by network.`,
                 },
                 PQ_MAINNET
                   ? {

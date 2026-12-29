@@ -20,8 +20,9 @@ export type StellarNet = {
   /** Receive codes and backups start with these, so one network's never reads as the other's. */
   receivePrefix: string;
   backupPrefix: string;
-  /** What the app lets one deposit and one payment move, in the asset's units. The vault's own
-   *  limits are lower or equal and are read before a deposit (flow.ts depositLimit). */
+  /** The most one deposit and one payment may be, in the asset's units. On mainnet that is the
+   *  largest amount the app can be typed (12 digits), so no limit at all. A vault may set its own,
+   *  read before a deposit (flow.ts depositLimit). */
   maxDeposit: bigint;
   maxSend: bigint;
   /** The most a transaction may cost, in stroops, before it is refused unsigned. */
@@ -58,8 +59,8 @@ export const STELLAR_NETS: Record<StellarNetwork, StellarNet> = {
     explorer: "https://stellar.expert/explorer/public",
     receivePrefix: "gs1.",
     backupPrefix: "gs-key1.",
-    maxDeposit: 1_000_000_000_000n,
-    maxSend: 10_000_000_000_000n,
+    maxDeposit: 9_999_999_999_999_999_999n,
+    maxSend: 9_999_999_999_999_999_999n,
     // On 20 December 2026 a private send cost about 0.5 XLM on mainnet and a deposit or a cash
     // out about 0.1. Rent rises steeply once the network's state passes its target, so there is
     // room for about four times that, and past it nothing is signed. A payroll of 25 is about

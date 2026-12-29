@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ComponentProps } from "react";
-import { softVaultGo, softVaultTarget } from "@/lib/vaultSoftNav";
+import { softVaultGo, softVaultTarget, VAULT_PATH } from "@/lib/vaultSoftNav";
+import { doneOpeningVault, openingVault } from "@/lib/vaultOpening";
 import { prefetchVaultLink } from "@/components/app/vaultTabChunks";
+import { warmPage } from "@/components/app/warmPages";
 
 type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: string };
 
@@ -20,7 +22,7 @@ type Props = Omit<ComponentProps<typeof Link>, "href" | "prefetch"> & { href: st
 export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, onClick, ...rest }: Props) {
   const router = useRouter();
   const warm = () => {
-    router.prefetch(href);
+    warmPage(router, href);
     prefetchVaultLink(href);
   };
   return (
@@ -45,7 +47,14 @@ export function IntentLink({ href, onMouseEnter, onFocus, onTouchStart, onClick,
         if (e.defaultPrevented) return;
         // From one of the Vault's actions to another: change the address in place (lib/vaultSoftNav)
         const to = softVaultTarget(href, window.location, e, rest.target);
-        if (!to) return;
+        if (!to) {
+          // Into the Vault from another page: its frame shows at once if the page isn't here yet (lib/vaultOpening)
+          const { origin } = window.location;
+          const into = softVaultTarget(href, { origin, pathname: VAULT_PATH }, e, rest.target);
+          if (into) openingVault(into);
+          else doneOpeningVault();
+          return;
+        }
         e.preventDefault();
         softVaultGo(to);
         window.scrollTo({ top: 0 });

@@ -62,6 +62,7 @@ const {
   chainMismatch,
   cleanName,
   cleanReply,
+  linkAllowed,
   groupMessageIds,
   isShare,
   trimReply,
@@ -104,7 +105,14 @@ const {
 const { botConfig, handleUpdate, isAdmin } = await import("../src/lib/telegramBot/bot");
 const { DEFAULT_DAILY_DMS, systemPrompt, teamSystemPrompt, userPrompt } = await import("../src/lib/telegramBot/answer");
 const { knowledgeBlock } = await import("../src/lib/telegramBot/knowledge");
-const { liveMainnetNames } = await import("../src/lib/mainnet");
+const { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } = await import("../src/lib/siteMainnets");
+const { liveMainnetNames, joinNames, mainnetsInWords } = await import("../src/lib/mainnet");
+const { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } = await import("../src/lib/solanaRings/config");
+const { STARKNET_ENABLED, STARKNET_NETWORK } = await import("../src/lib/starknetPrivacy/config");
+const { STELLAR_LIVE } = await import("../src/lib/stellarLive");
+const expectedIntro = SITE_MAINNET_NAMES === liveMainnetNames()
+  ? "Gloam is live on"
+  : `Gloam is live on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}). Its EVM vaults run on`;
 /** Elysium mainnet is on in this run (NEXT_PUBLIC_ELYSIUM_ENABLED, as production builds it): a fifth mainnet, on its own day. */
 const { ELYSIUM } = await import("../src/lib/elysium");
 const { BNB, BNB_LIVE_SINCE } = await import("../src/lib/bnb");
@@ -524,7 +532,7 @@ await test("scams: safety advice, help requests and normal links are not flagged
     "Connect your wallet at gloam.trade/app",
     "screenshot of the wallet error: https://imgur.com/a/abc123",
     "Join t.me/gloamhq and claim test funds in the app",
-    "Follow @gloamtrade for news",
+    "Follow https://x.com/gloamfi for news",
   ]) {
     assert.equal(scamReason(text), null, text);
   }
@@ -560,9 +568,17 @@ const policy = { handles: ["duke_admin", "ada_x"] };
 await test("replies: em dashes, emoji, headings and bold are tidied", () => {
   assert.equal(tidyReply("## Steps\n**Add privately** first \u2014 then send \u{1F680}\u{1F44D}\u{1F3FD}"), "Steps\nAdd privately first, then send");
   assert.equal(tidyReply("Pick 1\u20133 people. As an AI, I can't see your wallet. Check Settings."), "Pick 1-3 people. Check Settings.");
-  const ok = cleanReply("Docs are at gloam.trade/docs and news at @gloamtrade or x.com/gloamtrade. Email hello@gloam.trade. cc @duke_admin", policy);
+  const ok = cleanReply("Docs are at gloam.trade/docs and news at x.com/gloamfi. Email hello@gloam.trade. cc @duke_admin", policy);
   assert.ok(ok);
   assert.ok(!/[\u2014\u2013]/.test(ok));
+});
+
+await test("news links follow the official X profile only", () => {
+  assert.ok(linkAllowed("https://x.com/gloamfi"));
+  assert.ok(linkAllowed("https://twitter.com/GloamFi/status/123"));
+  assert.ok(!linkAllowed("https://x.com/gloamtrade"));
+  assert.ok(!linkAllowed("https://x.com/gloam01"));
+  assert.ok(!linkAllowed("https://x.com/gloamfisupport"));
 });
 
 await test("replies: off-list links, emails and handles are refused", () => {
@@ -629,11 +645,11 @@ await test("mainnet live: Glim says so, still never another date, and its facts 
     post.includes(
       BNB
         ? ELYSIUM
-          ? `Gloam is live on six mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, on Elysium since 9 November, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
-          : `Gloam is live on five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
+          ? `${expectedIntro} six mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, on Elysium since 9 November, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
+          : `${expectedIntro} five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on BNB Chain since ${BNB_LIVE_DAY}, with deposit limits.`
         : ELYSIUM
-          ? "Gloam is live on five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on Elysium since 9 November, with deposit limits."
-          : "Gloam is live on four mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, and on Base and Ethereum since 26 October, with deposit limits."
+          ? `${expectedIntro} five mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, on Base and Ethereum since 26 October, and on Elysium since 9 November, with deposit limits.`
+          : `${expectedIntro} four mainnets, on Robinhood Chain and Tempo since Wednesday 21 October, 13:00 UTC, and on Base and Ethereum since 26 October, with deposit limits.`
     ),
     "the live mainnet rule: each chain on its own day"
   );
@@ -664,15 +680,15 @@ await test("replies: RobinScan links to a transaction or an address may go out",
   assert.ok(!knowledgeBlock().includes("blockscout"));
 });
 
-await test("facts: live on four mainnets, with USDC, and none of the old two-chain wording", () => {
+await test("facts: total coverage, EVM launch dates, USDC and no old two-chain wording", () => {
   const k = knowledgeBlock();
   assert.ok(
     k.includes(
       BNB && ELYSIUM
-        ? `Gloam is live on six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, and BNB Chain since ${BNB_LIVE_SINCE}.`
+        ? `${expectedIntro} six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, and BNB Chain since ${BNB_LIVE_SINCE}.`
         : ELYSIUM
-          ? "Gloam is live on five mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, and Elysium since 9 November 2026."
-          : "Gloam is live on four mainnets: Robinhood Chain and Tempo since 21 October 2026, and Base and Ethereum since 26 October 2026."
+          ? `${expectedIntro} five mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, and Elysium since 9 November 2026.`
+          : `${expectedIntro} four mainnets: Robinhood Chain and Tempo since 21 October 2026, and Base and Ethereum since 26 October 2026.`
     )
   );
   assert.ok(
@@ -972,18 +988,23 @@ await test("welcome: tags, mention links, escaping, the others count", () => {
   assert.ok(html.startsWith('Welcome to Gloam, @ada_lovelace, <a href="tg://user?id=12">'));
   assert.ok(html.includes("Bo &amp; Co</a> and "));
   assert.ok(!html.includes("<b>"));
-  assert.ok(html.includes(`Send and receive money privately on ${liveMainnetNames()} at gloam.trade/app.`), "every mainnet with a vault in");
-  assert.ok(
-    html.includes(
-      `Send and receive money privately on Robinhood Chain, Tempo, Base${ELYSIUM ? (BNB ? ", Ethereum, Elysium and BNB Chain" : ", Ethereum and Elysium") : BNB ? ", Ethereum and BNB Chain" : " and Ethereum"} at gloam.trade/app.`
-    ),
-    "the mainnets as shipped (Elysium last, while it is on)"
-  );
+  assert.ok(html.includes(`Send and receive money privately on ${SITE_MAINNET_NAMES} at gloam.trade/app.`), "every supported mainnet");
+  const extra = [
+    ...(SOLANA_RINGS_ENABLED && SOLANA_RINGS_NETWORK === "mainnet" ? ["Solana"] : []),
+    ...(STARKNET_ENABLED && STARKNET_NETWORK === "mainnet" ? ["Starknet"] : []),
+    ...(STELLAR_LIVE ? ["Stellar"] : []),
+  ];
+  const expected = ["Robinhood Chain", "Tempo", "Base", "Ethereum"];
+  if (ELYSIUM) expected.push("Elysium");
+  if (BNB) expected.push("BNB Chain");
+  expected.push(...extra);
+  assert.equal(SITE_MAINNET_NAMES, joinNames(expected));
+  assert.equal(SITE_MAINNET_COUNT, mainnetsInWords(expected.length));
   assert.ok(html.includes("Questions go in Help.\n\n"), "no testing line");
   assert.ok(!/testing directions|soon/i.test(html), "nothing promised for later");
   assert.ok(html.endsWith("Never share your keys with anyone."));
-  // "BNB Chain" adds two words to the chain list while it is on
-  assert.ok(html.split(/\s+/).length < (BNB ? 42 : 40), "short enough not to bury the chat");
+  // Allow two words for BNB Chain and one per additional network.
+  assert.ok(html.split(/\s+/).length < (BNB ? 42 : 40) + extra.length, "short enough not to bury the chat");
   assert.ok(html.includes("gloam.trade/app"), "the welcome says where to start");
   assert.ok(!/@dukedotsol|@quinkardeeah|Kardeeah|assistant/.test(html), "the welcome never tags or names the admins");
   assert.ok(!/[\u2014\p{Extended_Pictographic}]/u.test(html));
@@ -2969,7 +2990,7 @@ await test("edits and links: a question added in an edit is answered once, and t
   const first = inTopic(TOPIC.general, "@quinkardeeah @dukedotsol", joy);
   await handleUpdate(upd(first));
   assert.equal(sends().length, 0, "just tags, nothing to answer");
-  modelReply = "No Discord for now, we live here on Telegram. News lands in Announcements and on X @gloamtrade.";
+  modelReply = "No Discord for now, we live here on Telegram. News lands in Announcements and on X https://x.com/gloamfi.";
   const edited = { ...first, text: "@quinkardeeah @dukedotsol wen Discord" };
   await handleUpdate({ update_id: nextId++, edited_message: edited });
   assert.equal(sends().length, 1, "the edit added a question");
@@ -3256,7 +3277,7 @@ await test("left alone: questions, gm, opinions, the team's links, the buy bot, 
     "who can I talk to about my stuck deposit?",
     `sent 0.1 eth to ${OTHER_CA}, still pending`,
     "contact me if you need help testing",
-    "Please follow @gloamtrade on X",
+    "Please follow https://x.com/gloamfi on X",
     "anyone selling? i want to buy 1k gloam",
   ]) {
     const s = screen({ text, name: { first_name: "Ada" }, okHandles: ok });
@@ -3496,9 +3517,9 @@ await test("left alone, for strangers and newcomers alike: the review's false po
     ["Gloam devs: the deposit button does nothing on Safari"],
     ["Gloam team: great work on the Base launch"],
     ["Gloam admins, never DM first. Report scammers with /spam"],
-    ["contact the Gloam team at @gloamtrade on X, they reply"],
+    ["contact the Gloam team on X at https://x.com/gloamfi, they reply"],
     ["I'm with the Gloam team on this one, privacy matters"],
-    ["follow us on X https://x.com/gloamtrade for updates"],
+    ["follow us on X https://x.com/gloamfi for updates"],
     ["I sent a DM to the bot, no reply"],
     ["admin pls dm me, my deposit is stuck for 2 hours"],
     ["please DM me, I still can't see my balance"],

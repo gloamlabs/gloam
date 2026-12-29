@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -28,7 +29,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title,
     description,
-    site: "@gloamtrade",
+    site: X_HANDLE,
     creator: "@dukedotsol",
   },
 };
@@ -58,8 +59,8 @@ export default function LiveOnSolanaPost() {
           <AppLink href="/app" className="btn btn-ink">
             Open the app
           </AppLink>
-          <a href="https://x.com/gloamtrade" target="_blank" rel="noreferrer" className="btn btn-quiet">
-            Follow @gloamtrade <ArrowUpRight />
+          <a href={X_URL} target="_blank" rel="noreferrer" className="btn btn-quiet">
+            Follow {X_HANDLE} <ArrowUpRight />
           </a>
         </>
       }

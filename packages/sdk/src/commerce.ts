@@ -69,6 +69,7 @@ import { FIELD_PRIME, NATIVE_ASSET, RH_MAINNET_CHAIN_ID, depositableAssets, netw
 import { payMemoBoardFor } from "./incoming.js";
 import type { PoseidonMerklePath } from "./merkle.js";
 import { fieldToHex } from "./poseidon.js";
+import { encodeProof } from "./proofEnvelope.js";
 import { RECEIPT_PUBLIC_SIGNALS, buildReceiptWitness, proofContext, readReceiptSignals } from "./proofs.js";
 import type { Prover } from "./prove.js";
 import { encodeNotePackage, resolveReceiveTag, sealToReceiveTag, type ResolveReceiveTagOptions } from "./receiveTag.js";
@@ -384,15 +385,10 @@ export async function buildPaymentReceipt(args: {
   return { ...record, leaf: paymentReceiptLeaf(record) };
 }
 
-/** Prefix of the Gloam app's proof of payment text. */
-export const PAYMENT_PROOF_PREFIX = "gloampay1:";
-
 /** The record as gloampay1:… text (base64 of the JSON, the leaf left out), for gloam.trade/verify or GloamApiClient.verifyProof. */
 export function paymentProofText(record: PaymentReceiptRecord): string {
   const { leaf: _leaf, ...proof } = record;
-  let bin = "";
-  for (const b of new TextEncoder().encode(JSON.stringify(proof))) bin += String.fromCharCode(b);
-  return PAYMENT_PROOF_PREFIX + btoa(bin);
+  return encodeProof(proof);
 }
 
 // ── checking a record ────────────────────────────────────────────────────────

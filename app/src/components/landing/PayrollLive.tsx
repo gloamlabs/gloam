@@ -140,7 +140,7 @@ export function PayrollLive() {
         {/* header */}
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <div className="min-w-0">
-            <p className="text-[13px] text-mute">October payroll</p>
+            <p className="text-[13px] text-mute">Team payroll</p>
             <p className="mt-0.5 text-[15px] text-foreground">5 people, USDG</p>
           </div>
           {done ? (

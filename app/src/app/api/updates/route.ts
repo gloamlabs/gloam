@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
@@ -92,7 +93,7 @@ export async function POST(req: Request) {
     await subscribeToUpdates(email, source);
     return ok(true);
   } catch (e) {
-    if (e instanceof UpdatesListFullError) return fail(503, "The updates list can't take more emails right now. Follow @gloamtrade on X instead.");
+    if (e instanceof UpdatesListFullError) return fail(503, `The updates list can't take more emails right now. Follow ${X_HANDLE} on X instead.`);
     return storeFailed(e);
   }
 }

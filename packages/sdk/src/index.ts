@@ -24,6 +24,9 @@
  *   sync      rebuild the pool tree from chain -> membership paths for spends
  *   witness   unshield / transfer / sealedSwap witness builders
  *   proofs    proof-of-funds + proof-of-payment witnesses, verifier context
+ *   proofEnvelope the text form of a proof (gloamfunds1, gloampay1, gloamroll1,
+ *             gloambal1): encodeProof and decodeProof, the same code the Gloam
+ *             app makes tokens with and gloam.trade/verify reads them with
  *   prove     injected Groth16 prover (artifactProver) + proof packing, for
  *             the old vaults, the dev-key testnets and shareable proofs
  *   pq        the post-quantum vaults: PQ_VAULTS, proofSystemOf, pqNetwork,
@@ -67,8 +70,7 @@
  *             an open channel both sides and the amount; the first payment
  *             shows the payee's private account), the account derivation and
  *             the claim link format. The Starknet client is the subpath
- *             @gloamtrade/sdk/starknet (src/starknet.ts). Not open yet: Gloam's
- *             Starknet routes refuse until it opens
+ *             @gloamtrade/sdk/starknet (src/starknet.ts)
  *   stellarInfo Stellar: its assets, what a payment hides there, addresses. The
  *             Stellar client is the subpath @gloamtrade/sdk/stellar
  *             (src/stellar.ts), with @stellar/stellar-sdk. Not open on mainnet yet
@@ -80,7 +82,7 @@
  * sealedSwap) is retired: its on-chain path reverts on every live pool.
  */
 
-export const SDK_VERSION = "0.17.0";
+export const SDK_VERSION = "0.18.0";
 
 export * from "./intents.js";
 export * from "./rates.js";
@@ -97,6 +99,7 @@ export * from "./merkle.js";
 export * from "./proof.js";
 export * from "./witness.js";
 export * from "./proofs.js";
+export * from "./proofEnvelope.js";
 export * from "./prove.js";
 export * from "./pq.js";
 export { PQ_CIRCUIT_IDS, pqCircomWitness, pqWasmBackend, type PqWasmBackend } from "./pqWasm.js";

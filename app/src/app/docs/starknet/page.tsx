@@ -51,16 +51,18 @@ export default function DocsStarknetPage() {
         privacy pool (STRK20, from <code>starkware-libs/starknet-privacy</code>),
         which Starknet runs. Gloam adds the rest: a private account that keeps
         your main wallet out of the pool, a relay that pays Starknet&apos;s fees,
-        payroll and claim links. Everything else in these docs about the Gloam
-        vault does not apply here.
+        payroll and claim links. What these docs say about the Gloam vault does
+        not apply here. To use it, pick {STARKNET_DOCS_NAME} in the app&apos;s network
+        menu and open your private account in the{" "}
+        <AppLink href="/app/vault">Vault</AppLink>.
       </p>
       <ul>
         <li>
-          <strong>Network</strong>, {STARKNET_DOCS_NAME}
+          <strong>Network:</strong> {STARKNET_DOCS_NAME}
         </li>
         {cfg.pool && (
           <li>
-            <strong>Pool</strong>, <code>{cfg.pool}</code>
+            <strong>Pool:</strong> <code>{cfg.pool}</code>
             {cfg.network === "mainnet" ? ", Starknet's canonical privacy pool" : ""}
           </li>
         )}
@@ -70,7 +72,7 @@ export default function DocsStarknetPage() {
           </li>
         )}
         <li>
-          <strong>Who runs the pool</strong>, Starknet. Its owner can change
+          <strong>Who runs the pool:</strong> Starknet. Its owner can change
           its code without a delay. Gloam&apos;s relay sends to it only while
           its code is the version Gloam checked, and pauses Starknet otherwise.
         </li>
@@ -301,61 +303,6 @@ await cashOutStarknet(account, { to: "0x...", amount: 1_000_000n });
 const link = await makeStarknetClaimLink(account, { amount: 1_000_000n, keep: (l) => save(l.url) });
 await claimStarknetLink({ link: link.url, to: claimerAddress });   // their Gloam private account on Starknet`}</code>
       </pre>
-      <div className="overflow-x-auto">
-        <table>
-          <thead>
-            <tr>
-              <th>Call</th>
-              <th>What it does</th>
-              <th>Public on chain</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>
-                <code>openStarknetAccount</code>
-              </td>
-              <td>Opens private account <code>index</code> from a wallet&apos;s signature or a 32-byte seed, as the app does</td>
-              <td>Nothing</td>
-            </tr>
-            <tr>
-              <td>
-                <code>registerStarknetAccount</code>
-              </td>
-              <td>The relay deploys it, then one proof registers its viewing key and opens its own channel. Free, capped</td>
-              <td>The account</td>
-            </tr>
-            <tr>
-              <td>
-                <code>addToStarknetPrivate</code>
-              </td>
-              <td>Makes what sits at the account&apos;s address private, Gloam&apos;s fee inside</td>
-              <td>The account and the amount</td>
-            </tr>
-            <tr>
-              <td>
-                <code>payStarknetPrivately</code>, <code>payStarknetMany</code>
-              </td>
-              <td>Pays one or many Gloam private accounts, one proof</td>
-              <td>A first payment: the payee&apos;s account</td>
-            </tr>
-            <tr>
-              <td>
-                <code>cashOutStarknet</code>
-              </td>
-              <td>Cash out to any Starknet address</td>
-              <td>The destination and the amount</td>
-            </tr>
-            <tr>
-              <td>
-                <code>makeStarknetClaimLink</code>, <code>claimStarknetLink</code>
-              </td>
-              <td>The app&apos;s <code>/c#sn=</code> links: kept first, then paid; claimed once</td>
-              <td>The link&apos;s one-time account, then the claimer&apos;s</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
       <p>
         Errors are typed and come before anything is proven or sent:{" "}
         <code>StarknetOffError</code> (Starknet isn&apos;t open on that server,
@@ -377,58 +324,22 @@ await claimStarknetLink({ link: link.url, to: claimerAddress });   // their Gloa
         <code>starknet-mainnet</code>, and a payment or cash out counts its
         amount and Gloam&apos;s fee.
       </p>
-      <div className="overflow-x-auto">
-        <table>
-          <thead>
-            <tr>
-              <th>Tool</th>
-              <th>Does</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>
-                <code>gloam_starknet_info</code> / <code>gloam_starknet_balance</code>
-              </td>
-              <td>What Starknet hides and shows, the relay and its fee, the agent&apos;s account and balance (read)</td>
-            </tr>
-            <tr>
-              <td>
-                <code>gloam_starknet_register</code>
-              </td>
-              <td>Puts the agent&apos;s account on chain and opens it, once. The relay pays</td>
-            </tr>
-            <tr>
-              <td>
-                <code>gloam_starknet_add</code>
-              </td>
-              <td>Makes USDC at the account&apos;s address private (limits tool <code>shield</code>)</td>
-            </tr>
-            <tr>
-              <td>
-                <code>gloam_starknet_pay</code> / <code>gloam_starknet_cash_out</code>
-              </td>
-              <td>Pays a Gloam private account, or cashes out to any Starknet address (limits tool <code>pay</code>)</td>
-            </tr>
-            <tr>
-              <td>
-                <code>gloam_starknet_tx_status</code>
-              </td>
-              <td>Accepted, reverted or pending (read)</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <ul>
+        <li>
+          <strong>Read:</strong> <code>gloam_starknet_info</code>, <code>gloam_starknet_balance</code>,{" "}
+          <code>gloam_starknet_tx_status</code>
+        </li>
+        <li>
+          <strong>Open and add:</strong> <code>gloam_starknet_register</code> (once, the relay pays) and{" "}
+          <code>gloam_starknet_add</code> (limits tool <code>shield</code>)
+        </li>
+        <li>
+          <strong>Spend:</strong> <code>gloam_starknet_pay</code> and <code>gloam_starknet_cash_out</code>{" "}
+          (limits tool <code>pay</code>)
+        </li>
+      </ul>
       <p>
-        See <Link href="/docs/agents">agents</Link> for spending limits.
-      </p>
-
-      <h2 id="try">Try it</h2>
-      <p>
-        In the app, pick {STARKNET_DOCS_NAME} in the network menu, open your
-        private account, then add, pay or cash out in the{" "}
-        <AppLink href="/app/vault">Vault</AppLink>. See also{" "}
-        <Link href="/docs/chain#starknet">networks</Link>.
+        See <Link href="/docs/agents#spending-limits">spending limits</Link>.
       </p>
     </DocsLayout>
   );

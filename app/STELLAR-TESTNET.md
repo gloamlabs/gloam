@@ -51,7 +51,7 @@ The screen above uses the older kind of account: a random backup, bound to one p
 
 - **The account** (`account.ts`, `openAccount` in `keys.ts`) comes back on sign-in. Its seed is made from the person's own wallet's signature, or from a Gloam wallet's passkey or backup code, as on Solana and Starknet. Any public Stellar wallet can add to it, and it finds its deposits from all of them.
 - **The relay** (`relayServer.ts`, `/api/stellar/relay`) sends its payments and cash outs and pays the fee, so the person's public wallet never appears in them. The proof fixes the notes, the amounts, the message and the recipient, so the relay can send a move as it was made or not at all. It checks the proof, the notes and its caps before it pays for anything.
-- **Networks** (`stellarNet.ts`): each vault names its own, and codes for one are refused on the other. Mainnet is off until `MAIN_VAULT` in `deployment.ts` is filled in, whatever the environment says.
+- **Networks** (`stellarNet.ts`): each vault names its own, and codes for one are refused on the other. Mainnet is off until `MAIN_VAULT` in `deployment.ts` is filled in, whatever the environment says. `scripts/pin-stellar-vault.mts <deployment.json>` fills it, with the exit factory, after checking the deployment against the network.
 
 `selftest-stellar-relay.mts` checks all of this offline. `stellar-relay-testnet.mts testnet` runs it for real on testnet with throwaway keys, in a little over two minutes: two deposits, a two-note payment, securing it, splitting a note, the same cash out twice at once, and three altered moves that must be refused.
 
@@ -111,7 +111,7 @@ starts cold. No history or decrypted notes are saved by the cache.
 
 ### Public record directory
 
-For 5,000 records a current directory gives two unsigned vault simulations
+For 5,000 records a current directory gives one unsigned vault simulation
 and 25 direct Stellar RPC storage reads of up to 200 keys each, with at most
 three in flight. There is one separate GET to `/api/stellar/history-ids`.
 These counts exclude network identity, health checks and retries. An unchanged
@@ -122,7 +122,8 @@ payments and spent flags. It excludes HTTP latency and index construction.
 The directory lists public record IDs in oldest-first order. The client
 sends no wallet address or memo to the directory. Clients take the first cursor from the
 pinned vault and verify every requested contract key, derived ID, previous
-pointer down to zero, vault tip again and all original journal checks.
+pointer down to zero and all original journal checks. A read is the journal
+as of its first page: entries that land meanwhile come with the next refresh.
 A stale prefix costs extra pages. Missing or invalid batches fall back to
 ordinary contract reads, up to 625 pages at 5,000 records. Batching is for
 cold reads with at least 16 records left and at most 50,000 directory IDs.
@@ -131,7 +132,7 @@ The server caches public IDs in memory and in the existing Redis cache when
 configured. After event retention expires it can resume a bounded walk of
 the permanent journal over successive requests. A 503 while warming is safe.
 Run `npx tsx --tsconfig tsconfig.json scripts/stellar-bulk-check.mts` for a
-read-only testnet comparison on a quiet journal of at least 24 records.
+read-only testnet comparison on a journal of at least 24 records.
 
 
 Run both browser engines with Playwright Chromium and WebKit installed.

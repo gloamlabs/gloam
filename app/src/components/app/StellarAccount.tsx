@@ -614,7 +614,7 @@ export function StellarAccountProvider({ children }: { children: ReactNode }) {
 
   const request = useCallback(async (o: Open, intent: Request["intent"], progress: (label: string) => void, sent?: () => void): Promise<Request> => {
     const [{ webProof }, { httpRelay }] = await Promise.all([import("@/app/app/stellar/webProof"), import("@/lib/stellarPrivate/relayClient")]);
-    return { keys: o.keys, intent, signal: o.stop.signal, prove: webProof(o.stop.signal), relay: httpRelay(), progress, pending: () => sent?.() };
+    return { keys: o.keys, intent, signal: o.stop.signal, prove: webProof(o.stop.signal, intent), relay: httpRelay(), progress, pending: () => sent?.() };
   }, []);
 
   const refresh = useCallback(async () => {

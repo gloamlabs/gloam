@@ -39,6 +39,7 @@
  * an hour; past a limit it stays quiet. It solves what it can and hands a
  * person to an admin only when it has to, at most once per conversation.
  */
+import { X_URL } from "../gloamX";
 import {
   askModel,
   askTeamChat,
@@ -325,7 +326,7 @@ function groupGuide(c: BotConfig): string {
     `Hi, I'm ${c.persona}, Gloam's community helper bot. Tag me or reply to me with a question, or just ask in Help.\n\n` +
     `Ideas and bugs go in Feedback, or type /bug and what happened. /ca gives the $GLOAM contract, and replying /spam to a message reports it. Testing directions land in the Testers topic soon.\n\n` +
     (blocktronicsEnabled() ? `For a token's Blocktronics read, type token check and its contract address.\n\n` : "") +
-    `Docs live at gloam.trade/docs, news at @gloamtrade, and anything private goes to hello@gloam.trade. Admins never ask for your keys or funds.`
+    `Docs live at gloam.trade/docs, news at ${X_URL}, and anything private goes to hello@gloam.trade. Admins never ask for your keys or funds.`
   );
 }
 

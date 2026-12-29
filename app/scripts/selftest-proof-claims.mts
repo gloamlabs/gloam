@@ -92,6 +92,17 @@ await test("funds, balance and payroll proofs: numbers and hashes only", async (
   assert.ok(strings(funds.claims).every((s) => s.length <= 80) && strings(roll.claims).every((s) => s.length <= 80));
 });
 
+await test("the app reads and writes proof text with the SDK's code, not a copy", async () => {
+  const app = await import("../src/lib/proofs");
+  // required, as tsx loads the app's own files: an import here would be a second instance of the SDK
+  const sdk = Module.createRequire(import.meta.url)("@gloamtrade/sdk") as typeof import("@gloamtrade/sdk");
+  assert.equal(app.encodeProof, sdk.encodeProof);
+  assert.equal(app.decodeProof, sdk.decodeProof);
+  assert.equal(app.isGloamProof, sdk.isGloamProof);
+  assert.equal(app.PAYROLL_MAX_PARTS, sdk.PAYROLL_MAX_PARTS);
+  assert.equal(app.PAYROLL_MAX_PAYMENTS_TOTAL, sdk.PAYROLL_MAX_PAYMENTS_TOTAL);
+});
+
 await test("an old disclosure (gloamdisc1) carries its fields in their shape too", async () => {
   const r = await verifyProofText(enc("gloamdisc1:", { v: 1, chainId: INJECT, pool: INJECT, commitment: INJECT, amount: INJECT, asset: INJECT, proof: {} }));
   assert.equal(r.ok, false);

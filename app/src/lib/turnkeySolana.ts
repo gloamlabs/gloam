@@ -15,8 +15,8 @@
  * browser wallet opens its private account from a signature (lib/solanaRings/account),
  * but Turnkey keeps every signature it makes and Gloam's Turnkey account can read
  * them, so a private account opened that way could be rebuilt without the person.
- * A Gloam account's private account opens from a secret Turnkey never sees
- * instead: the person's passkey or a backup code (lib/solanaRings/gloamRoot).
+ * A Gloam account's private account opens from a secret made on the person's device
+ * instead: their passkey or a backup code (lib/solanaRings/gloamRoot).
  *
  * Plain logic, with no React and no Turnkey SDK, so scripts/selftest-turnkey-solana.mts
  * runs it with a stand-in Turnkey.

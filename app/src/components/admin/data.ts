@@ -61,6 +61,7 @@ export type Tab =
   | "partners"
   | "testers"
   | "updates"
+  | "links"
   | "names";
 
 /** The two views: mainnet or the testnets. Never mixed. */

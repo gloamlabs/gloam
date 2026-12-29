@@ -1,3 +1,4 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
@@ -25,7 +26,7 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     robots: { index: false, follow: false },
     referrer: "no-referrer",
     openGraph: { title, description, siteName: "Gloam", type: "website" },
-    twitter: { card: "summary_large_image", title, description, site: "@gloamtrade" },
+    twitter: { card: "summary_large_image", title, description, site: X_HANDLE },
   };
 }
 

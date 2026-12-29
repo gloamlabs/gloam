@@ -1,0 +1,14 @@
+diff --git a/dist/client/prover/tee/encryption.js b/dist/client/prover/tee/encryption.js
+index 51a2404..bd8c43a 100644
+--- a/dist/client/prover/tee/encryption.js
++++ b/dist/client/prover/tee/encryption.js
+@@ -1,4 +1,8 @@
+-import { Aes256Gcm, CipherSuite, DhkemX25519HkdfSha256, HkdfSha256, } from "@hpke/core";
++import { Aes256Gcm, CipherSuite, HkdfSha256 } from "@hpke/core";
++// Gloam patch: the pure-JS X25519 KEM (noble) for wire v1, the same DHKEM(X25519, HKDF-SHA256).
++// @hpke/core's own needs WebCrypto X25519, which Chrome added in 133 and Safari in 17, so a v1
++// proof request failed on older browsers before it was sent. Wire v2 (X-Wing) is pure JS already.
++import { DhkemX25519HkdfSha256 } from "@hpke/dhkem-x25519";
+ import { XWing } from "@hpke/hybridkem-x-wing";
+ import { gcm } from "@noble/ciphers/aes.js";
+ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";

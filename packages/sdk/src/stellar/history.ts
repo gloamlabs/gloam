@@ -32,6 +32,7 @@ function field(value: unknown): bigint {
   return n;
 }
 
+/** The node answered from before the last refresh. Asking again is enough. */
 export class HistoryChanged extends WalletError {}
 
 type Page = (cursor: Uint8Array) => Promise<unknown>;
@@ -55,16 +56,19 @@ function wholePage(rows: unknown[], left: number): boolean {
 }
 
 // One reader per unlock. Always query the tip, including when the root hasn't
-// changed (withdrawals). Only publish a new snapshot after all checks pass.
+// changed (withdrawals). Only publish a new snapshot after all checks pass, and
+// if another refresh published first, read on from that one.
 export function historyReader(vault: StellarVault = TEST_VAULT) {
   let previous: Snapshot | undefined;
   return async (page: Page, signal?: AbortSignal, bulk?: ReadBatch): Promise<History> => {
-    const prior = previous;
-    const next = await collect(page, prior, bulk, signal, vault);
-    ensureActive(signal);
-    if (previous !== prior) throw new HistoryChanged("Stellar history changed during refresh.");
-    previous = next;
-    return next.history;
+    for (;;) {
+      const prior = previous;
+      const next = await collect(page, prior, bulk, signal, vault);
+      ensureActive(signal);
+      if (previous !== prior) continue;
+      previous = next;
+      return next.history;
+    }
   };
 }
 
@@ -72,6 +76,9 @@ export async function readHistory(page: Page): Promise<History> {
   return (await collect(page)).history;
 }
 
+// The journal as of the first page. The vault only ever adds entries, each linked
+// to the one before it, so older pages stay the same while others pay and cash out.
+// The later pages' count and root describe a newer tip, and are not compared.
 async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: AbortSignal, vault: StellarVault = TEST_VAULT): Promise<Snapshot> {
   let offset = 0, count = -1, expected = -1n, delta = 0;
   let next: Uint8Array = new Uint8Array(32);
@@ -91,10 +98,9 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
       count = total;
       expected = root;
       delta = count - (prior?.count ?? 0);
-      valid(delta >= 0);
+      if (delta < 0) throw new HistoryChanged("Stellar history is behind your last refresh. Refresh and try again.");
     }
-    if (count !== total || root !== expected) throw new HistoryChanged("Stellar history changed. Refresh and try again.");
-    valid(Array.isArray(rows) && wholePage(rows, total - offset));
+    valid(Array.isArray(rows) && wholePage(rows, count - offset));
     valid(nextCursor instanceof Uint8Array && nextCursor.length === 32);
     if (!offset) [next, first] = [nextCursor, rows.length];
     records.push(...rows);
@@ -108,11 +114,6 @@ async function collect(page: Page, prior?: Snapshot, bulk?: ReadBatch, signal?: 
       ensureActive(signal);
       if (tail) {
         valid(tail.length === count - offset);
-        // A withdrawal may change the journal without changing the root.
-        const tip = await page(new Uint8Array(32));
-        ensureActive(signal);
-        if (!same(tip, [count, rootWord, records.slice(0, first), next]))
-          throw new HistoryChanged("Stellar history changed. Refresh and try again.");
         for (const row of tail) records.push(row);
         offset = count;
       }

@@ -26,9 +26,12 @@
  *   NEXT_PUBLIC_ELYSIUM_ENABLED=0 ../mcp/node_modules/.bin/tsx scripts/selftest-claim-csp.mts
  */
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 
+Object.assign(globalThis, { AsyncLocalStorage }); // Next installs this before loading its server modules.
 const env = process.env as Record<string, string | undefined>;
 env.NODE_ENV = "production";
 const TURNKEY = ["NEXT_PUBLIC_TURNKEY_ENABLED", "NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID", "NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID"];
@@ -84,15 +87,115 @@ for (const path of OTHER_PATHS) {
   assert.equal(h.get("reporting-endpoints"), 'csp="/api/csp-report"', `${path} names the report endpoint`);
   n += 2;
 }
-assert.equal(headersFor(prod, "/app").get("content-security-policy"), "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'", "/app without Gloam wallets: framing policy only, as before");
+for (const path of [...OTHER_PATHS, "/pitchfork"]) {
+  assert.equal(headersFor(prod, path).get("content-security-policy"), csp.CSP_SITE_ENFORCED, path);
+  n += 1;
+}
+for (const policy of [csp.CSP_SITE_ENFORCED, csp.CSP_CLAIM_ENFORCED]) {
+  const rules = directives(policy);
+  assert.deepEqual(rules.get("script-src-attr"), ["'none'"]);
+  assert.deepEqual(rules.get("base-uri"), ["'none'"]);
+  assert.deepEqual(rules.get("worker-src"), ["'self'", "blob:"]);
+  assert.deepEqual(rules.get("frame-ancestors"), ["'none'"]);
+  assert.ok(rules.get("script-src")?.includes("'wasm-unsafe-eval'"));
+  assert.ok(!policy.includes("'unsafe-eval'"));
+  n += 6;
+}
+for (const path of ["/", "/docs/chain", "/app", "/mainnet", "/stats", "/verify", "/claim"]) {
+  const h = headersFor(prod, path);
+  assert.equal(h.get("access-control-allow-origin"), "https://www.gloam.trade", path);
+  assert.equal(h.get("x-permitted-cross-domain-policies"), "none", path);
+  assert.equal(h.get("strict-transport-security"), "max-age=63072000; includeSubDomains", path);
+  n += 3;
+}
+for (const path of ["/api/status", "/api/relay", "/mcp", "/mcp/tools", "/_next/static/a.js", "/.well-known/apple-app-site-association", "/circuits/a.wasm", "/fonts/a.woff2"]) {
+  assert.ok(!headersFor(prod, path).has("access-control-allow-origin"), path);
+  n += 1;
+}
 assert.ok(!headersFor(prod, "/pitch").has("content-security-policy"), "the pitch deck may still be framed");
+n++;
+
+// The CDN upgrades HTTP first. HTTPS canonicalization must preserve the
+// method for writes and leave Apple and Android association files alone.
+const { NextRequest } = await import("next/server");
+const { unstable_doesMiddlewareMatch } = await import("next/experimental/testing/server");
+const { proxy, config } = await import("../src/proxy");
+const apex = "gloam.trade";
+const www = "www.gloam.trade";
+const matches = (host: string, url: string) => unstable_doesMiddlewareMatch({ config, url, headers: { host } });
+const request = (host: string, url: string, method = "GET") =>
+  proxy(new NextRequest(`https://${host}${url}`, { method, headers: { host } }));
+for (const path of ["/", "/docs/sdk", "/app/vault?tab=move&via=a%2Bb", "/c%23Abcde12345"]) {
+  assert.ok(matches(apex, path), path);
+  for (const method of ["GET", "HEAD", "POST", "PUT"]) {
+    const response = request(apex, path, method);
+    assert.equal(response.status, ["GET", "HEAD"].includes(method) ? 301 : 308);
+    assert.equal(response.headers.get("location"), `https://${www}${path}`);
+    n += 2;
+  }
+}
+for (const path of ["/.well-known/apple-app-site-association", "/.well-known/assetlinks.json"]) {
+  assert.ok(!request(apex, path).headers.has("location"));
+  n++;
+}
+for (const host of [www, apex]) {
+  const response = request(host, "/docs/sealed-trade?ref=a");
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get("location"), `https://${www}/docs/private-swaps?ref=a#sealed-trade`);
+  n += 2;
+}
+for (const path of ["/", "/docs", "/api/relay", "/_next/static/site.js", "/pitch", "/c%23Abcde12345"]) {
+  assert.ok(!matches(www, path), path);
+  n++;
+}
+const pages = readdirSync(new URL("../src/app/app/", import.meta.url), { recursive: true, encoding: "utf8" });
+for (const page of pages.filter(f => f === "page.tsx" || f.endsWith("/page.tsx"))) {
+  const route = "/app/" + page.slice(0, -"page.tsx".length);
+  assert.ok(matches(www, route.slice(0, -1)), `missing nonce on ${route}`);
+  n++;
+}
+assert.ok(!matches(www, "/app/missing"), "a statically generated 404 has no nonce");
+n++;
+assert.ok(!matches("status.gloam.trade", "/"));
+assert.ok(!matches("gloamXtrade", "/"));
 n += 2;
+
+Object.assign(env, nextConfig.env);
+assert.equal(env.GLOAM_SITE_POLICY, csp.CSP_SITE_ENFORCED);
+assert.equal(env.GLOAM_CLAIM_POLICY, csp.CSP_CLAIM_ENFORCED);
+n += 2;
+for (const path of ["/c", "/claim", "/r", "/verify", "/app", "/app/vault", "/partners/dashboard", "/admin"]) {
+  assert.ok(matches(www, path), path);
+  const h = request(www, path).headers;
+  const policy = h.get("content-security-policy")!;
+  const scripts = directives(policy).get("script-src")!;
+  const nonce = scripts.find(s => s.startsWith("'nonce-"));
+  assert.match(nonce ?? "", /^'nonce-[A-Za-z0-9+/]{24}'$/);
+  assert.ok(!scripts.includes("'unsafe-inline'"));
+  assert.ok(scripts.includes("'wasm-unsafe-eval'"));
+  assert.ok(!request(www, path).headers.get("content-security-policy")!.includes(nonce!));
+  assert.equal(h.get("x-middleware-request-content-security-policy"), `script-src ${nonce}`);
+  assert.match(h.get("cache-control")!, /no-store/);
+  const fallback = headersFor(prod, path).get("content-security-policy")!;
+  for (const [key, values] of directives(fallback)) {
+    if (key !== "script-src") assert.deepEqual(directives(policy).get(key), values, path + " " + key);
+  }
+  n += 7;
+}
+const site = directives(csp.CSP_SITE_ENFORCED);
+assert.deepEqual(site.get("connect-src"), csp.CSP_CONNECT_SOURCES);
+assert.deepEqual(site.get("default-src"), ["'self'"]);
+assert.ok(site.get("frame-src")?.includes("https://*.turnkey.com"));
+assert.ok(site.get("media-src")?.includes("https://video.twimg.com"));
+assert.ok(!site.get("style-src")?.includes("https://fonts.googleapis.com"));
+assert.ok(headersFor(prod, "/marketing/testnet-banner.html").get("content-security-policy")?.includes("https://fonts.googleapis.com"));
+n += 6;
 
 // With Gloam wallets on, /app keeps its own enforced policy and the claim pages keep theirs.
 Object.assign(env, { NEXT_PUBLIC_TURNKEY_ENABLED: "true", NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID: "org", NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID: "proxy" });
 const withWallets = await headerRules();
-assert.equal(headersFor(withWallets, "/app/vault").get("content-security-policy"), csp.CSP_APP_ENFORCED);
-assert.equal(headersFor(withWallets, "/partners/dashboard").get("content-security-policy"), csp.CSP_APP_ENFORCED);
+assert.equal(headersFor(withWallets, "/app/vault").get("content-security-policy"), csp.CSP_SITE_ENFORCED);
+assert.equal(headersFor(withWallets, "/partners/dashboard").get("content-security-policy"), csp.CSP_SITE_ENFORCED);
 for (const path of CLAIM_PATHS) assert.equal(headersFor(withWallets, path).get("content-security-policy"), csp.CSP_CLAIM_ENFORCED, path);
 for (const k of TURNKEY) delete env[k];
 n += 2 + CLAIM_PATHS.length;
@@ -124,6 +227,7 @@ const want: Record<string, string[]> = {
   "default-src": ["'none'"],
   // the same as /app's, less Vercel's debug analytics host (production loads analytics from /_vercel)
   "script-src": ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"],
+  "script-src-attr": ["'none'"],
   "style-src": ["'self'", "'unsafe-inline'"],
   "img-src": ["'self'", "data:", "blob:"],
   "font-src": ["'self'"],
@@ -153,7 +257,7 @@ for (const host of ["walletconnect", "turnkey", "relay.link", "solana", "dexscre
 n += 4;
 
 // Every policy that is sent names the report endpoint.
-for (const [name, policy] of [["Report-Only", csp.CSP_REPORT_ONLY], ["/app", csp.CSP_APP_ENFORCED], ["claim", csp.CSP_CLAIM_ENFORCED]] as const) {
+for (const [name, policy] of [["Report-Only", csp.CSP_REPORT_ONLY], ["/app", csp.CSP_SITE_ENFORCED], ["claim", csp.CSP_CLAIM_ENFORCED]] as const) {
   const d = directives(policy);
   assert.deepEqual(d.get("report-uri"), ["/api/csp-report"], `${name} report-uri`);
   assert.deepEqual(d.get("report-to"), ["csp"], `${name} report-to`);

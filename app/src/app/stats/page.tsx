@@ -5,13 +5,14 @@ import { Footer } from "@/components/Footer";
 import { DailyChart } from "@/components/stats/DailyChart";
 import { TokenLogo } from "@/components/app/TokenLogo";
 import { chainLogoSrc } from "@/lib/chainLogo";
-import { liveMainnetCountWords, liveMainnetNames } from "@/lib/mainnet";
+import { liveMainnetNames, mainnetsInWords } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT } from "@/lib/siteMainnets";
 import { getPublicStats, type PublicNetwork, type PublicStats } from "@/lib/publicStats";
 import { displayAmountText } from "@/lib/amountShort";
 import { logoImg } from "@/lib/logoImage";
 
 /**
- * Public numbers for every Gloam mainnet, server-rendered from the cached
+ * Public numbers for Gloam’s EVM vaults, server-rendered from the cached
  * on-chain figures (lib/publicStats). The HTML is regenerated at most once a
  * minute (ISR), and each regeneration reads a snapshot that is itself shared
  * for a minute, so visitors never reach an RPC. /transparency is the other
@@ -28,7 +29,7 @@ export const maxDuration = 60;
 export const metadata: Metadata = {
   title: "Stats",
   description:
-    `Live public numbers for Gloam on ${liveMainnetNames()}: what the vaults hold, and how many deposits, private transfers, cash-outs and payment messages there have been since launch.`,
+    `Live public numbers for Gloam’s EVM vaults on ${liveMainnetNames()}: what the vaults hold, and how many deposits, private transfers, cash-outs and payment messages there have been since launch.`,
   alternates: { canonical: "/stats" },
 };
 
@@ -246,8 +247,8 @@ export default async function StatsPage() {
         <section className="pb-16 pt-16 sm:pb-24 sm:pt-24">
           <h1 className="t-display-xl max-w-[14ch]">Gloam in numbers</h1>
           <p className="mt-6 max-w-[54ch] text-[16px] leading-relaxed text-soft sm:text-[17px]">
-            Every figure here is read from the Gloam vaults on {chainNames} mainnet. Settlement is public, so anyone can
-            check it. Amounts and people inside the pool are not.
+            Gloam supports {SITE_MAINNET_COUNT}. These figures cover only the EVM vaults on {chainNames}.
+            Anyone can verify settlement onchain. The amounts and people inside the pool stay private.
           </p>
           {readAt != null && (
             <p className="tnum mt-6 text-[13.5px] text-mute">
@@ -296,7 +297,7 @@ export default async function StatsPage() {
               </div>
             </Section>
 
-            <Section title="Since launch" lead={`All ${liveMainnetCountWords()} together.`}>
+            <Section title="Since launch" lead={`EVM vault totals across ${mainnetsInWords(stats.networks.length)}.`}>
               <dl className="grid grid-cols-2 gap-x-6 gap-y-10 lg:grid-cols-4">
                 {COUNTS.map((c) => (
                   <div key={c.key} className="border-t border-line-strong pt-4">
@@ -313,7 +314,7 @@ export default async function StatsPage() {
             {stats.daily.length > 0 && (
               <Section
                 title="Each day"
-                lead={`Deposits, private transfers and cash-outs per UTC day, all ${liveMainnetCountWords()} together. Tap or point at a bar to read its day.`}
+                lead={`Deposits, private transfers and cash-outs per UTC day across the same EVM vaults. Tap or point at a bar to read its day.`}
               >
                 <DailyChart days={stats.daily} />
                 {stats.undated > 0 && (

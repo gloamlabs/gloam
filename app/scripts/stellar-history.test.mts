@@ -5,7 +5,6 @@ import { toWord } from "../src/lib/stellarPrivate/field";
 import { benchmark, fixture } from "./stellar-history-bench";
 import { wireJournal } from "./stellar-history-batch";
 import { recordBatch } from "../src/lib/stellarPrivate/recordBatch";
-import { HistoryChanged } from "../src/lib/stellarPrivate/history";
 import { Networks } from "@stellar/stellar-sdk/base";
 import type { Server } from "@stellar/stellar-sdk/rpc";
 import { TEST_VAULT } from "../src/lib/stellarPrivate/deployment";
@@ -16,7 +15,7 @@ test("encrypted history scales to 1,000 records and bounds refresh page counts",
   await benchmark([100, 1000]);
 });
 
-test("bulk replay rejects stale links, corrupt entries, missing data and mid-read changes", async () => {
+test("bulk replay rejects stale links, corrupt entries and missing data, and stands while the vault moves on", async () => {
   const { rows, roots } = fixture([100]);
   const wire = wireJournal(rows);
   let pages = 0;
@@ -24,12 +23,12 @@ test("bulk replay rejects stale links, corrupt entries, missing data and mid-rea
   const expected = await historyReader()(page);
   pages = 0;
   assert.deepEqual(await historyReader()(page, undefined, wire.bulk), expected);
-  assert.equal(pages, 2);
+  assert.equal(pages, 1);
   const dir = await wire.load();
   const partial = recordBatch(wire.server, async () => ({ ...dir, ids: dir.ids.slice(0, 85) }));
   pages = 0;
   assert.deepEqual(await historyReader()(page, undefined, partial), expected);
-  assert.equal(pages, 3);
+  assert.equal(pages, 2);
   const swapped = dir.ids.slice();
   [swapped[2], swapped[3]] = [swapped[3]!, swapped[2]!];
   for (const bad of [
@@ -55,16 +54,15 @@ test("bulk replay rejects stale links, corrupt entries, missing data and mid-rea
   await assert.rejects(historyReader()(page, lock.signal, recordBatch(wire.server, async () => {
     lock.abort(); return dir;
   })), /disconnected/);
+  // Entries that land during the read do not fail it, and the directory still covers what is older.
   const read = historyReader();
   pages = 0;
-  await assert.rejects(read(async cursor => {
+  assert.deepEqual(await read(async cursor => {
     const result = await page(cursor);
-    if (pages === 2) result[0] = 101; // withdrawal, identical root
+    if (pages > 1) result[0] = 101; // withdrawal, identical root
     return result;
-  }, undefined, wire.bulk), HistoryChanged);
-  pages = 0;
-  assert.deepEqual(await read(page, undefined, wire.bulk), expected);
-  assert.equal(pages, 2);
+  }, undefined, wire.bulk), expected);
+  assert.equal(pages, 1);
 });
 
 test("the public directory resumes after event expiry, including appends during backfill", async () => {

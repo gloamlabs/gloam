@@ -1,5 +1,4 @@
 Contact: mailto:hello@gloam.trade
-Contact: https://x.com/gloamtrade
 Expires: 2027-10-12T00:00:00.000Z
 Preferred-Languages: en
 Canonical: https://www.gloam.trade/.well-known/security.txt

@@ -1,5 +1,6 @@
 "use client";
 
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import { useState, type FormEvent } from "react";
 import { portal, PortalError, type LinkCodeView } from "./client";
 import { ago, Card, CopyButton, fullDate, Notice } from "./ui";
@@ -231,12 +232,12 @@ export function LinksPanel({
           <p className="mt-3 text-[13.5px] text-mute">
             To show your name on links, message{" "}
             <a
-              href="https://x.com/gloamtrade"
+              href={X_URL}
               target="_blank"
               rel="noreferrer"
               className="text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground"
             >
-              @gloamtrade on X
+              {X_HANDLE} on X
             </a>{" "}
             from your project&apos;s account. We&apos;ll approve it.
           </p>

@@ -2,19 +2,11 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IntentLink } from "@/components/IntentLink";
-import { CONSENT_KEY, getConsent, setConsent, subscribeConsent, type ConsentValue } from "@/lib/consent";
+import { REVEAL_SCRIPT } from "@/lib/cookieReveal";
+import { getConsent, setConsent, subscribeConsent, type ConsentValue } from "@/lib/consent";
 import { readDemo } from "@/lib/demoFlag";
 
 const noopSubscribe = () => () => {};
-
-/**
- * The banner is in the server HTML with `hidden`, and this script right after
- * it shows it when this browser has made no choice yet (and is not recording
- * the demo), so it appears with the first paint instead of after the app's
- * JavaScript runs: on an app page it was the slowest paint, about 4 s on a
- * throttled phone. React takes over from there.
- */
-const REVEAL_SCRIPT = `(function(){try{var v=localStorage.getItem('${CONSENT_KEY}');if(v==='all'||v==='essential')return;if(/[?&]demo=1/.test(location.search)||sessionStorage.getItem('gloam_demo')==='1')return;var el=document.getElementById('gl-cookie');if(el)el.hidden=false}catch(e){}})()`;
 
 export function CookieBanner() {
   // The server has no choice to read, so it renders the banner hidden ("set").
@@ -58,7 +50,7 @@ export function CookieBanner() {
         </p>
         <p className="mt-1.5 text-[13px] leading-relaxed text-mute max-sm:hidden">
           We set no ad or tracking cookies. Essential only keeps what the site
-          needs to work, plus four anonymous claim-link totals and a one-way
+          needs to work, plus a few anonymous daily totals and a one-way
           count of how many wallets use Gloam. Accept all
           turns on anonymous counts with no cookies: page views, visits and
           app steps.

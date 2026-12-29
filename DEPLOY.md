@@ -133,7 +133,7 @@ S=script/DeployVaultOwnerGuard.s.sol:DeployVaultOwnerGuard
    ```
 
    Elysium (99901) has no Safe yet. Its vault was born guarded (`deployments/elysium-mainnet.json`) and its guard stays with the owner wallet until a Safe exists there.
-10. **After the last chain.** Record the guard, the four handover transactions and each chain's Safe as controller in `contracts/deployments/`. Update what names the wallet as owner: `contracts/README.md`, `contracts/ARCHITECTURE.md`, the root `README.md`, `/verify`, `/docs/chain`, `/docs/threat-model`, `/docs/production`, `/docs/compare`, `/whitepaper` and Glim's `telegramBot/knowledge.ts`. Those are written to stay true until then, and the claim "nobody can replace a proof checker" is safe to make only from this point, per chain.
+10. **After the last chain.** Record the guard, the four handover transactions and each chain's Safe as controller in `contracts/deployments/`. Update what names the wallet as owner: `contracts/README.md`, `contracts/ARCHITECTURE.md`, the root `README.md`, `/verify`, `/docs/chain`, `/docs/threat-model`, `/docs/compare`, `/whitepaper` and Glim's `telegramBot/knowledge.ts`. Those are written to stay true until then, and the claim "nobody can replace a proof checker" is safe to make only from this point, per chain.
 
 **Read the source yourself.** The verified source is one file with no imports and no inheritance, so it can be read in one sitting. Check that:
 

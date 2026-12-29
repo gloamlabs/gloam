@@ -9,6 +9,8 @@ import { FRESH_WALLET_PATH, GAS_STATION_CHAIN_ID } from "@/lib/gasStation";
 import { FRESH_WALLET_ENABLED } from "@/lib/freshWalletFlag";
 import { swapOpenTo, vaultSwapRouter } from "@/lib/vaultSwap";
 import { vaultActionFromParams, vaultActionsFor, type VaultAction, type VaultActionId } from "@/lib/vaultNav";
+import { useVaultOpening } from "@/lib/vaultOpening";
+import { VAULT_PATH } from "@/lib/vaultSoftNav";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
 import { STELLAR_VAULT_ACTIONS } from "@/lib/stellarPrivate/vaultActions";
@@ -50,6 +52,9 @@ function useNavActions(): readonly VaultAction[] {
 export function VaultTopLink(props: VaultTopProps) {
   const pathname = usePathname();
   const sp = useSearchParams();
+  // pressed, its page still on its way: marked from the press (lib/vaultOpening)
+  const opening = useVaultOpening(pathname);
+  if (opening) return <VaultTopRow {...props} pathname={VAULT_PATH} tab={opening.tab} mode={opening.mode} />;
   return <VaultTopRow {...props} pathname={pathname} tab={sp.get("tab")} mode={sp.get("mode")} />;
 }
 

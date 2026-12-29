@@ -1,42 +1,32 @@
-import { ART } from "@/lib/asciiCovers";
-import type { PostCoverId } from "@/lib/posts";
+import { COVERS, COVER_COLS, COVER_ROWS, coverGround } from "@/lib/postCovers";
+import type { CoverId } from "@/lib/posts";
 
-/*
- * Post covers: the post's figure from lib/asciiCovers, drawn in a monospace
- * font on a plain surface. The type scales with the box (globals.css
- * .ascii-art), so the same markup is the full cover on a post and the
- * thumbnail in the lists.
- */
+const CELL = 10;
+const ROW = 20;
 
 /**
- * size "figure": the full cover at the top of a post. "feature": the same in a
- * fixed shape, for the latest post on /research. "thumb": the same for the
- * rows. The figure is decoration: the post's title says what it is.
+ * A post's cover (lib/postCovers), 16:9 at any size. Each line of characters is
+ * stretched to the width of the picture, so the figure keeps its shape in
+ * whichever monospace font the reader has. Decoration: the title says what the
+ * post is. `minutes`: the reading time on the corner, where the grid shows it.
  */
-export function PostCover({
-  id,
-  size = "figure",
-  className = "",
-}: {
-  id: PostCoverId;
-  size?: "figure" | "feature" | "thumb";
-  className?: string;
-}) {
-  const box =
-    size === "thumb" ? "post-thumb" : size === "feature" ? "post-feature" : "min-h-[340px] sm:min-h-[480px]";
+export function PostCover({ id, minutes, className = "" }: { id: CoverId; minutes?: number; className?: string }) {
   return (
-    <div aria-hidden className={`ascii-cover gl-panel ${box} ${className}`}>
-      <pre className="ascii-art">
-        {ART[id].map((line, i) => (
-          <span key={i} className="block">
-            {line.map((seg, j) => (
-              <span key={j} className={seg.s ? "text-sealed" : undefined}>
-                {seg.t}
-              </span>
-            ))}
-          </span>
-        ))}
-      </pre>
+    <div className={`post-cover post-cover-${coverGround(id)} ${className}`}>
+      <svg aria-hidden viewBox={`0 0 ${COVER_COLS * CELL} ${COVER_ROWS * ROW}`} className="post-cover-art">
+        {COVERS[id].map((line, r) =>
+          line.some((seg) => seg.t.trim()) ? (
+            <text key={r} x={0} y={r * ROW + 15} textLength={COVER_COLS * CELL} lengthAdjust="spacing" xmlSpace="preserve">
+              {line.map((seg, i) => (seg.s ? <tspan key={i} className="post-cover-sealed">{seg.t}</tspan> : seg.t))}
+            </text>
+          ) : null,
+        )}
+      </svg>
+      {minutes ? (
+        <span className="post-cover-time tnum">
+          {minutes} min<span className="sr-only"> read</span>
+        </span>
+      ) : null}
     </div>
   );
 }

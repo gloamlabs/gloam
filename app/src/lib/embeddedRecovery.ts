@@ -12,7 +12,8 @@
  *  - the backup uses a passkey (WebAuthn PRF): its secret comes out of the
  *    authenticator only for the person, and never leaves their device
  *  - a wallet-signature backup is offered only where this browser can't make a
- *    passkey backup, and only with a plain warning that Turnkey could open it
+ *    passkey backup, and only with a plain warning that Turnkey could open it, the
+ *    backup codes of the private accounts on other networks included (lib/recovery carriesCodes)
  *  - nothing new turns on by itself: each needs the person's tap (a passkey can't
  *    be asked for without one anyway). The one exception is a backup that already
  *    exists under this wallet's signature: after sign-in on a new device it is
@@ -126,4 +127,4 @@ export function backUpWithWalletSignature(wallet: RecoveryWallet): Promise<numbe
 
 /** What the sheet and Settings say about a wallet-signature backup of a Gloam wallet. */
 export const TURNKEY_CAN_OPEN_TEXT =
-  "Turnkey makes this wallet's signatures and keeps a record of them, so Turnkey, and anyone with access to Gloam's Turnkey account, could open a backup made with one. Only you can open a passkey backup.";
+  "Turnkey makes this wallet's signatures and keeps a record of them, so Turnkey, and anyone with access to Gloam's Turnkey account, could open a backup made with one, and with it your balance and your private accounts on other networks. Only you can open a passkey backup.";

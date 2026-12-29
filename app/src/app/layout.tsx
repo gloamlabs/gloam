@@ -1,19 +1,20 @@
+import { X_HANDLE } from "@/lib/gloamX";
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@/components/Analytics";
 import { AnnouncementBanner } from "@/components/AnnouncementBanner";
 import { CookieBanner } from "@/components/CookieBanner";
 import { SkipLink } from "@/components/SkipLink";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { LinkTagCount } from "@/components/LinkTagCount";
 import { VercelAnalytics } from "@/components/VercelAnalytics";
 import { DEVICE_BOOT_SCRIPT } from "@/lib/device";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import "./globals.css";
 
-const siteTitle = "Gloam · Private money on public chains";
-// Fixed at build time: names every mainnet with a pool in (lib/mainnet.ts).
-const siteDescription = `Private stablecoin payments for people, teams and agents. Hold, pay and run payroll without putting amounts or balances on the public record, and prove only what someone needs to see. On ${liveMainnetNames()} mainnet${SHOW_TESTNETS ? ", and on testnets to try it first" : ""}.`;
+const siteTitle = "Gloam · Private finance on public chains";
+const siteDescription = `One private balance for stablecoins: hold, pay, run payroll and swap on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}).${SHOW_TESTNETS ? " Try Gloam on testnet first." : ""}`;
 
 /**
  * The live host is www (the apex redirects there), so absolute URLs in link
@@ -58,8 +59,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    site: "@gloamtrade",
-    creator: "@gloamtrade",
+    site: X_HANDLE,
+    creator: X_HANDLE,
   },
   robots: { index: true, follow: true },
 };
@@ -112,6 +113,7 @@ export default function RootLayout({
           {children}
           <CookieBanner />
           <Analytics />
+          <LinkTagCount />
         </ThemeProvider>
         <VercelAnalytics />
       </body>

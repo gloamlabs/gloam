@@ -96,10 +96,12 @@ assert.deepEqual(split.activity.map(a => [a.label, a.amount]), [["Received", 12_
 const before = await balances(outWallet.publicKey(), signal);
 const note = split.notes.find(n => n.amount === 5_000_000n)!;
 const cash: Intent = { kind: "cash", symbol: "XLM", amount: note.amount, commitment: note.commitment, to: outWallet.publicKey() };
-const [first, second] = await Promise.allSettled([payee.run(cash), new Promise(r => setTimeout(r, 1500)).then(() => payee.run(cash))]);
-assert.equal(first.status, "fulfilled");
-assert.equal(second.status, "rejected", "the same cash out twice at once goes out once");
-say("the second one was refused:", codes.join(", "));
+const both = await Promise.allSettled([payee.run(cash), new Promise(r => setTimeout(r, 1500)).then(() => payee.run(cash))]);
+// Whichever proof is ready first goes out. Under load that need not be the one that started first.
+const sent = both.flatMap(r => r.status === "fulfilled" ? [r.value as string] : []);
+const refused = both.flatMap(r => r.status === "rejected" ? [String((r.reason as Error)?.message ?? r.reason)] : []);
+say("the same cash out twice at once:", sent.length, "sent, refused:", refused.join(" | "), "(" + codes.join(", ") + ")");
+assert.equal(sent.length, 1, "the same cash out twice at once goes out once");
 const after = await balances(outWallet.publicKey(), signal);
 assert.equal(Number(after!.xlm) - Number(before!.xlm), 0.5, "the wallet got the whole amount and paid no network fee");
 
@@ -120,7 +122,7 @@ assert.equal(await chain.balance(), settledBalance, "and paid nothing for them")
 
 // Who the network sees: the relay's own accounts, never the person's wallet.
 const own = new Set([main.publicKey(), ...channels.map(c => c.publicKey())]);
-for (const hash of [paid, (first as PromiseFulfilledResult<string>).value]) {
+for (const hash of [paid, sent[0]!]) {
   const got = await server.getTransaction(hash);
   assert.ok(got.status === "SUCCESS");
   const tx = TransactionBuilder.fromXDR(got.envelopeXdr, Networks.TESTNET);

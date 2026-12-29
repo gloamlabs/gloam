@@ -1,3 +1,4 @@
+import { X_URL } from "@/lib/gloamX";
 import Image from "next/image";
 import Link from "next/link";
 import { AppLink } from "./AppLink";
@@ -17,9 +18,11 @@ const groups: {
     links: [
       { href: "/app", label: "Open app" },
       { href: "/agents", label: "For agents" },
-      { href: "/app/payroll", label: "Payroll" },
+      { href: "/payroll", label: "Payroll" },
+      { href: "/send-usdc-privately", label: "Send USDC privately" },
       { href: "/app/vault", label: "Private balance" },
       { href: "/app/disclose", label: "Prove" },
+      { href: "/xray", label: "Wallet X-ray" },
       // only while Gloam on Solana is on (lib/solanaRings/config)
       ...(SOLANA_RINGS_ENABLED ? [{ href: "/app/solana", label: "Solana" }] : []),
       // only while people see the testnets (lib/showTestnets)
@@ -44,7 +47,7 @@ const groups: {
   {
     title: "Company",
     links: [
-      { href: "/research", label: "Research" },
+      { href: "/blog", label: "Blog" },
       { href: "/transparency", label: "Transparency" },
       { href: "/stats", label: "Stats" },
       { href: "https://status.gloam.trade", label: "Status", external: true },
@@ -108,14 +111,14 @@ export function Footer() {
                 <span className="text-[19px] font-medium tracking-[-0.015em]">Gloam</span>
               </div>
               <p className="mt-10 max-w-[14ch] text-balance text-[40px] font-light leading-[1.05] tracking-[-0.03em] text-foreground sm:text-[56px]">
-                Private money on public chains.
+                Private finance on public chains.
               </p>
             </div>
             <div className="lg:pb-2">
               <FooterUpdates />
               <div className="-ml-2.5 mt-6 flex items-center gap-1">
                 <a
-                  href="https://x.com/gloamtrade"
+                  href={X_URL}
                   target="_blank"
                   rel="noreferrer"
                   aria-label="Gloam on X"

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
+import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { liveMainnetNames } from "@/lib/mainnet";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
@@ -12,7 +14,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 23, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 28, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -125,6 +127,19 @@ export default function PrivacyPage() {
         cookie banner. We keep the daily totals for about 13 months.
       </p>
       <p>
+        <strong>Visits from links we post.</strong>{" "}Some links we share end
+        in a short tag, such as <code>?c=x-payroll</code>, which says where we
+        posted the link and what it was about. Opening one adds 1 to that
+        tag&apos;s total for the day, and 1 more if the same visit goes on to
+        open the app. The request carries only the tag and which of the two it
+        is. Tags come from a short fixed list, so a tag cannot be made for one
+        person, and our server refuses any other. There is no cookie or ID,
+        nothing is kept in your browser, our server keeps no IP address or
+        browser details with it, and we do not tie it to your wallet or to
+        anything you do in the app. These totals run whether or not you accept
+        the cookie banner. We keep them for about 13 months.
+      </p>
+      <p>
         <strong>People counts.</strong>{" "}To know how many people use Gloam,
         the app tells our server your wallet address when you connect, and
         which of a few things you did: claimed a payment, deposited, sent
@@ -232,7 +247,10 @@ export default function PrivacyPage() {
       <p>
         Beyond the transaction itself, which is public on chain, the relay
         keeps only a hashed rate-limit count and, for up to about three minutes, a
-        lock on each spend so the same proof is not sent twice. The relay pays
+        lock on each spend so the same proof is not sent twice.
+        {STELLAR_LIVE &&
+          " For a cash out from Stellar to another network it also keeps where that cash out goes and its terms, for 30 days once it is on its way and up to 400 days before that, so any of your devices can finish it."}{" "}
+        The relay pays
         the network fee for what it submits. On mainnet, Gloam takes {CASH_OUT_FEE_PERCENT} of a
         cash out, kept by the vault. A private swap pays the same {CASH_OUT_FEE_PERCENT} on the
         amount swapped, and what its price buffer does not use goes to the
@@ -287,8 +305,9 @@ export default function PrivacyPage() {
           say. If your browser can&apos;t make a passkey backup, you can choose
           the Gloam wallet&apos;s signature instead. Turnkey makes and keeps
           that signature, so Turnkey, and anyone with access to Gloam&apos;s
-          Turnkey account, could open a backup made with it. The app says so
-          before you choose it.
+          Turnkey account, could open a backup made with it and everything in
+          it: your private balance{SOLANA_RINGS_ENABLED || STARKNET_ENABLED ? " and the backup codes of your private accounts, described next" : ""}.
+          The app says so before you choose it.
         </p>
       )}
       {EMBEDDED_WALLETS && SOLANA_RINGS_ENABLED && (
@@ -298,11 +317,18 @@ export default function PrivacyPage() {
           does not come from its signatures: it opens with your passkey (a key
           your passkey makes on your device) or, if you sign in with an email,
           with a backup code made in your browser and shown to you once.
-          Neither Turnkey nor our servers receive either. The backup code is
+          The passkey&apos;s key never leaves your device. The backup code is
           kept in your browser, sealed like your private balance, and in your
-          recovery backup only when that backup uses a passkey. Without your
-          passkey, the code or this browser, the private account can&apos;t be
+          encrypted recovery backup, so signing in on another device brings
+          the account back. If that backup uses a passkey, only you can open
+          it. If it uses the Gloam wallet&apos;s signature, Turnkey, and anyone
+          with access to Gloam&apos;s Turnkey account, could open it and this
+          private account with it. Without your passkey, the code, your
+          recovery backup or this browser, the private account can&apos;t be
           opened, by you or by us.
+          {STARKNET_ENABLED &&
+            " A Gloam wallet's private account on Starknet opens the same way, and its backup code is kept the same way."}
+          {STELLAR_LIVE && " So does its private account on Stellar."}
         </p>
       )}
       <h2>9. Tester applications and contest entries</h2>
@@ -664,12 +690,7 @@ export default function PrivacyPage() {
       </p>
       <h2>23. Contact</h2>
       <p>
-        Privacy questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>{" "}
-        or{" "}
-        <a href="https://x.com/gloamtrade">
-          @gloamtrade
-        </a>
-        .
+        Privacy questions: <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>.
       </p>
     </LegalLayout>
   );

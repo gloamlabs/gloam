@@ -1,3 +1,4 @@
+import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -21,7 +22,7 @@ const inlineLink =
 const PLACES: { label: string; sub: string; href: string; external?: boolean }[] = [
   { label: "Docs", sub: "Guides for the app, the SDK and agents", href: "/docs" },
   { label: "Status", sub: "Whether each network is working right now", href: "https://status.gloam.trade", external: true },
-  { label: "X", sub: "@gloamtrade, for news and replies", href: "https://x.com/gloamtrade", external: true },
+  { label: "X", sub: `${X_HANDLE}, for news and replies`, href: X_URL, external: true },
   { label: "Telegram", sub: "The Gloam group", href: "https://t.me/gloamhq", external: true },
 ];
 

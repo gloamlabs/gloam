@@ -1,505 +1,189 @@
 "use client";
 
-import { useId, useMemo, useState, type ReactNode } from "react";
-import { formatUnits } from "viem";
-import { FUNDS_MAX_NOTES, encodeProof, proveFunds } from "@/lib/proofs";
+import { useId, useRef, useState } from "react";
+import { amountTextError } from "@/lib/amountText";
+import { readDemo } from "@/lib/demoFlag";
+import { getActiveNetwork } from "@/lib/networks";
 import { noteOwnerProblem } from "@/lib/noteVault";
+import { encodeProof, FUNDS_MAX_NOTES, proveFunds } from "@/lib/proofs";
 import {
-  assetDecimals,
-  assetLabel,
-  formatAssetAmount,
-  formatAssetAmountExact,
-  parseAssetAmount,
-  updateLocalNote,
-  type LocalNote,
+  assetDecimals, assetLabel, formatAssetAmountExact, parseAssetAmount,
+  updateLocalNotes, type LocalNote,
 } from "@/lib/shield";
-import { amountTextError, amountChars } from "@/lib/amountText";
-import { AmountProblem } from "../AmountProblem";
-import { shieldTokensFor } from "@/lib/tokens";
-import { isClaimedNote, isSecuredClaim } from "@/lib/claimSweep";
 import {
-  AssetMark,
-  CheckMark,
-  ExpiryPicker,
-  Notice,
-  ProofProgress,
-  ProofShareCard,
-  ProveLayout,
-  SafeToShare,
-  ShieldCheck,
-  ShowsPanel,
-  VerifierField,
+  AssetMark, ExpiryPicker, LockIcon, NoBalanceCard, Notice, ProofShareCard,
+  ProveLayout, ShieldCheck, VerifierField,
 } from "./ProofParts";
 import {
-  expiresAtFor,
-  friendlyProveError,
-  isFundsNote,
-  logoIdFor,
-  proveFailReason,
-  longDate,
-  networkFor,
-  pickFundsNotes,
-  shortDate,
-  sumNotes,
-  type ExpiryId,
-  verifierLabel,
-  type FriendlyError,
+  expiresAtFor, isFundsNote, logoIdFor, longDate, networkFor, verifierLabel, type ExpiryId,
 } from "./proofUtils";
 
-const raspelEnabled = process.env.NEXT_PUBLIC_RASPEL_FUNDS === "1";
+type Snapshot = { id: string; notes: LocalNote[] };
+type Stage = "edit" | "confirm" | "saving" | "proving" | "short" | "blocked" | "failed";
+type Ready = { token: string; demo: boolean; until: number };
 
-type Done = { token: string; threshold: bigint; asset: string; verifier: string; expiresAt: number; chainId: number };
-
-function noteKind(n: LocalNote): string {
-  if (isClaimedNote(n) || isSecuredClaim(n)) return "Claimed";
-  if (n.id.startsWith("chg-")) return "Change from a payment";
-  return "Added";
+export function FundsFlow({ notes }: { notes: LocalNote[] }) {
+  const groups = new Map<string, Snapshot>();
+  for (const note of notes.filter(isFundsNote)) {
+    const id = [note.chainId, note.pool.toLowerCase(), note.asset.toLowerCase()].join("/");
+    if (!groups.has(id)) groups.set(id, { id, notes: [] });
+    groups.get(id)!.notes.push(note);
+  }
+  const options = Array.from(groups.values());
+  for (const group of options) group.notes.sort((a, b) => a.commitment < b.commitment ? -1 : a.commitment > b.commitment ? 1 : 0);
+  const [choice, setChoice] = useState("");
+  const snapshot = groups.get(choice) ?? options[0];
+  if (!snapshot) return <NoBalanceCard />;
+  // Drop stale review and share UI on any change to the statement's inputs.
+  const key = [snapshot.id, ...snapshot.notes.map(n => n.commitment)].join("/");
+  return <Review key={key} snapshot={snapshot} options={options} select={setChoice} />;
 }
 
-/** A plain number for the amount field (no grouping), from raw units. */
-function plainAmount(raw: bigint, asset: string): string {
-  return formatUnits(raw, assetDecimals(asset));
-}
+function Review({ snapshot, options, select }: {
+  snapshot: Snapshot; options: Snapshot[]; select: (id: string) => void;
+}) {
+  const id = useId();
+  const running = useRef(false);
+  const [amount, setAmount] = useState("");
+  const [reader, setReader] = useState("");
+  const [expiry, setExpiry] = useState<ExpiryId>("1d");
+  const [until, setUntil] = useState(0);
+  const [stage, setStage] = useState<Stage>("edit");
+  const [ready, setReady] = useState<Ready | null>(null);
+  const { notes } = snapshot;
+  const { asset, chainId, pool } = notes[0]!;
+  const symbol = assetLabel(asset);
+  const network = networkFor(chainId)?.label ?? `Chain ${chainId}`;
+  const threshold = parseAssetAmount(amount, asset);
+  const invalid = amountTextError(amount, assetDecimals(asset));
+  const label = verifierLabel(reader);
+  const tooMany = notes.length > FUNDS_MAX_NOTES;
+  const valid = !invalid && !tooMany && !!label && threshold != null && threshold > 0n && threshold < (1n << 128n);
+  const summary = threshold ? `${formatAssetAmountExact(threshold, asset)} ${symbol}` : "";
+  const busy = stage === "saving" || stage === "proving";
 
-export function FundsFlow({ notes, empty }: { notes: LocalNote[]; empty: ReactNode }) {
-  const ids = useId();
-  const usable = useMemo(() => notes.filter(isFundsNote), [notes]);
-
-  // Assets with something to prove: stablecoins first, then the largest holdings.
-  const assets = useMemo(() => {
-    const m = new Map<string, LocalNote[]>();
-    for (const n of usable) {
-      const k = n.asset.toLowerCase();
-      m.set(k, [...(m.get(k) ?? []), n]);
-    }
-    const chainId = usable[0]?.chainId ?? 0;
-    const stable = new Set(
-      shieldTokensFor(chainId)
-        .filter((t) => t.kind === "stablecoin")
-        .map((t) => t.address.toLowerCase())
-    );
-    return Array.from(m.entries())
-      .map(([asset, list]) => ({
-        asset,
-        notes: [...list].sort((a, b) => (BigInt(b.amountWei) > BigInt(a.amountWei) ? 1 : -1)),
-        total: sumNotes(list),
-        stable: stable.has(asset),
-      }))
-      .sort((a, b) => Number(b.stable) - Number(a.stable) || b.notes.length - a.notes.length);
-  }, [usable]);
-
-  const [assetKey, setAssetKey] = useState<string | null>(null);
-  const current = assets.find((a) => a.asset === assetKey) ?? assets[0];
-  const [amountText, setAmountText] = useState("");
-  const [manual, setManual] = useState<string[] | null>(null);
-  const [verifier, setVerifier] = useState("");
-  const [expiry, setExpiry] = useState<ExpiryId>("7d");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<FriendlyError | null>(null);
-  const [done, setDone] = useState<Done | null>(null);
-
-  if (!current) {
-    return (
-      <ProveLayout aside={<FundsAside asset={null} threshold={null} verifier={verifier} expiry={expiry} />}>
-        {empty}
-      </ProveLayout>
-    );
-  }
-
-  const asset = current.asset;
-  const sym = assetLabel(asset);
-  const chainId = current.notes[0]!.chainId;
-  const threshold = parseAssetAmount(amountText, asset);
-  const pick = pickFundsNotes(current.notes, threshold);
-  const maxProvable = sumNotes(current.notes.slice(0, FUNDS_MAX_NOTES));
-  const selected = manual
-    ? current.notes.filter((n) => manual.includes(n.id))
-    : pick.kind === "ok"
-      ? pick.notes
-      : [];
-  const selectedSum = sumNotes(selected);
-  const covered = threshold != null && threshold > 0n && selectedSum >= threshold;
-  const fmt = (v: bigint) => formatAssetAmount(v, asset);
-
-  const forLabel = verifierLabel(verifier);
-  const missing =
-    threshold == null || threshold <= 0n
-      ? "Enter an amount"
-      : pick.kind === "short" || pick.kind === "too-many"
-        ? null
-        : selected.length === 0
-          ? "Pick at least one balance"
-          : !covered
-            ? "The balances you picked do not cover it"
-            : !forLabel
-              ? "Say who it is for"
-              : null;
-  const canCreate =
-    !busy && missing == null && covered && selected.length <= FUNDS_MAX_NOTES && forLabel != null;
-
-  function selectAsset(a: string) {
-    setAssetKey(a);
-    setManual(null);
-    setErr(null);
-  }
-
-  function toggle(n: LocalNote) {
-    const base = manual ?? selected.map((x) => x.id);
-    if (base.includes(n.id)) setManual(base.filter((id) => id !== n.id));
-    else if (base.length < FUNDS_MAX_NOTES) setManual([...base, n.id]);
-  }
-
-  async function create() {
-    if (!canCreate || threshold == null) return;
-    // A proof carries each balance's spend marker: only the signed-in account's own (lib/noteVault).
-    const notYours = selected.map((n) => noteOwnerProblem(n)).find(Boolean);
-    if (notYours) {
-      setErr({ tone: "danger", text: notYours });
-      return;
-    }
-    setErr(null);
-    setBusy(true);
-    const expiresAt = expiresAtFor(expiry);
+  async function confirm() {
+    if (running.current || stage !== "confirm" || !valid || !threshold || !label) return;
+    running.current = true;
+    setStage("saving");
     try {
-      const first = selected[0]!;
-      // The proof carries these balances' spend markers: a later cash out or swap moves each
-      // to a fresh balance first, so the proof can't point at it (lib/cashOutSplit spendPlanFor).
-      // Marked before proving, so no proof ever leaves without its balances marked.
-      const at = Date.now();
-      await Promise.all(selected.map((n) => updateLocalNote(n.id, { fundsProofAt: at })));
-      const p = await proveFunds({
-        chainId: first.chainId,
-        pool: first.pool,
-        asset: first.asset,
-        threshold,
-        notes: selected,
-        verifier: forLabel!,
-        expiresAt,
-      });
-      // Charge only a completed proof. Never encode, show or track it as
-      // created until the browser has committed every marker together.
-      if (raspelEnabled) {
-        try {
-          const { admitFunds } = await import("@/lib/raspel/funds");
-          if ((await admitFunds(p)) !== true) {
-            setErr({ tone: "warn", text: "These balances overlap an earlier proof. Use the same balances and minimum as before, or pick separate balances." });
-            return;
-          }
-        } catch {
-          setErr({ tone: "danger", text: "Raspel could not check and save your proof history in this browser. The proof is unavailable to share." });
-          return;
-        }
+      const { reviewFunds, saveQuestion } = await import("@/lib/raspel/funds");
+      if (until <= Math.floor(Date.now() / 1000) || notes.some(n => noteOwnerProblem(n))) {
+        setStage("failed");
+        return;
       }
-      setDone({
-        token: encodeProof(p),
-        threshold,
-        asset,
-        verifier: p.verifier,
-        expiresAt: p.expiresAt,
-        chainId: first.chainId,
+      const demo = readDemo();
+      const active = getActiveNetwork();
+      if (!demo && (active.chainId !== chainId || active.pool?.toLowerCase() !== pool.toLowerCase())) {
+        setStage("failed");
+        return;
+      }
+      const result = await reviewFunds({
+        chainId, pool, asset, threshold, notes, verifier: label, expiresAt: until,
+      }, demo, saveQuestion, async args => {
+        setStage("proving");
+        if (readDemo() !== demo) throw new Error("Session changed");
+        const at = Date.now();
+        if (args.notes.some(n => noteOwnerProblem(n))) throw new Error("Account changed");
+        await updateLocalNotes(Object.fromEntries(args.notes.map(n => [n.id, { fundsProofAt: at }])));
+        return proveFunds(args);
       });
-      void import("@/lib/track").then(({ track }) => {
-        track("proof_created", { kind: "funds", chainId: first.chainId });
-      });
-    } catch (e) {
-      setErr(friendlyProveError(e, "funds"));
-      void import("@/lib/track").then(({ track }) => {
-        track("proof_create_failed", { kind: "funds", reason: proveFailReason(e) });
-      });
+      if (result.kind !== "ready") {
+        setStage(result.kind);
+        return;
+      }
+      if (notes.some(n => noteOwnerProblem(n)) || readDemo() !== demo || until <= Math.floor(Date.now() / 1000)) throw new Error("Session changed");
+      setReady({ token: encodeProof(result.proof), demo, until });
+      setStage("edit");
+    } catch {
+      setStage("failed");
     } finally {
-      setBusy(false);
+      running.current = false;
     }
   }
 
   const aside = (
-    <FundsAside
-      asset={asset}
-      threshold={done ? done.threshold : threshold}
-      verifier={done ? done.verifier : (forLabel ?? "")}
-      expiry={expiry}
-      expiresAt={done?.expiresAt}
-    />
+    <section className="gl-card space-y-4 p-5 text-[13.5px] leading-relaxed text-mute">
+      <h3 className="flex items-center gap-2 text-[15px] text-foreground"><LockIcon /> What they can learn</h3>
+      <p>Anyone with the proof can see the minimum, asset, network, reader label and expiry. The proof leaves out your exact total.</p>
+      <p>Each included balance has a public spend marker. Readers can link repeat proofs and tell when that balance is spent.</p>
+      <div className="border-t border-line pt-4">
+        <p className="text-foreground">One minimum per balance</p>
+        <p className="mt-1">This browser saves the question even if you fall short. A different minimum, another set using any of these balances, or a minimum payment receipt for one of them will be blocked. Clearing site data erases the record.</p>
+      </div>
+    </section>
   );
-
-  if (done) {
-    const net = networkFor(done.chainId);
-    return (
-      <ProveLayout aside={aside}>
-        <ProofShareCard
-          token={done.token}
-          headline={
-            <>
-              {/* what the proof states, so every unit: the rest of the app shows two places */}
-              Holds at least {formatAssetAmountExact(done.threshold, done.asset)}{" "}
-              <span className="text-mute">{assetLabel(done.asset)}</span>
-            </>
-          }
-          rows={[
-            { label: "For", value: done.verifier },
-            { label: "Good until", value: longDate(done.expiresAt * 1000) },
-            { label: "Network", value: net?.label ?? `Chain ${done.chainId}` },
-            { label: "Balance", value: "Hidden" },
-          ]}
-          onEdit={() => setDone(null)}
-        />
-      </ProveLayout>
-    );
-  }
 
   return (
     <ProveLayout aside={aside}>
-      <section className="gl-card min-w-0 max-sm:p-5 sm:p-7">
-        <h2 className="text-[17px] text-foreground">Prove you hold at least an amount</h2>
-        <p className="mt-1 max-w-[52ch] text-[13.5px] leading-relaxed text-mute">
-          They see that you hold at least what you name. Your balance stays hidden.
-        </p>
-
-        {/* asset */}
-        <div className="mt-6">
-          <p id={`${ids}-asset`} className="text-[13px] text-mute">
-            Asset
-          </p>
-          <div role="radiogroup" aria-labelledby={`${ids}-asset`} className="mt-2 flex flex-wrap gap-2">
-            {assets.map((a) => {
-              const active = a.asset === asset;
-              return (
-                <button
-                  key={a.asset}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => selectAsset(a.asset)}
-                  className={`flex h-12 items-center gap-2.5 rounded-[14px] border pl-2 pr-3.5 text-left transition-colors ${
-                    active ? "border-foreground bg-panel" : "border-line hover:border-line-strong hover:bg-surface"
-                  }`}
-                >
-                  <AssetMark id={logoIdFor(a.asset, chainId)} symbol={assetLabel(a.asset)} size={30} />
-                  <span className="text-[14px] text-foreground">{assetLabel(a.asset)}</span>
-                  <span className="tnum text-[13px] text-mute">{formatAssetAmount(a.total, a.asset)}</span>
-                </button>
-              );
-            })}
+      {ready ? (
+        <ProofShareCard token={ready.token} badge={ready.demo ? "Demo only" : "Proof ready"}
+          headline={<>Holds at least {summary}</>}
+          rows={[{ label: "For", value: label }, { label: "Network", value: network },
+            { label: "Good until", value: longDate(ready.until * 1000) }]}
+          onEdit={() => setReady(null)} />
+      ) : (
+        <section className="gl-card space-y-5 p-5 sm:p-7">
+          <div>
+            <h2 className="text-[22px] font-light tracking-tight text-foreground">
+              {stage === "edit" ? "Prove funds" : "Review the request"}
+            </h2>
+            <p className="mt-1 text-[14px] leading-relaxed text-mute">
+              {stage === "edit" ? "Enter the minimum they asked for. Your total stays off the form." : "Nothing goes to the reader unless you share a proof."}
+            </p>
           </div>
-        </div>
-
-        {/* amount */}
-        <div className="mt-6">
-          <label htmlFor={`${ids}-amt`} className="text-[13px] text-mute">
-            At least
-          </label>
-          <div className="gl-inputcard mt-2 flex items-center gap-3 rounded-[16px] py-2 pl-4 pr-2">
-            <input
-              id={`${ids}-amt`}
-              inputMode="decimal"
-              autoComplete="off"
-              value={amountText}
-              onChange={(e) => {
-                setAmountText(amountChars(e.target.value));
-                setManual(null);
-              }}
-              placeholder="0.00"
-              aria-describedby={`${ids}-amt-hint`}
-              className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light leading-[1.25] tracking-[-0.02em] text-foreground outline-none! placeholder:text-faint"
-            />
-            <span className="shrink-0 text-[15px] text-mute">{sym}</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm shrink-0"
-              onClick={() => {
-                setAmountText(plainAmount(maxProvable, asset));
-                setManual(null);
-              }}
-            >
-              Max
-            </button>
-          </div>
-          <div id={`${ids}-amt-hint`} className="mt-2">
-            {amountTextError(amountText, assetDecimals(asset)) ? (
-              <AmountProblem value={amountText} decimals={assetDecimals(asset)} />
-            ) : pick.kind === "short" ? (
-              <Notice tone="warn">
-                You hold {fmt(pick.total)} {sym} privately, less than {fmt(threshold!)}. Lower the
-                amount, or add more to your vault first.
-              </Notice>
-            ) : pick.kind === "too-many" ? (
-              <div className="rounded-[14px] bg-warn-soft px-4 py-3 text-[13.5px] leading-relaxed text-warn" role="status">
-                <p>
-                  That needs more than {FUNDS_MAX_NOTES} of your balances, and one proof can use at
-                  most {FUNDS_MAX_NOTES}. You can prove up to {fmt(pick.maxProvable)} {sym} right now.
-                </p>
-                <p className="mt-1">
-                  To prove more, combine some first: cash a few out and add them back as one deposit.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setAmountText(plainAmount(pick.maxProvable, asset))}
-                  className="mt-2 inline-flex min-h-9 items-center font-medium text-foreground underline decoration-line-strong underline-offset-4 hover:decoration-foreground"
-                >
-                  Prove {fmt(pick.maxProvable)} {sym} instead
-                </button>
+          {stage === "edit" ? (
+            <>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Asset">
+                {options.map(group => {
+                  const n = group.notes[0]!;
+                  const name = assetLabel(n.asset);
+                  return <button type="button" key={group.id} aria-pressed={snapshot.id === group.id}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 text-[14px] aria-pressed:border-foreground"
+                    onClick={() => select(group.id)}>
+                    <AssetMark symbol={name} id={logoIdFor(n.asset, n.chainId)} size={24} />{name}
+                    {options.some(g => g !== group && g.notes[0]!.asset.toLowerCase() === n.asset.toLowerCase()) &&
+                      <span className="text-mute">{n.pool.slice(-6)}</span>}
+                  </button>;
+                })}
               </div>
-            ) : (
-              <p className="text-[12.5px] leading-relaxed text-mute">
-                You hold {fmt(current.total)} {sym} privately, across {current.notes.length}{" "}
-                {current.notes.length === 1 ? "balance" : "balances"}. Only you can see this.
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* backing balances */}
-        <div className="mt-6">
-          <div className="flex items-center justify-between gap-3">
-            <p id={`${ids}-backing`} className="text-[13px] text-mute">
-              Backed by
-            </p>
-            {manual ? (
-              <button
-                type="button"
-                onClick={() => setManual(null)}
-                className="-my-2 inline-flex min-h-10 items-center text-[13px] text-mute transition-colors hover:text-foreground"
-              >
-                Pick for me
-              </button>
-            ) : (
-              <span className="text-[12.5px] text-faint">
-                {pick.kind === "ok" ? "Picked for you" : `Up to ${FUNDS_MAX_NOTES}`}
-              </span>
-            )}
-          </div>
-          <ul
-            role="group"
-            aria-labelledby={`${ids}-backing`}
-            className="mt-2 max-h-[292px] space-y-2 overflow-y-auto"
-          >
-            {current.notes.map((n) => {
-              const on = selected.some((x) => x.id === n.id);
-              const full = !on && selected.length >= FUNDS_MAX_NOTES;
-              return (
-                <li key={n.id}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    disabled={full}
-                    onClick={() => toggle(n)}
-                    className={`flex min-h-[56px] w-full items-center gap-3 rounded-[14px] border px-4 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                      on ? "border-foreground bg-panel" : "border-line hover:border-line-strong hover:bg-surface"
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="tnum block break-words text-[15px] text-foreground">
-                        {formatAssetAmount(n.amountWei, n.asset)} <span className="text-mute">{sym}</span>
-                      </span>
-                      <span className="block truncate text-[12px] text-mute">
-                        {noteKind(n)}, {shortDate(n.createdAt)}
-                      </span>
-                    </span>
-                    <span
-                      aria-hidden
-                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-[6px] border transition-colors ${
-                        on ? "border-foreground bg-foreground text-panel" : "border-line-strong"
-                      }`}
-                    >
-                      {on && <CheckMark size={12} />}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {selected.length > 0 && (
-            <p className="mt-2 text-[12.5px] leading-relaxed text-mute" aria-live="polite">
-              {selected.length} of {FUNDS_MAX_NOTES} used, adding up to {fmt(selectedSum)} {sym}.
-              {threshold != null && threshold > 0n && !covered && (
-                <span className="text-warn"> Short by {fmt(threshold - selectedSum)} {sym}.</span>
-              )}
-            </p>
-          )}
-        </div>
-
-        <div className="mt-7 space-y-6 border-t border-line pt-6">
-          <VerifierField value={verifier} onChange={setVerifier} />
-          <ExpiryPicker value={expiry} onChange={setExpiry} />
-        </div>
-
-        <div className="mt-7 space-y-4">
-          {raspelEnabled && (
-            <p className="text-[13px] leading-relaxed text-mute">
-              Raspel remembers each proof you create in this browser, even if you never share it.
-              To reuse a balance, keep the same minimum and the same set of balances, even for a different reader.
-              Clearing site data erases this history.
-            </p>
-          )}
-          {err && <Notice tone={err.tone}>{err.text}</Notice>}
-          {busy ? (
-            <ProofProgress kind="funds" />
+              <div>
+                <label className="text-[13px] text-mute" htmlFor={id}>At least</label>
+                <div className="gl-inputcard mt-2 flex items-center gap-3 rounded-[16px] px-4 py-3">
+                  <input id={id} inputMode="decimal" autoComplete="off" maxLength={80}
+                    value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00"
+                    className="gl-amount-input tnum min-w-0 flex-1 bg-transparent text-[32px] font-light outline-none! placeholder:text-faint" />
+                  <span className="text-mute">{symbol}</span>
+                </div>
+                {invalid && <Notice tone="warn">{invalid}</Notice>}
+                {threshold != null && threshold >= (1n << 128n) && <Notice tone="warn">This minimum is too large.</Notice>}
+              </div>
+              <VerifierField value={reader} onChange={setReader} />
+              <ExpiryPicker value={expiry} onChange={setExpiry} />
+              {tooMany && <Notice tone="warn">This vault has more than four eligible balances for this asset. This check needs the full set and cannot run.</Notice>}
+              <button type="button" disabled={!valid} className="btn btn-ink btn-lg max-sm:w-full"
+                onClick={() => { setUntil(expiresAtFor(expiry)); setStage("confirm"); }}>Review request</button>
+            </>
           ) : (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <button
-                type="button"
-                onClick={() => void create()}
-                disabled={!canCreate}
-                className="btn btn-ink btn-lg max-sm:w-full"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                Create proof
-              </button>
-              {missing && <span className="text-[13px] text-mute">{missing}</span>}
-            </div>
+            <>
+              <div className="space-y-2 break-words rounded-2xl bg-surface px-5 py-4">
+                <p className="text-[13px] text-mute">For {label}</p>
+                <p className="tnum text-[26px] font-light leading-tight">At least {summary}</p>
+                <p className="text-[13px] text-mute">{network} · {notes.length} eligible {notes.length === 1 ? "balance" : "balances"} · Expires {longDate(until * 1000)}</p>
+              </div>
+              {stage === "confirm" && <p className="text-[14px] leading-relaxed text-mute">This uses all eligible balances for this asset in this vault. Confirming saves this minimum before checking funds. Only this same question can be repeated with these balances, even if proof creation fails.</p>}
+              {stage === "blocked" && <Notice tone="warn">Privacy limit reached. An earlier check used these balances differently. We stopped before checking the amount. This says nothing about whether you qualify.</Notice>}
+              {stage === "short" && <Notice tone="warn">These balances cannot cover the minimum. The question was saved. No proof was created and no reply was sent.</Notice>}
+              {stage === "failed" && <Notice tone="danger">We could not complete this check. Nothing is available to share. The question may already be saved.</Notice>}
+              {busy ? <p role="status" className="text-mute">{stage === "saving" ? "Checking disclosure history…" : "Creating proof…"}</p> :
+                <div className="flex flex-wrap gap-3">
+                  {stage === "confirm" && <button type="button" className="btn btn-ink btn-lg" onClick={() => void confirm()}><ShieldCheck className="h-4 w-4" />Save and check</button>}
+                  <button type="button" className="btn btn-ghost btn-lg" onClick={() => setStage("edit")}>Edit request</button>
+                </div>}
+            </>
           )}
-        </div>
-      </section>
+        </section>
+      )}
     </ProveLayout>
-  );
-}
-
-function FundsAside({
-  asset,
-  threshold,
-  verifier,
-  expiry,
-  expiresAt,
-}: {
-  asset: string | null;
-  threshold: bigint | null;
-  verifier: string;
-  expiry: ExpiryId;
-  expiresAt?: number;
-}) {
-  const unset = <span className="text-faint">Not set yet</span>;
-  const until = expiresAt ?? expiresAtFor(expiry);
-  return (
-    <>
-      <ShowsPanel
-        shows={[
-          { label: "Asset", value: asset ? assetLabel(asset) : unset },
-          {
-            label: "At least",
-            value:
-              asset && threshold != null && threshold > 0n
-                ? `${formatAssetAmountExact(threshold, asset)} ${assetLabel(asset)}`
-                : unset,
-          },
-          { label: "Who it is for", value: verifier.trim() || unset },
-          { label: "Good until", value: longDate(until * 1000) },
-        ]}
-        never={["Your balance", "Your other balances", "Your wallet", "Your history"]}
-        note={
-          <ul className="space-y-2">
-            <li>
-              The proof carries a spend marker for each balance behind it. If you later spend one,
-              whoever has the proof can tell it was spent, and when.
-            </li>
-            <li>
-              Before a cash out or swap, Gloam moves those balances to a fresh one first, so the proof
-              doesn&apos;t lead to where the money went or how much.
-            </li>
-            <li>The move and the cash out land close together, so their timing can still hint at a link.</li>
-          </ul>
-        }
-      />
-      <SafeToShare />
-    </>
   );
 }

@@ -25,7 +25,7 @@ const { makeNote } = await import("../src/lib/stellarPrivate/note");
 const { selectNotes } = await import("../src/lib/stellarPrivate/selection");
 const { depositFrom } = await import("../src/lib/stellarPrivate/rpcPolicy");
 const { seedSignedTwice } = await import("../src/lib/stellarPrivate/account");
-const { TEST_VAULT, LEGACY_VAULT } = await import("../src/lib/stellarPrivate/deployment");
+const { MAIN_VAULT, TEST_VAULT, LEGACY_VAULT } = await import("../src/lib/stellarPrivate/deployment");
 const { parseOwnerCodes } = await import("../src/lib/ownerCodes");
 const { STELLAR_VAULT_ACTIONS, missingOnStellar } = await import("../src/lib/stellarPrivate/vaultActions");
 type Note = import("../src/lib/stellarPrivate/note").Note;
@@ -184,7 +184,7 @@ await step("the app lists Stellar only behind its switches", () => {
   assert.equal(app({ NEXT_PUBLIC_STELLAR_TESTNET: "1" }), "null/Stellar", "the test page alone doesn't list it");
   assert.equal(app({ NEXT_PUBLIC_STELLAR_APP_TESTNET: "1" }), "null/Stellar");
   assert.equal(app({ NEXT_PUBLIC_STELLAR_TESTNET: "1", NEXT_PUBLIC_STELLAR_APP_TESTNET: "1" }), "testnet/Stellar testnet");
-  assert.equal(app({ NEXT_PUBLIC_STELLAR_ENABLED: "1" }), "null/Stellar", "mainnet waits for its vault");
+  assert.equal(app({ NEXT_PUBLIC_STELLAR_ENABLED: "1" }), (MAIN_VAULT ? "mainnet" : "null") + "/Stellar", "mainnet waits for its vault");
 });
 
 await step("backup codes and the vault's tabs", () => {

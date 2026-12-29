@@ -24,12 +24,18 @@
  *    address land in one pass, with the cursor written at the head
  *  - the next pass reads on from the cursor on publicnode alone
  *  - with the proxy down too, the pass lands nothing and the cursor stays put
+ *  - with the server's copy of the network's history (/api/vault-history), the
+ *    older messages come from it in one request and the proxy reads none of the
+ *    board; a payment older than the copy's end and one after it both land; a
+ *    copy for another board, or one that starts too late, is not used (the walk
+ *    above, which every other test here runs without a copy, is)
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-bnb-receive.mts
  */
 import assert from "node:assert/strict";
 import { localStorage } from "./browser-shim.mjs";
 import {
+  decodeAbiParameters,
   decodeFunctionData,
   encodeAbiParameters,
   encodeEventTopics,
@@ -158,8 +164,16 @@ function answer(url: string, method: string, params: unknown[]): unknown {
   throw new Error(`fake RPC: ${method} not expected`);
 }
 
+/** What /api/vault-history answers, or null: no copy, and every read walks. */
+let serverCopy: (() => unknown) | null = null;
+let copyAsked = 0;
+
 globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (url === "/api/vault-history?network=bnb-mainnet") {
+    copyAsked++;
+    return serverCopy ? new Response(JSON.stringify(serverCopy()), { status: 200 }) : new Response("{}", { status: 503 });
+  }
   if (!/^https:\/\/(bsc-rpc\.publicnode\.com|bsc-dataseed\.bnbchain\.org|gloam\.trade\/api\/rpc\/56)/.test(url)) {
     throw new Error(`selftest-bnb-receive: no network calls allowed (${url})`);
   }
@@ -313,6 +327,85 @@ await test("with the proxy down too, nothing lands and the cursor stays where it
   assert.equal(cursorValue(), null, "no cursor written over a failed read");
   proxyDown = false;
   void before;
+});
+
+/** The server's copy of the board up to `toBlock` (the vault's own events are left out: nothing here reads them from it). */
+function copyTo(toBlock: bigint, over: Record<string, unknown> = {}) {
+  const dec = new TextDecoder();
+  return {
+    v: 1,
+    chainId: 56,
+    pool: POOL,
+    deployBlock: String(NET.deployBlock),
+    toBlock: String(toBlock),
+    leafCount: 0,
+    events: [],
+    board: BOARD,
+    boardFrom: String(NET.payMemo!.deployBlock > NET.deployBlock! ? NET.payMemo!.deployBlock : NET.deployBlock!),
+    memos: boardLogs
+      .filter((l) => l.block <= toBlock)
+      .map((l) => {
+        const [bytes] = decodeAbiParameters([{ type: "bytes" }], l.data);
+        return { c: l.topics[1], m: dec.decode(Buffer.from(bytes.slice(2), "hex")), tx: l.tx, bn: String(l.block), li: l.index };
+      })
+      .sort((a, b) => (BigInt(a.bn) < BigInt(b.bn) ? -1 : BigInt(a.bn) > BigInt(b.bn) ? 1 : a.li - b.li)),
+    at: Date.now(),
+    ...over,
+  };
+}
+
+await test("with the server's copy, a fresh browser asks the proxy for none of the board", async () => {
+  const walked = await memo.fetchPaymentMemos(publicClientFor(NET), undefined, HEAD, NET);
+  // the copy ends 3,000 blocks below the head: what came after it is read from the chain
+  serverCopy = () => copyTo(HEAD - 3_000n);
+  const late = await payment(BDX, 3_000_000_000n);
+  post(late.commitment, await receive.encryptTicketForTag(late.plain, myTag), HEAD - 50n);
+  const at = asked.length;
+  const askedCopy = copyAsked;
+  const memos = await memo.fetchPaymentMemos(publicClientFor(NET), undefined, HEAD, NET);
+  assert.equal(copyAsked, askedCopy + 1, "one request for the copy");
+  const reads = logReads(at);
+  assert.ok(reads.length > 0 && reads.every((r) => r.host === "bsc-rpc.publicnode.com" && r.from! === HEAD - 2_999n), "only the blocks after the copy, on publicnode");
+  assert.equal(memos[0]!.paymentCommitment.toLowerCase(), late.commitment, "newest first, the one after the copy with it");
+  // the same messages a walk gives, field for field
+  const plain = (m: (typeof memos)[number]) => ({ ...m, paymentCommitment: m.paymentCommitment.toLowerCase() });
+  assert.deepEqual(memos.slice(1).map(plain), walked.map(plain));
+});
+
+await test("a copy that ends before the public RPC's blocks start: the gap is read from the proxy, once", async () => {
+  const end = HEAD - memo.PUBLIC_LOG_BLOCKS - 25_000n;
+  serverCopy = () => copyTo(end);
+  const at = asked.length;
+  const memos = await memo.fetchPaymentMemos(publicClientFor(NET), undefined, HEAD, NET);
+  assert.equal(memos.length, boardLogs.length);
+  const proxied = logReads(at).filter((r) => r.host.endsWith("(proxy)"));
+  assert.equal(proxied.length, 3, "25,000 blocks in reads of 10,000");
+  assert.ok(proxied.every((r) => r.from! > end && !r.refused));
+});
+
+await test("a copy for another board, or one that starts too late, is not used", async () => {
+  for (const over of [{ board: USDT }, { boardFrom: String(HEAD - 5_000n) }, { toBlock: "x" }]) {
+    serverCopy = () => copyTo(HEAD - 3_000n, over);
+    const at = asked.length;
+    const memos = await memo.fetchPaymentMemos(publicClientFor(NET), undefined, HEAD, NET);
+    assert.equal(memos.length, boardLogs.length);
+    assert.ok(logReads(at).some((r) => r.host.endsWith("(proxy)")), "walked instead");
+  }
+});
+
+await test("payments on both sides of the copy's end land in one pass", async () => {
+  const { resetReceiveCursors } = await import("../src/lib/receiveCursor");
+  resetReceiveCursors();
+  HEAD += 500n; // the vault was read to the old head already: new notes land after it
+  serverCopy = () => copyTo(HEAD - 3_000n);
+  const before = await payment(USDC, 4_000_000_000_000_000_000n);
+  post(before.commitment, await receive.encryptTicketForTag(before.plain, myTag), HEAD - 90_000n);
+  const at = asked.length;
+  const landed = await auto.receiveWaitingPayments(NET, ME, { force: true });
+  assert.deepEqual(landed.map((l) => l.label).sort(), ["3.00 BDX", "4.00 USDC"]);
+  assert.ok(!logReads(at).some((r) => r.host.endsWith("(proxy)")), "no board read through the proxy");
+  assert.equal(cursorValue(), HEAD.toString());
+  serverCopy = null;
 });
 
 await test("no read sent to an RPC named one note: each was checked against the vault's logs", async () => {

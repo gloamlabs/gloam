@@ -56,6 +56,8 @@ import { RELAY_DEPOSIT_ROUTERS } from "./bridge";
 import { addChainPeople } from "./peopleStore";
 import { hasUiMultiplier, holdableTokens, SWAP_LANDABLE, swapTokenPrice } from "./vaultAssets";
 import { dailyMeans, priceAt, usdSeries } from "./priceHistory";
+import { MARKED_BY_CHAIN } from "./markedTokens";
+import { loadTokenMarks } from "./tokenMarksServer";
 import { SOLANA_ADMIN_ON, type SolanaMetrics } from "./solanaRings/metrics";
 import { STARKNET_ADMIN_ON, type AdminFeedRow, type StarknetMetrics } from "./starknetPrivacy/metrics";
 import { sortFeed } from "./adminFeed";
@@ -649,38 +651,23 @@ async function loadSwapTokenMarks(marketsRead: Promise<LiveMarkets>): Promise<Ma
 }
 
 /**
- * Listed tokens only CoinGecko prices that loadSwapTokenMarks does not reach: BDX
- * on BNB Chain, and AI and ORBIO on Robinhood Chain. $GLOAM is priced from DEX Screener, dollar stablecoins
- * are $1 and EURC is left unpriced, as before.
+ * The other tokens the app prices (lib/markedTokens): AI and ORBIO on Robinhood
+ * Chain, BDX on BNB Chain, and KNTQ, CLOAK and VEYLORA on Elysium. They come from
+ * the app's own price read (lib/tokenMarksServer): CoinGecko, then DEX Screener's
+ * deepest pool for a token CoinGecko does not list. So a token listed in the app
+ * is priced here too. $GLOAM and the swap tokens have their own reads above,
+ * dollar stablecoins are $1 and EURC is left unpriced.
  */
 const SWAP_MARKED = new Set((SWAP_LANDABLE[4663] ?? []).map((t) => t.address.toLowerCase()));
-const GECKO_LISTED = [4663, 8453, 1]
-  .flatMap((c) => shieldTokensFor(c))
-  .filter(
-    (t, i, all) =>
-      t.kind === "token" &&
-      t.coingecko &&
-      t.id !== "gloam" &&
-      !SWAP_MARKED.has(t.address.toLowerCase()) &&
-      all.findIndex((x) => x.address.toLowerCase() === t.address.toLowerCase()) === i
-  );
+const APP_MARKED = [...new Set(MARKED_BY_CHAIN.flatMap((c) => c.tokens.map((t) => t.address.toLowerCase())))].filter(
+  (a) => a !== GLOAM && !SWAP_MARKED.has(a)
+);
 
-/** USD per token for GECKO_LISTED, by address (lowercase); a token CoinGecko does not answer for is left out. */
-async function loadListedTokenMarks(): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const ids = [...new Set(GECKO_LISTED.map((t) => t.coingecko!))];
-  if (!ids.length) return out;
-  const g = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=usd`, {
-    signal: AbortSignal.timeout(8_000),
-    cache: "no-store",
-  })
-    .then((r) => (r.ok ? (r.json() as Promise<Record<string, { usd?: number }>>) : null))
-    .catch(() => null);
-  for (const t of GECKO_LISTED) {
-    const usd = g?.[t.coingecko!]?.usd;
-    if (typeof usd === "number" && Number.isFinite(usd) && usd > 0) out.set(t.address.toLowerCase(), usd);
-  }
-  return out;
+/** USD per token for APP_MARKED, by address (lowercase); a token nothing prices is left out. */
+export async function loadListedTokenMarks(): Promise<Map<string, number>> {
+  if (!APP_MARKED.length) return new Map();
+  const marks = await loadTokenMarks();
+  return new Map(APP_MARKED.flatMap((a) => (marks[a] > 0 ? [[a, marks[a]] as const] : [])));
 }
 
 /**
@@ -727,9 +714,8 @@ export async function loadPrices(): Promise<Prices> {
     if (last != null && !swapMarks.has(a)) kept.set(a, last);
   }
   for (const [a, price] of swapMarks) kept.set(a, price);
-  // BDX, AI and the like: the last price read is kept when CoinGecko misses a turn.
-  for (const t of GECKO_LISTED) {
-    const a = t.address.toLowerCase();
+  // CLOAK, BDX and the like: the last price read is kept when no source answers.
+  for (const a of APP_MARKED) {
     const price = listedMarks.get(a) ?? prev?.marks.get(a);
     if (price != null) kept.set(a, price);
   }

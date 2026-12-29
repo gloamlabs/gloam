@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Starknet is live on Gloam**, and the server says so now. `gloam_info`, `gloam_privacy_status`, the tool list and the README still called it not open. The `gloam_starknet_*` tools already worked: they read the relay before each move, and answer `"status": "not_open"` only while it is switched off.
+
+## 0.19.0 (24 December 2026)
+
+Built with `@gloamtrade/sdk` 0.18.0.
+
+**Solana: `@heliuslabs/spr` 0.10.1-alpha** (was 0.9.0-alpha). The Solana tools work as before.
+
+- Helius's prover now signs each proof, and the signature goes on chain with the payment. The pool program on Solana devnet is now built to require it, so use this version there. Mainnet takes payments with it and without it today. Update before mainnet requires it too.
+- Proof requests are encrypted to Helius's newer prover key when it publishes one.
+- No tool can take money out by publishing the account's nullifier secret (the library's new `public_withdraw`), and Gloam's relay refuses it.
+
 **Stellar**, through Gloam's own vault there. **Not open yet:** until Stellar opens on Gloam the Stellar tools answer `"status": "not_open"` without sending, reserving or logging anything.
 
 - New tools: `gloam_stellar_info`, `gloam_stellar_balance`, `gloam_stellar_accept`, `gloam_stellar_pay`, `gloam_stellar_pay_team` (up to 25 people in one transaction, all or none) and `gloam_stellar_cash_out`. The agent's private Stellar account comes from `GLOAM_AGENT_PRIVATE_KEY`, the one the Gloam app opens for that wallet (`GLOAM_STELLAR_ACCOUNT_INDEX`).

@@ -1,20 +1,26 @@
 /**
- * Every research post, newest first. /research, each post's header, the
- * related posts under a post and the footer all read this list, so a new post
- * is one entry here plus its page under app/blog/<slug>.
+ * Every blog post, newest first. /blog, each post's header and the posts to
+ * read next all read this list, so a new post is one entry here, its page
+ * under app/blog/<slug>, and its cover (lib/postCovers, and a small figure for
+ * the link preview card in lib/asciiCovers).
  */
 
 import { SOLANA_RINGS_ENABLED } from "./solanaRings/config";
 import { STARKNET_ENABLED } from "./starknetPrivacy/config";
 
-export type PostCoverId = "acp" | "agents" | "build" | "mainnet" | "operator" | "quantum" | "solana" | "starknet" | "tempo";
+export type PostCoverId = "acp" | "agents" | "build" | "finance" | "mainnet" | "operator" | "quantum" | "solana" | "starknet" | "tempo";
+/** Every cover there is: a post's, or a paper's. */
+export type CoverId = PostCoverId | "paper" | "yield";
+
+/** What a post is about, for the filter on /blog. */
+export type PostTopic = "agents" | "networks";
 
 export type Post = {
   slug: string;
   title: string;
-  /** A few words, for the footer's list of posts. */
+  /** A few words, where the whole title is too long. */
   short: string;
-  /** One line for the cards on /research and under other posts. */
+  /** One line for the newest post on /blog and for search results. */
   summary: string;
   /** ISO date, for <time> and the share metadata. */
   date: string;
@@ -23,7 +29,11 @@ export type Post = {
   /** Reading time at about 230 words a minute, counted from the published page. */
   minutes: number;
   cover: PostCoverId;
+  topics?: readonly PostTopic[];
 };
+
+/** A longer document with a page of its own, listed on /blog beside the posts. */
+export type Paper = Pick<Post, "title" | "summary" | "date" | "dateLabel" | "minutes"> & { href: string; kind: "Paper"; cover: CoverId };
 
 export const AUTHOR = {
   name: "Duke",
@@ -43,6 +53,7 @@ const SOLANA_POST: Post = {
   kind: "Announcement",
   minutes: 3,
   cover: "solana",
+  topics: ["networks"],
 };
 
 const STARKNET_POST: Post = {
@@ -55,9 +66,22 @@ const STARKNET_POST: Post = {
   kind: "Announcement",
   minutes: 2,
   cover: "starknet",
+  topics: ["networks"],
 };
 
 export const POSTS: Post[] = [
+  {
+    slug: "private-finance",
+    title: "From private money to private finance",
+    short: "Private finance",
+    summary:
+      "Gloam started by making payments private. Next, the same private balance should earn, borrow and trade. Yield comes first.",
+    date: "2026-12-28",
+    dateLabel: "December 28, 2026",
+    kind: "Announcement",
+    minutes: 3,
+    cover: "finance",
+  },
   {
     slug: "private-after-quantum",
     title: "Private money that stays private after quantum computers",
@@ -85,6 +109,7 @@ export const POSTS: Post[] = [
     kind: "Announcement",
     minutes: 2,
     cover: "build",
+    topics: ["agents"],
   },
   {
     slug: "agents-should-not-do-business-in-public",
@@ -97,6 +122,7 @@ export const POSTS: Post[] = [
     kind: "Research",
     minutes: 6,
     cover: "acp",
+    topics: ["agents"],
   },
   {
     slug: "private-agent-payments",
@@ -109,6 +135,7 @@ export const POSTS: Post[] = [
     kind: "Research",
     minutes: 5,
     cover: "agents",
+    topics: ["agents"],
   },
   {
     slug: "live-on-mainnet",
@@ -120,6 +147,7 @@ export const POSTS: Post[] = [
     kind: "Announcement",
     minutes: 7,
     cover: "mainnet",
+    topics: ["networks"],
   },
   {
     slug: "privacy-without-an-operator",
@@ -142,6 +170,30 @@ export const POSTS: Post[] = [
     kind: "Announcement",
     minutes: 2,
     cover: "tempo",
+    topics: ["networks"],
+  },
+];
+
+export const PAPERS: Paper[] = [
+  {
+    href: "/whitepaper/private-yield",
+    title: "Private yield: how a private balance can earn",
+    summary: "A draft paper: the design, what still shows, what it costs and what we have tested.",
+    date: "2026-12-28",
+    dateLabel: "December 28, 2026",
+    kind: "Paper",
+    minutes: 8,
+    cover: "yield",
+  },
+  {
+    href: "/whitepaper",
+    title: "The Gloam whitepaper: private finance on public chains",
+    summary: "The thesis, the architecture, the roadmap, and what we deliberately do not claim.",
+    date: "2026-12-28",
+    dateLabel: "December 28, 2026",
+    kind: "Paper",
+    minutes: 17,
+    cover: "paper",
   },
 ];
 

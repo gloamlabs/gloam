@@ -1,16 +1,16 @@
 /**
- * Self-test: the Report-Only Content-Security-Policy (csp.config.mjs).
+ * Self-test: the enforced Content-Security-Policy (csp.config.mjs).
  *
  * connect-src must allow every RPC the browser can call: Gloam's own networks
  * and the chains a private bridge order can be paid from. A chain added to
  * lib/originChains or lib/wagmi without its host here fails this test, so the
- * policy can be enforced later without breaking a wallet.
+ * policy keeps working with every supported wallet.
  *
  * Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-csp.mts
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CSP_APP_ENFORCED, CSP_CONNECT_SOURCES, CSP_REPORT_ONLY, embeddedWalletsBuild } from "../csp.config.mjs";
+import { CSP_SITE_ENFORCED, CSP_CONNECT_SOURCES, CSP_REPORT_ONLY } from "../csp.config.mjs";
 import { ORIGIN_CHAINS } from "../src/lib/originChains";
 import { getNetwork, type NetworkKey } from "../src/lib/networks";
 
@@ -73,40 +73,38 @@ assert.ok(!/connect-src[^;]*\s(https:|wss:|\*)(\s|;|$)/.test(CSP_REPORT_ONLY), "
 assert.ok(CSP_REPORT_ONLY.includes("report-uri /api/csp-report; report-to csp"), "reports go to /api/csp-report (scripts/selftest-claim-csp.mts)");
 n += 3;
 
-// next.config sends it Report-Only, next to the enforced framing policy
+// Production retains violation reporting alongside the enforced policy.
 const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
 assert.ok(config.includes('key: "Content-Security-Policy-Report-Only", value: CSP_REPORT_ONLY'));
 assert.ok(/NODE_ENV === "production" \? \[\{ key: "Content-Security-Policy-Report-Only"/.test(config), "sent in production builds only");
 assert.ok(config.includes("frame-ancestors 'none'"));
 n += 3;
 
-// With Gloam wallets on, /app enforces scripts, frames, workers and connections. A Gloam
+// Every page now enforces scripts, frames, workers and connections. A Gloam
 // wallet signs with no prompt, so a page that loads code from anywhere could send from it.
-const directive = (name: string) => CSP_APP_ENFORCED.split("; ").find((d: string) => d.startsWith(`${name} `)) ?? "";
+const directive = (name: string) => CSP_SITE_ENFORCED.split("; ").find((d: string) => d.startsWith(`${name} `)) ?? "";
 assert.equal(directive("script-src"), "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://va.vercel-scripts.com", "scripts only from here");
-assert.ok(!CSP_APP_ENFORCED.includes("'unsafe-eval'"), "no eval");
+assert.ok(!CSP_SITE_ENFORCED.includes("'unsafe-eval'"), "no eval");
 assert.equal(directive("connect-src"), `connect-src ${CSP_CONNECT_SOURCES.join(" ")}`, "the same tested connect list");
 for (const host of ["https://api.turnkey.com", "https://authproxy.turnkey.com", "https://lottie.host"]) assert.ok(allowed(host), host);
-assert.ok(/frame-src [^;]*https:\/\/\*\.turnkey\.com/.test(CSP_APP_ENFORCED), "Turnkey's export and import frames");
+assert.ok(/frame-src [^;]*https:\/\/\*\.turnkey\.com/.test(CSP_SITE_ENFORCED), "Turnkey's export and import frames");
 assert.equal(directive("worker-src"), "worker-src 'self' blob:", "the prover's workers");
-for (const d of ["frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"]) assert.ok(CSP_APP_ENFORCED.includes(d), d);
+for (const d of ["frame-ancestors 'none'", "base-uri 'none'", "object-src 'none'", "form-action 'self'"]) assert.ok(CSP_SITE_ENFORCED.includes(d), d);
 n += 9;
-const ids = { NEXT_PUBLIC_TURNKEY_ORGANIZATION_ID: "org", NEXT_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID: "proxy" };
-const env = (e: Record<string, string>) => e as unknown as NodeJS.ProcessEnv;
-assert.equal(embeddedWalletsBuild(env({ NEXT_PUBLIC_TURNKEY_ENABLED: "true", ...ids })), true);
-assert.equal(embeddedWalletsBuild(env({ NEXT_PUBLIC_TURNKEY_ENABLED: "1", ...ids })), false);
-assert.equal(embeddedWalletsBuild(env({ NEXT_PUBLIC_TURNKEY_ENABLED: "true" })), false);
-assert.ok(
-  /process\.env\.NODE_ENV === "production" && embeddedWalletsBuild\(\)\s*\?\s*\[\s*\{ source: "\/app\/:path\*", headers: \[\{ key: "Content-Security-Policy", value: CSP_APP_ENFORCED \}\] \},\s*\{ source: "\/partners\/dashboard\/:path\*", headers: \[\{ key: "Content-Security-Policy", value: CSP_APP_ENFORCED \}\] \},\s*\]/.test(config),
-  "enforced on /app and the partner portal in production builds with Gloam wallets on, and nowhere else",
-);
-assert.ok(config.indexOf("CSP_APP_ENFORCED }") > config.indexOf("frame-ancestors 'none'; base-uri"), "after the framing policy, so it replaces it on /app");
-n += 5;
+// The site enforces the full list even for a build without embedded wallets.
+// selftest-claim-csp exercises the actual route rules in both configurations.
+for (const [kind, required] of [
+  ["default-src", "'self'"], ["style-src", "'self'"], ["font-src", "'self'"],
+  ["img-src", "blob:"], ["media-src", "https://video.twimg.com"],
+] as const) {
+  assert.ok(directive(kind).split(" ").includes(required), kind);
+  n++;
+}
 
 // Continue with Google: the token goes to Turnkey's authproxy (allowed); Google itself is
 // only ever a popup window, so the enforced policy names no Google host.
 assert.ok(allowed("https://authproxy.turnkey.com/v1/oauth_login"), "Google's token reaches Turnkey");
-assert.ok(!/google/i.test(CSP_APP_ENFORCED), "no Google host to load scripts or frames from");
+assert.ok(!/google/i.test(CSP_SITE_ENFORCED), "no Google host to load scripts or frames from");
 n += 2;
 
 console.log(`csp: ${n} passed`);

@@ -97,6 +97,16 @@ const ON = MODE !== "off";
 const NAME = MODE === "devnet" ? "Solana devnet" : "Solana";
 ok(config.SOLANA_RINGS_ENABLED === ON, `${MODE}: the flag reads ${ON ? "on" : "off"}`);
 ok(config.SOLANA_NAME === NAME, `${MODE}: the site names it ${NAME}`);
+const { SITE_MAINNET_COUNT, SITE_MAINNET_NAMES } = await import("../src/lib/siteMainnets");
+const { liveEvmMainnets, mainnetsInWords, joinNames } = await import("../src/lib/mainnet");
+const { STELLAR_LIVE } = await import("../src/lib/stellarLive");
+const { STARKNET_ENABLED, STARKNET_NETWORK } = await import("../src/lib/starknetPrivacy/config");
+const expected = liveEvmMainnets();
+if (MODE === "on") expected.push("Solana");
+if (STARKNET_ENABLED && STARKNET_NETWORK === "mainnet") expected.push("Starknet");
+if (STELLAR_LIVE) expected.push("Stellar");
+ok(SITE_MAINNET_COUNT === mainnetsInWords(expected.length), `${MODE}: only mainnets count`);
+ok(SITE_MAINNET_NAMES === joinNames(expected), `${MODE}: public names match the count`);
 
 // ---------------------------------------------------------------- llms.txt
 
@@ -121,14 +131,18 @@ if (ON) {
   const net = parts.find((p) => p.id === statusChecks.SOLANA_NETWORK_PART)!;
   ok(relay.group === "payments" && relay.name === `Relay on ${NAME}`, `${MODE}: "Relay on ${NAME}" sits with the other relays`);
   ok(net.group === "networks" && net.name === NAME && net.chainId === undefined, `${MODE}: "${NAME}" sits with the networks, with no chain id`);
-  // in the app menu's order: right after Base on mainnet, last in its group on devnet
-  const ids = parts.map((p) => p.id);
+  // in the app menu's order: right after Base on mainnet, after the EVM entries on devnet
   const before = (g: string, id: string) => parts.filter((p) => p.group === g)[parts.filter((p) => p.group === g).findIndex((p) => p.id === id) - 1];
   if (NAME === "Solana") {
     ok(before("payments", relay.id)?.name === "Relay on Base" && before("networks", net.id)?.name === "Base", `${MODE}: each comes right after Base in its group`);
   } else {
-    const lastOf = (g: string, except: string) => Math.max(...parts.filter((p) => p.group === g && p.id !== except).map((p) => ids.indexOf(p.id)));
-    ok(ids.indexOf(relay.id) > lastOf("payments", relay.id) && ids.indexOf(net.id) > lastOf("networks", net.id), `${MODE}: each comes last in its group`);
+    // Starknet and Stellar can append their own entries after Solana.
+    for (const entry of [relay, net]) {
+      const group = parts.filter((p) => p.group === entry.group);
+      const evm = group.filter((p) => p.chainId !== undefined);
+      ok(evm.length > 0 && group[evm.length] === entry && group.slice(0, evm.length).every((p) => p.chainId !== undefined),
+        `${MODE}: ${entry.name} immediately follows the EVM entries`);
+    }
   }
 
   const run = async () => {
@@ -212,8 +226,8 @@ ok(banner.includes("Private payments. The token and the amount stay hidden.") &&
 // On Solana Helius's prover makes the proof: the landing's Solana line and the compare page say so,
 // and the compare page's "on your device" claims are scoped to the vault while Solana is on.
 const landing = readFileSync(new URL("../src/components/Landing.tsx", import.meta.url), "utf8");
-ok(!landing.includes("Helius's prover makes the proof, not your device") && /Live on \{mainnetsInWords\(liveMainnetCount\(\) \+ \(SOLANA_RINGS_ENABLED \? 1 : 0\)/.test(landing), "the landing's live line stays short and counts Solana; who proves is said under Why Gloam");
-ok(landing.includes("In Gloam&apos;s vault, you prove it on your own device.") && landing.includes("Owner-only proofs on {liveMainnetNames()}"), "the landing's device-proof claims are scoped to the vault and its networks");
+ok(!landing.includes("Helius's prover makes the proof, not your device") && landing.includes("Live on {SITE_MAINNET_COUNT}"), "the landing's live line stays short and counts Solana; who proves is said under Why Gloam");
+ok(landing.includes("In Gloam&apos;s vault, you prove it on your own device.") && landing.includes("Owner-only proofs on {vaultNetworkNames()}"), "the landing's device-proof claims are scoped to the vault and its networks");
 ok(!landing.includes("Some services, like Helius Privacy, make your proof on their server."), "no line sets Gloam against Helius while Gloam on Solana runs on Helius's prover");
 ok(/On \$\{SOLANA_NAME\}, Gloam runs on Helius Privacy Rings, and Helius's prover makes the proof\./.test(landing), "the why-Gloam note says who proves on Solana");
 const compare = readFileSync(new URL("../src/app/docs/compare/page.tsx", import.meta.url), "utf8");

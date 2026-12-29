@@ -47,6 +47,7 @@ const { getAssociatedTokenAddress } = await import(`${APP}/node_modules/@heliusl
 const server = await import(`${APP}/src/lib/solanaRings/server.ts`);
 const policy = await import(`${APP}/src/lib/solanaRings/relayPolicy.ts`);
 const route = await import(`${APP}/src/app/api/solana/relay/route.ts`);
+const { transactData } = await import("./solana-pool-data.mjs");
 
 const relayer = (await server.relayerSigner())!;
 const owner = await generateKeyPairSigner(); // the attacker's private account (signs the transact)
@@ -93,10 +94,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
 const POOL = policy.SHIELDED_POOL_PROGRAM;
 async function cashOutWire(): Promise<string> {
   // A cash out: the pool transact names the destination ATA (as a real withdrawal does), plus the
-  // relay-funded CreateIdempotent for that same ATA. Transact data is opaque to the policy.
+  // relay-funded CreateIdempotent for that same ATA. The relay reads the transact whole; a new salt makes each one another transaction.
   const transact = {
     programAddress: address(POOL),
-    data: Uint8Array.from([16, ...crypto.getRandomValues(new Uint8Array(8))]),
+    data: transactData({ attested: true, salt: crypto.getRandomValues(new Uint8Array(16)) }),
     accounts: [
       { address: relayer.address, role: AccountRole.WRITABLE_SIGNER },
       { address: owner.address, role: AccountRole.READONLY_SIGNER, signer: owner },
@@ -199,7 +200,7 @@ assert.equal((await post()).status, 200, "a wallet with nothing at it yet still 
 async function solCashOutWire(to: string): Promise<string> {
   const transact = {
     programAddress: address(POOL),
-    data: Uint8Array.from([16, ...crypto.getRandomValues(new Uint8Array(8))]),
+    data: transactData({ attested: true, salt: crypto.getRandomValues(new Uint8Array(16)) }),
     accounts: [
       { address: relayer.address, role: AccountRole.WRITABLE_SIGNER },
       { address: owner.address, role: AccountRole.READONLY_SIGNER, signer: owner },

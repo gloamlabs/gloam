@@ -127,6 +127,46 @@ const bodyHtml = (md: string) => render.blocksToEmailHtml(render.parseMarkdown(m
   ok(!/[<>]/.test(text.replace(/\(https?:[^)]*\)/g, "")), "plain text has no markup");
 }
 
+// pictures: ours only, on their own line, and the first line's takes the header's place
+{
+  const pic = "![Snow & a house](/media/gloam-christmas-2026.jpg)";
+  const src = "https://www.gloam.trade/media/gloam-christmas-2026.jpg";
+  const blocks = render.parseMarkdown(`Hello\n${pic}\nMore\n\n- one\n${pic}`);
+  eq(blocks.map((b) => b.t), ["paragraph", "image", "paragraph", "list", "image"], "a picture line stands alone, with or without blank lines");
+  const html = render.blocksToEmailHtml(blocks);
+  eq([...html.matchAll(/<img src="([^"]*)" width="520" alt="([^"]*)"/g)].map((m) => [m[1], m[2]]), [[src, "Snow &amp; a house"], [src, "Snow &amp; a house"]], "the whole address, and escaped words");
+  ok(render.blocksToText(blocks).includes("[Picture: Snow & a house]"), "plain text says what the picture shows");
+  eq(render.summaryOf(render.parseMarkdown(`${pic}\n\nHello there`)), "Hello there", "the inbox line comes from the words");
+  eq(render.checkUpdate("Hi", `${pic}\n\nHello`), null, "a picture is fine to send");
+
+  const mailOf = (body: string) => render.renderUpdateEmail({ subject: "Hi", body, day: "2026-12-25", webUrl: "https://www.gloam.trade/updates/x", unsubscribeUrl: "https://www.gloam.trade/unsubscribe" });
+  const led = mailOf(`${pic}\n\nHello`).html;
+  eq((led.match(/<img /g) ?? []).length, 1, "a first-line picture is drawn once, instead of the header art");
+  ok(led.includes(`<img src="${src}" width="600"`) && !led.includes(render.HEADER_URL), "at the card's full width");
+  const mid = mailOf(`Hello\n\n${pic}`).html;
+  ok(mid.includes(render.HEADER_URL) && mid.includes(`<img src="${src}" width="520"`), "a later picture leaves the header alone");
+
+  for (const bad of [
+    "![x](https://evil.example/a.png)",
+    "![x](//evil.example/a.png)",
+    "![x](https://www.gloam.trade.evil.example/a.png)",
+    "![x](https://www.gloam.trade@evil.example/a.png)",
+    "![x](javascript:alert(1))",
+    "![x](data:image/png;base64,AAAA)",
+    "![x](/media/a.svg)",
+    "![x](/media/a.webp)",
+    "![x](/api/x.png?who=1)",
+    "![](/media/a.png)",
+    "![x](/media/a.png) and words",
+    '![x](/media/a.png"onerror="alert(1))',
+  ]) {
+    ok(!/<img/i.test(bodyHtml(bad)), `not a picture: ${bad}`);
+    ok(render.checkUpdate("Hi", `Hello\n\n${bad}`)?.startsWith("A picture goes on its own line"), `and it isn't sent: ${bad}`);
+  }
+  const quoted = bodyHtml('![a" onerror="alert(1)](/media/a.png)');
+  ok(quoted.includes('alt="a&quot; onerror=&quot;alert(1)"'), "quotes in the words stay inside the alt text");
+}
+
 // injection: nothing the admin types becomes markup
 {
   const nasty = [

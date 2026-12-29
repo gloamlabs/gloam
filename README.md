@@ -2,21 +2,21 @@
 
 # Gloam
 
-### Private money on public chains. Private stablecoin payments for people, teams and AI agents: private by default, provable on demand.
+### Private finance on public chains. Private stablecoin payments for people, teams and AI agents: private by default, provable on demand.
 
-[gloam.trade](https://gloam.trade) · [App](https://gloam.trade/app) · [Verify a proof](https://gloam.trade/verify) · [Research report and deck](https://gloam.trade/pitch) · [How Gloam compares](https://gloam.trade/docs/compare) · [Docs](https://gloam.trade/docs) · [Whitepaper](https://gloam.trade/whitepaper) · [@gloamtrade](https://x.com/gloamtrade)
+[gloam.trade](https://gloam.trade) · [App](https://gloam.trade/app) · [Verify a proof](https://gloam.trade/verify) · [Research report and deck](https://gloam.trade/pitch) · [How Gloam compares](https://gloam.trade/docs/compare) · [Docs](https://gloam.trade/docs) · [Whitepaper](https://gloam.trade/whitepaper) · [@gloamfi](https://x.com/gloamfi)
 
-**Live on mainnet:** Robinhood Chain `4663` · Tempo `4217` · Base `8453` · Ethereum `1` · Elysium `99901` · BNB Chain `56` · real ZK proofs, no mock fills
+**Eight mainnets** · Robinhood Chain `4663` · Tempo `4217` · Base `8453` · Ethereum `1` · Elysium `99901` · BNB Chain `56` · Solana · Starknet
 
 </div>
 
-![Gloam: private money on public chains](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-home.jpg)
+![Gloam: private finance on public chains](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-home.jpg)
 
 ---
 
-Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is public. Gloam makes them private, and lets the payer prove exactly what someone needs to see: a balance above a figure, that a payment was made, or a payroll total, to one named reader, with an expiry. It is live on six mainnets, Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain, with deposit limits. You can pay anyone privately, send money as a claim link, run payroll, swap straight from the private balance (who swapped stays private; the tokens and amounts are public, like any DEX trade), and cash out at once or privately in pieces over time.
+Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is public. Gloam makes them private, and lets the payer prove exactly what someone needs to see: a balance above a figure, that a payment was made, or a payroll total, to one named reader, with an expiry. Gloam supports eight mainnets. Six use Gloam’s EVM vaults (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Solana and Starknet use their own privacy pools. [Privacy and fees vary by network](https://gloam.trade/docs/chain). With an EVM vault you can pay anyone privately, send money as a claim link, run payroll, swap straight from the private balance (who swapped stays private; the tokens and amounts are public, like any DEX trade), and cash out at once or privately in pieces over time.
 
-**Why one owner matters.** Privacy splits into two jobs. Shared secrets (sealed auctions, order books, lending pools) need someone to compute on many people's hidden data, so FHE and MPC networks such as Zama and Arcium use a committee that holds keys. A payment has one owner, so the owner proves it on their own device with zero-knowledge proofs, and nobody else ever holds a key. If a committee or operator is breached, everyone can be exposed, past payments included. If one owner's device is breached, one person is. Gloam does not invent new cryptography: it uses the proven ZK maths of the Zcash lineage and builds the payments product on top. Full comparison with Zama, Arcium, Tempo Zones, Helius Privacy and Railgun: [gloam.trade/docs/compare](https://gloam.trade/docs/compare).
+**Why one owner matters.** Privacy splits into two jobs. Shared secrets (sealed auctions, order books, lending pools) need someone to compute on many people's hidden data, so FHE and MPC networks such as Zama and Arcium use a committee that holds keys. In a Gloam vault, a payment has one owner, so the owner proves it on their own device with zero-knowledge proofs, and nobody else ever holds a key. If a committee or operator is breached, everyone can be exposed, past payments included. If one owner's device is breached, one person is. Gloam does not invent new cryptography: it uses the proven ZK maths of the Zcash lineage and builds the payments product on top. Full comparison with Zama, Arcium, Tempo Zones, Helius Privacy and Railgun: [gloam.trade/docs/compare](https://gloam.trade/docs/compare).
 
 ## What is new
 
@@ -36,7 +36,7 @@ The vault app is the reference implementation, not the whole product.
 | --- | --- | --- |
 | **SDK** | Drop shielded balances, private sends, and selective disclosure into any onchain app or agent, on Robinhood Chain, Tempo, Base or Ethereum. Unsigned intents + client proving. | [`@gloamtrade/sdk`](./packages/sdk) |
 | **Agents** | An MCP server + a reference wrapper so an AI agent can shield, move value, and pay for tools privately over x402 or MPP, under policy. | [`@gloamtrade/mcp`](./mcp) · [`@gloamtrade/mppx-gloam`](./packages/mppx-gloam) · [`examples/`](./examples) |
-| **Vault** | The live app on all six mainnets that proves the whole path works. | [`app/`](./app) |
+| **Vault** | The live app for six EVM vault networks, Solana and Starknet. | [`app/`](./app) |
 | **Partner API** | Apps add private payments with an API key, set their own fee (flat per private payment, a share of cash outs and deposits), and see attributed volume and the fees they charged live in the partner portal. The fee is an interface fee: the user pays it on top, as one private payment to the partner's Gloam address, added by the client (the Gloam app on partner links, the partner's own app with its key) and not enforced by the vault. Fees count once their transfer lands, with the reported amount. Gloam's own 0.5% cash-out fee is separate. Live keys (`gloam_live_`) are for the mainnets, test keys (`gloam_test_`) for the testnets. | [`/partners`](https://gloam.trade/partners) · [`/docs/partners`](https://gloam.trade/docs/partners) · `GloamApiClient` |
 
 ![The Gloam app: a private balance only you can see](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-app.jpg)
@@ -319,7 +319,7 @@ Earlier testnet pools are superseded and listed in [`contracts/ARCHITECTURE.md`]
 
 No private keys in-repo. Deploy with `DEPLOYER_PK` env only. Mainnet uses the trusted setup's final keys (`app/public/circuits/final`); the older testnets' keys are dev artifacts. See [`SECURITY.md`](./SECURITY.md).
 
-Contact: [hello@gloam.trade](mailto:hello@gloam.trade) · [@gloamtrade](https://x.com/gloamtrade) · Telegram [t.me/gloamhq](https://t.me/gloamhq). Found a security issue? See [`SECURITY.md`](./SECURITY.md#reporting-a-vulnerability).
+Contact: [hello@gloam.trade](mailto:hello@gloam.trade) · [@gloamfi](https://x.com/gloamfi) · Telegram [t.me/gloamhq](https://t.me/gloamhq). Found a security issue? See [`SECURITY.md`](./SECURITY.md#reporting-a-vulnerability).
 
 ## License
 

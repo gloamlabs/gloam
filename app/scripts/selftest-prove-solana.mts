@@ -6,7 +6,8 @@
  *
  *  - the strict transact decoder reads a real mainnet transaction (read
  *    2026-11-27) and the SDK's own encoding, and refuses trailing bytes, other
- *    instructions and a planted hash;
+ *    instructions and a planted hash; the prover's attestation @heliuslabs/spr
+ *    0.10 ends a payment with is read (a real one, 2026-12-24), and only whole;
  *  - a payment from Alice to Bob, proven by Bob, verifies (the Default Ring's
  *    owner tag names Alice; a confidential-signer payment Bob did not sign);
  *  - tampered fails: the amount, the asset, the label, the expiry, the output,
@@ -73,6 +74,25 @@ const bytes = (n: number, fill: number) => new Uint8Array(n).fill(fill);
   const other = new Uint8Array(raw);
   other[0] = 15;
   eq(dec.decodeTransact(other), null, "a deposit (tag 15) is not a transact");
+  eq(real!.attested, false, "it has no attestation: @heliuslabs/spr 0.9 wrote it");
+}
+{
+  // 5P8YVULF… (slot 485391147): the same kind of payment, from a prover that signs its proofs.
+  const data =
+    "JwYPaj2QnRZi3fkVNbqpUz2sJFxhdCCgGCYCc1HL83Dj8vzf8qfckUsNKhRP8UFsqTubhBQBAkax8WHmriUNn3JcdrBTMCBPQYS8jPGXquPaAdA6yeos8msHdA1adiUKFtHFcmigGXs8de4ERrNi1x5oqiHXNjjDFKdva1NvBdAUXDFUtMP53V1ge8EP6TMnXNda3XEyQuHu2AM288tSTsG9P7SbQPo2MXEDps4gZQSfmJSxeQMZT2Xm7N4nHKVD5iz7rnEajxfHegXpxmWUAdRaRpngW95gnD6F6gVUKxgEW7GG8mAw4rZKLSKBKY96sB4aqkhDKxM4ScHeQe1jSWHpHjJYVqoFH35xACfTnAnuj1rXM38mNuLGdgNEirgz7sHsRYWSQWhGcoB3ryEZh9zgGhyJhQVwVUxUK5KSsH7z5QTzRZigWBE6EgrfwabDNpt1Lm5KTVr7NBP5rjqGxgH2EYJr4yXK4t4rQRBvkSa1LZrJ27yVBZ8RcfFdwy4NfEkzwoH92KCXEhzQ15YhHGn9oKsn8CCsmvsZdPUWNgJcnaQPYvLUEwVxhSo8q2Z3hjin4ZnHLZrqQXfiAsqEnWHCKC9r4bkEi7XD4Dv8W8kWGoWVaEeHQanXjMvn55RemVit9v7VrTzfDeDiYDiZBjAJqUdCDfvqJYYTDuGw5gWYXN8dVvmMmN1M8wDZg38BxcVKSX8p2vBsqXf2ByoVS9jmUPoPuHeLcoeH7SsaXKnFzKD1MZnxDSkbgVVcfxKsABeRT1YEqZ7hM2MoFNq4DNsiAJuZS2fnf8jT9PK1Mhq7K9YuW9DYyDBuvRv4CWPVMjfyGtB7Eegj6VaK2s76ZnFofa6ECyxg9psCc1urPBgMg3b8mTGXS4n3pQ5k7L4ZzW2as2Zyuy9HybqkbJubLFH5Y1sGqxjNeEK";
+  const raw = fromB58(data);
+  const real = dec.decodeTransact(raw);
+  ok(real, "a real mainnet transact with an attestation decodes, every byte read");
+  eq(real!.attested, true, "and says it has one");
+  eq(real!.circuit, 0, "its circuit is the confidential signer too");
+  const bare = dec.decodeTransact(raw.subarray(0, raw.length - 66));
+  eq(bare, { ...real!, attested: false }, "without its last 66 bytes it is the same payment, as 0.9 writes it");
+  for (const cut of [1, 33, 64, 65]) eq(dec.decodeTransact(raw.subarray(0, raw.length - cut)), null, `an attestation ${cut} bytes short is refused`);
+  eq(dec.decodeTransact(new Uint8Array([...raw, 0])), null, "a byte after the attestation is refused");
+  eq(dec.decodeTransact(new Uint8Array([...raw, ...raw.subarray(raw.length - 66)])), null, "a second attestation is refused");
+  const scheme = new Uint8Array(raw);
+  scheme[raw.length - 66] = 1;
+  eq(dec.decodeTransact(scheme), null, "an attestation of a scheme there isn't is refused");
 }
 
 /* ------------------------------------------------------------------ payments built with the SDK */
@@ -86,7 +106,7 @@ function utxoHashOf(o: Out): Uint8Array {
 
 type Circuit = { kind: "anon"; owner: Uint8Array | null } | { kind: "signer" } | { kind: "ring" } | { kind: "eddsa"; owner: Uint8Array };
 
-function instruction(outs: Out[], circuit: Circuit, tagByte = 16): string {
+function instruction(outs: Out[], circuit: Circuit, tagByte = 16, attested = false): string {
   const zero = (n: number) => new Uint8Array(n);
   const shape = { inputs: 2, outputs: outs.length, publicAssetSlots: 3 };
   const c =
@@ -116,6 +136,7 @@ function instruction(outs: Out[], circuit: Circuit, tagByte = 16): string {
       { nullifierHash: bytes(32, 6), treeIndex: 0 },
     ],
     treeContexts: [{ utxoTreeRootIndex: 1, nullifierTreeRootIndex: 2 }],
+    ...(attested ? { attestation: { kind: "secp256k1", signature: bytes(65, 9) } } : {}),
   } as never);
   return toB58(new Uint8Array([tagByte, ...body]));
 }
@@ -196,6 +217,10 @@ const failed = (r: Awaited<ReturnType<typeof pay.verifySolanaPayment>>, label: s
     ['Made for "Acme Bank"', "A private payment on Solana", "Asset and amount match the payment", "Paid to this private account", "From another account", "Not expired"],
     "the checks, in order"
   );
+  // The same payment from a prover that signs its proofs: the same answer, and still nobody else's.
+  const attested = txOf(instruction([change, toBob], { kind: "anon", owner: keyOf(alice) }, 16, true), [relay]);
+  eq(await pay.verifySolanaPayment(good, deps({ [SIG]: attested })), r, "a payment with the prover's attestation verifies the same");
+  ok(!(await pay.verifySolanaPayment(sign({ ...base, amount: "2500001" }), deps({ [SIG]: attested }))).ok, "and another amount still fails on it");
 
   // The text form round trips, and the dispatcher knows it.
   const text = pay.encodeSolanaPayment(good);

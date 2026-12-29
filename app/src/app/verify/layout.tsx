@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 
+// A CSP nonce is valid for one HTML response only (src/proxy.ts).
+export const dynamic = "force-dynamic";
+
 const TITLE = "Check a Gloam proof";
 const DESCRIPTION =
   "Check a Gloam proof someone shared with you, and the contracts that hold the money. The proof is checked in your browser and nothing is sent to Gloam. No wallet, no account.";

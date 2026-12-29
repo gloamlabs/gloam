@@ -4,7 +4,7 @@ import { clientIp, hitBatchedCount } from "@/lib/mcpRemote/rateLimit";
 import { currentVault, stellarOn } from "@/lib/stellarPrivate/deployment";
 import { RPC_MAX_BODY, depositFrom, rpcAllowed, type RpcCall } from "@/lib/stellarPrivate/rpcPolicy";
 import { screenStellarAddress } from "@/lib/screeningServer";
-import { stellarUpstream } from "@/lib/stellarPrivate/relayServer";
+import { askNodes, nodesFor } from "@/lib/stellarPrivate/rpcAsk";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,14 +43,8 @@ export async function POST(req: Request) {
     const from = depositFrom((call.params as { transaction?: unknown }).transaction, vault);
     if (!from || !(await screenStellarAddress(from))) return fail(200, call.id, -32600, "Not allowed");
   }
-  try {
-    const res = await fetch(stellarUpstream(vault), {
-      method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", signal: AbortSignal.timeout(30_000),
-      body: JSON.stringify({ jsonrpc: "2.0", id: call.id ?? 1, method: call.method, ...(call.params === undefined ? {} : { params: call.params }) }),
-    });
-    if (!res.ok) return fail(502, call.id, -32603, "Upstream unavailable");
-    return new Response(await res.text(), { headers: { ...NO_STORE, "Content-Type": "application/json" } });
-  } catch {
-    return fail(502, call.id, -32603, "Upstream unavailable");
-  }
+  const body = JSON.stringify({ jsonrpc: "2.0", id: call.id ?? 1, method: call.method, ...(call.params === undefined ? {} : { params: call.params }) });
+  const answer = await askNodes(nodesFor(call, vault), body);
+  if (answer === null) return fail(502, call.id, -32603, "Upstream unavailable");
+  return new Response(answer, { headers: { ...NO_STORE, "Content-Type": "application/json" } });
 }

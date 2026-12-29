@@ -10,7 +10,7 @@ import type { ClaimFields, ClaimState, ClaimStatus } from "@/lib/claimStatus";
 import { appClaimPath, codeFromHash, shortCodeFromHash } from "@/lib/claimLink";
 import { countLinkOpened, isClaimLink } from "@/lib/funnel";
 import { NETWORK_KEYS, getNetwork, isNetworkKey, setShownNetworkKey, type NetworkKey } from "@/lib/networks";
-import { liveMainnetNames } from "@/lib/mainnet";
+import { SITE_MAINNET_NAMES } from "@/lib/siteMainnets";
 import { decodeNotePackage, isEncryptedPackage, paymentCodeIn } from "@/lib/notePackage";
 import { inWalletBrowser } from "@/lib/passkey";
 import { relayFor, relayPreferred } from "@/lib/relay/client";
@@ -444,7 +444,7 @@ export default function ClaimPage() {
               ? `This link is on ${realNet.label} mainnet.`
               : net
                 ? "This link is on a testnet."
-                : `Gloam runs on ${liveMainnetNames()}.`}{" "}
+                : `Gloam runs on ${SITE_MAINNET_NAMES}.`}{" "}
           <Link href="/docs/private-pay" className="underline underline-offset-4">
             How private payments work
           </Link>

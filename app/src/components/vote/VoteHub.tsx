@@ -1,5 +1,6 @@
 "use client";
 
+import { X_HANDLE } from "@/lib/gloamX";
 import { ConnectForResults, VoteWalletSheets } from "./VoteWalletSheets";
 import { useCallback, useRef, useState } from "react";
 import { shortAddress, whenPhrase, type Ballot } from "@/lib/vote/core";
@@ -136,13 +137,13 @@ export function VoteHub({ initial }: { initial: VoteSummary[] }) {
               );
             })}
           </ol>
-          <p className="mt-4 text-[14.5px] leading-relaxed text-mute">The next vote is announced on X @gloamtrade and in the Telegram group.</p>
+          <p className="mt-4 text-[14.5px] leading-relaxed text-mute">The next vote is announced on X {X_HANDLE} and in the Telegram group.</p>
         </section>
       ) : active.length === 0 ? (
         <section className="mx-auto max-w-[760px] px-5 pt-12 sm:px-7">
           <div className="border-y border-line py-8">
             <p className="text-[17px] text-foreground">No vote is open right now.</p>
-            <p className="mt-2 text-[14.5px] leading-relaxed text-mute">The next one is announced on X @gloamtrade and in the Telegram group.</p>
+            <p className="mt-2 text-[14.5px] leading-relaxed text-mute">The next one is announced on X {X_HANDLE} and in the Telegram group.</p>
           </div>
         </section>
       ) : (

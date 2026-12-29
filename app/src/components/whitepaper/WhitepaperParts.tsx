@@ -47,7 +47,7 @@ export function Terms({ items, numbered = false }: { items: { term: ReactNode; b
 /** Up to three short lists side by side: what is visible, what is hidden, what weakens. */
 export function Columns({ cols }: { cols: { title: string; tone?: "sealed" | "plain"; items: ReactNode[] }[] }) {
   return (
-    <div className="wp-cols">
+    <div className={cols.length === 2 ? "wp-cols is-two" : "wp-cols"}>
       {cols.map((c) => (
         <div key={c.title} className={`wp-col ${c.tone === "sealed" ? "is-sealed" : ""}`}>
           <p className="wp-col-title">{c.title}</p>

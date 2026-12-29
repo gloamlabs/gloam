@@ -34,8 +34,8 @@ On mainnet, the vault sets deposit limits per asset (USDG had none on 10 Decembe
 - Add **cash out** and **private send** with `buildUnshieldIntent` /
   `buildPrivateSendIntent` + `syncTree`. See the
   [SDK reference](https://gloam.trade/docs/sdk/reference).
-- Add **selective disclosure** to prove a balance to a chosen party. See the
-  [disclosure guide](https://gloam.trade/docs/sdk/disclosure).
+- Add **selective disclosure** to prove a balance to a chosen party. See
+  [Proofs](https://gloam.trade/docs/proofs).
 
 ## Notes
 

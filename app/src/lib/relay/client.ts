@@ -334,7 +334,10 @@ export async function relayMemo(p: { chainId: number; paymentCommitment: Hex; me
       return (await post({ action: "memo", ...p, ...(ticket ? { ticket } : {}) })).hash;
     } catch (e) {
       if (!(e instanceof RelaySubmitError && e.code === "not_seen") || attempt >= MEMO_NOT_SEEN_RETRY.tries) throw e;
-      await new Promise((r) => setTimeout(r, MEMO_NOT_SEEN_RETRY.delayMs));
+      // Catch a one-block lag quickly without shrinking the full recovery window.
+      const delay = MEMO_NOT_SEEN_RETRY.delayMs;
+      const first = Math.min(delay, receiptPollMs(p.chainId));
+      await new Promise((r) => setTimeout(r, attempt === 1 ? first : 2 * delay - first));
     }
   }
 }
