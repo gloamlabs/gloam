@@ -599,7 +599,7 @@ The impact, peg and value stops apply on every chain by default. The Gloam app h
 
 ## Selective disclosure
 
-Private by default, provable by choice. A holder proves one shielded balance to a party they choose, revealing nothing about their identity, their other notes, or the note secret (so the disclosure can never move the funds). It reuses the shield circuit, so there is no extra setup, and it verifies in-browser with no wallet. See the [disclosure guide](https://gloam.trade/docs/sdk/disclosure).
+Private by default, provable by choice. A holder proves one shielded balance to a party they choose, revealing nothing about their identity, their other notes, or the note secret (so the disclosure can never move the funds). It reuses the shield circuit, so there is no extra setup, and it verifies in-browser with no wallet. See [Proofs](https://gloam.trade/docs/proofs).
 
 ## Private agents
 
@@ -819,7 +819,7 @@ keccak256(abi.encode("gloam.receipt-leaf.v1", uint256 chainId, address pool, byt
 
 with `signals` the receipt's public signals in circuit order: `[root, commitment, asset, minAmount, reveal, shownAmount, context]`. `paymentReceiptLeaf` computes it and `verifyPaymentReceiptLeaf` recomputes and compares; the tests pin a vector that Solidity and `cast` reproduce. `agentSigningAllowlist({ chainId, assets })` lists every call an agent signs (token approvals of the vault, `shieldBound`, `transfer`, `unshield`, `postMemo`) with selectors from the ABIs the SDK signs with, for an economy that signs only from an allowlist.
 
-What it does not do: no contract verifies receipt proofs on chain; they are checked off chain (`verifyGroth16`, gloam.trade/verify, the partner API). A receipt shows a private payment of that asset and size was made by that transaction, not who received it. An agent that signs its own transfer is that transaction's sender; the relay (`relayIntent`, `relayMemo`) keeps its wallet out of it. Guide: [gloam.trade/docs/agents/commitments](https://gloam.trade/docs/agents/commitments).
+What it does not do: no contract verifies receipt proofs on chain; they are checked off chain (`verifyGroth16`, gloam.trade/verify, the partner API). A receipt shows a private payment of that asset and size was made by that transaction, not who received it. An agent that signs its own transfer is that transaction's sender; the relay (`relayIntent`, `relayMemo`) keeps its wallet out of it. Guide: [gloam.trade/docs/integrate#commitments](https://gloam.trade/docs/integrate#commitments).
 
 ## API reference
 
