@@ -183,6 +183,15 @@ const payment = await buildGloamPayment({
 const txHash = await relayIntent(payment.intent);
 const header = await gloamPaymentHeader(payment, txHash); // X-PAYMENT`;
 
+/** Private finance, in the order the whitepaper sets out. "Live" only for what anyone can use today. */
+const FINANCE: { title: string; body: string; stands: string; live?: boolean }[] = [
+  { title: "Pay", body: "People, teams and agents, without showing who or how much.", stands: "Live", live: true },
+  { title: "Payroll", body: "Everyone paid from one private balance.", stands: "Live", live: true },
+  { title: "Swap", body: "Who swapped stays private. The coins and amounts are public.", stands: "Live", live: true },
+  { title: "Earn", body: "Hold a share of a lending vault. Nobody sees whose it is.", stands: "Tested, not open" },
+  { title: "Borrow and trade", body: "The position stays public. Its owner does not have to.", stands: "Planned" },
+];
+
 export function Landing() {
   return (
     <div className="relative min-h-screen bg-panel text-foreground">
@@ -195,18 +204,18 @@ export function Landing() {
             <FlowField />
             <CursorReveal />
             <div className="relative z-10 max-w-[720px]">
-              <h1 className="t-display-xl">Private money on public chains</h1>
+              <h1 className="t-display-xl">Private finance on public chains</h1>
               <p className="mt-6 max-w-[46ch] text-[18px] leading-[1.55] text-soft sm:text-[18px]">
-                For people and teams paid in stablecoins, and the agents that
-                work for them. Hold, pay and get paid without putting amounts or
-                balances on the public record.
+                For people and teams who live on stablecoins, and the agents that
+                work for them. Hold, pay, run payroll and swap from one private
+                balance. Earning comes next.
               </p>
               <div className="mt-8 flex flex-wrap gap-2">
                 <AppLink href="/app" className="btn btn-ink btn-lg">
                   Open app
                 </AppLink>
-                <Link href="/docs" className="gl-arrowlink ml-4 self-center">
-                  Read the docs <span aria-hidden>→</span>
+                <Link href="/whitepaper" className="gl-arrowlink ml-4 self-center">
+                  Read the whitepaper <span aria-hidden>→</span>
                 </Link>
               </div>
             </div>
@@ -257,7 +266,7 @@ export function Landing() {
             <SealedField tone="soft" />
             <div className="relative mx-auto max-w-[720px] text-center">
               <h2 className="t-display-l">
-                Private money, live on mainnet
+                Payments and payroll, live on mainnet
               </h2>
               <p className="mx-auto mt-4 max-w-[52ch] text-[17px] leading-[1.6] text-mute sm:text-[19px]">
                 {/* Short on purpose: which network proves where is said under "Why Gloam" below */}
@@ -317,6 +326,32 @@ export function Landing() {
               How Gloam compares <span aria-hidden>→</span>
             </Link>
           </p>
+        </section>
+
+        {/* where it goes: one balance, one step at a time, each with where it stands */}
+        <section aria-labelledby="finance" className="mx-auto max-w-[1400px] px-4 pt-20 sm:px-7 sm:pt-32">
+          <div className="grid gap-12 lg:grid-cols-[1fr_2fr]">
+            <div>
+              <h2 id="finance" className="t-display-l max-w-[13ch]">
+                One private balance, more to do with it
+              </h2>
+              <Link href="/whitepaper" className="gl-arrowlink mt-6">
+                Read the whitepaper <span aria-hidden>→</span>
+              </Link>
+            </div>
+            <ol className="border-t border-foreground">
+              {FINANCE.map((f) => (
+                <li
+                  key={f.title}
+                  className="grid gap-x-8 gap-y-1 border-b border-line py-5 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] sm:items-baseline"
+                >
+                  <span className="text-[18px] leading-snug tracking-[-0.01em]">{f.title}</span>
+                  <span className="text-[15px] leading-relaxed text-mute">{f.body}</span>
+                  <span className={`text-[14px] ${f.live ? "text-sealed" : "text-mute"}`}>{f.stands}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
         </section>
 
         {/* who it's for */}

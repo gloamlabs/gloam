@@ -710,7 +710,7 @@ export default async function TokenPage() {
             <div className="relative grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-14">
               <div className="max-w-[460px] lg:pt-4">
                 <p className="text-[18px] leading-relaxed text-soft sm:text-[19px]">
-                  Private money is coming onchain, and $GLOAM holders get a say in
+                  Private finance is coming onchain, and $GLOAM holders get a say in
                   where it goes. Live on Robinhood Chain.
                 </p>
                 <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
