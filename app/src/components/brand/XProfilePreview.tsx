@@ -42,7 +42,7 @@ export function XProfilePreview() {
           <ThemedImage
             light={`${KIT}/social/gloam-x-header-light.png`}
             dark={`${KIT}/social/gloam-x-header-dark.png`}
-            alt="The Gloam X header: the field, with the line Private money on public chains"
+            alt="The Gloam X header: ribbed glass, with the line Private finance on public chains"
             width={1500}
             height={500}
             sizes="(max-width: 1024px) 100vw, 640px"
@@ -86,7 +86,7 @@ export function XProfilePreview() {
           </div>
           <p className="mt-2.5 text-[18px] font-medium leading-tight tracking-[-0.01em]">Gloam</p>
           <p className="text-[14px] text-mute">{X_HANDLE}</p>
-          <p className="mt-2.5 text-[14.5px]">Private money on public chains.</p>
+          <p className="mt-2.5 text-[14.5px]">Private finance on public chains.</p>
           <p className="mt-1 text-[14px] text-mute">gloam.trade</p>
         </div>
       </figure>

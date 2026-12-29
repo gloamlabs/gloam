@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
-export const alt = "Gloam: private money on public chains";
+export const alt = "Gloam: private finance on public chains";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -89,7 +89,7 @@ export default async function OpenGraphImage() {
               flexDirection: "column",
             }}
           >
-            <span style={{ display: "flex" }}>Private money</span>
+            <span style={{ display: "flex" }}>Private finance</span>
             <span style={{ display: "flex" }}>on public chains</span>
           </div>
         </div>
