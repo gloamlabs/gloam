@@ -25,6 +25,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { Buffer } from 'buffer';
 
 import type { Coin, Move } from '../../data/mock';
+import type { CrossingEnd, CrossingRecord } from '../crossing';
 import { randomBytes } from '../vault/random';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
 import type { SentTo } from '../payees';
@@ -91,6 +92,12 @@ export type ChainMoveRecord = {
   net?: number;
   /** Solana: a cash out that is the first step of a buy on another network (money/farBuy): which buy, and where its money lands. */
   trip?: { id: string; land: string };
+  /**
+   * Solana: a cash out that lands on another network (./solanaOut): which one, and
+   * the bridge's order for it. `to` is then the address there, `got` what the
+   * bridge was paid, and the order says what arrives.
+   */
+  cross?: CrossingRecord & { land: string };
   /** Starknet: a first payment to them, which showed their private account. */
   first?: boolean;
   /** A link: the link itself (https://www.gloam.trade/c#sn=..., #sol=... or #xlm=...). Whoever holds it can claim the money. */
@@ -109,6 +116,15 @@ const LINK: Record<ChainKey, RegExp> = {
   stellar: /^https:\/\/[^\s#]+\/c#xlm=[1-9A-HJ-NP-Za-km-z]{16,200}$/,
 };
 
+/** An order as it is written down: every part of it is shown, asked about or linked to later. */
+function isCross(c: Partial<NonNullable<ChainMoveRecord['cross']>> | null): boolean {
+  if (!c || typeof c.land !== 'string' || !c.land || c.land.length > 40 || typeof c.symbol !== 'string' || !/^[A-Za-z0-9.]{1,12}$/.test(c.symbol)) return false;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(c.order ?? '') || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(c.address ?? '')) return false;
+  if (typeof c.got !== 'string' || !DIGITS.test(c.got) || !Number.isInteger(c.decimals) || c.decimals! < 0 || c.decimals! > 18) return false;
+  if (c.end !== undefined && !['done', 'refunded', 'failed'].includes(c.end)) return false;
+  return c.tx === undefined || (typeof c.tx === 'string' && c.tx.length <= 128);
+}
+
 export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   const r = v as Partial<ChainMoveRecord> | null;
   if (!r || r.v !== 1 || !CHAIN_KEYS.includes(r.chain as ChainKey)) return false;
@@ -124,6 +140,7 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
   if (r.trip !== undefined && (r.chain !== 'solana' || r.kind !== 'cashout' || !/^0x[0-9a-fA-F]{64}$/.test(r.trip?.id ?? '') || typeof r.trip.land !== 'string' || !r.trip.land || r.trip.land.length > 40)) return false;
+  if (r.cross !== undefined && (r.chain !== 'solana' || r.kind !== 'cashout' || r.trip !== undefined || !isCross(r.cross))) return false;
   if (r.net !== undefined && (r.chain !== 'starknet' || r.kind !== 'cashout' || !outChain(r.net))) return false;
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
@@ -212,19 +229,25 @@ export function settled(list: readonly ChainMoveRecord[], tx: string, state: 'la
   return list.filter((x) => !(x.tx === tx && x.pending));
 }
 
+/** How a cash out to another network ended, once the bridge said: written down once, so it is never asked again. */
+export function crossedTo(list: readonly ChainMoveRecord[], tx: string, end: CrossingEnd, landed?: string): ChainMoveRecord[] {
+  return list.map((x) => (x.tx === tx && x.cross && !x.cross.end ? { ...x, cross: { ...x.cross, end, ...(landed ? { tx: landed } : {}) } } : x));
+}
+
 /** Who a payment or cash out went to, for offering them again (../payees). Null for a link or a claim: those accounts are used once. */
 export function recordPayee(r: ChainMoveRecord): SentTo | null {
   // A bridge's one-time address is nobody to pay again.
   if (r.trip) return null;
   if (r.kind === 'out') return { kind: `${r.chain}-private`, to: r.to, at: r.at };
-  if (r.kind === 'cashout') return { kind: outChain(r.net) ? 'evm' : r.chain, to: r.to, at: r.at };
+  if (r.kind === 'cashout') return { kind: outChain(r.net) || r.cross ? 'evm' : r.chain, to: r.to, at: r.at };
   return null;
 }
 
 const short = shortAddress;
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
-export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net'>): string {
+export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net' | 'cross'>): string {
+  if (r.cross) return `Your private account, the amount and the address on ${r.cross.land} are public.`;
   const there = outChain(r.net);
   if (there) return `The amount and the address on ${there.name} are public. Which private account it came from is not.`;
   if (r.kind === 'cashout')
@@ -248,6 +271,9 @@ export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'ba
   return 'Only you and they can see this payment.';
 }
 
+/** The row a kept move has in Activity. */
+export const moveIdOf = (r: Pick<ChainMoveRecord, 'chain' | 'tx'>): string => `acct-${r.chain}-${r.tx}`;
+
 /**
  * The row for Activity. `price`: the token's dollar price now, for a move that
  * had none when it landed. A dollar value nothing gives is not made up: the
@@ -261,11 +287,13 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
   const usd = asset.stable ? whole : r.usd ?? (price !== undefined ? whole * price : null);
   const fee = BigInt(r.fee);
   const there = outChain(r.net);
+  const cross = r.cross;
+  const land = there?.name ?? cross?.land;
   const coin: Coin = asset.symbol === 'USDT' ? 'USDT' : 'USDC';
   return {
-    id: `acct-${r.chain}-${r.tx}`,
+    id: moveIdOf(r),
     kind: r.kind === 'claim' ? 'in' : r.kind === 'link' ? 'out' : r.kind,
-    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${there ? ` on ${there.name}` : ''}` : short(r.to),
+    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${land ? ` on ${land}` : ''}` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),
@@ -274,10 +302,11 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     network: CHAIN_NETWORK[r.chain],
     ...(r.trip ? { trip: r.trip.id } : {}),
     ...(there ? { crossing: { chain: there.name, symbol: asset.symbol, got: r.got, decimals: asset.decimals } } : {}),
+    ...(cross ? { crossing: { chain: cross.land, order: cross.order, address: cross.address, symbol: cross.symbol, got: cross.got, decimals: cross.decimals, ...(cross.end ? { end: cross.end } : {}), ...(cross.tx ? { tx: cross.tx } : {}) } } : {}),
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
       fee: fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
-      got: `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
+      got: cross ? `${cross.end === 'done' ? '' : 'About '}${unitsText(BigInt(cross.got), cross.decimals, true)} ${cross.symbol} on ${cross.land}` : `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
       explorer: r.explorer,
       sees: seenBy(r),
       ...(r.kind === 'link' && r.link && id ? { link: { url: r.link, account: id, paid: r.tx !== r.to, ...(r.used ? { used: r.used } : {}) } } : {}),

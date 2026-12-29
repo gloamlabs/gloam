@@ -38,9 +38,9 @@ const TX_PAGE: Readonly<Record<string, string>> = {
 };
 export const crossingPage = (chain: string, tx: string | undefined): string | null => (tx && TX_PAGE[chain] && /^[0-9A-Za-z]{32,128}$/.test(tx) ? TX_PAGE[chain] + tx : null);
 
-/** What each step of it is called, once it has left the vault. */
-export function crossingSteps(chain: string, to: string, end: CrossingEnd | null): [string, string, string] {
-  if (end === 'refunded') return ['Left your private balance', `Couldn't cross to ${chain}`, 'Back in your Gloam wallet'];
-  if (end === 'failed') return ['Left your private balance', `Couldn't cross to ${chain}`, 'Coming back to your Gloam wallet'];
+/** What each step of it is called, once it has left the private balance. `own`: the network whose private account it left (Solana), where a refund goes back to that account's own address. */
+export function crossingSteps(chain: string, to: string, end: CrossingEnd | null, own?: string): [string, string, string] {
+  if (end === 'refunded') return ['Left your private balance', `Couldn't cross to ${chain}`, own ? `Back at your ${own} address` : 'Back in your Gloam wallet'];
+  if (end === 'failed') return ['Left your private balance', `Couldn't cross to ${chain}`, own ? `Coming back to your ${own} address` : 'Coming back to your Gloam wallet'];
   return ['Left your private balance', `Crossing to ${chain}`, to ? `At ${to}` : `On ${chain}`];
 }

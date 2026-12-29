@@ -25,8 +25,8 @@ export type SendForm = {
   toProblem: string | null;
   /** Whether the address can be paid, as the network answers. Null where that isn't asked. */
   payee: 'reading' | 'closed' | 'failed' | 'ok' | null;
-  /** The price to another network, for a cash out that lands on one. Short: the amount doesn't cover it. */
-  out: { name: string; price: 'reading' | 'off' | 'short' | 'ok' } | null;
+  /** The price to another network, for a cash out that lands on one. Short: the amount doesn't cover it. `why`: what the price service said, when it gave none. `amount`: why this much can't go there. */
+  out: { name: string; price: 'reading' | 'off' | 'short' | 'ok'; why?: string; amount?: string | null } | null;
 };
 
 export type SendGate = {
@@ -53,13 +53,14 @@ function amountProblem(q: SendForm): string | null {
   if (q.relay !== 'reading' && q.value + q.fees > q.balance) {
     return `More than you hold, with Gloam’s ${q.manyFees ? 'fees' : 'fee'} of ${unitsText(q.fees, q.asset.decimals, q.asset.stable)} ${q.asset.symbol}`;
   }
+  if (q.value > 0n && q.out?.amount) return q.out.amount;
   return q.value > 0n && q.out?.price === 'short' ? 'That is less than the transfer fee' : null;
 }
 
 export function sendGate(q: SendForm): SendGate {
   const amount = amountProblem(q);
   const to = q.link || !q.to ? null : (q.toProblem ?? (q.payee === 'closed' ? 'That address has no private account on Starknet yet, so it can’t be paid privately.' : null));
-  const stuck = q.relay === 'off' ? 'Paused for a moment. Try again shortly.' : q.out?.price === 'off' ? `Cashing out to ${q.out.name} is paused for a moment. Try again shortly.` : null;
+  const stuck = q.relay === 'off' ? 'Paused for a moment. Try again shortly.' : q.out?.price === 'off' ? q.out.why ?? `Cashing out to ${q.out.name} is paused for a moment. Try again shortly.` : null;
   const missing = !amount && !q.value ? ('amount' as const) : !q.link && !q.to ? ('to' as const) : null;
   const complete = !amount && !to && !missing;
   const checked = q.relay !== 'reading' && q.out?.price !== 'reading' && q.payee !== 'reading' && q.payee !== 'failed';

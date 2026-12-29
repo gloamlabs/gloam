@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { bridgeStatus, type BridgeStage } from './bridgeIn';
+import { useChains } from './chains/ChainsProvider';
 import type { Crossing, CrossingEnd } from './crossing';
 import { useMoney } from './MoneyProvider';
 
@@ -17,6 +18,8 @@ const standIn: (looks: number) => ReturnType<typeof bridgeStatus> = async (looks
  */
 export function useCrossing(c: Crossing | null | undefined, moveId?: string): { end: CrossingEnd | null; tx?: string } {
   const { crossed, preview } = useMoney();
+  // A private account on its own chain keeps its cash outs itself.
+  const { crossed: crossedThere } = useChains();
   const [seen, setSeen] = useState<{ order: string; end: CrossingEnd; tx?: string } | null>(null);
   const order = c?.order;
   const address = c?.address;
@@ -34,7 +37,10 @@ export function useCrossing(c: Crossing | null | undefined, moveId?: string): { 
         const tx = s.outTx ?? undefined;
         setSeen({ order, end: s.stage as CrossingEnd, ...(tx ? { tx } : {}) });
         // Failed is not the end of it: the money still has to come back.
-        if (moveId && s.stage !== 'failed') void crossed?.(moveId, s.stage as CrossingEnd, tx).catch(() => {});
+        if (moveId && s.stage !== 'failed') {
+          void crossed?.(moveId, s.stage as CrossingEnd, tx).catch(() => {});
+          void crossedThere(moveId, s.stage as CrossingEnd, tx).catch(() => {});
+        }
         if (s.stage !== 'failed') return;
       }
       timer = setTimeout(look, EVERY_MS);

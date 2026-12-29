@@ -18,7 +18,10 @@
  *
  * A Starknet cash out can land on another network too (Base, Ethereum and more,
  * ./money/chains/cashOutTo): one Starknet transaction sends it, and the sheet
- * then says it is on its way until it has arrived there.
+ * then says it is on its way until it has arrived there. So can USDC and USDT
+ * from Solana (./money/chains/solanaOut): the bridge's one-time address is paid
+ * instead of a wallet, on a price asked for once the review is up, and the end
+ * page and the receipt follow that order until it lands or comes back.
  *
  * On Starknet a payment can also go as a claim link: a one-time private account
  * that whoever opens the link moves into their own. The link is written down
@@ -61,7 +64,9 @@ import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { chains as engine } from '@/money/chains';
 import { isChainRequest, readChainRequest } from '@/money/chains/requests';
 import { CrossingCard } from '@/flows/CrossingCard';
-import { landedUnseen, linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
+import { requestCrossChainQuote, type CrossChainDestination, type CrossChainQuote } from '@/money/crossChain';
+import { ORDER_EVERY_MS, askKey, quoteSolanaOut, solanaOutAmountProblem, solanaOutDestinations, solanaOutProblem, type SolanaOutAsk } from '@/money/chains/solanaOut';
+import { landedUnseen, linkPaid, linkUnsent, moveIdOf, type ChainMoveRecord } from '@/money/chains/moves';
 import {
   CASH_OUT_FEE_BPS,
   STELLAR_PRIVATE,
@@ -109,6 +114,8 @@ type Result = {
   link?: string;
   /** Landed on another network: which, what arrives there, and the transaction to follow it by. */
   out?: { chain: string; arrives: bigint; tx: string; sent: bigint; at: number };
+  /** The same from Solana, by the bridge's order for it. */
+  cross?: { quote: CrossChainQuote; tx: string; sent: bigint; at: number };
 };
 type Out = Pick<OutInfo, 'on' | 'burnFee' | 'prices'>;
 /** What the pool said about an address to pay on Starknet, or the vault's network about one on Stellar (`no`: it can't be, and why), and which address that was. */
@@ -134,6 +141,7 @@ const LOOK_EVERY_MS = 3_000;
 /** How often the price to another network is read again while it shows, and how soon after a read that failed. */
 const PRICE_EVERY_MS = 20_000;
 const PRICE_AGAIN_MS = 3_000;
+const WAIT = 'Usually a minute or two. You can close this.';
 /** An address typed by hand is asked about once the typing stops. */
 const TYPED_MS = 350;
 
@@ -164,6 +172,12 @@ function useArrived(tx: string | undefined): boolean {
 }
 
 const short = shortAddress;
+/** A network a cash out can land on, as the sheet needs it: its name, and the coin there, whose own contract is never paid. */
+type Landing = { chainId: number; name: string; usdc: string };
+const landingOf = (d: CrossChainDestination): Landing => ({ chainId: d.chainId, name: d.chain, usdc: d.token.address });
+/** What an order brings, in the coin it lands as (18 decimals on BNB Chain). */
+const arrivesText = (q: CrossChainQuote, which: 'amountRaw' | 'minimumRaw' = 'amountRaw') => `${unitsText(BigInt(q.receive[which]), q.destination.decimals, true)} ${q.destination.symbol}`;
+const crossingOf = (q: CrossChainQuote) => ({ chain: q.destination.chain, order: q.requestId, address: q.depositAddress, symbol: q.destination.symbol, got: q.receive.amountRaw, decimals: q.destination.decimals });
 /** A whole payment link for Stellar: gloam.trade's Pay with its body in the fragment. */
 const STELLAR_REQUEST = /#xlmreq=\w{40,}\s*$/;
 /** When this phone saw a move land (called from the slide's handler, never while drawing). */
@@ -184,9 +198,11 @@ type Props = {
   /** Takes the payment, as filled in so far, to that money. */
   onAccount?: (pot: AccountPot, carry: Carry, from: ChainAsset) => void;
   onVault?: (pot: Pot, carry: Carry, from: ChainAsset) => void;
+  /** Asks for the price to another network from Solana (the development screens hand in a made-up one). */
+  quote?: typeof requestCrossChainQuote;
 };
 
-export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, vaults = [], onAccount, onVault }: Props) {
+export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, vaults = [], onAccount, onVault, quote = requestCrossChainQuote }: Props) {
   const p = usePalette();
   const chains = useChains();
   const { prefs, hidden } = useSession();
@@ -273,12 +289,20 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
       live = false;
     };
   }, [elsewhere]);
-  const dests = elsewhere && out?.on ? OUT_CHAINS.filter((c) => out.prices[c.chainId]) : [];
-  const dest = elsewhere ? outChain(land) : null;
+  // Solana cash out only: the coin and network it lands on (null: Solana).
+  const [landAs, setLandAs] = useState<string | null>(null);
+  const crossings = solana && mode === 'cashout' ? solanaOutDestinations(asset.id) : [];
+  const crossing = crossings.find((d) => d.id === landAs) ?? null;
+  const dests: readonly Landing[] = crossings.length ? crossings.map(landingOf) : elsewhere && out?.on ? OUT_CHAINS.filter((c) => out.prices[c.chainId]) : [];
+  /** Starknet's, which Circle carries. */
+  const burnTo = elsewhere ? outChain(land) : null;
+  const dest: Landing | null = crossing ? landingOf(crossing) : burnTo;
+  /** What it is once it is there: USDT on BNB Chain can come from USDC here. */
+  const landsAs = crossing?.token.symbol ?? asset.symbol;
   const arrived = useArrived(result?.out?.tx);
   // The price moves, so once a network is picked it is read again, and then every so often while it shows.
   const [priced, setPriced] = useState<number | null>(null);
-  const pricing = dest && (step === 'to' || step === 'review') ? dest.chainId : null;
+  const pricing = burnTo && (step === 'to' || step === 'review') ? burnTo.chainId : null;
   useEffect(() => {
     if (pricing === null) return;
     let live = true;
@@ -305,7 +329,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
   const fee = solana ? 0n : (relay?.fee ?? 0n);
   // A Starknet link pays three of Gloam's fees: its open, the payment into it, and the claimer's move. Solana's and Stellar's are free.
   // To another network, the burn there has a fee of its own.
-  const fees = link ? 3n * fee : dest ? fee + (out?.burnFee ?? 0n) : fee;
+  const fees = link ? 3n * fee : burnTo ? fee + (out?.burnFee ?? 0n) : fee;
   const spendable = balance > fees ? balance - fees : 0n;
   const value = parseUnits(typed, asset.decimals);
   const toText = to.trim();
@@ -339,7 +363,11 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
   const addressProblem = !toText
     ? null
     : solana
-      ? solanaAddressProblem(toText, account.address)
+      ? dest
+        ? (outAddressProblem(dest, toText) ?? (outNet ? gloamContractProblem(outNet, toText) : null))
+        : dests.length && looksEvm(toText)
+          ? 'Not a Solana address. Pick its network under Lands on.'
+          : solanaAddressProblem(toText, account.address)
       : stellar
         ? mode === 'send'
           ? stellarPrivateProblem(toText, account.address)
@@ -353,10 +381,45 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
   const payees = usePayees(kind, account.address);
   const known = toText && !addressProblem ? payees.nameOf(toText) : null;
   const alike = toText && !addressProblem ? payees.alike(toText) : null;
-  const price = dest ? out?.prices[dest.chainId] : undefined;
-  const costs = dest && value && price && out ? outCosts(value, price, fee, out.burnFee) : null;
+  const price = burnTo ? out?.prices[burnTo.chainId] : undefined;
+  const costs = burnTo && value && price && out ? outCosts(value, price, fee, out.burnFee) : null;
   const outBps = solana ? CASH_OUT_FEE_BPS : (relay?.outBps ?? null);
   const split = mode !== 'cashout' || !value ? null : solana ? solanaCashOutSplit(value, toText) : stellar && outBps !== null ? stellarCashOutSplit(value, outBps) : null;
+
+  // From Solana to another network: the bridge's price and one-time address, asked for once the review is up
+  // and again while it shows. Each answer is one order, for exactly this amount and address.
+  const outTooMuch = crossing && value ? solanaOutAmountProblem(value) : null;
+  const ask: SolanaOutAsk | null = crossing && split && toText && !addressProblem && !outTooMuch ? { asset: asset.id, out: split.out, dest: crossing, recipient: toText, account: account.address } : null;
+  const askFor = ask ? askKey(ask) : null;
+  const [order, setOrder] = useState<{ for: string; quote: CrossChainQuote | null; why?: string } | null>(null);
+  const asking = step === 'review' ? askFor : null;
+  useEffect(() => {
+    if (!asking || !ask) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const read = () =>
+      quoteSolanaOut(ask, quote).then(
+        (q) => {
+          if (!live) return;
+          setOrder({ for: asking, quote: q });
+          timer = setTimeout(read, ORDER_EVERY_MS);
+        },
+        (e) => {
+          if (!live) return;
+          // One answer lost while a good price shows: that one still holds for a while.
+          setOrder((o) => (o?.for === asking && o.quote && ask && !solanaOutProblem(o.quote, ask) ? o : { for: asking, quote: null, why: e instanceof Error ? e.message : String(e) }));
+          timer = setTimeout(read, ORDER_EVERY_MS);
+        },
+      );
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // The ask is what its key says; a new one with the same key is the same.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking, relayTry]);
+  const ordered = order && order.for === askFor ? order : null;
 
   // Whether they can be paid, asked as soon as the address is in: on Starknet whether they have a private account yet,
   // on Stellar whether it is a whole private address, or a public account that takes USDC and needs no memo.
@@ -403,12 +466,26 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
     to: toText,
     toProblem: addressProblem ?? (them?.state === 'no' ? (them.why ?? 'That address can’t be paid.') : null),
     payee: !asked ? null : !them ? 'reading' : them.state === 'closed' ? 'closed' : them.state === 'failed' ? 'failed' : 'ok',
-    out: dest ? { name: dest.name, price: priced !== dest.chainId ? 'reading' : !price ? 'off' : value && !costs ? 'short' : 'ok' } : null,
+    out: crossing
+      ? { name: crossing.chain, price: !ordered ? 'reading' : ordered.quote ? 'ok' : 'off', why: ordered?.why, amount: outTooMuch }
+      : burnTo
+        ? { name: burnTo.name, price: priced !== burnTo.chainId ? 'reading' : !price ? 'off' : value && !costs ? 'short' : 'ok' }
+        : null,
   });
 
   const send = async () => {
     if (!value || !gate.ready) {
       // Something moved under the slide (a price, the balance): the sheet says what, and the slide goes back.
+      setRound((n) => n + 1);
+      return;
+    }
+    // The order on the review, read again: one that has aged (the app was away) is asked for again, never paid.
+    const paying = ask && ordered?.quote ? { ask, quote: ordered.quote } : null;
+    const aged = crossing ? (paying ? solanaOutProblem(paying.quote, paying.ask) : 'The price for the other network changed. Check it and try again.') : null;
+    if (aged) {
+      setProblem(aged);
+      setOrder(null);
+      setRelayTry((n) => n + 1);
       setRound((n) => n + 1);
       return;
     }
@@ -430,12 +507,14 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
           r = { explorer: got.explorer, pending: got.state !== 'landed' };
           kept = { ...base, tx: got.signature, amount: value.toString(), got: value.toString(), fee: '0', at: landedAt(), explorer: got.explorer, ...(r.pending ? { pending: { blockhash: got.blockhash } } : {}) };
         } else {
-          const got = await chains.act(account.id, () => engine.solana.cashOut(account.id, toText, asset.id, value));
-          r = { explorer: got.explorer, pending: got.state !== 'landed' };
+          const q = paying?.quote;
+          const got = await chains.act(account.id, () => engine.solana.cashOut(account.id, q?.depositAddress ?? toText, asset.id, value));
+          r = { explorer: got.explorer, pending: got.state !== 'landed', ...(q ? { cross: { quote: q, tx: got.signature, sent: value, at: landedAt() } } : {}) };
           // What left the private balance: what reached the address, and the fee if it went out.
           const out = BigInt(got.out);
           const taken = BigInt(got.fee);
           kept = { ...base, tx: got.signature, amount: (out + taken).toString(), got: out.toString(), fee: taken.toString(), at: landedAt(), explorer: got.explorer, ...(r.pending ? { pending: { blockhash: got.blockhash } } : {}) };
+          if (q) kept.cross = { land: q.destination.chain, order: q.requestId, address: q.depositAddress, symbol: q.destination.symbol, got: q.receive.amountRaw, decimals: q.destination.decimals };
         }
       } else if (stellar) {
         const sent = mode === 'send';
@@ -444,12 +523,12 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
         r = { explorer: got.explorer, pending: false };
         // Landed, but which transaction it was isn't known: the vault's own history shows it.
         kept = got.txHash ? { ...base, tx: got.txHash, amount: value.toString(), got: (value - took).toString(), fee: took.toString(), at: landedAt(), explorer: got.explorer } : null;
-      } else if (dest && costs) {
+      } else if (burnTo && costs) {
         const got = await chains.act(account.id, () =>
-          engine.starknet.cashOutTo(account.id, { chainId: dest.chainId, to: toText, amount: value, maxFee: relay?.fee ?? undefined, maxSpent: costs.spent, arrives: costs.arrives }),
+          engine.starknet.cashOutTo(account.id, { chainId: burnTo.chainId, to: toText, amount: value, maxFee: relay?.fee ?? undefined, maxSpent: costs.spent, arrives: costs.arrives }),
         );
-        r = { explorer: got.explorer, pending: false, out: { chain: dest.name, arrives: BigInt(got.arrives), tx: got.txHash, sent: value, at: landedAt() } };
-        kept = { ...base, tx: got.txHash, amount: value.toString(), got: BigInt(got.arrives).toString(), fee: BigInt(got.fee).toString(), at: landedAt(), explorer: got.explorer, net: dest.chainId };
+        r = { explorer: got.explorer, pending: false, out: { chain: burnTo.name, arrives: BigInt(got.arrives), tx: got.txHash, sent: value, at: landedAt() } };
+        kept = { ...base, tx: got.txHash, amount: value.toString(), got: BigInt(got.arrives).toString(), fee: BigInt(got.fee).toString(), at: landedAt(), explorer: got.explorer, net: burnTo.chainId };
       } else {
         const got = await chains.act(account.id, () =>
           mode === 'send'
@@ -474,6 +553,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
       setProblem(message);
       // The price may be what stopped it: the slide waits for the one that holds now.
       setPriced(null);
+      setOrder(null);
       setRound((n) => n + 1);
       // An answer lost after the send: it may still land, so no second slide.
       setStep(/may still go through/i.test(message) ? 'unsure' : 'review');
@@ -603,23 +683,21 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
         />
       );
     }
+    // To another network: the coin as it is there, over a shorter glass, so the steps of the crossing are in sight.
+    const landed = result.cross ? { symbol: result.cross.quote.destination.symbol, logo: crossings.find((d) => d.id === result.cross!.quote.destination.id)?.logo } : result.out ? { symbol: asset.symbol, logo: burnTo ? OUT_LOGO[burnTo.chainId] : undefined } : null;
     return (
       <EndPage
-        front={<CoinOn logo={tokenLogo(asset.symbol)} badge={logo} size={92} on={p.bg} />}
+        front={<CoinOn logo={tokenLogo(landed?.symbol ?? asset.symbol)} badge={landed?.logo ?? logo} size={landed ? 72 : 92} on={p.bg} />}
+        glass={landed ? 200 : undefined}
         big
-        title={hidden ? '••••' : result.out ? money(result.out.arrives) : shown}
+        title={hidden ? '••••' : result.cross ? arrivesText(result.cross.quote) : result.out ? money(result.out.arrives) : shown}
         sub={
           <View style={{ gap: 4 }}>
             <T size={15} tone="soft" announce>
-              {result.out
-                ? `Sent to ${short(toText)} on ${result.out.chain}, after the fees`
+              {result.out || result.cross
+                ? `Sent to ${short(toText)} on ${result.out?.chain ?? result.cross!.quote.destination.chain}, after the fees`
                 : `Sent to ${short(toText)} on ${net}${mode === 'send' ? ', privately' : split && split.fee > 0n ? ', after the fee' : ''}`}
             </T>
-            {result.out && !arrived ? (
-              <T size={13} tone="soft">
-                Usually a minute or two. You can close this.
-              </T>
-            ) : null}
             {result.pending ? (
               <T size={13} tone="soft">
                 {net} hasn’t confirmed it yet. The balance updates when it does.
@@ -638,6 +716,20 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
                   at={result.out.at}
                   sealed={Boolean(hidden)}
                   arrived={arrived}
+                  wait={WAIT}
+                />
+              </View>
+            ) : null}
+            {result.cross ? (
+              <View style={{ marginTop: 18 }}>
+                <CrossingCard
+                  crossing={crossingOf(result.cross.quote)}
+                  from={{ symbol: asset.symbol, network: net, usd: Number(result.cross.sent) / 10 ** asset.decimals }}
+                  to={short(toText)}
+                  at={result.cross.at}
+                  moveId={moveIdOf({ chain: 'solana', tx: result.cross.tx })}
+                  wait={WAIT}
+                  sealed={Boolean(hidden)}
                 />
               </View>
             ) : null}
@@ -653,19 +745,20 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
 
   if (step === 'lands') {
     return (
-      <NetworkPage<number | null>
+      <NetworkPage<string | null>
         title="Lands on"
         ask={'Where should\nit land?'}
         stepKey="lands"
         groups={[
           { label: 'Where it is now', rows: [{ id: null, name: net, logo, coin: asset.symbol }] },
-          { label: 'Brought over for you', rows: dests.map((c) => ({ id: c.chainId, name: c.name, logo: OUT_LOGO[c.chainId]!, coin: asset.symbol })) },
+          { label: 'Brought over for you', rows: crossings.length ? crossings.map((d) => ({ id: d.id, name: d.chain, logo: d.logo, coin: d.token.symbol })) : dests.map((c) => ({ id: String(c.chainId), name: c.name, logo: OUT_LOGO[c.chainId]!, coin: asset.symbol })) },
         ]}
-        value={dest?.chainId ?? null}
+        value={crossing?.id ?? (burnTo ? String(burnTo.chainId) : null)}
         onPick={(id) => {
           // An address for the other kind of network can't stay.
           if (toText && looksEvm(toText) !== (id !== null)) putTo('');
-          setLand(id);
+          if (solana) setLandAs(id);
+          else setLand(id === null ? null : Number(id));
           setProblem(null);
           setStep('to');
         }}
@@ -789,7 +882,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
                     ? solana
                       ? 'Only they see how much'
                       : 'Only they see who paid, and how much'
-                    : starknet
+                    : starknet || crossings.length
                       ? 'To any wallet or exchange'
                       : `To any ${net} wallet`)}
             </T>
@@ -957,10 +1050,10 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
             <Picks>
               <Pick
                 first
-                picture={<CoinOn logo={tokenLogo(asset.symbol)} badge={dest ? OUT_LOGO[dest.chainId] : logo} />}
+                picture={<CoinOn logo={tokenLogo(landsAs)} badge={crossing?.logo ?? (dest ? OUT_LOGO[dest.chainId] : logo)} />}
                 title={dest?.name ?? net}
-                sub={`Lands there as ${asset.symbol}`}
-                spoken={`Lands on ${dest?.name ?? net} as ${asset.symbol}`}
+                sub={`Lands there as ${landsAs}`}
+                spoken={`Lands on ${dest?.name ?? net} as ${landsAs}`}
                 onPress={dests.length ? () => setStep('lands') : undefined}
               />
             </Picks>
@@ -976,6 +1069,9 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
     if (fees > 0n) rows.push(['Leaves your balance', money((value ?? 0n) + fees)]);
   } else if (mode === 'send') {
     rows.push(['Fee', fee > 0n ? money(fee) : 'Free']);
+  } else if (crossing) {
+    if (split) rows.push(['Fee', `${money(split.fee)} (${percent(CASH_OUT_FEE_BPS)})`]);
+    if (ordered?.quote) rows.push(['They get', `About ${arrivesText(ordered.quote)}`]);
   } else if (dest) {
     if (costs) {
       rows.push(['Fees', money(shownFees(costs, asset.decimals))]);
@@ -997,7 +1093,9 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
         : 'Anyone with the link can claim it. Paying it shows the link’s one-time account on chain, never yours.'
     : mode === 'cashout'
       ? solana
-        ? 'Your private account, the address and the amount are public.'
+        ? crossing
+          ? `Your private account, the amount and the address on ${crossing.chain} are public.`
+          : 'Your private account, the address and the amount are public.'
         : 'The amount and address are public. Which private account it came from is not.'
       : solana
         ? 'Both private accounts show on chain. The amount and token do not.'
@@ -1058,6 +1156,7 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
                 // Whichever of the two said no is asked again; the slide waits for both.
                 setRelay(null);
                 setPriced(null);
+                setOrder(null);
                 setRelayTry((n) => n + 1);
               }
             }}
@@ -1097,6 +1196,11 @@ export function ChainSendFlow({ account, mode, onClose, coin, carry, pots: all, 
         {rows.map(([label, v], i) => (
           <Fact key={label} label={label} value={v} first={i === 0 && link} />
         ))}
+        {crossing && ordered?.quote ? (
+          <T size={13} tone="soft" style={{ marginTop: 6 }}>
+            {`At least ${arrivesText(ordered.quote, 'minimumRaw')} arrives. If it can’t land, the ${asset.symbol} comes back to your Solana address, publicly.`}
+          </T>
+        ) : null}
       </View>
     </ReviewPage>
   );

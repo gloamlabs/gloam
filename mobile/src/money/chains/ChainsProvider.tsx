@@ -26,6 +26,7 @@ import { notifyArrived } from '@/notify';
 import { useSession } from '@/session';
 
 import { useMoney } from '../MoneyProvider';
+import type { CrossingEnd } from '../crossing';
 import type { SentTo } from '../payees';
 import { usdPrices } from '../prices';
 import { randomBytes } from '../vault/random';
@@ -37,7 +38,7 @@ import { onPageLost } from './host';
 import { chains } from './index';
 import { BAD_CODE_TEXT, CODE_SECRET_BYTES, fromHex, secretFromBackupCode, seedFromRoot, toHex, type ChainKey } from './keys';
 import { idOf, seedOf, sourcesFrom, type Kept, type Source, type SourceKind } from './sources';
-import { movesKey, movesStorageKey, openMoves, recordMove, recordPayee, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
+import { crossedTo, moveIdOf, movesKey, movesStorageKey, openMoves, recordMove, recordPayee, sealMoves, settled, withMove, type ChainMoveRecord } from './moves';
 import { historyMoves, starknetHex, starknetHistoryMoves, stellarHistoryMoves } from './history';
 import { CLOCK_STORAGE_KEY, parsePoints, slotTime, withPoint, type ClockPoint } from './solanaClock';
 import { solanaSlotNow } from './solanaTip';
@@ -110,6 +111,8 @@ export type Chains = {
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
   /** A change to account `id`'s kept moves (a link paid or used), sealed back. */
   edit: (id: string, f: (list: ChainMoveRecord[]) => ChainMoveRecord[]) => Promise<void>;
+  /** How a cash out from here to another network ended (row `moveId` of Activity), once the bridge said. A row that isn't one of these is left alone. */
+  crossed: (moveId: string, end: CrossingEnd, tx?: string) => Promise<void>;
   /** Stellar: accept a payment that waits, so it is this account's and its sender can't take it back. Goes on if the sheet closes. */
   accept: (id: string, payment: string) => Promise<void>;
   /** The payments being accepted now. */
@@ -118,7 +121,7 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, backs: [], openNew: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, accept: signIn, accepting: [], refresh: () => {} };
+const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, backs: [], openNew: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, crossed: async () => {}, accept: signIn, accepting: [], refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
@@ -454,6 +457,15 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     },
     [change],
   );
+  const crossed = useCallback(
+    async (moveId: string, end: CrossingEnd, tx?: string) => {
+      for (const [id, list] of Object.entries(recordsRef.current)) {
+        const r = list.find((x) => x.cross && !x.cross.end && moveIdOf(x) === moveId);
+        if (r) return change(id, (l) => crossedTo(l, r.tx, end, tx));
+      }
+    },
+    [change],
+  );
   useEffect(() => {
     if (sig) readAll(true);
   }, [sig, rerun, readAll]);
@@ -656,8 +668,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     const unread = [...new Set(sources.filter((s) => !read.has(s.id)).map((s) => s.chain))];
     // With two accounts on a chain, one that was never read is what the total lacks.
     const failed = [...new Set(shown.filter((a) => a.error).map((a) => a.chain))].map((chain) => ({ chain, counted: shown.every((a) => a.chain !== chain || !a.error || Object.keys(a.balances).length > 0) }));
-    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, backs, openNew, addSeeds, act, moves, sent, remember, edit: change, accept, accepting, refresh: () => void readAll(true) };
-  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, backs, openNew, addSeeds, act, remember, change, accept, accepting, readAll]);
+    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, backs, openNew, addSeeds, act, moves, sent, remember, edit: change, crossed, accept, accepting, refresh: () => void readAll(true) };
+  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, backs, openNew, addSeeds, act, remember, change, crossed, accept, accepting, readAll]);
 
   // A payment that came in since the last look: the same quiet heads-up a vault's gets, never how much or from whom.
   const { moves } = value;

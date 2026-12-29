@@ -52,10 +52,10 @@ function Words({ title, big, sub }: Pick<EndProps, 'title' | 'big' | 'sub'>) {
 }
 
 /** The end of something that went through: the glass closed over it, who or what it was in front, and one way out. */
-export function EndPage({ stepKey = 'done', front, landed, title, big, sub, onClose, footer, children }: EndProps & { front?: ReactNode; /** Gives the success tap. Leave it off where the flow already did. */ landed?: boolean }) {
+export function EndPage({ stepKey = 'done', front, glass, landed, title, big, sub, onClose, footer, children }: EndProps & { front?: ReactNode; /** How tall the glass is, where something under it has to be in sight too. */ glass?: number; /** Gives the success tap. Leave it off where the flow already did. */ landed?: boolean }) {
   return (
     <Tray page bare stepKey={stepKey} onClose={onClose} footer={footer ?? <Button label="Done" large onPress={onClose} />}>
-      <DoneGlass landed={landed}>{front}</DoneGlass>
+      <DoneGlass landed={landed} height={glass}>{front}</DoneGlass>
       <Words title={title} big={big} sub={sub} />
       {children}
     </Tray>

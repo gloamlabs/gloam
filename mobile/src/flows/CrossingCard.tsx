@@ -19,7 +19,7 @@ const dollars = (n: number) => `${usd(n).whole}.${usd(n).cents}`;
  * way (Starknet's, which Circle carries). An order from before the app kept
  * them says it was sent on, and no more.
  */
-export function CrossingCard({ crossing, from, to, at, moveId, sealed, arrived }: {
+export function CrossingCard({ crossing, from, to, at, moveId, sealed, arrived, wait }: {
   crossing: Crossing;
   from: { symbol: string; network: string; usd: number };
   /** The address it lands on, shortened. */
@@ -29,6 +29,8 @@ export function CrossingCard({ crossing, from, to, at, moveId, sealed, arrived }
   moveId?: string;
   sealed: boolean;
   arrived?: boolean;
+  /** What to say while it is still crossing. */
+  wait?: string;
 }) {
   const seen = useCrossing(crossing, moveId);
   const [opened] = useState(() => Date.now());
@@ -38,9 +40,12 @@ export function CrossingCard({ crossing, from, to, at, moveId, sealed, arrived }
   const followed = Boolean(crossing.order) || arrived !== undefined;
   const late = !end && followed && opened - at > CROSSING_SURE_MS;
   const back = end === 'refunded' || end === 'failed';
+  const moving = followed && !end && !late;
   const got = crossing.got && crossing.symbol && crossing.decimals !== undefined ? `${end === 'done' ? '' : 'About '}${dollars(Number(crossing.got) / 10 ** crossing.decimals)} ${crossing.symbol}` : null;
   const left = `${dollars(from.usd)} ${from.symbol}`;
-  const steps = crossingSteps(chain, to, back ? end : null);
+  // From a private account on Solana a refund goes to that account's own address, in the open.
+  const own = from.network === 'Solana' ? from.network : undefined;
+  const steps = crossingSteps(chain, to, back ? end : null, own);
   const page = crossingPage(chain, seen.tx);
   const says = end === 'done' ? `arrived on ${chain}` : back ? `didn't cross to ${chain}` : followed ? `crossing to ${chain}` : `sent on to ${chain}`;
   return (
@@ -63,9 +68,19 @@ export function CrossingCard({ crossing, from, to, at, moveId, sealed, arrived }
           <StageList stages={[steps[0], `Sent on to ${chain}`]} at={2} />
         )}
       </View>
+      {moving && wait ? (
+        <T size={13} tone="soft" style={{ marginTop: 6 }}>
+          {wait}
+        </T>
+      ) : null}
       {late ? (
         <T size={13} tone="soft" style={{ marginTop: 6 }}>
-          {`The bridge hasn't said it arrived. Look at the address on ${chain}. If it couldn't cross, it comes back to your Gloam wallet.`}
+          {`The bridge hasn't said it arrived. Look at the address on ${chain}. If it couldn't cross, it comes back to your ${own ? `${own} address` : 'Gloam wallet'}.`}
+        </T>
+      ) : null}
+      {own && end === 'refunded' ? (
+        <T size={13} tone="soft" style={{ marginTop: 6 }}>
+          It isn’t private there. Home shows it once it’s back, so you can add it to your balance again.
         </T>
       ) : null}
       {page && end === 'done' ? <Explorer url={page} /> : null}

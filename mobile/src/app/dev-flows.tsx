@@ -30,6 +30,7 @@ import { WhatShowsTray } from '@/flows/WhatShowsTray';
 import { MoveRow } from '@/components/MoveRow';
 import type { Move } from '@/data/mock';
 import { ChainSendFlow } from '@/flows/ChainSendFlow';
+import { SOLANA_RELAY_ID, type requestCrossChainQuote } from '@/money/crossChain';
 import { ClaimFlow } from '@/flows/ClaimFlow';
 import { ReceiveFlow } from '@/flows/ReceiveFlow';
 import { LiveSendFlow } from '@/flows/LiveSendFlow';
@@ -321,6 +322,19 @@ function fakeChainsEngine() {
     }
   };
 }
+
+/** A price to another network from Solana, made up: three cents less arrives. */
+const quoteStandIn: typeof requestCrossChainQuote = async (q) => {
+  await wait(900);
+  const d = crossChainDestination(q.destination)!;
+  const arrives = (cents: bigint) => ((q.amount - cents * 10_000n) * 10n ** BigInt(d.token.decimals - 6)).toString();
+  const at = Date.now();
+  return {
+    requestId: `0x${'a1'.repeat(32)}`, depositAddress: 'GaHzNbQFLBGTPjKUQfxHjKeVH8fRgQrxF5UEnHfULxY5', sourceChainId: SOLANA_RELAY_ID, sourceChain: 'Solana', asset: q.asset, sourceSymbol: 'USDC', amountIn: q.amount.toString(), sendUsd: null,
+    destination: { id: d.id, chainId: d.chainId, chain: d.chain, symbol: d.token.symbol, logo: '', decimals: d.token.decimals }, recipient: q.recipient, refundTo: q.refundTo,
+    receive: { amount: '', minimum: '', amountRaw: arrives(3n), minimumRaw: arrives(13n) }, feeUsd: 0.03, timeSec: 12, deadline: Math.floor(at / 1000) + 86_400, at,
+  };
+};
 
 const ANY_SEND: Open[] = ['send-any', 'cashout-any', 'send-chain'];
 const CHAIN_FLOWS: Open[] = ['sol-send', 'sol-cashout', 'stark-send', 'stark-cashout', 'xlm-send', 'xlm-cashout'];
@@ -754,7 +768,7 @@ export default function DevFlows() {
       {chainFlow ? (
         <ChainsPreview value={{ act: (_id, run) => run(), remember: async () => {}, edit: async () => {}, sent: SENT }}>
           <PeoplePreview list={SAVED}>
-            <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : chainFlow.startsWith('xlm') ? HELD_XLM : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} />
+            <ChainSendFlow key={chainFlow} account={chainFlow.startsWith('sol') ? HELD_SOL : chainFlow.startsWith('xlm') ? HELD_XLM : HELD_STARK} mode={chainFlow.endsWith('send') ? 'send' : 'cashout'} onClose={close} quote={quoteStandIn} />
           </PeoplePreview>
         </ChainsPreview>
       ) : null}
