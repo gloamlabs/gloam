@@ -22,53 +22,46 @@ export type DocNavGroup = { section: string; items: DocNavItem[] };
 
 export const DOCS_NAV: DocNavGroup[] = [
   {
-    section: "Start here",
+    section: "Start",
     items: [
       { href: "/docs", label: "Overview" },
-      { href: "/docs/quickstart", label: "Quickstart" },
-      // only while people see the testnets (lib/showTestnets); the page stays at its address
-      ...(SHOW_TESTNETS ? [{ href: "/docs/testnet", label: "Practice on testnet" }] : []),
-      { href: "/docs/product", label: "What ships when" },
-    ],
-  },
-  {
-    section: "Build on Gloam",
-    items: [
-      { href: "/docs/sdk", label: "SDK" },
-      { href: "/docs/sdk/reference", label: "API reference" },
-      { href: "/docs/sdk/disclosure", label: "Selective disclosure" },
-      { href: "/docs/agents", label: "Agents" },
-      { href: "/docs/agents/commitments", label: "Commerce with commitments" },
-      { href: "/docs/virtuals", label: "Virtuals agents" },
-      { href: "/docs/integrate", label: "Agent kits and marketplaces" },
-      { href: "/docs/partners", label: "Partner API" },
-    ],
-  },
-  {
-    section: "How it works",
-    items: [
-      { href: "/docs/payroll", label: "Private payroll" },
-      { href: "/docs/private-pay", label: "Private pay" },
-      { href: "/docs/private-swaps", label: "Private swaps" },
-      { href: "/docs/bridge", label: "Deposit from another chain" },
-      ...(FRESH_WALLET_ENABLED ? [{ href: "/docs/fresh-wallet", label: "Fund a fresh wallet for Borro" }] : []),
-      { href: "/docs/encryption", label: "How shield works" },
-      { href: "/docs/privacy-model", label: "What stays private" },
-      { href: "/docs/threat-model", label: "Threat model" },
-      { href: "/docs/compare", label: "How Gloam compares" },
-      { href: "/docs/proofs", label: "Proofs" },
       { href: "/docs/chain", label: "Networks" },
       // only while Starknet is on (lib/starknetPrivacy/config); the page answers 404 otherwise
       ...(STARKNET_ENABLED ? [{ href: "/docs/starknet", label: "Starknet" }] : []),
       // the same for Stellar (lib/stellarLive)
       ...(STELLAR_LIVE ? [{ href: "/docs/stellar", label: "Stellar" }] : []),
-      { href: "/docs/data", label: "Prices & oracles" },
+      // only while people see the testnets (lib/showTestnets); the page stays at its address
+      ...(SHOW_TESTNETS ? [{ href: "/docs/testnet", label: "Practice on testnet" }] : []),
     ],
   },
   {
-    section: "Deeper",
+    section: "Use",
     items: [
-      { href: "/docs/production", label: "Production gate" },
+      { href: "/docs/private-pay", label: "Private payments" },
+      { href: "/docs/payroll", label: "Private payroll" },
+      { href: "/docs/private-swaps", label: "Private swaps" },
+      { href: "/docs/bridge", label: "Money in and out" },
+      { href: "/docs/proofs", label: "Proofs" },
+      ...(FRESH_WALLET_ENABLED ? [{ href: "/docs/fresh-wallet", label: "Fund a fresh wallet for Borro" }] : []),
+    ],
+  },
+  {
+    section: "Build",
+    items: [
+      { href: "/docs/quickstart", label: "Quickstart" },
+      { href: "/docs/sdk", label: "SDK" },
+      { href: "/docs/sdk/reference", label: "API reference" },
+      { href: "/docs/agents", label: "AI agents" },
+      { href: "/docs/integrate", label: "Agent kits and x402" },
+      { href: "/docs/partners", label: "Partner API" },
+    ],
+  },
+  {
+    section: "Trust",
+    items: [
+      { href: "/docs/privacy-model", label: "What stays private" },
+      { href: "/docs/threat-model", label: "Security and trust" },
+      { href: "/docs/compare", label: "How Gloam compares" },
       { href: "/whitepaper", label: "Whitepaper" },
       { href: "/whitepaper/private-yield", label: "Private yield" },
     ],
@@ -83,31 +76,14 @@ export const FLAT_DOCS_NAV: FlatDocNavItem[] = DOCS_NAV.flatMap((g) =>
 
 const ALL_HREFS = FLAT_DOCS_NAV.map((i) => i.href);
 
-/** Section tabs under the top bar. `match` lists the pages each tab owns. */
+/** Section tabs under the top bar: one per sidebar group, opening its first page. */
 export type DocsTab = { label: string; href: string; match: string[] };
 
-export const DOCS_TABS: DocsTab[] = [
-  {
-    label: "Overview",
-    href: "/docs",
-    match: ["/docs", "/docs/testnet", "/docs/product", "/docs/production"],
-  },
-  { label: "Payroll", href: "/docs/payroll", match: ["/docs/payroll"] },
-  { label: "Payments", href: "/docs/private-pay", match: ["/docs/private-pay", "/docs/private-swaps", "/docs/bridge", ...(FRESH_WALLET_ENABLED ? ["/docs/fresh-wallet"] : [])] },
-  {
-    label: "Privacy",
-    href: "/docs/privacy-model",
-    match: ["/docs/privacy-model", "/docs/threat-model", "/docs/compare", "/docs/encryption", "/docs/proofs"],
-  },
-  { label: "Networks", href: "/docs/chain", match: ["/docs/chain", "/docs/data", ...(STARKNET_ENABLED ? ["/docs/starknet"] : [])] },
-  {
-    label: "SDK",
-    href: "/docs/sdk",
-    match: ["/docs/sdk", "/docs/sdk/reference", "/docs/sdk/disclosure", "/docs/quickstart", "/docs/partners"],
-  },
-  { label: "Agents", href: "/docs/agents", match: ["/docs/agents", "/docs/agents/commitments", "/docs/virtuals", "/docs/integrate"] },
-  { label: "Whitepaper", href: "/whitepaper", match: ["/whitepaper", "/whitepaper/private-yield"] },
-];
+export const DOCS_TABS: DocsTab[] = DOCS_NAV.map((g) => ({
+  label: g.section,
+  href: g.items[0].href,
+  match: g.items.map((i) => i.href),
+}));
 
 export function isDocActive(pathname: string, href: string) {
   if (pathname === href) return true;

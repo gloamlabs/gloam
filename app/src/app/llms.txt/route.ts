@@ -19,24 +19,23 @@ const SITE = "https://www.gloam.trade";
 
 const DOCS: [path: string, title: string, about: string][] = [
   ["/docs/quickstart", "Quickstart", "shield a first private balance with @gloamtrade/sdk: install, prove, deposit, cash out"],
-  ["/docs/agents", "Build a private agent", "give an AI agent a private balance through the SDK or the MCP server, under spending policy"],
-  ["/docs/integrate", "Add Gloam to an agent kit or marketplace", "a drop-in tool pack, and private payments for sellers on x402 marketplaces"],
-  ["/docs/agents/commitments", "Private commerce with commitments", "agents pay each other privately and every payment stays checkable against a posted merkle root"],
+  ["/docs/agents", "AI agents", "give an AI agent a private balance through the MCP server or the SDK, with spending limits"],
+  ["/docs/integrate", "Agent kits and x402", "a tool pack for agent kits, private payments for x402 sellers, the Virtuals (GAME and ACP) plugin, and payment receipts for a posted merkle root"],
   ["/docs/sdk", "SDK", "@gloamtrade/sdk: networks, intents (plan and exec), proofs, guardrails"],
-  ["/docs/sdk/reference", "SDK API reference", "every export of @gloamtrade/sdk"],
-  ["/docs/partners", "Partner program and API", "the v1 REST API with an API key, partner codes, attributed volume"],
+  ["/docs/sdk/reference", "SDK API reference", "the functions of @gloamtrade/sdk by job"],
+  ["/docs/partners", "Partner API", "the v1 REST API with an API key, partner codes, attributed volume"],
+  ["/docs/private-pay", "Private payments", "pay a person or a wallet, ask to be paid, and claim links"],
   ["/docs/payroll", "Private payroll", "pay a team from a list; nobody sees who got what"],
   ["/docs/private-swaps", "Private swaps", "swap inside the vault without showing who swapped"],
-  ["/docs/bridge", "Deposit from another chain", "pay in from Solana, Bitcoin, Tron or EVM chains through Relay"],
+  ["/docs/bridge", "Money in and out across chains", "pay in from Solana, Bitcoin, Tron or EVM chains through Relay, and cash out to another chain"],
   ["/docs/proofs", "Proofs", "prove a balance, a payment or a payroll total to one chosen person"],
-  ["/docs/privacy-model", "What stays private", "what an explorer still shows, what stays hidden, the anonymity set"],
-  ["/docs/threat-model", "Threat model", "who Gloam defends against and the known gaps"],
-  ["/docs/chain", "Networks", "chains, vault addresses, deploy blocks and verified source"],
+  ["/docs/privacy-model", "What stays private", "how a private balance works, what an explorer still shows and what stays hidden"],
+  ["/docs/threat-model", "Security and trust", "what has been reviewed, who can do what, and the known gaps"],
+  ["/docs/chain", "Networks", "chains, vault addresses, deploy blocks, assets, limits and fees"],
   // only while Starknet is on (lib/starknetPrivacy/config): the page answers 404 otherwise
   ...(STARKNET_ENABLED ? ([["/docs/starknet", "Starknet", "Gloam on Starknet's privacy pool: what is public and hidden, the auditor key, fees, the SDK and MCP tools"]] as [string, string, string][]) : []),
   // only while Stellar mainnet is on (lib/stellarLive), the same way
   ...(STELLAR_LIVE ? ([["/docs/stellar", "Stellar", "Gloam's own vault on Stellar: private USDC payments, payroll in one transaction, what is public and hidden, fees, contracts, the SDK and MCP tools"]] as [string, string, string][]) : []),
-  ["/docs/virtuals", "Virtuals agents", "private balances and payments for Virtuals (GAME and ACP) agents"],
 ];
 
 /** Gloam on Solana, only while it is on: its own line, since a payment there hides less than in the vault. */
