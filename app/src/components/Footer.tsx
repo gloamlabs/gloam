@@ -111,7 +111,7 @@ export function Footer() {
                 <span className="text-[19px] font-medium tracking-[-0.015em]">Gloam</span>
               </div>
               <p className="mt-10 max-w-[14ch] text-balance text-[40px] font-light leading-[1.05] tracking-[-0.03em] text-foreground sm:text-[56px]">
-                Private money on public chains.
+                Private finance on public chains.
               </p>
             </div>
             <div className="lg:pb-2">

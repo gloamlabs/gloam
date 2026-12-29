@@ -154,7 +154,7 @@ export default function AgentsPage() {
             <FlowField />
             <div className="relative z-10 max-w-[760px]">
               <p className="text-[15px] text-mute">Gloam for agents</p>
-              <h1 className="t-display-xl mt-4">Private money for AI agents</h1>
+              <h1 className="t-display-xl mt-4">Private finance for AI agents</h1>
               <p className="mt-6 max-w-[48ch] text-[18px] leading-[1.55] text-soft">
                 For people who run agents, and the platforms they run on,
                 starting on Robinhood Chain. Fund an agent, let it pay and get

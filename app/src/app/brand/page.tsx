@@ -75,7 +75,7 @@ const SIGNAL: Swatch[] = [
 ];
 
 const SCALE = [
-  { name: "Display XL", spec: "Light 300, 88 / 1.02, -2.8%", cls: "text-[clamp(36px,4.4vw,56px)] font-light leading-[1.02] tracking-[-0.028em]", sample: "Private money" },
+  { name: "Display XL", spec: "Light 300, 88 / 1.02, -2.8%", cls: "text-[clamp(36px,4.4vw,56px)] font-light leading-[1.02] tracking-[-0.028em]", sample: "Private finance" },
   { name: "Display L", spec: "Light 300, 58 / 1.06, -2.2%", cls: "text-[clamp(28px,3vw,40px)] font-light leading-[1.06] tracking-[-0.022em]", sample: "Run payroll in one upload" },
   { name: "Display M", spec: "Light 300, 40 / 1.1, -1.8%", cls: "text-[clamp(24px,2.4vw,30px)] font-light leading-[1.1] tracking-[-0.018em]", sample: "Your private balance" },
   { name: "Title", spec: "Regular 400, 20 / 1.3", cls: "text-[20px] leading-[1.3] tracking-[-0.01em]", sample: "October payroll, 5 people" },
@@ -161,7 +161,7 @@ const DOWNLOAD_GROUPS: { title: string; items: { label: string; meta?: string; f
       { label: "LinkedIn banner", meta: "1584 × 396", files: pair(`${S}/gloam-linkedin-banner`) },
       { label: "Post template", meta: "Editable SVG", files: posts("gloam-post-template", "svg") },
       { label: "Private payroll is live", meta: "Example post", files: posts("gloam-post-payroll-live") },
-      { label: "Private money on public chains", meta: "Example post", files: posts("gloam-post-private-money") },
+      { label: "Private finance on public chains", meta: "Example post", files: posts("gloam-post-private-finance") },
     ],
   },
   {
@@ -703,11 +703,11 @@ export default function BrandPage() {
 
                 <div className="mt-16 grid gap-3 md:grid-cols-2">
                   <AssetFigure
-                    title="X header, field"
+                    title="X header, glass"
                     meta="1500 × 500"
                     light={`${S}/gloam-x-header-light.png`}
                     dark={`${S}/gloam-x-header-dark.png`}
-                    alt="Gloam X header: the field with the line Private money on public chains"
+                    alt="Gloam X header: ribbed glass with the line Private finance on public chains"
                     width={1500}
                     height={500}
                     sizes="(max-width: 768px) 100vw, 610px"
@@ -742,13 +742,13 @@ export default function BrandPage() {
                   <AssetFigure
                     title="Positioning"
                     meta="1200 × 675"
-                    light={`${S}/gloam-post-private-money-1200x675-light.png`}
-                    dark={`${S}/gloam-post-private-money-1200x675-dark.png`}
-                    alt="Post reading Private money on public chains, with a private balance card on the field"
+                    light={`${S}/gloam-post-private-finance-1200x675-light.png`}
+                    dark={`${S}/gloam-post-private-finance-1200x675-dark.png`}
+                    alt="Post reading Private finance on public chains, with a private balance card on the field"
                     width={1200}
                     height={675}
                     sizes="(max-width: 768px) 100vw, 610px"
-                    files={pair(`${S}/gloam-post-private-money-1200x675`)}
+                    files={pair(`${S}/gloam-post-private-finance-1200x675`)}
                     className="bg-panel"
                   />
                 </div>
@@ -768,13 +768,13 @@ export default function BrandPage() {
                   <AssetFigure
                     title="Positioning, tall"
                     meta="1080 × 1350"
-                    light={`${S}/gloam-post-private-money-1080x1350-light.png`}
-                    dark={`${S}/gloam-post-private-money-1080x1350-dark.png`}
-                    alt="Tall post reading Private money on public chains"
+                    light={`${S}/gloam-post-private-finance-1080x1350-light.png`}
+                    dark={`${S}/gloam-post-private-finance-1080x1350-dark.png`}
+                    alt="Tall post reading Private finance on public chains"
                     width={1080}
                     height={1350}
                     sizes="(max-width: 640px) 100vw, 400px"
-                    files={pair(`${S}/gloam-post-private-money-1080x1350`)}
+                    files={pair(`${S}/gloam-post-private-finance-1080x1350`)}
                     className="bg-panel"
                   />
                   <AssetFigure
@@ -810,7 +810,7 @@ export default function BrandPage() {
                       <ThemedImage
                         light={`${S}/gloam-linkedin-banner-light.png`}
                         dark={`${S}/gloam-linkedin-banner-dark.png`}
-                        alt="Gloam LinkedIn banner: the field with the line Private money on public chains"
+                        alt="Gloam LinkedIn banner: ribbed glass with the line Private finance on public chains"
                         width={1584}
                         height={396}
                         sizes="(max-width: 1024px) 100vw, 640px"
@@ -842,7 +842,7 @@ export default function BrandPage() {
                       <img src="/opengraph-image" alt="The gloam.trade link card" width={1200} height={630} className="block h-auto w-full" loading="lazy" />
                       <div className="border-t border-line px-4 py-3">
                         <p className="text-[13px] text-mute">gloam.trade</p>
-                        <p className="text-[14px]">Gloam · Private money on public chains</p>
+                        <p className="text-[14px]">Gloam · Private finance on public chains</p>
                       </div>
                     </div>
                   </figure>
@@ -875,7 +875,7 @@ export default function BrandPage() {
               meta="1920 × 1080"
               light={`${P}/gloam-deck-cover-light.png`}
               dark={`${P}/gloam-deck-cover-dark.png`}
-              alt="Deck cover: the field with the title Private money on public chains"
+              alt="Deck cover: the field with the title Private finance on public chains"
               width={1920}
               height={1080}
               sizes="(max-width: 1240px) 100vw, 1240px"
@@ -1003,7 +1003,7 @@ export default function BrandPage() {
                 <div className="grid flex-1 place-items-center border-b border-line p-3 sm:p-4">
                   <Image
                     src={`${KIT}/email/gloam-email-signature-preview.png`}
-                    alt="Gloam email signature: the mark, a hairline, name, role, the line Private money on public chains, and links"
+                    alt="Gloam email signature: the mark, a hairline, name, role, the line Private finance on public chains, and links"
                     width={1440}
                     height={536}
                     sizes="(max-width: 1024px) 100vw, 500px"

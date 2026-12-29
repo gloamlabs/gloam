@@ -2,7 +2,7 @@
 
 **Thesis: Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is public. Gloam makes them private, and lets the payer prove exactly what someone needs to see.**
 
-Tagline: private by default, provable on demand. Hero line: private money on public chains.
+Tagline: private by default, provable on demand. Hero line: private finance on public chains.
 
 - Lead with stablecoin payments, payroll and agent payments, on six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, BNB Chain since 19 November 2026, with the testnets next to them (Elysium and BNB Chain have no Gloam testnet yet).
 - Why the tech fits: a payment has one owner, so the owner proves it on their own device with zero-knowledge proofs and nobody else holds a key. Committee systems (Zama FHE, Arcium MPC) and operator systems (Tempo Zones) suit shared secrets, not single-owner payments.

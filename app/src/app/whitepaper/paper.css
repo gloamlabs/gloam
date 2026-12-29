@@ -1,0 +1,580 @@
+/* The whitepaper: a 700px reading column on screen, a letter-sized paper in
+   print. Markup in components/whitepaper/paper. Theme tokens only. */
+
+.pp-print {
+  display: none;
+}
+.pp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.25rem 4rem;
+  padding-block: 1.75rem 0;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.pp-meta dt {
+  color: var(--foreground);
+}
+.pp-meta dd {
+  color: var(--mute);
+}
+.pp-frame {
+  margin-top: 6rem;
+  padding-top: 4.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.pp {
+  font-size: 17.5px;
+  line-height: 1.72;
+  color: var(--soft);
+}
+.pp-sec {
+  scroll-margin-top: 6.5rem;
+}
+.pp-sec + .pp-sec {
+  margin-top: 7.5rem;
+}
+.pp-n {
+  font-size: 13px;
+  color: var(--sealed);
+}
+.pp h2 {
+  margin-top: 0.9rem;
+  font-size: clamp(2.1rem, 1.5rem + 1.9vw, 3.05rem);
+  font-weight: 300;
+  line-height: 1.06;
+  letter-spacing: -0.028em;
+  color: var(--foreground);
+  text-wrap: balance;
+}
+.pp h2 a {
+  color: inherit;
+  text-decoration: none;
+}
+.pp-lede {
+  margin-top: 1.6rem;
+  font-size: clamp(1.25rem, 1.1rem + 0.5vw, 1.42rem);
+  line-height: 1.45;
+  letter-spacing: -0.012em;
+  color: var(--foreground);
+  text-wrap: pretty;
+}
+.pp-sec > p:not(.pp-n, .pp-lede, .pp-pull, .pp-eq) {
+  margin-top: 1.35rem;
+  text-wrap: pretty;
+}
+.pp-lede + p {
+  margin-top: 2.1rem !important;
+}
+.pp h3 {
+  margin-top: 3rem;
+  font-size: 1.2rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.008em;
+  color: var(--foreground);
+}
+.pp h3 + p {
+  margin-top: 0.7rem !important;
+}
+.pp em {
+  font-style: italic;
+  color: var(--foreground);
+}
+.pp b {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.pp-sec a:not(h2 a) {
+  color: var(--foreground);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: var(--line-strong);
+}
+.pp-sec a:not(h2 a):hover {
+  text-decoration-color: var(--foreground);
+}
+.pp-pull {
+  margin-block: 2.6rem;
+  max-width: 20ch;
+  font-size: clamp(1.7rem, 1.35rem + 1.1vw, 2.2rem);
+  font-weight: 300;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  color: var(--foreground);
+  text-wrap: balance;
+}
+.pp-sec > ul,
+.pp-formal ol {
+  margin-top: 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+.pp-sec > ul > li {
+  position: relative;
+  padding-left: 1.4rem;
+}
+.pp-sec > ul > li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.86em;
+  width: 0.6rem;
+  height: 1px;
+  background: var(--mute);
+}
+
+/* Definitions, propositions, proofs */
+.pp-formal {
+  margin-top: 2.25rem;
+  padding: 1.2rem 0 0;
+  border-top: 1px solid var(--foreground);
+  scroll-margin-top: 6.5rem;
+}
+.pp-formal-head {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.pp-formal-head span {
+  margin-right: 0.7rem;
+  font-weight: 400;
+  color: var(--sealed);
+}
+.pp-formal-body > p {
+  margin-top: 0.5rem;
+  text-wrap: pretty;
+}
+.pp-formal ol {
+  margin-top: 0.8rem;
+  padding-left: 1.4rem;
+  list-style: decimal;
+}
+.pp-formal ol li::marker {
+  color: var(--mute);
+}
+.pp-proof {
+  margin-top: 1.1rem;
+  padding-bottom: 0.4rem;
+  font-size: 0.95em;
+}
+.pp-formal + p {
+  margin-top: 2.1rem !important;
+}
+.pp-v,
+.pp-eq {
+  color: var(--foreground);
+}
+.pp-v {
+  white-space: nowrap;
+}
+.pp sub,
+.pp sup {
+  font-size: 0.7em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+.pp sub {
+  bottom: -0.26em;
+}
+.pp sup {
+  top: -0.44em;
+}
+.pp-eq {
+  margin-block: 1.1rem !important;
+  padding-left: 1.6rem;
+  border-left: 1px solid var(--line-strong);
+  font-size: 1.06em;
+}
+.pp-cite {
+  white-space: nowrap;
+  font-size: 0.86em;
+  color: var(--mute);
+}
+.pp-cite a:not(h2 a) {
+  color: var(--mute);
+  text-decoration: none;
+}
+.pp-cite a:hover {
+  color: var(--foreground);
+}
+
+/* Tables */
+.pp-table {
+  margin-top: 1.9rem;
+}
+.pp-table table {
+  width: 100%;
+  min-width: 600px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.pp-table th,
+.pp-table td {
+  padding: 0.85rem 1.2rem 0.85rem 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.pp-table tr > :last-child {
+  padding-right: 0;
+}
+.pp-table thead th {
+  padding-top: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--mute);
+  border-bottom-color: var(--foreground);
+}
+.pp-table tbody th {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.pp-table td {
+  font-variant-numeric: tabular-nums;
+}
+.pp-stand {
+  color: var(--mute);
+}
+.pp-stand.is-on {
+  color: var(--sealed);
+  font-weight: 500;
+}
+
+/* Figures */
+.pp-fig {
+  margin-top: 2.6rem;
+  margin-bottom: 2.4rem;
+}
+.pp-fig-art {
+  overflow-x: auto;
+  padding-block: 1.6rem;
+  border-block: 1px solid var(--line);
+}
+.pp-fig-art svg {
+  display: block;
+  width: 100%;
+  min-width: 620px;
+  height: auto;
+}
+.pp-fig figcaption {
+  margin-top: 0.9rem;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+
+.pp-steps {
+  margin-top: 1.9rem;
+  border-top: 1px solid var(--foreground);
+  counter-reset: step;
+}
+.pp-steps li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: 0.1rem 0;
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.pp-steps li::before {
+  content: counter(step);
+  grid-row: span 2;
+  color: var(--sealed);
+}
+.pp-code {
+  margin-top: 1.2rem;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 1.1rem 1.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--foreground);
+}
+.pp-code code {
+  font: inherit;
+  letter-spacing: 0;
+}
+.pp-refs {
+  margin-top: 2.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+.pp-refs li {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  scroll-margin-top: 6.5rem;
+}
+.pp-refs li > span {
+  color: var(--mute);
+}
+.pp-refs a:not(h2 a) {
+  color: var(--soft);
+}
+
+/* ---------- The PDF ---------- */
+@page {
+  size: 8.5in 11.333in;
+  margin: 1.05in 0.95in 0.85in;
+  @top-left {
+    content: "Gloam";
+    font: 500 10pt Aeonik, sans-serif;
+    color: #0b0c0e;
+    padding-top: 0.12in;
+  }
+  @top-right {
+    font: 400 8pt Aeonik, sans-serif;
+    color: #5f636a;
+    padding-top: 0.12in;
+  }
+  @bottom-left {
+    content: "Private finance on public chains / Version 1.0";
+    font: 400 8pt Aeonik, sans-serif;
+    color: #5f636a;
+  }
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font: 400 8pt Aeonik, sans-serif;
+    color: #5f636a;
+  }
+}
+@page cover {
+  margin: 0;
+  @top-left {
+    content: none;
+  }
+  @bottom-left {
+    content: none;
+  }
+  @bottom-right {
+    content: none;
+  }
+}
+@media print {
+  /* the cover's page has no margins, and the first page sets the document's width: say it here */
+  html:has(.pp-page),
+  html:has(.pp-page) body {
+    width: 6.6in;
+    min-width: 0;
+  }
+  .pp-page {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+    min-height: 0;
+  }
+  /* the site's own chrome: the announcement, the cookie card, the skip link */
+  body:has(.pp-page) > :not(.pp-page, :has(.pp-page)),
+  :has(> .pp-page) > :not(.pp-page),
+  .pp-screen,
+  .pp-frame > nav {
+    display: none !important;
+  }
+  .pp-print {
+    display: block;
+  }
+  .pp-page main {
+    max-width: none;
+    padding: 0;
+  }
+  .pp-cover {
+    page: cover;
+    position: relative;
+    width: 8.5in;
+    height: 11.32in;
+    padding: 0.9in 0.95in !important;
+    break-after: page;
+    overflow: hidden;
+  }
+  .pp-page .pp-cover-mark {
+    display: flex;
+    align-items: center;
+    gap: 0.1in;
+    font-size: 15pt;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .pp-cover-kind {
+    margin-top: 1.05in;
+    font-size: 10.5pt;
+  }
+  .pp-cover h1 {
+    margin-top: 0.14in;
+    max-width: 6.4in;
+    font-size: 47pt;
+  }
+  .pp-cover-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 5in;
+    height: 3.55in !important;
+    margin: 0;
+    border-radius: 0;
+  }
+  .pp-cover-line {
+    position: absolute;
+    left: 0.95in;
+    top: 8.95in;
+    margin: 0;
+    max-width: 5.1in;
+    font-size: 13pt;
+    line-height: 1.45;
+  }
+  .pp-meta {
+    position: absolute;
+    left: 0.95in;
+    right: 0.95in;
+    bottom: 0.7in;
+    justify-content: space-between;
+    padding-top: 0.16in;
+    border-top: 1px solid var(--foreground);
+    font-size: 9pt;
+  }
+  .pp-meta div + div {
+    text-align: right;
+  }
+  .pp-frame {
+    display: block !important;
+    width: 6.6in;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .pp {
+    max-width: none;
+    font-size: 10pt;
+    line-height: 1.52;
+  }
+  .pp-sec,
+  .pp-sec + .pp-sec {
+    margin-top: 0;
+    break-before: page;
+  }
+  .pp-sec > .pp-n {
+    display: none;
+  }
+  .pp h2 {
+    margin-top: 0.12in;
+    font-size: 29pt;
+  }
+  .pp-lede {
+    margin-top: 0.16in;
+    max-width: 5.9in;
+    font-size: 13.5pt;
+    line-height: 1.4;
+    color: var(--mute);
+  }
+  .pp-sec > p:not(.pp-n, .pp-lede, .pp-pull, .pp-eq) {
+    margin-top: 0.11in;
+  }
+  .pp-lede + p {
+    margin-top: 0.22in !important;
+  }
+  .pp h3 {
+    margin-top: 0.27in;
+    font-size: 11.5pt;
+    break-after: avoid;
+  }
+  .pp-pull {
+    margin-block: 0.2in;
+    font-size: 18pt;
+  }
+  .pp-formal {
+    margin-top: 0.2in;
+    padding-top: 0.12in;
+    break-inside: avoid;
+  }
+  .pp-formal {
+    break-after: avoid;
+  }
+  .pp-proof,
+  .pp-table,
+  .pp-fig,
+  .pp-steps li,
+  .pp-code,
+  .pp-table tr,
+  .pp-refs li,
+  .pp-sec > ul > li {
+    break-inside: avoid;
+  }
+  .pp p {
+    orphans: 3;
+    widows: 3;
+  }
+  .pp-proof {
+    margin-top: 0.09in;
+  }
+  .pp-formal + p {
+    margin-top: 0.2in !important;
+  }
+  .pp-sec > ul {
+    margin-top: 0.12in;
+    gap: 0.07in;
+  }
+  .pp-table {
+    margin-top: 0.17in;
+    overflow: visible !important;
+  }
+  .pp-table table {
+    min-width: 0;
+    font-size: 8.9pt;
+    line-height: 1.42;
+  }
+  .pp-table th,
+  .pp-table td {
+    padding: 0.066in 0.14in 0.066in 0;
+  }
+  .pp-table thead th {
+    font-size: 8pt;
+  }
+  .pp-fig {
+    margin-block: 0.18in 0.16in;
+  }
+  .pp-fig-art {
+    overflow: visible;
+    padding-block: 0.13in;
+  }
+  .pp-fig-art svg {
+    min-width: 0;
+    max-height: 2.35in;
+  }
+  .pp-fig figcaption {
+    margin-top: 0.08in;
+    font-size: 8.6pt;
+  }
+  .pp-steps {
+    margin-top: 0.2in;
+  }
+  .pp-steps li {
+    padding-block: 0.09in;
+  }
+  .pp-code {
+    margin-top: 0.12in;
+    font-size: 8pt;
+    padding: 0.13in 0.16in;
+    white-space: pre-wrap;
+  }
+  .pp-refs {
+    margin-top: 0.2in;
+    gap: 0.055in;
+    font-size: 8.8pt;
+    line-height: 1.4;
+  }
+  .pp-refs li {
+    grid-template-columns: 0.34in minmax(0, 1fr);
+  }
+  .pp-sec a:not(h2 a) {
+    text-decoration-color: var(--line);
+  }
+}

@@ -2,7 +2,7 @@
 
 # Gloam
 
-### Private money on public chains. Private stablecoin payments for people, teams and AI agents: private by default, provable on demand.
+### Private finance on public chains. Private stablecoin payments for people, teams and AI agents: private by default, provable on demand.
 
 [gloam.trade](https://gloam.trade) · [App](https://gloam.trade/app) · [Verify a proof](https://gloam.trade/verify) · [Research report and deck](https://gloam.trade/pitch) · [How Gloam compares](https://gloam.trade/docs/compare) · [Docs](https://gloam.trade/docs) · [Whitepaper](https://gloam.trade/whitepaper) · [@gloamfi](https://x.com/gloamfi)
 
@@ -10,7 +10,7 @@
 
 </div>
 
-![Gloam: private money on public chains](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-home.jpg)
+![Gloam: private finance on public chains](https://raw.githubusercontent.com/gloamlabs/gloam/main/app/public/media/readme-home.jpg)
 
 ---
 
