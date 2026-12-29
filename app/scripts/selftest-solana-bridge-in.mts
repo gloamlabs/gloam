@@ -676,6 +676,10 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     "a price's stand-in address is well formed for each kind of chain Relay is asked about"
   );
   ok(
+    !/^0x0{36}/i.test(PREVIEW_STAND_IN.evm) && PREVIEW_STAND_IN.tvm !== "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+    "and never a burn address: Relay refuses a refund to one, so no price would show"
+  );
+  ok(
     !validRefundAddress("evm", "0x0000000000000000000000000000000000000000") && validRefundAddress("evm", "0x0000000000000000000000000000000000000001"),
     "the zero address is never a refund address (a refund there would be gone); any other one is"
   );

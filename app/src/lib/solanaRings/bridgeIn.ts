@@ -317,11 +317,13 @@ export function bridgeButton(s: {
  * Who a price-only quote is asked for when the person hasn't said yet (no
  * wallet connected, no refund address typed): Relay needs a well-formed
  * address of the source chain's kind. A preview never gets a deposit address
- * or anything to sign, so nothing can be sent to or from these.
+ * or anything to sign, so nothing can be sent to or from these. Never a burn
+ * address: Relay refuses those as a refund address (INVALID_ADDRESS, seen on
+ * 2026-12-29 for 0x...dEaD and Tron's zero address), and then no price shows.
  */
 export const PREVIEW_STAND_IN: Record<BridgeChainKind, string> = {
-  evm: "0x000000000000000000000000000000000000dEaD",
-  tvm: "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+  evm: "0x1111111111111111111111111111111111111111",
+  tvm: "TBXSw8fM4jpQkGc6zZjsVABFpVN7UvXPdV",
   bvm: "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
   svm: "11111111111111111111111111111111",
 };
