@@ -58,11 +58,11 @@ export default function DocsStarknetPage() {
       </p>
       <ul>
         <li>
-          <strong>Network</strong>, {STARKNET_DOCS_NAME}
+          <strong>Network:</strong> {STARKNET_DOCS_NAME}
         </li>
         {cfg.pool && (
           <li>
-            <strong>Pool</strong>, <code>{cfg.pool}</code>
+            <strong>Pool:</strong> <code>{cfg.pool}</code>
             {cfg.network === "mainnet" ? ", Starknet's canonical privacy pool" : ""}
           </li>
         )}
@@ -72,7 +72,7 @@ export default function DocsStarknetPage() {
           </li>
         )}
         <li>
-          <strong>Who runs the pool</strong>, Starknet. Its owner can change
+          <strong>Who runs the pool:</strong> Starknet. Its owner can change
           its code without a delay. Gloam&apos;s relay sends to it only while
           its code is the version Gloam checked, and pauses Starknet otherwise.
         </li>

@@ -14,7 +14,7 @@ export default function DocsQuickstartPage() {
   return (
     <DocsLayout
       title="Quickstart"
-      lede="Go from an empty project to a private balance and back out in about ten minutes. For developers. Every step runs as written, with real proofs checked on chain."
+      lede="Go from an empty project to a private balance and back out in about ten minutes. For developers, on mainnet or on testnet, with real proofs checked on chain."
       quickLinks={[
         { href: "/docs/sdk", label: "SDK guide" },
         { href: "/docs/sdk/reference", label: "API reference" },

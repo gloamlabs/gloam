@@ -809,7 +809,7 @@ const result = await checkPaymentReceipt(record, {
 }); // result.ok, result.network, result.testnet, result.checks
 ```
 
-Testnet records are never `ok` by default. Test value is free, and Base Sepolia and Ethereum Sepolia share the mainnet vault address and keys, so a testnet receipt can look like a real payment. The `vault` check fails for a testnet chain unless you pass `allowTestnet: true` (for your own tests only); `result.network` and `result.testnet` name the record's chain either way.
+Testnet records are never `ok` by default. Test value is free, Base Sepolia's original vault has the same address as the original mainnet ones, and both Sepolia testnets use the mainnet keys, so a testnet receipt can look like a real payment. The `vault` check fails for a testnet chain unless you pass `allowTestnet: true` (for your own tests only); `result.network` and `result.testnet` name the record's chain either way.
 
 The leaf, so a Solidity contract or any other language can recompute it:
 

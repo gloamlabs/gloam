@@ -489,13 +489,13 @@ export default function DocsNetworksPage() {
                 </li>
               ))}
             <li>
-              <strong>What shows</strong>, adding money shows your wallet, the
+              <strong>What shows:</strong> adding money shows your wallet, the
               token and the amount. A private payment shows the two private
               accounts it moves between, not the token or the amount. A cash
               out shows the address it goes to, the token and the amount.
             </li>
             <li>
-              <strong>Who makes the proof</strong>, Helius&apos;s prover, in an
+              <strong>Who makes the proof:</strong> Helius&apos;s prover, in an
               attested enclave that sees the payment&apos;s details. On the EVM
               networks, proofs are made on your device.
             </li>
@@ -505,7 +505,7 @@ export default function DocsNetworksPage() {
             </li>
             {SOLANA_CLAIM_LINKS_ENABLED && (
               <li>
-                <strong>Claim links</strong>, each a one-time private account whose
+                <strong>Claim links:</strong> each a one-time private account whose
                 key rides in the link. Paying it and claiming it both show on Solana
                 like any private payment: the accounts, not the token or the
                 amount. Until someone claims it, you can take it back under Sent
@@ -513,20 +513,20 @@ export default function DocsNetworksPage() {
               </li>
             )}
             <li>
-              <strong>Payment requests</strong>, a link that fills in Pay with
+              <strong>Payment requests:</strong> a link that fills in Pay with
               your private address, the token and the amount. Nothing about it
               goes on chain.
             </li>
             <li>
-              <strong>Fees</strong>, Gloam&apos;s relay pays the Solana network
+              <strong>Fees:</strong> Gloam&apos;s relay pays the Solana network
               fees, so a private account never needs SOL of its own.
             </li>
             <li>
-              <strong>Not on Solana</strong>, proof of funds or payment,
+              <strong>Not on Solana:</strong> proof of funds or payment,
               {SOLANA_CLAIM_LINKS_ENABLED ? " and private swaps." : " private swaps and claim links."}
             </li>
             <li>
-              <strong>In the app</strong>, <AppLink href="/app/solana">/app/solana</AppLink>
+              <strong>In the app:</strong> <AppLink href="/app/solana">/app/solana</AppLink>
             </li>
           </ul>
         </>
@@ -607,19 +607,19 @@ function StellarSection({ vault }: { vault: string }) {
       </p>
       <ul>
         <li>
-          <strong>Vault</strong>, <code>{vault}</code>
+          <strong>Vault:</strong> <code>{vault}</code>
         </li>
         <li>
-          <strong>USDC</strong>, <code>{stellarAsset("USDC")?.address}</code>
+          <strong>USDC:</strong> <code>{stellarAsset("USDC")?.address}</code>
         </li>
         <li>
-          <strong>Fees</strong>, private payments and payroll are free. A cash out costs {CASH_OUT_FEE_PERCENT}.
+          <strong>Fees:</strong> private payments and payroll are free. A cash out costs {CASH_OUT_FEE_PERCENT}.
         </li>
         <li>
-          <strong>Payroll</strong>, up to {STELLAR_TEAM_MAX} people in one transaction, all paid or none.
+          <strong>Payroll:</strong> up to {STELLAR_TEAM_MAX} people in one transaction, all paid or none.
         </li>
         <li>
-          <strong>More</strong>, <Link href="/docs/stellar">Stellar in full</Link>
+          <strong>More:</strong> <Link href="/docs/stellar">Stellar in full</Link>
         </li>
       </ul>
     </>
@@ -641,7 +641,7 @@ function StarknetSection() {
       <ul>
         {cfg.pool && (
           <li>
-            <strong>Pool</strong>, <code>{cfg.pool}</code> (chain id <code>{cfg.chainId}</code>)
+            <strong>Pool:</strong> <code>{cfg.pool}</code> (chain id <code>{cfg.chainId}</code>)
           </li>
         )}
         {token && (
@@ -650,19 +650,19 @@ function StarknetSection() {
           </li>
         )}
         <li>
-          <strong>Fees</strong>, Gloam&apos;s relay pays Starknet&apos;s fees. On
+          <strong>Fees:</strong> Gloam&apos;s relay pays Starknet&apos;s fees. On
           mainnet each add, payment and cash out pays Gloam&apos;s relay fee of
           0.25 USDC inside its proof.
         </li>
         <li>
-          <strong>Payment requests</strong>, a link that fills in Pay with your
+          <strong>Payment requests:</strong> a link that fills in Pay with your
           private account and the amount. Nothing about it goes on chain.
         </li>
         <li>
-          <strong>Not on Starknet</strong>, proof of funds or payment, and private swaps.
+          <strong>Not on Starknet:</strong> proof of funds or payment, and private swaps.
         </li>
         <li>
-          <strong>More</strong>, <Link href="/docs/starknet">{STARKNET_DOCS_NAME} in full</Link>
+          <strong>More:</strong> <Link href="/docs/starknet">{STARKNET_DOCS_NAME} in full</Link>
         </li>
       </ul>
     </>

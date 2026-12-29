@@ -198,7 +198,7 @@ export default function DocsThreatModelPage() {
       {PQ_MAINNET ? (
         <>
           <p>
-            {MAINNET_PROOFS_SENTENCE} They need no trusted setup. We moved because the Ethereum
+            {MAINNET_PROOFS_SENTENCE} We moved because the Ethereum
             Foundation said on 6 December 2026 that BN254, the curve under the older Groth16
             proofs, should be treated as insecure. A note made before the move stays in its old
             vault until its owner moves it, and only its owner can.
