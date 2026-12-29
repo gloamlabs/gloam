@@ -904,7 +904,7 @@ function claimerTab(w: World, dest: string, modes: Mode[]) {
   ok(facts.includes("A Solana payment request is a link that fills in Pay"), "Glim: requests work either way");
   const chain = src("src/app/docs/chain/page.tsx");
   ok(/SOLANA_CLAIM_LINKS_ENABLED \? " and private swaps\." : " private swaps and claim links\."/.test(chain), "the docs list claim links under Not on Solana while the flag is off");
-  ok(/\{SOLANA_CLAIM_LINKS_ENABLED && \(\s*<li>\s*<strong>Claim links<\/strong>/.test(chain), "and describe them only while it is on");
+  ok(/\{SOLANA_CLAIM_LINKS_ENABLED && \(\s*<li>\s*<strong>Claim links:<\/strong>/.test(chain), "and describe them only while it is on");
   const pay = SOLANA_VAULT_ACTIONS.find((a) => a.id === "pay")!.line;
   ok(LINKS_ON ? pay.includes("claim link") : !pay.includes("claim link"), `the Vault's Pay line ${LINKS_ON ? "names" : "doesn't name"} claim links`);
 }

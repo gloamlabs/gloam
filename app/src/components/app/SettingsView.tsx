@@ -899,8 +899,8 @@ export function SettingsView() {
           >
             {integrityBusy ? "Checking…" : "Verify proof files"}
           </button>
-          <a href="/docs/production" className="btn btn-quiet btn-sm h-10 text-mute">
-            Going live
+          <a href="/docs/threat-model" className="btn btn-quiet btn-sm h-10 text-mute">
+            Security and trust
           </a>
           <button
             type="button"

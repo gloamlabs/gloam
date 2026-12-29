@@ -1,7 +1,7 @@
 import { docsCard } from "@/lib/docsCard";
 import { SendArt } from "@/lib/docsCardArt";
 
-const title = "Private pay on Robinhood Chain";
+const title = "Private payments";
 const subtitle = "A normal send, with who and how much hidden.";
 
 export const alt = `Gloam docs: ${title}. ${subtitle}`;
