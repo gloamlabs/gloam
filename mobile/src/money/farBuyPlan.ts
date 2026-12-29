@@ -15,12 +15,12 @@ import { LEAST_SOL_PUT_BACK } from './chains/solanaPublic';
 import { cashOutNet } from './crossChain';
 import { clientFor, depositProblem, depositTokens, planDeposit, readFeeCheck, readForDeposit, vaultAbi, type DepositEngine, type DepositPlan } from './deposit';
 import { PRICE_ROOM_PERCENT, STARKNET_LANDS, aboutLands, bridgeable, buysAcross, byCircle, landsNext, openAt, priceHolds, sellsAcross, type FarBuy, type FarDeps, type FarStop } from './farBuy';
-import { notConfirmed } from './landing';
+import { findLanded, notConfirmed } from './landing';
 import { logClient } from './logReads';
 import { usdPrices } from './prices';
 import type { SwapStop } from './prover/types';
 import { planCashOut, poolOf, readFeeBps, SpendRefused, type CashOutPlan, type SpendEngine } from './spend';
-import { planSwap, quoteSwapOf, SwapEnded, type SwapPlan, type SwapQuoteView, type SwapResult } from './swap';
+import { planSwap, quoteSwapOf, SwapEnded, swapRecord, type SwapPlan, type SwapQuoteView, type SwapResult } from './swap';
 import type { NoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 
@@ -444,7 +444,7 @@ export type SolanaPort = {
   /** How much of a listed token sits at an address, in the open. */
   at: (address: string, asset: string) => Promise<bigint>;
   /** Makes what the trip left at that account's own address (./farBuy openAt) private. */
-  putBack: (r: FarBuy) => Promise<void>;
+  putBack: (r: FarBuy) => Promise<void | 'none'>;
 };
 
 /** What the trip needs of Circle's side of a Starknet cash out. */
@@ -488,6 +488,9 @@ async function deliveredWith(net: MoneyNetwork, r: FarBuy): Promise<string | nul
   return null;
 }
 
+/** What the trade is written down with: what left another network for it. */
+const tripOf = (r: FarBuy) => ({ id: r.id, chainId: r.from.chainId, asset: r.from.asset, wei: r.from.amount });
+
 /** How much more the bridge may cost by the time the money goes on from its stop than the review said, in percent of it. */
 const BRIDGE_ROOM_PERCENT = 2;
 
@@ -516,6 +519,24 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
     if (!note) throw new SpendRefused("This phone doesn't have that money's record yet. Pull down on Home to read it again.");
     return note;
   };
+  /** The trade written down as every other is, for one that was seen only after the app had closed or stopped waiting. */
+  const recorded = async (r: FarBuy, spent: PhoneNote, got: PhoneNote) => {
+    const store = port().store();
+    const all = (await store.list()) as (PhoneNote & { swapped?: { trip?: { id: string } } })[];
+    if (all.some((n) => n.swapped?.trip?.id === r.id)) return;
+    const { net, cash, coin } = home(r);
+    // Its own transaction, picked out of the vault's logs since the deposit it spent. The deposit's own is never shown for it.
+    const find = async (): Promise<string | null> => {
+      if (!got.sweptFrom) return null;
+      const c = clientFor(net);
+      const from = spent.txHash ? await c.getTransactionReceipt({ hash: spent.txHash as Hex }).then((x) => x.blockNumber, () => null) : null;
+      const it = await findLanded(c, net, { nullifier: got.sweptFrom.nullifier, notes: [got.commitment] }, from, { looks: 3 });
+      return it && it !== 'elsewhere' ? it.hash : null;
+    };
+    const hash = got.txHash ?? (await find());
+    if (!hash) return;
+    await store.add([swapRecord({ net, from: cash, to: coin, amountWei: BigInt(r.landed ?? r.agreed.paid), trip: tripOf(r) }, { amountWei: got.amountWei, refunded: false }, hash as Hex)]);
+  };
   /** The vault has it; the list its proof is made over can be a few seconds behind. */
   const listed = async (net: MoneyNetwork, note: PhoneNote) => {
     const { engine } = port();
@@ -540,7 +561,7 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
       return there !== null && it.asset === 'sol' && there < LEAST_SOL_PUT_BACK ? 0n : there;
     },
     putBack: async (r) => {
-      if (openAt(r)) await solana().putBack(r);
+      if (openAt(r)) return solana().putBack(r);
     },
     paid: async (r, tx) => {
       if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return null;
@@ -601,7 +622,9 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
       const note = { ...(await deposit(r)), sweepPending: false };
       await listed(net, note);
       const plan = await planSwap({ notes: [note], net, from: cash, to: coin, amountWei: amount, quote: quote as SwapQuoteView, owner: account, engine });
-      const done = await port().swap({ ...plan, trip: { id: r.id, chainId: r.from.chainId, asset: r.from.asset, wei: r.from.amount } });
+      const done = await port().swap({ ...plan, trip: tripOf(r) });
+      // It went through, and the vault doesn't show yet which way: that is asked until it does.
+      if (done.unseen) throw new Error("The network hasn't shown it yet. It may still go through.");
       return { got: done.amountOutWei, refunded: done.refunded };
     },
     bought: async (r) => {
@@ -611,7 +634,10 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
       if (!(await spentOnChain(net, [note])).has(note.id)) return { state: made.length ? 'unknown' : 'open' };
       for (const n of made) {
         if (!(await seen(net, n.commitment))) continue;
-        if (n.id.startsWith('sw-')) return { state: 'bought', got: BigInt(n.amountWei) };
+        if (n.id.startsWith('sw-')) {
+          await recorded(r, note, n).catch(() => undefined);
+          return { state: 'bought', got: BigInt(n.amountWei) };
+        }
         if (n.id.startsWith('swr-')) return { state: 'refunded' };
       }
       return { state: 'unknown' };

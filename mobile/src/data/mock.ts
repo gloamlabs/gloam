@@ -51,6 +51,8 @@ export type Move = {
   gave?: { symbol: string; amount: string; /** The network it left, when that is another one. */ network?: string; /** How much of it, as a number. */ units?: number };
   /** How much of the coin came in or went out, as a number, where a coin's own past is told from it (money/portfolio). */
   units?: number;
+  /** More of the same coin that went private with it and isn't part of the buy. */
+  beside?: number;
   /** A coin sold from, or bought into, another network by moving it across (money/history foldTrips): in the open, unlike a private swap. */
   across?: true;
   /** A step of a buy on another network (money/farBuy): the buy's own row stands for it while that is on its way, and once it is done. */

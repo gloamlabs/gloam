@@ -49,7 +49,7 @@ import { useFarBuys } from '@/money/FarBuyProvider';
 import { networkNamed } from '@/data/networks';
 import { moneyNetwork, type MoneyToken } from '@/money/config';
 import { notConfirmed } from '@/money/landing';
-import { useMoney } from '@/money/MoneyProvider';
+import { UNREAD, useMoney } from '@/money/MoneyProvider';
 import type { SwapStop } from '@/money/prover/types';
 import { feePercent, type Pot } from '@/money/spend';
 import { SwapEnded, type SwapPlan, type SwapQuoteView, type SwapResult } from '@/money/swap';
@@ -131,6 +131,8 @@ const ENOUGH_HERE = 10;
 export type Trade = { side: 'buy' | 'sell'; coin: string; name: string; on: string[] };
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** One way to pay, whatever its place in the list. */
+const keyOfFrom = (x: From) => `${x.pot.net.chainId}:${x.pot.token.address.toLowerCase()}`;
 const isCash = (x: Spend, t: MoneyToken) => x.net.stables.some((s) => same(s.address, t.address));
 /** "Base", "Base or Tempo", "Base, Tempo or BNB Chain". */
 const orList = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`);
@@ -155,7 +157,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const [vaults, setVaults] = useState<From[] | null>(null);
   const [readError, setReadError] = useState(false);
   /** The one picked, or the one offered first until then. */
-  const [picked, setAt] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [toAt, setToAt] = useState(0);
   const [typed, setTyped] = useState('0');
   /** The last quote's answer, for the inputs it was asked with. */
@@ -220,7 +222,9 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   // First offered: Home's network, else the first with enough to be worth it, else the first there is.
   const home = froms?.findIndex((x) => x.pot.net.name === startNetwork && !(trade && (x.land || lastResort(x.pot.net.chainId)))) ?? -1;
   const enough = trade ? (froms?.findIndex((x) => Number(formatUnits(x.pot.largestWei, x.pot.token.decimals)) >= ENOUGH_HERE) ?? -1) : -1;
-  const at = picked ?? (home >= 0 ? home : Math.max(0, enough));
+  // By what it is, never by its place: more join the list as they are read.
+  const chosen = picked === null ? -1 : (froms?.findIndex((x) => keyOfFrom(x) === picked) ?? -1);
+  const at = chosen >= 0 ? chosen : (home >= 0 ? home : Math.max(0, enough));
   const waiting = froms?.length === 0 && (trade?.side === 'buy' || Boolean(trade && sellsAcross('Solana', trade.coin))) && known > accounts.length && status === 'reading';
   const from = froms?.[at] ?? null;
   const pot = from?.pot ?? null;
@@ -267,11 +271,18 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   }, [key, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (step !== 'checking' || !pot || !to || !quote || !planSwap) return;
+    if (step !== 'checking') return;
+    if (!pot || !to || !quote || !planSwap || (land && trade && !planFar)) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setStep('amount');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     let live = true;
     if (land && trade) {
-      if (!planFar) return;
-      planFar(trip()).then(
+      planFar!(trip()).then(
         (made) => {
           if (!live) return;
           setFarPlan(made);
@@ -308,15 +319,23 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
 
   useEffect(() => {
     if (step !== 'swapping') return;
+    if (land ? !farPlan || !startFar || !planFar : !plan || !swap) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setFails((n) => n + 1);
+        setStep('review');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     let live = true;
     if (land) {
-      if (!farPlan || !startFar || !planFar) return;
       (async () => {
-        const now = await freshSale(farPlan, () => planFar(trip()));
+        const now = await freshSale(farPlan!, () => planFar!(trip()));
         if (!live) return null;
         setFarPlan(now.plan);
         if (now.moved) throw new Error('The price moved while you were looking. This is what you’d get now.');
-        return startFar(now.plan);
+        return startFar!(now.plan);
       })().then(
         (id) => live && id && setFar(id),
         (e) => {
@@ -330,10 +349,14 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         live = false;
       };
     }
-    if (!plan || !swap) return;
-    swap(plan).then(
+    swap!(plan!).then(
       (r) => {
         if (!live) return;
+        // It went through, and the vault doesn't show yet whether as the swap or as its refund.
+        if (r.unseen) {
+          setProblem('The network took it, and your balance doesn’t show yet how it went. It will in a moment.');
+          return setStep('unsure');
+        }
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         setResult(r);
         setStep('done');
@@ -422,7 +445,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
               chosen={i === at}
               onPress={() => {
                 if (i !== at) {
-                  setAt(i);
+                  setPicked(keyOfFrom(x));
                   setToAt(0);
                 }
                 setStep('amount');
@@ -486,7 +509,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         ready={ready}
         onNext={() => {
           setProblem(null);
-          setAt(at);
+          setPicked(from ? keyOfFrom(from) : null);
           setStep('checking');
         }}>
         <Picks>

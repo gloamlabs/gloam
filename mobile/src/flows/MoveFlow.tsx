@@ -84,9 +84,16 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
   const total = groups?.reduce((n, g) => n + g.notes.length, 0) ?? 0;
 
   useEffect(() => {
-    if (step !== 'moving' || !groups || !moveToNew || started.current) return;
+    if (step !== 'moving' || !groups || started.current) return;
+    if (!moveToNew) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setDenied((d) => d + 1);
+        setStep('review');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     started.current = true;
-    setItems([]);
     moveToNew(groups, (item, i) =>
       setItems((now) => {
         const next = [...now];
@@ -166,6 +173,7 @@ export function MoveFlow({ onClose }: { onClose: () => void }) {
                   return;
                 }
                 started.current = false;
+                setItems([]);
                 setStep('moving');
               }}
             />

@@ -204,6 +204,11 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
   blind.w.wallet = 49_700_000n;
   blind.w.clock += 60 * 60_000;
   assert.ok('wait' in (await nextFarStep(at, blind.deps)), 'sent again with the vault unread');
+  // Neither in the vault nor in the wallet: it was used some other way, and isn't waited for for good.
+  const used = await world({ has: async () => false }).run(at);
+  assert.equal(used.end.state, 'unsure');
+  assert.match((used.end as { why: string }).why, /isn't in your Gloam wallet any more/);
+  assert.deepEqual(parseFarBuys(JSON.stringify([used.r]), WALLET).length, 1);
   ok('a deposit is made again only once the vault says it never came and the money is still there');
 }
 {
@@ -299,17 +304,36 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
 
   // The app closed, or lost the answer, after it went: nothing there means it is private again.
   const late = world({ ...refunded, atHome: async () => 0n });
-  assert.equal((await late.run({ ...sol, stage: 'returning', back: true })).end.state, 'home');
+  assert.equal((await late.run({ ...sol, stage: 'returning', back: true, handed: true })).end.state, 'home');
   assert.deepEqual(late.w.log, []);
+  // Seen there and never handed over: nothing there now is a network behind, or the person's own doing. Never said to be private.
+  const seen = await late.run({ ...sol, stage: 'returning', back: true });
+  assert.equal(seen.end.state, 'unsure');
+  assert.match((seen.end as { why: string }).why, /isn't at your own address now/);
+  assert.deepEqual(late.w.log, []);
+  // One node shows it, the next is a moment behind, and asking to make it private finds nothing at first.
+  const reads = [49_750_000n, 0n, 0n, 49_750_000n, 0n, 49_750_000n];
+  let gave = 0;
+  const lag = world({ ...refunded, atHome: async () => reads.shift() ?? 0n, putBack: async () => (++gave === 1 ? 'none' : void lag.w.log.push('put back')) });
+  const lagged = await lag.run(sol);
+  assert.equal(lagged.end.state, 'home');
+  assert.deepEqual([lag.w.log, gave], [['put back'], 2], 'called private before it was');
+  assert.ok(lag.w.kept.some((r) => r.back && !r.handed), 'still said to be handed over after nothing was');
+  // It keeps finding nothing while the address shows it: said to be there, and in the open.
+  let asks = 0;
+  const never = await world({ ...refunded, atHome: async () => 49_750_000n, putBack: async () => (asks++, 'none' as const) }).run(sol);
+  assert.equal(never.end.state, 'address');
+  assert.ok(asks >= 4 && !never.r.handed);
   let left = 49_750_000n;
   const lost = world({ ...refunded, atHome: async () => left, putBack: async () => { lost.w.log.push('put back'); left = 0n; throw named('MaybeSent', 'no answer'); } });
   assert.equal((await lost.run(sol)).end.state, 'home');
   assert.deepEqual(lost.w.log, ['put back']);
 
-  // Not there yet is never called private.
+  // Not there yet is never called private. Looked for again and still not there, it stops being kept.
   const slow = await world({ ...refunded, atHome: async () => 0n }).run(sol);
   assert.equal(slow.end.state, 'address');
   assert.match((slow.end as { why: string }).why, /isn't there yet/);
+  assert.equal((await world({ ...refunded, atHome: async () => 0n }).run({ ...slow.r, looked: true })).end.state, 'unsure');
   let tried = 0;
   const no = await world({ ...refunded, atHome: async () => 49_750_000n, putBack: async () => { tried++; throw new Error('The relay is paused.'); } }).run(sol);
   assert.equal(no.end.state, 'address');
@@ -718,9 +742,9 @@ const by: FarBuy = { ...stark, to: base.to, stop: { chainId: 8453, network: 'Bas
       assert.deepEqual(back, JSON.parse(JSON.stringify(k)));
       // Closed there: it carries on, and what is private already is only counted.
       const later = sol();
-      if (k.stage === 'landed') later.s.there = k.back ? 0n : 333_800_000n;
+      if (k.stage === 'landed') later.s.there = k.handed ? 0n : 333_800_000n;
       assert.deepEqual((await later.run(back!)).end, { state: 'bought', got: 333_800_000n });
-      assert.equal(later.w.log.length, k.back ? 0 : 1);
+      assert.equal(later.w.log.length, k.handed ? 0 : 1);
     }
     ok('SOL is bought by landing in the account and being made private, from wherever the app was closed');
   }
@@ -740,6 +764,10 @@ const by: FarBuy = { ...stark, to: base.to, stop: { chainId: 8453, network: 'Bas
     ok('SOL that was waiting there already is never taken for what was bought');
   }
   {
+    // Shown there once, and then by nobody, without it being handed over: not said to be bought.
+    const reads = [333_800_000n];
+    const gone = await sol(0n, 0n, { order: async () => ({ stage: 'done', outTx: '5'.repeat(88) }), atHome: async () => reads.shift() ?? 0n, putBack: async () => 'none' }).run(buy);
+    assert.equal(gone.end.state, 'unsure');
     // The answer to making it private is lost, and it went.
     const lost = sol(333_800_000n, 0n, { putBack: async () => { lost.w.log.push('private'); lost.s.there = 0n; throw named('MaybeSent', 'no answer'); } });
     assert.equal((await lost.run(buy)).end.state, 'bought');
@@ -810,6 +838,10 @@ const by: FarBuy = { ...stark, to: base.to, stop: { chainId: 8453, network: 'Bas
     assert.ok(crowded([buy], other) && !crowded([buy], buy) && !crowded([{ ...buy, end: { state: 'unsure', why: '' } }], other) && !crowded([{ ...buy, into: { ...buy.into!, id: 'solana:bb' } }], other) && !crowded([base], other));
     assert.ok(crowded([{ ...sale0, from: { ...sale0.from, solana: { id: 'solana:aa', address: HOME } } }], other), 'a sale’s refund could land there too');
     assert.ok(!crowded([sale0], { ...sale0, id: other.id }), 'two sales were kept apart');
+    // Circle's deliveries to one wallet can't be told apart until one has landed.
+    const second = { ...stark0, id: other.id };
+    assert.equal(crowded([stark0], second)?.id, stark0.id);
+    assert.ok(!crowded([{ ...stark0, stage: 'landed' }], second) && !crowded([base], second), 'kept apart for nothing');
     ok('a damaged one is left out, and two are never bought into one account at once');
   }
   {
@@ -893,6 +925,13 @@ const by: FarBuy = { ...stark, to: base.to, stop: { chainId: 8453, network: 'Bas
     assert.equal(track[0]!.units, 0.3338);
     const { cost } = costOf('SOL', { symbol: 'SOL', usd: 20.36, units: 0.3338 }, 61, track, trades);
     assert.ok(cost && Math.abs(cost.paid - 20) < 1e-9 && Math.abs(cost.gain - 0.3618) < 1e-6 && cost.other === 0, JSON.stringify(cost));
+    // 0.1 SOL was waiting at the address and went private with it: held too, and not part of what 20 dollars bought.
+    const plus = recordMove({ ...rec, amount: '433800000' }, 61);
+    const beside = costOf('SOL', { symbol: 'SOL', usd: 26.46, units: 0.4338 }, 61, coinTrack([plus]), trades).cost;
+    assert.ok(beside && Math.abs(beside.paid - 20) < 1e-9 && Math.abs(beside.units - 0.3338) < 1e-9 && Math.abs(beside.other - 0.1) < 1e-9, JSON.stringify(beside));
+    assert.equal(plus.units, 0.3338);
+    assert.match(recordMove(rec, 61).account!.fee!, /^0\.5%, plus the bridge’s$/);
+    assert.match(recordMove({ ...rec, paid: { ...rec.paid, network: 'Starknet' } }, 61).account!.fee!, /both crossings/);
     // Not confirmed yet, or never made private: what did happen is told as it is.
     assert.deepEqual(foldTrips([...out, recordMove({ ...rec, pending: { blockhash: 'x' } })], new Set()).map((m) => m.kind).sort(), ['add', 'cashout']);
     assert.deepEqual(tradedAcross(foldTrips(out, new Set())), []);

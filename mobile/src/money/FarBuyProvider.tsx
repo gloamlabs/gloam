@@ -48,7 +48,7 @@ const solanaPort = (chains: Chains): SolanaPort => ({
   putBack: async (r) => {
     const { id, address, asset } = openAt(r)!;
     const got = await chains.act(id, () => engine.solana.putBack(id, asset));
-    if (got.state === 'none') return;
+    if (got.state === 'none') return 'none';
     // A coin bought here: what it was paid with is known only now, and kept with the add.
     if (r.into && asset === r.to.asset)
       await chains
@@ -139,7 +139,8 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
   const go = useCallback(
     (r: FarBuy) => {
       const who = now.current.owner;
-      if (!who || r.end || running.current.has(r.id)) return;
+      // Another account may have signed in while it was being sent.
+      if (!who || r.wallet.toLowerCase() !== who || r.end || running.current.has(r.id)) return;
       let live = true;
       const mine = { stop: () => void (live = false) };
       running.current.set(r.id, mine);
@@ -180,7 +181,8 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
     return async (plan) => {
       if (port.account.toLowerCase() !== owner) throw new Error('Your wallet changed. Go back and try again.');
       let r = farBuyOf(plan, owner);
-      if (crowded(listRef.current, r)) throw new Error('Your last SOL trade is still on its way. Start this one once it’s done.');
+      const ahead = crowded(listRef.current, r);
+      if (ahead) throw new Error(`Your ${ahead.sale ? 'sale' : 'buy'} of ${ahead.to.coin} is still on its way. Start this one once it’s done.`);
       sending.current.add(r.id);
       try {
         // Written down before anything leaves, so the money is never on its way with nobody following it.
@@ -220,7 +222,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
       if (!who) return;
       setEnded(({ [id]: _, ...rest }) => rest);
       // Without its end it is picked up again from there.
-      change(who, (l) => l.map((x) => (x.id === id && x.end?.state === 'address' ? { ...x, end: undefined, stage: x.into ? ('landed' as const) : ('returning' as const), since: Date.now() } : x))).catch(() => {});
+      change(who, (l) => l.map((x) => (x.id === id && x.end?.state === 'address' ? { ...x, end: undefined, looked: true as const, stage: x.into ? ('landed' as const) : ('returning' as const), since: Date.now() } : x))).catch(() => {});
     },
     [change],
   );

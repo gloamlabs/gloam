@@ -36,7 +36,7 @@ import { MONEY_SEND_LIVE } from '@/data/flags';
 import { BIO_NAME } from '@/data/platform';
 import { claimLinkIn } from '@/money/chains/claimLinks';
 import { notConfirmed } from '@/money/landing';
-import { useMoney } from '@/money/MoneyProvider';
+import { UNREAD, useMoney } from '@/money/MoneyProvider';
 import { readScanned } from '@/money/scanned';
 import { tokenLogo } from '@/money/tokenLogo';
 import type { ClaimState, OpenedLink, SecurePlan } from '@/money/spend';
@@ -163,7 +163,16 @@ function VaultClaimFlow({ onClose, start, onChainLink }: { onClose: () => void; 
   }, [needsPlan, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (step !== 'claiming' || !plan || !claim || !link || !planClaim) return;
+    if (step !== 'claiming') return;
+    if (!plan || !claim || !link || !planClaim) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setFails((n) => n + 1);
+        setStep('show');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     let live = true;
     (async () => {
       // A proof left waiting too long is made again here, behind the same slide.

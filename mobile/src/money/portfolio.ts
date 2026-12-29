@@ -73,7 +73,9 @@ export const coinTrack = (moves: readonly Move[]): TrackPoint[] =>
   moves.flatMap((m) => {
     if (!m.units || !m.symbol || !m.network || kindOf(m.symbol) !== 'coins' || m.state === 'arriving') return [];
     const way = Math.sign(change({ ...m, usd: 1, hiddenAmount: undefined }) ?? 0);
-    return way ? [{ at: m.at, usd: way * m.usd, network: m.network, symbol: m.symbol, units: way * m.units }] : [];
+    if (!way) return [];
+    const point = (units: number) => ({ at: m.at, usd: (way * m.usd * units) / m.units!, network: m.network!, symbol: m.symbol!, units: way * units });
+    return m.beside ? [point(m.units), point(m.beside)] : [point(m.units)];
   });
 
 export type Held = { symbol: string; usd: number; units: number | null };

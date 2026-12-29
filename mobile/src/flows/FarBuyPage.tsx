@@ -61,7 +61,7 @@ export function FarBuyPage({ id, onClose }: { id: string; onClose: () => void })
   }
   if (end) {
     // The money is somewhere it can be used from: the next thing to do with it is one tap.
-    const act = end.state === 'cash' ? { label: `Buy ${r.to.coin} now`, go: () => setNext('buy') } : end.state === 'address' ? { label: 'Make it private', go: () => far.again(r.id) } : end.state === 'wallet' || end.state === 'back' ? { label: 'Make it private', go: () => setNext('add') } : null;
+    const act = end.state === 'cash' ? { label: `Buy ${r.to.coin} now`, go: () => setNext('buy') } : end.state === 'address' ? { label: r.back ? 'Make it private' : 'Look again', go: () => far.again(r.id) } : end.state === 'wallet' || end.state === 'back' ? { label: 'Make it private', go: () => setNext('add') } : null;
     return (
       <FlatPage
         title={farEndTitle(r, end.state)}

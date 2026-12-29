@@ -15,7 +15,7 @@
 import type { Coin, Move } from '../../data/mock';
 import { CHAIN_ASSETS, CHAIN_NETWORK } from './assets';
 import { isUnseen } from './moves';
-import { shortAddress, unitsText } from './rules';
+import { shortAddress, solanaCashOutSplit, unitsText } from './rules';
 import type { SolanaHistoryRow, StarknetHistoryTx, StellarHistoryRow } from './types';
 
 /** Who a private payment was from or to: the history never says. */
@@ -44,6 +44,32 @@ function kindOf(r: Pick<SolanaHistoryRow, 'kind' | 'direction'>): Shown | null {
 const DIGITS = /^\d+$/;
 const SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{32,90}$/;
 
+/** A cash out's fee leaves right after it: about ten minutes of slots, with room for a resend. */
+const FEE_SLOTS = 3_000n;
+
+/**
+ * Gloam's 0.5% leaves in a transaction of its own, right after the cash out it is of
+ * (gloam.trade's lib/solanaRings/activity). Which rows are such a fee, by the row they belong to.
+ */
+function feesOf(rows: readonly SolanaHistoryRow[]): { fees: ReadonlySet<SolanaHistoryRow>; of: ReadonlyMap<SolanaHistoryRow, bigint> } {
+  const fees = new Set<SolanaHistoryRow>();
+  const of = new Map<SolanaHistoryRow, bigint>();
+  const real = rows.filter((r) => DIGITS.test(r.amount) && DIGITS.test(r.slot) && r.asset !== null);
+  const inOrder = [...real].sort((a, b) => (a.slot === b.slot ? a.index - b.index : BigInt(a.slot) < BigInt(b.slot) ? -1 : 1));
+  // The last money out: a fee is the very next.
+  let last: SolanaHistoryRow | null = null;
+  for (const r of inOrder) {
+    const kind = kindOf(r);
+    if (kind !== 'out' && kind !== 'cashout') continue;
+    const after = last ? BigInt(r.slot) - BigInt(last.slot) : 0n;
+    if (kind === 'cashout' && last && kindOf(last) === 'cashout' && !of.has(last) && last.mint === r.mint && after > 0n && after <= FEE_SLOTS && solanaCashOutSplit(BigInt(last.amount) + BigInt(r.amount), '').fee === BigInt(r.amount) && BigInt(r.amount) > 0n) {
+      of.set(last, BigInt(r.amount));
+      fees.add(r);
+    } else last = r;
+  }
+  return { fees, of };
+}
+
 /**
  * Activity rows for account `id`'s history `rows`. `kept`: the transactions
  * this phone wrote down for the account (they keep their own rows). `when`:
@@ -58,13 +84,17 @@ export function historyMoves(
   prices: Readonly<Record<string, number>>,
 ): Move[] {
   const out: Move[] = [];
+  const { fees, of } = feesOf(rows);
   for (const r of rows) {
     const kind = kindOf(r);
-    if (!kind || kept.has(r.signature) || !SIGNATURE.test(r.signature)) continue;
+    if (!kind || kept.has(r.signature) || fees.has(r) || !SIGNATURE.test(r.signature)) continue;
     if (!DIGITS.test(r.amount) || !DIGITS.test(r.slot)) continue;
     const asset = CHAIN_ASSETS.solana.find((a) => a.id === r.asset);
-    const amount = BigInt(r.amount);
+    const fee = of.get(r) ?? null;
+    // What left the balance, as every cash out's row has it: the fee is part of it.
+    const amount = BigInt(r.amount) + (fee ?? 0n);
     if (!asset || amount === 0n) continue;
+    const tokens = (u: bigint) => `${unitsText(u, asset.decimals, asset.stable)} ${asset.symbol}`;
     const whole = Number(amount) / 10 ** asset.decimals;
     const price = asset.stable ? 1 : asset.coingecko ? prices[asset.coingecko] : undefined;
     const usd = price === undefined ? null : whole * price;
@@ -82,8 +112,8 @@ export function historyMoves(
       network: CHAIN_NETWORK.solana,
       account: {
         // Being paid costs nothing; what a move cost the sender, the history doesn't say.
-        fee: kind === 'in' ? 'Free' : null,
-        got: null,
+        fee: kind === 'in' ? 'Free' : fee !== null ? `${tokens(fee)} (0.5%)` : null,
+        got: fee !== null ? tokens(BigInt(r.amount)) : null,
         explorer: `https://solscan.io/tx/${r.signature}`,
         sees: SEES[kind],
         history: true,

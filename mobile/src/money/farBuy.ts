@@ -138,8 +138,12 @@ export type FarBuy = {
   landed?: string;
   /** The deposit it was added with. */
   note?: { id: string; commitment: string };
-  /** Making what is at the Solana address private has begun, so finding nothing there means it went. */
+  /** Its money was seen at the Solana address. */
   back?: true;
+  /** Making that private was handed over and may have gone: only then does finding nothing there mean it is private. */
+  handed?: true;
+  /** The person asked to look again after nothing was there. */
+  looked?: true;
   end?: { state: FarEnd; why: string };
 };
 
@@ -197,8 +201,14 @@ export const openAt = (r: FarBuy): { id: string; address: string; asset: string 
 
 /** What could come to a Solana account's own address because of it, while it isn't over: the coin it buys, or its refund. */
 const mayLand = (r: FarBuy): string[] => [...(r.into ? [`${r.into.id}:${r.to.asset}`] : []), ...(r.from.solana ? [`${r.from.solana.id}:${r.from.asset}`] : [])];
-/** Whether one on its way could bring the same coin to the same address. What lands there has no name on it, so a coin is bought into it one trip at a time. */
-export const crowded = (list: readonly FarBuy[], r: FarBuy): boolean => list.some((x) => x.id !== r.id && !x.end && (x.into || r.into) && mayLand(x).some((at) => mayLand(r).includes(at)));
+/** From Starknet, and what Circle carries hasn't been seen landing. */
+const withCircle = (r: FarBuy): boolean => byCircle(r) && (r.stage === 'leaving' || r.stage === 'crossing');
+/**
+ * One on its way that could bring the same coin to the same address, or null. What lands there has no
+ * name on it, so a coin is bought into it one trip at a time, and Circle carries one at a time to a wallet.
+ */
+export const crowded = (list: readonly FarBuy[], r: FarBuy): FarBuy | null =>
+  list.find((x) => x.id !== r.id && !x.end && (((x.into || r.into) && mayLand(x).some((at) => mayLand(r).includes(at))) || (withCircle(x) && withCircle(r) && landsNext(x).chainId === landsNext(r).chainId))) ?? null;
 
 /** How far it is, for its page. */
 export function farSteps(r: Pick<FarBuy, 'from' | 'to' | 'stage' | 'stop' | 'sale' | 'into'>): string[] {
@@ -257,8 +267,8 @@ export type FarDeps = {
   atAddress: (r: FarBuy) => Promise<bigint | null>;
   /** What sits at that Solana account's own address (openAt), in the open. Null: no answer. */
   atHome: (r: FarBuy) => Promise<bigint | null>;
-  /** Makes that private. Safe to ask for twice. */
-  putBack: (r: FarBuy) => Promise<void>;
+  /** Makes that private. Safe to ask for twice. `none`: nothing was there to hand over. */
+  putBack: (r: FarBuy) => Promise<void | 'none'>;
   /** What the landing transaction paid the Gloam wallet. Null while it can't be read. */
   paid: (r: FarBuy, tx: string) => Promise<bigint | null>;
   /** The cash in the Gloam wallet on the coin's network. Null: no answer. */
@@ -288,7 +298,8 @@ export function landedOf(there: bigint, had: bigint, agreed: bigint): bigint {
   return there > had && off(there - had) < off(there) ? there - had : there;
 }
 
-export type FarStep = { go: FarBuy } | { end: FarDone } | { wait: number; why?: string };
+/** `r`: what is written down about it now, when a step that ends or waits changed that. */
+export type FarStep = { go: FarBuy } | { end: FarDone; r?: FarBuy } | { wait: number; why?: string; r?: FarBuy };
 
 const MIN = 60_000;
 /** A cash out nobody can find after this never went. Ethereum can hold one back for longer. */
@@ -317,11 +328,37 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
     await d.keep(moved);
     return { go: moved };
   };
-  const end = (state: FarEnd, why: string): FarStep => ({ end: { state, why } });
+  const end = (state: FarEnd, why: string) => ({ end: { state, why } });
   const slow = (wait: number, why = 'This is taking longer than usual. It carries on by itself.'): FarStep => ({ wait, ...(at - r.since > SLOW_AFTER ? { why } : {}) });
   const again = Math.min(60_000, 8_000 * 2 ** tries);
   const left = setOffFrom(r);
   const next = landsNext(r);
+  /**
+   * What was seen at the Solana address, made private. `handed` is written down before it goes and
+   * taken back when surely nothing went, since a network a moment behind can call an address empty too.
+   */
+  const privately = async (seen: FarBuy, done: FarDone, open: (why: string) => { end: FarDone }): Promise<FarStep> => {
+    const going: FarBuy = { ...seen, back: true, handed: true };
+    await d.keep(going);
+    const still = async (): Promise<FarBuy> => {
+      if (seen.handed) return going;
+      const here: FarBuy = { ...going, handed: undefined };
+      await d.keep(here);
+      return here;
+    };
+    try {
+      if ((await d.putBack(going)) !== 'none' || seen.handed) return { end: done, r: going };
+      const why = 'Solana doesn’t show it at your address just now.';
+      const late = at - seen.since > SLOW_AFTER;
+      const here = await still();
+      return late && tries + 1 >= TRIES ? { ...open(why), r: here } : { wait: 4_000, ...(late ? { why } : {}), r: here };
+    } catch (e) {
+      const why = words(e, "It couldn't be made private just now.");
+      if (d.maybe(e)) return { wait: 15_000, why, r: going };
+      const here = await still();
+      return tries + 1 >= TRIES ? { ...open(why), r: here } : { wait: again, why, r: here };
+    }
+  };
 
   if (r.stage === 'leaving' || r.stage === 'crossing') {
     const o = await d.order(r);
@@ -352,25 +389,12 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
   if (r.stage === 'returning') {
     const there = await d.atHome(r);
     if (there === null) return slow(4_000);
-    if (there === 0n) {
-      if (r.back) return end('home', `The bridge couldn't take it, so your ${r.from.symbol} is in your private balance on ${r.from.network} again.`);
-      if (at - r.since < SLOW_AFTER) return { wait: 4_000 };
-      return end('address', `The bridge says it sent your ${r.from.symbol} back to ${r.from.network}, but it isn't there yet. Look again in a while.`);
-    }
-    if (!r.back) {
-      const trying: FarBuy = { ...r, back: true };
-      await d.keep(trying);
-      return { go: trying };
-    }
-    try {
-      await d.putBack(r);
-    } catch (e) {
-      const why = words(e, "It couldn't be made private just now.");
-      if (d.maybe(e)) return { wait: 15_000, why };
-      if (tries + 1 >= TRIES) return end('address', `Your ${r.from.symbol} is back on ${r.from.network}, at your own address, and not private yet. ${why}`);
-      return { wait: again, why };
-    }
-    return end('home', `The bridge couldn't take it, so your ${r.from.symbol} is in your private balance on ${r.from.network} again.`);
+    const home = end('home', `The bridge couldn't take it, so your ${r.from.symbol} is in your private balance on ${r.from.network} again.`);
+    if (there > 0n) return privately(r, home.end, (why) => end('address', `Your ${r.from.symbol} is back on ${r.from.network}, at your own address, and not private yet. ${why}`));
+    if (r.handed) return home;
+    if (at - r.since < SLOW_AFTER) return { wait: 4_000 };
+    if (r.back || r.looked) return end('unsure', `The bridge sent your ${r.from.symbol} back to ${r.from.network}, but it isn't at your own address now. If you made it private yourself, it's in your private balance.`);
+    return end('address', `The bridge says it sent your ${r.from.symbol} back to ${r.from.network}, but it isn't there yet. Look again in a while.`);
   }
 
   if (r.stage === 'landed' && r.into && !toStop(r)) {
@@ -378,27 +402,15 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
     const there = await d.atHome(r);
     if (there === null) return slow(4_000);
     if (there === 0n) {
-      if (r.back) return { end: { state: 'bought', got: BigInt(r.landed ?? r.agreed.out) } };
+      if (r.handed) return { end: { state: 'bought', got: BigInt(r.landed ?? r.agreed.out) } };
       if (at - r.since < SLOW_AFTER) return { wait: 4_000 };
       return end('unsure', `Your ${coin} landed on ${r.to.network}, but it isn't at your account's address now. If you made it private yourself, it's in your private balance.`);
     }
-    if (!r.back) {
-      const had = BigInt(r.into.had);
-      // What waited there before is still all there is: the network just hasn't shown it yet.
-      if (there <= had && at - r.since < SLOW_AFTER) return { wait: 4_000 };
-      const seen: FarBuy = { ...r, back: true, landed: landedOf(there, had, BigInt(r.agreed.out)).toString() };
-      await d.keep(seen);
-      return { go: seen };
-    }
-    try {
-      await d.putBack(r);
-    } catch (e) {
-      const why = words(e, "It couldn't be made private just now.");
-      if (d.maybe(e)) return { wait: 15_000, why };
-      if (tries + 1 >= TRIES) return end('address', `Your ${coin} is on ${r.to.network}, at your own address, and not private yet. ${why}`);
-      return { wait: again, why };
-    }
-    return { end: { state: 'bought', got: BigInt(r.landed ?? r.agreed.out) } };
+    const had = BigInt(r.into.had);
+    // What waited there before is still all there is: the network just hasn't shown it yet.
+    if (!r.back && there <= had && at - r.since < SLOW_AFTER) return { wait: 4_000 };
+    const landed = r.back && r.landed ? r.landed : landedOf(there, had, BigInt(r.agreed.out)).toString();
+    return privately({ ...r, landed }, { state: 'bought', got: BigInt(landed) }, (why) => end('address', `Your ${coin} is on ${r.to.network}, at your own address, and not private yet. ${why}`));
   }
 
   const amount = BigInt(r.landed ?? '0');
@@ -430,8 +442,14 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
   if (r.stage === 'adding') {
     const has = await d.has(r);
     if (has) return move({ stage: 'added' });
-    // Not there after a good while, and the money still in the wallet: that deposit never went.
-    if (has === false && at - r.since > LOST_ADD && ((await d.inWallet(r)) ?? 0n) >= amount) return move({ stage: 'landed', note: undefined });
+    if (has === false && at - r.since > LOST_ADD) {
+      const there = await d.inWallet(r);
+      // Not there after a good while, and the money still in the wallet: that deposit never went.
+      if (there !== null && there >= amount) return move({ stage: 'landed', note: undefined });
+      // Gone from the wallet, and still not with that deposit: it was used some other way.
+      if (there !== null && at - r.since > 2 * LOST_ADD && (await d.has(r)) === false)
+        return end('unsure', `Your ${next.cash} landed on ${next.network}, but it isn't in your Gloam wallet any more. If you added it yourself, it's in your private balance.`);
+    }
     return slow(4_000);
   }
 
@@ -508,6 +526,7 @@ export async function followFar(
       step = { wait: 6_000 };
     }
     if (!p.live()) return null;
+    if ('r' in step && step.r) r = step.r;
     if ('end' in step) return { r, end: step.end };
     if ('go' in step) {
       if (step.go.stage !== r.stage) tries = 0;

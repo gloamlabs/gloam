@@ -119,6 +119,32 @@ ok('a token that is not a dollar shows its dollar value only with a price', () =
   assert.equal(unpriced[0]!.usd, 0);
 });
 
+ok('the 0.5% that follows a cash out is part of it, not a cash out of its own', () => {
+  const SOLM = 'So11111111111111111111111111111111111111112';
+  const out = (c: string, slot: string, amount: string, over: Partial<SolanaHistoryRow> = {}) => row({ signature: SIG(c), slot, kind: 'publicWithdrawal', direction: 'outbound', asset: 'sol', mint: SOLM, amount, ...over });
+  // 0.25 SOL: 0.24875 to the address, then 0.00125 to Gloam.
+  const pair = [out('K', '484000100', '1250000'), out('J', '484000000', '248750000')];
+  const m = historyMoves('solana:abc', pair, none, when, { solana: 100 });
+  assert.equal(m.length, 1);
+  assert.equal(m[0]!.usd, 25);
+  assert.equal(m[0]!.units, 0.25);
+  assert.match(m[0]!.account!.fee!, /0\.00125 SOL \(0\.5%\)/);
+  assert.match(m[0]!.account!.got!, /0\.24875 SOL/);
+  // This phone wrote the cash out down: its fee still gets no row.
+  assert.deepEqual(historyMoves('solana:abc', pair, new Set([SIG('J')]), when, { solana: 100 }), []);
+  // Another amount, another coin, too late, or something else in between: a cash out like any other.
+  for (const other of [
+    out('K', '484000100', '1250001'),
+    out('K', '484000100', '1250000', { asset: 'usdc', mint: USDC }),
+    out('K', '484003001', '1250000'),
+  ])
+    assert.equal(historyMoves('solana:abc', [other, pair[1]!], none, when, {}).length, 2);
+  assert.equal(historyMoves('solana:abc', [...pair, out('L', '484000050', '7000000', { kind: 'privateTransfer' })], none, when, {}).length, 3);
+  // Two alike in a row each have their own.
+  const twice = [...pair, out('M', '484000200', '248750000'), out('N', '484000300', '1250000')];
+  assert.equal(historyMoves('solana:abc', twice, none, when, {}).length, 2);
+});
+
 ok('the same transaction in two accounts makes two rows', () => {
   const a = historyMoves('solana:one', [row({ direction: 'outbound' })], none, when, {});
   const b = historyMoves('solana:two', [row({ direction: 'inbound' })], none, when, {});

@@ -186,7 +186,8 @@ export function swapRecord(plan: Pick<SwapPlan, 'net' | 'from' | 'to' | 'amountW
 /** The swap is over and didn't happen: its plan can't be sent again. The message says where the money is. */
 export class SwapEnded extends SpendRefused {}
 
-export type SwapResult = { hash: Hex; refunded: boolean; amountOutWei: bigint };
+/** `unseen`: it went through, and the vault didn't show yet whether as the swap or as its refund. */
+export type SwapResult = { hash: Hex; refunded: boolean; amountOutWei: bigint; unseen?: true };
 
 /**
  * Sends a planned swap, the web's way (lib/vaultSwapRun):
@@ -252,10 +253,16 @@ export async function executeSwap(plan: SwapPlan, deps: SpendDeps): Promise<Swap
     throw new SwapEnded('The swap reverted on the network, so nothing was swapped. Your money is safe.');
   }
   const seen = (c: string) => client.readContract({ address: plan.net.pool, abi: vaultAbi, functionName: 'commitmentSeen', args: [c as Hex] }).catch(() => false);
-  const [outSeen, refundSeen] = await Promise.all([seen(outNote.commitment), seen(refundNote.commitment)]);
+  const look = () => Promise.all([seen(outNote.commitment), seen(refundNote.commitment)]);
+  let [outSeen, refundSeen] = await look();
+  // The node that is asked can be a block or two behind the one that had the receipt.
+  for (let i = 0; i < 5 && !outSeen && !refundSeen; i++) {
+    await sleep(1_500);
+    [outSeen, refundSeen] = await look();
+  }
   await markNote(deps.store, spent, { status: 'recovered', txHash: reply.hash });
   // Neither shows yet: both stay pending, and the next refresh counts whichever landed.
-  if (!outSeen && !refundSeen) return { hash: reply.hash, refunded: false, amountOutWei: BigInt(swap.amountOut) };
+  if (!outSeen && !refundSeen) return { hash: reply.hash, refunded: false, amountOutWei: BigInt(swap.amountOut), unseen: true };
   const refunded = !outSeen;
   const landed = refunded ? refundNote : outNote;
   const unused = refunded ? outNote : refundNote;

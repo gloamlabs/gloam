@@ -372,6 +372,9 @@ async function endPayday(address: string): Promise<void> {
   }
 }
 
+/** Said when a slide finds the balance being read again: a failed read closes every action until the next one. */
+export const UNREAD = 'Gloam couldn’t read your balance just now, so nothing was sent. Try again in a moment.';
+
 /** How long a deposit or move the vault never showed is still read for before it is left alone. */
 const WAITING_READ_MS = 14 * 24 * 60 * 60_000;
 

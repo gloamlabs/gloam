@@ -30,7 +30,7 @@ import { two } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { Avatar } from '@/flows/SendFlow';
 import { notConfirmed } from '@/money/landing';
-import { useMoney } from '@/money/MoneyProvider';
+import { UNREAD, useMoney } from '@/money/MoneyProvider';
 import { NAME_CLAIM_CHAIN_ID, cleanName, type NamePlan, type NameQuote, type NameResult } from '@/money/nameClaim';
 import { feePercent } from '@/money/spend';
 import { confirmWithBiometrics } from '@/security/biometrics';
@@ -117,7 +117,16 @@ export function NameFlow({ onClose, onSwap }: { onClose: () => void; onSwap?: ()
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (step !== 'claiming' || !plan || !claimName) return;
+    if (step !== 'claiming') return;
+    if (!plan || !claimName) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setFails((n) => n + 1);
+        setStep('review');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     let live = true;
     claimName(plan).then(
       (r) => {

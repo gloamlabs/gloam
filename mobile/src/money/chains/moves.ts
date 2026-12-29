@@ -314,6 +314,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     network: CHAIN_NETWORK[r.chain],
     ...(r.trip ? { trip: r.trip.id } : {}),
     ...(asset.stable ? {} : { units: whole }),
+    ...(!asset.stable && r.kind === 'add' && BigInt(r.amount) > BigInt(r.got) ? { beside: Number(BigInt(r.amount) - BigInt(r.got)) / 10 ** asset.decimals } : {}),
     ...(paid ? { gave: paid } : {}),
     // A coin that left to be sold: what the sale's row says was given.
     ...(r.trip && r.kind === 'cashout' && !asset.stable ? { gave: { symbol: asset.symbol, amount: ofCoin(BigInt(r.amount), asset.decimals, asset.symbol), network: CHAIN_NETWORK[r.chain], units: whole } } : {}),
@@ -321,7 +322,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     ...(cross ? { crossing: { chain: cross.land, order: cross.order, address: cross.address, symbol: cross.symbol, got: cross.got, decimals: cross.decimals, ...(cross.end ? { end: cross.end } : {}), ...(cross.tx ? { tx: cross.tx } : {}) } } : {}),
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
-      fee: r.kind === 'add' ? '0.5%, plus the bridge’s' : fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
+      fee: r.kind === 'add' ? (r.paid?.network === CHAIN_NETWORK.starknet ? '0.5%, plus both crossings' : '0.5%, plus the bridge’s') : fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
       got: cross ? `${cross.end === 'done' ? '' : 'About '}${unitsText(BigInt(cross.got), cross.decimals, true)} ${cross.symbol} on ${cross.land}` : `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
       explorer: r.explorer,
       sees: seenBy(r),

@@ -65,7 +65,7 @@ import { crossChainDestinations, looksSolana, validCrossChainRecipient } from '@
 import { MONEY_NETWORKS } from '@/money/config';
 import { engine } from '@/money/engine';
 import { PQ_COPY, onTheWeb } from '@/money/pq';
-import { useMoney } from '@/money/MoneyProvider';
+import { UNREAD, useMoney } from '@/money/MoneyProvider';
 import { notConfirmed } from '@/money/landing';
 import { classifyRecipient, feePercent, poolOf, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
 import { clientFor } from '@/money/deposit';
@@ -446,7 +446,14 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     if (!q) return;
     const e = early.current;
     const made = mode === 'send' && usable(e, keyOf(q)) ? e.job : makePlan(q);
-    if (!made) return;
+    if (!made) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setStep('to');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     const late = setTimeout(() => setSlow(true), SLOW_MS);
     const stop = setTimeout(() => {
       live = false;
@@ -481,7 +488,15 @@ function AccountSendFlow({ mode: opened, onClose, start, to: known, onAdd, onMov
     if (step !== 'sending' || !plan) return;
     let live = true;
     const going = mode === 'send' ? send?.(plan as PrivateSendPlan, (landed) => live && setPartsLanded(landed)) : cashOut?.(plan as CashOutPlan);
-    if (!going) return;
+    if (!going) {
+      // Nothing to do it with just now: said, and never waited for behind a locked page.
+      const t = setTimeout(() => {
+        setProblem(UNREAD);
+        setSendFails((n) => n + 1);
+        setStep('review');
+      }, 0);
+      return () => clearTimeout(t);
+    }
     going.then(
       (out) => {
         if (!live) return;

@@ -534,6 +534,15 @@ if (what === 'far' || what === 'stark') {
     const prices = { ETH: 3000, ethereum: 3000 };
     const rows = foldTrips([...sentMoves(store.kept as never, prices), ...moneyInMoves(store.kept as never, prices), ...swapMoves(store.kept as never, prices)], new Set()).filter((m) => m.id !== '1700000000001-0xa1');
     ok(rows.length === 1 && rows[0]!.who === 'Bought ETH' && rows[0]!.gave?.amount === '50', 'one row in Activity: Bought ETH, for 50 USDC');
+    // The answer to the buy was lost and the app closed: seen in the vault later, its row is written then, with its own transaction.
+    const was = store.kept.find((n) => n.id.startsWith('swap-'))!;
+    await store.remove(was.id);
+    await store.update(store.kept.find((n) => n.id.startsWith('sw-'))!.id, { txHash: undefined });
+    const later = { ...out!.r, stage: 'buying' as const, end: undefined };
+    const first = await d.bought(later);
+    await d.bought(later);
+    const wrote = store.kept.filter((n) => n.id.startsWith('swap-')) as (typeof was & { swapped?: { toWei: string; trip?: { id: string } } })[];
+    ok(first.state === 'bought' && wrote.length === 1 && wrote[0]!.txHash === was.txHash && wrote[0]!.txHash !== added.txHash && wrote[0]!.swapped?.trip?.id === order, 'a buy whose answer was lost gets that row too, once, under its own transaction');
   }
 }
 
