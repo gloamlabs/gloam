@@ -90,7 +90,7 @@ export type ChainMoveRecord = {
    * there, and `fee` every fee, Circle's with Gloam's.
    */
   net?: number;
-  /** Solana: a cash out that is the first step of a buy on another network (money/farBuy): which buy, and where its money lands. */
+  /** Solana and Starknet: a cash out that is the first step of a buy on another network (money/farBuy): which buy, and where its money lands. */
   trip?: { id: string; land: string };
   /**
    * Solana: a cash out that lands on another network (./solanaOut): which one, and
@@ -139,7 +139,7 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
-  if (r.trip !== undefined && (r.chain !== 'solana' || r.kind !== 'cashout' || !/^0x[0-9a-fA-F]{64}$/.test(r.trip?.id ?? '') || typeof r.trip.land !== 'string' || !r.trip.land || r.trip.land.length > 40)) return false;
+  if (r.trip !== undefined && ((r.chain !== 'solana' && r.chain !== 'starknet') || r.kind !== 'cashout' || !/^0x[0-9a-fA-F]{64}$/.test(r.trip?.id ?? '') || typeof r.trip.land !== 'string' || !r.trip.land || r.trip.land.length > 40)) return false;
   if (r.cross !== undefined && (r.chain !== 'solana' || r.kind !== 'cashout' || r.trip !== undefined || !isCross(r.cross))) return false;
   if (r.net !== undefined && (r.chain !== 'starknet' || r.kind !== 'cashout' || !outChain(r.net))) return false;
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;

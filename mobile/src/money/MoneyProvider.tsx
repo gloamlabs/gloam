@@ -103,7 +103,7 @@ import {
   type SwapResult,
 } from './swap';
 import type { BridgeLand } from './bridgeIn';
-import { planFar, quoteFar, type FarAsk, type FarPlan, type FarPort, type SolanaCash } from './farBuyPlan';
+import { planFar, quoteFar, type FarAsk, type FarPlan, type FarPort, type SolanaCash, type StarknetCash } from './farBuyPlan';
 import { codesIn, codesRideIn, fileCode, heldWith, type CodesHeld, type OwnedCode } from './chains/codesBackup';
 import type { ChainKey } from './chains/keys';
 import type { SavedPayee } from './payees';
@@ -385,7 +385,7 @@ const claimState = (link: OpenedLink) => claimStateOf(link);
 const EVERY_MS = 60_000;
 
 /** A buy whose cash is on another network: in a vault there, or in a private account on Solana. */
-type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ chainId: number; symbol: string } | { solana: SolanaCash });
+type FarRequest = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ chainId: number; symbol: string } | { solana: SolanaCash } | { starknet: StarknetCash });
 
 type State = Omit<Money, 'syncAccountBook' | 'autoReceive' | 'setAutoReceive' | 'listPayments' | 'resumePayment' | 'stopPayment' | 'cancelPayment' | 'letGoOfAdd' | 'bringBack' | 'takeOut' | 'payroll' | 'refresh' | 'depositAddress' | 'name' | 'moves' | 'track' | 'planAdd' | 'sendAdd' | 'pots' | 'planSend' | 'planLink' | 'send' | 'planCashOut' | 'cashOutLink' | 'cashOut' | 'crossed' | 'movable' | 'moveToNew' | 'openClaim' | 'claimState' | 'planClaim' | 'claim' | 'sentLink' | 'planTakeBack' | 'makeRequest' | 'readRequest' | 'provePayment' | 'proveFunds' | 'swapCoins' | 'quoteSwap' | 'planSwap' | 'swap' | 'quoteFar' | 'planFar' | 'far' | 'quoteName' | 'planName' | 'claimName' | 'passkeyBackup' | 'joinWallet' | 'backUpWithPasskey' | 'backUpWithSignature' | 'filePayees' | 'fileCode'> & { history: Move[] };
 
@@ -990,7 +990,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           return quoteSwapOf({ net: from.net, from: from.token, to: to.token, amountWei: q.amountWei }, engine);
         }
       : null;
-    const farAsk = (q: FarRequest): FarAsk => ({ ...('solana' in q ? { solana: q.solana } : tokenOn(q.chainId, q.symbol)), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name });
+    const farAsk = (q: FarRequest): FarAsk => ({ ...('solana' in q ? { solana: q.solana } : 'starknet' in q ? { starknet: q.starknet } : tokenOn(q.chainId, q.symbol)), amountWei: q.amountWei, land: q.land, coin: q.coin, name: q.name });
     const quoteFarFn = ready ? (q: FarRequest) => quoteFar(farAsk(q), engine) : null;
     const planFarFn = ready
       ? async (q: FarRequest) =>

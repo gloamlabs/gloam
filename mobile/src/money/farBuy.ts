@@ -15,7 +15,13 @@
  * where it was. Whatever fails, the money is in one of three places that belong to the
  * person, and the end says which: the private balance it left, their Gloam wallet, or the
  * private balance on the coin's network. What a bridge gives back to a Solana account lands
- * at its own address, in the open, and is made private again from there. Pure, with every read and move handed in.
+ * at its own address, in the open, and is made private again from there.
+ *
+ * From Starknet it is Circle that carries it, to the person's own Gloam wallet on Base. A
+ * coin that trades on Base is bought there. For one that trades elsewhere the money stops on
+ * Base first: private there, then on over the bridge like any other cash on Base.
+ *
+ * Pure, with every read and move handed in.
  * Checked by scripts/selftest-far-buy.mts.
  */
 import { formatUnits } from 'viem';
@@ -42,6 +48,9 @@ export function bridgeable(chainId: number, symbol: string): { from: BridgeSourc
 export function homeFor(on: readonly string[]): BridgeLand | null {
   return BRIDGE_LANDS.find((l) => on.includes(l.name) && SPONSOR_CHAINS.has(l.chainId)) ?? null;
 }
+
+/** Where cash from Starknet lands: Circle delivers there, and Gloam pays the fee to add it. */
+export const STARKNET_LANDS: BridgeLand = BRIDGE_LANDS.find((l) => l.chainId === 8453)!;
 
 /** About what lands, while an amount is typed: the bridge is asked for its real price only on Next (each one opens an address). A little under what it has quoted. */
 export function aboutLands(pays: bigint, from: number, to: number): bigint {
@@ -76,8 +85,22 @@ export type FarStage = 'leaving' | 'crossing' | 'returning' | 'landed' | 'adding
  */
 export type FarEnd = 'never' | 'back' | 'home' | 'address' | 'wallet' | 'cash' | 'unsure';
 
+/** A private account on Starknet a buy is paid from, and its cash out: what is burned there, what is to land, and the block on the network it lands on when it set off. */
+export type FromStarknet = { id: string; address: string; burn: string; arrives: string; block: string; /** Once Gloam's relay sent it. */ tx?: string };
+
+/** Where the money is made private on the way, before it goes on over the bridge. */
+export type FarStop = {
+  chainId: number;
+  network: string;
+  symbol: string;
+  asset: string;
+  decimals: number;
+  /** It has set off again from there: the bridge's number for that, its one-time address, and how much left the vault. */
+  on?: { id: string; address: string; amount: string };
+};
+
 export type FarBuy = {
-  /** The bridge's number for it, and the one-time address the vault pays. */
+  /** The bridge's number for it, and the one-time address the vault pays. From Starknet: a number of its own, and the Gloam wallet it lands in. */
   id: string;
   address: string;
   /** The Gloam wallet it is for. */
@@ -87,7 +110,8 @@ export type FarBuy = {
   since: number;
   stage: FarStage;
   /** `solana`: the private account there it leaves from, by the app's name for it, and its public address. */
-  from: { chainId: number; network: string; symbol: string; asset: string; decimals: number; amount: string; solana?: { id: string; address: string } };
+  from: { chainId: number; network: string; symbol: string; asset: string; decimals: number; amount: string; solana?: { id: string; address: string }; starknet?: FromStarknet };
+  stop?: FarStop;
   to: { chainId: number; network: string; cash: string; asset: string; decimals: number; coin: string; name: string; coinDecimals: number };
   agreed: { paid: string; out: string };
   /** What landed, in the cash's base units. */
@@ -106,12 +130,18 @@ const HEX = /^0x[0-9a-fA-F]+$/;
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const STAGES: readonly FarStage[] = ['leaving', 'crossing', 'returning', 'landed', 'adding', 'added', 'buying'];
 
+const isFromStarknet = (s: FromStarknet): boolean =>
+  typeof s === 'object' && s !== null && typeof s.id === 'string' && HEX.test(s.address) && [s.burn, s.arrives, s.block].every((n) => DIGITS.test(n)) && (s.tx === undefined || HEX.test(s.tx));
+const isStop = (s: FarStop): boolean =>
+  typeof s === 'object' && s !== null && Number.isSafeInteger(s.chainId) && typeof s.network === 'string' && typeof s.symbol === 'string' && HEX.test(s.asset) && Number.isSafeInteger(s.decimals) && (s.on === undefined || (HEX.test(s.on.id) && HEX.test(s.on.address) && DIGITS.test(s.on.amount)));
+
 function isFarBuy(v: unknown): v is FarBuy {
   const r = v as FarBuy | null;
   return Boolean(
     r && typeof r === 'object' && HEX.test(r.id) && (r.from?.solana ? BASE58.test(r.address) && BASE58.test(r.from.solana.address) && typeof r.from.solana.id === 'string' : HEX.test(r.address)) && HEX.test(r.wallet) && Number.isFinite(r.at) && Number.isFinite(r.since) && STAGES.includes(r.stage) &&
       r.from && DIGITS.test(r.from.amount) && r.to && typeof r.to.coin === 'string' && r.agreed && DIGITS.test(r.agreed.paid) && DIGITS.test(r.agreed.out) &&
-      (r.landed === undefined || DIGITS.test(r.landed)),
+      (r.landed === undefined || DIGITS.test(r.landed)) &&
+      (r.from.starknet === undefined || isFromStarknet(r.from.starknet)) && (r.stop === undefined || isStop(r.stop)),
   );
 }
 
@@ -126,10 +156,28 @@ export function parseFarBuys(text: string | null, wallet: string): FarBuy[] {
 }
 export const withFarBuy = (list: readonly FarBuy[], r: FarBuy): FarBuy[] => [r, ...list.filter((x) => x.id !== r.id)].sort((a, b) => b.at - a.at);
 
+/** Still on its way to the stop, or there and not gone on yet. */
+export const toStop = (r: Pick<FarBuy, 'stop'>): boolean => r.stop !== undefined && !r.stop.on;
+/** Where the money lands next, and as what. */
+export const landsNext = (r: Pick<FarBuy, 'stop' | 'to'>): { chainId: number; network: string; cash: string; asset: string; decimals: number } =>
+  toStop(r) ? { chainId: r.stop!.chainId, network: r.stop!.network, cash: r.stop!.symbol, asset: r.stop!.asset, decimals: r.stop!.decimals } : r.to;
+/** Where it last set off from, and as what. */
+export const setOffFrom = (r: Pick<FarBuy, 'stop' | 'from'>): { chainId: number; network: string; symbol: string; asset: string } => (r.stop?.on ? r.stop : r.from);
+/** Circle is carrying it from Starknet, not the bridge. */
+export const byCircle = (r: Pick<FarBuy, 'stop' | 'from'>): boolean => r.from.starknet !== undefined && !r.stop?.on;
+
 /** How far it is, for its page. */
-export const farSteps = (r: Pick<FarBuy, 'from' | 'to' | 'stage'>): string[] =>
-  r.stage === 'returning' ? [`Leaving ${r.from.network}`, `Coming back to ${r.from.network}`, 'Private again'] : [`Leaving ${r.from.network}`, `Crossing to ${r.to.network}`, 'Making it private', `Buying ${r.to.coin}`];
-export const farAt = (stage: FarStage): number => (stage === 'leaving' ? 0 : stage === 'crossing' || stage === 'returning' ? 1 : stage === 'landed' || stage === 'adding' ? 2 : 3);
+export function farSteps(r: Pick<FarBuy, 'from' | 'to' | 'stage' | 'stop'>): string[] {
+  if (r.stage === 'returning') return [`Leaving ${r.from.network}`, `Coming back to ${r.from.network}`, 'Private again'];
+  return [`Leaving ${r.from.network}`, ...(r.stop ? [`Crossing to ${r.stop.network}`] : []), `Crossing to ${r.to.network}`, 'Making it private', `Buying ${r.to.coin}`];
+}
+export function farAt(r: Pick<FarBuy, 'stage' | 'stop'>): number {
+  if (r.stage === 'returning') return 1;
+  if (toStop(r)) return r.stage === 'leaving' ? 0 : 1;
+  const past = r.stop ? 1 : 0;
+  // Setting off again from the stop is part of the second crossing.
+  return past + (r.stage === 'leaving' ? past : r.stage === 'crossing' ? 1 : r.stage === 'landed' || r.stage === 'adding' ? 2 : 3);
+}
 
 export const FAR_ENDS: Record<FarEnd, string> = { never: 'Nothing was taken', back: 'It came back', home: 'It came back', address: 'It came back', wallet: 'Not bought yet', cash: 'Not bought', unsure: 'Not confirmed yet' };
 
@@ -147,7 +195,7 @@ export function farMove(r: FarBuy): Move {
     network: r.to.network,
     gave: { symbol: r.from.symbol, amount: ofCoin(BigInt(r.from.amount), r.from.decimals, r.from.symbol) },
     state: 'arriving',
-    eta: r.end ? FAR_ENDS[r.end.state] : farSteps(r)[farAt(r.stage)],
+    eta: r.end ? FAR_ENDS[r.end.state] : farSteps(r)[farAt(r)],
   };
 }
 
@@ -181,6 +229,8 @@ export type FarDeps = {
   add: (r: FarBuy, amount: bigint, began: (note: { id: string; commitment: string }) => Promise<void>) => Promise<void>;
   /** Whether the vault has that deposit. Null: no answer. */
   has: (r: FarBuy) => Promise<boolean | null>;
+  /** Sends what was made private at the stop on to the coin's network. `began` is called with the bridge's order before anything is sent. */
+  goOn: (r: FarBuy, amount: bigint, began: (on: NonNullable<FarStop['on']>) => Promise<void>) => Promise<void>;
   /** The price now for all of what landed, or why there can't be one. */
   price: (r: FarBuy, amount: bigint) => Promise<{ out: bigint; quote: unknown } | { stop: string }>;
   buy: (r: FarBuy, amount: bigint, quote: unknown) => Promise<{ got: bigint; refunded: boolean }>;
@@ -198,7 +248,11 @@ export type FarStep = { go: FarBuy } | { end: FarDone } | { wait: number; why?: 
 
 const MIN = 60_000;
 /** A cash out nobody can find after this never went. Ethereum can hold one back for longer. */
-const lostAfter = (r: FarBuy) => (r.from.chainId === 1 ? 40 : 12) * MIN;
+const lostAfter = (r: FarBuy) => (setOffFrom(r).chainId === 1 ? 40 : 12) * MIN;
+/** From Starknet, what was signed is good for ten minutes and its delivery takes a few: with no word of it by then, nobody can say it left. */
+const NO_WORD = 45 * MIN;
+/** One that did leave and still hasn't landed stops being watched after this. */
+const NOT_LANDED = 180 * MIN;
 /** Still crossing after this: said, and it goes on. */
 const SLOW_AFTER = 5 * MIN;
 /** A deposit or a buy that shows nothing this long after it began is looked at again. */
@@ -215,31 +269,38 @@ const words = (e: unknown, or: string) => (e instanceof Error && e.message ? e.m
 export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<FarStep> {
   const at = d.now();
   const move = async (change: Partial<FarBuy>): Promise<FarStep> => {
-    const next = { ...r, ...change, since: d.now() };
-    await d.keep(next);
-    return { go: next };
+    const moved = { ...r, ...change, since: d.now() };
+    await d.keep(moved);
+    return { go: moved };
   };
   const end = (state: FarEnd, why: string): FarStep => ({ end: { state, why } });
   const slow = (wait: number, why = 'This is taking longer than usual. It carries on by itself.'): FarStep => ({ wait, ...(at - r.since > SLOW_AFTER ? { why } : {}) });
   const again = Math.min(60_000, 8_000 * 2 ** tries);
+  const left = setOffFrom(r);
+  const next = landsNext(r);
 
   if (r.stage === 'leaving' || r.stage === 'crossing') {
     const o = await d.order(r);
     if (!o) return slow(4_000);
     if (o.stage === 'refunded' && r.from.solana) return move({ stage: 'returning' });
-    if (o.stage === 'refunded') return end('back', `The bridge couldn't take it, so your ${r.from.symbol} is in your Gloam wallet on ${r.from.network}. Add it to your private balance from there.`);
-    if (o.stage === 'failed') return { wait: 12_000, why: `The bridge couldn't finish it, and is sending your ${r.from.symbol} back to ${r.from.solana ? r.from.network : `your Gloam wallet on ${r.from.network}`}.` };
+    if (o.stage === 'refunded') return end('back', `The bridge couldn't take it, so your ${left.symbol} is in your Gloam wallet on ${left.network}. Add it to your private balance from there.`);
+    if (o.stage === 'failed') return { wait: 12_000, why: `The bridge couldn't finish it, and is sending your ${left.symbol} back to ${r.from.solana ? left.network : `your Gloam wallet on ${left.network}`}.` };
     if (o.stage === 'done' && o.outTx) {
       const landed = await d.paid(r, o.outTx);
       return landed ? move({ stage: 'landed', landed: landed.toString() }) : slow(3_000);
     }
-    if (o.stage !== 'waiting') return r.stage === 'leaving' ? move({ stage: 'crossing' }) : slow(3_000);
+    if (byCircle(r) && o.stage === 'moving' && at - r.at > NOT_LANDED) return end('unsure', `It left ${left.network} and hasn't landed yet. It comes to your Gloam wallet on ${next.network}, and you can add it to your private balance from there.`);
+    // Once it is late, it is asked about less often: each look reads the network it lands on.
+    const often = byCircle(r) && at - r.since > SLOW_AFTER ? 20_000 : null;
+    if (o.stage !== 'waiting') return r.stage === 'leaving' ? move({ stage: 'crossing' }) : slow(often ?? 3_000);
     // The bridge hasn't seen it. Only the address itself can say that nothing was ever paid to it.
-    if (r.stage === 'leaving' && at - r.at > lostAfter(r)) {
+    if (byCircle(r)) {
+      if (at - r.since > NO_WORD) return end('unsure', `Nobody can say yet whether it left. If it did, your ${next.cash} lands in your Gloam wallet on ${next.network}. If it didn't, it's still in your private balance on ${left.network}.`);
+    } else if (r.stage === 'leaving' && at - r.since > lostAfter(r)) {
       const there = await d.atAddress(r);
-      if (there === 0n) return end('never', `Nothing left your private balance on ${r.from.network}.`);
+      if (there === 0n) return r.stop ? end('cash', `It didn't go on to ${r.to.network}. Your ${left.symbol} is in your private balance on ${left.network}.`) : end('never', `Nothing left your private balance on ${left.network}.`);
     }
-    return slow(r.stage === 'leaving' ? 5_000 : 3_000);
+    return slow(often ?? (r.stage === 'leaving' ? 5_000 : 3_000));
   }
 
   if (r.stage === 'returning') {
@@ -273,7 +334,7 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
     if (there === null) return slow(4_000);
     if (there < amount) {
       if (at - r.since < SLOW_AFTER) return { wait: 3_000 };
-      return end('unsure', `Your ${r.to.cash} landed on ${r.to.network}, but it isn't in your Gloam wallet any more. If you added it yourself, it's in your private balance.`);
+      return end('unsure', `Your ${next.cash} landed on ${next.network}, but it isn't in your Gloam wallet any more. If you added it yourself, it's in your private balance.`);
     }
     const adding: { now: FarBuy | null } = { now: null };
     try {
@@ -286,7 +347,7 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
       if (adding.now && d.maybe(e)) return { go: adding.now };
       const why = words(e, "It couldn't be added just now.");
       if (adding.now) await d.keep(r);
-      if (tries + 1 >= TRIES) return end('wallet', `Your ${r.to.cash} is in your Gloam wallet on ${r.to.network}. ${why}`);
+      if (tries + 1 >= TRIES) return end('wallet', `Your ${next.cash} is in your Gloam wallet on ${next.network}. ${why}`);
       return { wait: again, why };
     }
     return move({ stage: 'added', ...(adding.now ? { note: adding.now.note } : {}) });
@@ -300,7 +361,24 @@ export async function nextFarStep(r: FarBuy, d: FarDeps, tries = 0): Promise<Far
     return slow(4_000);
   }
 
-  const kept = `Your ${r.to.cash} is in your private balance on ${r.to.network}.`;
+  const kept = `Your ${next.cash} is in your private balance on ${next.network}.`;
+
+  if (r.stage === 'added' && toStop(r)) {
+    const off: { now: FarBuy | null } = { now: null };
+    try {
+      await d.goOn(r, amount, async (on) => {
+        off.now = { ...r, stage: 'leaving', stop: { ...r.stop!, on }, landed: undefined, note: undefined, since: d.now() };
+        await d.keep(off.now);
+      });
+    } catch (e) {
+      // It may have gone: the bridge says, on the next look.
+      if (off.now && d.maybe(e)) return { go: off.now };
+      const why = words(e, "It couldn't go on just now.");
+      if (off.now) await d.keep(r);
+      return tries + 1 >= TRIES ? end('cash', `${why} ${kept}`) : { wait: again, why };
+    }
+    return off.now ? { go: off.now } : { wait: again };
+  }
 
   if (r.stage === 'buying') {
     const was = await d.bought(r);

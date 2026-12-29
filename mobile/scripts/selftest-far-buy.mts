@@ -13,8 +13,8 @@ process.env.EXPO_PUBLIC_MONEY_LIVE = '1';
 process.env.EXPO_PUBLIC_MONEY_SEND_LIVE = '1';
 process.env.EXPO_PUBLIC_PQ_SWAPS = '1';
 
-const { aboutLands, backByHand, bridgeable, farMove, followFar, homeFor, nextFarStep, parseFarBuys, priceHolds, withFarBuy } = await import('../src/money/farBuy');
-const { paidTo } = await import('../src/money/farBuyPlan');
+const { aboutLands, backByHand, bridgeable, byCircle, farAt, farMove, farSteps, followFar, homeFor, landsNext, nextFarStep, parseFarBuys, priceHolds, withFarBuy } = await import('../src/money/farBuy');
+const { farBuyOf, isDelivery, paidTo, quoteFar, stopFor } = await import('../src/money/farBuyPlan');
 const { cashOutRecord } = await import('../src/money/spend');
 const { swapRecord } = await import('../src/money/swap');
 const { foldTrips, moneyInMoves, sentMoves, swapMoves } = await import('../src/money/history');
@@ -61,6 +61,11 @@ function world(change: Partial<FarDeps> = {}) {
       w.vault.add('0xc0');
     },
     has: async (r) => w.vault.has(r.note?.commitment ?? ''),
+    goOn: async (_r, amount, began) => {
+      await began({ id: `0x${'ef'.repeat(32)}`, address: '0x3333333333333333333333333333333333333333', amount: amount.toString() });
+      w.log.push(`go on ${amount}`);
+      w.looks = 0;
+    },
     price: async () => ({ out: 1_001_000_000_000_000_000_000n, quote: 'q' }),
     buy: async (_r, amount) => (w.log.push(`buy ${amount}`), { got: 1_001n, refunded: false }),
     bought: async () => ({ state: 'open' }),
@@ -342,4 +347,162 @@ const named = (name: string, m: string) => Object.assign(new Error(m), { name })
   assert.equal(backByHand({ ...sol, end: undefined }, id, 'usdc', 49_800_000n), false, 'one still going looks after itself');
   ok('money given back to a Solana address and made private by hand ends its buy, and other money does not');
 }
+/* ------------------------------------------------------------------ from Starknet */
+
+const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const stark: FarBuy = {
+  ...base,
+  address: WALLET,
+  from: { chainId: -25, network: 'Starknet', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '50000000', starknet: { id: 'starknet:0', address: '0x5', burn: '49900000', arrives: '49700000', block: '100' } },
+  to: { ...base.to, chainId: 8453, network: 'Base', cash: 'USDC', asset: BASE_USDC, coin: 'ETH', name: 'Ethereum' },
+};
+/** For a coin that isn't on Base: by way of it. */
+const by: FarBuy = { ...stark, to: base.to, stop: { chainId: 8453, network: 'Base', symbol: 'USDC', asset: BASE_USDC, decimals: 6 } };
+
+{
+  const { w, run } = world();
+  const { end } = await run(stark);
+  assert.equal(end.state, 'bought');
+  assert.deepEqual(w.log, ['add 49700000', 'buy 49700000']);
+  ok('from Starknet, a coin on Base is bought where the money lands');
+}
+{
+  const seen: string[] = [];
+  const { w, run } = world({
+    order: async (r) => {
+      seen.push(byCircle(r) ? 'circle' : `bridge ${r.stop!.on!.id.slice(0, 4)}`);
+      w.wallet = 49_700_000n;
+      return { stage: 'done', outTx: `0x${'cd'.repeat(32)}` };
+    },
+    paid: async (r) => (landsNext(r).chainId === 8453 ? 49_700_000n : 49_300_000n),
+    inWallet: async (r) => (landsNext(r).chainId === 8453 ? 49_700_000n : 49_300_000n),
+  });
+  const { r, end } = await run(by);
+  assert.equal(end.state, 'bought');
+  assert.deepEqual(w.log, ['add 49700000', 'go on 49700000', 'add 49300000', 'buy 49300000']);
+  assert.deepEqual([...new Set(seen)], ['circle', 'bridge 0xef']);
+  // The number the trip is known by never changes on the way, so its page and its rows stay one.
+  assert.ok(w.kept.every((k) => k.id === ID) && r.id === ID);
+  // Going on is written down before it is sent, and what landed first isn't taken for what lands next.
+  const off = w.kept.find((k) => k.stage === 'leaving')!;
+  assert.ok(off.stop!.on && off.landed === undefined && off.note === undefined);
+  assert.deepEqual(farSteps(by), ['Leaving Starknet', 'Crossing to Base', 'Crossing to Robinhood Chain', 'Making it private', 'Buying GLOAM']);
+  const places = w.kept.map((k) => farAt(k));
+  assert.ok(places.every((x, i) => i === 0 || x >= places[i - 1]!), `it went backwards: ${places.join(' ')}`);
+  assert.deepEqual([...new Set([farAt(by), ...places])], [0, 1, 2, 3, 4]);
+  ok('a coin elsewhere is bought by way of Base: private there, then on, one trip all along');
+}
+{
+  // Kept and read back at every step, it goes on from there and nothing is done twice.
+  const first = world({ paid: async () => 49_700_000n });
+  await first.run(by);
+  for (const k of [by, ...first.w.kept]) {
+    const [back] = parseFarBuys(JSON.stringify([k]), WALLET);
+    assert.deepEqual(back, JSON.parse(JSON.stringify(k)));
+  }
+  assert.deepEqual(parseFarBuys(JSON.stringify([{ ...by, from: { ...by.from, starknet: { ...by.from.starknet!, burn: 'x' } } }, { ...by, stop: { ...by.stop!, on: { id: 'x', address: WALLET, amount: '1' } } }]), WALLET), []);
+  ok('one from Starknet is kept whole at every step, and a damaged one is left out');
+}
+{
+  let sent = 0;
+  const { w, run } = world({
+    goOn: async (_r, amount, began) => {
+      await began({ id: `0x${'ef'.repeat(32)}`, address: '0x3333333333333333333333333333333333333333', amount: amount.toString() });
+      sent++;
+      w.looks = 0;
+      w.wallet = 0n;
+      throw named('MaybeSent', 'no answer');
+    },
+  });
+  const { end } = await run(by);
+  assert.equal(end.state, 'bought');
+  assert.equal(sent, 1);
+  ok('going on whose answer got lost is looked for at the bridge, never sent twice');
+}
+{
+  let tries = 0;
+  const { w, run } = world({ goOn: async () => (tries++, Promise.reject(new Error('Moving it on to Robinhood Chain costs more than it did.'))) });
+  const { r, end } = await run(by);
+  assert.equal(end.state, 'cash');
+  assert.match((end as { why: string }).why, /costs more than it did\. Your USDC is in your private balance on Base\./);
+  assert.equal(tries, 4);
+  assert.deepEqual(w.log, ['add 49700000']);
+  assert.ok(!r.stop!.on);
+  // Refused after it was written down, before anything left: the same place, and it isn't followed at the bridge.
+  const late = world({ goOn: async (_r, amount, began) => (await began({ id: ID, address: WALLET, amount: amount.toString() }), Promise.reject(new Error('Refused.'))) });
+  const two = await late.run(by);
+  assert.equal(two.end.state, 'cash');
+  assert.equal(two.r.stage, 'added');
+  assert.ok(!late.w.kept.at(-1)!.stop!.on);
+  ok("money that can't go on from Base is said to be private there");
+}
+{
+  const gone: FarBuy = { ...by, stage: 'leaving', stop: { ...by.stop!, on: { id: ID, address: base.address, amount: '49700000' } } };
+  const back = await world({ order: async () => ({ stage: 'refunded', outTx: null }) }).run(gone);
+  assert.equal(back.end.state, 'back');
+  assert.match((back.end as { why: string }).why, /USDC is in your Gloam wallet on Base/);
+  const never = await world({ order: async () => ({ stage: 'waiting', outTx: null }) }).run(gone);
+  assert.equal(never.end.state, 'cash');
+  assert.match((never.end as { why: string }).why, /didn't go on to Robinhood Chain\. Your USDC is in your private balance on Base/);
+  ok('given back, or never taken, at the second crossing: on Base either way, and said so');
+}
+{
+  // Nobody knows whether it left Starknet: never called nothing, and it ends by saying where to look.
+  let looked = 0;
+  const { w, run } = world({ order: async () => ({ stage: 'waiting', outTx: null }), atAddress: async () => (looked++, 0n) });
+  const { end } = await run(by);
+  assert.equal(end.state, 'unsure');
+  assert.ok(w.clock - by.at < 50 * 60_000);
+  assert.equal(looked, 0, 'an empty Gloam wallet was taken for proof that nothing left');
+  assert.ok(w.clock - by.at >= 45 * 60_000);
+  const slow = world({ order: async () => ({ stage: 'moving', outTx: null }) });
+  const late = await slow.run({ ...by, from: { ...by.from, starknet: { ...by.from.starknet!, tx: '0x9' } } }, 2_000);
+  assert.equal(late.end.state, 'unsure');
+  assert.match((late.end as { why: string }).why, /left Starknet and hasn't landed yet\. It comes to your Gloam wallet on Base/);
+  assert.deepEqual([...w.log, ...slow.w.log], []);
+  ok('with no word from Starknet it never says nothing was taken, and buys nothing');
+}
+{
+  const s = { burn: '49900000', arrives: '49700000' };
+  for (const v of [49_700_000n, 49_690_000n, 49_710_000n, 49_900_000n]) assert.ok(isDelivery(s, v), String(v));
+  for (const v of [0n, 1n, 49_000_000n, 49_900_001n, 100_000_000n]) assert.ok(!isDelivery(s, v), String(v));
+  assert.equal(stopFor({ chainId: 8453 }), null);
+  assert.equal(stopFor({ chainId: 4663 })!.net.name, 'Base');
+  assert.equal(stopFor({ chainId: 4663 })!.token.symbol, 'USDC');
+  ok('only a delivery of the right size is taken for this one');
+}
+{
+  // Typed is what leaves the Starknet account in all: every fee comes out of it, and too little is said before anything is planned.
+  const asked: bigint[] = [];
+  const engine = { swapQuote: async (_p: unknown, _a: string, _b: string, n: bigint) => (asked.push(n), { id: 'q', amountOut: '7', feeBps: 50, impactBps: 1, pegBps: null, warnings: [], routerVersion: 3, quotedAt: 1, stop: null }) } as unknown as Parameters<typeof quoteFar>[1];
+  const costs = async () => ({ relayFee: 100_000n, burnFee: 250_000n, price: { fastBps: 12, deliver: 52_691n } });
+  const q = (amountWei: bigint, how: () => Promise<Awaited<ReturnType<typeof costs>> | null> = costs) => quoteFar({ amountWei, land: homeFor(['Base'])!, coin: 'ETH', name: 'Ethereum', starknet: { id: 's', address: '0x5', asset: 'usdc', symbol: 'USDC', decimals: 6, costs: how } }, engine);
+  assert.equal((await q(50_000_000n)).quote!.amountOut, 7n);
+  assert.deepEqual(asked, [50_000_000n - 350_000n - (59_580n + 52_691n)]);
+  for (const small of [0n, 300_000n, 1_300_000n]) assert.equal((await q(small)).stop!.message, 'From Starknet, spend $2 or more');
+  assert.equal((await q(2_000_000n)).stop, null);
+  assert.match((await q(50_000_000n, async () => null)).stop!.message, /paused/);
+  assert.match((await q(26_000_000_000n)).stop!.message, /At most \$25,000/);
+  ok('what is typed is all that leaves Starknet, and too little or too much is said at once');
+}
+{
+  const NET = MONEY_NETWORKS.find((n) => n.chainId === 4663)!;
+  const plan = { ask: { name: 'Gloam' }, from: by.from, home: { net: NET, cash: NET.stables[0]!, coin: NET.priced.find((t) => t.symbol === 'GLOAM')! }, order: { requestId: ID, depositAddress: WALLET }, lands: 49_300_000n, quote: { amountOut: 5n }, stop: by.stop } as unknown as Parameters<typeof farBuyOf>[0];
+  const made = farBuyOf(plan, WALLET, 7);
+  assert.deepEqual([made.stop, made.from.starknet, made.stage, made.at], [by.stop, by.from.starknet, 'leaving', 7]);
+  // Bought, its one row says what it was paid with on Starknet.
+  const { tripCash } = await import('../src/money/tripCash');
+  assert.deepEqual(tripCash({ id: ID, chainId: -25, asset: 'usdc', wei: '50000000' }), { symbol: 'USDC', decimals: 6, network: 'Starknet' });
+  const { isMoveRecord } = await import('../src/money/chains/moves');
+  const rec = { v: 1, chain: 'starknet', kind: 'cashout', tx: '0x9', asset: 'usdc', amount: '49900000', got: '49700000', fee: '300000', to: WALLET, at: 7, explorer: null, usd: null, net: 8453, trip: { id: ID, land: 'Base' } };
+  assert.ok(isMoveRecord(rec));
+  assert.ok(!isMoveRecord({ ...rec, trip: { id: 'x', land: 'Base' } }));
+  // The cash out that goes on is followed by the bridge's own number and folded under the trip's.
+  const from = MONEY_NETWORKS.find((n) => n.chainId === 8453)!;
+  const note = cashOutRecord({ net: from, token: from.stables[0]!, amountWei: 1n, to: base.address, trip: { id: ID, order: `0x${'ef'.repeat(32)}`, address: base.address, land: 'Robinhood Chain', symbol: 'USDG', got: '1', decimals: 6, wallet: WALLET } } as unknown as Parameters<typeof cashOutRecord>[0], '0x1', 9);
+  assert.equal(note.sent!.trip, ID);
+  assert.equal(note.sent!.cross!.order, `0x${'ef'.repeat(32)}`);
+  ok('its records name the trip, what paid for it and the order that carries it on');
+}
+
 console.log(`selftest-far-buy: ${done} passed`);

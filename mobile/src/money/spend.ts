@@ -352,7 +352,7 @@ export function cashOutRecord(plan: Pick<CashOutPlan, 'net' | 'token' | 'amountW
   if (trip) {
     // Their own money on its way to their own wallet: never an address to offer again.
     const note = sentRecord('out', plan.net, plan.token, plan.amountWei, trip.wallet, hash, hash, now);
-    return { ...note, sent: { ...note.sent!, land: trip.land, cross: { order: trip.id, address: trip.address, symbol: trip.symbol, got: trip.got, decimals: trip.decimals }, trip: trip.id } };
+    return { ...note, sent: { ...note.sent!, land: trip.land, cross: { order: trip.order ?? trip.id, address: trip.address, symbol: trip.symbol, got: trip.got, decimals: trip.decimals }, trip: trip.id } };
   }
   const order = plan.crossChain;
   const note = sentRecord('out', plan.net, plan.token, plan.amountWei, order?.recipient ?? plan.to, hash, hash, now);
@@ -808,7 +808,7 @@ export type CashOutPlan = {
   /** To another chain: Relay's order, whose deposit address is `to` (./crossChain). */
   crossChain?: CrossChainQuote;
   /** The start of a buy on another network: the bridge's order, whose one-time address is `to` (./farBuyPlan). */
-  trip?: { id: string; address: string; land: string; symbol: string; got: string; decimals: number; wallet: string };
+  trip?: { id: string; /** The bridge's number, where it isn't the trip's own. */ order?: string; address: string; land: string; symbol: string; got: string; decimals: number; wallet: string };
 };
 
 /** The tokens a cash out must never be sent to on this network (the coins Gloam lists there). */

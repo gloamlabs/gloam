@@ -5,7 +5,7 @@
  * copy answers every read and takes every transaction, the relay is stood in for,
  * and gloam.trade is only read (its public list of the vault's notes).
  *
- *   npx tsx scripts/fork-buy.mts <buy|sell|part|back|exit|far> [port]
+ *   npx tsx scripts/fork-buy.mts <buy|sell|part|back|exit|far|stark> [port]
  *
  *   buy   a whole note of USDC becomes ETH
  *   part  part of a note: set aside first, then bought, the change kept
@@ -13,6 +13,8 @@
  *   exit  the same with no room left in the vault: the money leaves to the wallet
  *   far   cash that crosses first (money/farBuy): out of the vault, over a stand-in bridge,
  *         back in as the wallet's own deposit, and bought, with the app closed on the way
+ *   stark the same from Starknet, by way of Base: a delivery lands in the wallet, is made
+ *         private, goes on over the bridge with a proof of its own, lands again and buys
  */
 import './stub-images.mts';
 import assert from 'node:assert/strict';
@@ -383,10 +385,11 @@ if (what === 'back' || what === 'exit') {
   }
 }
 
-if (what === 'far') {
+if (what === 'far' || what === 'stark') {
   const { BRIDGE_LANDS } = await import('../src/money/bridgeIn');
   const { followFar, parseFarBuys } = await import('../src/money/farBuy');
   const { farBuyOf, farDeps, planFar, quoteFar } = await import('../src/money/farBuyPlan');
+  const { quoteSwapOf } = await import('../src/money/swap');
   const { executeCashOut } = await import('../src/money/spend');
   const { executeDeposit } = await import('../src/money/deposit');
   const { swapMoves, sentMoves, moneyInMoves, foldTrips } = await import('../src/money/history');
@@ -423,13 +426,6 @@ if (what === 'far') {
   const had = await usdcOf(OWNER);
   await raw('anvil_setBalance', [OWNER, '0x0']);
 
-  const ask = { net, token: usdc, amountWei: amount, land: BRIDGE_LANDS.find((l) => l.chainId === 8453)!, coin: 'ETH', name: 'Ethereum' };
-  const told = await quoteFar(ask, engine);
-  ok(told.quote, `50 USDC from another network buys about ${told.quote ? fmt(told.quote.amountOut, 18) : '?'} ETH, as told while typing`);
-  const p = await planFar(ask, { notes: store.kept, owner: OWNER, engine });
-  ok(p.dryRun.ok && p.cash!.fee.receives === asked && p.cash!.to.toLowerCase() === drop, 'the proof pays the bridge’s address exactly what its order asks, and Base says it would go through');
-  ok(p.quote.amountOut >= told.quote!.amountOut, 'and the real price is no worse than what was told');
-
   const sponsored: string[] = [];
   const port = {
     account: OWNER,
@@ -456,28 +452,85 @@ if (what === 'far') {
     swap: (s: SwapPlan) => executeSwap(s, deps),
   };
   let written = '[]';
-  const d = farDeps(() => port as never, async (r) => void (written = JSON.stringify([r])), () => { throw new Error('Solana is not in this one.'); });
-  let r: FarBuy = farBuyOf(p, OWNER);
-  await d.keep(r);
-  const { hash } = await port.leave(p.cash!);
-  ok((await usdcOf(drop)) === asked && Boolean(hash), `${fmt(asked, 6)} USDC left the vault for the bridge`);
-  const stages: string[] = [];
-  const follow = (stop: string | null) => followFar(r, d, { live: () => !stop || stages.at(-1) !== stop, changed: (x) => void (stages.at(-1) !== x.stage && stages.push(x.stage)), sleep: () => new Promise((n) => setTimeout(n, 200)) });
-  const early = await follow('added');
-  ok(early === null, `the app is closed once the money is private on the other side${early ? `: ${JSON.stringify(early.end)} after ${stages.join(', ')}` : ''}`);
-  const added = store.kept.find((n) => n.trip === order)!;
-  ok(added && (await seen(added.commitment)) && added.amountWei === ((asked * 996n) / 1000n).toString(), `${fmt(BigInt(added.amountWei), 6)} USDC landed and is in the vault, the fee paid by Gloam`);
-  ok((await usdcOf(OWNER)) === had, 'the 7 USDC that was in the wallet before is still there');
-  r = parseFarBuys(written, OWNER)[0]!;
-  ok(r?.stage === 'added' && r.note?.id === added.id, 'opened again, it reads where it was');
-  const out = await follow(null);
-  ok(out?.end.state === 'bought', `and buys: ${out?.end.state === 'bought' ? fmt(out.end.got, 18) : JSON.stringify(out?.end)} ETH`);
-  const pots = await potsOf(store.kept, spentOnChain);
-  ok(pots.length === 1 && pots[0]!.token.symbol === 'ETH' && out?.end.state === 'bought' && pots[0]!.totalWei === out.end.got, 'the balance is the ETH and nothing else');
-  ok(sent.map((s) => s.action).join() === 'unshield,swap' && sponsored.length === 2, 'one send out, one approval, one deposit, one swap: nothing twice');
-  const prices = { ETH: 3000, ethereum: 3000 };
-  const rows = foldTrips([...sentMoves(store.kept as never, prices), ...moneyInMoves(store.kept as never, prices), ...swapMoves(store.kept as never, prices)], new Set()).filter((m) => m.id !== '1700000000001-0xa1');
-  ok(rows.length === 1 && rows[0]!.who === 'Bought ETH' && rows[0]!.gave?.amount === '50', 'one row in Activity: Bought ETH, for 50 USDC');
+  const d = farDeps(() => port as never, async (r) => void (written = JSON.stringify([r])), () => { throw new Error('Solana is not in this one.'); }, () => ({ delivery: async () => ({ state: 'waiting' }) }));
+  if (what === 'stark') {
+    // 50 USDC typed on Starknet. The delivery is a mint to the wallet, as the real one is, and its answer got lost: only Base can say it came.
+    const land = BRIDGE_LANDS.find((l) => l.chainId === 8453)!;
+    const [burn, arrives] = [parseUnits('49.65', 6), parseUnits('49.537728', 6)];
+    const expected = (((arrives * 9950n) / 10_000n) * 996n) / 1000n;
+    const eth = net.priced.find((c) => c.symbol === 'ETH')!;
+    const price = await quoteSwapOf({ net, from: usdc, to: eth, amountWei: expected }, engine);
+    ok(price.quote, 'the coin has a price for what is to land');
+    const own = `0x${'5a'.repeat(32)}`;
+    const stop = { chainId: 8453, network: 'Base', symbol: 'USDC', asset: usdc.address, decimals: 6 };
+    let r: FarBuy = farBuyOf(
+      {
+        ask: { amountWei: amount, land, coin: 'ETH', name: 'Ethereum' },
+        from: { chainId: -25, network: 'Starknet', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: amount.toString(), starknet: { id: 's', address: '0x5', burn: burn.toString(), arrives: arrives.toString(), block: (await client.getBlockNumber()).toString() } },
+        home: { net, cash: usdc, coin: eth }, order: { requestId: own, depositAddress: OWNER }, lands: expected, quote: price.quote!, stop,
+      } as never,
+      OWNER,
+    );
+    await d.keep(r);
+    store.kept.length = 0;
+    ok((await d.order(r))?.stage === 'waiting', 'nothing has landed yet, and nothing in the wallet is taken for it');
+    await tx(await client.readContract({ address: usdc.address, abi: tokenAbi, functionName: 'masterMinter' }), usdc.address, encodeFunctionData({ abi: tokenAbi, functionName: 'configureMinter', args: [DEPOSITOR, arrives] }));
+    await tx(DEPOSITOR, usdc.address, encodeFunctionData({ abi: tokenAbi, functionName: 'mint', args: [OWNER, arrives] }));
+    await raw('anvil_setBalance', [OWNER, '0x0']);
+    const stages: string[] = [];
+    const follow = (stop: string | null) => followFar(r, d, { live: () => !stop || stages.at(-1) !== stop, changed: (x) => void (stages.at(-1) !== x.stage && stages.push(x.stage)), sleep: () => new Promise((n) => setTimeout(n, 200)) });
+    const one = await follow('added');
+    ok(one === null, `it landed, and the app is closed once it is private on Base${one ? `: ${JSON.stringify(one.end)} after ${stages.join(', ')}` : ''}`);
+    r = parseFarBuys(written, OWNER)[0]!;
+    const first = store.kept.find((n) => n.id === r.note?.id)!;
+    ok(r.stage === 'added' && !r.stop!.on && first.amountWei === arrives.toString() && (await seen(first.commitment)), `${fmt(arrives, 6)} USDC is in the vault on Base, and it reads where it was`);
+    stages.length = 0;
+    const two = await follow('leaving');
+    r = parseFarBuys(written, OWNER)[0]!;
+    ok(two === null && r.stage === 'leaving' && r.stop!.on?.id === order && r.id === own, 'it goes on with the bridge’s own order, still the same trip');
+    ok((await usdcOf(drop)) === asked && asked === arrives - (arrives * 50n) / 10_000n, `${fmt(asked, 6)} USDC left the vault for the bridge, all of what was added less the vault’s fee`);
+    ok((await usdcOf(OWNER)) === had, 'the 7 USDC that was in the wallet before is still there');
+    const out = await follow(null);
+    ok(out?.end.state === 'bought', `it lands again and buys: ${out?.end.state === 'bought' ? fmt(out.end.got, 18) : JSON.stringify(out?.end)} ETH`);
+    const pots = await potsOf(store.kept, spentOnChain);
+    ok(pots.length === 1 && pots[0]!.token.symbol === 'ETH' && out?.end.state === 'bought' && pots[0]!.totalWei === out.end.got, 'the balance is the ETH and nothing else');
+    ok((await usdcOf(OWNER)) === had, 'and nothing of it was left in the wallet');
+    ok(sent.map((s) => s.action).join() === 'unshield,swap' && sponsored.length === 4, 'two deposits, one send on, one swap: nothing twice');
+    const prices = { ETH: 3000, ethereum: 3000 };
+    const all = () => [...sentMoves(store.kept as never, prices), ...moneyInMoves(store.kept as never, prices), ...swapMoves(store.kept as never, prices)];
+    ok(foldTrips(all(), new Set([own])).length === 0, 'while it is on its way none of its steps has a row of its own');
+    const rows = foldTrips(all(), new Set());
+    ok(rows.length === 1 && rows[0]!.who === 'Bought ETH' && rows[0]!.gave?.amount === '50', 'then one row in Activity: Bought ETH, for 50 USDC');
+  } else {
+    const ask = { net, token: usdc, amountWei: amount, land: BRIDGE_LANDS.find((l) => l.chainId === 8453)!, coin: 'ETH', name: 'Ethereum' };
+    const told = await quoteFar(ask, engine);
+    ok(told.quote, `50 USDC from another network buys about ${told.quote ? fmt(told.quote.amountOut, 18) : '?'} ETH, as told while typing`);
+    const p = await planFar(ask, { notes: store.kept, owner: OWNER, engine });
+    ok(p.dryRun.ok && p.cash!.fee.receives === asked && p.cash!.to.toLowerCase() === drop, 'the proof pays the bridge’s address exactly what its order asks, and Base says it would go through');
+    ok(p.quote.amountOut >= told.quote!.amountOut, 'and the real price is no worse than what was told');
+
+    let r: FarBuy = farBuyOf(p, OWNER);
+    await d.keep(r);
+    const { hash } = await port.leave(p.cash!);
+    ok((await usdcOf(drop)) === asked && Boolean(hash), `${fmt(asked, 6)} USDC left the vault for the bridge`);
+    const stages: string[] = [];
+    const follow = (stop: string | null) => followFar(r, d, { live: () => !stop || stages.at(-1) !== stop, changed: (x) => void (stages.at(-1) !== x.stage && stages.push(x.stage)), sleep: () => new Promise((n) => setTimeout(n, 200)) });
+    const early = await follow('added');
+    ok(early === null, `the app is closed once the money is private on the other side${early ? `: ${JSON.stringify(early.end)} after ${stages.join(', ')}` : ''}`);
+    const added = store.kept.find((n) => n.trip === order)!;
+    ok(added && (await seen(added.commitment)) && added.amountWei === ((asked * 996n) / 1000n).toString(), `${fmt(BigInt(added.amountWei), 6)} USDC landed and is in the vault, the fee paid by Gloam`);
+    ok((await usdcOf(OWNER)) === had, 'the 7 USDC that was in the wallet before is still there');
+    r = parseFarBuys(written, OWNER)[0]!;
+    ok(r?.stage === 'added' && r.note?.id === added.id, 'opened again, it reads where it was');
+    const out = await follow(null);
+    ok(out?.end.state === 'bought', `and buys: ${out?.end.state === 'bought' ? fmt(out.end.got, 18) : JSON.stringify(out?.end)} ETH`);
+    const pots = await potsOf(store.kept, spentOnChain);
+    ok(pots.length === 1 && pots[0]!.token.symbol === 'ETH' && out?.end.state === 'bought' && pots[0]!.totalWei === out.end.got, 'the balance is the ETH and nothing else');
+    ok(sent.map((s) => s.action).join() === 'unshield,swap' && sponsored.length === 2, 'one send out, one approval, one deposit, one swap: nothing twice');
+    const prices = { ETH: 3000, ethereum: 3000 };
+    const rows = foldTrips([...sentMoves(store.kept as never, prices), ...moneyInMoves(store.kept as never, prices), ...swapMoves(store.kept as never, prices)], new Set()).filter((m) => m.id !== '1700000000001-0xa1');
+    ok(rows.length === 1 && rows[0]!.who === 'Bought ETH' && rows[0]!.gave?.amount === '50', 'one row in Activity: Bought ETH, for 50 USDC');
+  }
 }
 
 console.log(`fork-buy ${what}: ${passed} passed in ${((Date.now() - t0) / 1000).toFixed(0)}s. Gas: ${sent.map((s) => `${s.action} ${(Number(s.gas) / 1e6).toFixed(2)}M`).join(', ')}`);

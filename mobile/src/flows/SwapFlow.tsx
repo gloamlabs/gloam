@@ -38,10 +38,11 @@ import { asCash, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { FarBuyPage } from '@/flows/FarBuyPage';
 import type { BridgeLand } from '@/money/bridgeIn';
-import { CHAIN_ASSETS, SOLANA_ID } from '@/money/chains/assets';
-import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
+import { CHAIN_ASSETS, SOLANA_ID, STARKNET_ID } from '@/money/chains/assets';
+import { useChains, type ChainAccount, type Chains } from '@/money/chains/ChainsProvider';
+import { readStarknetCosts } from '@/money/chains/starknetCosts';
 import { bridgeable, homeFor, PRICE_ROOM_PERCENT } from '@/money/farBuy';
-import { homeOf, type FarPlan, type SolanaCash } from '@/money/farBuyPlan';
+import { homeOf, stopFor, type FarPlan, type SolanaCash, type StarknetCash } from '@/money/farBuyPlan';
 import { useFarBuys } from '@/money/FarBuyProvider';
 import { networkNamed } from '@/data/networks';
 import { moneyNetwork, type MoneyToken } from '@/money/config';
@@ -59,8 +60,8 @@ import { usePalette } from '@/theme';
 type Step = 'amount' | 'from' | 'to' | 'checking' | 'review' | 'swapping' | 'checked' | 'unsure' | 'ended' | 'done';
 
 /** A swap's "from": a pot with money on a network where swaps run, and the coins it can go to there. `land`: cash that crosses to the coin's own network first. */
-type From = { pot: Spend; to: MoneyToken[]; land?: BridgeLand; solana?: SolanaCash };
-/** What it is paid with: a vault's pot, or the same shape for the cash in a private account on Solana. */
+type From = { pot: Spend; to: MoneyToken[]; land?: BridgeLand; solana?: SolanaCash; starknet?: StarknetCash };
+/** What it is paid with: a vault's pot, or the same shape for the cash in a private account on Solana or Starknet. */
 type Spend = Pick<Pot, 'stable' | 'totalWei' | 'largestWei'> & { net: Pick<Pot['net'], 'chainId' | 'name' | 'stables'>; token: Pick<MoneyToken, 'symbol' | 'address' | 'decimals'> };
 
 /** The dollars in private accounts on Solana that can cross to `land` and buy `symbol` there, always in the same order. */
@@ -76,6 +77,22 @@ function onSolana(accounts: readonly ChainAccount[], land: BridgeLand, symbol: s
       to: [coin],
       land,
       solana: { id: a.id, address: a.address, asset: t.id, symbol: t.symbol, decimals: t.decimals },
+    }));
+}
+
+/** The same for the USDC in private accounts on Starknet, which goes by way of Base. */
+function onStarknet(accounts: readonly ChainAccount[], land: BridgeLand, symbol: string, act: Chains['act']): From[] {
+  const coin = moneyNetwork(land.chainId)?.priced.find((t) => t.symbol === symbol);
+  const usdc = CHAIN_ASSETS.starknet[0]!;
+  if (!coin) return [];
+  return accounts
+    .map((a) => ({ a, units: a.chain === 'starknet' && a.address ? (a.balances[usdc.id] ?? 0n) : 0n }))
+    .filter(({ units }) => units > 0n)
+    .map(({ a, units }) => ({
+      pot: { net: { chainId: STARKNET_ID, name: 'Starknet', stables: [] }, token: { symbol: usdc.symbol, address: `${a.id}:${usdc.id}`, decimals: usdc.decimals }, stable: true, totalWei: units, largestWei: units } as unknown as Spend,
+      to: [coin],
+      land,
+      starknet: { id: a.id, address: a.address, asset: usdc.id, symbol: usdc.symbol, decimals: usdc.decimals, costs: () => readStarknetCosts(a.id, act) },
     }));
 }
 
@@ -164,13 +181,13 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     };
   }, [canRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Solana's private accounts open in their own time, so what they hold joins the end of the list when it is read.
-  const { accounts, known, status } = chains;
+  // Private accounts on Solana and Starknet open in their own time, so what they hold joins the end of the list when it is read.
+  const { accounts, known, status, act } = chains;
   const froms = useMemo<From[] | null>(() => {
     const over = trade?.side === 'buy' ? homeFor(trade.on) : null;
     if (!vaults || !over) return vaults;
-    return [...vaults, ...onSolana(accounts, over, trade!.coin)];
-  }, [vaults, accounts, trade]);
+    return [...vaults, ...onSolana(accounts, over, trade!.coin), ...onStarknet(accounts, over, trade!.coin, act)];
+  }, [vaults, accounts, trade, act]);
   // First offered: Home's network, else the first with enough to be worth it, else the first there is.
   const home = froms?.findIndex((x) => x.pot.net.name === startNetwork && !(trade && (x.land || lastResort(x.pot.net.chainId)))) ?? -1;
   const enough = trade ? (froms?.findIndex((x) => Number(formatUnits(x.pot.largestWei, x.pot.token.decimals)) >= ENOUGH_HERE) ?? -1) : -1;
@@ -179,7 +196,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const from = froms?.[at] ?? null;
   const pot = from?.pot ?? null;
   const land = from?.land ?? null;
-  const paying = from?.solana ? { solana: from.solana } : { chainId: pot?.net.chainId ?? 0, symbol: pot?.token.symbol ?? '' };
+  const paying = from?.solana ? { solana: from.solana } : from?.starknet ? { starknet: from.starknet } : { chainId: pot?.net.chainId ?? 0, symbol: pot?.token.symbol ?? '' };
   const to = from ? (from.to[toAt % from.to.length] ?? null) : null;
   const amount = (() => {
     if (!pot) return 0n;
@@ -438,7 +455,17 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
     const made = step === 'checking' ? null : farPlan;
     const gets = made?.quote.amountOut ?? quote!.amountOut;
     const gives = `${exact(amount, pot.token.decimals, sym)} ${sym}`;
-    const lost = made ? Number(formatUnits(made.fee.receives, pot.token.decimals)) - Number(formatUnits(made.lands, made.home.cash.decimals)) : null;
+    const lost = made ? made.moving : null;
+    const stop = from?.starknet ? stopFor(land) : null;
+    // Leaving Starknet costs the same whatever the amount, so its fees are told as one sum of money.
+    const kept = made?.starknet
+      ? Number(formatUnits(made.starknet.costs.gloam, pot.token.decimals)) + (Number(formatUnits(made.fee.receives, pot.token.decimals)) * made.fee.bps + Number(formatUnits(made.lands, made.home.cash.decimals)) * made.quote.feeBps) / 10_000
+      : null;
+    const seen = from?.solana
+      ? `They see your Solana account send it and your Gloam wallet add it on ${land.name}, so the two can be linked.`
+      : from?.starknet
+        ? `They see this much reach your Gloam wallet${stop ? ` on ${stop.net.name}, and then on ${land.name}` : ` on ${land.name}`}. Not which Starknet account it left.`
+        : 'They see your Gloam wallet add it there.';
     return (
       <ReviewPage
         onClose={onClose}
@@ -477,14 +504,14 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
             <Button label="Back" kind="secondary" large onPress={() => setStep('amount')} />
           )
         }>
-        <OthersSee front={`${gives} moves to ${land.name}`} says={`${from?.solana ? `They see your Solana account send it and your Gloam wallet add it on ${land.name}, so the two can be linked.` : 'They see your Gloam wallet add it there.'} The buy has no name on it, but its size and time could hint at you.`} />
+        <OthersSee front={`${gives} moves to ${land.name}`} says={`${seen} The buy has no name on it, but its size and time could hint at you.`} />
         <View>
           <Fact first label="You pay" value={gives} />
-          <Fact label="Gloam's fees" value={made ? `${feePercent(made.fee.bps)} to leave, ${feePercent(made.quote.feeBps)} to buy` : 'Working it out'} />
+          <Fact label="Gloam's fees" value={!made ? 'Working it out' : kept === null ? `${feePercent(made.fee.bps)} to leave, ${feePercent(made.quote.feeBps)} to buy` : `About $${kept.toFixed(2)}`} />
           <Fact label="Moving it" value={lost === null ? 'Working it out' : lost < 0.01 ? 'Under $0.01' : `About $${lost.toFixed(2)}`} />
-          <Fact label="Takes" value="About 2 min" />
+          <Fact label="Takes" value={stop ? 'About 5 min' : from?.starknet ? 'About 3 min' : 'About 2 min'} />
           <T size={13} tone="soft" style={{ marginTop: 6 }}>
-            {`Your money goes to ${land.name} first, where ${trade.name} trades. If the price goes up more than ${PRICE_ROOM_PERCENT}% on the way, it isn't bought, and the money stays private in your balance there.`}
+            {`Your money goes ${stop ? `through ${stop.net.name} to ${land.name}` : `to ${land.name} first`}, where ${trade.name} trades. If the price goes up more than ${PRICE_ROOM_PERCENT}% on the way, it isn't bought, and the money stays private in your balance there.`}
           </T>
         </View>
       </ReviewPage>

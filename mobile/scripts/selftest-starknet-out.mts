@@ -295,7 +295,12 @@ await ok("every maybe-sent error says so, the SDK's own words too", () => {
 });
 
 await ok("it has arrived only when Circle's mint is complete", () => {
-  assert.equal(outDeliveryFrom({ ok: true, status: 'complete', forwardState: 'COMPLETE', destinationMintTxHash: '0x1' }).state, 'arrived');
+  assert.deepEqual(outDeliveryFrom({ ok: true, status: 'complete', forwardState: 'COMPLETE', destinationMintTxHash: '0x1' }), { state: 'arrived' });
+  // Circle can go on saying CONFIRMED after the money landed: the mint it names is what counts.
+  const mint = `0x${'5e'.repeat(32)}`;
+  assert.deepEqual(outDeliveryFrom({ ok: true, status: 'complete', forwardState: 'CONFIRMED', destinationMintTxHash: mint }), { state: 'arrived', tx: mint });
+  assert.equal(outDeliveryFrom({ ok: true, status: 'complete', forwardState: 'FAILED', destinationMintTxHash: mint }).state, 'waiting');
+  assert.equal(outDeliveryFrom({ ok: true, status: 'pending', destinationMintTxHash: mint }).state, 'waiting');
   for (const j of [null, { ok: true, status: 'pending' }, { ok: true, status: 'complete', forwardState: 'PENDING' }, { ok: true, status: 'complete', forwardState: null }, { ok: false, status: 'complete', forwardState: 'COMPLETE' }]) assert.equal(outDeliveryFrom(j).state, 'waiting');
 });
 

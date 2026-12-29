@@ -8,6 +8,8 @@ import { CHAIN_KEYS, type ChainKey } from './keys';
 
 /** Relay's id for Solana (its own, not an EVM chain id). */
 export const SOLANA_ID = 792703809;
+/** This app's own number for Starknet, whose real id is too big for a plain number. Below zero, so it is never taken for an EVM network's. */
+export const STARKNET_ID = -25;
 
 export type ChainAsset = { id: string; symbol: string; decimals: number; stable: boolean; coingecko?: string };
 

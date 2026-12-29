@@ -173,10 +173,15 @@ export function outCalls(i: { amount: bigint; chain: Pick<OutChain, 'domain'>; t
 
 /* ------------------------------------------------------------------ whether it arrived */
 
-export type OutDelivery = { state: 'waiting' | 'arrived' };
+/** `tx`: the transaction it landed with on the other network, once Circle names it. */
+export type OutDelivery = { state: 'waiting' | 'arrived'; tx?: string };
 
-/** Gloam's answer about a cash out's delivery (GET /api/starknet/cctp/message?domain=25): arrived only once Circle says its mint is complete. */
+/** Gloam's answer about a cash out's delivery (GET /api/starknet/cctp/message?domain=25): arrived once Circle says its mint is complete, or names the
+ * mint it has seen there (it can go on saying CONFIRMED for minutes after the money landed: web lib/cctp outboundLanded). */
 export function outDeliveryFrom(json: unknown): OutDelivery {
-  const j = json as { ok?: unknown; status?: unknown; forwardState?: unknown } | null;
-  return { state: j?.ok === true && j.status === 'complete' && j.forwardState === 'COMPLETE' ? 'arrived' : 'waiting' };
+  const j = json as { ok?: unknown; status?: unknown; forwardState?: unknown; destinationMintTxHash?: unknown } | null;
+  if (j?.ok !== true || j.status !== 'complete') return { state: 'waiting' };
+  const tx = typeof j.destinationMintTxHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(j.destinationMintTxHash) ? j.destinationMintTxHash : undefined;
+  if (j.forwardState !== 'COMPLETE' && !(tx && j.forwardState !== 'FAILED')) return { state: 'waiting' };
+  return { state: 'arrived', ...(tx ? { tx } : {}) };
 }

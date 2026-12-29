@@ -3,17 +3,19 @@
  * step of the trip does for real. Planning reads and proves; nothing is sent until
  * FarBuyProvider's `start`.
  */
-import { erc20Abi, formatUnits, isAddressEqual, parseUnits, type Address, type Hex } from 'viem';
+import { erc20Abi, formatUnits, isAddressEqual, parseAbiItem, parseUnits, zeroAddress, type Address, type Hex } from 'viem';
 
 import { spentOnChain } from './balance';
-import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, bridgeStatus, requestBridgeQuote, type BridgeLand, type BridgeQuote } from './bridgeIn';
+import { BRIDGE_LANDS, BRIDGE_MAX_USD, BRIDGE_MIN_USD, bridgeStatus, requestBridgeQuote, type BridgeLand, type BridgeQuote } from './bridgeIn';
 import { moneyNetwork, type MoneyNetwork, type MoneyToken } from './config';
-import { SOLANA_ID } from './chains/assets';
+import { SOLANA_ID, STARKNET_ID } from './chains/assets';
+import { outCosts, outSlack, type OutCosts, type OutDelivery, type OutPrice } from './chains/cashOutTo';
 import { CASH_OUT_FEE_BPS, solanaCashOutSplit } from './chains/rules';
 import { cashOutNet } from './crossChain';
 import { clientFor, depositProblem, depositTokens, planDeposit, readFeeCheck, readForDeposit, vaultAbi, type DepositEngine, type DepositPlan } from './deposit';
-import { aboutLands, bridgeable, type FarBuy, type FarDeps } from './farBuy';
+import { STARKNET_LANDS, aboutLands, bridgeable, byCircle, landsNext, type FarBuy, type FarDeps, type FarStop } from './farBuy';
 import { notConfirmed } from './landing';
+import { logClient } from './logReads';
 import type { SwapStop } from './prover/types';
 import { planCashOut, poolOf, readFeeBps, SpendRefused, type CashOutPlan, type SpendEngine } from './spend';
 import { planSwap, quoteSwapOf, SwapEnded, type SwapPlan, type SwapQuoteView, type SwapResult } from './swap';
@@ -24,8 +26,12 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** Cash in a private account on Solana: the app's name for the account, its public address, and the token (`asset`, its listed id). */
 export type SolanaCash = { id: string; address: string; asset: string; symbol: string; decimals: number };
+/** What leaving Starknet costs now: Gloam's two fees, taken on top, and Circle's price to carry it, taken out of what lands. */
+export type StarknetCosts = { relayFee: bigint; burnFee: bigint; price: OutPrice };
+/** The same on Starknet. `costs`: read now, or null while it is paused. */
+export type StarknetCash = SolanaCash & { costs: () => Promise<StarknetCosts | null> };
 /** What is being bought, with what, and where. */
-export type FarAsk = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ net: MoneyNetwork; token: MoneyToken; solana?: undefined } | { solana: SolanaCash });
+export type FarAsk = { amountWei: bigint; land: BridgeLand; coin: string; name: string } & ({ net: MoneyNetwork; token: MoneyToken; solana?: undefined; starknet?: undefined } | { solana: SolanaCash; starknet?: undefined } | { starknet: StarknetCash; solana?: undefined });
 export type FarHome = { net: MoneyNetwork; cash: MoneyToken; coin: MoneyToken };
 
 /** The coin's network, its cash and the coin itself, as the app lists them. */
@@ -51,11 +57,13 @@ function feeOf(net: MoneyNetwork): Promise<number> {
 /** Where the cash is, as the trip is written down with it. */
 function cashFrom(q: FarAsk): Omit<FarBuy['from'], 'amount'> {
   if (q.solana) return { chainId: SOLANA_ID, network: 'Solana', symbol: q.solana.symbol, asset: q.solana.asset, decimals: q.solana.decimals, solana: { id: q.solana.id, address: q.solana.address } };
+  if (q.starknet) return { chainId: STARKNET_ID, network: 'Starknet', symbol: q.starknet.symbol, asset: q.starknet.asset, decimals: q.starknet.decimals };
   return { chainId: q.net.chainId, network: q.net.name, symbol: q.token.symbol, asset: q.token.address, decimals: q.token.decimals };
 }
 
+type VaultAsk = Exclude<FarAsk, { starknet: StarknetCash }>;
 /** What reaches the bridge once Gloam's fee to leave is off, and that fee. */
-const leaves = (q: FarAsk, bps: number): { bps: number; receives: bigint } => ({ bps, receives: q.solana ? solanaCashOutSplit(q.amountWei, '').out : cashOutNet(q.amountWei, bps) });
+const leaves = (q: VaultAsk, bps: number): { bps: number; receives: bigint } => ({ bps, receives: q.solana ? solanaCashOutSplit(q.amountWei, '').out : cashOutNet(q.amountWei, bps) });
 
 /** Why the bridge won't take this much, or null. */
 function bounds(pays: bigint, decimals: number): string | null {
@@ -64,13 +72,45 @@ function bounds(pays: bigint, decimals: number): string | null {
   return null;
 }
 
+/** Where cash from Starknet stops on its way to `land`, or null when it lands there. */
+export function stopFor(land: Pick<BridgeLand, 'chainId'>): { net: MoneyNetwork; token: MoneyToken } | null {
+  if (land.chainId === STARKNET_LANDS.chainId) return null;
+  const net = moneyNetwork(STARKNET_LANDS.chainId)!;
+  return { net, token: net.stables.find((t) => same(t.address, STARKNET_LANDS.token))! };
+}
+
+const PAUSED = 'Moving money out of Starknet is paused for a moment. Pick other cash, or try again soon.';
+/** Its fees come out of the amount before the bridge's own least of a dollar, and two leaves room for them. */
+const STARKNET_LEAST = 'From Starknet, spend $2 or more';
+/** Why this much of what is left of it can't go, or null. */
+const starknetBounds = (pays: bigint, decimals: number): string | null => (pays < parseUnits(String(BRIDGE_MIN_USD), decimals) ? STARKNET_LEAST : bounds(pays, decimals));
+/** What leaves a Starknet account when `amount` goes in all: Gloam's fees are taken out of it first, then Circle's. */
+async function offStarknet(q: { amountWei: bigint; starknet: StarknetCash }): Promise<{ costs: OutCosts; burn: bigint; relayFee: bigint } | string> {
+  const now = await q.starknet.costs();
+  if (!now) return PAUSED;
+  const burn = q.amountWei - now.relayFee - now.burnFee;
+  const costs = outCosts(burn, now.price, now.relayFee, now.burnFee);
+  return costs ? { costs, burn, relayFee: now.relayFee } : STARKNET_LEAST;
+}
+
+const FEE_SMALL = (e: string) => ({ quote: null, stop: { code: 'bridge_bounds' as const, message: e } });
+
 /** About what it buys, while the amount is typed. */
 export async function quoteFar(q: FarAsk, engine: Pick<SpendEngine, 'swapQuote'>): Promise<{ quote: SwapQuoteView; stop: null } | { quote: null; stop: SwapStop }> {
   const home = homeOf(q.land, q.coin);
   const { decimals } = cashFrom(q);
+  if (q.starknet) {
+    const off = await offStarknet(q);
+    if (typeof off === 'string') return FEE_SMALL(off);
+    const stop = stopFor(q.land);
+    const pays = stop ? cashOutNet(off.costs.arrives, await feeOf(stop.net)) : off.costs.arrives;
+    const no = starknetBounds(pays, decimals);
+    if (no) return FEE_SMALL(no);
+    return quoteSwapOf({ net: home.net, from: home.cash, to: home.coin, amountWei: stop ? aboutLands(pays, decimals, home.cash.decimals) : pays }, engine);
+  }
   const { receives: pays } = leaves(q, q.solana ? CASH_OUT_FEE_BPS : await feeOf(q.net));
   const no = bounds(pays, decimals);
-  if (no) return { quote: null, stop: { code: 'bridge_bounds', message: no } };
+  if (no) return FEE_SMALL(no);
   const lands = aboutLands(pays, decimals, home.cash.decimals);
   return quoteSwapOf({ net: home.net, from: home.cash, to: home.coin, amountWei: lands }, engine);
 }
@@ -83,9 +123,16 @@ export type FarPlan = {
   cash: CashOutPlan | null;
   /** The one from a private account on Solana, which is proved as it is sent. */
   solana: { id: string; to: string; asset: string; amount: bigint } | null;
-  /** Gloam's fee to leave, and what reaches the bridge. */
+  /** The one from a private account on Starknet, proved as it is sent: what is burned there, at most what may leave, and the block on the network it lands on. */
+  starknet?: { id: string; to: Address; burn: bigint; costs: OutCosts; relayFee: bigint; block: bigint };
+  /** Where that stops before going on to the coin's network. */
+  stop?: FarStop;
+  /** Gloam's fee to leave, and what reaches the bridge. `bps` is the vault's: from Starknet, the one it stops at, or 0. */
   fee: { bps: number; receives: bigint };
-  order: BridgeQuote;
+  /** What moving it costs, in dollars: Circle's fee and the bridge's. */
+  moving: number;
+  /** The bridge's order. One from Starknet has its own only once it goes on from the stop. */
+  order: Pick<BridgeQuote, 'requestId' | 'depositAddress'>;
   /** About what lands, and about what that buys. */
   lands: bigint;
   quote: SwapQuoteView;
@@ -93,9 +140,67 @@ export type FarPlan = {
 };
 
 const MOVED = "The bridge's answer didn't match what you asked for. Nothing was sent. Try again.";
+const dollars = (wei: bigint, decimals: number) => Number(formatUnits(wei, decimals));
+
+/** Throws when what lands on `net` couldn't be made private there: found out now, while nothing has moved. The balance is what will be there. */
+async function mustFit(net: MoneyNetwork, cash: MoneyToken, lands: bigint, owner: Address): Promise<void> {
+  const token = depositTokens(net).find((t) => same(t.address, cash.address))!;
+  const [reads, fee] = await Promise.all([readForDeposit(net, token, owner), readFeeCheck(net, owner)]);
+  const wont = depositProblem(net, token, lands, { ...reads, balance: reads.balance + lands });
+  if (wont) throw new SpendRefused(wont);
+  if (fee?.missing) throw new SpendRefused(`Your Gloam wallet needs a little ${fee.coin} on ${net.name} for this.`);
+}
+
+/** Everything up to the slide for cash on Starknet. The proof is made as it is sent. */
+async function planFromStarknet(q: FarAsk & { starknet: StarknetCash }, p: { owner: Address; engine: SpendEngine }): Promise<FarPlan> {
+  const home = homeOf(q.land, q.coin);
+  const { decimals } = q.starknet;
+  const off = await offStarknet(q);
+  if (typeof off === 'string') throw new SpendRefused(/[.!?]$/.test(off) ? off : `${off}.`);
+  const { arrives } = off.costs;
+  const stop = stopFor(q.land);
+  const first = moneyNetwork(STARKNET_LANDS.chainId)!;
+  const bps = stop ? await readFeeBps(clientFor(stop.net), stop.net.pool) : 0;
+  const pays = stop ? cashOutNet(arrives, bps) : arrives;
+  const no = starknetBounds(pays, decimals);
+  if (no) throw new SpendRefused(`${no}.`);
+  // Asked only for its price: the address the money goes to is asked for once it is at the stop.
+  const via = stop ? bridgeable(stop.net.chainId, stop.token.symbol)! : null;
+  const [quoted, block] = await Promise.all([
+    via ? requestBridgeQuote({ from: via.from, coin: via.coin, amount: formatUnits(pays, decimals), land: q.land, wallet: p.owner }) : null,
+    clientFor(first).getBlockNumber(),
+    stop ? mustFit(stop.net, stop.token, arrives, p.owner) : null,
+  ]);
+  const lands = quoted ? parseUnits(quoted.receive.amount, home.cash.decimals) : arrives;
+  const [priced] = await Promise.all([quoteSwapOf({ net: home.net, from: home.cash, to: home.coin, amountWei: lands }, p.engine), mustFit(home.net, home.cash, lands, p.owner)]);
+  if (priced.stop) throw new SpendRefused(priced.stop.message);
+  const { id, address } = q.starknet;
+  return {
+    ask: q,
+    from: { ...cashFrom(q), amount: q.amountWei.toString(), starknet: { id, address, burn: off.burn.toString(), arrives: arrives.toString(), block: block.toString() } },
+    home,
+    cash: null,
+    solana: null,
+    starknet: { id, to: p.owner, burn: off.burn, costs: off.costs, relayFee: off.relayFee, block },
+    ...(stop ? { stop: { chainId: stop.net.chainId, network: stop.net.name, symbol: stop.token.symbol, asset: stop.token.address, decimals: stop.token.decimals } } : {}),
+    fee: { bps, receives: arrives },
+    moving: dollars(off.costs.circle, decimals) + (stop ? Math.max(0, dollars(pays, decimals) - dollars(lands, home.cash.decimals)) : 0),
+    order: { requestId: newTripId(), depositAddress: p.owner },
+    lands,
+    quote: priced.quote,
+    dryRun: { ok: true },
+  };
+}
+
+/** A number for a trip that has no order at a bridge to be known by. */
+function newTripId(): Hex {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return `0x${Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')}`;
+}
 
 /** Everything up to the slide: the bridge's price and address, room in the vault it lands in, the price of the coin there, and the proof that starts it. */
 export async function planFar(q: FarAsk, p: { notes: PhoneNote[]; owner: Address; engine: SpendEngine }): Promise<FarPlan> {
+  if (q.starknet) return planFromStarknet(q, p);
   const home = homeOf(q.land, q.coin);
   const from = { ...cashFrom(q), amount: q.amountWei.toString() };
   const via = bridgeable(from.chainId, from.symbol);
@@ -104,23 +209,15 @@ export async function planFar(q: FarAsk, p: { notes: PhoneNote[]; owner: Address
   const pays = cut.receives;
   const no = bounds(pays, from.decimals);
   if (no) throw new SpendRefused(`${no}.`);
-  const token = depositTokens(home.net).find((t) => same(t.address, home.cash.address))!;
-  const [order, reads, fee] = await Promise.all([
-    requestBridgeQuote({ from: via.from, coin: via.coin, amount: formatUnits(pays, from.decimals), land: q.land, wallet: p.owner, ...(q.solana ? { refundTo: q.solana.address } : {}) }),
-    readForDeposit(home.net, token, p.owner),
-    readFeeCheck(home.net, p.owner),
-  ]);
+  const order = await requestBridgeQuote({ from: via.from, coin: via.coin, amount: formatUnits(pays, from.decimals), land: q.land, wallet: p.owner, ...(q.solana ? { refundTo: q.solana.address } : {}) });
   const lands = parseUnits(order.receive.amount, home.cash.decimals);
-  // What would stop it once it had landed is found out now, while nothing has moved. The balance is what will be there.
-  const wont = depositProblem(home.net, token, lands, { ...reads, balance: reads.balance + lands });
-  if (wont) throw new SpendRefused(wont);
-  if (fee?.missing) throw new SpendRefused(`Your Gloam wallet needs a little ${fee.coin} on ${home.net.name} for this.`);
   const [priced, cash] = await Promise.all([
     quoteSwapOf({ net: home.net, from: home.cash, to: home.coin, amountWei: lands }, p.engine),
     q.solana ? null : planCashOut({ notes: p.notes, net: q.net, token: q.token, amountWei: q.amountWei, to: order.depositAddress, owner: p.owner, engine: p.engine }),
+    mustFit(home.net, home.cash, lands, p.owner),
   ]);
   if (priced.stop) throw new SpendRefused(priced.stop.message);
-  const all = { ask: q, from, home, fee: cut, order, lands, quote: priced.quote };
+  const all = { ask: q, from, home, fee: cut, moving: dollars(pays, from.decimals) - dollars(lands, home.cash.decimals), order, lands, quote: priced.quote };
   if (q.solana) {
     // What the engine will send for this address is exactly the bridge's order, or nothing goes.
     if (order.depositAddress === q.solana.address || solanaCashOutSplit(q.amountWei, order.depositAddress).out !== pays) throw new SpendRefused(MOVED);
@@ -133,7 +230,7 @@ export async function planFar(q: FarAsk, p: { notes: PhoneNote[]; owner: Address
 }
 
 /** The one it starts, as it is written down. */
-export function farBuyOf(plan: Pick<FarPlan, 'ask' | 'from' | 'home' | 'order' | 'lands' | 'quote'>, wallet: string, now = Date.now()): FarBuy {
+export function farBuyOf(plan: Pick<FarPlan, 'ask' | 'from' | 'home' | 'order' | 'lands' | 'quote' | 'stop'>, wallet: string, now = Date.now()): FarBuy {
   const { ask, home } = plan;
   return {
     id: plan.order.requestId,
@@ -143,6 +240,7 @@ export function farBuyOf(plan: Pick<FarPlan, 'ask' | 'from' | 'home' | 'order' |
     since: now,
     stage: 'leaving',
     from: plan.from,
+    ...(plan.stop ? { stop: plan.stop } : {}),
     to: { chainId: home.net.chainId, network: home.net.name, cash: home.cash.symbol, asset: home.cash.address, decimals: home.cash.decimals, coin: home.coin.symbol, name: ask.name, coinDecimals: home.coin.decimals },
     agreed: { paid: plan.lands.toString(), out: plan.quote.amountOut.toString() },
   };
@@ -168,6 +266,9 @@ export type SolanaPort = {
   putBack: (id: string, asset: string) => Promise<void>;
 };
 
+/** What the trip needs of Circle's side of a Starknet cash out. */
+export type StarknetPort = { delivery: (tx: string) => Promise<OutDelivery> };
+
 /** A send whose answer got lost, in the kit's words or the chains engine's. */
 export const maybeWent = (e: unknown): boolean => notConfirmed(e) || (e instanceof Error && /may still go through/i.test(e.message));
 
@@ -179,8 +280,38 @@ export function paidTo(logs: readonly { address: string; topics: readonly string
   return logs.reduce((sum, l) => (same(l.address, token) && l.topics[0] === TRANSFER && l.topics[2]?.toLowerCase() === who && /^0x[0-9a-f]{64}$/i.test(l.data) ? sum + BigInt(l.data) : sum), 0n);
 }
 
+const MINTED = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+/** How far past the block it set off at a delivery is looked for: about three hours on Base. */
+const MINT_WITHIN = 5_400n;
+/** Circle names the transaction itself, most of the time. After this its delivery is looked for where it lands. */
+const ASK_CHAIN_AFTER = 90_000;
+
+/** Whether `value` is what this cash out brings: never more than was burned, nor less than agreed by more than its fee can move. */
+export function isDelivery(s: { burn: string; arrives: string }, value: bigint): boolean {
+  const [burn, arrives] = [BigInt(s.burn), BigInt(s.arrives)];
+  return value <= burn && value + 2n * outSlack(burn - arrives) >= arrives;
+}
+
+/** The transaction Circle delivered it with, from the network it lands on: money made there for this wallet, of this size, since it set off. Null: not there yet. */
+async function deliveredWith(net: MoneyNetwork, r: FarBuy): Promise<string | null> {
+  const s = r.from.starknet!;
+  const c = clientFor(net);
+  const [head, from] = [await c.getBlockNumber(), BigInt(s.block)];
+  const last = head < from + MINT_WITHIN ? head : from + MINT_WITHIN;
+  for (let a = from; a <= last; a += net.logSpan) {
+    const b = a + net.logSpan - 1n;
+    const logs = await logClient(net, c, a, head).getLogs({ address: landsNext(r).asset as Address, event: MINTED, args: { from: zeroAddress, to: r.wallet as Address }, fromBlock: a, toBlock: b < last ? b : last });
+    const it = logs.find((l) => l.args.value !== undefined && isDelivery(s, l.args.value));
+    if (it?.transactionHash) return it.transactionHash;
+  }
+  return null;
+}
+
+/** How much more the bridge may cost by the time the money goes on from its stop than the review said, in percent of it. */
+const BRIDGE_ROOM_PERCENT = 2;
+
 /** Each step done for real. `port` is asked for each time: the account can be reading its balance, or be another by then. */
-export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () => SolanaPort): FarDeps {
+export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () => SolanaPort, starknet: () => StarknetPort): FarDeps {
   const netAt = (chainId: number) => {
     const net = moneyNetwork(chainId);
     if (!net) throw new Error('Not a network in this app');
@@ -204,25 +335,40 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
     if (!note) throw new SpendRefused("This phone doesn't have that money's record yet. Pull down on Home to read it again.");
     return note;
   };
+  /** The vault has it; the list its proof is made over can be a few seconds behind. */
+  const listed = async (net: MoneyNetwork, note: PhoneNote) => {
+    const { engine } = port();
+    for (let i = 0; i < 15 && !(await engine.leafOf(poolOf(net), note.commitment)).found; i++) await new Promise((ok) => setTimeout(ok, 2_000));
+  };
   return {
-    order: (r) => bridgeStatus(r.id, r.address),
-    atAddress: (r) => (r.from.solana ? solana().at(r.address, r.from.asset).catch(() => null) : held(r.from.chainId, r.from.asset, r.address)),
+    order: async (r) => {
+      if (!byCircle(r)) return r.stop?.on ? bridgeStatus(r.stop.on.id, r.stop.on.address) : bridgeStatus(r.id, r.address);
+      const { tx } = r.from.starknet!;
+      const said = tx ? await starknet().delivery(tx).catch(() => null) : null;
+      if (said?.state === 'arrived' && said.tx) return { stage: 'done', outTx: said.tx };
+      const outTx = !tx || said?.state === 'arrived' || Date.now() - r.since > ASK_CHAIN_AFTER ? await deliveredWith(netAt(landsNext(r).chainId), r) : null;
+      if (outTx) return { stage: 'done', outTx };
+      return { stage: tx ? 'moving' : 'waiting', outTx: null };
+    },
+    atAddress: (r) => (r.stop?.on ? held(r.stop.chainId, r.stop.asset, r.stop.on.address) : r.from.solana ? solana().at(r.address, r.from.asset).catch(() => null) : held(r.from.chainId, r.from.asset, r.address)),
     atHome: async (r) => (r.from.solana ? solana().at(r.from.solana.address, r.from.asset).catch(() => null) : 0n),
     putBack: async (r) => {
       if (r.from.solana) await solana().putBack(r.from.solana.id, r.from.asset);
     },
     paid: async (r, tx) => {
       if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return null;
-      const got = await clientFor(netAt(r.to.chainId))
+      const at = landsNext(r);
+      const got = await clientFor(netAt(at.chainId))
         .getTransactionReceipt({ hash: tx as Hex })
         .catch(() => null);
-      return got?.status === 'success' ? paidTo(got.logs, r.to.asset, r.wallet) || null : null;
+      return got?.status === 'success' ? paidTo(got.logs, at.asset, r.wallet) || null : null;
     },
-    inWallet: (r) => held(r.to.chainId, r.to.asset, r.wallet),
+    inWallet: (r) => held(landsNext(r).chainId, landsNext(r).asset, r.wallet),
     add: async (r, amount, began) => {
-      const { net, cash } = home(r);
+      const at = landsNext(r);
+      const net = netAt(at.chainId);
       const { engine, account } = port();
-      const token = depositTokens(net).find((t) => same(t.address, cash.address))!;
+      const token = depositTokens(net).find((t) => same(t.address, at.asset))!;
       const plan = await planDeposit(net, token, amount, account, engine);
       const note: PhoneNote = { ...plan.note, trip: r.id };
       await began({ id: note.id, commitment: note.commitment });
@@ -230,9 +376,29 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
     },
     has: async (r) => {
       if (!r.note) return false;
-      const there = await seen(netAt(r.to.chainId), r.note.commitment);
+      const there = await seen(netAt(landsNext(r).chainId), r.note.commitment);
       if (there) await port().store().update(r.note.id, { sweepPending: false, sendFailed: undefined }).catch(() => undefined);
       return there;
+    },
+    goOn: async (r, amount, began) => {
+      const at = landsNext(r);
+      const net = netAt(at.chainId);
+      const token = net.stables.find((t) => same(t.address, at.asset))!;
+      const land = BRIDGE_LANDS.find((l) => l.chainId === r.to.chainId)!;
+      const via = bridgeable(net.chainId, token.symbol)!;
+      const { engine, account } = port();
+      const note = { ...(await deposit(r)), sweepPending: false };
+      const pays = cashOutNet(amount, await readFeeBps(clientFor(net), net.pool));
+      const order = await requestBridgeQuote({ from: via.from, coin: via.coin, amount: formatUnits(pays, token.decimals), land, wallet: account });
+      const lands = parseUnits(order.receive.amount, r.to.decimals);
+      if (lands * 100n < BigInt(r.agreed.paid) * BigInt(100 - BRIDGE_ROOM_PERCENT)) throw new SpendRefused(`Moving it on to ${r.to.network} costs more than it did.`);
+      await listed(net, note);
+      const cash = await planCashOut({ notes: [note], net, token, amountWei: amount, to: order.depositAddress, owner: account, engine });
+      // The proof pays exactly the bridge's order, or nothing goes.
+      if (!isAddressEqual(cash.to, order.depositAddress as Address) || cash.fee.receives !== pays) throw new SpendRefused(MOVED);
+      if (!cash.dryRun.ok) throw new SpendRefused(cash.dryRun.detail ?? 'The network says this would fail.');
+      await began({ id: order.requestId, address: order.depositAddress, amount: amount.toString() });
+      await port().leave({ ...cash, trip: { id: r.id, order: order.requestId, address: order.depositAddress, land: r.to.network, symbol: r.to.cash, got: lands.toString(), decimals: r.to.decimals, wallet: account } });
     },
     price: async (r, amount) => {
       const { net, cash, coin } = home(r);
@@ -244,8 +410,7 @@ export function farDeps(port: () => FarPort, keep: FarDeps['keep'], solana: () =
       const { net, cash, coin } = home(r);
       const { engine, account } = port();
       const note = { ...(await deposit(r)), sweepPending: false };
-      // The vault has it; the list its proof is made over can be a few seconds behind.
-      for (let i = 0; i < 15 && !(await engine.leafOf(poolOf(net), note.commitment)).found; i++) await new Promise((ok) => setTimeout(ok, 2_000));
+      await listed(net, note);
       const plan = await planSwap({ notes: [note], net, from: cash, to: coin, amountWei: amount, quote: quote as SwapQuoteView, owner: account, engine });
       const done = await port().swap({ ...plan, trip: { id: r.id, chainId: r.from.chainId, asset: r.from.asset, wei: r.from.amount } });
       return { got: done.amountOutWei, refunded: done.refunded };

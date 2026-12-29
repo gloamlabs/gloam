@@ -13,7 +13,7 @@ import { MONEY_LIVE } from '@/data/mode';
 import { chains as engine } from './chains';
 import { useChains, type Chains } from './chains/ChainsProvider';
 import { backByHand, farBuyKey, farMove, followFar, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
-import { farBuyOf, farDeps, maybeWent, type FarPlan, type FarPort, type SolanaPort } from './farBuyPlan';
+import { farBuyOf, farDeps, maybeWent, type FarPlan, type FarPort, type SolanaPort, type StarknetPort } from './farBuyPlan';
 import { useMoney } from './MoneyProvider';
 
 export type FarBuys = {
@@ -46,6 +46,19 @@ const solanaPort = (chains: Chains): SolanaPort => ({
   at: engine.solana.at,
   putBack: async (id, asset) => void (await chains.act(id, () => engine.solana.putBack(id, asset))),
 });
+
+const starknetPort: StarknetPort = { delivery: engine.starknet.delivery };
+
+/** Sends it from the Starknet account to the person's own Gloam wallet, where `sent` is told the transaction to follow it by. */
+async function leaveStarknet(chains: Chains, plan: FarPlan, r: FarBuy, sent: (tx: string) => Promise<unknown>): Promise<void> {
+  const { id, to, burn, costs, relayFee } = plan.starknet!;
+  const land = plan.stop ?? r.to;
+  const got = await chains.act(id, () => engine.starknet.cashOutTo(id, { chainId: land.chainId, to, amount: burn, maxFee: relayFee, maxSpent: costs.spent, arrives: costs.arrives }));
+  await sent(got.txHash);
+  await chains
+    .remember(id, { v: 1, chain: 'starknet', kind: 'cashout', tx: got.txHash, asset: r.from.asset, amount: burn.toString(), got: BigInt(got.arrives).toString(), fee: BigInt(got.fee).toString(), to, at: Date.now(), explorer: got.explorer, usd: null, net: land.chainId, trip: { id: r.id, land: land.network } })
+    .catch(() => {});
+}
 
 /** Sends it from the Solana account, and writes the cash out down with the buy it belongs to. */
 async function leaveSolana(chains: Chains, plan: FarPlan, r: FarBuy): Promise<void> {
@@ -131,7 +144,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
           return why ? { ...rest, [id]: why } : rest;
         });
       void (async () => {
-        const done = await followFar(r, farDeps(at, (x) => change(who, (l) => withFarBuy(l, x)), () => solanaPort(solana.current)), { live: () => live && now.current.owner === who, changed: (x, why) => say(x.id, why), sleep: pause });
+        const done = await followFar(r, farDeps(at, (x) => change(who, (l) => withFarBuy(l, x)), () => solanaPort(solana.current), () => starknetPort), { live: () => live && now.current.owner === who, changed: (x, why) => say(x.id, why), sleep: pause });
         if (running.current.get(r.id) === mine) running.current.delete(r.id);
         if (!done || now.current.owner !== who) return;
         const { end } = done;
@@ -155,13 +168,19 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
     if (!owner || !port) return null;
     return async (plan) => {
       if (port.account.toLowerCase() !== owner) throw new Error('Your wallet changed. Go back and try again.');
-      const r = farBuyOf(plan, owner);
+      let r = farBuyOf(plan, owner);
       sending.current.add(r.id);
       try {
         // Written down before anything leaves, so the money is never on its way with nobody following it.
         await change(owner, (l) => withFarBuy(l, r));
         try {
-          await (plan.solana ? leaveSolana(solana.current, plan, r) : port.leave(plan.cash!));
+          if (plan.starknet)
+            await leaveStarknet(solana.current, plan, r, (tx) => {
+              r = { ...r, from: { ...r.from, starknet: { ...r.from.starknet!, tx } } };
+              // Not kept, it is found where it lands instead.
+              return change(owner, (l) => withFarBuy(l, r)).catch(() => {});
+            });
+          else await (plan.solana ? leaveSolana(solana.current, plan, r) : port.leave(plan.cash!));
         } catch (e) {
           if (!maybeWent(e)) {
             await change(owner, (l) => l.filter((x) => x.id !== r.id)).catch(() => {});
